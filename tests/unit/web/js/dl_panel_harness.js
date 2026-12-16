@@ -19,9 +19,11 @@ const { importing, label, left } = realDownloading;
 // Monday 30 November 2026 at noon.
 const NOW = Date.UTC(2026, 10, 30, 12);
 
-function page({ answers = {}, strip = null, abandon = false } = {}) {
+function page({ answers = {}, strip = null, abandon = false, nav = false } = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'dl-pop__panel', id: 'panel' }, ['div', { class: 'dl-pop__list', id: 'list' }]]));
+  // The panel reads ahead only on a page that has it: one signed in.
+  if (nav) doc.body.appendChild(build(doc, ['div', { id: 'dl-pop' }]));
   const asked = [];
   const posted = [];
   const heard = []; // who listens to the pill's answers
@@ -171,7 +173,7 @@ const scenarios = {
     }
     return out;
   },
-  // Before the panel's own answer: what the pill knows, drawn at once.
+  // Before the panel's own answer: only the titles the pill says are ready.
   async first() {
     const strip = { items: [
       { key: 'a', title: 'Dune', state: 'downloading', percent: 40, minutes_left: 18, mine: true, ref: 'tmdb-movie-1', href: '/?dl=1' },
@@ -183,7 +185,7 @@ const scenarios = {
     await settle();
     return { groups: p.groups(), asked: p.asked };
   },
-  // Closed and opened again before the new answer is in, the panel draws what the pill knows now.
+  // Closed and opened again before the new answer is in, the panel draws the last answer.
   async reopen() {
     const strip = { items: [{ key: 'a', title: 'Dune', state: 'downloading', percent: 40, mine: true, ref: 'tmdb-movie-1', href: '/?dl=1' }] };
     const answers = { '/api/downloads': { hero: item('1', 'downloading', { mine: true }), queue: [], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } };
@@ -198,7 +200,7 @@ const scenarios = {
     await settle();
     return { first, again: p.groups().map((g) => g.rows.map((r) => r.top)) };
   },
-  // The pill's poster first, then the panel's own answer's: the small one both times.
+  // The panel's own answer's small poster.
   async small() {
     const sized = { poster_url: '/api/poster/9?w=360', small_poster_url: '/api/poster/9?w=100' };
     const strip = { items: [{ key: 'a', title: 'Dune', state: 'downloading', percent: 40, mine: true, ref: 'tmdb-movie-1', ...sized }] };
@@ -209,9 +211,8 @@ const scenarios = {
     const p = page({ strip, answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
     p.open(true);
     const posters = () => p.groups().flatMap((g) => g.rows.map((r) => r.poster));
-    const before = posters();
     await settle();
-    return { before, after: posters(), abandon: p.list.querySelector('[data-act="abandon"]').getAttribute('data-poster') };
+    return { after: posters(), abandon: p.list.querySelector('[data-act="abandon"]').getAttribute('data-poster') };
   },
   async tryAgain() {
     // Once the press is taken, the server says a search is coming.
@@ -389,6 +390,35 @@ const scenarios = {
       out[name] = { words: p.words(), heads: p.groups().map((g) => g.head) };
     }
     return out;
+  },
+  // Shut, the panel reads its answers ahead as the pill hears of downloads, and opens drawn from them.
+  async ahead() {
+    const strip = { items: [{ key: 'a', title: 'T5', state: 'searching', mine: false }] };
+    const answer = { hero: null, queue: [item('5', 'searching', { mine: false, asked_by: ['sam'], abandon_visible: true, search_hint: 'Searched 20× · next attempt in ~5h', arr_link: 'http://radarr.test/movie/5', arr_source: 'Radarr' })], upcoming: [], outage: '' };
+    const answers = { '/api/downloads': answer, '/api/downloads/coming-up': COMING };
+    const p = page({ strip, nav: true, abandon: true, answers });
+    const asked = () => p.asked.splice(0);
+    p.hear(strip);
+    await settle();
+    const first = asked();
+    p.hear(strip);
+    await settle();
+    const same = asked();
+    p.hear({ items: [{ key: 'a', title: 'T5', state: 'downloading', percent: 3, mine: false }] });
+    await settle();
+    const changed = asked();
+    p.hear(strip);
+    await settle();
+    asked();
+    // Its own asking is never answered: what it is drawn from is what was read ahead.
+    delete answers['/api/downloads'];
+    delete answers['/api/downloads/coming-up'];
+    p.open(true);
+    const opened = p.groups();
+    asked();
+    p.hear({ items: [] });
+    await settle();
+    return { first, same, changed, opened, whileOpen: asked() };
   },
   async outage() {
     const p = page({ answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: 'Downloads aren’t available right now' } } });

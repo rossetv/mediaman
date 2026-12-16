@@ -609,7 +609,8 @@ def _forget(app: FastAPI) -> None:
     state as it now is."""
     from mediaman.services import watch_catalog
     from mediaman.services.activity.sampler import SAMPLER
-    from mediaman.services.downloads import strip
+    from mediaman.services.arr.search_trigger import reset_search_triggers
+    from mediaman.services.downloads import coming_up, strip
     from mediaman.web.routes.download import drop_arr_cache
     from mediaman.web.routes.download.status import _reset_status_cache_for_tests
     from mediaman.web.routes.search.download import _reset_download_dedup_for_tests
@@ -619,6 +620,8 @@ def _forget(app: FastAPI) -> None:
     _reset_status_cache_for_tests()
     _reset_download_dedup_for_tests()
     strip.shared.clear()
+    coming_up.forget()
+    reset_search_triggers()
     # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
     SAMPLER._last = None
     app.state.downloads_built = None

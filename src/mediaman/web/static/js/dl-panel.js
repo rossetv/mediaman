@@ -1,7 +1,8 @@
 /* What the download pill opens (nav.js): the downloads, grouped as Ready, Downloading, Importing,
  * Needs attention and Waiting to download, then Coming up from Radarr's and Sonarr's calendars. An admin
  * sees everybody's, with who asked; a viewer only their own. While open it reads /api/downloads
- * every few seconds, first drawing what the pill already knows; Coming up is read once an opening.
+ * every few seconds and Coming up once. While shut it reads both ahead, and /api/downloads again
+ * whenever the pill's downloads change, so that it opens drawn in its final shape at once.
  *
  *   MM.dlPanel.open(list, admin)   fill *list* and keep it filled
  *   MM.dlPanel.close()             stop asking
@@ -10,6 +11,8 @@
   'use strict';
 
   var POLL_MS = 3000;
+  // A read nobody asked for never takes the page to the sign-in.
+  var QUIET = { stay: true };
   var DAY_MS = 86400000;
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -23,8 +26,11 @@
   var list = null;
   var edged = null; // the list that already tells its panel when it has scrolled
   var admin = false;
-  var page = null; // the last /api/downloads answer
+  var page = null; // the last /api/downloads answer, kept from one opening to the next
   var coming = null; // the last Coming up, or null while unread
+  var ahead = ''; // the pill's downloads as they were when *page* was read
+  var reading = false; // a read ahead is under way
+  var comingAhead = false; // Coming up has been read ahead, once a page
   var failed = false;
   var timer = null;
   var asking = 0; // the opening whose asking is under way
@@ -381,7 +387,9 @@
 
   function draw() {
     if (!list) return;
-    var answer = page || fromStrip(false);
+    // What the pill knows of the rest has no Asked by and no controls: drawn, its rows would change
+    // shape under the reader as the panel's own answer came in. It stands in only where that fails.
+    var answer = page || (failed ? fromStrip(false) : null);
     var done = fromStrip(true);
     var model = JSON.stringify([answer, done, coming, failed, again, new Date(Date.now()).toDateString()]);
     if (model === drawn) return;
@@ -442,6 +450,7 @@
     window.MM.api.get('/api/downloads').then(function (answer) {
       if (mine !== opening) return;
       page = answer;
+      ahead = signOf(window.MM.downloading && window.MM.downloading.last());
       failed = false;
       heard.forEach(function (id) { delete again[id]; });
     }, function () {
@@ -451,6 +460,36 @@
       if (mine !== opening || !list) return;
       draw();
       if (!document.hidden) timer = window.setTimeout(window.MM.api.poll(ask), POLL_MS);
+    });
+  }
+
+  function signOf(known) {
+    var items = (known && known.items) || [];
+    return JSON.stringify([known && known.outage, items.map(function (i) { return [i.key, i.state]; })]);
+  }
+
+  /* Read while the panel is shut: at first, and again whenever the pill's downloads come or go or
+     change state, so that what it opens on is the full answer, and is that of the moment. */
+  function readAhead(known) {
+    if (list || reading || !document.getElementById('dl-pop')) return;
+    var sign = signOf(known);
+    if (coming === null && !comingAhead) {
+      comingAhead = true;
+      window.MM.api.get('/api/downloads/coming-up', QUIET).then(function (answer) {
+        if (coming === null) coming = Array.isArray(answer && answer.items) ? answer.items : [];
+      }, function () { /* read when it opens */ });
+    }
+    if (sign === ahead) return;
+    reading = true;
+    var mine = opening;
+    window.MM.api.get('/api/downloads', QUIET).then(function (answer) {
+      if (mine !== opening) return;
+      page = answer;
+      ahead = sign;
+    }, function () { /* read when it opens */ }).then(function () {
+      reading = false;
+      // The pill may have heard more while this was read.
+      if (mine === opening && ahead === sign) readAhead(window.MM.downloading.last());
     });
   }
 
@@ -480,10 +519,8 @@
     if (list) list.parentNode.classList.remove('is-scrolled');
     list = null;
     armed = '';
-    // A reopened panel starts from what the strip knows, not from the last opening's answers.
-    page = null;
-    coming = null;
     failed = false;
+    readAhead(window.MM.downloading && window.MM.downloading.last());
   }
 
   // Not asked while the tab is hidden; shown again, asked at once.
@@ -508,7 +545,10 @@
   });
 
   // What the pill hears is drawn as it hears it: a title it says is ready is listed at once.
-  if (window.MM.downloading && window.MM.downloading.subscribe) window.MM.downloading.subscribe(function () { if (list) draw(); });
+  if (window.MM.downloading && window.MM.downloading.subscribe) window.MM.downloading.subscribe(function (known) {
+    if (list) draw();
+    else readAhead(known);
+  });
 
   // An abandon or a retry elsewhere changes what is listed.
   document.addEventListener('mediaman:downloads:refresh', function () { if (list) { window.clearTimeout(timer); ask(); } });

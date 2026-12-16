@@ -23,6 +23,7 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `making_room` | /media/tv making room for Brightwater · Season 2; 5 steps: four evictions, then it lands |
 | `stopped` | Eviction stopped on /media/tv: its free space did not rise after Dockside · Season 2. Steps wait until Check the disk again (`POST /api/eviction/check-again`) is pressed, then the run goes on |
 | `waiting` | Paper Lanterns waits for room on /media/movies |
+| `searching` | Radarr looks for Northern Reach, which bob asked for: searched 20 times over two days, so an admin is offered Abandon. Radarr's calendar has Copper Kettle (15 Dec) and Winter Orchard (8 Jan) coming |
 | `limit`, `limit_allowed` | The Hollow Archive held by the daily limit on /media/tv; then Allow pressed |
 | `untrusted` | /media/tv cannot be trusted (its folder is empty) |
 | `trial`, `off` | Eviction off; `trial` is the old Trial run value saved by an earlier version, which reads as off |
