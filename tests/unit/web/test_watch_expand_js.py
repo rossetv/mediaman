@@ -119,6 +119,13 @@ def test_a_pick_put_back_while_the_grid_is_a_to_z_goes_where_a_to_z_and_then_lat
     }
 
 
+def test_two_picks_put_back_while_the_grid_is_a_to_z_keep_their_row_order_for_latest() -> None:
+    assert _run("picksBackSorted") == {
+        "az": ["Kiwi", "Mango", "P1", "X"],
+        "latest": ["P1", "Mango", "Kiwi", "X"],
+    }
+
+
 def test_the_picks_grid_changes_order_without_asking_the_server_again() -> None:
     assert _run("picksResorted") == {
         "az": ["Apple", "P1", "P2", "P3"],

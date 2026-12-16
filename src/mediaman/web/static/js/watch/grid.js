@@ -895,14 +895,15 @@
     return twin(card);
   }
 
-  /* Put a copy of *card* in the open grid where its order has it: opts.place(cards, sort) gives
-     the cards in the order *sort* puts them, or null where that is the row's own. In the row's,
+  /* Put a copy of *card* in the open grid where its order has it: opts.place(cards, sort, copy)
+     gives the cards in the order *sort* puts them, or null where that is the row's own; *copy*,
+     when given, is the one going in. In the row's,
      after the card that stands before it in *row*, or first when none of those is in the grid.
      Not before the grid's first page is in. */
   function putIn(card, row) {
     if (!now.list.count() && now.list.next() !== null) return;
     var twin = copy(card);
-    var sorted = typeof now.opts.place === 'function' && now.opts.place(now.list.cards().concat(twin), now.value);
+    var sorted = typeof now.opts.place === 'function' && now.opts.place(now.list.cards().concat(twin), now.value, twin);
     if (sorted) {
       now.list.put(twin, sorted[sorted.indexOf(twin) - 1] || null, function (taken) { return now.opts.place([twin, taken], now.value)[0] === taken; });
       return;

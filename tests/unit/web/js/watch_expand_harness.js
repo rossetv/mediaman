@@ -518,6 +518,29 @@ const scenarios = {
     return { before, after, latest: p.grid().things };
   },
 
+  // Two picks put back one after the other while A to Z: Latest has them as the row does.
+  async picksBackSorted() {
+    const named = (n, title) => ({ ...pick(n), title });
+    const p = await load({ routes: {
+      '/api/watch/recommended': () => recommended('b3', [pick(1), named(2, 'Mango'), named(3, 'Kiwi'), named(4, 'X')], 'b2'),
+      '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), named(4, 'X')], null),
+    } });
+    const row = p.row('recommended');
+    const out = (title) => p.ctx.MMWatch.keep.fromRow(row.querySelectorAll('.watch-card')
+      .find((c) => c.querySelector('.watch-card__title').textContent === title), row, false, '.watch-card__link');
+    const mango = out('Mango');
+    const kiwi = out('Kiwi');
+    await p.open('recommended');
+    await p.settle();
+    await p.choose('az');
+    kiwi.undo();
+    mango.undo();
+    await p.settle();
+    const az = p.grid().things;
+    await p.choose('added');
+    return { az, latest: p.grid().things };
+  },
+
   // A row that shows whole has a plain heading and opens by its address alone.
   async whole() {
     const p = await load();
