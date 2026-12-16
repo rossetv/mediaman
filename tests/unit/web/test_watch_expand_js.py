@@ -111,7 +111,7 @@ def test_undo_puts_a_pick_back_in_the_open_grid_where_it_stands_in_the_row() -> 
     }
 
 
-def test_a_pick_put_back_while_the_grid_is_a_to_z_goes_where_a_to_z_and_then_latest_have_it() -> None:
+def test_an_a_to_z_put_back_keeps_its_row_place_for_latest() -> None:
     assert _run("pickBackSorted") == {
         "before": ["Apple", "P1", "P3"],
         "after": ["Apple", "P1", "P3", "Zebra"],
