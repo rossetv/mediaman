@@ -108,24 +108,29 @@
     if (tb >= 1000) return fig(tb / 1024) + ' PB';
     if (gb >= 1000) return fig(tb) + ' TB';
     if (gb >= 100) return Math.round(gb) + ' GB';
-    return (Math.round(gb * 10) / 10) + ' GB';
+    var r = Math.round(gb * 10) / 10;
+    return n > 0 && !r ? 'under 0.1 GB' : r + ' GB';
   }
 
-  /* Parts written in their total's unit and precision, so the line adds up as printed. The last
-     part is not rounded on its own: it is what the rounded total leaves, plus the others when
-     it is taken off (sub), else the total less them. */
-  function addUp(total, parts, sub) {
+  /* The bytes a written size stands for, so a part can be taken off the total as it reads. */
+  function shownBytes(t) {
+    var m = /^([\d.]+)\s(GB|TB|PB)/.exec(t);
+    return m ? parseFloat(m[1]) * { GB: GIB, TB: GIB * 1024, PB: GIB * 1048576 }[m[2]] : 0;
+  }
+
+  /* The line's parts. A part with a chip of its own reads as the chip does (size). A part with
+     none is written in the total's unit and precision (fit), so the line adds up as printed;
+     it is never below nothing, and one under 1 of that unit keeps its own. */
+  function frame(total) {
     var u = unitOf(total);
     var v = total / u.div;
     var k = v >= 100 ? 1 : u.name === 'GB' || v >= 10 ? 10 : 100;
-    var out = parts.slice(0, -1).map(function (b) { return Math.round(b / u.div * k); });
-    var rest = out.reduce(function (t, n) { return t + n; }, 0);
-    var whole = Math.round(Math.max(total, 0) / u.div * k);
-    out.push(sub ? rest - whole : whole - rest);
-    // A part too small to show in the total's unit keeps its own, and counts as nothing in the sum.
-    return out.map(function (n, i) {
-      return nb(n || !parts[i] ? String(n / k) + ' ' + u.name : size(parts[i]));
-    });
+    return { u: u, k: k, whole: Math.round(total / u.div * k) / k };
+  }
+
+  function fit(f, units, bytes) {
+    var n = Math.max(0, Math.round(units * f.k) / f.k);
+    return nb(n >= 1 || (n > 0 && f.u.name === 'GB') ? n + ' ' + f.u.name : size(bytes));
   }
 
   /* A size that never breaks across lines. */
@@ -1662,15 +1667,6 @@
     return box;
   }
 
-  function aboveAndRoom(p) {
-    return p[0] + ' free above what each disk keeps free, plus ' + p[1] + ' reclaimable';
-  }
-
-  function sentenceShort(p, above, keeps) {
-    var i = above ? 1 : 0;
-    return (above ? p[0] + ' spare, plus ' : '') + p[i] + ' reclaimable, less ' + p[i + 1] + ' to reach ' + keeps + ' free';
-  }
-
   function figLine() {
     var s = stats.storage;
     if (stats.mode === 'off') return 'Only what is free now: with automatic eviction off, nothing is evicted.';
@@ -1682,14 +1678,23 @@
     // A part that is nothing is said in words, never as "0 GB".
     if (blind()) return 'Free space is known, but what is reclaimable is not: no disk could be read.';
     var total = above + room - short;
-    var head = short
-      ? room
-        ? sentenceShort(addUp(total, above ? [above, room, short] : [room, short], true), above, keeps)
-        : nb(size(short)) + ' short of ' + keeps + ' free, and nothing is reclaimable'
-      : above && room ? aboveAndRoom(addUp(total, [above, room]))
-      : room ? nb(size(room)) + ' reclaimable; nothing is free above what each disk keeps free'
-      : above ? nb(size(above)) + ' free above what each disk keeps free; nothing is reclaimable'
-      : 'Nothing is free above what each disk keeps free, and nothing is reclaimable';
+    var f = frame(total);
+    var roomT = nb(size(room));
+    var per = function (t) { return shownBytes(t) / f.u.div; };
+    var head;
+    if (short && room) {
+      var shortT = above ? fit(f, short / f.u.div, short) : fit(f, per(roomT) - f.whole, short);
+      head = (above ? fit(f, f.whole + per(shortT) - per(roomT), above) + ' spare, plus ' : '') +
+        roomT + ' reclaimable, less ' + shortT + ' to reach ' + keeps + ' free';
+    } else if (short) {
+      head = nb(size(short)) + ' short of ' + keeps + ' free, and nothing is reclaimable';
+    } else if (above && room) {
+      head = fit(f, f.whole - per(roomT), above) + ' spare, plus ' + roomT + ' reclaimable';
+    } else if (room) {
+      head = roomT + ' reclaimable; nothing is spare';
+    } else {
+      head = above ? nb(size(above)) + ' spare; nothing is reclaimable' : 'Nothing is spare, and nothing is reclaimable';
+    }
     var h = heldDisks();
     if (!h.length) return head + '.';
     var others = s.disks.length - h.length;

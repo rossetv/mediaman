@@ -359,6 +359,8 @@ const scenarios = {
     const cases = {
       a: [100.2, 100.45, 0], b: [60.2, 90.4, 0], gb: [10.04, 10.04, 0],
       tb: [500.3, 499.9, 0], pb: [600 * TB, 500 * TB, 0],
+      chip: [5, 1.16 * TB, 0], chip2: [100.2, 100.45, 0], spareTB: [15, 1.2 * TB, 0],
+      shortTB: [0, 1.2 * TB, 15], tinyShort: [0.6, 0.04, 0.005], tinySpare: [0.04, 40, 0],
       mixed: [5, 40, 15], mixedRound: [10.04, 20.04, 5.04], noAbove: [0, 40.04, 15.04],
     };
     for (const [name, [above, room, short]] of Object.entries(cases)) {
@@ -367,6 +369,30 @@ const scenarios = {
       });
       await p.open();
       out[name] = p.text('.space-fig__one.is-on .space-fig__line');
+    }
+    return out;
+  },
+
+  // The line beside the Reclaimable chip over boundary sizes and a seeded spread (sizes in GB).
+  async lineSweep() {
+    const TB = 1024;
+    let seed = 7;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const sizes = [0, 0.004, 0.04, 0.6, 5, 15, 99.95, 100.45, 999.5, 1000, 1.17 * TB, 600 * TB];
+    const cases = [];
+    for (const a of sizes) for (const r of sizes) cases.push([a, r, 0], [a, r, 15]);
+    for (let i = 0; i < 40; i++) cases.push([rnd() * 3000 * rnd(), rnd() * 3000 * rnd(), rnd() < 0.5 ? 0 : rnd() * 50]);
+    const out = [];
+    for (const [above, room, short] of cases) {
+      const p = await page((s) => {
+        Object.assign(s.stats.storage, { above_keep_free_bytes: above * GB, short_of_keep_free_bytes: short * GB, reclaimable_bytes: room * GB, keep_free_bytes: 20 * GB, available_bytes: (above + room - short) * GB, disks: [s.stats.storage.disks[0]] });
+      });
+      await p.open();
+      out.push({
+        above, room, short,
+        line: p.text('.space-fig__one.is-on .space-fig__line'),
+        chip: p.text('.space-stat[data-part="room"] .space-count'),
+      });
     }
     return out;
   },

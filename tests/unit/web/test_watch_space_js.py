@@ -4,6 +4,7 @@ panel, which say what is available, what would be evicted first, and what went."
 from __future__ import annotations
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,7 @@ def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
     out = _run("figures")
     assert out["meter"] == "1.17 TB available"
     assert out["big"] == "1.17 TBavailable of 1.6 TB"
-    assert out["line"] == "5 GB free above what each disk keeps free, plus 1.17 TB reclaimable."
+    assert out["line"] == "5 GB spare, plus 1.16 TB reclaimable."
     assert out["stats"] == [
         "Stays404 GBwon’t be evicted",
         "Reclaimable1.16 TBevicted if needed",
@@ -406,23 +407,43 @@ def test_a_size_counting_up_ends_on_its_final_text_in_the_unit_it_is_in():
     assert out["pb"]["running"] == "1.30 PB"
 
 
-def test_the_figure_lines_parts_add_up_to_the_total_in_its_unit():
+def test_the_figure_lines_chipless_part_makes_up_the_total_in_its_unit():
     out = _run("partsRound")
-    above = " free above what each disk keeps free, plus "
-    assert out["a"] == f"100 GB{above}101 GB reclaimable."
-    assert out["b"] == f"60 GB{above}91 GB reclaimable."
-    # 10.0 + 10.0 would read 20, not the 20.1 the total says.
-    assert out["gb"] == f"10 GB{above}10.1 GB reclaimable."
-    # Across the terabyte and petabyte lines the parts follow the total's unit.
-    assert out["tb"] == f"0.49 TB{above}0.49 TB reclaimable."
-    assert out["pb"] == f"0.59 PB{above}0.48 PB reclaimable."
+    # The Reclaimable part reads as its chip does; the spare part is what the total leaves.
+    assert out["chip2"] == "101 GB spare, plus 100 GB reclaimable."
+    assert out["b"] == "61 GB spare, plus 90.4 GB reclaimable."
+    # 10 + 10 would read 20, not the 20.1 the total says.
+    assert out["gb"] == "10.1 GB spare, plus 10 GB reclaimable."
 
 
-def test_the_short_of_keep_free_line_is_plain_and_its_parts_add_up():
+def test_a_part_under_one_of_the_totals_unit_is_written_in_its_own():
+    out = _run("partsRound")
+    assert out["chip"] == "5 GB spare, plus 1.16 TB reclaimable."
+    assert out["spareTB"] == "15 GB spare, plus 1.2 TB reclaimable."
+    assert out["shortTB"] == "1.2 TB reclaimable, less 15 GB to reach 20 GB free."
+    assert out["pb"] == "600 TB spare, plus 500 TB reclaimable."
+
+
+def test_the_short_of_keep_free_line_uses_the_same_word_and_adds_up():
     out = _run("partsRound")
     assert out["mixed"] == "5 GB spare, plus 40 GB reclaimable, less 15 GB to reach 20 GB free."
-    # 10 + 20 - 5 is 25, as the total of 25 GB says.
     assert (
         out["mixedRound"] == "10 GB spare, plus 20 GB reclaimable, less 5 GB to reach 20 GB free."
     )
     assert out["noAbove"] == "40 GB reclaimable, less 15 GB to reach 20 GB free."
+    # Tiny sums under a gigabyte never print a negative part.
+    assert out["tinyShort"] == (
+        "0.6 GB spare, plus under 0.1 GB reclaimable, less under 0.1 GB to reach 20 GB free."
+    )
+    assert out["tinySpare"] == "under 0.1 GB spare, plus 40 GB reclaimable."
+
+
+def test_the_figure_line_agrees_with_the_reclaimable_chip_and_never_prints_a_bad_part():
+    cases = _run("lineSweep")
+    assert len(cases) > 300
+    for c in cases:
+        line = c["line"].replace("\u00a0", " ")
+        assert "-" not in line and "NaN" not in line, c
+        assert not re.search(r"(?<![\d.])0 (GB|TB|PB)", line), c
+        if c["room"]:
+            assert c["chip"].replace("\u00a0", " ") in line, c
