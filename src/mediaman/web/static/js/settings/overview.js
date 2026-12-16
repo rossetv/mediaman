@@ -102,6 +102,7 @@
   // A size the way the storage panel writes it ("1.17 TB", "5 GB"), as the panel can open over this page.
   function size(n) {
     var gb = (n || 0) / (1 << 30);
+    if (gb >= 1024 * 1000) return (gb / 1024 / 1024).toFixed(2).replace(/\.?0+$/, '') + ' PB';
     if (gb >= 1000) return (gb / 1024).toFixed(2).replace(/\.?0+$/, '') + ' TB';
     if (gb >= 100) return Math.round(gb) + ' GB';
     return (Math.round(gb * 10) / 10) + ' GB';
@@ -206,7 +207,8 @@
     disks.forEach(function (d) {
       var keep = d.keep_free_bytes || 0, gap = keep - (d.free_bytes || 0);
       kept += keep;
-      if (gap > 0) {
+      // A disk that cannot be read has no free space to fall short with.
+      if (gap > 0 && d.readable !== false) {
         short += gap;
         under += 1;
         if ((d.reclaimable_bytes || 0) < gap) uncovered += 1;
@@ -221,7 +223,8 @@
       line += (disks.length === 1 ? 'The disk is ' : 'A disk is ') + nb(size(short)) + ' under what it keeps free' +
         (uncovered ? ', more than it can reclaim' : '') + '. ';
     } else if (under > 1) {
-      line += under + ' disks are ' + nb(size(short)) + ' under what they keep free, between them' +
+      line += under + ' disks are ' + nb(size(short)) + ' under what they keep free' +
+        (uncovered === 0 || uncovered === under ? ', between them' : '') +
         (uncovered === under ? ', more than they can reclaim'
           : uncovered ? '; ' + (uncovered === 1 ? 'one' : uncovered) + ' cannot reclaim enough to cover it' : '') + '. ';
     }

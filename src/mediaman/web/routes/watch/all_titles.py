@@ -542,6 +542,8 @@ def _filtered(
 
 def _big(n: int) -> str:
     """*n* bytes as the totals here say them: a terabyte or more to two places, as the meter does."""
+    if n >= 1 << 50:
+        return f"{n / (1 << 50):.2f} PB"
     return f"{n / (1 << 40):.2f} TB" if n >= 1 << 40 else format_bytes(n)
 
 

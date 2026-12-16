@@ -80,11 +80,21 @@ class _Shape(HTMLParser):
         _stats("warn"),
         _stats("bad", storage={"would_be": True, "available_bytes": 45 * GB}),
         _stats(storage={"free_bytes": 1700 * GB, "reclaimable_bytes": 0}),
+        _stats(storage={"free_bytes": 4644 * 1024**4, "reclaimable_bytes": 0}),
         _stats(storage={"readable": False}),
         _stats(storage={"readable": False, "disks": []}),
         _stats(storage={"readable": False, "total_bytes": 0}, show_storage=False),
     ],
-    ids=["usual", "warn", "trial", "more-free-than-total", "unread", "no-paths", "no-plex"],
+    ids=[
+        "usual",
+        "warn",
+        "trial",
+        "more-free-than-total",
+        "petabytes",
+        "unread",
+        "no-paths",
+        "no-plex",
+    ],
 )
 def test_the_server_draws_the_meter_as_space_js_redraws_it(stats) -> None:
     """The first frame is the meter's final one: nothing in the bar moves once the page loads."""
