@@ -718,7 +718,7 @@
     }
     if (at.row && rec && rec.payload.batch && at.sort !== 'az') {
       var top = spotlit(rec.payload);
-      var most = PICKS_MOST - (top ? 1 : 0);
+      var most = PICKS_MOST - top.length;
       var cards = number(without(at.cards(), top).slice(0, most));
       var had = new Set(cards.map(titleOf));
       return make(function () {
@@ -727,17 +727,17 @@
           at.cards().forEach(function (c) { had.add(titleOf(c)); });
           return listed(p).filter(function (c) { return !had.has(titleOf(c)); }).slice(0, Math.max(0, most - cards.length));
         });
-      }, cards, 'rest', lead(top));
+      }, cards, 'rest', top.length ? lead(top) : null);
     }
-    var room = lead(null);
+    var room = lead([]);
     return make(function () {
       return visit().then(function (payload) {
         return payload.batch ? every() : payload;
       }).then(function (payload) {
-        fillLead(room, payload.batch ? spotlit(payload) : null);
+        fillLead(room, payload.batch ? spotlit(payload) : []);
         return payload.batch ? listed(payload) : [];
       }, function (err) {
-        fillLead(room, null);
+        fillLead(room, []);
         throw err;
       });
     }, [], 'first', room);
@@ -751,34 +751,38 @@
 
   /* ── The spotlight ── */
 
-  /* The pick shown large over the grid, or null. */
+  /* The picks shown large over the grid, the spotlight first; none without one. */
   function spotlit(payload) {
-    var id = payload.spotlight;
-    return id ? (payload.items || []).filter(function (i) { return i.pick_ref === id; })[0] || null : null;
+    var refs = payload.top_picks && payload.top_picks.length ? payload.top_picks : payload.spotlight ? [payload.spotlight] : [];
+    var items = payload.items || [];
+    return refs.map(function (ref) {
+      return items.filter(function (i) { return i.pick_ref === ref; })[0];
+    }).filter(Boolean);
   }
 
-  /* The grid's cards less the one in the spotlight. */
+  /* The grid's cards less those shown large over it. */
   function without(cards, top) {
-    if (!top) return cards;
+    if (!top.length) return cards;
+    var refs = top.map(function (t) { return t.pick_ref; });
     return cards.filter(function (c) {
       var link = c.querySelector('[data-pick-ref]');
-      return !link || link.getAttribute('data-pick-ref') !== top.pick_ref;
+      return !link || refs.indexOf(link.getAttribute('data-pick-ref')) < 0;
     });
   }
 
-  /* Where the spotlight stands over the grid: drawn at once when it is known, else its room
-     is held until it is, and given back when there is none. */
+  /* Where the picks shown large stand over the grid: drawn at once when they are known, else
+     their room is held until they are, and given back when there are none. */
   function lead(top) {
     var room = el('div', 'rec-spot-room');
     if (!watch.spotlight) return room;
-    if (top) fillLead(room, top);
+    if (top.length) fillLead(room, top);
     else room.classList.add('is-waiting', 'skel');
     return room;
   }
 
   function fillLead(room, top) {
     room.classList.remove('is-waiting', 'skel');
-    var spot = top && watch.spotlight ? watch.spotlight.node(top) : null;
+    var spot = top.length && watch.spotlight ? watch.spotlight.node(top) : null;
     if (spot) room.appendChild(spot);
     else room.remove();
   }

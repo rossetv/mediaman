@@ -681,14 +681,16 @@ def test_new_picks_on_request_turned_off_is_told_and_offers_no_refresh() -> None
     assert out["own"]["button"] in ("", None)
 
 
-def test_the_spotlight_stands_over_the_grid_with_its_reason_art_and_actions() -> None:
+def test_the_top_picks_stand_over_the_grid_with_their_reason_art_and_actions() -> None:
     out = _run("spotlight")
     # The page's first ask is the visit, and the row and the grid share it.
     assert out["visits"] == 1
     assert out["row"] == ["pick-1", "pick-2", "pick-3"]
-    assert out["grid"] == ["pick-2", "pick-3"]
+    # Those shown large are not shown again under them.
+    assert out["grid"] == ["pick-3"]
+    assert out["strip"] == ["Title pick-1Movie · 2024", "Title pick-2Movie · 2024"]
     assert (out["title"], out["titleRef"]) == ("Title pick-1", "pick-1")
-    assert out["kicker"] == "SpotlightNew"
+    assert out["kicker"] == "Top pick1 of 2New"
     assert out["reason"] == "Quiet and strange, as you like them."
     assert out["art"] == "/api/watch/img/tmdb/w1280/w.jpg"
     assert out["buttons"] == [
