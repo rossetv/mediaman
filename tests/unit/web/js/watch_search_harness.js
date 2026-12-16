@@ -3173,7 +3173,7 @@ const ASSIST = { account: 'a1', available: true, tonight: true, history: true, r
 const Q = 'a gentle heist films';
 const HELD = { ref: 'tmdb-movie-1', library_ref: 'movie-1', in_library: true, kind: 'movie', title: 'Nine Locks', year: 2021, minutes: 104, reason: 'The vault opens first time.', href: '/watch/movie/1', play_href: '/watch/play/1', poster_url: '/api/poster/1', download_state: null };
 const OTHER = { ref: 'tmdb-movie-2', library_ref: null, in_library: false, kind: 'movie', title: '<b>Thunder</b>', year: 2023, minutes: 60, reason: '<img src=x onerror=alert(1)>', href: 'javascript:alert(1)', play_href: null, poster_url: '//evil.test/p.jpg', download_state: null };
-const ANSWER = { status: 'done', owned: [HELD], others: [OTHER], chips: ['Funnier', 'Only in your library'], instead: [] };
+const ANSWER = { status: 'done', owned: [HELD], others: [OTHER], chips: ['Funnier', 'Newer'], instead: [] };
 
 /* A page with an AI. *more* changes what it knows. */
 async function asking(more, opts, opened, at) {
@@ -3695,7 +3695,7 @@ scenarios.askNarrow = async () => {
   click(p.doc, chip('Funnier')); await settle();
   await p.fail('/ask', 'limit', { limit: 5 });
   out.refused = [now(), p.doc.querySelector('.ask__note').textContent.split('.')[0]];
-  click(p.doc, chip('Only in your library')); await settle();
+  click(p.doc, chip('Newer')); await settle();
   await p.reply('POST', '/ask', { ...ANSWER, owned: [], others: [] });
   out.none = [now(), p.doc.querySelector('.ask__none').textContent];
   return out;

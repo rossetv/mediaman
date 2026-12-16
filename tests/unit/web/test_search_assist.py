@@ -839,7 +839,7 @@ class TestRefine:
 
     def test_a_chip_narrows_the_answer_and_the_chips_stay(self, amy, model, conn):
         chips = self._answered(amy, model, conn)["chips"]
-        assert chips == ["Funnier", "Only in your library"]
+        assert chips == ["Funnier"]
 
         model.items = [_title("Train Job")]
         found = _ask(amy, refine="Funnier")
@@ -848,11 +848,13 @@ class TestRefine:
         assert _ask(amy, refine="Funnier")["chips"] == chips
         assert "Funnier" in model.prompts[-1] and "Kestrel" in model.prompts[-1]
 
-    def test_only_in_your_library_needs_no_model(self, amy, model, conn):
+    def test_whether_a_title_is_held_never_offers_a_chip_or_one_that_skips_the_model(
+        self, amy, model, conn
+    ):
         self._answered(amy, model, conn)
-        found = _ask(amy, refine="Only in your library")
-        assert ([t["title"] for t in found["owned"]], found["others"]) == (["Alibi"], [])
-        assert len(model.prompts) == 1
+        assert "Only in your library" not in _ask(amy)["chips"]
+        resp = amy.post(f"{BASE}/ask", json={"q": Q, "refine": "Only in your library"})
+        assert (resp.status_code, len(model.prompts)) == (404, 1)
 
     def test_a_chip_that_was_not_offered_is_refused(self, amy, model, conn):
         self._answered(amy, model, conn)

@@ -75,16 +75,6 @@ def test_a_title_they_rated_down_is_never_one_of_the_best(amy, model, conn):
     assert found["hero"] == [0]
 
 
-def test_only_in_your_library_leaves_out_the_rows_of_none_it_holds(amy, model, conn):
-    _own(conn, 2)
-    _shaped(model)
-    _ask(amy)
-    found = _ask(amy, refine="Only in your library")
-
-    assert [(r["title"], r["refs"]) for r in found["rows"]] == [("Quiet heists", [0])]
-    assert found["hero"] == [0]
-
-
 def test_a_narrowed_answer_offers_the_rewordings_of_the_question_as_first_asked(amy, model):
     _shaped(model)
     _ask(amy)

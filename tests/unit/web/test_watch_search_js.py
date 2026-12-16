@@ -1479,7 +1479,7 @@ def test_a_chip_narrows_the_answer_and_pressed_again_gives_all_of_it_back() -> N
     whole = ["2 titles", ["Nine Locks", "<b>Thunder</b>"], []]
     assert out["back"] == [whole, 2]
     assert out["refused"] == [whole, "That’s today’s 5 AI answers"]
-    assert out["none"][1] == "Nothing here fits “Only in your library”"
+    assert out["none"][1] == "Nothing here fits “Newer”"
 
 
 def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
