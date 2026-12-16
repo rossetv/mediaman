@@ -51,7 +51,11 @@ def test_choosing_a_pick_turns_on_from_it_and_acting_on_one_does_not_stop_it() -
     # Chosen with a mouse, it waits while the mouse is on it, then goes on from there.
     assert (out["mouseChose"]["at"], out["mouseChose"]["held"]) == (1, True)
     assert out["mouseChose"]["live"] == "polite"
-    assert (out["mouseGone"]["at"], out["mouseGone"]["held"], out["mouseGone"]["running"]) == (1, False, True)
+    assert (out["mouseGone"]["at"], out["mouseGone"]["held"], out["mouseGone"]["running"]) == (
+        1,
+        False,
+        True,
+    )
     assert out["acted"] == [True, ["pick-1"]]
 
 
@@ -170,7 +174,9 @@ def test_it_waits_once_most_of_it_is_scrolled_out_of_view() -> None:
     assert (out["part"], out["most"], out["gone"]) == (True, False, True)
 
 
-def test_a_touch_holds_it_until_it_leaves_view_or_the_page_is_hidden_and_focus_in_the_pick_holds_it() -> None:
+def test_a_touch_holds_it_until_it_leaves_view_or_the_page_is_hidden_and_focus_in_the_pick_holds_it() -> (
+    None
+):
     out = _run("touchHold")
 
     assert out["tapped"]["held"] is True and out["tapped"]["live"] == "polite"
