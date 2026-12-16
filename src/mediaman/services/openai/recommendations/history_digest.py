@@ -44,6 +44,7 @@ _SECTION_BYTES = {
     # Room for a whole note in any script: a character is at most four bytes.
     "note": NOTE_MAX_LEN * 4 + 1,
     "previous": 4_000,
+    "choices": 2_000,
     "ratings": 8_000,
     "outcomes": 4_000,
     "marked": 4_000,
@@ -177,13 +178,21 @@ def _section(heading: str, lines: Sequence[str], budget: int) -> str:
 def _previous_lines(previous: dict[str, Any] | None) -> list[str]:
     if not previous:
         return []
+
+    def key(style: dict[str, Any]) -> str:
+        return f"[{_clean(style.get('key'), 40)}] " if style.get("key") else ""
+
     lines = [
-        f"- {_clean(lane.get('name'), 60)} ({lane.get('share')}%): {_clean(lane.get('loves'), 300)}"
+        f"- {key(lane)}{_clean(lane.get('name'), 60)} ({lane.get('share')}%):"
+        f" {_clean(lane.get('loves'), 300)}"
         for lane in previous.get("lanes") or []
     ]
     avoid = [_clean(a) for a in previous.get("avoid") or []]
     if avoid:
         lines.append(f"- Avoid: {'; '.join(avoid)}")
+    offers = [f"{key(o)}{_clean(o.get('name'), 60)}" for o in previous.get("offers") or []]
+    if offers:
+        lines.append(f"- Offered to try: {'; '.join(offers)}")
     return lines
 
 
@@ -194,10 +203,12 @@ def build_digest(
     *,
     previous: dict[str, Any] | None = None,
     note: str | None = None,
+    choices: Sequence[tuple[str, int]] = (),
 ) -> Digest:
     """What the model is told of *username* for their taste portrait, from their whole
-    history, held to DIGEST_MAX_BYTES. *previous* is their last portrait and *note* what they
-    added or corrected themselves."""
+    history, held to DIGEST_MAX_BYTES. *previous* is their last portrait, *note* what they
+    added or corrected themselves and *choices* the styles they chose more (1) or less (-1) of,
+    by name."""
     taste = read_taste(conn, username)
     may_send = taste.may_send
     plays = person_plays(conn, username)
@@ -216,6 +227,14 @@ def build_digest(
     sections: list[str] = []
     if note:
         sections.append(_section("Their own note", [note], _SECTION_BYTES["note"]))
+    chosen = [(_clean(name, 60), choice) for name, choice in choices]
+    sections.append(
+        _section(
+            "Styles they asked for",
+            [f"- {'More' if c > 0 else 'Less'} of: {name}" for name, c in chosen],
+            _SECTION_BYTES["choices"],
+        )
+    )
     if previous and (may_send or not previous.get("with_history")):
         lines = _previous_lines(previous)
         sections.append(_section("Their last portrait", lines, _SECTION_BYTES["previous"]))
@@ -286,6 +305,9 @@ def build_digest(
         "dismissed": sorted([kind, title] for kind, _, title, _ in dismissed),
         "asked": sorted([kind, title] for kind, title in asked),
     }
+    if chosen:
+        # Only when there are some, so a fingerprint made before choices existed still holds.
+        facts["choices"] = sorted(chosen)
     fingerprint = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
     return Digest(
         text=f"<BEGIN_PERSON_DATA>\n{body.rstrip()}\n<END_PERSON_DATA>",

@@ -179,3 +179,134 @@ def test_an_update_shows_as_on_its_way_while_it_is_made_and_no_longer(
 
     assert "Working it out" in seen[0]
     assert "data-updating" not in client.get("/api/account/taste").text
+
+
+# ── Styles ──
+
+
+def _give_styles(conn, username):
+    """A portrait whose smaller lane is listed first, with an anchor TMDB found, and an offer."""
+    found = [
+        {"title": "Salt Harbour", "tmdb_id": 11, "media_type": "movie", "poster_path": "/sh.jpg"}
+    ]
+    portrait = {
+        "lanes": [
+            {
+                "key": "cosy-crime",
+                "name": "Cosy crime",
+                "share": 20,
+                "anchors": [],
+                "loves": "Tea and alibis.",
+            },
+            {
+                "key": "quiet-sea",
+                "name": "Quiet sea stories",
+                "share": 60,
+                "anchors": ["Salt Harbour"],
+                "loves": "Long silences.",
+                "found": found,
+            },
+        ],
+        "offers": [{"key": "space-opera", "name": "Space opera", "anchors": []}],
+        "avoid": [],
+        "stretch": {"appetite": "some", "note": ""},
+        "summary": _SUMMARY,
+    }
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint)"
+        " SELECT id, ?, ?, '2026-12-03T10:00:00+00:00', 'f' FROM admin_users WHERE username = ?",
+        (json.dumps(portrait), _SUMMARY, username),
+    )
+    conn.commit()
+
+
+def _styles(client):
+    return client.get("/api/account/taste/styles").json()
+
+
+def test_a_persons_styles_list_their_lanes_by_share_then_the_offers(app, authed_client, conn):
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+
+    body = _styles(client)
+
+    assert [(s["key"], s["source"], s["choice"]) for s in body["styles"]] == [
+        ("quiet-sea", "lane", 0),
+        ("cosy-crime", "lane", 0),
+        ("space-opera", "offer", 0),
+    ]
+    assert body["styles"][0]["anchors"] == [
+        {"title": "Salt Harbour", "poster": "/api/watch/img/tmdb/w185/sh.jpg"}
+    ]
+    assert body["portrait_at"] == "2026-12-03T10:00:00+00:00"
+    assert body["thin"] is False
+
+
+def test_someone_with_no_history_has_a_thin_empty_list(app, authed_client, conn):
+    client = authed_client(app, conn, username="amy")
+
+    assert _styles(client) == {"ok": True, "styles": [], "portrait_at": None, "thin": True}
+
+
+def test_a_choice_is_kept_and_outlives_a_portrait_that_drops_its_style(
+    app, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(taste_route, "make_portrait", lambda *_a, **_k: pytest.fail("rebuilt"))
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+
+    resp = client.put("/api/account/taste/styles/quiet-sea", json={"choice": -1})
+    conn.execute("DELETE FROM taste_portraits")
+    conn.commit()
+
+    assert resp.json() == {"ok": True, "key": "quiet-sea", "choice": -1}
+    [kept] = _styles(client)["styles"]
+    assert (kept["key"], kept["name"], kept["choice"], kept["source"]) == (
+        "quiet-sea",
+        "Quiet sea stories",
+        -1,
+        "chosen",
+    )
+    assert kept["anchors"][0]["poster"] == "/api/watch/img/tmdb/w185/sh.jpg"
+
+
+def test_choosing_none_clears_the_choice(app, authed_client, conn):
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    client.put("/api/account/taste/styles/space-opera", json={"choice": 1})
+
+    client.put("/api/account/taste/styles/space-opera", json={"choice": 0})
+
+    assert all(s["choice"] == 0 for s in _styles(client)["styles"])
+    assert conn.execute("SELECT COUNT(*) FROM user_style_choices").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("body", [{"choice": 2}, {"choice": True}, {"choice": "1"}, {}])
+def test_a_choice_that_is_not_one_is_refused(app, authed_client, conn, body):
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+
+    assert client.put("/api/account/taste/styles/quiet-sea", json=body).status_code == 422
+
+
+def test_no_one_reaches_another_persons_styles(app, authed_client, conn):
+    amy = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    amy.put("/api/account/taste/styles/quiet-sea", json={"choice": 1})
+    bob = authed_client(app, conn, username="bob")
+
+    assert bob.put("/api/account/taste/styles/quiet-sea", json={"choice": -1}).status_code == 404
+    assert _styles(bob)["styles"] == []
+    assert _styles(amy)["styles"][0]["choice"] == 1
+
+
+def test_choices_are_limited_to_sixty_a_minute(app, authed_client, conn):
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+
+    codes = [
+        client.put("/api/account/taste/styles/quiet-sea", json={"choice": 1}).status_code
+        for _ in range(61)
+    ]
+
+    assert codes[:60] == [200] * 60 and codes[60] == 429
