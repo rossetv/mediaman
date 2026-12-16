@@ -350,7 +350,7 @@
    height and nothing under it moves as they turn; a strip of them runs under. Its room is held
    while it is on its way. */
 .rec-spot-room { margin-bottom: 28px; }
-.rec-spot-room.is-waiting { min-height: clamp(420px, 36vw, 580px); border-radius: var(--r-lg); }
+.rec-spot-room.is-waiting { min-height: clamp(444px, 36vw, 580px); border-radius: var(--r-lg); }
 .rec-spot {
   --spot-pad: clamp(4px, 1.4vw, 24px);
   --spot-fade: 250ms;
@@ -359,7 +359,7 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  min-height: clamp(420px, 36vw, 580px);
+  min-height: clamp(444px, 36vw, 580px);
 }
 .rec-spot__arts {
   position: absolute;
@@ -467,15 +467,20 @@
 .rec-spot__tab.is-on .rec-spot__thumb img { opacity: 1; }
 @media (hover: hover) { .rec-spot__tab:hover .rec-spot__thumb img { opacity: .9; } }
 .rec-spot__words { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.rec-spot__name { overflow: hidden; font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; }
+/* Whole, on as many lines as it takes: a title cut short is a different title. */
+.rec-spot__name { font-size: 13px; font-weight: 600; line-height: 1.3; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }
 .rec-spot__sub { overflow: hidden; font-size: 12px; line-height: 1.3; color: var(--t3); white-space: nowrap; text-overflow: ellipsis; }
-/* Where a name beside its picture would be cut to a letter or two, it goes under it, on up to
-   three lines. */
+/* Where a name beside its picture would be squeezed to a word a line, it goes under it, and the
+   hero is as tall as its words and strip. */
 @media (min-width: 600px) and (max-width: 1199.98px) {
-  .rec-spot-room.is-waiting,
-  .rec-spot--deck { min-height: 560px; }
+  .rec-spot-room.is-waiting { min-height: 503px; }
+  .rec-spot--deck { min-height: 0; }
   .rec-spot__tab { grid-template-columns: minmax(0, 1fr); align-content: start; align-items: start; row-gap: 8px; padding: 8px 8px 16px; }
-  .rec-spot__name { display: -webkit-box; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+  .rec-spot__thumb { width: 100%; max-height: 72px; }
+}
+/* Narrower, the words beside the poster take a line or two more. */
+@media (min-width: 600px) and (max-width: 699.98px) {
+  .rec-spot-room.is-waiting { min-height: 553px; }
 }
 /* How long the pick shown has left: it fills while it stands, holds while the person is on it,
    and is full once they have taken over. */

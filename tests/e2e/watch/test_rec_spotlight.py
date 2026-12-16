@@ -310,13 +310,22 @@ _STRIP = """() => [...document.querySelectorAll('.rec-spot__tab')].map((t) => {
 })"""
 
 
+# Long titles, as real picks have, in place of the first two names of the strip.
+_LONG_NAMES = """() => {
+  const names = document.querySelectorAll('.rec-spot__name');
+  names[0].textContent = 'The Lord of the Rings: The Return of the King';
+  names[1].textContent = 'Everything Everywhere All at Once';
+}"""
+
+
 @pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
-def test_each_name_in_the_strip_reads_in_full_where_it_is_narrow(
+def test_each_name_in_the_strip_reads_in_full_however_long_at_any_width(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page = _open(browser, watch_state, "768")
     try:
-        for width, height in ((600, 900), (768, 1024), (1024, 768)):
+        page.evaluate(_LONG_NAMES)
+        for width, height in ((600, 900), (768, 1024), (1024, 768), (1200, 800), (1280, 800)):
             page.set_viewport_size({"width": width, "height": height})
             capture.settle(page)
             tabs = page.evaluate(_STRIP)
