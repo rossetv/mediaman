@@ -19,7 +19,13 @@ from mediaman.services.ai import claude
 from mediaman.services.infra import ConfigDecryptError, SafeHTTPError, SSRFRefused
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.recommendations import mix, personal, prompts, user_picks
+from mediaman.services.openai.recommendations import (
+    fit_review,
+    mix,
+    personal,
+    prompts,
+    user_picks,
+)
 from mediaman.services.openai.recommendations.reasons import SHARED_WHY
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
@@ -527,6 +533,7 @@ class TestRefresh:
         monkeypatch.setattr(own, "build_plex_from_db", lambda *_a: None)
         monkeypatch.setattr(prompts, "ask", call)
         monkeypatch.setattr(mix, "ask", call)
+        monkeypatch.setattr(fit_review, "ask", lambda *_a, **_k: [])
         monkeypatch.setattr("mediaman.services.media_meta.omdb.fetch_ratings", lambda *_a, **_k: {})
         monkeypatch.setattr(
             FakeTmdb,

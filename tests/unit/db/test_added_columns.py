@@ -591,3 +591,25 @@ def test_old_users_and_sessions_gain_the_email_choices_unset_and_on(tmp_path):
     session = conn.execute("SELECT email_prompt_done FROM admin_sessions").fetchone()
     assert session["email_prompt_done"] == 0
     conn.close()
+
+
+def test_an_older_database_gains_the_fit_of_each_pick_and_keeps_its_picks(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = init_db(path)
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('amy','h','2020')"
+    )
+    conn.execute(
+        "INSERT INTO user_picks (username, title, media_type, batch_id, created_at)"
+        " VALUES ('amy', 'T', 'movie', '2026-01-01', '2026')"
+    )
+    for column in ("fit_score", "fit_parts", "fit_at"):
+        conn.execute(f"ALTER TABLE user_picks DROP COLUMN {column}")
+    conn.commit()
+    conn.close()
+
+    conn = init_db(path)
+
+    row = conn.execute("SELECT title, fit_score, fit_parts, fit_at FROM user_picks").fetchone()
+    assert tuple(row) == ("T", None, None, None)
+    conn.close()
