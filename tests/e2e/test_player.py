@@ -4,6 +4,8 @@ Plex that the TV tests serve."""
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
 from urllib.parse import urlsplit
 
 import pytest
@@ -95,6 +97,59 @@ def test_a_film_frozen_as_it_starts_in_the_web_player_is_stepped_on_and_plays(
             raise AssertionError(
                 f"the film never played past 1s:\n{page.evaluate(VIDEO_STATE)}"
             ) from None
+        assert errors == []
+    finally:
+        context.close()
+
+
+# Where amy left the film off: past a second in, so a step from its very start is told apart.
+LEFT_OFF_S = 2.0
+
+
+def test_a_film_resumed_in_the_web_player_is_not_stepped_on_before_hls_js_seeks_to_its_place(
+    browser, mediaman
+):
+    conn = sqlite3.connect(mediaman.data / "mediaman.db")
+    with conn:
+        conn.execute(
+            "INSERT INTO watch_progress (username, rating_key, media_item_id, position_s,"
+            " duration_s, updated_at) VALUES ('amy', ?, ?, ?, 6000, '2026-12-12T10:00:00+00:00')",
+            (test_tv.FILM, test_tv.FILM, LEFT_OFF_S),
+        )
+    conn.close()
+    context = browser.new_context(viewport=VIEWPORT)
+    try:
+        amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
+        context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script(VIDEO_LOG)
+        page.add_init_script(test_tv._frozen_at_start("late"))
+        page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}?resume=1")
+        page.wait_for_function(PLAYS_OR_WAITS)
+        if page.is_visible(".player-start"):
+            page.click(".player-start")
+        try:
+            page.wait_for_function(
+                f"() => document.querySelector('.player-video').currentTime > {LEFT_OFF_S + 0.3}",
+                timeout=20000,
+            )
+        except PlaywrightTimeoutError:
+            raise AssertionError(
+                f"the film never played on from its place:\n{page.evaluate(VIDEO_STATE)}"
+            ) from None
+        log = page.evaluate("() => __videoLog")
+        # hls.js may seek over the gap at the film's very start; nothing else may move it from
+        # its place. (Chromium names no page script for a seek the page makes from a timer.)
+        steps = [
+            line
+            for line in log
+            if (seek := re.search(r"seek to ([\d.]+) by (\S+)", line))
+            and "/vendor/hls/" not in seek[2]
+            and abs(float(seek[1]) - LEFT_OFF_S) >= 1
+        ]
+        assert steps == [], "\n".join(log)
         assert errors == []
     finally:
         context.close()
