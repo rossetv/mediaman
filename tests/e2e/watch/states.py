@@ -99,6 +99,8 @@ _TABLES = (
     "recommended_visits",
     "taste_portraits",
     "taste_portrait_runs",
+    "user_style_choices",
+    "user_taste_chat",
     "user_pick_opens",
     "user_picks",
     "suggestions",
@@ -1236,16 +1238,40 @@ def _ai_budget_near(conn: sqlite3.Connection, world: World) -> None:
 NEW_PORTRAIT: dict[str, Any] = {
     "lanes": [
         {
+            "key": "slow-burn-coastal-drama",
             "name": "Quiet seafaring stories",
             "share": 60,
             "anchors": ["The Long Coast"],
             "loves": "Boats, weather and people who say little.",
         },
         {
+            "key": "gentle-period-comedy",
             "name": "Gentle period comedy",
             "share": 40,
             "anchors": ["Bramble & Finch"],
             "loves": "Dry wit and warm ensembles.",
+        },
+    ],
+    "offers": [
+        {
+            "key": "lantern-lit-mysteries",
+            "name": "Lantern-lit mysteries",
+            "anchors": ["Echoes of Aldermoor", "The Honest Forger"],
+        },
+        {
+            "key": "night-crossings",
+            "name": "Night crossings",
+            "anchors": ["Quarter Past Midnight", "The Last Ferry to Orsay"],
+        },
+        {
+            "key": "orchard-romance",
+            "name": "Orchard-country romance",
+            "anchors": ["Orchard Hours", "Midnight at the Orchard"],
+        },
+        {
+            "key": "clockwork-capers",
+            "name": "Clockwork capers",
+            "anchors": ["The Clockmaker's Apprentice", "Copper Lane"],
         },
     ],
     "avoid": ["Horror of any kind"],
@@ -1254,29 +1280,81 @@ NEW_PORTRAIT: dict[str, Any] = {
 }
 
 
+def _found(*titles: str) -> list[dict[str, Any]]:
+    """Anchors of a style as the fake TMDB knows them: a show by its name, else a film."""
+    found = []
+    for title in titles:
+        if any(s.title == title for s in lib.SHOWS):
+            kind, tmdb_id = "tv", show_tmdb(title_ids(f"{title} · Season 1")[1] or 0)
+        else:
+            kind, tmdb_id = "movie", title_ids(title)[0] or 0
+        found.append(
+            {
+                "title": title,
+                "tmdb_id": tmdb_id,
+                "media_type": kind,
+                "poster_path": f"/poster-{kind}-{tmdb_id}.jpg",
+            }
+        )
+    return found
+
+
+def _style(key: str, name: str, *anchors: str) -> dict[str, Any]:
+    return {"key": key, "name": name, "anchors": list(anchors), "found": _found(*anchors)}
+
+
 def _taste(conn: sqlite3.Connection, world: World) -> None:
     """amy's taste portrait, made two days ago from the two titles she played, with a note of
-    her own; bob has played a little and has none yet."""
+    her own, its styles' anchors found in TMDB, and styles offered to try; bob has played a
+    little and has none yet."""
     portrait = {
         "lanes": [
             {
-                "name": "Slow-burn coastal drama",
+                **_style(
+                    "slow-burn-coastal-drama",
+                    "Slow-burn coastal drama",
+                    "The Long Coast",
+                    "Salt and Ember",
+                ),
                 "share": 45,
-                "anchors": ["The Long Coast", "Salt and Ember"],
                 "loves": "Weather-beaten places, long silences and families keeping secrets.",
             },
             {
-                "name": "Gentle period comedy",
+                **_style(
+                    "gentle-period-comedy",
+                    "Gentle period comedy",
+                    "Bramble & Finch",
+                    "Fourteen Summers",
+                ),
                 "share": 30,
-                "anchors": ["Bramble & Finch", "Fourteen Summers"],
                 "loves": "Dry wit, warm ensembles and stakes that stay small.",
             },
             {
-                "name": "Clever heists",
+                **_style("clever-heists", "Clever heists", "Brass Sparrow"),
                 "share": 25,
-                "anchors": ["Brass Sparrow"],
                 "loves": "Plans laid out with care, then watching them go wrong.",
             },
+        ],
+        "offers": [
+            _style(
+                "lantern-lit-mysteries",
+                "Lantern-lit mysteries",
+                "Echoes of Aldermoor",
+                "The Honest Forger",
+            ),
+            _style(
+                "night-crossings",
+                "Night crossings",
+                "Quarter Past Midnight",
+                "The Last Ferry to Orsay",
+            ),
+            _style("orchard-romance", "Orchard-country romance", "Orchard Hours", "Silver Fathom"),
+            _style(
+                "clockwork-capers",
+                "Clockwork capers",
+                "The Clockmaker's Apprentice",
+                "Copper Lane",
+            ),
         ],
         "avoid": ["Gore and jump scares", "Long fantasy sagas"],
         "stretch": {
