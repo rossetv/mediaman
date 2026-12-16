@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -669,7 +670,12 @@ def test_picks_asked_for_while_picks_are_being_made_are_made_after_them(monkeypa
         assert runs == [0, 1]
     finally:
         let_go.set()
-        running.shutdown(wait=False)
+        # Stopping while the scheduler thread is still clearing away a job it has just
+        # started makes that thread raise, so let it finish first.
+        deadline = time.monotonic() + 5
+        while running.get_job("picks_soon") is not None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        running.shutdown(wait=True)
 
 
 def test_no_picks_are_asked_for_where_no_scheduler_runs(monkeypatch):
