@@ -438,7 +438,7 @@
     var at = 0; // the pick shown
     var art = 0; // the picture shown, which follows once its own has come
     var running = !reduce.matches;
-    var held = { over: false, focus: false, away: false, hidden: !!document.hidden, covered: false };
+    var held = { over: false, focus: false, away: false, hidden: !!document.hidden, covered: false, touch: false };
     var drawn = null; // whether Pause shows Pause or Play
     var over = window.MutationObserver ? new window.MutationObserver(function () { hold('covered', covered()); }) : null;
     var watching = false;
@@ -499,7 +499,7 @@
       wake(at);
       wake((at + 1) % count);
       if (art !== at) showArt(at);
-      var still = held.over || held.focus || held.away || held.hidden || held.covered;
+      var still = held.over || held.focus || held.away || held.hidden || held.covered || held.touch;
       box.classList.toggle('is-running', running);
       box.classList.toggle('is-held', running && still);
       // Only a turn the person makes is read out: one while it turns by itself is not.
@@ -543,13 +543,20 @@
       held[what] = on;
       paint();
     }
-    // A touch has no leaving: only a mouse resting on it holds it.
+    // A touch has no leaving: a mouse resting on it holds it, and a touch holds it until it leaves view or the page is hidden.
+    box.addEventListener('pointerdown', function (e) { if (e.pointerType === 'touch' || e.pointerType === 'pen') hold('touch', true); });
     box.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') hold('over', true); });
     box.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') hold('over', false); });
-    // Only the focus of keys holds it: the one a click leaves would keep it still once the mouse has gone.
-    box.addEventListener('focusin', function (e) { hold('focus', e.target.matches(':focus-visible')); });
+    // The focus of keys holds it, and so does any focus in the pick shown, which would be lost as it turned.
+    // The one a click leaves on the tabs would keep it still once the mouse has gone.
+    box.addEventListener('focusin', function (e) {
+      hold('focus', e.target.matches(':focus-visible') || parts[at].slide.node.contains(e.target));
+    });
     box.addEventListener('focusout', function (e) { if (!box.contains(e.relatedTarget)) hold('focus', false); });
-    function seen() { hold('hidden', !!document.hidden); }
+    function seen() {
+      if (document.hidden) held.touch = false;
+      hold('hidden', !!document.hidden);
+    }
     function motion() {
       if (reduce.matches) running = false;
       paint();
@@ -559,7 +566,9 @@
     var sight = null;
     if (window.IntersectionObserver) {
       sight = new window.IntersectionObserver(function (es) {
-        hold('away', es[es.length - 1].intersectionRatio < IN_VIEW);
+        var away = es[es.length - 1].intersectionRatio < IN_VIEW;
+        if (away) held.touch = false;
+        hold('away', away);
       }, { threshold: IN_VIEW });
       sight.observe(box);
     }

@@ -170,6 +170,17 @@ def test_it_waits_once_most_of_it_is_scrolled_out_of_view() -> None:
     assert (out["part"], out["most"], out["gone"]) == (True, False, True)
 
 
+def test_a_touch_holds_it_until_it_leaves_view_or_the_page_is_hidden_and_focus_in_the_pick_holds_it() -> None:
+    out = _run("touchHold")
+
+    assert out["tapped"]["held"] is True and out["tapped"]["live"] == "polite"
+    assert out["backInView"]["held"] is False and out["backInView"]["live"] == "off"
+    assert out["pen"] is True and out["afterHidden"] is False
+    assert out["mouseDown"] is False
+    assert out["slideFocus"]["held"] is True and out["slideFocus"]["live"] == "polite"
+    assert out["slideFocusGone"] is False
+
+
 def test_menus_are_watched_only_while_it_turns_and_again_once_played() -> None:
     out = _run("menuWatch")
 

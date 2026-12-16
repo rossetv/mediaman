@@ -309,6 +309,38 @@ const scenarios = {
     return { part: seen(0.2), most: seen(0.8), gone: seen(0) };
   },
 
+  // A touch or pen inside it holds it until it is scrolled out of view or the page is hidden; focus
+  // left in the pick shown holds it too, so it is never lost to a turn.
+  async touchHold() {
+    const out = {};
+    let p = load();
+    const sight = (ratio) => p.sights.forEach((fn) => fn([{ intersectionRatio: ratio }]));
+    const tab = p.box.querySelectorAll('.rec-spot__tab')[1];
+    fire(p.doc, tab, 'pointerdown', { pointerType: 'touch' });
+    out.tapped = state(p);
+    sight(0.1);
+    sight(0.9);
+    out.backInView = state(p);
+    fire(p.doc, tab, 'pointerdown', { pointerType: 'pen' });
+    out.pen = state(p).held;
+    p.doc.hidden = true;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn({}));
+    p.doc.hidden = false;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn({}));
+    out.afterHidden = state(p).held;
+    fire(p.doc, p.box, 'pointerdown', { pointerType: 'mouse' });
+    out.mouseDown = state(p).held;
+
+    p = load();
+    const btn = p.box.querySelector('.rec-spot__slide.is-on .rec-spot__trailer');
+    btn.matches = (sel) => sel !== ':focus-visible' && Object.getPrototypeOf(btn).matches.call(btn, sel);
+    fire(p.doc, btn, 'focusin');
+    out.slideFocus = state(p);
+    fire(p.doc, btn, 'focusout', { relatedTarget: p.doc.body });
+    out.slideFocusGone = state(p).held;
+    return out;
+  },
+
   // The watch on menus over the page is kept only while it turns by itself.
   async menuWatch() {
     const p = load();
