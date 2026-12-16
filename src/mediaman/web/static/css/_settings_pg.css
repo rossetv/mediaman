@@ -220,16 +220,42 @@
    to the input's right edge, not the parent column's. */
 .setg-pg .inp-wrap { position: relative; display: block; width: 100%; max-width: 420px; }
 .setg-pg .inp-wrap .inp { padding-right: 66px; }
-.setg-pg .inp-reveal {
+.setg-pg .inp-secret.is-replacing .inp { padding-right: 132px; }
+.setg-pg .inp-secret-acts {
   position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  display: flex; align-items: center; gap: 2px;
+}
+.setg-pg :is(.inp-reveal, .inp-cancel, .inp-replace, .inp-remove) {
+  position: relative;
   padding: 5px 10px; font-size: 11px; color: var(--t3);
   border-radius: var(--r-pill); background: transparent;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 @media (hover: hover) {
-  .setg-pg .inp-reveal:hover { color: var(--t1); background: var(--rgba-overlay-sm); }
+  .setg-pg :is(.inp-reveal, .inp-cancel, .inp-replace, .inp-remove):hover { color: var(--t1); background: var(--rgba-overlay-sm); }
 }
-.setg-pg .inp-reveal:active { color: var(--t1); background: var(--rgba-overlay-lg); }
+.setg-pg :is(.inp-reveal, .inp-cancel, .inp-replace, .inp-remove):active { color: var(--t1); background: var(--rgba-overlay-lg); }
+.setg-pg .inp-replace { color: var(--accent-text); }
+/* A saved secret stands in the input's box as a word, with Replace and Remove; Replace brings
+   the empty input, with Cancel to go back. */
+.setg-pg .inp-saved,
+.setg-pg .inp-cancel { display: none; }
+.setg-pg .inp-secret.is-saved:not(.is-replacing) > :is(.inp, .inp-secret-acts) { display: none; }
+.setg-pg .inp-secret.is-saved:not(.is-replacing) > .inp-saved {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 40px; padding: 0 6px 0 8px;
+  border: 1px solid var(--hair); border-radius: var(--r-sm); background-color: var(--s2);
+}
+.setg-pg .inp-secret.is-replacing .inp-cancel { display: inline-block; }
+.setg-pg .inp-saved .inp-secret-acts { position: static; transform: none; }
+.setg-pg .inp-saved-st {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px 3px 8px; border-radius: var(--r-pill);
+  font-size: 12px; font-weight: 500; color: var(--t2); background: var(--rgba-overlay-sm);
+}
+.setg-pg .inp-saved-ico { width: 11px; height: 11px; vertical-align: 0; color: var(--t3); }
+.setg-pg .inp-secret.is-swapped > :is(.inp, .inp-saved) { animation: inp-secret-in var(--dur) var(--ease-out); }
+@keyframes inp-secret-in { from { opacity: 0; } }
 .setg-pg .fld { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .setg-pg .fld-lbl {
   font-size: 13px; font-weight: 500; color: var(--t2);
@@ -397,7 +423,8 @@
   .setg-pg .setg-row select.inp,
   .setg-pg .setg-row input[type="time"].inp,
   .setg-pg .thresh-field .inp--num { font-size: 16px; }
-  .setg-pg .inp-reveal::before { content: ""; position: absolute; inset: -9px -4px; }
+  .setg-pg :is(.inp-reveal, .inp-cancel, .inp-replace, .inp-remove)::before { content: ""; position: absolute; inset: -9px -4px; }
+  .setg-pg .inp-secret.is-saved:not(.is-replacing) > .inp-saved { min-height: 44px; }
   /* Helper-text links: the extra height goes below the line, not onto the input above. */
   .setg-pg .fld-sub a,
   .setg-pg .setg-row-sub a { position: relative; }

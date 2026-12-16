@@ -233,11 +233,6 @@
     var typed = typedKey(p);
     var using = inUse();
 
-    var saved = box.querySelector('.ai2-saved');
-    if (saved) saved.hidden = !(has && !changed && el.value.trim());
-    var reveal = box.querySelector('.inp-reveal');
-    if (reveal) reveal.hidden = !typed;
-
     var btn = box.querySelector('[data-ai-key-btn]');
     var kind, words, off = false;
     if (busy[p] === 'saving') { kind = 'btn btn--primary'; words = 'Saving…'; off = true; }
@@ -265,7 +260,7 @@
     } else if (using !== p && savedProvider() !== p) {
       note = { cls: 'is-quiet', parts: ['Saved and ready. ' + NAMES[p] + ' takes over when you save.'] };
     } else {
-      note = { cls: 'is-quiet', parts: ['Saved. Paste a new key to replace it, from ', link(p), '.'] };
+      note = { cls: 'is-quiet', parts: ['Saved. Replace it with a new key from ', link(p), '.'] };
     }
     var line = box.querySelector('.ai2-note');
     var sig = note.cls + '|' + note.parts.map(function (x) { return typeof x === 'string' ? x : x.textContent; }).join('');

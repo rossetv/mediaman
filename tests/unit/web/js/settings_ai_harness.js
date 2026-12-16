@@ -16,7 +16,8 @@ function load(spec) {
   // As the page gives it: an input's value is what was saved until it is typed over.
   doc.body.querySelectorAll('[hidden]').forEach((el) => { el.hidden = true; });
   doc.body.querySelectorAll('input').forEach((el) => {
-    el.value = el.getAttribute('value') || '';
+    // A saved secret is read as '****', as settings/toggles.js has its field.
+    el.value = el.closest('.inp-secret.is-saved') ? '****' : el.getAttribute('value') || '';
     el.defaultValue = el.value;
   });
   const saved = {};

@@ -79,13 +79,7 @@
 .ai2-key-row { display: flex; align-items: center; gap: 8px; }
 .setg-pg .ai2-key-row .inp-wrap { flex: 1 1 auto; max-width: none; }
 .setg-pg .ai2-key-row .inp { min-height: 44px; max-width: none; background-color: var(--s2); border-color: var(--hair-strong); }
-.setg-pg .ai2-key-row .inp-reveal[hidden] { display: none; }
-/* A saved key stands as the mask; the word says what it is, where Show stands once a key is typed. */
-.ai2-saved {
-  position: absolute; top: 50%; right: 14px; transform: translateY(-50%);
-  font-size: 13px; color: var(--t3); pointer-events: none;
-}
-.ai2-saved[hidden] { display: none; }
+.setg-pg .ai2-key-row .inp-secret.is-saved:not(.is-replacing) > .inp-saved { min-height: 44px; border-color: var(--hair-strong); }
 .setg-pg .ai2-key-row .btn { flex: none; min-height: 44px; padding: 0 18px; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .setg-pg .ai2-key-row .btn[aria-disabled="true"] { opacity: .45; cursor: default; }
 .setg-pg .ai2-key-row .btn-test { flex: none; min-height: 44px; padding: 0 18px; font-size: 14px; border-color: transparent; background: var(--s4); }
