@@ -130,12 +130,17 @@ def test_best_for_you_goes_by_rank_with_unranked_picks_after_newest_first() -> N
     order = ["P3", "Apple", "P1", "P2", "P5"]
     assert _run("picksBest") == {
         "best": {"things": order, "at": "/all/recommended"},
-        "latest": {"things": ["P1", "P2", "P3", "Apple", "P5"], "at": "/all/recommended?sort=added"},
+        "latest": {
+            "things": ["P1", "P2", "P3", "Apple", "P5"],
+            "at": "/all/recommended?sort=added",
+        },
         "again": {"things": order, "at": "/all/recommended"},
     }
 
 
-def test_best_for_you_opened_from_the_row_shows_its_picks_by_rank_at_once_then_the_rest_among_them() -> None:
+def test_best_for_you_opened_from_the_row_shows_its_picks_by_rank_at_once_then_the_rest_among_them() -> (
+    None
+):
     assert _run("picksBestFromRow") == {
         "first": ["P2", "P1"],
         "after": ["P2", "P3", "P1", "Apple"],
