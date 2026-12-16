@@ -5,6 +5,7 @@ however long the server takes to answer the panel's own asking."""
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 
@@ -48,6 +49,10 @@ _WATCH_OPEN = """() => {
 }"""
 
 
+def _answer_of(path: str) -> Any:
+    return lambda response: urlparse(response.url).path == path
+
+
 def _frames(page: Any) -> list[dict[str, Any]]:
     page.wait_for_function("() => window.__frames.done", timeout=5000)
     return page.evaluate("() => window.__frames.seen")
@@ -63,12 +68,18 @@ def test_the_downloads_panel_first_draws_the_rows_it_settles_on(
     )
     page = context.new_page()
     try:
-        page.goto(f"{watch_state.url}/")
+        # Opened once what the panel reads ahead is in, as it is by the time a person reaches it.
+        with (
+            page.expect_response(_answer_of("/api/downloads")),
+            page.expect_response(_answer_of("/api/downloads/coming-up")),
+        ):
+            page.goto(f"{watch_state.url}/")
         capture.settle(page)
         page.evaluate(_SLOW_ASKING)
         page.evaluate(_WATCH_OPEN)
         page.click(".dl-chip")
         seen = _frames(page)
+        assert seen[0]["rows"] and not seen[0]["note"]
         settled = seen[-1]
         assert [frame for frame in seen if frame != settled] == []
         searched = next(r for r in settled["rows"] if r["text"].startswith(SEARCHED[0]))

@@ -197,8 +197,21 @@ def test_shut_the_panel_reads_ahead_as_the_pill_s_downloads_change_and_opens_dra
     assert "/api/downloads" not in out["whileOpen"]
 
 
-def test_the_panel_draws_the_small_poster() -> None:
-    assert _run("small")["after"][0] == "/api/poster/9?w=100"
+def test_the_panel_draws_the_small_poster_from_the_pill_and_the_same_from_its_own_answer() -> None:
+    out = _run("small")
+    assert out["before"] == ["/api/poster/9?w=100"]
+    assert out["after"][0] == out["before"][0]
+
+
+def test_shut_the_panel_reads_a_stale_answer_again_and_as_the_pointer_comes_to_the_pill() -> None:
+    out = _run("aheadAgain")
+    assert (out["fresh"], out["stale"]) == (0, 1)
+    assert (out["hoveredSoon"], out["hovered"], out["focused"]) == (0, 1, 1)
+
+
+def test_shut_the_panel_waits_a_while_after_a_failed_read() -> None:
+    out = _run("aheadAgain")
+    assert (out["failed"], out["soonAfter"], out["muchLater"]) == (1, 0, 1)
 
 
 def test_a_download_with_no_small_poster_is_drawn_with_its_poster() -> None:

@@ -11,6 +11,9 @@
   'use strict';
 
   var POLL_MS = 3000;
+  var STALE_MS = 60000; // a held answer older than this is read again while the panel is shut
+  var FAIL_MS = 10000; // after a failed read ahead, the first wait before the next; it doubles
+  var FAIL_MAX_MS = 300000;
   // A read nobody asked for never takes the page to the sign-in.
   var QUIET = { stay: true };
   var DAY_MS = 86400000;
@@ -29,6 +32,9 @@
   var page = null; // the last /api/downloads answer, kept from one opening to the next
   var coming = null; // the last Coming up, or null while unread
   var ahead = ''; // the pill's downloads as they were when *page* was read
+  var aheadAt = 0; // when *page* was read
+  var failWait = 0; // how long a read ahead that failed waits, while they fail
+  var retryAt = 0; // no read ahead before this
   var reading = false; // a read ahead is under way
   var comingAhead = false; // Coming up has been read ahead, once a page
   var failed = false;
@@ -451,6 +457,8 @@
       if (mine !== opening) return;
       page = answer;
       ahead = signOf(window.MM.downloading && window.MM.downloading.last());
+      aheadAt = Date.now();
+      failWait = retryAt = 0;
       failed = false;
       heard.forEach(function (id) { delete again[id]; });
     }, function () {
@@ -468,10 +476,12 @@
     return JSON.stringify([known && known.outage, items.map(function (i) { return [i.key, i.state]; })]);
   }
 
-  /* Read while the panel is shut: at first, and again whenever the pill's downloads come or go or
-     change state, so that what it opens on is the full answer, and is that of the moment. */
-  function readAhead(known) {
-    if (list || reading || !document.getElementById('dl-pop')) return;
+  /* Read while the panel is shut: at first, again whenever the pill's downloads come or go or
+     change state or the answer held is a minute old, and as the pointer or the focus comes to the
+     pill, so that what it opens on is the full answer, and is that of the moment. An answer read
+     within *within* ms is not read again. */
+  function readAhead(known, within) {
+    if (list || reading || !document.getElementById('dl-pop') || Date.now() < retryAt) return;
     var sign = signOf(known);
     if (coming === null && !comingAhead) {
       comingAhead = true;
@@ -479,14 +489,19 @@
         if (coming === null) coming = Array.isArray(answer && answer.items) ? answer.items : [];
       }, function () { /* read when it opens */ });
     }
-    if (sign === ahead) return;
+    if (sign === ahead && Date.now() - aheadAt < (within || STALE_MS)) return;
     reading = true;
     var mine = opening;
     window.MM.api.get('/api/downloads', QUIET).then(function (answer) {
       if (mine !== opening) return;
       page = answer;
       ahead = sign;
-    }, function () { /* read when it opens */ }).then(function () {
+      aheadAt = Date.now();
+      failWait = retryAt = 0;
+    }, function () {
+      failWait = Math.min(FAIL_MAX_MS, Math.max(FAIL_MS, failWait * 2));
+      retryAt = Date.now() + failWait;
+    }).then(function () {
       reading = false;
       // The pill may have heard more while this was read.
       if (mine === opening && ahead === sign) readAhead(window.MM.downloading.last());
@@ -549,6 +564,12 @@
     if (list) draw();
     else readAhead(known);
   });
+
+  // About to be opened, maybe: what it holds is brought up to date, unless it was just read.
+  function nearPill(e) {
+    if (!list && e.target && e.target.closest && e.target.closest('.dl-chip')) readAhead(window.MM.downloading && window.MM.downloading.last(), POLL_MS);
+  }
+  ['pointerover', 'pointerdown', 'focusin'].forEach(function (type) { document.addEventListener(type, nearPill, true); });
 
   // An abandon or a retry elsewhere changes what is listed.
   document.addEventListener('mediaman:downloads:refresh', function () { if (list) { window.clearTimeout(timer); ask(); } });
