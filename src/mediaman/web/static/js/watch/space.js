@@ -1512,7 +1512,7 @@
     }
     var s = stats.storage;
     var shape = JSON.stringify([stats.show_storage, s.readable, s.configured, ORDER.map(function (k) { return !!s.kinds[k]; }),
-      s.readable ? barKinds() : [], s.disks.map(function (d) { return d.key; }), !!stats.last_evicted]);
+      s.readable ? barKinds() : [], s.disks.map(function (d) { return d.key; }), !!stats.last_evicted, s.free_bytes > 0]);
     if (shape !== storageShape) {
       storageShape = shape;
       redraw(pane, drawStorage);
@@ -1587,7 +1587,8 @@
     var track = el('div', 'space-bar__track');
     bar.append(track);
     bar.addEventListener('click', pressBar, true);
-    barKinds().concat(['free']).forEach(function (k, i, list) {
+    // Free is left out at 0, as an outline with nothing in it would read as a stub.
+    barKinds().concat(s.free_bytes > 0 ? ['free'] : []).forEach(function (k, i, list) {
       var cls = 'space-seg space-seg--' + k + ' space-c--' + (k === 'movie' ? 'movies' : k) + (i === 0 ? ' space-seg--first' : '') + (i === list.length - 1 ? ' space-seg--last' : '');
       var b;
       if (k === 'free') {

@@ -919,7 +919,7 @@ def test_the_bar_s_free_part_has_the_same_edge_as_its_key() -> None:
 
 
 def test_the_bar_s_free_part_keeps_a_width_that_reads_as_a_part_not_a_letter() -> None:
-    assert float(style(".space-seg--free", SPACE)["min-width"].removesuffix("px")) >= 24
+    assert float(style(".space-seg--free", SPACE)["min-width"].removesuffix("px")) >= 44
 
 
 def test_stuck_tools_hold_their_field_s_and_pills_words_over_the_cards_passing_under() -> None:

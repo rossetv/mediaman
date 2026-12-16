@@ -99,6 +99,36 @@ def _near(a: tuple[int, ...], b: tuple[int, ...]) -> bool:
     return max(abs(x - y) for x, y in zip(a, b, strict=True)) <= 12
 
 
+def _no_free(s: Stats) -> None:
+    s["kinds"]["other"]["size_bytes"] += s["free_bytes"]
+    s["free_bytes"] = 0
+
+
+_TRACK = """() => { const t = document.querySelector('.space-bar__track').getBoundingClientRect();
+  return { right: t.right, parts: [...document.querySelectorAll('.space-bar .space-seg')].map(e => {
+    const r = e.getBoundingClientRect(); return [e.dataset.k, r.right, r.width]; }) }; }"""
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_a_thin_free_part_is_a_pill_and_no_free_part_is_drawn_at_zero(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    for case in (_slivers, _no_free):
+        page = _open(browser, watch_state, viewport, stats=case)
+        try:
+            _panel(page)
+            got = page.evaluate(_TRACK)
+            kinds = [k for k, _, _ in got["parts"]]
+            assert all(right <= got["right"] + 0.5 for _, right, _ in got["parts"]), got
+            if case is _no_free:
+                assert "free" not in kinds, kinds
+            else:
+                free = {k: w for k, _, w in got["parts"]}["free"]
+                assert free >= 44, got
+        finally:
+            capture.close(page)
+
+
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_storage_the_bar_s_ends_are_round_however_thin_the_part_at_either_end(
     browser: Any, watch_state: WatchApp, viewport: str

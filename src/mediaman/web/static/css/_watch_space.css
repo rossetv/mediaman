@@ -378,8 +378,8 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-bar:not(.has-active) .space-seg:active::before,
 .space-bar:not(.has-active) .space-seg:active > .space-seg__room { --k: 1.2; filter: brightness(1.2); }
 .space-seg--free::before { background: transparent; }
-/* An outline needs room to read as a part of the bar, not a letter at its end. */
-.space-seg--free { min-width: 26px; }
+/* An outline needs about twice the track's height to read as a pill of the bar, not a letter at its end. */
+.space-seg--free { min-width: 44px; }
 
 /* Stays, Reclaimable, Free: the bar's key and its three figures in one. Pointing at one lights its
    part of every bar. */
