@@ -195,3 +195,35 @@ def test_what_you_like_opened_from_an_answer_lands_at_the_lanes_and_from_profile
         assert view.evaluate("v => v.scrollTop") == 0
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_portrait_still_being_made_when_the_state_is_reset_does_not_overwrite_it(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=True
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/profile/taste")
+        page.wait_for_selector("#taste-chat:not([hidden])")
+        page.fill("#taste-chat-inp", "More Clever heists, please.")
+        page.press("#taste-chat-inp", "Enter")
+        page.locator("#taste-chat-log").get_by_text("I will keep that in mind").wait_for()
+        # The portrait is being made from the note now, and the next test starts afresh.
+        watch_state.state("taste")
+        made = page.wait_for_function(
+            """() => {
+                const last = window.__taste;
+                window.__taste = null;
+                fetch('/api/account/taste').then(r => r.text()).then(t => (window.__taste = t));
+                return last && !last.includes('data-updating') ? last : false;
+            }""",
+            polling=250,
+            timeout=15000,
+        ).json_value()
+        assert states.NEW_PORTRAIT["summary"] not in made
+        assert "Slow-burn coastal drama" in made
+    finally:
+        capture.close(page)

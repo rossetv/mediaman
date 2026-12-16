@@ -26,6 +26,8 @@ Seams, all in this process and none in the app:
   ``states.NEW_PORTRAIT``, its styles' anchors then found in the fake TMDB. A message about
   taste is answered after a second with a reply, the note with the message added, and More of
   (or Less of, when it says "less") each listed style it names. Nothing else is asked of it.
+  A state is put in only once a portrait still being made is kept, so it cannot be written
+  over the new state.
 - search: a question asked of the AI in search is answered at once with made-up titles in
   rows, and the person's own phrases are made-up ones, without the model
   (``_install_search_answer``).
@@ -665,6 +667,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             if name in states.FRESH:
                 raise ValueError(f"{name} is set only at start")
+            _finish_portraits()
             states.apply(conn, world, name, secret_key)
             _seed_posters(conn, db_path)
             clear_library_index()
@@ -722,6 +725,16 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     app.add_api_route("/_watch/plex_tv", plex_tv, methods=["GET"])
     app.add_api_route("/_watch/download", download, methods=["GET"])
     app.add_api_route("/_watch/play", play, methods=["GET"])
+
+
+def _finish_portraits() -> None:
+    """Wait for each taste portrait still being made, so one begun before a state is put in
+    cannot be written over it."""
+    for thread in threading.enumerate():
+        if thread.name == "taste-portrait":
+            thread.join(timeout=30)
+            if thread.is_alive():
+                raise RuntimeError("a taste portrait is still being made after 30 seconds")
 
 
 def _forget(app: FastAPI) -> None:
