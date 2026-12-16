@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -88,10 +88,14 @@ def continue_visit(conn: sqlite3.Connection, username: str, now: datetime) -> Vi
 
 
 def start_visit(
-    conn: sqlite3.Connection, username: str, now: datetime, candidates: Sequence[str]
+    conn: sqlite3.Connection,
+    username: str,
+    now: datetime,
+    candidates: Callable[[datetime | None], Sequence[str]],
 ) -> Visit:
     """Begin a visit at *now*: picks made since the last one was last seen are new, unless that
-    was within the same sitting, and the next of *candidates* is put at the top."""
+    was within the same sitting, and the next of *candidates*, given since when picks are new,
+    is put at the top."""
     with write_transaction(conn):
         row = conn.execute(
             "SELECT visited_at, seen_at, previous_at, spotlight FROM recommended_visits"
@@ -111,7 +115,7 @@ def start_visit(
                 (username,),
             )
         }
-        spotlight = choose_spotlight(candidates, row["spotlight"] if row else None, shown)
+        spotlight = choose_spotlight(candidates(since), row["spotlight"] if row else None, shown)
         conn.execute(
             "INSERT INTO recommended_visits"
             " (username, visited_at, seen_at, previous_at, spotlight) VALUES (?, ?, ?, ?, ?)"

@@ -407,9 +407,13 @@ def _make(
         )
         return 0
     # A pick is kept without its score where none came: it is scored on the next run.
-    scored = score_picks(
-        conn, username, items, portrait, plays, secret_key=secret_key, time_left=time_left
-    )
+    scored = None
+    try:
+        scored = score_picks(
+            conn, username, items, portrait, plays, secret_key=secret_key, time_left=time_left
+        )
+    except Exception:  # rationale: the score only orders the picks; it must not cost them
+        logger.exception("Scoring the fit of a person's picks failed; they are stored unscored")
     uses_plex = bool(ratings) or any(p.in_plex for p in plays)
     return store_batch(
         conn,

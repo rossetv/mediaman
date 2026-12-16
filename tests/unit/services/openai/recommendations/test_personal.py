@@ -332,6 +332,20 @@ class TestMaking:
         row = conn.execute("SELECT fit_score, fit_parts FROM user_picks").fetchone()
         assert row["fit_score"] == 10 and "Alpha" in row["fit_parts"]
 
+    def test_a_scoring_that_fails_stores_the_picks_unscored(self, conn, openai, monkeypatch):
+        _plays(conn, "amy", "Beta", "Gamma", "Delta", "Epsilon")
+        _play(conn, "amy", "Alpha", _ago(hours=1))
+        openai.items = [_pick("New One")]
+
+        def broken(*_a, **_k):
+            raise ValueError("an answer no one foresaw")
+
+        monkeypatch.setattr(fit_review, "ask", broken)
+
+        assert _make(conn, "amy") == 1
+        row = conn.execute("SELECT title, fit_score, fit_at FROM user_picks").fetchone()
+        assert tuple(row) == ("New One", None, None)
+
     def test_under_five_titles_nothing_is_sent(self, conn, openai):
         _plays(conn, "amy", "Alpha", "Beta", "Gamma", "Delta")
         openai.items = [_pick("New One")]

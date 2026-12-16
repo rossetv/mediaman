@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import sqlite3
 from collections import Counter
@@ -196,8 +197,10 @@ def changes(
         played = _when(play.last_played)
         if played is None:
             continue
-        # A title is left only once it lay untouched for a while after its last play.
-        at = played + _LEFT_AFTER if play.note.startswith("left") else played
+        # A title is left only once it lay untouched for a while after its last play; one whose
+        # plays are kept from the AI is told only as played, as its History line is.
+        left = taste.may_send and play.note.startswith("left")
+        at = played + _LEFT_AFTER if left else played
         if since < at.isoformat() <= now.isoformat():
             how = play.note if taste.may_send and play.note else "played"
             found.append((at.isoformat(), f"{_line(play.title, play.kind)}: {how}"))
@@ -269,27 +272,27 @@ def _first_new(changed: Sequence[tuple[str, str]], since: str) -> str | None:
 
 def _why(raw: object, titles_by_id: Mapping[str, str]) -> str:
     """The model's *raw* evidence as it is kept: cleaned like a reason, a History id it cites
-    put as its title, as ids change from run to run, and at most _WHY_WORDS words."""
-    text = prompts.read_reason(raw)
-    text = _HISTORY_ID.sub(lambda m: titles_by_id.get(m[0], m[0]), text)
-    words = prompts.sanitise_plex_string(text, _WHY_MAX_LEN).split()
-    return " ".join(words[:_WHY_WORDS])
+    put as its title, as ids change from run to run; at most _WHY_WORDS words as it came."""
+    words = prompts.sanitise_plex_string(prompts.read_reason(raw), _WHY_MAX_LEN).split()
+    text = " ".join(words[:_WHY_WORDS])
+    return _HISTORY_ID.sub(lambda m: titles_by_id.get(m[0], m[0]), text)
 
 
 def _parts(raw: object, titles_by_id: Mapping[str, str]) -> dict[str, tuple[int, str]] | None:
-    """Each criterion of the answer's *raw* parts once, its score held to 0-2; None when a part
-    is not one of the rubric's or has no number for a score."""
+    """Each criterion of the answer's *raw* parts once, its score held to 0-2; a part that is not
+    one of the rubric's, or has no finite number for a score, is left out. None when *raw* is no
+    list of parts."""
     if not isinstance(raw, list):
         return None
     parts: dict[str, tuple[int, str]] = {}
     for part in raw:
         if not isinstance(part, dict):
-            return None
+            continue
         criterion, score = part.get("criterion"), part.get("score")
         if criterion not in CRITERIA or isinstance(score, bool):
-            return None
-        if not isinstance(score, int | float):
-            return None
+            continue
+        if not isinstance(score, int | float) or not math.isfinite(score):
+            continue
         parts.setdefault(
             str(criterion),
             (min(_TOP, max(0, round(score))), _why(part.get("why"), titles_by_id)),

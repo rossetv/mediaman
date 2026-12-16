@@ -436,3 +436,35 @@ class TestBestFit:
             [item] = body["items"]
             assert not {"fit_score", "fit_parts", "because_of", "opened"} & set(item)
             assert item["fit"] == 1 and "secret evidence" not in str(body)
+
+    def test_a_pick_has_the_same_rank_in_its_row_and_in_the_list_of_every_pick(
+        self, viewer, conn, clock
+    ):
+        _fit_pick(conn, "Latest Low", 1, 2)
+        insert_user_pick(
+            conn,
+            "viewer",
+            title="Old Best",
+            tmdb_id=2,
+            batch_id="2026-10-01",
+            created_at="2026-10-01T09:00:00+00:00",
+            fit_score=9,
+        )
+
+        every = _ranks(_get(viewer, flat="true"))
+        assert every == {"Old Best": 1, "Latest Low": 2}
+        row = _get(viewer)
+        assert _ranks(row) == {"Latest Low": 2}
+        assert _ranks(_get(viewer, batch=row["next_batch"], start=row["batch"])) == {"Old Best": 1}
+
+    def test_a_pick_new_to_them_counts_as_new_when_the_spotlight_is_chosen(
+        self, viewer, conn, clock
+    ):
+        for n in range(5):
+            _fit_pick(conn, f"Five {n}", 10 + n, 5)
+        _visit(viewer)
+        clock.step(hours=3)
+        _fit_pick(conn, "Fresh", 2, 4, made=(clock.now - timedelta(hours=1)).isoformat())
+        clock.step(hours=3)
+
+        assert _visit(viewer)["items"][0]["title"] == "Fresh"

@@ -10,6 +10,7 @@ from mediaman.db import init_db
 from mediaman.services.openai.recommendations import fit_review, prompts, user_picks
 from mediaman.services.openai.recommendations.fit_review import CRITERIA, Fit, score_picks
 from mediaman.services.openai.recommendations.persist import store_batch
+from mediaman.services.openai.recommendations.plays import PlayedTitle
 from tests.helpers.factories import insert_user_pick
 
 NOW = datetime(2026, 5, 20, 12, 0, tzinfo=UTC)
@@ -130,13 +131,33 @@ class TestScoring:
             _all()[:4],
             [*_all()[:4], {"criterion": "wants", "score": "high", "why": ""}],
             [*_all()[:4], {"criterion": "mood", "score": 1, "why": ""}],
+            [*_all()[:4], {"criterion": "wants", "score": float("nan"), "why": ""}],
+            [*_all()[:4], {"criterion": "wants", "score": float("inf"), "why": ""}],
         ],
-        ids=["a criterion missing", "a score not a number", "a criterion not in the rubric"],
+        ids=[
+            "a criterion missing",
+            "a score not a number",
+            "a criterion not in the rubric",
+            "a score of NaN",
+            "an endless score",
+        ],
     )
     def test_an_answer_not_whole_leaves_the_pick_unscored(self, conn, model, parts):
         model.answers = [{"id": "P1", "parts": parts}]
 
         assert _score(conn, [_new()]).new == {}
+
+    def test_a_long_title_cited_does_not_cut_the_evidence_after_it(self, conn, model):
+        portrait = prompts.make_portrait(
+            [{"title": "The Long Night Of The Many Quiet Hours At Sea", "type": "movie"}]
+        )
+        why = "H1 shares its slow pace and they finished it twice, kept"
+        model.answers = [{"id": "P1", "parts": _all(2, why)}]
+
+        scored = score_picks(conn, "amy", [_new()], portrait, [], secret_key=None)
+
+        kept = scored.new[("movie", "New Film")].parts["lane"][1]
+        assert kept.startswith("The Long Night") and kept.endswith("twice, kept")
 
     def test_new_scores_are_stored_with_the_new_picks(self, conn, model):
         model.answers = [{"id": "P1", "parts": _all(2)}]
@@ -205,3 +226,17 @@ class TestReview:
 
         assert '"ask": "score"' in model.prompts[0]
         assert scored.kept[pick].score == 10 and scored.kept[pick].full_at == NOW.isoformat()
+
+
+class TestChanges:
+    @pytest.mark.parametrize("may_send", [True, False], ids=["history sent", "history kept"])
+    def test_a_title_left_is_told_only_to_the_ai_that_may_see_how_plays_went(self, conn, may_send):
+        conn.execute("UPDATE admin_users SET ai_history = ? WHERE username = 'amy'", (may_send,))
+        conn.commit()
+        left = PlayedTitle("movie", "Slow Film", None, _ago(days=50), False, note="left part way")
+
+        found = fit_review.changes(conn, "amy", [left], _ago(days=10), NOW)
+
+        assert [what for _, what in found] == (
+            ["Slow Film (movie): left part way"] if may_send else []
+        )
