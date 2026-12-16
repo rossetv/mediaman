@@ -119,6 +119,13 @@ def test_the_picks_grid_changes_order_without_asking_the_server_again() -> None:
     }
 
 
+def test_an_order_chosen_while_the_rest_of_the_picks_loads_keeps_every_pick() -> None:
+    assert _run("picksResortedWhileLoading") == {
+        "before": ["P1", "P2"],
+        "after": ["Apple", "P1", "P2", "P3"],
+    }
+
+
 def test_a_row_that_is_all_on_the_screen_offers_no_grid() -> None:
     assert _run("whole") == {
         "plain": {"href": None, "label": None, "cue": False},

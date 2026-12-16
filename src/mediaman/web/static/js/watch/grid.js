@@ -766,19 +766,6 @@
     button.setAttribute('aria-label', now.opts.sort.label + ': ' + (fixed || optionNow().label));
     if (fixed) button.setAttribute('aria-disabled', 'true');
     else button.removeAttribute('aria-disabled');
-    fitSort();
-  }
-
-  /* With nothing to choose from there is no button; one that had the focus, or its menu, hands it on. */
-  function fitSort() {
-    var button = dom.tools.querySelector('#watch-all-sort');
-    if (!button) return;
-    var none = !options().length;
-    if (none && !button.hidden) {
-      dom.sortMenu.close(false);
-      if (document.activeElement === button) dom.title.focus({ preventScroll: true });
-    }
-    button.hidden = none;
   }
 
   function setTotal(n) {
@@ -832,7 +819,7 @@
     become(id, of);
     mine.list.busy(true);
     function undo() { become(mine.shown.value, mine.shown.filter); }
-    Promise.resolve(sort.choose(id, of, mine.list.cards())).then(function (content) {
+    Promise.resolve(sort.choose(id, of, mine.list.cards)).then(function (content) {
       if (now !== mine || mine.asked !== asked) return;
       mine.asked = null;
       mine.list.busy(false);
@@ -875,7 +862,6 @@
     }
     var back = mine.list.take(card);
     count(-1);
-    fitSort();
     return {
       focus: next ? next.querySelector(control) || linkOf(next) : dom.title,
       // Filled anew since, there is no place to go back to: bring() fills it again.
@@ -883,7 +869,6 @@
         if (now !== mine || mine.fills !== fills) return null;
         back();
         count(1);
-        fitSort();
         return card.querySelector(control);
       }
     };
@@ -921,7 +906,6 @@
     var after = null;
     for (var i = earlier.length - 1; i >= 0 && !after; i--) after = held.get(earlier[i]) || null;
     now.list.put(copy(card), after, function (taken) { return earlier.indexOf(keyOf(taken)) >= 0; });
-    fitSort();
   }
 
   /* ── The two layers ── */
@@ -1326,8 +1310,7 @@
       title: opts.title, cards: cards, next: opts.next, fetchPage: opts.fetchPage,
       total: opts.total, empty: opts.empty || { title: 'Nothing in ' + opts.title + ' yet', text: 'What you add shows up here.', link: 'Back to all rows', href: '/' },
       clearTop: headBottom, start: dom.bar, waiting: opts.waiting, refresh: opts.refresh,
-      say: function (text) { if (Date.now() - saidAt > HEARD_MS) say(text); },
-      took: fitSort
+      say: function (text) { if (Date.now() - saidAt > HEARD_MS) say(text); }
     });
     drawHead();
     if (opts.later) follow(now);

@@ -672,7 +672,7 @@
     var empty = { title: 'No recommendations yet', link: 'Back to all rows', href: '/' };
     var numbered = 0;
     var asked = null; // the page still to come, once asked for: a promise of its cards
-    var given = false; // that page is in the grid, or in an order chosen while it came
+    var took = false; // the grid's loader has put that page in
     function every() { return MM.api.get(RECOMMENDED_URL + '?flat=1'); }
     function number(cards) {
       cards.forEach(function (c) { c.setAttribute('data-order', numbered++); });
@@ -691,17 +691,29 @@
     }
     function page(load) {
       if (!asked) asked = load().catch(function (err) { asked = null; throw err; });
-      return asked.then(function (cards) {
-        var fresh = given ? [] : cards;
-        given = true;
-        return fresh;
-      });
+      return asked;
     }
     function make(load, cards, next, top) {
       return { cards: cards, next: next, empty: empty, lead: top, place: true,
-        fetchPage: function () { return page(load).then(function (fresh) { return { cards: ordered(fresh, at.sort), next: null }; }); },
+        fetchPage: function () {
+          return page(load).then(function (fresh) {
+            took = true;
+            return { cards: ordered(fresh, at.sort), next: null };
+          });
+        },
+        // *held*: what the grid holds once the page is in, so a card taken out meanwhile stays out.
         sort: { label: 'Sort', choose: function (id, _of, held) {
-          return page(load).then(function (fresh) { return { cards: ordered(held.concat(fresh), id), next: null }; });
+          return page(load).then(function (fresh) {
+            // The loader puts the page in a step after it comes: read the grid once it has.
+            return new Promise(function (done) { setTimeout(function () { done(fresh); }); });
+          }).then(function (fresh) {
+            var have = held();
+            if (!took) {
+              var titles = new Set(have.map(titleOf));
+              have = have.concat(fresh.filter(function (c) { return !titles.has(titleOf(c)); }));
+            }
+            return { cards: ordered(have, id), next: null };
+          });
         } } };
     }
     if (at.row && rec && rec.payload.batch && at.sort !== 'az') {

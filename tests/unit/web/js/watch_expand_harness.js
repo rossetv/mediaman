@@ -482,6 +482,21 @@ const scenarios = {
     return { az, latest: p.grid().things, asked: p.calls.slice(asked) };
   },
 
+  // An order chosen while the rest of the picks is still on its way keeps all of them.
+  async picksResortedWhileLoading() {
+    let release = null;
+    const later = new Promise((resolve) => { release = resolve; });
+    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => later } });
+    await p.open('recommended');
+    await p.settle();
+    const before = p.grid().things.filter((t) => t !== '(skel)');
+    const chosen = p.choose('az');
+    release(recommended('b3', [pick(1), pick(2), pick(3), { ...pick(4), title: 'Apple' }], null));
+    await chosen;
+    await p.settle();
+    return { before, after: p.grid().things };
+  },
+
   // A row that shows whole has a plain heading and opens by its address alone.
   async whole() {
     const p = await load();
