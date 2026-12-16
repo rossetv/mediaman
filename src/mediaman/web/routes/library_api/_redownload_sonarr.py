@@ -86,7 +86,7 @@ def _redownload_season(
     )
     # A series that landed late was not told back, nor its TMDB id.
     if isinstance(tmdb_id, int) and tmdb_id > 0:
-        requested.record(conn, username, "tv", tmdb_id, now_utc())
+        requested.record_ask(conn, username, "tv", tmdb_id, now_utc())
     logger.info(
         "Re-downloaded '%s' season %s (tvdb=%s) via Sonarr by %s",
         _sanitise_log_field(title, 256),

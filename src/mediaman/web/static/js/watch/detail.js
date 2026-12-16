@@ -492,6 +492,7 @@
     stopPolling();
     dropRatings();
     cur = titleOf(ref, opts, wasOpen && cur ? cur.origin : null);
+    notePickOpened(cur);
     if (opts.push) {
       address.push('title', titleUrl(ref));
       keepPick();
@@ -505,6 +506,16 @@
     root.scrollTop = 0;
     titleEl.focus({ preventScroll: true });
     load(cur);
+  }
+
+  /* A person's own pick opened, however it was, is part of what their taste portrait is made from, and is
+     their use of mediaman. Told once a page: the server keeps only the first. */
+  var picksOpened = {};
+  function notePickOpened(c) {
+    var pick = /^pick-(\d{1,12})$/.exec(c.pickRef || '');
+    if (!pick || picksOpened[pick[1]] || !(window.MM && MM.api)) return;
+    picksOpened[pick[1]] = true;
+    MM.api.post('/api/watch/picks/' + pick[1] + '/opened').catch(function () {});
   }
 
   function titleOf(ref, opts, origin) {
@@ -621,6 +632,7 @@
     var c = cur;
     drawn = null;
     isOpen = true;
+    notePickOpened(c);
     address.push('title', titleUrl(c.ref));
     keepPick();
     MM.inertPage.hold(root, cardHolders);
@@ -5740,9 +5752,6 @@
   }
 
   function openCard(card) {
-    // A person's own pick opened is part of what their taste portrait is made from.
-    var pick = /^pick-(\d{1,12})$/.exec(card.getAttribute('data-pick-ref') || '');
-    if (pick && window.MM && MM.api) MM.api.post('/api/watch/picks/' + pick[1] + '/opened').catch(function () {});
     var season = /(?:[?&]season=|^\/show\/[^/?#]+\/season-)([0-9]{1,4})(?:[&?#]|$)/.exec(card.getAttribute('href') || '');
     open(card.getAttribute('data-title-ref'), { origin: card, title: cardTitle(card), kind: card.getAttribute('data-kind'), pick: card.getAttribute('data-pick-ref'),
       why: card.getAttribute('data-ai-why'), season: season ? Number(season[1]) : undefined, atEpisodes: card.getAttribute('data-title-at') === 'episodes', push: true });

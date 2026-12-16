@@ -50,6 +50,7 @@ from typing import Literal, TypedDict, cast
 from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.crypto import generate_session_token
 from mediaman.services.cast.tickets import get_ticket_store
+from mediaman.services.last_active import mark_active
 from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth._session_fingerprint import (
     _bound_ip,
@@ -175,6 +176,7 @@ def create_session(
                 int(remember),
             ),
         )
+    mark_active(conn, username, now)
     logger.info("session.created user=%s ip=%s", _sanitise_log_field(username), client_ip or "-")
     return token
 
@@ -187,11 +189,13 @@ def validate_session(
     client_ip: str | None = None,
     request_supplied: bool | None = None,
     extend: bool = True,
+    used: bool = True,
     on_fingerprint_drop: Callable[[], None] | None = None,
 ) -> str | None:
     """Return the username for a valid, non-expired session token.
 
     *extend* False leaves ``last_used_at`` as it is: nobody did anything.
+    *used* False keeps the session alive but is no use of mediaman: a page polling by itself.
     *on_fingerprint_drop* is called when the session is deleted because
     its client binding no longer holds, so the caller can say why.
 
@@ -270,6 +274,9 @@ def validate_session(
 
     if extend:
         _maybe_refresh_last_used(conn, row, last_dt, token_hash, now_dt, now_iso)
+        # Not only when the session's own time was written: a poll may have taken that.
+        if used:
+            mark_active(conn, row["username"], now_dt)
     _maybe_sweep_expired(conn, now_iso)
 
     return cast(str, row["username"])

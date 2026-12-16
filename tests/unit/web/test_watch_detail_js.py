@@ -167,7 +167,8 @@ def test_a_person_s_own_pick_is_labelled_and_names_what_they_played() -> None:
 
 def test_an_own_pick_downloads_at_its_own_address_is_emailed_about_and_has_no_share_link() -> None:
     out = _run("ownPick")
-    assert out["posts"] == ["/api/watch/picks/9/download"]
+    # Opening it is told first.
+    assert out["posts"] == ["/api/watch/picks/9/opened", "/api/watch/picks/9/download"]
     assert "email" in out["under"]
     assert out["share"] is False
 

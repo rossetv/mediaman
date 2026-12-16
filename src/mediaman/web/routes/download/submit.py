@@ -656,7 +656,7 @@ def _note_asker(
     tmdb_id = dl_payload["tmdb_id"]
     if asker and tmdb_id:
         kind = "movie" if media_type == "movie" else "tv"
-        requested.record(conn, asker, kind, tmdb_id, now_utc())
+        requested.record_ask(conn, asker, kind, tmdb_id, now_utc())
 
 
 @router.post("/download/{token}")

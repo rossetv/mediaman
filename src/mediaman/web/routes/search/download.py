@@ -471,7 +471,7 @@ def api_download(
     # A 409 says the title is on its way already: it is theirs to follow too.
     if resp.status_code < 400 or resp.status_code == 409:
         try:
-            requested.record(conn, username, body.media_type, body.tmdb_id, now_utc())
+            requested.record_ask(conn, username, body.media_type, body.tmdb_id, now_utc())
         except sqlite3.Error:
             logger.exception("Who asked for '%s' could not be recorded", body.title)
     # A 409 says the Arr holds the title, which the held view may not yet show.

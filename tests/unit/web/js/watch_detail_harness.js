@@ -2894,7 +2894,9 @@ const scenarios = {
       click(p.doc, p.q('[data-ttl-act="primary"]'));
       const go = p.q('.season-pick__go').hidden;
       await settle();
-      return { body: p.posts[0].body || null, go, primary: primary(p).text };
+      // Opening the person's own pick tells the server so first; the download comes after it.
+      const sent = p.posts.filter((x) => x.url !== '/api/watch/picks/9/opened');
+      return { body: sent[0].body || null, go, primary: primary(p).text };
     };
     return { whole: await run(null), part: await run('.season-chip[data-season="2"]'),
       out: await run(null, 'not_out'), withComing: await run('.season-chip[data-season="3"]', 'not_out') };

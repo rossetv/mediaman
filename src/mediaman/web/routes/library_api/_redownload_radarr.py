@@ -78,7 +78,7 @@ def _redownload_movie(
         service="radarr",
         tmdb_id=tmdb_id,
     )
-    requested.record(conn, username, "movie", tmdb_id, now_utc())
+    requested.record_ask(conn, username, "movie", tmdb_id, now_utc())
     logger.info(
         "Re-downloaded '%s' (tmdb=%s) via Radarr by %s",
         _sanitise_log_field(title, 256),

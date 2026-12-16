@@ -21,6 +21,7 @@ from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.ai.call import key_state, longest_wait
 from mediaman.services.ai.options import first_picks_wait, option, picks_asked
 from mediaman.services.eviction.line import scan_zone
+from mediaman.services.last_active import active_people, last_active
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations._types import RecommendationItem
@@ -75,9 +76,8 @@ MIN_TITLES = 5
 _SCAN_MOST_SECONDS = 1200.0
 # The second call to the model begins only with this much of it left.
 _MIX_SECONDS = 30.0
-_PRESENT_WITHIN = timedelta(days=30)
-_ACTIVE_WITHIN = timedelta(days=14)
-# Picks this many days old are made again whether or not anything changed.
+# Picks this many days old are made again whether or not anything changed, for someone who
+# used mediaman since.
 _PICKS_STALE_DAYS = 7
 # The most of a person's time finding the real titles their picks are chosen from may take.
 _POOL_SECONDS = 45.0
@@ -138,8 +138,8 @@ def _is_due(
     conn: sqlite3.Connection, username: str, now: datetime, every: int, zone: tzinfo
 ) -> bool:
     """Whether *username*, with enough plays, is due picks: they have none, or their last picks
-    were made 7 or more days ago, or *every* days ago with something new done since, counted in
-    days of *zone*. Not on the day their last run failed."""
+    were made 7 or more days ago and they used mediaman since, or *every* days ago with something
+    new done since, counted in days of *zone*. Not on the day their last run failed."""
     if user_picks.failed_since(conn, username, _day_starts(now, zone, 0)):
         return False
     plays = person_plays(conn, username)
@@ -147,32 +147,16 @@ def _is_due(
         return False
     made = user_picks.last_started(conn, username, done_only=True)
     return (
-        made < _day_starts(now, zone, _PICKS_STALE_DAYS - 1).isoformat()
+        (
+            made < _day_starts(now, zone, _PICKS_STALE_DAYS - 1).isoformat()
+            and last_active(conn, username) > made
+        )
         or (
             made < _day_starts(now, zone, every - 1).isoformat()
             and _changed_at(conn, username, plays) > made
         )
         or not user_picks.fetch_picks(conn, username, latest_only=True)
     )
-
-
-def active_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
-    """The people who used mediaman itself in the last 14 days: signed in, played here or on
-    a TV paired to them, asked for a download or opened one of their picks. Plays in Plex's
-    own apps are not use of mediaman."""
-    since = (now - _ACTIVE_WITHIN).isoformat()
-    rows = conn.execute(
-        "SELECT username FROM admin_users u WHERE EXISTS (SELECT 1 FROM admin_sessions s"
-        "  WHERE s.username = u.username AND COALESCE(s.last_used_at, s.created_at) >= :since)"
-        " OR EXISTS (SELECT 1 FROM watch_progress w"
-        "  WHERE w.username = u.username AND w.updated_at >= :since)"
-        " OR EXISTS (SELECT 1 FROM user_download_requests d"
-        "  WHERE d.user_id = u.id AND d.requested_at >= :since)"
-        " OR EXISTS (SELECT 1 FROM user_picks p JOIN user_pick_opens o ON o.pick_id = p.id"
-        "  WHERE p.username = u.username AND o.opened_at >= :since)",
-        {"since": since},
-    ).fetchall()
-    return [row["username"] for row in rows]
 
 
 def picks_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
@@ -182,22 +166,13 @@ def picks_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
 
 
 def eligible_people(conn: sqlite3.Connection, now: datetime) -> list[str]:
-    """Who picks are made for, the longest without a try first: people here in the last 30
-    days who are due them (see _is_due)."""
-    since = (now - _PRESENT_WITHIN).isoformat()
-    # Playing here takes a session, which signing out deletes.
-    present = conn.execute(
-        "SELECT username FROM admin_users u WHERE EXISTS (SELECT 1 FROM admin_sessions s"
-        "  WHERE s.username = u.username AND COALESCE(s.last_used_at, s.created_at) >= ?)"
-        " OR EXISTS (SELECT 1 FROM watch_progress w"
-        "  WHERE w.username = u.username AND w.updated_at >= ?)",
-        (since, since),
-    ).fetchall()
+    """Who picks are made for, the longest without a try first: people active now (see
+    active_people) who are due them (see _is_due)."""
     every, zone = _every_days(conn), scan_zone(conn)
     due = [
-        (user_picks.last_started(conn, row["username"], done_only=False), row["username"])
-        for row in present
-        if _is_due(conn, row["username"], now, every, zone)
+        (user_picks.last_started(conn, name, done_only=False), name)
+        for name in active_people(conn, now)
+        if _is_due(conn, name, now, every, zone)
     ]
     return [name for _, name in sorted(due)]
 
