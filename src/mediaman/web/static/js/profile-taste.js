@@ -422,7 +422,8 @@
     function undo(why) {
       mine.remove();
       typing.remove();
-      if (!inp.value) { inp.value = text; grow(); }
+      inp.value = inp.value ? text + '\n' + inp.value : text;
+      grow();
       waiting = false;
       if (why) close(why);
       ready();
