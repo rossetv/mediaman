@@ -27,7 +27,8 @@ Seams, all in this process and none in the app:
   taste is answered after a second with a reply, the note with the message added, and More of
   (or Less of, when it says "less") each listed style it names. Nothing else is asked of it.
 - search: a question asked of the AI in search is answered at once with made-up titles in
-  rows, without the model (``_install_search_answer``).
+  rows, and the person's own phrases are made-up ones, without the model
+  (``_install_search_answer``).
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
   download along; each answers what it did as JSON.
@@ -186,6 +187,11 @@ def _install_search_answer() -> None:
         )
 
     search_assist.make_answer = make_answer  # type: ignore[assignment]
+    search_assist.make_phrases = lambda *_a, **_k: [  # type: ignore[assignment]
+        "something calm by the sea",
+        "a clever caper for tonight",
+        "a gentle period comedy",
+    ]
 
 
 def _install_key_checks() -> None:

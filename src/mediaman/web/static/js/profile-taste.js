@@ -1,18 +1,19 @@
 /** Profile › What you like: the portrait mediaman made of the person's taste, their styles with more
  *  or less of each, and a word with mediaman about what to change. Requires: core/api.js (MM.api),
- *  core/dom.js (MM.dom).
+ *  core/dom.js (MM.dom); watch/ask.js (MMWatch.ask), where loaded, says whose page this is.
  *
  *   GET /api/account/taste             → the portrait's HTML (panes/_taste.html), data-made the time
  *                                        it was made, data-updating while an update is on its way
  *   GET /api/account/taste/styles      → {styles:[{key, name, anchors:[{title, poster}], choice,
  *                                        source: lane|offer|chosen}]}
- *   PUT /api/account/taste/styles/KEY  {choice: -1|0|1, name, anchors} → {key, choice}
- *   GET /api/account/taste/chat        → {messages:[{role: person|mediaman, text}], left}
+ *   PUT /api/account/taste/styles/KEY  {choice: -1|0|1} → {key, choice}
+ *   GET /api/account/taste/chat        → {messages:[{role: person|mediaman, text}], left, available}
  *   POST /api/account/taste/chat       {message} → {reply, note, choices, left}, or {status: limit|off}
  *   PUT /api/account/taste/note        {note} → {note, updating}: the note's own form, shown only
  *                                        while the chat cannot answer
  *
- *  Each change saved dispatches mm:taste-changed on document.
+ *  Each change saved dispatches mm:taste-changed on document. The three writes carry the header
+ *  X-Assist-Account, so a page left open of someone else's is refused.
  */
 (function () {
   'use strict';
@@ -33,6 +34,20 @@
   var asked = false;
 
   function changed() { document.dispatchEvent(new CustomEvent('mm:taste-changed')); }
+
+  /* Send a change with whose page this is, as search knows it: the server refuses it for another,
+     and search then leaves the page. With nothing known it goes without, and is served. */
+  function write(method, path, body) {
+    var ask = window.MMWatch && window.MMWatch.ask;
+    var known = !ask ? Promise.resolve() : ask.state() ? Promise.resolve() : ask.load();
+    return known.then(function () {
+      var who = ask && ask.state() && ask.state().account;
+      return MM.api[method](URL_ + path, body, who ? { headers: { 'X-Assist-Account': who } } : {});
+    }).catch(function (err) {
+      if (err && err.error === 'other_account' && ask) ask.load();
+      throw err;
+    });
+  }
 
   /* ── The portrait ── */
 
@@ -202,7 +217,7 @@
     if (!s || sending[key]) return;
     var want = s.choice;
     sending[key] = true;
-    MM.api.put(URL_ + '/styles/' + encodeURIComponent(key), { choice: want, name: s.name, anchors: s.anchors || [] }).then(function () {
+    write('put', '/styles/' + encodeURIComponent(key), { choice: want }).then(function () {
       sending[key] = false;
       s.saved = want;
       if (s.choice !== want) { send(key); return; }
@@ -270,6 +285,14 @@
     off: 'AI is off, so mediaman can’t talk this through. You can still leave it a note.'
   };
 
+  /* Why a message was not taken now, though it may be in a moment: the words stay to send again. */
+  var HELD = {
+    running: 'Your search is still being answered. Send this once it’s done.',
+    chatting: 'mediaman is still answering another message. Try again in a moment.',
+    busy: 'AI is busy just now. Try again in a moment.',
+    stopping: 'AI is busy just now. Try again in a moment.'
+  };
+
   function mark() { return el('span', 'tp-chat__mark', icon('i-sparkles'), { 'aria-hidden': 'true' }); }
 
   function bubble(role, text, extra) {
@@ -320,14 +343,14 @@
   function loadChat() {
     if (!chat) return;
     MM.api.get(URL_ + '/chat').then(function (data) {
-      if (data && data.status === 'off') { chat.hidden = false; log.replaceChildren(intro()); close('off'); return; }
       var messages = (data && Array.isArray(data.messages)) ? data.messages : [];
       var drawn = messages.filter(function (m) {
         return m && (m.role === 'person' || m.role === 'mediaman') && typeof m.text === 'string' && m.text;
       }).map(function (m) { return bubble(m.role, m.text); });
       log.replaceChildren.apply(log, drawn.length ? drawn : [intro()]);
       chat.hidden = false;
-      if (data && data.left === 0) close('limit');
+      if (data && data.available === false) close('off');
+      else if (data && data.left === 0) close('limit');
       else left(data && data.left);
       log.scrollTop = log.scrollHeight;
       ready();
@@ -364,7 +387,7 @@
       ready();
     }
 
-    MM.api.post(URL_ + '/chat', { message: text }).then(function (data) {
+    write('post', '/chat', { message: text }).then(function (data) {
       if (data && (data.status === 'limit' || data.status === 'off')) { undo(data.status); return; }
       waiting = false;
       typing.remove();
@@ -385,7 +408,9 @@
       if (why === 'limit' || why === 'off') { undo(why); return; }
       undo();
       state.className = 'yo-note tp-chat__state is-err';
-      state.textContent = MM.api.messageOf(err, 'That didn’t reach mediaman. Try again.');
+      var code = err && err.error;
+      state.textContent = Object.prototype.hasOwnProperty.call(HELD, code) ? HELD[code]
+        : MM.api.messageOf(err, 'That didn’t reach mediaman. Try again.');
     });
   }
 
@@ -450,7 +475,7 @@
       if (saving || input.value.trim() === kept) return;
       busy(true);
       say('');
-      MM.api.put(URL_ + '/note', { note: input.value }).then(function (data) {
+      write('put', '/note', { note: input.value }).then(function (data) {
         busy(false);
         kept = (data && typeof data.note === 'string' ? data.note : input.value).trim();
         note = kept;

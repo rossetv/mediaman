@@ -126,7 +126,7 @@ class _Server:
     def _chat(self, route: Any) -> None:
         if route.request.method == "GET":
             if self.chat == "off":
-                route.fulfill(json={"status": "off"})
+                route.fulfill(json={"messages": [], "left": self.left, "available": False})
             else:
                 route.fulfill(json={"messages": self.history, "left": self.left})
             return
@@ -203,8 +203,7 @@ def test_a_style_is_more_or_less_at_a_press_and_cleared_by_another(
         page.wait_for_function("() => window.__changed === 1")
         key, body = stub.puts[-1]
         assert key == "parlour-comedies"
-        assert body["choice"] == 1 and body["name"] == "Parlour comedies"
-        assert [a["title"] for a in body["anchors"]] == ["Parasol Season", "Mrs Ashby Regrets"]
+        assert body == {"choice": 1}
 
         more.click()
         page.wait_for_function("() => window.__changed === 2")
@@ -362,5 +361,37 @@ def test_with_less_motion_mediaman_writing_shows_and_stands_still(
             == 0
         )
         stub.answer(stub.held.pop())
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_with_ai_off_the_chat_opens_shut_and_the_note_has_its_own_form(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, stub = _open(browser, watch_state, "1280", chat="off")
+    try:
+        assert "AI is off" in page.locator("#taste-chat-state").inner_text()
+        assert page.locator("#taste-note-form").is_visible()
+        assert not page.locator(".tp-chat__card").is_visible()
+        assert stub.posts == []
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_message_sent_while_a_search_is_answered_keeps_its_words_and_says_why(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, stub = _open(browser, watch_state, "1280", hold=True)
+    try:
+        page.fill("#taste-chat-inp", "More heists.")
+        page.press("#taste-chat-inp", "Enter")
+        page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
+        stub.held.pop().fulfill(status=409, json={"ok": False, "error": "running", "run_id": 3})
+        page.locator("#taste-chat-state").get_by_text("search is still being answered").wait_for()
+        assert page.input_value("#taste-chat-inp") == "More heists."
+        assert page.locator(".tp-msg--typing").count() == 0
+        assert page.locator("#taste-chat-send").get_attribute("aria-disabled") == "false"
     finally:
         capture.close(page)

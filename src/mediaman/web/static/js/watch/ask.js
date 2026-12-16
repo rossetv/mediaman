@@ -569,6 +569,9 @@
         again: 'Stop it and ask this', run: data.run_id
       };
     }
+    if (code === 'chatting') {
+      return { title: 'AI is busy just now', text: 'It’s answering what you said in What you like. Ask again in a moment.', again: 'Try again' };
+    }
     if (code === 'busy' || code === 'stopping') {
       return { title: 'AI is busy just now', text: 'Your question is still here. Try again in a moment.', again: 'Try again' };
     }
@@ -584,8 +587,8 @@
     var code = err && err.error;
     ended(g);
     // Asked on its own, and switched off on another device since, too few answers left, or another
-    // tab's run going: it waits for Return, and says nothing of it.
-    if (g.auto && /^(auto_off|auto_low|running|paused)$/.test(code || '')) {
+    // tab's run or a word with mediaman going: it waits for Return, and says nothing of it.
+    if (g.auto && /^(auto_off|auto_low|running|chatting|paused)$/.test(code || '')) {
       if (code === 'auto_off' && state) state = Object.assign({}, state, { auto: false });
       if (code === 'auto_low' && state && !(state.left !== null && state.left <= LOW)) state = Object.assign({}, state, { left: LOW });
       item.halted = true;

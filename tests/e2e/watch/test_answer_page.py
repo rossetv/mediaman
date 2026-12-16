@@ -39,8 +39,18 @@ _TITLES = [
 ]
 
 _ROWS = [
-    {"title": "More gentle seaside comedies", "sub": "Like Brass Sparrow and Windward", "fresh": False, "refs": [0, 1, 2, 3, 7]},
-    {"title": "Slow-burn mysteries", "sub": "Like Paper Lanterns", "fresh": False, "refs": [4, 5, 6, 13, 14]},
+    {
+        "title": "More gentle seaside comedies",
+        "sub": "Like Brass Sparrow and Windward",
+        "fresh": False,
+        "refs": [0, 1, 2, 3, 7],
+    },
+    {
+        "title": "Slow-burn mysteries",
+        "sub": "Like Paper Lanterns",
+        "fresh": False,
+        "refs": [4, 5, 6, 13, 14],
+    },
     {"title": "Cosy series to settle into", "sub": "", "fresh": False, "refs": [8, 9, 10, 11]},
     {"title": "Something new: quiet Nordic dramas", "sub": "", "fresh": True, "refs": [12, 13, 6]},
 ]
@@ -156,11 +166,18 @@ def stub(page: Any, replies: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def open_page(
-    browser: Any, app: WatchApp, replies: list[dict[str, Any]], *, viewport: str = "1280", reduced: bool = False
+    browser: Any,
+    app: WatchApp,
+    replies: list[dict[str, Any]],
+    *,
+    viewport: str = "1280",
+    reduced: bool = False,
 ) -> tuple[Any, list[dict[str, Any]]]:
     """bob's Watch page (a viewer's: the answers left show), with the question asked and its
     answer drawn."""
-    context = capture.new_context(browser, app.url, viewport=viewport, token=app.token("bob"), reduced=reduced)
+    context = capture.new_context(
+        browser, app.url, viewport=viewport, token=app.token("bob"), reduced=reduced
+    )
     page = context.new_page()
     sent = stub(page, replies)
     page.goto(f"{app.url}/")
@@ -176,7 +193,9 @@ def _names(page: Any, where: str) -> list[str]:
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_the_answer_draws_its_top_picks_over_a_row_for_each_style(browser: Any, watch_state: WatchApp) -> None:
+def test_the_answer_draws_its_top_picks_over_a_row_for_each_style(
+    browser: Any, watch_state: WatchApp
+) -> None:
     page, _ = open_page(browser, watch_state, [answer()])
     try:
         # The header counts the titles and the answers left, never what is held apart.
@@ -186,7 +205,11 @@ def test_the_answer_draws_its_top_picks_over_a_row_for_each_style(browser: Any, 
         hero = page.locator(".ask .ask__hero .rec-spot")
         assert hero.get_attribute("aria-roledescription") == "carousel"
         assert _names(page, ".ask .rec-spot__name") == [
-            "The Quiet Harbour", "Paper Comets", "Glass Orchard", "Harbour Lights", "Lantern Season",
+            "The Quiet Harbour",
+            "Paper Comets",
+            "Glass Orchard",
+            "Harbour Lights",
+            "Lantern Season",
         ]
         # A title the library holds offers Play; the others, Download.
         shown = page.locator(".ask .rec-spot__slide.is-on")
@@ -202,7 +225,11 @@ def test_the_answer_draws_its_top_picks_over_a_row_for_each_style(browser: Any, 
         assert subs[0] == "Like Brass Sparrow and Windward"
         cards = _names(page, ".ask .ask__style >> nth=0 >> .watch-card__title")
         assert [c.replace("AI pick", "").strip() for c in cards] == [
-            "Paper Comets", "The Quiet Harbour", "Saltwater Kings", "Lantern Season", "The Last Ferry",
+            "Paper Comets",
+            "The Quiet Harbour",
+            "Saltwater Kings",
+            "Lantern Season",
+            "The Last Ferry",
         ]
         # The new style is marked as outside the person's usual.
         fresh = page.locator(".ask .ask__style.is-fresh")
@@ -215,7 +242,9 @@ def test_the_answer_draws_its_top_picks_over_a_row_for_each_style(browser: Any, 
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_kind_chips_narrow_the_answer_on_the_page_without_asking_the_ai(browser: Any, watch_state: WatchApp) -> None:
+def test_kind_chips_narrow_the_answer_on_the_page_without_asking_the_ai(
+    browser: Any, watch_state: WatchApp
+) -> None:
     page, sent = open_page(browser, watch_state, [answer()])
     try:
         kinds = page.locator(".ask .refine .chip[data-kind]")
@@ -241,18 +270,26 @@ def test_an_answer_of_one_kind_has_no_kind_chips(browser: Any, watch_state: Watc
     try:
         assert page.locator(".ask .ask__style").count() > 0
         assert page.locator(".ask .refine .chip[data-kind]").count() == 0
-        assert _names(page, ".ask .refine .chip") == ["Under 2 hours", "From the last 5 years", "Different picks"]
+        assert _names(page, ".ask .refine .chip") == [
+            "Under 2 hours",
+            "From the last 5 years",
+            "Different picks",
+        ]
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_a_rewording_asks_that_question(browser: Any, watch_state: WatchApp) -> None:
-    page, sent = open_page(browser, watch_state, [answer(), answer(heading="Feel-good films", rewordings=[])])
+    page, sent = open_page(
+        browser, watch_state, [answer(), answer(heading="Feel-good films", rewordings=[])]
+    )
     try:
         tries = page.locator(".ask .ask__tries .chip")
         assert _names(page, ".ask .ask__tries .chip") == [
-            "Feel-good films for a quiet night", "Short comedies to watch tonight", "Clever films with a twist",
+            "Feel-good films for a quiet night",
+            "Short comedies to watch tonight",
+            "Clever films with a twist",
         ]
         tries.first.click()
         page.wait_for_selector(".ask .ask__title:has-text('Feel-good films')")
@@ -265,7 +302,9 @@ def test_a_rewording_asks_that_question(browser: Any, watch_state: WatchApp) -> 
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_what_you_like_is_a_button_that_opens_the_taste_pane(browser: Any, watch_state: WatchApp) -> None:
+def test_what_you_like_is_a_button_that_opens_the_taste_pane(
+    browser: Any, watch_state: WatchApp
+) -> None:
     page, _ = open_page(browser, watch_state, [answer()])
     try:
         taste = page.get_by_role("button", name="What you like")
@@ -307,7 +346,9 @@ def test_update_picks_shows_once_what_you_like_changed_and_closed_and_asks_once_
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_a_thin_answer_says_it_fits_the_question_not_yet_the_person(browser: Any, watch_state: WatchApp) -> None:
+def test_a_thin_answer_says_it_fits_the_question_not_yet_the_person(
+    browser: Any, watch_state: WatchApp
+) -> None:
     page, _ = open_page(browser, watch_state, [answer(thin=True)])
     try:
         thin = page.locator(".ask .ask__thin")
@@ -318,21 +359,29 @@ def test_a_thin_answer_says_it_fits_the_question_not_yet_the_person(browser: Any
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_an_answer_kept_from_before_rows_draws_as_one_grid(browser: Any, watch_state: WatchApp) -> None:
+def test_an_answer_kept_from_before_rows_draws_as_one_grid(
+    browser: Any, watch_state: WatchApp
+) -> None:
     page, _ = open_page(browser, watch_state, [answer(rows=False)])
     try:
-        page.wait_for_function("document.querySelectorAll('.ask .watch-grid .watch-card').length === 15")
+        page.wait_for_function(
+            "document.querySelectorAll('.ask .watch-grid .watch-card').length === 15"
+        )
         assert page.locator(".ask .ask__style").count() == 0
         assert page.locator(".ask .rec-spot").count() == 0
         assert page.locator(".ask .refine .chip[data-kind]").count() == 0
         assert page.locator(".ask .ask__tries").is_hidden()
-        assert page.locator(".ask .ask__line").inner_text() == "15 titles · 16 AI answers left today"
+        assert (
+            page.locator(".ask .ask__line").inner_text() == "15 titles · 16 AI answers left today"
+        )
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_under_reduced_motion_the_top_picks_stand_still(browser: Any, watch_state: WatchApp) -> None:
+def test_under_reduced_motion_the_top_picks_stand_still(
+    browser: Any, watch_state: WatchApp
+) -> None:
     page, _ = open_page(browser, watch_state, [answer()], reduced=True)
     try:
         hero = page.locator(".ask .rec-spot")
@@ -341,5 +390,45 @@ def test_under_reduced_motion_the_top_picks_stand_still(browser: Any, watch_stat
         first = page.locator(".ask .rec-spot__tab.is-on .rec-spot__name").inner_text()
         page.wait_for_timeout(1500)
         assert page.locator(".ask .rec-spot__tab.is-on .rec-spot__name").inner_text() == first
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_an_answer_with_no_top_picks_draws_its_rows_and_no_carousel(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, _ = open_page(browser, watch_state, [answer(hero=[])])
+    try:
+        page.wait_for_function("document.querySelectorAll('.ask .ask__style').length === 4")
+        assert page.locator(".ask .rec-spot").count() == 0
+        assert page.locator(".ask .ask__hero").is_hidden()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_search_refused_while_mediaman_answers_a_message_says_ai_is_busy(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="1280", token=watch_state.token("bob")
+    )
+    page = context.new_page()
+    page.route(
+        _ASK,
+        lambda route: route.fulfill(
+            status=409, json={"ok": False, "error": "chatting", "run_id": None}
+        ),
+    )
+    try:
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        page.fill("#watch-search", _QUESTION)
+        page.press("#watch-search", "Enter")
+        ask = page.locator(".ask")
+        ask.get_by_text("AI is busy just now").wait_for()
+        assert ask.get_by_text("couldn’t answer").count() == 0
+        assert ask.get_by_role("button", name="Try again").is_visible()
     finally:
         capture.close(page)
