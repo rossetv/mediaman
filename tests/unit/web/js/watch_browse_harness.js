@@ -118,7 +118,7 @@ function load(opts = {}) {
     return fn ? fn() : Promise.reject(apiError(404, {}));
   };
   const ctx = {
-    document: Object.assign(doc, { dispatchEvent: () => {}, removeEventListener: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Math, Promise, WeakMap, WeakSet, Date, Error,
+    document: Object.assign(doc, { dispatchEvent: () => {}, removeEventListener: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Math: opts.random ? Object.assign(Object.create(Math), { random: opts.random }) : Math, Promise, WeakMap, WeakSet, Date, Error,
     parseInt, parseFloat, encodeURIComponent,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: () => {},
@@ -1297,7 +1297,8 @@ const scenarios = {
       pick('pick-2', { new: true }),
       pick('pick-3'),
     ];
-    const p = load({ grids: { recommended: 'Recommended for you' },
+    // A random that leaves the picks in the order they came.
+    const p = load({ random: () => 0.999999, grids: { recommended: 'Recommended for you' },
       routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-1', top_picks: ['pick-1', 'pick-2'] }) } });
     let opened = null;
     await settle();
