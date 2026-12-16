@@ -21,6 +21,7 @@ from mediaman.services.infra import get_int_setting
 from mediaman.services.openai.recommendations.taste import (
     recent_searches_at as recent_searches_at,
 )
+from mediaman.services.openai.recommendations.taste_portrait import portrait_prompt_block
 from mediaman.services.openai.search_assist import Taste
 from mediaman.web.repository.library_query import ALL_SEASON_TYPES
 from mediaman.web.repository.seen_titles import covered_seasons
@@ -151,7 +152,9 @@ def taste_of(
         " ORDER BY updated_at DESC",
         (user_id,),
     ).fetchall()
+    named = conn.execute("SELECT username FROM admin_users WHERE id = ?", (user_id,)).fetchone()
     return Taste(
+        portrait=portrait_prompt_block(conn, named["username"]) if named else "",
         searches=recent_searches(conn, user_id, _TASTE_LIMIT),
         played=played[:_TASTE_LIMIT],
         liked=[r["title"] for r in rows if r["level"] > 0][:_TASTE_LIMIT],
@@ -192,14 +195,17 @@ def phrases_due(conn: sqlite3.Connection, user_id: int, now: datetime) -> bool:
 
 
 def taste_stamp(conn: sqlite3.Connection, user_id: int, username: str) -> str:
-    """What changes when the person says what they think of a title: a rating or a mark. A play
-    changes nothing of it, so an answer is still there when they come back from playing."""
+    """What changes when the person says what they think of a title (a rating or a mark) or
+    their taste portrait is made again or noted on. A play changes nothing of it, so an answer
+    is still there when they come back from playing."""
     row = conn.execute(
         "SELECT (SELECT MAX(updated_at) FROM user_ratings WHERE user_id = :id),"
         " (SELECT COUNT(*) FROM user_ratings WHERE user_id = :id),"
         # Only a mark sets marked_at, so playing a marked title leaves the count as it was.
         " (SELECT COUNT(*) FROM watch_progress WHERE username = :name AND marked_at IS NOT NULL),"
-        " (SELECT COUNT(*) FROM user_seen_titles WHERE user_id = :id)",
+        " (SELECT COUNT(*) FROM user_seen_titles WHERE user_id = :id),"
+        " (SELECT COALESCE(made_at, '') || '|' || COALESCE(note_at, '') FROM taste_portraits"
+        " WHERE user_id = :id)",
         {"id": user_id, "name": username},
     ).fetchone()
     return "|".join(str(v) for v in row)

@@ -52,6 +52,8 @@ _CHIP_LEN = 32
 _HEADING_LEN = 60
 _REASON_LEN = 140
 _TITLE_LEN = 200
+#: The most characters of a person's taste portrait one prompt holds, about 750 tokens.
+PORTRAIT_MAX_LEN = 3000
 # Seconds the TMDB checks of one answer may take, and failures before it is left alone.
 _CHECK_S = 30.0
 _FAILURES_MAX = 2
@@ -172,9 +174,26 @@ SCHEMA = items_schema(
 )
 
 
+def _bounded(portrait: str) -> str:
+    """*portrait* held to PORTRAIT_MAX_LEN by leaving out its last lines, its markers kept."""
+    if len(portrait) <= PORTRAIT_MAX_LEN:
+        return portrait
+    *head, end = portrait.split("\n")
+    kept = head[:2]
+    size = sum(len(line) + 1 for line in kept) + len(end)
+    for line in head[2:]:
+        size += len(line) + 1
+        if size > PORTRAIT_MAX_LEN:
+            break
+        kept.append(line)
+    return "\n".join([*kept, end])
+
+
 def _prompt(question: Question, taste: Taste) -> str:
     data: dict[str, object] = {**taste.fields()}
-    personal = not question.like and bool(data) and is_personal(question.text)
+    portrait = _bounded(taste.portrait) if taste.portrait else ""
+    has_taste = bool(data) or bool(portrait)
+    personal = not question.like and has_taste and is_personal(question.text)
     if question.like and question.text:
         data["question"] = clean_text(question.text)
         data["title"] = clean_list([question.like])
@@ -197,6 +216,12 @@ def _prompt(question: Question, taste: Taste) -> str:
             'with the title of theirs it follows from, as "Because you liked <title>:" for one '
             'under "liked" or "Because you watched <title>:" for one under "played".'
         )
+        if portrait:
+            wish += (
+                " Their taste portrait sums up their taste as lanes: draw the answer from across"
+                " its lanes, about in their shares, not from one title, and keep away from what"
+                " it says to avoid."
+            )
     else:
         data["question"] = clean_text(question.text)
         wish = 'Find movies and TV shows for the wish under "question".'
@@ -210,9 +235,12 @@ def _prompt(question: Question, taste: Taste) -> str:
     if question.shown:
         data["shown"] = clean_list(question.shown)
         wish += ' The titles under "shown" were offered already: give others.'
-    if taste.fields() and not personal:
-        wish += " The other lists are the asker's own taste: use them only to choose between fits."
-    return f"{wish}\n{data_block(data)}"
+    if has_taste and not personal:
+        wish += (
+            " The other lists and any taste portrait are the asker's own taste: use them only to"
+            " choose between fits."
+        )
+    return f"{wish}\n{data_block(data)}" + (f"{portrait}\n" if portrait else "")
 
 
 def _texts(items: list[dict[str, object]], kind: str, max_len: int) -> list[str]:

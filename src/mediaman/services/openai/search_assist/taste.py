@@ -28,8 +28,8 @@ _UNSEEN = frozenset({"Cf", "Zl", "Zp"})
 
 @dataclass(frozen=True, slots=True)
 class Taste:
-    """One person's own searches, plays and ratings, newest first; empty when they said their
-    history is not to be used."""
+    """One person's own searches, plays and ratings, newest first, and their taste portrait;
+    empty when they said their history is not to be used."""
 
     searches: Sequence[str] = field(default_factory=tuple)
     played: Sequence[str] = field(default_factory=tuple)
@@ -37,6 +37,8 @@ class Taste:
     disliked: Sequence[str] = field(default_factory=tuple)
     #: Of what was played, what was left part way.
     abandoned: Sequence[str] = field(default_factory=tuple)
+    #: Their taste portrait as its own marked block, or empty.
+    portrait: str = ""
 
     @property
     def is_empty(self) -> bool:
