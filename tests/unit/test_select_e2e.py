@@ -17,7 +17,12 @@ W = "src/mediaman/web/"
 E2E = "tests/e2e/"
 TV = [f"{E2E}test_tv.py", f"{E2E}test_tv_long_row.py"]
 SETUP = f"{E2E}test_setup.py"
-SETTINGS = [SETUP, f"{E2E}watch/test_settings_ai.py", f"{E2E}watch/test_storage_panel.py"]
+SETTINGS = [
+    SETUP,
+    f"{E2E}watch/test_settings_ai.py",
+    f"{E2E}watch/test_settings_secrets.py",
+    f"{E2E}watch/test_storage_panel.py",
+]
 SIGN_IN = [SETUP, f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py"]
 
 

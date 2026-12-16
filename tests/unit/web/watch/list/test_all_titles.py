@@ -167,6 +167,10 @@ def test_a_total_of_a_terabyte_or_more_reads_to_two_places():
     assert all_titles._big(24 * 1024**3) == "24 GB"
 
 
+def test_a_total_past_a_thousand_terabytes_is_said_in_petabytes():
+    assert all_titles._big(int(4.5 * 1024**5)) == "4.50 PB"
+
+
 def test_kept_titles_are_listed_in_next_to_go_order_though_none_is_in_the_line(
     titled, read, monkeypatch
 ):

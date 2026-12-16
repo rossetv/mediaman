@@ -19,9 +19,11 @@ const { importing, label, left } = realDownloading;
 // Monday 30 November 2026 at noon.
 const NOW = Date.UTC(2026, 10, 30, 12);
 
-function page({ answers = {}, strip = null, abandon = false } = {}) {
+function page({ answers = {}, strip = null, abandon = false, nav = false } = {}) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'dl-pop__panel', id: 'panel' }, ['div', { class: 'dl-pop__list', id: 'list' }]]));
+  // The panel reads ahead only on a page that has it: one signed in.
+  if (nav) doc.body.appendChild(build(doc, ['div', { id: 'dl-pop' }]));
   const asked = [];
   const posted = [];
   const heard = []; // who listens to the pill's answers
@@ -51,9 +53,11 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   };
   if (abandon) win.MM.dlAbandon = { open: (b) => posted.push(['abandon', b.getAttribute('data-dl-id')]) };
   win.UIFeedback = { toast: (m) => toasts.push(m), error: (m) => toasts.push(m) };
+  // The clock stands still unless a scenario moves it on, with later(ms).
+  let clock = NOW;
   class Clocked extends Date {
-    constructor(...a) { if (a.length) super(...a); else super(NOW); }
-    static now() { return NOW; }
+    constructor(...a) { if (a.length) super(...a); else super(clock); }
+    static now() { return clock; }
   }
   const ctx = vm.createContext({ window: win, document: doc, Date: Clocked, JSON, Promise });
   const icon = win.MM.dom.icon;
@@ -92,7 +96,8 @@ function page({ answers = {}, strip = null, abandon = false } = {}) {
   const tick = () => timers.forEach((fn, i) => { timers[i] = null; if (fn) fn(); });
   // The pill's next answer, told to whoever listens.
   const hear = (next) => { strip = next; heard.forEach((fn) => fn(next)); };
-  return { doc, win, list, asked, posted, toasts, groups, fire, tick, pending, hear, open: (admin) => win.MM.dlPanel.open(list, admin), words: () => list.textContent };
+  const later = (ms) => { clock += ms; };
+  return { doc, win, list, asked, posted, toasts, groups, fire, tick, pending, hear, later, open: (admin) => win.MM.dlPanel.open(list, admin), words: () => list.textContent };
 }
 
 const item = (id, state, extra) => ({ id, title: 'T' + id, state, progress: 0, minutes_left: null, size_done: '', size_total: '', title_ref: 'tmdb-movie-' + id, poster_url: '/api/watch/img/tmdb/w342/' + id + '.jpg', ...extra });
@@ -171,7 +176,7 @@ const scenarios = {
     }
     return out;
   },
-  // Before the panel's own answer: what the pill knows, drawn at once.
+  // Before the panel's own answer: only the titles the pill says are ready.
   async first() {
     const strip = { items: [
       { key: 'a', title: 'Dune', state: 'downloading', percent: 40, minutes_left: 18, mine: true, ref: 'tmdb-movie-1', href: '/?dl=1' },
@@ -183,7 +188,7 @@ const scenarios = {
     await settle();
     return { groups: p.groups(), asked: p.asked };
   },
-  // Closed and opened again before the new answer is in, the panel draws what the pill knows now.
+  // Closed and opened again before the new answer is in, the panel draws the last answer.
   async reopen() {
     const strip = { items: [{ key: 'a', title: 'Dune', state: 'downloading', percent: 40, mine: true, ref: 'tmdb-movie-1', href: '/?dl=1' }] };
     const answers = { '/api/downloads': { hero: item('1', 'downloading', { mine: true }), queue: [], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } };
@@ -198,7 +203,7 @@ const scenarios = {
     await settle();
     return { first, again: p.groups().map((g) => g.rows.map((r) => r.top)) };
   },
-  // The pill's poster first, then the panel's own answer's: the small one both times.
+  // The panel's own answer's small poster.
   async small() {
     const sized = { poster_url: '/api/poster/9?w=360', small_poster_url: '/api/poster/9?w=100' };
     const strip = { items: [{ key: 'a', title: 'Dune', state: 'downloading', percent: 40, mine: true, ref: 'tmdb-movie-1', ...sized }] };
@@ -206,10 +211,15 @@ const scenarios = {
       item('5', 'searching', { mine: true, abandon_visible: true, title_ref: null, small_poster_url: '/api/watch/img/tmdb/w185/5.jpg' }),
       item('6', 'queued', { mine: true }),
     ], upcoming: [], outage: '' };
-    const p = page({ strip, answers: { '/api/downloads': answer, '/api/downloads/coming-up': { items: [] } }, abandon: true });
+    // Its first asking fails, so the pill's word stands in until the next one is answered.
+    let down = true;
+    const p = page({ strip, answers: { '/api/downloads': () => (down ? new Error('down') : answer), '/api/downloads/coming-up': { items: [] } }, abandon: true });
     p.open(true);
     const posters = () => p.groups().flatMap((g) => g.rows.map((r) => r.poster));
+    await settle();
     const before = posters();
+    down = false;
+    p.tick();
     await settle();
     return { before, after: posters(), abandon: p.list.querySelector('[data-act="abandon"]').getAttribute('data-poster') };
   },
@@ -389,6 +399,84 @@ const scenarios = {
       out[name] = { words: p.words(), heads: p.groups().map((g) => g.head) };
     }
     return out;
+  },
+  // Shut, the panel reads its answers ahead as the pill hears of downloads, and opens drawn from them.
+  async ahead() {
+    const strip = { items: [{ key: 'a', title: 'T5', state: 'searching', mine: false }] };
+    const answer = { hero: null, queue: [item('5', 'searching', { mine: false, asked_by: ['sam'], abandon_visible: true, search_hint: 'Searched 20× · next attempt in ~5h', arr_link: 'http://radarr.test/movie/5', arr_source: 'Radarr' })], upcoming: [], outage: '' };
+    const answers = { '/api/downloads': answer, '/api/downloads/coming-up': COMING };
+    const p = page({ strip, nav: true, abandon: true, answers });
+    const asked = () => p.asked.splice(0);
+    p.hear(strip);
+    await settle();
+    const first = asked();
+    p.hear(strip);
+    await settle();
+    const same = asked();
+    p.hear({ items: [{ key: 'a', title: 'T5', state: 'downloading', percent: 3, mine: false }] });
+    await settle();
+    const changed = asked();
+    p.hear(strip);
+    await settle();
+    asked();
+    // Its own asking is never answered: what it is drawn from is what was read ahead.
+    delete answers['/api/downloads'];
+    delete answers['/api/downloads/coming-up'];
+    p.open(true);
+    const opened = p.groups();
+    asked();
+    p.hear({ items: [] });
+    await settle();
+    return { first, same, changed, opened, whileOpen: asked() };
+  },
+  // Shut: a held answer older than a minute is read again on the pill's next word, and one read
+  // a while ago is read again as the pointer comes to the pill; a failed read waits a while.
+  async aheadAgain() {
+    const strip = { items: [{ key: 'a', title: 'T5', state: 'searching', mine: false }] };
+    let down = false;
+    const answers = { '/api/downloads': () => (down ? new Error('down') : { hero: null, queue: [], upcoming: [], outage: '' }), '/api/downloads/coming-up': COMING };
+    const p = page({ strip, nav: true, answers });
+    p.doc.body.appendChild(build(p.doc, ['button', { class: 'dl-chip', id: 'chip' }]));
+    const chip = p.doc.getElementById('chip');
+    const reads = () => p.asked.splice(0).filter((u) => u === '/api/downloads').length;
+    p.hear(strip);
+    await settle();
+    reads();
+    p.later(30000);
+    p.hear(strip);
+    await settle();
+    const fresh = reads();
+    p.later(31000);
+    p.hear(strip);
+    await settle();
+    const stale = reads();
+    p.later(1000);
+    p.fire(p.doc, 'pointerover', { target: chip });
+    await settle();
+    const hoveredSoon = reads();
+    p.later(5000);
+    p.fire(p.doc, 'pointerover', { target: chip });
+    await settle();
+    const hovered = reads();
+    p.later(5000);
+    p.fire(p.doc, 'focusin', { target: chip });
+    await settle();
+    const focused = reads();
+    down = true;
+    p.later(61000);
+    p.hear(strip);
+    await settle();
+    const failed = reads();
+    p.hear(strip);
+    p.later(1000);
+    p.hear(strip);
+    await settle();
+    const soonAfter = reads();
+    p.later(60000);
+    p.hear(strip);
+    await settle();
+    const muchLater = reads();
+    return { fresh, stale, hoveredSoon, hovered, focused, failed, soonAfter, muchLater };
   },
   async outage() {
     const p = page({ answers: { '/api/downloads': { hero: null, queue: [], upcoming: [], outage: 'Downloads aren’t available right now' } } });

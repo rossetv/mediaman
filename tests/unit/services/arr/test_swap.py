@@ -1425,3 +1425,34 @@ def test_an_episode_is_not_swapped_for_a_release_that_does_not_hold_just_it(
 
     assert not any(d[0] == "grab" for d in sonarr.done)
     assert swap.load(conn, "203").step == "waiting"
+
+
+def test_a_copy_the_daily_look_grabs_for_someone_idle_leaves_them_idle(conn, radarr, monkeypatch):
+    from datetime import timedelta
+
+    from mediaman.core.time import now_utc
+    from mediaman.services.last_active import last_active, mark_active
+    from tests.helpers.factories import insert_media_item
+
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at)"
+        " VALUES ('alice', 'x', '2026-01-01')"
+    )
+    conn.commit()
+    away = now_utc() - timedelta(days=20)
+    mark_active(conn, "alice", away)
+    insert_media_item(conn, id="401", title="Film", media_type="movie")
+    conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '401'")
+    conn.commit()
+    # A title another test left claimed would not be looked at.
+    monkeypatch.setattr(swap, "_running", set())
+    radarr.releases = [_release("dv", "Film.2160p.DV.x")]
+    assert _swapped(conn).step == "waiting"
+
+    radarr.releases.append(_release("hdr", "Film.2160p.HDR10"))
+    monkeypatch.setattr(swap, "_follow", lambda secret, key: swap._carry_on(conn, secret, key))
+    swap.look_again(conn, "secret")
+
+    asked = conn.execute("SELECT tmdb_id FROM user_download_requests").fetchall()
+    assert [r[0] for r in asked] == [77]
+    assert last_active(conn, "alice") == away.isoformat()

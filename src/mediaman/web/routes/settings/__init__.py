@@ -29,8 +29,9 @@ from mediaman.services.ai.options import OPTIONS as AI_OPTIONS
 from mediaman.services.ai.options import option
 from mediaman.services.ai.usage import month_usage
 from mediaman.services.infra import ConfigDecryptError
+from mediaman.services.last_active import active_people
 from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.recommendations.personal import active_people, picks_people
+from mediaman.services.openai.recommendations.personal import picks_people
 from mediaman.web.auth.middleware import resolve_admin_page_session
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings

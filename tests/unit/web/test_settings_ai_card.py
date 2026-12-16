@@ -170,13 +170,22 @@ def test_a_failed_check_says_why_under_the_key_until_one_passes() -> None:
     out = _run("checked", OPENAI_IN_USE)
     assert out["failed"]["note"] == "OpenAI did not answer in time."
     assert out["failed"]["state"] == "OpenAI: Not answering"
-    assert out["passed"].startswith("Saved. Paste a new key to replace it")
+    assert out["passed"].startswith("Saved. Replace it with a new key")
 
 
 def test_a_saved_key_is_tested_and_one_typed_over_it_is_saved_by_its_button() -> None:
     out = _run("keyButton", OPENAI_IN_USE)
     assert (out["typed"]["button"], out["typed"]["off"]) == ("Save key", False)
     assert (out["saving"]["button"], out["saving"]["off"]) == ("Saving…", True)
+    assert out["saves"] == [False]
+
+
+def test_a_removed_key_is_removed_by_its_button_and_the_note_says_so_on_save() -> None:
+    out = _run("removing", OPENAI_IN_USE)
+    assert (out["removing"]["button"], out["removing"]["off"]) == ("Remove key", False)
+    assert "removed when you save" in out["removing"]["note"]
+    assert out["removing"]["noteRole"] == "status"
+    assert out["undone"]["button"] == "Test"
     assert out["saves"] == [False]
 
 

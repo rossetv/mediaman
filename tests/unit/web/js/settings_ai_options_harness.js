@@ -9,7 +9,7 @@ const { Node, makeDocument, build, click, fire } = require('./fake_dom');
 
 const FILE = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/settings/ai_options.js');
 
-function load(spec, estimate) {
+function load(spec, estimate, openAtLoad) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, spec));
   doc.body.querySelectorAll('[hidden]').forEach((el) => { el.hidden = true; });
@@ -19,6 +19,7 @@ function load(spec, estimate) {
     const chosen = el.querySelector('option[selected]') || el.querySelector('option');
     el.value = chosen ? chosen.getAttribute('value') : '';
   });
+  if (openAtLoad) doc.getElementById('aio-more').open = true;
   const edits = [];
   doc.addEventListener('input', (e) => edits.push(e.target.id));
   Node.prototype.dispatchEvent = function (e) { fire(doc, this, e.type); };
@@ -146,6 +147,11 @@ const scenarios = {
     const picks = !!more.open;
     p.ctx.MM.settings.aiOptions.showField(p.$('ai_phrases'));
     return { before, picks, number: !!more.open };
+  },
+  // A browser that brings back the fold as it was left, or a page served with it open: init shuts it.
+  shutOnLoad(spec) {
+    const p = load(spec, null, true);
+    return { open: !!p.$('aio-more').open };
   },
   // Discard puts a value back without an event: the card is drawn again when told.
   sync(spec) {

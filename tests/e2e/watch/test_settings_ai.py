@@ -139,8 +139,8 @@ def test_a_key_saved_turns_the_ai_on_and_a_provider_without_one_is_not_switched_
         _save(page, watch_state, "[data-key-of=openai] [data-ai-key-btn]")
         assert watch_state.get_json("/api/settings", who="amy")["openai_api_key"] == "****"
         page.wait_for_function("() => document.getElementById('ai-using').textContent === 'OpenAI'")
-        assert page.is_visible("[data-key-of=openai] .ai2-saved")
-        assert _note(page, "openai").startswith("Saved. Paste a new key to replace it")
+        assert page.is_visible("[data-key-of=openai] .inp-saved")
+        assert _note(page, "openai").startswith("Saved. Replace it with a new key")
 
         page.click(".ai2-prov[data-prov=anthropic]")
         page.wait_for_selector("[data-key-of=anthropic]:not([hidden])")
@@ -200,7 +200,7 @@ def test_a_key_tested_says_it_works_and_a_refused_one_is_marked_on_its_provider(
     page = _open(browser, watch_state)
     test = "[data-key-of=anthropic] [data-ai-key-btn]"
     try:
-        assert page.is_visible("[data-key-of=anthropic] .ai2-saved")
+        assert page.is_visible("[data-key-of=anthropic] .inp-saved")
         page.click(test)
         page.wait_for_selector("[data-key-of=anthropic] .ai2-note.is-ok")
         assert _note(page, "anthropic") == "The key works."
@@ -400,10 +400,12 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
         saved = watch_state.get_json("/api/settings", who="amy")
         assert (saved["ai_picks_per_person"], saved["ai_phrases"]) == (40, 0)
         assert saved["ai_picks_every_days"] == 3
-        # Served again with numbers off their defaults, More settings is open.
+        # Served again with numbers off their defaults, More settings is still shut.
         page.reload()
         page.wait_for_selector("#aio-cost:not(:empty)")
-        assert page.eval_on_selector("#aio-more", "d => d.open")
+        assert not page.eval_on_selector("#aio-more", "d => d.open")
+        page.click("#aio-more-toggle")
+        capture.settle(page)
         # Shut again, a save refused for a number in it opens it and puts the focus there.
         page.fill("#ai_answer_titles", "40")
         page.click("#aio-more-toggle")

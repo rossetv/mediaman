@@ -212,7 +212,7 @@
   }
 
   function bytes(n) {
-    var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
     if (!(n > 0)) return '0 B';
     var i = 0;
     while (n >= Math.pow(1024, i + 1) && i < units.length - 1) i++;

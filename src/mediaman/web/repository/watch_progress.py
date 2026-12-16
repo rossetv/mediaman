@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from mediaman.core.format import ensure_tz
 from mediaman.core.time import parse_iso_utc
 from mediaman.db import write_transaction
+from mediaman.services.last_active import mark_active
 from mediaman.services.openai.recommendations.plays import record_play
 
 # Fraction of the duration past which an item counts as watched, or its credits' start if earlier.
@@ -202,6 +203,7 @@ def save_progress(
         )
         if credited_at:
             record_play(conn, username, media_item_id, show_rating_key, credited_at)
+    mark_active(conn, username, now)
     return watched
 
 

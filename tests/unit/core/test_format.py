@@ -44,6 +44,10 @@ class TestFormatBytes:
     def test_terabytes(self):
         assert format_bytes(3 * 1024 * 1024 * 1024 * 1024) == "3 TB"
 
+    def test_a_value_past_a_thousand_terabytes_is_said_in_petabytes(self):
+        assert format_bytes(int(4644.53 * 1024**4)) == "4.5 PB"
+        assert format_bytes(2000 * 1024**4) == "2 PB"
+
     def test_large_value_drops_decimal(self):
         assert format_bytes(150 * 1024 * 1024 * 1024) == "150 GB"
 
@@ -58,8 +62,8 @@ class TestFormatBytes:
     def test_a_whole_value_below_100_drops_the_trailing_zero(self):
         assert format_bytes(int(4.98 * 1024**3)) == "5 GB"
 
-    def test_terabytes_past_1024_stay_in_terabytes(self):
-        assert format_bytes(2048 * 1024**4) == "2048 TB"
+    def test_terabytes_past_1024_move_on_to_petabytes(self):
+        assert format_bytes(2048 * 1024**4) == "2 PB"
 
 
 class TestMaskEmail:

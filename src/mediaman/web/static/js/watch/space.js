@@ -93,10 +93,12 @@
 
   /* "1.17 TB", "58.4 TB", "201 TB", "445 GB", "20.5 GB": three figures at most, as the meter's
      template writes them. */
+  function fig(v) { return v >= 100 ? String(Math.round(v)) : v.toFixed(v >= 10 ? 1 : 2).replace(/\.?0+$/, ''); }
   function size(n) {
     var gb = (n || 0) / GIB;
     var tb = gb / 1024;
-    if (gb >= 1000) return (tb >= 100 ? String(Math.round(tb)) : tb.toFixed(tb >= 10 ? 1 : 2).replace(/\.?0+$/, '')) + ' TB';
+    if (tb >= 1000) return fig(tb / 1024) + ' PB';
+    if (gb >= 1000) return fig(tb) + ' TB';
     if (gb >= 100) return Math.round(gb) + ' GB';
     return (Math.round(gb * 10) / 10) + ' GB';
   }
