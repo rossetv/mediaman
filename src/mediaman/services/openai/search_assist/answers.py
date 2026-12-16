@@ -175,18 +175,22 @@ SCHEMA = items_schema(
 
 
 def _bounded(portrait: str) -> str:
-    """*portrait* held to PORTRAIT_MAX_LEN by leaving out its last lines, its markers kept."""
+    """*portrait* held to PORTRAIT_MAX_LEN by leaving out its last lanes; its markers, what to
+    avoid, the appetite for a stretch and the person's own note are always kept."""
     if len(portrait) <= PORTRAIT_MAX_LEN:
         return portrait
     *head, end = portrait.split("\n")
-    kept = head[:2]
-    size = sum(len(line) + 1 for line in kept) + len(end)
-    for line in head[2:]:
-        size += len(line) + 1
+    markers, body = head[:2], head[2:]
+    lanes = [line for line in body if line.startswith("- ")]
+    rest = [line for line in body if not line.startswith("- ")]
+    size = sum(len(line) + 1 for line in [*markers, *rest]) + len(end)
+    kept: list[str] = []
+    for lane in lanes:
+        size += len(lane) + 1
         if size > PORTRAIT_MAX_LEN:
             break
-        kept.append(line)
-    return "\n".join([*kept, end])
+        kept.append(lane)
+    return "\n".join([*markers, *kept, *rest, end])
 
 
 def _prompt(question: Question, taste: Taste) -> str:
@@ -212,10 +216,14 @@ def _prompt(question: Question, taste: Taste) -> str:
             'Find movies and TV shows for the wish under "question". It is about the asker: '
             'build the answer from their own lists, newest first. Follow what is under "liked" '
             'and "played"; stay away from what is under "disliked" and "abandoned". Leave out '
-            'every title under "played". Here a "reason" may speak of the reader: each starts '
-            'with the title of theirs it follows from, as "Because you liked <title>:" for one '
-            'under "liked" or "Because you watched <title>:" for one under "played".'
+            'every title under "played".'
         )
+        if data.get("liked") or data.get("played"):
+            wish += (
+                ' Here a "reason" may speak of the reader: each starts with the title of theirs '
+                'it follows from, as "Because you liked <title>:" for one under "liked" or '
+                '"Because you watched <title>:" for one under "played".'
+            )
         if portrait:
             wish += (
                 " Their taste portrait sums up their taste as lanes: draw the answer from across"
