@@ -334,8 +334,8 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-bar { position: relative; flex: none; display: flex; align-items: center; height: 60px; margin: 0 -2px; }
 .space-bar__track { flex: 1; min-width: 0; display: flex; gap: 3px; height: 22px; border-radius: 11px; overflow: hidden; }
 .space-seg { position: relative; flex: var(--v) 1 0; min-width: 12px; height: 100%; border-radius: 1px; transition: flex-grow var(--dur-draw) var(--ease-out); }
-.space-seg--first { border-start-start-radius: 11px; border-end-start-radius: 11px; }
-.space-seg--last { border-start-end-radius: 11px; border-end-end-radius: 11px; }
+.space-seg--first { border-start-start-radius: var(--rr, 11px); border-end-start-radius: var(--rr, 11px); }
+.space-seg--last { border-start-end-radius: var(--rr, 11px); border-end-end-radius: var(--rr, 11px); }
 /* The ring lies inside the part, on a dark band, so it reads on every kind's colour. */
 .space-seg:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .space-seg:focus-visible::before { box-shadow: inset 0 0 0 4px rgb(0 0 0 / .45); }
@@ -368,8 +368,8 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 }
 /* Only the bar's two outer ends are round; every corner between parts is nearly square. A part
    thinned below the track rounds its own outer end. */
-.space-seg--first::before { border-start-start-radius: 11px; border-end-start-radius: 11px; }
-.space-seg--last::before { border-start-end-radius: 11px; border-end-end-radius: 11px; }
+.space-seg--first::before { border-start-start-radius: var(--rr, 11px); border-end-start-radius: var(--rr, 11px); }
+.space-seg--last::before { border-start-end-radius: var(--rr, 11px); border-end-end-radius: var(--rr, 11px); }
 /* In a kind, the others thin and fade; the chosen part fills the track, which holds it to the bar's height. */
 .space-bar.has-active .space-seg::before,
 .space-bar.has-active .space-seg > .space-seg__room { --k: .72; opacity: .28; }
@@ -378,6 +378,8 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-bar:not(.has-active) .space-seg:active::before,
 .space-bar:not(.has-active) .space-seg:active > .space-seg__room { --k: 1.2; filter: brightness(1.2); }
 .space-seg--free::before { background: transparent; }
+/* An outline needs room to read as a part of the bar, not a letter at its end. */
+.space-seg--free { min-width: 26px; }
 
 /* Stays, Reclaimable, Free: the bar's key and its three figures in one. Pointing at one lights its
    part of every bar. */

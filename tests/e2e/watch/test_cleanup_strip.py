@@ -98,6 +98,9 @@ def test_cleanup_strip_bar_is_round_at_both_ends_and_every_part_shows_at_full_he
         # Just inside each outer corner of the bar lies the card, not a square end of a part.
         for cx in (bx + scale, bx + bw - 2 * scale):
             assert _near(shot.getpixel((int(cx), int(by + scale))), ground), cx
+        if case is _tiny_free:
+            # The outlined part is wider than the bar is tall, so it is not read as a letter.
+            assert where["parts"][-1][2] >= 24, where
         for x, _, w, _ in where["parts"]:
             # A part far under a pixel is still drawn wide enough to see.
             assert w >= 8, where

@@ -81,7 +81,7 @@
 .setg-pg .set-now button { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
 /* The panel's 22px parts drawn 14px tall: its parts size themselves from --k. */
 .setg-pg .set-now__bar { flex: none; height: 14px; border-radius: 7px; }
-.setg-pg .set-now__bar .space-seg { --c: var(--set-stays); --k: calc(7 / 11); }
+.setg-pg .set-now__bar .space-seg { --c: var(--set-stays); --k: calc(7 / 11); --rr: 7px; }
 /* What would be, not what is: the hatch is lighter. */
 .setg-pg .set-now.is-idle .space-seg__room { opacity: .4; }
 .setg-pg .set-now__key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; font-size: 12.5px; }
