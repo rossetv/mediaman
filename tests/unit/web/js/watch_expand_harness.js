@@ -486,12 +486,17 @@ const scenarios = {
   async picksResortedWhileLoading() {
     let release = null;
     const later = new Promise((resolve) => { release = resolve; });
-    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => later } });
+    const all = recommended('b3', [pick(1), pick(2), pick(3), { ...pick(4), title: 'Apple' }], null);
+    let asked = 0;
+    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => (asked++ ? later : all) } });
     await p.open('recommended');
-    await p.settle();
+    await p.choose('added');
+    // Back to the rows and forward again: opened from the row newest first, it starts with the row's cards.
+    await p.step(-1);
+    await p.step(1);
     const before = p.grid().things.filter((t) => t !== '(skel)');
     const chosen = p.choose('az');
-    release(recommended('b3', [pick(1), pick(2), pick(3), { ...pick(4), title: 'Apple' }], null));
+    release(all);
     await chosen;
     await p.settle();
     return { before, after: p.grid().things };
@@ -536,6 +541,56 @@ const scenarios = {
     kiwi.undo();
     mango.undo();
     await p.settle();
+    const az = p.grid().things;
+    await p.choose('added');
+    return { az, latest: p.grid().things };
+  },
+
+  // Best for you goes by the rank the server gives each pick; those without one follow, newest first.
+  async picksBest() {
+    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => recommended('b3',
+      [{ ...pick(1), fit: 3 }, pick(2), { ...pick(3), fit: 1 }, { ...pick(4), title: 'Apple', fit: 2 }, pick(5)], null) } });
+    await p.open('recommended');
+    await p.settle();
+    const best = { things: p.grid().things, at: p.at() };
+    await p.choose('added');
+    const latest = { things: p.grid().things, at: p.at() };
+    await p.choose('best');
+    return { best, latest, again: { things: p.grid().things, at: p.at() } };
+  },
+
+  // A pick put back while the grid is Best for you goes where its rank has it.
+  async pickBackBest() {
+    const p = await load({ routes: {
+      '/api/watch/recommended': () => recommended('b3', [{ ...pick(1), fit: 2 }, { ...pick(2), fit: 1 }], 'b2'),
+      '/api/watch/recommended?flat=1': () => recommended('b3', [{ ...pick(1), fit: 2 }, { ...pick(3), fit: 3 }, { ...pick(4), title: 'Apple', fit: 4 }], null),
+    } });
+    const row = p.row('recommended');
+    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'P2');
+    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
+    await p.open('recommended');
+    await p.settle();
+    const before = p.grid().things;
+    kept.undo();
+    await p.settle();
+    return { before, after: p.grid().things };
+  },
+
+  // A pick put back while the grid is Latest keeps its row place through A to Z and back.
+  async pickBackLatest() {
+    const p = await load({ routes: {
+      '/api/watch/recommended': () => recommended('b3', [pick(1), { ...pick(2), title: 'Zebra' }], 'b2'),
+      '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(3), { ...pick(4), title: 'Apple' }], null),
+    } });
+    const row = p.row('recommended');
+    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'Zebra');
+    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
+    await p.open('recommended');
+    await p.settle();
+    await p.choose('added');
+    kept.undo();
+    await p.settle();
+    await p.choose('az');
     const az = p.grid().things;
     await p.choose('added');
     return { az, latest: p.grid().things };

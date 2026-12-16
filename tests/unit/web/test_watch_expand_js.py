@@ -92,7 +92,7 @@ def test_trending_shows_films_or_tv_alone_on_every_page_and_counts_nothing() -> 
 def test_the_picks_grid_is_one_list_of_every_batch_without_dates_and_sorts_a_to_z() -> None:
     out = _run("picks")
     assert out["things"] == ["P1", "P2", "P3", "Apple"]
-    assert (out["sort"], out["labels"]) == ("Latest", ["Latest", "A to Z"])
+    assert (out["sort"], out["labels"]) == ("Best for you", ["Best for you", "Latest", "A to Z"])
     assert (out["az"], out["pill"], out["at"]) == (
         ["Apple", "P1", "P2", "P3"],
         "A to Z",
@@ -123,6 +123,29 @@ def test_two_picks_put_back_while_the_grid_is_a_to_z_keep_their_row_order_for_la
     assert _run("picksBackSorted") == {
         "az": ["Kiwi", "Mango", "P1", "X"],
         "latest": ["P1", "Mango", "Kiwi", "X"],
+    }
+
+
+def test_best_for_you_goes_by_rank_with_unranked_picks_after_newest_first() -> None:
+    order = ["P3", "Apple", "P1", "P2", "P5"]
+    assert _run("picksBest") == {
+        "best": {"things": order, "at": "/all/recommended"},
+        "latest": {"things": ["P1", "P2", "P3", "Apple", "P5"], "at": "/all/recommended?sort=added"},
+        "again": {"things": order, "at": "/all/recommended"},
+    }
+
+
+def test_a_pick_put_back_while_the_grid_is_best_for_you_goes_where_its_rank_has_it() -> None:
+    assert _run("pickBackBest") == {
+        "before": ["P1", "P3", "Apple"],
+        "after": ["P2", "P1", "P3", "Apple"],
+    }
+
+
+def test_a_pick_put_back_while_the_grid_is_latest_keeps_its_row_place_through_a_to_z() -> None:
+    assert _run("pickBackLatest") == {
+        "az": ["Apple", "P1", "P3", "Zebra"],
+        "latest": ["P1", "Zebra", "P3", "Apple"],
     }
 
 
@@ -268,7 +291,7 @@ def test_a_shared_link_keeps_the_server_s_cards_and_goes_on_after_them() -> None
 def test_a_shared_link_to_a_row_that_loads_later_fills_once_it_is_here() -> None:
     out = _run("coldLater")
     assert (out["trending"], out["asked"]) == (["T1", "T2", "T3", "T4", "T5"], 1)
-    assert (out["picks"], out["sort"]) == (["P1", "P2", "P3", "Apple"], "Latest")
+    assert (out["picks"], out["sort"]) == (["P1", "P2", "P3", "Apple"], "Best for you")
     assert (out["tail"], out["retried"]) == ("Couldn’t load the titles.Try again", ["T7"])
 
 

@@ -1297,8 +1297,9 @@ const scenarios = {
       pick('pick-2', { new: true }),
       pick('pick-3'),
     ];
+    const payload = () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-1', top_picks: ['pick-1', 'pick-2'] });
     const p = load({ grids: { recommended: 'Recommended for you' },
-      routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-1', top_picks: ['pick-1', 'pick-2'] }) } });
+      routes: { 'GET /api/watch/recommended': payload, 'GET /api/watch/recommended?flat=1': payload } });
     let opened = null;
     await settle();
     p.ctx.MMWatch.detail = { open: (ref, o) => { opened = [ref, o.trailer]; } };
@@ -1309,12 +1310,14 @@ const scenarios = {
     p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=recommended', 'data-row-open': 'recommended' }, 'Row']]));
     click(p.doc, p.doc.querySelector('[data-row-open="recommended"][href]'));
     await settle();
+    // Best for you, the grid's first order, asks for every pick before it shows any.
+    const cards = (await made.fetchPage()).cards;
     const spot = made.lead.querySelector('.rec-spot');
     click(p.doc, spot.querySelector('.rec-spot__trailer'));
     return {
       visits: p.asked.filter((c) => /recommended\?visit=1$/.test(c)).length,
       row, fresh,
-      grid: made.cards.filter((c) => c.querySelector).map((c) => c.querySelector('[data-pick-ref]')).filter(Boolean).map((l) => l.getAttribute('data-pick-ref')),
+      grid: cards.map((c) => c.querySelector('[data-pick-ref]')).filter(Boolean).map((l) => l.getAttribute('data-pick-ref')),
       title: text(spot.querySelector('.rec-spot__title')),
       titleRef: spot.querySelector('.rec-spot__link').getAttribute('data-title-ref'),
       kicker: text(spot.querySelector('.rec-spot__kicker')),

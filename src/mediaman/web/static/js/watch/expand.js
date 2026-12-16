@@ -27,7 +27,7 @@
   var SORTS = {
     'continue': [['added', 'Last watched'], ['az', 'A to Z']],
     recent: [['added', 'Recently added'], ['az', 'A to Z']],
-    recommended: [['added', 'Latest'], ['az', 'A to Z']],
+    recommended: [['best', 'Best for you'], ['added', 'Latest'], ['az', 'A to Z']],
     library: LIBRARY,
     trending: [['all', 'All'], ['movie', 'Films'], ['tv', 'TV']]
   };
@@ -278,11 +278,11 @@
 
   function typeOf(given) { return TYPES.concat(admin ? ADMIN_TYPES : []).indexOf(given) < 0 ? '' : given; }
 
-  /* *given*, or the order the row itself has. */
+  /* *given*, or the first the row offers. */
   function sortOf(id, given) {
     var list = sortsOf(id);
     function named(sort) { return list.filter(function (s) { return s[0] === sort; })[0]; }
-    var known = named(given) || named('added') || list[0];
+    var known = named(given) || list[0];
     return known ? known[0] : '';
   }
 
