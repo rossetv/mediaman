@@ -1334,7 +1334,7 @@
       if (none) live.node.hidden = looking;
       // Under an answer full of titles, a note that none has the words reads as nothing found.
       var note = none ? live.node.querySelector('.results-none--name') : null;
-      if (note) note.hidden = !!item && item.state === 'answer';
+      if (note) note.hidden = !!item && item.state === 'answer' && !!item.shown && item.shown.owned.length + item.shown.others.length > 0;
       if (ordinary) ordinary.hidden = !shown || !live || live.kind !== 'results';
       foldHeads();
     }

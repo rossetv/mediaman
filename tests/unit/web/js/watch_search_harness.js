@@ -4383,19 +4383,35 @@ scenarios.similarNoAi = async () => {
 
 // While the AI looks, the plain search does not say that no title has the words; once it is done and there is none, it does.
 scenarios.pendingQuiet = async () => {
-  const p = await asking();
-  await p.ask(Q);
-  await p.answer('/api/watch/search?', { items: [] });
-  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
-  const none = () => {
-    const n = p.doc.querySelector('.results-page--none');
-    return !!n && !n.hidden && n.textContent;
+  const run = async (answer, narrowed) => {
+    const p = await asking();
+    await p.ask(Q);
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    // The note's own hidden state counts, as does its page's.
+    const said = () => {
+      const n = p.doc.querySelector('.results-none--name');
+      const page = p.doc.querySelector('.results-page--none');
+      return !!n && !n.hidden && !!page && !page.hidden && n.textContent;
+    };
+    const out = { thinking: said() };
+    await p.reply('POST', '/ask', { status: 'running', run_id: 7 });
+    await p.poll(answer);
+    out.answered = said();
+    if (narrowed) {
+      click(p.doc, p.doc.querySelectorAll('.chip').find((b) => b.getAttribute('data-chip') === 'Funnier')); await settle();
+      await p.reply('POST', '/ask', narrowed);
+      out.answered = said();
+    }
+    return out;
   };
-  const out = { thinking: none() };
-  await p.reply('POST', '/ask', { status: 'running', run_id: 7 });
-  await p.poll(ANSWER);
-  out.answered = none();
-  return out;
+  return {
+    thinking: (await run(ANSWER)).thinking,
+    // A chip answer that found no titles: the note still stands.
+    empty: (await run(ANSWER, { ...ANSWER, owned: [], others: [] })).answered,
+    // Under titles, a note that none has the words reads as nothing found.
+    titled: (await run(ANSWER)).answered,
+  };
 };
 
 // What went wrong, each with a way on: the AI off, a key refused, an answer that did not come, and nothing found.

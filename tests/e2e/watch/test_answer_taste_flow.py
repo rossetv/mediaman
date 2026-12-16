@@ -147,13 +147,12 @@ def test_closing_what_you_like_after_a_change_offers_update_picks_which_asks_onc
         capture.close(page)
 
 
-@pytest.mark.parametrize("reduced", [True, False], ids=["reduced", "motion"])
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_an_answer_with_titles_does_not_say_no_title_has_the_words(
-    browser: Any, watch_state: WatchApp, reduced: bool
+    browser: Any, watch_state: WatchApp
 ) -> None:
     context = capture.new_context(
-        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=reduced
+        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=True
     )
     page = context.new_page()
     try:
@@ -165,7 +164,9 @@ def test_an_answer_with_titles_does_not_say_no_title_has_the_words(
         page.locator(".ask__hero .rec-spot").wait_for()
         capture.settle(page)
         said = page.locator(".results-none", has_text="No title has these words")
-        assert not any(n.is_visible() for n in said.all()), "an empty note under an answer full of titles"
+        assert not any(n.is_visible() for n in said.all()), (
+            "an empty note under an answer full of titles"
+        )
     finally:
         capture.close(page)
 

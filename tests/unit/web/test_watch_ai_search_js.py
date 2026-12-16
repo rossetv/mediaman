@@ -105,7 +105,11 @@ def test_without_the_ai_an_admin_is_told_what_it_needs_and_a_viewer_nothing() ->
 def test_no_title_having_the_words_is_said_only_once_the_ai_is_done() -> None:
     out = _run("pendingQuiet")
     assert out["thinking"] is False
-    assert out["answered"] == "No title has these words in its name."
+    assert out["empty"] == "No title has these words in its name."
+
+
+def test_no_title_having_the_words_is_not_said_under_an_answer_with_titles() -> None:
+    assert _run("pendingQuiet")["titled"] is False
 
 
 def test_each_way_an_answer_fails_has_a_way_on() -> None:
