@@ -187,6 +187,36 @@ class TestSpotlight:
         assert _get(viewer)["spotlight"] is None
 
 
+class TestTopPicks:
+    def test_five_of_her_own_still_to_be_decided_are_shown_large_the_spotlight_first(
+        self, viewer, conn, clock
+    ):
+        _picks(conn, 7)
+        insert_suggestion(conn, title="Shared", tmdb_id=50, batch_id="2026-12-14", created_at=MADE)
+        conn.execute(
+            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+            " VALUES (?, 'movie', 101, 1, '2026')",
+            (_user_id(conn),),
+        )
+        conn.commit()
+
+        body = _visit(viewer)
+        tops = body["top_picks"]
+        by_ref = {i["pick_ref"]: i for i in body["items"]}
+
+        assert len(tops) == 5 and tops[0] == body["spotlight"]
+        places = [[i["pick_ref"] for i in body["items"]].index(r) for r in tops]
+        assert places == sorted(places)
+        assert "Pick 1" not in [by_ref[r]["title"] for r in tops]
+        assert all(by_ref[r]["own"] and by_ref[r]["backdrop_url"] for r in tops)
+        assert not any(i.get("backdrop_url") for i in body["items"] if i["pick_ref"] not in tops)
+
+    def test_with_none_in_the_spotlight_none_are_shown_large(self, viewer, conn, clock):
+        _picks(conn, 3)
+
+        assert _get(viewer)["top_picks"] == []
+
+
 class TestNewPicks:
     def test_a_pick_made_and_shown_during_a_visit_is_not_new_on_the_next(self, viewer, conn, clock):
         _picks(conn, 3)

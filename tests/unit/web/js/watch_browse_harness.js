@@ -1287,8 +1287,8 @@ const scenarios = {
     return out;
   },
 
-  // The latest picks with one in the spotlight and two new; the row has all three, and its grid
-  // the spotlight over the other two.
+  // The latest picks with two shown large, the spotlight first, and two new; the row has all
+  // three, and its grid the hero over the third.
   async spotlight() {
     const pick = (ref, extra) => card(ref, { pick_ref: ref, ai_pick: true, own: true, tmdb_ref: 'tmdb-movie-' + ref.slice(5), tmdb_id: Number(ref.slice(5)), ...extra });
     const items = [
@@ -1298,7 +1298,7 @@ const scenarios = {
       pick('pick-3'),
     ];
     const p = load({ grids: { recommended: 'Recommended for you' },
-      routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-1' }) } });
+      routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-1', top_picks: ['pick-1', 'pick-2'] }) } });
     let opened = null;
     await settle();
     p.ctx.MMWatch.detail = { open: (ref, o) => { opened = [ref, o.trailer]; } };
@@ -1321,6 +1321,7 @@ const scenarios = {
       reason: text(spot.querySelector('.rec-spot__reason')),
       buttons: spot.querySelector('.rec-spot__actions').children.map((b) => b.getAttribute('aria-label') || text(b)),
       art: spot.querySelector('.rec-spot__bg').getAttribute('src'),
+      strip: spot.querySelectorAll('.rec-spot__tab').map(text),
       opened,
     };
   },

@@ -38,6 +38,8 @@ from mediaman.web.routes.watch.catalog_api import held_fields
 router = APIRouter()
 
 _FEW_RATINGS = 5
+# The picks shown large over Recommended, the spotlight first.
+_TOP_PICKS = 5
 _EVERY_PICK_MOST = 100  # the page of every pick shows the newest this many, and no older one
 
 
@@ -146,9 +148,10 @@ def _freshen(
     *,
     visit: bool,
     seen: bool,
-) -> tuple[list[dict[str, object]], str | None]:
-    """The latest picks' cards in the order of the day and the ref of the one at the top, or
-    None. A *visit* puts another at the top; anything else reads the visit's. The top one
+) -> tuple[list[dict[str, object]], list[str]]:
+    """The latest picks' cards in the order of the day and the refs of those shown large at the
+    top: none, or the spotlight and up to four more of the person's own that are still to be
+    rated or fetched. A *visit* puts another at the top; anything else reads the visit's. The top one
     comes first, then those made since the visit before, then the rest by the day's draw;
     one rated down stays last, and the person's own stay before the shared."""
     keys = [
@@ -183,13 +186,25 @@ def _freshen(
     for row, card in pairs:
         if visits.is_new(row.get("created_at"), going.since):
             card["new"] = True
-    top = None
+    order = sorted(range(len(pairs)), key=place)
+    tops: list[str] = []
     if spotlight is not None:
-        row, card = pairs[keys.index(spotlight)]
-        backdrop = catalog.tmdb_image_url(row.get("backdrop_url"), "w1280")
-        card.update(spotlight=True, backdrop_url=backdrop, trailer_key=row.get("trailer_key"))
-        top = str(card["pick_ref"])
-    return [pairs[i][1] for i in sorted(range(len(pairs)), key=place)], top
+        pairs[keys.index(spotlight)][1]["spotlight"] = True
+        # The person's own after it, in the page's order, while there is something to do with them.
+        chosen = [keys.index(spotlight)] + [
+            i
+            for i in order
+            if keys[i] != spotlight
+            and pairs[i][1]["own"]
+            and _untouched(pairs[i][1])
+            and _can_fetch(pairs[i][1], arr)
+        ]
+        for i in chosen[:_TOP_PICKS]:
+            row, card = pairs[i]
+            backdrop = catalog.tmdb_image_url(row.get("backdrop_url"), "w1280")
+            card.update(backdrop_url=backdrop, trailer_key=row.get("trailer_key"))
+            tops.append(str(card["pick_ref"]))
+    return [pairs[i][1] for i in order], tops
 
 
 def _text(value: object) -> str | None:
@@ -262,7 +277,8 @@ def api_watch_recommended(
     finished. ``few_ratings`` says whether they have rated fewer than five titles.
 
     The latest picks come in the order of the day, those made since their visit before
-    marked ``new``; ``spotlight`` is the ref of the one shown large, first of them. *visit*:
+    marked ``new``; ``spotlight`` is the ref of the one shown large, first of them, and
+    ``top_picks`` the refs of the up to five shown large in turn, it first. *visit*:
     the person has come to their picks, so another is put there. *seen* False: a reader that
     shows no New marks, so what it reads stays new for the next visit. *flat*: every batch's picks
     at once, from the latest, in one list of the newest hundred titles, each once."""
@@ -272,6 +288,7 @@ def api_watch_recommended(
     payload: dict[str, object] = {"enabled": enabled, "batch": None, "batches": [], "items": []}
     payload["next_batch"] = None
     payload["spotlight"] = None
+    payload["top_picks"] = []
     if is_admin:
         payload["refresh"] = _refresh_block(conn)
     payload["my_refresh"] = my_refresh(conn, username, request.app.state.config.secret_key)
@@ -337,9 +354,9 @@ def api_watch_recommended(
     items = [card for pairs in parted for _row, card in pairs]
     scored(conn, items)
     if chosen == latest and (start is None or places[start] == chosen):
-        fresh, payload["spotlight"] = _freshen(
-            conn, username, parted[0], arr, visit=visit, seen=seen
-        )
+        fresh, tops = _freshen(conn, username, parted[0], arr, visit=visit, seen=seen)
+        payload["spotlight"] = tops[0] if tops else None
+        payload["top_picks"] = tops
         items = fresh + items[len(fresh) :]
     if flat:
         items = items[:_EVERY_PICK_MOST]

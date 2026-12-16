@@ -344,55 +344,83 @@
 .watch-card__poster:has(> .watch-badge--state) > .rec-new { display: none; }
 @media (max-width: 599.98px) { .watch-badge.rec-new { left: 6px; } }
 
-/* Recommended's spotlight: one pick large over its grid, its picture darkened behind the words
-   from the left and the foot, the poster beside them. Its room is held while it is on its way. */
-.rec-spot-room { margin-bottom: 32px; }
-.rec-spot-room.is-waiting { min-height: clamp(300px, 28vw, 480px); border-radius: var(--r-lg); }
+/* Recommended's top picks, large over its grid: the picture runs to the page's edges and fades
+   into it, darkened behind the words from the left; the poster stands beside the words, its foot
+   on their last line. With two or more, the words of each share one cell, so the tallest sets the
+   height and nothing under it moves as they turn; a strip of them runs under. Its room is held
+   while it is on its way. */
+.rec-spot-room { margin-bottom: 28px; }
+.rec-spot-room.is-waiting { min-height: clamp(420px, 36vw, 580px); border-radius: var(--r-lg); }
 .rec-spot {
-  --spot-pad: clamp(20px, 2.6vw, 48px);
+  --spot-pad: clamp(4px, 1.4vw, 24px);
+  --spot-fade: 250ms;
   position: relative;
   isolation: isolate;
   display: flex;
-  align-items: flex-end;
-  min-height: clamp(300px, 28vw, 480px);
-  overflow: hidden;
-  border-radius: var(--r-lg);
-  background: var(--s1);
-  box-shadow: inset 0 0 0 1px var(--hair);
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: clamp(420px, 36vw, 580px);
 }
-.rec-spot__art { position: absolute; z-index: -1; inset: 0; }
-.rec-spot__art::after {
+.rec-spot__arts {
+  position: absolute;
+  z-index: -1;
+  inset: -8px calc(-1 * var(--pad)) 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+}
+/* Darker where the words stand, on the left and at the foot. */
+.rec-spot__arts::after {
   content: "";
   position: absolute;
+  z-index: 2;
   inset: 0;
   background:
-    linear-gradient(0deg, color-mix(in srgb, var(--scrim) 82%, transparent), color-mix(in srgb, var(--scrim) 40%, transparent) 45%, transparent 75%),
-    linear-gradient(90deg, color-mix(in srgb, var(--scrim) 88%, transparent), color-mix(in srgb, var(--scrim) 62%, transparent) 40%, color-mix(in srgb, var(--scrim) 12%, transparent) 75%, transparent);
+    linear-gradient(0deg, color-mix(in srgb, var(--scrim) 70%, transparent), transparent 45%),
+    linear-gradient(90deg, color-mix(in srgb, var(--scrim) 90%, transparent) calc(var(--pad) + 8%), color-mix(in srgb, var(--scrim) 55%, transparent) 42%, transparent 72%);
 }
-.rec-spot__bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% 25%; }
+/* A picture fades in over the one before, which stays until it is covered: no dip to dark. Each
+   fades into the page at its top and its foot. */
+.rec-spot__art {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0s linear var(--spot-fade);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 14%, #000 58%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 14%, #000 58%, transparent);
+}
+.rec-spot__art.is-on { z-index: 1; opacity: 1; transition: opacity var(--spot-fade) var(--ease-out); }
+.rec-spot__bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 25%; }
 .rec-spot__bg--fill { filter: blur(40px) brightness(.7); transform: scale(1.2); object-position: center; }
-.rec-spot__inner { display: flex; align-items: flex-end; gap: clamp(20px, 2.2vw, 40px); width: 100%; padding: var(--spot-pad); }
+
+.rec-spot__slides { position: relative; display: grid; }
+.rec-spot__inner { grid-area: 1 / 1; display: flex; align-items: flex-end; gap: clamp(20px, 2.2vw, 40px); width: 100%; padding: 32px var(--spot-pad) 24px; }
+.rec-spot__slide { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 120ms var(--ease-out), visibility 0s linear 120ms; }
+.rec-spot__slide.is-on { z-index: 1; visibility: visible; opacity: 1; pointer-events: auto; transition: opacity var(--spot-fade) var(--ease-out), visibility 0s; }
 .rec-spot__poster {
   flex: none;
-  width: clamp(132px, 12vw, 220px);
+  width: clamp(132px, 11vw, 200px);
   aspect-ratio: 2 / 3;
   object-fit: cover;
+  object-position: 50% 0;
   border-radius: var(--r-md);
   background: var(--s2);
   box-shadow: var(--shadow-card), 0 0 0 1px var(--hair);
 }
-.rec-spot__body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; max-width: clamp(520px, 44vw, 720px); }
-.rec-spot__head { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; }
-.rec-spot__kicker { display: flex; align-items: center; gap: 8px; margin: 0; }
+.rec-spot__body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; max-width: clamp(520px, 46vw, 720px); }
+.rec-spot__head { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
+.rec-spot__kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; }
 .rec-spot__kicker > .rec-new { padding: 3px 9px; font-size: 11px; }
-.rec-spot__title { margin: 0; font-size: clamp(30px, 3vw, 52px); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; text-wrap: balance; overflow-wrap: anywhere; }
+.rec-spot__count { font-size: 13px; font-weight: 600; color: var(--t2); font-variant-numeric: tabular-nums; }
+.rec-spot__title { display: -webkit-box; margin: 0; overflow: hidden; font-size: clamp(30px, 3vw, 52px); font-weight: 700; letter-spacing: -.02em; line-height: 1.08; text-wrap: balance; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .rec-spot__link { color: inherit; border-radius: var(--r-xs); }
 .rec-spot__link:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 4px; }
 @media (hover: hover) { .rec-spot__link:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .12em; } }
 .rec-spot__facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; font-size: clamp(14px, 1vw, 16px); color: var(--t2); }
 .rec-spot__scores { display: inline-flex; gap: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--t1); }
-.rec-spot__reason { max-width: 62ch; margin: 0; font-size: clamp(15px, 1.1vw, 18px); line-height: 1.5; color: var(--t1); text-wrap: pretty; }
-.rec-spot__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.rec-spot__reason { display: -webkit-box; max-width: 62ch; margin: 0; overflow: hidden; font-size: clamp(15px, 1.1vw, 18px); line-height: 1.5; color: var(--t1); text-wrap: pretty; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.rec-spot__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; }
 .rec-spot__actions > .btn.mk-title { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .rec-spot__get { display: inline-grid; justify-items: center; }
 .rec-spot__face { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 7px; }
@@ -400,31 +428,95 @@
 .rec-spot__get.is-waiting { opacity: .55; cursor: progress; }
 .rec-spot__get[aria-disabled="true"]:not(.is-waiting) { cursor: default; }
 .rec-spot__get[aria-busy="true"] { cursor: progress; }
-.rec-spot__rate { margin-top: 2px; }
 .rec-spot__rate .rate__set { --rate-bg: color-mix(in srgb, var(--s2) 82%, transparent); }
 
-/* Words a phone has no room for beside the other buttons: its button says them to a screen reader. */
-@media (max-width: 599.98px) {
-  .rec-spot__more { width: 44px; padding: 0; border-radius: 50%; }
-  .rec-spot__more > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The strip: each pick's picture, name and a line that fills while it stands, and Pause. */
+.rec-spot__strip { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 var(--spot-pad) 4px; }
+.rec-spot__tabs { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.rec-spot__tab {
+  position: relative;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 10px 14px 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--t2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-/* On a phone the picture is a band over the words, which stand on the panel's dark: the poster
-   beside the title, the rest under both. */
+@media (hover: hover) { .rec-spot__tab:hover { background: var(--rgba-overlay-sm); color: var(--t1); } }
+.rec-spot__tab.is-on { color: var(--t1); }
+.rec-spot__tab:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+.rec-spot__thumb { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--s2); box-shadow: 0 0 0 1px var(--hair); transition: box-shadow var(--dur) var(--ease-out); }
+.rec-spot__thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: .6; transition: opacity var(--dur) var(--ease-out); }
+.rec-spot__tab.is-on .rec-spot__thumb { box-shadow: 0 0 0 2px var(--t1); }
+.rec-spot__tab.is-on .rec-spot__thumb > img { opacity: 1; }
+@media (hover: hover) { .rec-spot__tab:hover .rec-spot__thumb > img { opacity: .9; } }
+.rec-spot__words { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.rec-spot__name { overflow: hidden; font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; }
+.rec-spot__sub { overflow: hidden; font-size: 12px; line-height: 1.3; color: var(--t3); white-space: nowrap; text-overflow: ellipsis; }
+/* How long the pick shown has left: it fills while it stands, holds while the person is on it,
+   and is full once they have taken over. */
+.rec-spot__track { position: absolute; left: 8px; right: 10px; bottom: 5px; height: 3px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--t1) 16%, transparent); }
+.rec-spot__fill { position: absolute; inset: 0; border-radius: inherit; background: var(--t1); transform: scaleX(0); transform-origin: 0 50%; }
+.rec-spot__tab.is-on .rec-spot__fill { transform: none; }
+/* Endless, so the page counts as at rest while it fills: each round's end turns to the next. */
+.rec-spot.is-running .rec-spot__tab.is-on .rec-spot__fill { animation: spot-fill 8s linear infinite; }
+.rec-spot.is-held .rec-spot__tab.is-on .rec-spot__fill { animation-play-state: paused; }
+@keyframes spot-fill { from { transform: scaleX(0); } to { transform: none; } }
+.rec-spot__pause { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; }
+.rec-spot__pause > .ico { font-size: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .rec-spot__art,
+  .rec-spot__art.is-on,
+  .rec-spot__slide,
+  .rec-spot__slide.is-on { transition: none; }
+}
+
+/* On a phone the picture is a band across the screen over the words, fading into the page under
+   them: the poster beside the title, the rest under both; one row of actions, Download first and
+   the others as round buttons; the strip the pictures alone, their names said to a screen reader. */
 @media (max-width: 599.98px) {
-  .rec-spot-room { margin-bottom: 24px; }
-  .rec-spot-room.is-waiting { min-height: 540px; }
-  .rec-spot { display: block; min-height: 0; }
-  .rec-spot__art { position: relative; z-index: auto; aspect-ratio: 16 / 9; }
-  .rec-spot__art::after { background: linear-gradient(0deg, var(--s1), color-mix(in srgb, var(--s1) 50%, transparent) 35%, transparent 70%); }
-  .rec-spot__inner { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: end; gap: 16px 14px; margin-top: -72px; padding: 0 16px 20px; }
-  .rec-spot__poster { width: 92px; }
+  .rec-spot-room { margin-bottom: 20px; }
+  .rec-spot-room.is-waiting { min-height: 560px; }
+  .rec-spot { --spot-pad: 0px; display: block; min-height: 0; }
+  .rec-spot__arts { position: relative; z-index: 0; inset: auto; margin: -8px calc(-1 * var(--pad)) 0; aspect-ratio: 16 / 9; -webkit-mask-image: none; mask-image: none; }
+  .rec-spot__arts::after { background: none; }
+  .rec-spot__art { -webkit-mask-image: linear-gradient(180deg, transparent, #000 16%, #000 45%, transparent); mask-image: linear-gradient(180deg, transparent, #000 16%, #000 45%, transparent); }
+  .rec-spot__slides { z-index: 1; margin-top: -64px; }
+  .rec-spot__inner { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: end; gap: 14px; padding: 0 0 16px; }
+  .rec-spot__poster { width: 84px; border-radius: var(--r-sm); }
+  .rec-spot__inner:not(:has(> .rec-spot__poster)) { grid-template-columns: minmax(0, 1fr); }
   .rec-spot__body { display: contents; }
   .rec-spot__body > :not(.rec-spot__head) { grid-column: 1 / -1; }
-  .rec-spot__head > * + * { margin-top: 8px; }
+  .rec-spot__head { gap: 6px; }
+  .rec-spot__kicker { gap: 6px 8px; }
   .rec-spot__title { font-size: 24px; }
-  .rec-spot__actions { margin-top: 0; }
-  .rec-spot__actions > .rec-spot__get { flex: 1 1 auto; }
-}
-@media (max-width: 599.98px) {
-  .rec-spot__inner:not(:has(> .rec-spot__poster)) { grid-template-columns: minmax(0, 1fr); }
+  .rec-spot__facts { font-size: 14px; }
+  .rec-spot__reason { font-size: 15px; line-height: 1.45; }
+  .rec-spot__actions { flex-wrap: nowrap; gap: 8px; margin-top: 0; }
+  .rec-spot__actions > .rec-spot__get { flex: 1 1 auto; min-width: 0; padding-inline: 14px; }
+  .rec-spot__get::after { content: none; }
+  .rec-spot__trailer,
+  .rec-spot__more { flex: none; width: 44px; padding: 0; border-radius: 50%; }
+  .rec-spot__trailer > span,
+  .rec-spot__more > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .rec-spot__rate.rate--plain { width: auto; }
+  .rec-spot__rate.rate--plain .rate__set { display: inline-flex; width: fit-content; padding: 2px; }
+  .rec-spot__rate.rate--plain .rate__b { width: 50px; }
+  .rec-spot__rate .rate__line:not(.is-bad) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .rec-spot__strip { gap: 8px; padding: 0 0 4px; }
+  .rec-spot__tabs { gap: 6px; }
+  .rec-spot__tab { grid-template-columns: minmax(0, 1fr); min-height: 44px; padding: 4px 0 12px; border-radius: 7px; }
+  .rec-spot__words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .rec-spot__track { left: 0; right: 0; bottom: 4px; }
+  .rec-spot__thumb { border-radius: 5px; }
 }

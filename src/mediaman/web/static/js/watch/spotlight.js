@@ -1,11 +1,13 @@
-/* Watch: the pick shown large over Recommended's grid, another each visit: its picture, why it
- * is a pick, its scores, and what can be done with it there and then (Download, its trailer,
- * Seen it, the title's page and the ratings). On MMWatch.spotlight:
+/* Watch: the picks shown large over Recommended's grid, the spotlight first: each with its
+ * picture, why it is a pick, its scores, and what can be done with it there and then (Download,
+ * its trailer, Seen it, the title's page and the ratings). With two or more it is a carousel: a
+ * strip of them under the one shown, which turns on by itself until the person takes it over.
+ * On MMWatch.spotlight:
  *
- *   node(item)   the spotlight of a card of /api/watch/recommended, or null for none
- *   stop(root)   the spotlights in *root*, about to be taken off the page, stop listening
+ *   node(items)  the hero of cards of /api/watch/recommended, the spotlight first, or null for none
+ *   stop(root)   the heroes in *root*, about to be taken off the page, stop listening
  *
- * Its title and More info are links with the card's data-title-ref, so the detail opens them as
+ * Its titles and More info are links with the card's data-title-ref, so the detail opens them as
  * it opens a card; the eye is the title page's (watch/marks.js), the thumbs ratings.js's.
  * Needs watch/core.js; watch/detail.js and ratings.js where loaded.
  */
@@ -22,8 +24,11 @@
   var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
   var TMDB_RE = /^tmdb-(movie|tv)-[0-9]{1,10}$/;
   var PREVIEW_URL = '/api/watch/preview/';
+  var MOST = 5;
+  var SWIPE_PX = 48;
 
-  var live = []; // each spotlight's Download on the page, and how it stops listening
+  var live = []; // what each hero on the page listens to, and how it stops
+  var made = 0; // heroes made, so each one's ids are its own
 
   function button(cls, text, iconName) {
     var b = el('button', cls);
@@ -52,22 +57,25 @@
     return a;
   }
 
-  function picture(item) {
+  /* The picture behind a pick. Only the first is asked for at once; *later* holds the others'
+     addresses until the first has come, so it is not kept waiting behind them. */
+  function picture(item, later) {
     var art = el('div', 'rec-spot__art');
-    art.setAttribute('aria-hidden', 'true');
     art.setAttribute('data-tint', String(core.tint(item.title)));
     var wide = safePath(item.backdrop_url);
-    var tall = safePath(item.poster_url);
-    var src = wide || tall;
-    if (src) {
-      var img = el('img', 'rec-spot__bg' + (wide ? '' : ' rec-spot__bg--fill'));
-      img.setAttribute('src', src);
-      img.setAttribute('alt', '');
-      img.setAttribute('decoding', 'async');
-      img.setAttribute('data-broken-on-error', '');
-      art.appendChild(img);
-    } else art.setAttribute('data-noart', '');
-    return art;
+    var src = wide || safePath(item.poster_url);
+    if (!src) {
+      art.setAttribute('data-noart', '');
+      return { node: art, img: null };
+    }
+    var img = el('img', 'rec-spot__bg' + (wide ? '' : ' rec-spot__bg--fill'));
+    img.setAttribute('alt', '');
+    img.setAttribute('decoding', 'async');
+    img.setAttribute('data-broken-on-error', '');
+    if (later) later.push(function () { img.setAttribute('src', src); });
+    else img.setAttribute('src', src);
+    art.appendChild(img);
+    return { node: art, img: img, src: src };
   }
 
   /* "Movie · 2019" and the critics' scores. */
@@ -169,7 +177,13 @@
     document.addEventListener('mm:title-changed', changed);
     live.push({ node: b, off: off });
 
-    read();
+    var asked = false;
+    // What the title's preview says is asked for once its pick is about to be shown.
+    b.wake = function () {
+      if (asked) return;
+      asked = true;
+      read();
+    };
     return b;
   }
 
@@ -243,12 +257,8 @@
     return set.node;
   }
 
-  function node(item) {
-    if (!item || !PICK_RE.test(item.pick_ref || '') || !item.title) return null;
-    var box = el('section', 'rec-spot');
-    box.setAttribute('aria-labelledby', 'rec-spot-title');
-    box.appendChild(picture(item));
-
+  /* One pick's words and actions: *place* its number among *count*. */
+  function slide(item, place, count, ids) {
     var inner = el('div', 'rec-spot__inner');
     var tall = safePath(item.poster_url);
     if (tall) {
@@ -264,25 +274,259 @@
     var body = el('div', 'rec-spot__body');
     var head = body.appendChild(el('div', 'rec-spot__head'));
     var kicker = el('p', 'rec-spot__kicker');
-    kicker.appendChild(core.aiLabel('Spotlight'));
+    kicker.appendChild(core.aiLabel('Top pick'));
+    if (count > 1) kicker.appendChild(el('span', 'rec-spot__count', (place + 1) + ' of ' + count));
     if (item.new) kicker.appendChild(el('span', 'rec-new', 'New'));
     head.appendChild(kicker);
     var heading = el('h2', 'rec-spot__title');
-    heading.id = 'rec-spot-title';
+    heading.id = ids + 'title-' + place;
     var title = heading.appendChild(titleLink('rec-spot__link', item, item.title));
     head.appendChild(heading);
     head.appendChild(facts(item));
     if (item.reason) body.appendChild(el('p', 'rec-spot__reason', item.reason));
 
     var actions = el('div', 'rec-spot__actions');
-    [download(item, title), trailer(item, title), seen(item), more(item)].forEach(function (n) {
+    var get = download(item, title);
+    [get, trailer(item, title), seen(item), more(item)].forEach(function (n) {
       if (n) actions.appendChild(n);
     });
     body.appendChild(actions);
     var rate = rating(item);
     if (rate) body.appendChild(rate);
     inner.appendChild(body);
-    box.appendChild(inner);
+    return { node: inner, heading: heading, wake: get.wake };
+  }
+
+  /* A pick in the strip: its picture, name, and a line that fills while it stands. */
+  function tab(item, ids, place) {
+    var t = el('button', 'rec-spot__tab');
+    t.type = 'button';
+    t.id = ids + 'tab-' + place;
+    t.setAttribute('role', 'tab');
+    t.setAttribute('aria-controls', ids + 'slide-' + place);
+    var thumb = t.appendChild(el('span', 'rec-spot__thumb'));
+    var src = safePath(item.backdrop_url) || safePath(item.poster_url);
+    if (src) {
+      var img = thumb.appendChild(el('img'));
+      img.setAttribute('src', src);
+      img.setAttribute('alt', '');
+      img.setAttribute('decoding', 'async');
+      img.setAttribute('data-broken-on-error', '');
+    }
+    var words = t.appendChild(el('span', 'rec-spot__words'));
+    words.appendChild(el('span', 'rec-spot__name', item.title));
+    var kind = item.kind === 'movie' ? 'Movie' : 'TV';
+    words.appendChild(el('span', 'rec-spot__sub', typeof item.year === 'number' ? kind + ' · ' + item.year : kind));
+    var track = t.appendChild(el('span', 'rec-spot__track'));
+    track.setAttribute('aria-hidden', 'true');
+    var fill = track.appendChild(el('i', 'rec-spot__fill'));
+    return { node: t, fill: fill };
+  }
+
+  /* Whether a menu, a dialog or a title's page is open over the page. */
+  function covered() {
+    return document.documentElement.classList.contains('has-ttl') ||
+      !!document.querySelector('[aria-expanded="true"], [role="dialog"][aria-hidden="false"], dialog[open]');
+  }
+
+  function node(items) {
+    var list = (items || []).filter(function (item) {
+      return item && PICK_RE.test(item.pick_ref || '') && item.title;
+    }).slice(0, MOST);
+    if (!list.length) return null;
+    var ids = 'rec-spot-' + (++made) + '-';
+    var many = list.length > 1;
+    var box = el('section', 'rec-spot' + (many ? ' rec-spot--deck' : ''));
+    var arts = box.appendChild(el('div', 'rec-spot__arts'));
+    arts.setAttribute('aria-hidden', 'true');
+    var slides = box.appendChild(el('div', 'rec-spot__slides'));
+    var later = [];
+    var parts = list.map(function (item, i) {
+      var art = picture(item, i ? later : null);
+      arts.appendChild(art.node);
+      var s = slide(item, i, list.length, ids);
+      s.node.id = ids + 'slide-' + i;
+      slides.appendChild(s.node);
+      return { item: item, art: art, slide: s };
+    });
+    // The rest of the pictures come once the first is in, so a turn never shows an empty one.
+    var first = parts[0].art.img;
+    function rest() { later.splice(0).forEach(function (load) { load(); }); }
+    if (!first || first.complete) rest();
+    else {
+      first.addEventListener('load', rest);
+      first.addEventListener('error', rest);
+    }
+    parts[0].art.node.classList.add('is-on');
+    parts[0].slide.wake();
+    if (!many) {
+      box.setAttribute('aria-labelledby', parts[0].slide.heading.id);
+      return box;
+    }
+    return deck(box, slides, parts, ids);
+  }
+
+  /* The carousel of *parts*: one shown, the strip of all under it and Pause. It turns every few
+     seconds, a round and no more, unless motion is to be reduced; it waits while the person is on
+     it, reads or works elsewhere over it, or the page is not seen; and stays still for good once
+     they choose one, act on one, or pause it. */
+  function deck(box, slides, parts, ids) {
+    var count = parts.length;
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    box.setAttribute('aria-roledescription', 'carousel');
+    box.setAttribute('aria-label', 'Top picks for you');
+    var bar = box.appendChild(el('div', 'rec-spot__strip'));
+    var tabs = bar.appendChild(el('div', 'rec-spot__tabs'));
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Top picks');
+    var pause = bar.appendChild(el('button', 'btn btn--icon watch-btn--grey rec-spot__pause'));
+    pause.type = 'button';
+
+    var at = 0; // the pick shown
+    var art = 0; // the picture shown, which follows once its own has come
+    var running = !reduce.matches;
+    var shown = 1; // picks shown this round
+    var held = { over: false, focus: false, away: false, hidden: !!document.hidden, covered: covered() };
+
+    parts.forEach(function (p, i) {
+      var s = p.slide.node;
+      s.setAttribute('role', 'tabpanel');
+      s.setAttribute('aria-roledescription', 'slide');
+      s.setAttribute('aria-label', (i + 1) + ' of ' + count);
+      s.classList.add('rec-spot__slide');
+      p.tab = tab(p.item, ids, i);
+      tabs.appendChild(p.tab.node);
+      p.tab.fill.addEventListener('animationiteration', function () { if (i === at && running) step(); });
+      p.tab.node.addEventListener('click', function () { choose(i, false); });
+    });
+
+    function showArt(i) {
+      var img = parts[i].art.img;
+      if (img && !img.complete) {
+        img.addEventListener('load', function () { if (at === i) showArt(i); });
+        return;
+      }
+      art = i;
+      parts.forEach(function (p, n) { p.art.node.classList.toggle('is-on', n === art); });
+    }
+
+    function paint() {
+      parts.forEach(function (p, i) {
+        var on = i === at;
+        p.slide.node.classList.toggle('is-on', on);
+        p.slide.node.inert = !on;
+        p.tab.node.classList.toggle('is-on', on);
+        p.tab.node.setAttribute('aria-selected', String(on));
+        p.tab.node.tabIndex = on ? 0 : -1;
+      });
+      parts[at].slide.wake();
+      parts[(at + 1) % count].slide.wake();
+      if (art !== at) showArt(at);
+      var still = held.over || held.focus || held.away || held.hidden || held.covered;
+      box.classList.toggle('is-running', running);
+      box.classList.toggle('is-held', running && still);
+      // Only a turn the person makes is read out.
+      slides.setAttribute('aria-live', running ? 'off' : 'polite');
+      pause.hidden = reduce.matches;
+      pause.textContent = '';
+      pause.appendChild(icon(running ? 'i-pause' : 'i-play'));
+      pause.setAttribute('aria-label', running ? 'Pause the top picks' : 'Play the top picks');
+      pause.setAttribute('title', running ? 'Pause' : 'Play');
+    }
+
+    function step() {
+      // A round done, it rests on the first.
+      if (shown >= count) {
+        running = false;
+        at = 0;
+      } else {
+        shown++;
+        at = (at + 1) % count;
+      }
+      paint();
+    }
+
+    function choose(i, focus) {
+      running = false;
+      at = (i + count) % count;
+      paint();
+      if (focus) parts[at].tab.node.focus();
+    }
+
+    tabs.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      var to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: count - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      choose(to, true);
+    });
+    pause.addEventListener('click', function () {
+      running = !running;
+      shown = 1;
+      paint();
+    });
+    // Anything done with a pick holds it there.
+    slides.addEventListener('click', function (e) {
+      if (running && e.target.closest && e.target.closest('a, button')) {
+        running = false;
+        paint();
+      }
+    });
+
+    function hold(what, on) {
+      if (held[what] === on) return;
+      held[what] = on;
+      paint();
+    }
+    // A touch has no leaving: only a mouse resting on it holds it.
+    box.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') hold('over', true); });
+    box.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') hold('over', false); });
+    box.addEventListener('focusin', function () { hold('focus', true); });
+    box.addEventListener('focusout', function (e) { if (!box.contains(e.relatedTarget)) hold('focus', false); });
+    function seen() { hold('hidden', !!document.hidden); }
+    function motion() {
+      if (reduce.matches) running = false;
+      paint();
+    }
+    document.addEventListener('visibilitychange', seen);
+    if (reduce.addEventListener) reduce.addEventListener('change', motion);
+    var watchers = [];
+    if (window.IntersectionObserver) {
+      var sight = new window.IntersectionObserver(function (es) { hold('away', !es[es.length - 1].isIntersecting); }, { threshold: 0.35 });
+      sight.observe(box);
+      watchers.push(sight);
+    }
+    if (window.MutationObserver) {
+      var over = new window.MutationObserver(function () { hold('covered', covered()); });
+      over.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+      over.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'open'] });
+      watchers.push(over);
+    }
+    live.push({ node: box, off: function () {
+      document.removeEventListener('visibilitychange', seen);
+      if (reduce.removeEventListener) reduce.removeEventListener('change', motion);
+      watchers.forEach(function (w) { w.disconnect(); });
+      live = live.filter(function (l) { return l.node !== box; });
+    } });
+
+    /* A swipe across the picks, on a touch screen, goes to the next or the one before. */
+    var x0 = null;
+    var y0 = null;
+    box.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1 || e.target.closest('.rec-spot__strip, .rate')) { x0 = null; return; }
+      x0 = e.touches[0].clientX;
+      y0 = e.touches[0].clientY;
+    }, { passive: true });
+    box.addEventListener('touchend', function (e) {
+      if (x0 === null) return;
+      var dx = e.changedTouches[0].clientX - x0;
+      var dy = e.changedTouches[0].clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) < SWIPE_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      choose(at + (dx < 0 ? 1 : -1), false);
+    });
+
+    paint();
     return box;
   }
 
