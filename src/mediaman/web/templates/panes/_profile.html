@@ -1,4 +1,4 @@
-{# The Profile pane over Watch: a hub, and one view for each place of it. account.js, profile-picture.js, profile-plex.js and profile-playback.js run it. #}
+{# The Profile pane over Watch: a hub, and one view for each place of it. account.js, profile-picture.js, profile-plex.js, profile-playback.js and profile-taste.js run it. #}
 {% import "_components.html" as c %}
 {% import "_password.html" as pw %}
 {% macro row(view, icon, tone, label, id, value="") -%}
@@ -59,7 +59,7 @@
       <h2 class="yo-group__head" id="me-ai">AI suggestions</h2>
       <div class="yo-group">
         {% if taste is defined %}
-        <button type="button" class="yo-row" data-you-go="profile/taste" id="account-row-taste"><span class="yo-row__ico yo-ico--purple">{{ c.icon("i-thumb-up") }}</span><span class="yo-row__label">What mediaman thinks you like<span class="yo-row__sub yo-row__sub--one">Only you can see this</span></span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
+        <button type="button" class="yo-row" data-you-go="profile/taste" id="account-row-taste"><span class="yo-row__ico yo-ico--purple">{{ c.icon("i-sparkles") }}</span><span class="yo-row__label">What you like<span class="yo-row__sub yo-row__sub--one">Only you can see this</span></span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
         {% endif %}
         <div class="yo-row">
           <span class="yo-row__ico yo-ico--purple">{{ c.icon("i-sparkles") }}</span>
@@ -242,7 +242,37 @@
   {% if taste is defined %}
   <div class="you-view" data-view="profile/taste" data-title="What you like">
     {% include "panes/_taste.html" %}
-    <form class="yo-form tp-note" id="taste-note-form" method="post" novalidate>
+    {# Drawn by profile-taste.js from GET /api/account/taste/styles, and shown once it has styles. #}
+    <section class="tp-steer" id="taste-styles" aria-labelledby="taste-styles-head" hidden>
+      <h2 class="yo-group__head" id="taste-styles-head">More of this, less of that</h2>
+      <div class="yo-group tp-steer__card">
+        <ul class="tp-steer__list" id="taste-styles-list" role="list" aria-labelledby="taste-styles-head"></ul>
+        <details class="fold-more yo-fold tp-steer__fold" id="taste-styles-more" hidden>
+          <summary id="taste-styles-more-toggle">More styles {{ c.icon("i-chevron-down") }}</summary>
+          <ul class="tp-steer__list" id="taste-styles-offers" role="list" aria-label="More styles"></ul>
+        </details>
+      </div>
+      <div id="taste-styles-asked" hidden>
+        <h2 class="yo-group__head" id="taste-styles-asked-head">You asked for</h2>
+        <ul class="yo-group tp-steer__list" id="taste-styles-chosen" role="list" aria-labelledby="taste-styles-asked-head"></ul>
+      </div>
+      <p class="yo-note tp-steer__sub">One press each. Search and your picks follow it straight away.</p>
+      <span class="sr-only" id="taste-styles-said" role="status"></span>
+    </section>
+    {# A word with mediaman, from GET /api/account/taste/chat; the note below stands in while it cannot answer. #}
+    <section class="tp-chat" id="taste-chat" aria-labelledby="taste-chat-head" hidden>
+      <h2 class="yo-group__head" id="taste-chat-head">Anything to add or correct?</h2>
+      <div class="tp-chat__card">
+        <ol class="tp-chat__log" id="taste-chat-log" role="log" aria-labelledby="taste-chat-head" tabindex="-1"></ol>
+        <form class="tp-chat__form" id="taste-chat-form" method="post" novalidate>
+          <label class="sr-only" for="taste-chat-inp">Tell mediaman what to change</label>
+          <textarea class="tp-chat__inp" id="taste-chat-inp" rows="1" maxlength="500" placeholder="Tell mediaman what to change" enterkeyhint="send" aria-describedby="taste-chat-state"></textarea>
+          <button class="tp-chat__send" type="submit" id="taste-chat-send" aria-label="Send" aria-disabled="true">{{ c.icon("i-arrow-up") }}</button>
+        </form>
+      </div>
+      <p class="yo-note tp-chat__state" id="taste-chat-state" role="status"></p>
+    </section>
+    <form class="yo-form tp-note" id="taste-note-form" method="post" novalidate hidden>
       <div class="yo-field">
         <label class="yo-field__label" for="taste-note">Anything to add or correct?</label>
         <textarea class="inp tp-note__inp" id="taste-note" rows="3" maxlength="600" placeholder="For example: I’ve gone off horror, and I love anything set at sea." aria-describedby="taste-note-sub taste-note-result">{{ taste.note }}</textarea>
