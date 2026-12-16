@@ -136,6 +136,8 @@ def _request(method: str, path: str) -> Request:
         ("GET", "/api/tvs/3", False),
         ("GET", "/api/downloads", False),
         ("GET", "/api/watch/another-copy/401", False),
+        ("GET", "/api/activity", False),
+        ("GET", "/api/activity/history", False),
         ("POST", "/api/tvs/3/commands", True),
         ("GET", "/watch", True),
     ],
@@ -158,3 +160,13 @@ def test_the_download_strip_neither_keeps_the_session_nor_counts(conn, freezer):
     assert resolve_cached_session(_request("GET", "/api/downloads/strip"), conn, token) == "amy"
     used = conn.execute("SELECT last_used_at FROM admin_sessions").fetchone()[0]
     assert (used, la.last_active(conn, "amy")) == (NOW.isoformat(), NOW.isoformat())
+
+
+def test_a_request_of_someone_back_counts_though_a_poll_just_kept_the_session(conn, freezer):
+    token = create_session(conn, "amy", user_agent="test", client_ip="127.0.0.1")
+    freezer.move_to(NOW + timedelta(hours=1))
+    assert resolve_cached_session(_request("GET", "/api/tvs"), conn, token) == "amy"
+    back = NOW + timedelta(hours=1, seconds=20)
+    freezer.move_to(back)
+    assert resolve_cached_session(_request("GET", "/watch"), conn, token) == "amy"
+    assert la.last_active(conn, "amy") == back.isoformat()

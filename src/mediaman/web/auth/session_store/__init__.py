@@ -272,9 +272,11 @@ def validate_session(
             on_fingerprint_drop()
         return None
 
-    refreshed = extend and _maybe_refresh_last_used(conn, row, last_dt, token_hash, now_dt, now_iso)
-    if refreshed and used:
-        mark_active(conn, row["username"], now_dt)
+    if extend:
+        _maybe_refresh_last_used(conn, row, last_dt, token_hash, now_dt, now_iso)
+        # Not only when the session's own time was written: a poll may have taken that.
+        if used:
+            mark_active(conn, row["username"], now_dt)
     _maybe_sweep_expired(conn, now_iso)
 
     return cast(str, row["username"])

@@ -68,10 +68,10 @@ LANDING_PATH = "/"
 #: What an open page asks for by itself on every page, which is no sign of anyone there.
 _PASSIVE_PATHS = frozenset({"/api/downloads/strip"})
 #: What an open page reads again and again by itself while a panel is open: the TVs and what
-#: they play, the downloads, a copy being looked for. They keep the session alive, as a phone
-#: left on the remote through a film must stay signed in, but are no use of mediaman. Writes to
-#: them are someone pressing something.
-_POLLED_READS = frozenset({"/api/tvs", "/api/downloads"})
+#: they play, the downloads, a copy being looked for, the server's activity. They keep the
+#: session alive, as a phone left on the remote through a film must stay signed in, but are no
+#: use of mediaman. Writes to them are someone pressing something.
+_POLLED_READS = frozenset({"/api/tvs", "/api/downloads", "/api/activity", "/api/activity/history"})
 _POLLED_READ_PREFIXES = ("/api/tvs/", "/api/watch/another-copy/")
 
 

@@ -260,16 +260,15 @@ def _maybe_refresh_last_used(
     token_hash: str,
     now_dt: datetime,
     now_iso: str,
-) -> bool:
-    """Phase 4: refresh ``last_used_at`` only when the throttle interval has elapsed; returns
-    whether it was refreshed.
+) -> None:
+    """Phase 4: refresh ``last_used_at`` only when the throttle interval has elapsed.
 
     Throttling keeps a rapid burst of requests from queueing up serial
     write transactions on the same session.
     """
     needs_refresh = last_dt is None or now_dt - last_dt >= _SESSION_REFRESH_MIN_INTERVAL
     if not needs_refresh:
-        return False
+        return
     try:
         _refresh_last_used_with_commit(conn, token_hash, now_iso)
     # rationale: best-effort session writes — refreshing last_used_at
@@ -283,8 +282,6 @@ def _maybe_refresh_last_used(
             _sanitise_log_field(row["username"]),
             exc_info=True,
         )
-        return False
-    return True
 
 
 def _maybe_sweep_expired(conn: sqlite3.Connection, now_iso: str) -> None:
