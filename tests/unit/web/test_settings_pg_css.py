@@ -150,8 +150,16 @@ def test_dots_bars_and_the_current_choice_show_in_forced_colours() -> None:
     for dot in (".setg-pg .conn-dot", ".stx-save__dot", ".setg-pg .chip-dot"):
         assert "forced-color-adjust: none" in rules[dot]
         assert "solid CanvasText" in rules[dot]
-    for bar in (".ov-storage .bar span", ".set-now__bar > i"):
-        assert "forced-color-adjust: none" in rules[f".setg-pg {bar}"]
+    assert "forced-color-adjust: none" in rules[".setg-pg .ov-storage .bar span"]
+    # Cleanup's strip and its key in system colours: Stays filled, the hatch drawn and Free's edge
+    # in CanvasText, the track outlined
+    strip = ".setg-pg .set-now"
+    assert "--space-free-line: CanvasText" in rules[strip]
+    assert "outline: 1px solid CanvasText" in rules[f"{strip} .set-now__bar"]
+    for part in (".set-now__bar .space-seg", ".set-now__key .space-sw"):
+        assert "--c: CanvasText" in rules[f"{strip} {part}"], part
+    stays = rules[f"{strip} .set-now__key .space-sw:not(.space-hatch):not(.space-sw--free)"]
+    assert "background: CanvasText" in stays
     assert "background: Highlight" in rules[".stx-link[aria-current]"]
 
 

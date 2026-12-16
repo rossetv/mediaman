@@ -211,7 +211,8 @@
 .setg-pg .inp--lg   { max-width: 420px; }
 .setg-pg .inp--fluid { width: 100%; max-width: none; }
 .setg-pg .inp--num  { max-width: 72px; width: 72px; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
-.setg-pg .inp--mono { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; }
+/* A path: its mono is a smaller size, so the line height keeps its box as tall as the others. */
+.setg-pg .inp--mono { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 20px; }
 @media (max-width: 639.98px), (pointer: coarse) {
   .setg-pg .inp--mono { font-size: 16px; }
 }
@@ -427,8 +428,14 @@
   .setg-pg .conn-dot, .stx-save__dot, .setg-pg .chip-dot {
     forced-color-adjust: none; border: 1px solid CanvasText;
   }
-  .setg-pg .ov-storage .bar, .setg-pg .set-now__bar { border: 1px solid CanvasText; }
-  .setg-pg .ov-storage .bar span, .setg-pg .set-now__bar > i, .setg-pg .ov-sw { forced-color-adjust: none; }
+  .setg-pg .ov-storage .bar { border: 1px solid CanvasText; }
+  .setg-pg .ov-storage .bar span, .setg-pg .ov-sw { forced-color-adjust: none; }
+  /* Cleanup's strip keeps the panel's parts (_watch_space.css), drawn in CanvasText: Stays filled,
+     the hatch striped and Free an edge, in the bar and its key alike. */
+  .setg-pg .set-now { --space-free-line: CanvasText; }
+  .setg-pg .set-now .set-now__bar { outline: 1px solid CanvasText; outline-offset: 1px; }
+  .setg-pg .set-now .set-now__bar .space-seg, .setg-pg .set-now .set-now__key .space-sw { --c: CanvasText; }
+  .setg-pg .set-now .set-now__key .space-sw:not(.space-hatch):not(.space-sw--free) { background: CanvasText; }
   .stx-link[aria-current] {
     forced-color-adjust: none; background: Highlight; color: HighlightText;
   }

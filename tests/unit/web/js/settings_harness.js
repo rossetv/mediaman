@@ -2321,7 +2321,7 @@ const scenarios = {
   async nowFollowsSwitch() {
     const h = build();
     const G = 1 << 30;
-    ['set-now-bar', 'set-now-words'].forEach((id) => h.add('div', { id }));
+    ['set-now-bar', 'set-now-key', 'set-now-words'].forEach((id) => h.add('div', { id }));
     h.add('div', { id: 'set-now' });
     const page = h.add('div', { className: 'setg-pg' });
     const input = h.add('input', { id: 'eviction_mode', value: 'on', type: 'hidden' }, page);
@@ -2355,7 +2355,7 @@ const scenarios = {
   async nowFollowsSwitchOn() {
     const h = build();
     const G = 1 << 30;
-    ['set-now-bar', 'set-now-words'].forEach((id) => h.add('div', { id }));
+    ['set-now-bar', 'set-now-key', 'set-now-words'].forEach((id) => h.add('div', { id }));
     h.add('div', { id: 'set-now' });
     const page = h.add('div', { className: 'setg-pg' });
     h.add('input', { id: 'eviction_mode', value: 'off', type: 'hidden' }, page);
@@ -3488,7 +3488,8 @@ const scenarios = {
     const figures = (over) => Object.assign({
       configured: true, readable: true, would_be: false,
       total_bytes: 1000 * G, total: 'server', free_bytes: 45 * G, free: 'server', above_keep_free_bytes: 5 * G,
-      short_of_keep_free_bytes: 0, keep_free_bytes: 20 * G, disks: [{}],
+      short_of_keep_free_bytes: 0, keep_free_bytes: 40 * G,
+      disks: [{ free_bytes: 45 * G, keep_free_bytes: 40 * G, reclaimable_bytes: 300 * G }],
       reclaimable_bytes: 300 * G, reclaimable: 'server', available_bytes: 305 * G, available: 'server',
       stays_bytes: 655 * G, stays: 'server',
       kinds: {
@@ -3501,7 +3502,7 @@ const scenarios = {
     const asked = [];
     const draw = async (data) => {
       const h = build();
-      ['ov-storage-bar', 'ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'set-now-bar', 'set-now-words'].forEach((id) => h.add('div', { id }));
+      ['ov-storage-bar', 'ov-storage-chips', 'ov-storage-big', 'ov-storage-note', 'set-now-bar', 'set-now-key', 'set-now-words'].forEach((id) => h.add('div', { id }));
       h.add('div', { id: 'set-now' });
       h.add('div', { id: 'ov-storage-key' });
       ['ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].forEach((id) => h.add('span', { id, textContent: '—' }));
@@ -3517,7 +3518,8 @@ const scenarios = {
         key: ['ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].map((id) => $(id).textContent),
         note: $('ov-storage-note').textContent,
         words: $('set-now-words').textContent,
-        strip: $('set-now-bar').children.map((c) => [c.className, c.style.getPropertyValue('--w')]),
+        strip: $('set-now-bar').children.map((c) => [c.className, String(c.style.getPropertyValue('--v')), String(c.style.getPropertyValue('--part')), c.children.map((i) => i.className)]),
+        nowKey: $('set-now-key').hidden ? null : $('set-now-key').children.map((c) => [c.children[0].className, c.textContent]),
         idle: $('set-now').classList.contains('is-idle'),
       };
     };
@@ -3525,11 +3527,35 @@ const scenarios = {
     return {
       on: await draw(stats(figures())),
       off: await draw(stats(figures({ would_be: true, available_bytes: 45 * (1 << 30) }), 'off')),
-      // free space under keep-free: the parts say what makes up the figure
-      short: await draw(stats(figures({ above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * (1 << 30), reclaimable_bytes: 40 * (1 << 30), available_bytes: 25 * (1 << 30) }))),
       other: await draw(stats(figures({ kinds: { ...figures().kinds, other: kind(145, 0) } }))),
       // no library has a folder: the media folder's figures, with nothing reclaimable
       folder: await draw(stats(figures({ configured: false, would_be: true, reclaimable_bytes: 0, available_bytes: 45 * (1 << 30) }))),
+      // nothing reclaimable, and all of it free: a part with nothing in it is not drawn
+      // one disk 15 GB under the 20 GB it keeps free: the sentence says so, and still adds up
+      short: await draw(stats(figures({ free_bytes: 5 * (1 << 30), above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * (1 << 30), reclaimable_bytes: 40 * (1 << 30), available_bytes: 25 * (1 << 30), disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 40 * (1 << 30) }] }))),
+      noRoom: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 955 * (1 << 30), available_bytes: 5 * (1 << 30), disks: [{ free_bytes: 45 * (1 << 30), keep_free_bytes: 40 * (1 << 30), reclaimable_bytes: 0 }] }))),
+      // A is 15 GB under its 20 GB mark with only 10 GB to reclaim, so it counts nothing; B counts 20 GB.
+      underUncovered: await draw(stats(figures({
+        free_bytes: 45 * (1 << 30), reclaimable_bytes: 10 * (1 << 30), available_bytes: 20 * (1 << 30), keep_free_bytes: 40 * (1 << 30),
+        above_keep_free_bytes: 20 * (1 << 30), short_of_keep_free_bytes: 10 * (1 << 30),
+        disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 10 * (1 << 30) },
+          { free_bytes: 40 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 0 }],
+      }))),
+      // the same with nothing to reclaim on A
+      underNothing: await draw(stats(figures({
+        free_bytes: 45 * (1 << 30), reclaimable_bytes: 0, available_bytes: 20 * (1 << 30), keep_free_bytes: 40 * (1 << 30),
+        above_keep_free_bytes: 20 * (1 << 30), short_of_keep_free_bytes: 0,
+        disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 0 },
+          { free_bytes: 40 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 0 }],
+      }))),
+      // two disks under their marks, each covered by what it can reclaim
+      twoUnder: await draw(stats(figures({
+        free_bytes: 15 * (1 << 30), reclaimable_bytes: 100 * (1 << 30), available_bytes: 75 * (1 << 30), keep_free_bytes: 40 * (1 << 30),
+        above_keep_free_bytes: 0, short_of_keep_free_bytes: 25 * (1 << 30),
+        disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 50 * (1 << 30) },
+          { free_bytes: 10 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 50 * (1 << 30) }],
+      }))),
+      allFree: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 0, free_bytes: 1000 * (1 << 30), available_bytes: 980 * (1 << 30) }))),
       none: await draw(stats({ configured: false, readable: false })),
       unreadable: await draw(stats({ configured: true, readable: false })),
       failed: await draw(null),

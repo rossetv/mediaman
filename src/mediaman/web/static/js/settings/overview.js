@@ -5,8 +5,9 @@
  *   - Paint the "Next weekly email" line (#ov-scan-big / #ov-scan-when) from the saved
  *     day and time, on load and after a save or Discard.
  *   - Read /api/dashboard/stats and draw its storage figures twice: the storage bar and its key on Overview
- *     (#ov-storage-*) and the "Right now" strip above Cleanup's settings (#set-now), at the
- *     same times. Solid is what stays, hatched is reclaimable, and free is an empty track.
+ *     (#ov-storage-*) and the strip above Cleanup's settings (#set-now), at the same times. Solid is
+ *     what stays, hatched is reclaimable, and free is an empty track. The strip is drawn with the
+ *     storage panel's own bar and swatches (_watch_space.css), as the panel can open over it.
  *   - Keep Cleanup's side line to the switch, and its "only what can be downloaded again"
  *     switch off while neither Radarr nor Sonarr is entered.
  *   - Paint each service's tile (#ov-status) as its check answers, and the line above them.
@@ -187,15 +188,58 @@
     return tog ? tog.getAttribute('aria-checked') === 'true' : null;
   }
 
-  // The same figures in words, above Cleanup's settings.
+  // The strip's parts in the storage panel's order and words, each with the panel's bar part and swatch.
+  var NOW_PARTS = [
+    { key: 'stays_bytes', label: 'Stays', seg: '', sw: 'space-sw' },
+    { key: 'reclaimable_bytes', label: 'Reclaimable', seg: '', sw: 'space-sw space-hatch' },
+    { key: 'free_bytes', label: 'Free', seg: 'space-seg--free space-c--free', sw: 'space-sw space-sw--free' },
+  ];
+
+  // What makes up the figure, from each disk's own figures. A disk counts its free space and what it
+  // can reclaim less what it keeps free, and nothing below that, so a disk under its mark by more than
+  // it can reclaim is named rather than the sum made to balance.
+  function nowSum(f) {
+    var room = f.reclaimable_bytes || 0;
+    var free = f.free_bytes || 0;
+    var disks = f.disks || [];
+    var kept = 0, short = 0, under = 0, uncovered = 0;
+    disks.forEach(function (d) {
+      var keep = d.keep_free_bytes || 0, gap = keep - (d.free_bytes || 0);
+      kept += keep;
+      if (gap > 0) {
+        short += gap;
+        under += 1;
+        if ((d.reclaimable_bytes || 0) < gap) uncovered += 1;
+      }
+    });
+    var parts = [room && nb(size(room)) + ' reclaimable', free && nb(size(free)) + ' free'].filter(Boolean);
+    var line = parts.length ? parts.join(' and ') : 'nothing is reclaimable or free';
+    if (kept) line += ', less the ' + nb(size(kept)) + (disks.length > 1 ? ' the disks keep' : ' the disk keeps') + ' free';
+    if (!room && free) line += '; nothing is reclaimable';
+    line += '. ';
+    if (under === 1) {
+      line += (disks.length === 1 ? 'The disk is ' : 'A disk is ') + nb(size(short)) + ' under what it keeps free' +
+        (uncovered ? ', more than it can reclaim' : '') + '. ';
+    } else if (under > 1) {
+      line += under + ' disks are ' + nb(size(short)) + ' under what they keep free, between them' +
+        (uncovered === under ? ', more than they can reclaim'
+          : uncovered ? '; ' + (uncovered === 1 ? 'one' : uncovered) + ' cannot reclaim enough to cover it' : '') + '. ';
+    }
+    return line;
+  }
+
+  // The same figures as a bar, its key and a line, above Cleanup's settings.
   function paintNow(f) {
     shownStorage = f;
     var box = document.getElementById('set-now');
     var bar = document.getElementById('set-now-bar');
+    var key = document.getElementById('set-now-key');
     var words = document.getElementById('set-now-words');
-    if (!box || !bar || !words) return;
+    if (!box || !bar || !key || !words) return;
     box.classList.remove('is-loading');
     bar.replaceChildren();
+    key.replaceChildren();
+    key.hidden = true;
     words.replaceChildren();
     if (!f || !f.readable) {
       words.textContent = f && !f.configured
@@ -220,27 +264,36 @@
     }
     box.classList.toggle('is-idle', f.would_be);
     var total = f.total_bytes || 1;
-    var stays = el('i');
-    stays.style.setProperty('--w', f.stays_bytes / total * 100 + '%');
-    var hatch = el('i', 'is-hatch');
-    hatch.style.setProperty('--w', f.reclaimable_bytes / total * 100 + '%');
-    bar.appendChild(stays);
-    bar.appendChild(hatch);
-    words.appendChild(el('b', '', 'Right now: ' + nb(size(f.available_bytes)) + ' available'));
-    var rest;
+    // A part with nothing in it is left out, so the bar's round ends are those of the parts it has.
+    var parts = NOW_PARTS.filter(function (p) { return f[p.key] > 0; });
+    parts.forEach(function (p, i) {
+      var seg = el('span', ['space-seg', p.seg, i === 0 && 'space-seg--first', i === parts.length - 1 && 'space-seg--last']
+        .filter(Boolean).join(' '));
+      seg.style.setProperty('--v', f[p.key] / total * 1000);
+      if (p.key === 'reclaimable_bytes') {
+        seg.style.setProperty('--part', 1);
+        seg.appendChild(el('i', 'space-seg__room space-hatch'));
+      }
+      bar.appendChild(seg);
+    });
+    key.hidden = false;
+    // As in the panel, an empty part is said in words, never as "0 GB".
+    parts.forEach(function (p) {
+      var item = el('span');
+      item.appendChild(el('i', p.sw));
+      var label = p.key === 'reclaimable_bytes' && f.configured && f.would_be ? 'Would be reclaimable' : p.label;
+      item.appendChild(document.createTextNode(label + ' '));
+      item.appendChild(el('b', '', nb(size(f[p.key]))));
+      key.appendChild(item);
+    });
+    words.appendChild(el('b', '', nb(size(f.available_bytes)) + ' available'));
+    var rest = ' of ' + nb(size(f.total_bytes));
     if (!f.configured) {
-      rest = ' of ' + nb(size(f.total_bytes)) + ', all of it free space. Give each library a folder under Libraries & Paths and mediaman can tell what is reclaimable. ';
+      rest += ', all of it free space. Give each library a folder under Libraries & Paths and mediaman can tell what is reclaimable. ';
     } else if (f.would_be) {
-      rest = ' of ' + nb(size(f.total_bytes)) + ', only what is free. ' + nb(size(f.reclaimable_bytes)) + ' would be reclaimable with eviction\u00a0on. ';
+      rest += ': only what is free, with eviction off. ';
     } else {
-      var short = f.short_of_keep_free_bytes || 0;
-      var above = f.above_keep_free_bytes || 0;
-      var sum = short
-        ? (above ? nb(size(above)) + ' free above what each disk keeps free, plus ' : '') + nb(size(f.reclaimable_bytes)) +
-          ' reclaimable, less ' + nb(size(short)) + ' to get back to ' +
-          (f.disks && f.disks.length > 1 ? 'what each disk keeps' : nb(size(f.keep_free_bytes))) + ' free'
-        : nb(size(above)) + ' free above what each disk keeps free, plus ' + nb(size(f.reclaimable_bytes)) + ' reclaimable';
-      rest = ' of ' + nb(size(f.total_bytes)) + ': ' + sum + '. ';
+      rest += ': ' + nowSum(f);
     }
     words.appendChild(document.createTextNode(rest));
     var open = el('button', 'set-now__link', 'Open the storage panel');
