@@ -31,6 +31,7 @@
   var PAGE = 5;
   var root = null;
   var foldTimers = [];
+  var openMore = null;
 
   function $(id) { return document.getElementById(id); }
   function reduced() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
@@ -235,7 +236,9 @@
     });
     bindEvery();
     var more = $('aio-more');
-    if (more && MM.dom && MM.dom.fold) MM.dom.fold(more, $('aio-more-toggle'));
+    // Served shut; shut again here, as a browser may bring back the state it was left in.
+    if (more) more.open = false;
+    if (more && MM.dom && MM.dom.fold) openMore = MM.dom.fold(more, $('aio-more-toggle'));
     // On the document, so the switch has flipped and the AI card drawn its rows by the time these are drawn.
     ['input', 'change'].forEach(function (type) {
       document.addEventListener(type, function (e) {
@@ -258,7 +261,8 @@
     sync: function () { if (root) drawAll(); },
     showField: function (field) {
       var more = field && field.closest && field.closest('#aio-more');
-      if (more) more.open = true;
+      if (!more) return;
+      if (openMore) openMore(); else more.open = true;
     },
   };
 })();

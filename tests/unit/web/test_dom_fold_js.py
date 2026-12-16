@@ -32,3 +32,12 @@ def test_a_fold_s_label_swaps_under_reduced_motion_too() -> None:
 
 def test_a_fold_opened_by_script_reads_as_open() -> None:
     assert _run("script") == {"words": "Fewer settings"}
+
+
+def test_a_fold_opened_by_script_while_it_shuts_ends_open() -> None:
+    assert _run("refusedWhileShutting") == {
+        "shutting": "More settings",
+        "open": True,
+        "words": "Fewer settings",
+        "shutCls": False,
+    }
