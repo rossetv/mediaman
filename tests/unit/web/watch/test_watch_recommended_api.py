@@ -137,6 +137,23 @@ class TestBatches:
         assert body["batches"] == []
 
 
+def _add_repeating_batches(conn) -> None:
+    """Five batches whose titles come again, by id or by name, in the older ones."""
+
+    def add(batch, *picks):
+        for tmdb_id, title, extra in picks:
+            insert_suggestion(
+                conn, batch_id=batch, tmdb_id=tmdb_id, title=title, **{"year": 2020, **extra}
+            )
+
+    add("2099-01-05", (1, "A", {}), (2, "B", {}), (2, "B", {"category": "trending"}))
+    add("2099-01-04", (1, "A renamed", {}), (2, "B", {"media_type": "tv"}), (3, "C", {}))
+    add("2099-01-03", (1, "A", {}), (3, "C", {}))
+    add("2099-01-02", (None, "c", {"year": 2021}), (None, "D", {}), (4, "B", {}))
+    add("2099-01-01", (9, "D", {}), (1, "A", {}))
+    conn.commit()
+
+
 class TestOlderBatches:
     """Walking from a batch to the older ones, as the row does on scrolling."""
 
@@ -150,18 +167,7 @@ class TestOlderBatches:
 
     @pytest.fixture
     def picks(self, conn):
-        def add(batch, *picks):
-            for tmdb_id, title, extra in picks:
-                insert_suggestion(
-                    conn, batch_id=batch, tmdb_id=tmdb_id, title=title, **{"year": 2020, **extra}
-                )
-
-        add("2099-01-05", (1, "A", {}), (2, "B", {}), (2, "B", {"category": "trending"}))
-        add("2099-01-04", (1, "A renamed", {}), (2, "B", {"media_type": "tv"}), (3, "C", {}))
-        add("2099-01-03", (1, "A", {}), (3, "C", {}))
-        add("2099-01-02", (None, "c", {"year": 2021}), (None, "D", {}), (4, "B", {}))
-        add("2099-01-01", (9, "D", {}), (1, "A", {}))
-        conn.commit()
+        _add_repeating_batches(conn)
 
     def test_no_title_comes_twice_and_a_batch_of_repeats_is_passed_over(self, viewer, picks):
         # A title with no id is the one of its name (years at most one apart); two ids, or a
@@ -190,6 +196,46 @@ class TestOlderBatches:
         assert set(older) == set(_get(viewer))
         assert set(older["items"][0]) == set(_get(viewer)["items"][0])
         assert "refresh" not in older
+
+
+class TestEveryPick:
+    """All the picks at once, as the page of every pick asks for them: one list, newest first."""
+
+    def test_every_batch_comes_in_one_list_each_title_once_where_it_is_newest(self, viewer, conn):
+        _add_repeating_batches(conn)
+
+        body = _get(viewer, flat=True)
+
+        titles = [i["title"] for i in body["items"]]
+        assert (sorted(titles[:2]), titles[2:]) == (["A", "B"], ["B", "C", "D", "B"])
+        assert body["next_batch"] is None
+
+    def test_no_more_than_the_newest_hundred_are_listed(self, viewer, conn):
+        for day in range(1, 4):
+            for n in range(40):
+                insert_suggestion(
+                    conn, title=f"D{day} N{n}", tmdb_id=day * 100 + n, batch_id=f"2099-01-0{day}"
+                )
+        conn.commit()
+
+        titles = [i["title"] for i in _get(viewer, flat=True)["items"]]
+
+        assert len(titles) == 100
+        assert titles[0].startswith("D3") and titles[-1].startswith("D1")
+        assert {t for t in titles if t.startswith("D1")} == {f"D1 N{n}" for n in range(20)}
+
+    def test_the_spotlight_comes_with_the_list_and_the_older_picks_after_the_latest(
+        self, viewer, conn
+    ):
+        insert_suggestion(conn, title="Today", tmdb_id=1, batch_id="2099-01-02")
+        insert_suggestion(conn, title="Before", tmdb_id=2, batch_id="2099-01-01")
+        conn.commit()
+        _get(viewer, visit=True)
+
+        body = _get(viewer, flat=True)
+
+        assert body["spotlight"] is not None and body["spotlight"] == _get(viewer)["spotlight"]
+        assert [i["title"] for i in body["items"]] == ["Today", "Before"]
 
 
 class TestOwnMarks:

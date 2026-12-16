@@ -89,40 +89,19 @@ def test_trending_shows_films_or_tv_alone_on_every_page_and_counts_nothing() -> 
     assert (out["tv"], out["at"]) == (["T2", "T4"], "/all/trending?sort=tv")
 
 
-def test_picks_stand_under_the_date_of_their_batch_labelled_as_ai_picks() -> None:
+def test_the_picks_grid_is_one_list_of_every_batch_without_dates_and_sorts_a_to_z() -> None:
     out = _run("picks")
-    assert out["things"] == [
-        "[AI picksLatest picks · 23 Nov]",
-        "P1",
-        "P2",
-        "[AI picksPicks of 9 Nov]",
-        "P3",
-        "[AI picksPicks of 26 Oct]",
-        "P4",
-    ]
-    assert out["sort"] == "Latest · 23 Nov"
-    assert out["labels"] == ["Latest · 23 Nov", "9 Nov", "26 Oct"]
-    assert out["pill"] == "26 Oct"
+    assert out["things"] == ["P1", "P2", "P3", "Apple"]
+    assert (out["sort"], out["labels"]) == ("Latest", ["Latest", "A to Z"])
+    assert (out["az"], out["pill"], out["at"]) == (
+        ["Apple", "P1", "P2", "P3"],
+        "A to Z",
+        "/all/recommended?sort=az",
+    )
 
 
-def test_a_batch_of_repeats_alone_leaves_no_date_with_nothing_under_it() -> None:
-    assert _run("picksRepeated") == [
-        "[AI picksLatest picks · 23 Nov]",
-        "P1",
-        "P2",
-        "[AI picksPicks of 26 Oct]",
-        "P4",
-    ]
-
-
-def test_a_first_batch_without_a_date_stands_under_latest_picks_alone() -> None:
-    out = _run("picksOfTwoDays")
-    assert out["lines"] == [
-        "[AI picksLatest picks]",
-        "[AI picksPicks of 9 Nov]",
-        "[AI picksPicks of 26 Oct]",
-    ]
-    assert out["sort"] == "Latest"
+def test_the_picks_grid_shows_no_more_than_the_newest_hundred_each_once() -> None:
+    assert _run("picksCapped") == {"n": 100, "first": "P1", "last": "P100", "twice": 0}
 
 
 def test_a_row_that_is_all_on_the_screen_offers_no_grid() -> None:
@@ -252,9 +231,7 @@ def test_a_shared_link_keeps_the_server_s_cards_and_goes_on_after_them() -> None
 def test_a_shared_link_to_a_row_that_loads_later_fills_once_it_is_here() -> None:
     out = _run("coldLater")
     assert (out["trending"], out["asked"]) == (["T1", "T2", "T3", "T4", "T5"], 1)
-    assert out["picks"][0] == "[AI picksLatest picks · 23 Nov]"
-    assert out["picks"][-1] == "P4"
-    assert out["sort"] == "Latest · 23 Nov"
+    assert (out["picks"], out["sort"]) == (["P1", "P2", "P3", "Apple"], "Latest")
     assert (out["tail"], out["retried"]) == ("Couldn’t load the titles.Try again", ["T7"])
 
 
