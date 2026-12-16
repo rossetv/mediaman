@@ -518,3 +518,23 @@ def test_a_failed_send_puts_its_words_back_ahead_of_what_was_typed_meanwhile(
         assert page.input_value("#taste-chat-inp") == "hello\nsecond"
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_failed_send_never_puts_back_more_than_the_box_may_hold(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, stub = _open(browser, watch_state, "1280", hold=True)
+    try:
+        failed = "a" * 450
+        page.fill("#taste-chat-inp", failed)
+        page.press("#taste-chat-inp", "Enter")
+        page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
+        page.fill("#taste-chat-inp", "b" * 100)
+        stub.held.pop().fulfill(status=429, json={"ok": False, "error": "chatting"})
+        page.wait_for_function("() => !document.querySelector('.tp-msg--typing')")
+        value = page.input_value("#taste-chat-inp")
+        assert len(value) == 500
+        assert value.startswith(failed + "\n")
+    finally:
+        capture.close(page)
