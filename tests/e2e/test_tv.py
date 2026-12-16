@@ -664,13 +664,16 @@ NO_HLS_OF_ITS_OWN = """(() => {
 
 
 # WebKit can freeze a film after a seek made as it starts, as hls.js makes one over a gap at its
-# start (video-dev/hls.js#8177): from its first "playing" on, the playhead reads still, though the
-# video holds plenty past it, until the page itself moves it (hls.js's own seek, which may come
-# after that "playing", only moves where it stands still); *seeking*: the seek never ends, as
-# Linux WebKit's GStreamer media can leave one. The media itself is held too, while it reads as
-# playing: left to run on, the three-second film would end before a slow page looked at it.
-def _frozen_at_start(seeking: bool) -> str:
+# start (video-dev/hls.js#8177). *still*: from its first "playing" on, the playhead reads still,
+# though the video holds plenty past it, until the page itself moves it (hls.js's own seek, which
+# may come after that "playing", only moves where it stands still); *seeking*: so too, and the
+# seek never ends, as Linux WebKit's GStreamer media can leave one; *hung*: hls.js's first seek
+# never ends, so no "seeked", "timeupdate" or "playing" ever comes, until the page moves it. The
+# media itself is held too, while it reads as playing: left to run on, the three-second film would
+# end before a slow page looked at it.
+def _frozen_at_start(way: str) -> str:
     return """(() => {
+  const HUNG = WAY === 'hung', SEEKING = WAY !== 'still';
   const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
   const seek = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seeking');
   const paused = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'paused');
@@ -681,8 +684,10 @@ def _frozen_at_start(seeking: bool) -> str:
     get() { return held === null ? own.get.call(this) : held; },
     set(t) {
       own.set.call(this, t);
+      const byHls = new Error().stack.includes('/vendor/hls/');
+      if (HUNG && !frozen && byHls) { frozen = true; held = t; pause.call(this); return; }
       if (held === null) return;
-      if (new Error().stack.includes('/vendor/hls/')) { held = t; return; }
+      if (byHls) { held = t; return; }
       held = null;
       resumed = true;
       play.call(this);
@@ -702,7 +707,9 @@ def _frozen_at_start(seeking: bool) -> str:
   // The hold and its end are no pause and no play of the page's.
   addEventListener('pause', (e) => { if (held !== null) e.stopImmediatePropagation(); }, true);
   addEventListener('play', (e) => { if (resumed) { resumed = false; e.stopImmediatePropagation(); } }, true);
-})()""".replace("SEEKING", "true" if seeking else "false")
+  if (HUNG) for (const name of ['seeked', 'timeupdate', 'playing'])
+    addEventListener(name, (e) => { if (held !== null) e.stopImmediatePropagation(); }, true);
+})()""".replace("WAY", repr(way))
 
 
 def _plays_by_hls(
@@ -751,9 +758,9 @@ def test_hls_js_plays_a_film_on_the_tv_without_a_worker_where_its_worker_cannot_
     assert asked_for == [HLS_WORKER]
 
 
-@pytest.mark.parametrize("seeking", [False, True], ids=["still", "seeking"])
-def test_a_film_frozen_as_it_starts_is_stepped_on_and_plays(browser, mediaman, seeking):
-    _plays_by_hls(browser, mediaman, frozen=_frozen_at_start(seeking))
+@pytest.mark.parametrize("way", ["still", "seeking", "hung"])
+def test_a_film_frozen_as_it_starts_is_stepped_on_and_plays(browser, mediaman, way):
+    _plays_by_hls(browser, mediaman, frozen=_frozen_at_start(way))
 
 
 # The page's failed start, its buttons shown in the middle of a page of its own: a start that

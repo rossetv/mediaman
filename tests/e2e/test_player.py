@@ -66,9 +66,9 @@ VIDEO_STATE = """() => { const v = document.querySelector('.player-video');
   return (v ? 'now ' + __videoState(v) : 'no video') + '\\n' + __videoLog.join('\\n'); }"""
 
 
-@pytest.mark.parametrize("seeking", [False, True], ids=["still", "seeking"])
+@pytest.mark.parametrize("way", ["still", "seeking", "hung"])
 def test_a_film_frozen_as_it_starts_in_the_web_player_is_stepped_on_and_plays(
-    browser, mediaman, seeking
+    browser, mediaman, way
 ):
     context = browser.new_context(viewport=VIEWPORT)
     try:
@@ -78,7 +78,7 @@ def test_a_film_frozen_as_it_starts_in_the_web_player_is_stepped_on_and_plays(
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script(VIDEO_LOG)
-        page.add_init_script(test_tv._frozen_at_start(seeking))
+        page.add_init_script(test_tv._frozen_at_start(way))
         page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
         # Signed in, so the player and not the sign-in page.
         assert urlsplit(page.url).path == f"/watch/play/{test_tv.FILM}", page.url
