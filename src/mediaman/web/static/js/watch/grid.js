@@ -189,7 +189,6 @@
         if (count === 0) { if (done) say('That is everything.'); }
         else if (n) say(core.plural(n, what) + ' loaded.' + (done ? ' That is everything.' : ''));
         else if (done) say('That is everything.');
-        if (opts.took) opts.took();
       }
     };
 
@@ -896,16 +895,24 @@
     return twin(card);
   }
 
-  /* Put a copy of *card* in the open grid after the card that stands before it in *row*, or
-     first when none of those is in the grid; not before the grid's first page is in. */
+  /* Put a copy of *card* in the open grid where its order has it: opts.place(cards, sort) gives
+     the cards in the order *sort* puts them, or null where that is the row's own. In the row's,
+     after the card that stands before it in *row*, or first when none of those is in the grid.
+     Not before the grid's first page is in. */
   function putIn(card, row) {
     if (!now.list.count() && now.list.next() !== null) return;
+    var twin = copy(card);
+    var sorted = typeof now.opts.place === 'function' && now.opts.place(now.list.cards().concat(twin), now.value);
+    if (sorted) {
+      now.list.put(twin, sorted[sorted.indexOf(twin) - 1] || null, function (taken) { return now.opts.place([twin, taken], now.value)[0] === taken; });
+      return;
+    }
     var inRow = toArray(row.querySelectorAll('.watch-row__scroll .watch-card'));
     var earlier = inRow.slice(0, inRow.indexOf(card)).map(keyOf);
     var held = new Map(now.list.cards().map(function (c) { return [keyOf(c), c]; }));
     var after = null;
     for (var i = earlier.length - 1; i >= 0 && !after; i--) after = held.get(earlier[i]) || null;
-    now.list.put(copy(card), after, function (taken) { return earlier.indexOf(keyOf(taken)) >= 0; });
+    now.list.put(twin, after, function (taken) { return earlier.indexOf(keyOf(taken)) >= 0; });
   }
 
   /* ── The two layers ── */

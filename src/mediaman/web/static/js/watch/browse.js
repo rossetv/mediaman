@@ -694,7 +694,8 @@
       return asked;
     }
     function make(load, cards, next, top) {
-      return { cards: cards, next: next, empty: empty, lead: top, place: true,
+      return { cards: cards, next: next, empty: empty, lead: top,
+        place: function (all, sort) { return sort === 'az' ? watch.expand.byTitle(all) : null; },
         fetchPage: function () {
           return page(load).then(function (fresh) {
             took = true;

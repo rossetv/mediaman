@@ -497,6 +497,24 @@ const scenarios = {
     return { before, after: p.grid().things };
   },
 
+  // Undo of a pick taken out of the row while its grid is A to Z puts it where A to Z has it.
+  async pickBackSorted() {
+    const p = await load({ routes: {
+      '/api/watch/recommended': () => recommended('b3', [pick(1), { ...pick(2), title: 'Zebra' }], 'b2'),
+      '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(3), { ...pick(4), title: 'Apple' }], null),
+    } });
+    const row = p.row('recommended');
+    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'Zebra');
+    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
+    await p.open('recommended');
+    await p.settle();
+    await p.choose('az');
+    const before = p.grid().things;
+    kept.undo();
+    await p.settle();
+    return { before, after: p.grid().things };
+  },
+
   // A row that shows whole has a plain heading and opens by its address alone.
   async whole() {
     const p = await load();
