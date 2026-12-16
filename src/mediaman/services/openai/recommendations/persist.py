@@ -18,6 +18,11 @@ from mediaman.services.openai.recommendations.enrich import (
     drop_adult_picks,
     enrich_recommendations,
 )
+from mediaman.services.openai.recommendations.fit_review import (
+    Scored,
+    new_fit_columns,
+    store_fits,
+)
 from mediaman.services.openai.recommendations.mix import choose_mix
 from mediaman.services.openai.recommendations.prompts import (
     generate_trending,
@@ -163,11 +168,13 @@ def store_batch(
     uses_plex: bool = False,
     linked_at: str | None = None,
     intro: str | None = None,
+    scored: Scored | None = None,
 ) -> int:
     """Store *items* in one transaction; returns how many were stored. The shared ones replace
     today's shared batch, where a pick of today already downloaded keeps its mark. A person's
     are added to theirs, those without a reason left out, and *intro*, the line that opens
-    their weekly email, is kept with run *run_id*. Rolls back on any exception, so the caller
+    their weekly email, is kept with run *run_id*, as are the fits *scored* gave their new
+    picks and those kept from earlier runs. Rolls back on any exception, so the caller
     must not wrap it in another.
 
     A person's picks are stored only while *run_id*, which made them, is their unfinished run:
@@ -195,6 +202,8 @@ def store_batch(
             items = [s for s in items if str(s.get("reason") or "").strip()]
             marks: list[str | None] = [None] * len(items)
             conn.execute("UPDATE user_pick_runs SET intro = ? WHERE id = ?", (intro, run_id))
+            if scored is not None:
+                store_fits(conn, username, scored)
         else:
             marks = _replace_today(conn, table, owned, items, today)
         for s, downloaded_at in zip(items, marks, strict=True):
@@ -213,6 +222,8 @@ def store_batch(
                 values["username"] = username
                 values["because_of"] = json.dumps(s.get("because_of") or [], ensure_ascii=False)
                 values["uses_plex"] = int(uses_plex)
+                if scored is not None:
+                    values |= new_fit_columns(scored, s)
             # A downloaded pick kept above can be the same title under another spelling.
             # rationale: the column names are the fixed ones above; every value is bound
             cursor = conn.execute(  # nosec B608

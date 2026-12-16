@@ -190,6 +190,9 @@ _ADDED_COLUMNS = (
     ("admin_users", "pending_email_nonce", "TEXT"),
     ("ai_budget_mails", "tries", "INTEGER NOT NULL DEFAULT 0"),
     ("admin_users", "last_active_at", "TEXT"),
+    ("user_picks", "fit_score", "INTEGER"),
+    ("user_picks", "fit_parts", "TEXT"),
+    ("user_picks", "fit_at", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

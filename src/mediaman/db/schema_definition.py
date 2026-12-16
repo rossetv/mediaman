@@ -619,6 +619,11 @@ CREATE TABLE IF NOT EXISTS user_picks (
     downloaded_at TEXT,
     created_at TEXT NOT NULL,
     adult_checked INTEGER,
+    -- How well the pick fits the person, 0 to 10, never shown: fit_parts holds the score and
+    -- evidence of each criterion as JSON, fit_at when it was last reviewed.
+    fit_score INTEGER,
+    fit_parts TEXT,
+    fit_at TEXT,
     UNIQUE (username, batch_id, media_type, tmdb_id)
 );
 CREATE INDEX IF NOT EXISTS idx_user_picks_user_batch ON user_picks(username, batch_id);

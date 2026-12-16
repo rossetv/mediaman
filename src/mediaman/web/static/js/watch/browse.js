@@ -77,6 +77,7 @@
     if (item.in_library) link.setAttribute('data-in-library', '');
     if (item.tmdb_id > 0) link.setAttribute('data-tmdb-id', String(Number(item.tmdb_id)));
     if (PICK_RE.test(item.pick_ref || '')) link.setAttribute('data-pick-ref', item.pick_ref);
+    if (Number.isInteger(item.fit) && item.fit > 0) article.setAttribute('data-fit', String(item.fit));
     var poster = core.posterBox(item);
     var src = safePath(item.poster_url);
     if (src) {
@@ -665,9 +666,10 @@
     return note('No picks yet. The first ones are for everyone, until your own are made.', make);
   }
 
-  /* Recommended's grid: the picks of every batch in one list, each title once, newest first
-     or A to Z; no more than the server's newest hundred. Opened from the row, it starts with
-     the row's cards and adds the rest after them. Another order puts in order what it holds. */
+  /* Recommended's grid: the picks of every batch in one list, each title once, best for you,
+     newest first or A to Z; no more than the server's newest hundred. Opened from the row newest
+     first, it starts with the row's cards and adds the rest after them. Another order puts in
+     order what it holds. */
   function recGrid(at) {
     var empty = { title: 'No recommendations yet', link: 'Back to all rows', href: '/' };
     var numbered = 0;
@@ -683,11 +685,19 @@
       if (sort === 'az') return watch.expand.byTitle(cards);
       var at = -1;
       // A card put back from the row has no number: it stays after the one it follows.
-      return cards.map(function (c) {
+      var newest = cards.map(function (c) {
         var n = c.getAttribute('data-order');
         at = n === null ? at + 0.5 : Number(n);
         return { card: c, at: at };
       }).sort(function (a, b) { return a.at - b.at; }).map(function (x) { return x.card; });
+      return sort === 'best' ? byFit(newest) : newest;
+    }
+    /* Best for you: by the rank the server gives each pick, those without one after, as they come. */
+    function byFit(cards) {
+      return cards.map(function (c, i) {
+        var fit = Number(c.getAttribute('data-fit'));
+        return { card: c, fit: fit > 0 ? fit : Infinity, i: i };
+      }).sort(function (a, b) { return (a.fit === b.fit ? 0 : a.fit - b.fit) || a.i - b.i; }).map(function (x) { return x.card; });
     }
     /* For newest first, a card put back from the row stands between those around it there. */
     function rowOrder(card, all) {
@@ -699,8 +709,12 @@
       var after = null;
       for (var b = i - 1; b >= 0 && before === null; b--) if (orders.has(inRow[b])) before = orders.get(inRow[b]);
       for (var a = i + 1; i >= 0 && a < inRow.length && after === null; a++) if (orders.has(inRow[a])) after = orders.get(inRow[a]);
-      if (before === null) return after === null ? 0 : after - 1;
-      return after === null ? before + 1 : (before + after) / 2;
+      if (before === null && after === null) return 0;
+      // With one side not in the row, it still goes before the grid's next card, or after its last.
+      var known = Array.from(orders.values());
+      if (after === null) after = Math.min.apply(null, known.filter(function (n) { return n > before; }).concat(before + 2));
+      if (before === null) before = Math.max.apply(null, known.filter(function (n) { return n < after; }).concat(after - 2));
+      return (before + after) / 2;
     }
     function page(load) {
       if (!asked) asked = load().catch(function (err) { asked = null; throw err; });
@@ -709,9 +723,9 @@
     function make(load, cards, next, top) {
       return { cards: cards, next: next, empty: empty, lead: top,
         place: function (all, sort, card) {
-          if (sort !== 'az') return null;
+          // Numbered whatever the order, so that Latest has it where the row does after any other.
           if (card && card.getAttribute('data-order') === null) card.setAttribute('data-order', rowOrder(card, all));
-          return watch.expand.byTitle(all);
+          return sort === 'added' ? null : ordered(all, sort);
         },
         fetchPage: function () {
           return page(load).then(function (fresh) {
@@ -739,21 +753,36 @@
       var most = PICKS_MOST - top.length;
       var cards = number(without(at.cards(), top).slice(0, most));
       var had = new Set(cards.map(titleOf));
-      return make(function () {
+      var rest = function () {
         return every().then(function (p) {
           // What is back in the row since the grid opened is in the grid too.
           at.cards().forEach(function (c) { had.add(titleOf(c)); });
           return listed(p).filter(function (c) { return !had.has(titleOf(c)); }).slice(0, Math.max(0, most - cards.length));
         });
-      }, cards, 'rest', top.length ? lead(top) : null);
+      };
+      if (at.sort !== 'best') return make(rest, cards, 'rest', top.length ? lead(top) : null);
+      // By rank the rest cannot follow the row's picks: it comes in among them, in one go.
+      return Object.assign(make(rest, ordered(cards, 'best'), null, top.length ? lead(top) : null), {
+        waiting: true,
+        later: function () {
+          return page(rest).then(function (fresh) {
+            // The row as it is now, less what was taken out meanwhile, plus what was put back.
+            var order = new Map(cards.map(function (c) { return [titleOf(c), c.getAttribute('data-order')]; }));
+            var row = without(at.cards(), top).slice(0, most);
+            row.forEach(function (c) { if (order.has(titleOf(c))) c.setAttribute('data-order', order.get(titleOf(c))); });
+            return { cards: ordered(row.concat(fresh), 'best'), next: null };
+          });
+        }
+      });
     }
     var room = lead([]);
     return make(function () {
       return visit().then(function (payload) {
         return payload.batch ? every() : payload;
       }).then(function (payload) {
-        fillLead(room, payload.batch ? spotlit(payload) : []);
-        return payload.batch ? listed(payload) : [];
+        var top = payload.batch ? spotlit(payload) : [];
+        fillLead(room, top);
+        return payload.batch ? listed(payload).slice(0, PICKS_MOST - top.length) : [];
       }, function (err) {
         fillLead(room, []);
         throw err;

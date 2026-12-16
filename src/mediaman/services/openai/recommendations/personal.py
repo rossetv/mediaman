@@ -34,6 +34,7 @@ from mediaman.services.openai.recommendations.enrich import (
     ENRICH_SECONDS,
     enrich_recommendations,
 )
+from mediaman.services.openai.recommendations.fit_review import score_picks
 from mediaman.services.openai.recommendations.mix import choose_mix
 from mediaman.services.openai.recommendations.persist import (
     Title,
@@ -405,6 +406,14 @@ def _make(
             suggested,
         )
         return 0
+    # A pick is kept without its score where none came: it is scored on the next run.
+    scored = None
+    try:
+        scored = score_picks(
+            conn, username, items, portrait, plays, secret_key=secret_key, time_left=time_left
+        )
+    except Exception:  # rationale: the score only orders the picks; it must not cost them
+        logger.exception("Scoring the fit of a person's picks failed; they are stored unscored")
     uses_plex = bool(ratings) or any(p.in_plex for p in plays)
     return store_batch(
         conn,
@@ -415,6 +424,7 @@ def _make(
         uses_plex=uses_plex,
         linked_at=link.linked_at if link else None,
         intro=intro[0] if intro else None,
+        scored=scored,
     )
 
 

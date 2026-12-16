@@ -19,6 +19,7 @@ from mediaman.services.last_active import mark_active
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.recommendations import (
     candidates,
+    fit_review,
     mix,
     personal,
     prompts,
@@ -77,7 +78,7 @@ def conn(db_path, freezer):
 @pytest.fixture
 def openai(monkeypatch):
     """Answers every call with ``items`` (or raises ``error``); ``prompts`` are what was sent."""
-    fake = MagicMock(prompts=[], items=[], error=None, left=[])
+    fake = MagicMock(prompts=[], items=[], error=None, left=[], fit_prompts=[], fit_items=[])
 
     def call(
         job, instructions, prompt, conn, *, secret_key=None, schema=None, web_search=False, **_
@@ -96,6 +97,12 @@ def openai(monkeypatch):
 
     monkeypatch.setattr(prompts, "ask", call)
     monkeypatch.setattr(mix, "ask", call)
+
+    def score(job, instructions, prompt, conn, **_):
+        fake.fit_prompts.append(prompt)
+        return fake.fit_items
+
+    monkeypatch.setattr(fit_review, "ask", score)
     monkeypatch.setattr("mediaman.services.media_meta.tmdb.TmdbClient.from_db", lambda *_a: None)
     monkeypatch.setattr("mediaman.services.media_meta.omdb.fetch_ratings", lambda *_a, **_k: {})
     return fake
@@ -303,6 +310,41 @@ class TestMaking:
         assert _make(conn, "amy") == 14
         assert next(answers, "both calls made") == "both calls made"
         assert conn.execute("SELECT status FROM user_pick_runs").fetchone()[0] == "done"
+
+    def test_each_pick_is_stored_with_its_fit_scored_after_the_person_was_told(self, conn, openai):
+        _plays(conn, "amy", "Beta", "Gamma", "Delta", "Epsilon")
+        _play(conn, "amy", "Alpha", _ago(hours=1))
+        openai.items = [_pick("New One")]
+        openai.fit_items = [
+            {
+                "id": "P1",
+                "parts": [
+                    {"criterion": c, "score": 2, "why": "H1"}
+                    for c in ("lane", "form", "makers", "near", "wants")
+                ],
+            }
+        ]
+
+        assert _make(conn, "amy") == 1
+
+        [prompt] = openai.fit_prompts
+        assert "H1: Alpha" in prompt and '"title": "New One"' in prompt
+        row = conn.execute("SELECT fit_score, fit_parts FROM user_picks").fetchone()
+        assert row["fit_score"] == 10 and "Alpha" in row["fit_parts"]
+
+    def test_a_scoring_that_fails_stores_the_picks_unscored(self, conn, openai, monkeypatch):
+        _plays(conn, "amy", "Beta", "Gamma", "Delta", "Epsilon")
+        _play(conn, "amy", "Alpha", _ago(hours=1))
+        openai.items = [_pick("New One")]
+
+        def broken(*_a, **_k):
+            raise ValueError("an answer no one foresaw")
+
+        monkeypatch.setattr(fit_review, "ask", broken)
+
+        assert _make(conn, "amy") == 1
+        row = conn.execute("SELECT title, fit_score, fit_at FROM user_picks").fetchone()
+        assert tuple(row) == ("New One", None, None)
 
     def test_under_five_titles_nothing_is_sent(self, conn, openai):
         _plays(conn, "amy", "Alpha", "Beta", "Gamma", "Delta")
