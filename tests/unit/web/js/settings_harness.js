@@ -3530,6 +3530,8 @@ const scenarios = {
       // no library has a folder: the media folder's figures, with nothing reclaimable
       folder: await draw(stats(figures({ configured: false, would_be: true, reclaimable_bytes: 0, available_bytes: 45 * (1 << 30) }))),
       // nothing reclaimable, and all of it free: a part with nothing in it is not drawn
+      // one disk 15 GB under the 20 GB it keeps free: the sentence says so, and still adds up
+      short: await draw(stats(figures({ free_bytes: 5 * (1 << 30), above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * (1 << 30), reclaimable_bytes: 40 * (1 << 30), available_bytes: 25 * (1 << 30), disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30) }] }))),
       noRoom: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 955 * (1 << 30), available_bytes: 5 * (1 << 30) }))),
       allFree: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 0, free_bytes: 1000 * (1 << 30), available_bytes: 980 * (1 << 30) }))),
       none: await draw(stats({ configured: false, readable: false })),

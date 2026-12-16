@@ -1175,8 +1175,11 @@ def test_overview_draws_what_stays_what_is_reclaimable_and_what_is_free() -> Non
 def test_cleanups_strip_draws_the_storage_panels_parts_and_their_key() -> None:
     out = _run("storageFigures")["on"]
     words = _plain(out["words"])
-    assert words.startswith("305 GB available of 0.98 TB: reclaimable plus free, less what each")
-    assert "Open the storage panel" in words
+    # the amounts add up to what is available: 300 + 45 - 40 = 305
+    assert words == (
+        "305 GB available of 0.98 TB: 300 GB reclaimable and 45 GB free, "
+        "less the 40 GB the disk keeps free. Open the storage panel"
+    )
     # the panel's own parts, sized by share of the whole, the round ends on the outer two
     assert out["strip"] == [
         ["space-seg space-seg--first", "655", "", []],
@@ -1202,7 +1205,21 @@ def test_cleanups_strip_leaves_out_a_part_with_nothing_in_it() -> None:
     assert [c for c, *_ in out["allFree"]["strip"]] == [
         "space-seg space-seg--free space-c--free space-seg--first space-seg--last"
     ]
-    assert _plain(out["allFree"]["nowKey"][0][1]) == "Stays 0 GB"
+    # an empty part is said in words, never as "0 GB": the key leaves it out
+    assert [_plain(t) for _, t in out["noRoom"]["nowKey"]] == ["Stays 955 GB", "Free 45 GB"]
+    assert [_plain(t) for _, t in out["allFree"]["nowKey"]] == ["Free 0.98 TB"]
+    assert _plain(out["noRoom"]["words"]).startswith(
+        "5 GB available of 0.98 TB: 45 GB free, less the 40 GB the disk keeps free; "
+        "nothing is reclaimable."
+    )
+
+
+def test_cleanups_strip_says_when_a_disk_is_under_what_it_keeps_free() -> None:
+    words = _plain(_run("storageFigures")["short"]["words"])
+    assert words.startswith(
+        "25 GB available of 0.98 TB: 40 GB reclaimable and 5 GB free, less the 20 GB the disk "
+        "keeps free. The disk is 15 GB under what it keeps free."
+    )
 
 
 def test_off_says_would_be_reclaimable_and_counts_only_free_space() -> None:
@@ -1229,6 +1246,8 @@ def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> N
     assert _plain(folder["big"]) == "45 GB available of 0.98 TB"
     assert folder["key"][1] == "Reclaimable" and "Whole media folder" in folder["note"]
     assert "all of it free space" in folder["words"]
+    # nothing can be told reclaimable without a folder, so the key does not offer "0 GB"
+    assert [t.split(" ")[0] for _, t in folder["nowKey"]] == ["Stays", "Free"]
 
 
 def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
@@ -1253,7 +1272,11 @@ def test_the_right_now_card_switched_on_unsaved_counts_what_eviction_would_free(
     assert "only what is free" in out["start"] and out["startIdle"] is True
     assert "only what is free" not in out["turnedOn"] and out["turnedOnIdle"] is False
     # 25 GB above keep-free on one disk, plus that disk's 300 GB less the 5 GB the other is short.
-    assert out["turnedOn"].startswith("320\u00a0GB available"), out["turnedOn"]
+    turned_on = _plain(out["turnedOn"])
+    assert turned_on.startswith(
+        "320 GB available of 0.98 TB: 300 GB reclaimable and 60 GB free, "
+        "less the 40 GB the disks keep free. A disk is 5 GB under what it keeps free."
+    ), turned_on
 
 
 def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_switch() -> None:

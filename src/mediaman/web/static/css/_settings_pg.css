@@ -430,6 +430,12 @@
   }
   .setg-pg .ov-storage .bar { border: 1px solid CanvasText; }
   .setg-pg .ov-storage .bar span, .setg-pg .ov-sw { forced-color-adjust: none; }
+  /* Cleanup's strip keeps the panel's parts (_watch_space.css), drawn in CanvasText: Stays filled,
+     the hatch striped and Free an edge, in the bar and its key alike. */
+  .setg-pg .set-now { --space-free-line: CanvasText; }
+  .setg-pg .set-now .set-now__bar { outline: 1px solid CanvasText; outline-offset: 1px; }
+  .setg-pg .set-now .set-now__bar .space-seg, .setg-pg .set-now .set-now__key .space-sw { --c: CanvasText; }
+  .setg-pg .set-now .set-now__key .space-sw:not(.space-hatch):not(.space-sw--free) { background: CanvasText; }
   .stx-link[aria-current] {
     forced-color-adjust: none; background: Highlight; color: HighlightText;
   }

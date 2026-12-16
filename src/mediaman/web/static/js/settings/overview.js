@@ -195,6 +195,27 @@
     { key: 'free_bytes', label: 'Free', seg: 'space-seg--free space-c--free', sw: 'space-sw space-sw--free' },
   ];
 
+  // What makes up the figure, in amounts that add up to it: what is kept back is worked out from
+  // the figure itself, so a disk whose free space and reclaimable fall short of its mark counts none.
+  function nowSum(f) {
+    var room = f.reclaimable_bytes || 0;
+    var free = f.free_bytes || 0;
+    var kept = Math.max(room + free - (f.available_bytes || 0), 0);
+    var disks = f.disks || [];
+    var parts = [room && nb(size(room)) + ' reclaimable', free && nb(size(free)) + ' free'].filter(Boolean);
+    var line = parts.length ? parts.join(' and ') : 'nothing is reclaimable or free';
+    if (kept) line += ', less the ' + nb(size(kept)) + (disks.length > 1 ? ' the disks keep' : ' the disk keeps') + ' free';
+    if (!room && free) line += '; nothing is reclaimable';
+    line += '. ';
+    var short = f.short_of_keep_free_bytes || 0;
+    if (short) {
+      var under = disks.filter(function (d) { return d.free_bytes < d.keep_free_bytes; }).length;
+      line += (disks.length <= 1 ? 'The disk is ' : under > 1 ? under + ' disks are ' : 'A disk is ') + nb(size(short)) +
+        ' under what ' + (under > 1 ? 'they keep' : 'it keeps') + ' free. ';
+    }
+    return line;
+  }
+
   // The same figures as a bar, its key and a line, above Cleanup's settings.
   function paintNow(f) {
     shownStorage = f;
@@ -244,7 +265,8 @@
       bar.appendChild(seg);
     });
     key.hidden = false;
-    NOW_PARTS.forEach(function (p) {
+    // As in the panel, an empty part is said in words, never as "0 GB".
+    parts.forEach(function (p) {
       var item = el('span');
       item.appendChild(el('i', p.sw));
       var label = p.key === 'reclaimable_bytes' && f.configured && f.would_be ? 'Would be reclaimable' : p.label;
@@ -259,7 +281,7 @@
     } else if (f.would_be) {
       rest += ': only what is free, with eviction off. ';
     } else {
-      rest += ': reclaimable plus free, less what each disk keeps free. ';
+      rest += ': ' + nowSum(f);
     }
     words.appendChild(document.createTextNode(rest));
     var open = el('button', 'set-now__link', 'Open the storage panel');
