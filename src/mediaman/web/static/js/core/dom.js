@@ -57,6 +57,8 @@
  *   MM.dom.fold(details, toggle)
  *     Makes a <details> (class fold-more) open and shut smoothly when its
  *     summary, toggle, is pressed; with reduced motion the browser does it.
+ *     A [data-shut-label] in toggle, with its data-open-label, reads the
+ *     one for the state pressed to, at the press.
  *
  *   MM.dom.focusStillIn(el)
  *     True while focus is inside el or nowhere in particular. Used after a
@@ -186,10 +188,17 @@
     // By steps of its height, as what is below it moves with it.
     fold: function (details, toggle) {
       var sizing = null;
+      var label = toggle.querySelector('[data-shut-label]');
+      function say(open) {
+        if (label) label.textContent = label.getAttribute(open ? 'data-open-label' : 'data-shut-label');
+      }
+      // A fold opened by script (a refused save) says so too.
+      details.addEventListener('toggle', function () { say(details.open && !details.classList.contains('is-shutting')); });
       toggle.addEventListener('click', function (e) {
-        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { say(!details.open); return; }
         e.preventDefault();
         var opens = !details.open || details.classList.contains('is-shutting');
+        say(opens);
         var from = details.offsetHeight;
         if (sizing) sizing.cancel();
         details.open = true;
