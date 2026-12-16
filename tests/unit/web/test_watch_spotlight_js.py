@@ -1,5 +1,5 @@
 """Recommended's hero of top picks, run under node against a fake DOM: how it turns by itself,
-what makes it wait, what stops it, and how it is named to a screen reader."""
+what makes it wait, what stops it, the order of its picks, and how it is named to a screen reader."""
 
 from __future__ import annotations
 
@@ -18,15 +18,14 @@ def _run(scenario: str) -> Any:
     return json.loads(result.stdout)
 
 
-def test_it_turns_one_round_by_itself_then_rests_on_the_first_and_says_so() -> None:
+def test_it_keeps_turning_by_itself_round_and_round() -> None:
     steps = _run("turns")
 
-    assert [s["at"] for s in steps] == [0, 1, 2, 0, 0]
-    assert [s["running"] for s in steps] == [True, True, True, False, False]
-    # A turn of its own is not read out; once it rests, a turn the person makes is.
-    assert [s["live"] for s in steps[:3]] == ["off"] * 3
-    assert steps[3]["live"] == "polite"
-    assert steps[3]["pause"] == "Play the top picks"
+    assert [s["at"] for s in steps] == [0, 1, 2, 0, 1, 2]
+    assert all(s["running"] for s in steps)
+    # A turn of its own is not read out.
+    assert all(s["live"] == "off" for s in steps)
+    assert all(s["pause"] == "Pause the top picks" for s in steps)
     assert all(s["shown"] == 1 for s in steps)
     assert steps[1]["focusable"] == [-1, 0, -1]
 
@@ -34,7 +33,9 @@ def test_it_turns_one_round_by_itself_then_rests_on_the_first_and_says_so() -> N
 def test_it_waits_under_a_mouse_the_focus_a_hidden_page_or_an_open_menu() -> None:
     out = _run("holds")
 
+    # Past a whole round, a mouse still holds it, and it goes on once the mouse leaves.
     assert (out["mouse"], out["mouseGone"], out["touch"]) == (True, False, False)
+    assert out["goesOn"] is True
     assert (out["focus"], out["focusWithin"], out["focusGone"]) == (True, True, False)
     assert out["hidden"] is True
     assert out["menu"] is True
@@ -42,24 +43,48 @@ def test_it_waits_under_a_mouse_the_focus_a_hidden_page_or_an_open_menu() -> Non
     assert out["title"] is True
 
 
-def test_choosing_acting_or_pausing_stops_it_for_good_and_play_starts_it_again() -> None:
+def test_choosing_a_pick_turns_on_from_it_and_acting_on_one_does_not_stop_it() -> None:
     out = _run("takenOver")
 
-    assert (out["chose"]["at"], out["chose"]["running"]) == (2, False)
-    assert out["chose"]["live"] == "polite"
-    assert out["afterFill"] == 2
-    assert out["acted"] == [False, ["pick-1"]]
+    assert (out["chose"]["at"], out["chose"]["running"]) == (2, True)
+    assert out["afterFill"] == 0
+    # Chosen with a mouse, it waits while the mouse is on it, then goes on from there.
+    assert (out["mouseChose"]["at"], out["mouseChose"]["held"]) == (1, True)
+    assert out["mouseChose"]["live"] == "polite"
+    assert (out["mouseGone"]["at"], out["mouseGone"]["held"], out["mouseGone"]["running"]) == (1, False, True)
+    assert out["acted"] == [True, ["pick-1"]]
+
+
+def test_pause_alone_stops_it_until_play() -> None:
+    out = _run("takenOver")
+
     assert out["paused"]["running"] is False
+    assert out["paused"]["live"] == "polite"
     assert out["paused"]["pause"] == "Play the top picks"
+    assert out["pausedFill"] == 0
+    assert out["pausedChose"] is False
     assert out["played"]["running"] is True
     assert out["played"]["pause"] == "Pause the top picks"
+    assert out["playedFill"] == 2
+
+
+def test_the_picks_come_in_a_new_order_each_load_with_the_strip_and_count_following() -> None:
+    one, two = _run("shuffled")
+
+    assert one["titles"] != two["titles"] and one["shown"] != two["shown"]
+    assert [f"Pick {n}" for n in range(1, 6)] not in (one["titles"], two["titles"])
+    for order in (one, two):
+        assert sorted(order["titles"]) == [f"Pick {n}" for n in range(1, 6)]
+        assert order["strip"] == order["titles"]
+        assert order["labels"] == [f"{n} of 5" for n in range(1, 6)]
+        assert order["shown"] == order["titles"][0]
 
 
 def test_with_motion_reduced_it_never_turns_by_itself_and_offers_no_pause() -> None:
     before, after = _run("reduced")
 
     assert before["running"] is False and before["pause"] is None
-    assert after["at"] == 0
+    assert after["at"] == 0 and after["running"] is False
 
 
 def test_the_arrows_move_along_the_strip_round_from_either_end_with_the_focus() -> None:
@@ -72,7 +97,8 @@ def test_the_arrows_move_along_the_strip_round_from_either_end_with_the_focus() 
         ["End", 2, True],
         ["ArrowDown", 2, True],
     ]
-    assert out["running"] is False
+    # It goes on turning, held by the focus while that is in it.
+    assert out["running"] is True
 
 
 def test_it_is_named_a_carousel_and_each_pick_its_place_among_them() -> None:
@@ -121,7 +147,7 @@ def test_a_swipe_across_a_pick_goes_on_or_back_and_a_short_or_upward_one_does_no
 
     assert (out["left"], out["right"], out["again"]) == (1, 0, 2)
     assert (out["short"], out["up"], out["strip"]) == (2, 2, 2)
-    assert out["running"] is False
+    assert out["running"] is True
 
 
 def test_a_click_on_pause_is_not_lost_to_the_hold_the_press_itself_makes() -> None:
