@@ -323,9 +323,9 @@ def api_watch_recommended(
         _attach_states(conn, rows, arr, username)
         pairs = [(row, _card(row, index, arr, held, marks)) for row in rows]
         pairs = [(row, card) for row, card in pairs if card["poster_url"]]
-        if chosen == latest and not parted:
-            # The person's pool of picks leaves out what the library has come to hold, except a
-            # title still marked as fetched, so its badge says it is ready.
+        if flat or (chosen == latest and not parted):
+            # The person's pool of picks, and the list of every pick, leave out what the library
+            # has come to hold, except a title still marked as fetched, so its badge says it is ready.
             pairs = [
                 (row, card)
                 for row, card in pairs

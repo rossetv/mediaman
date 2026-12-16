@@ -455,6 +455,33 @@ const scenarios = {
     return { n: things.length, first: things[0], last: things[things.length - 1], twice: things.length - new Set(things).size };
   },
 
+  // A pick taken out of the row before its grid opens: Undo puts it back in the grid too, where it
+  // stands in the row.
+  async pickBack() {
+    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(3), { ...pick(4), title: 'Apple' }], null) } });
+    const row = p.row('recommended');
+    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'P2');
+    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
+    await p.open('recommended');
+    await p.settle();
+    const before = p.grid().things;
+    kept.undo();
+    await p.settle();
+    return { before, after: p.grid().things };
+  },
+
+  // A to Z and back put the cards the grid holds in order, asking the server for nothing.
+  async picksResorted() {
+    const p = await load();
+    await p.open('recommended');
+    await p.settle();
+    const asked = p.calls.length;
+    await p.choose('az');
+    const az = p.grid().things;
+    await p.choose('added');
+    return { az, latest: p.grid().things, asked: p.calls.slice(asked) };
+  },
+
   // A row that shows whole has a plain heading and opens by its address alone.
   async whole() {
     const p = await load();

@@ -237,6 +237,17 @@ class TestEveryPick:
         assert body["spotlight"] is not None and body["spotlight"] == _get(viewer)["spotlight"]
         assert [i["title"] for i in body["items"]] == ["Today", "Before"]
 
+    def test_an_own_pick_the_library_now_holds_is_left_out_whatever_its_day(self, viewer, conn):
+        insert_media_item(conn, id="100", plex_rating_key="100", title="Held")
+        conn.execute("UPDATE media_items SET tmdb_id = 100 WHERE id = '100'")
+        insert_user_pick(conn, "viewer", title="Fresh", tmdb_id=7, batch_id="2099-01-02")
+        insert_user_pick(conn, "viewer", title="Held", tmdb_id=100, batch_id="2020-01-01")
+        conn.commit()
+
+        titles = [i["title"] for i in _get(viewer, flat=True)["items"]]
+
+        assert titles == ["Fresh"]
+
 
 class TestOwnMarks:
     @pytest.fixture

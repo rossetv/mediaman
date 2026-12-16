@@ -667,39 +667,68 @@
 
   /* Recommended's grid: the picks of every batch in one list, each title once, newest first
      or A to Z; no more than the server's newest hundred. Opened from the row, it starts with
-     the row's cards and adds the rest after them. */
+     the row's cards and adds the rest after them. Another order puts in order what it holds. */
   function recGrid(at) {
     var empty = { title: 'No recommendations yet', link: 'Back to all rows', href: '/' };
+    var numbered = 0;
+    var asked = null; // the page still to come, once asked for: a promise of its cards
+    var given = false; // that page is in the grid, or in an order chosen while it came
     function every() { return MM.api.get(RECOMMENDED_URL + '?flat=1'); }
-    function ordered(cards, sort) { return sort === 'az' ? watch.expand.byTitle(cards) : cards; }
-    function listed(payload, sort) {
-      return { cards: ordered(without(cardsOf(payload.items), spotlit(payload)), sort), next: null };
+    function number(cards) {
+      cards.forEach(function (c) { c.setAttribute('data-order', numbered++); });
+      return cards;
     }
-    var sort = { label: 'Sort', choose: function (id) { return every().then(function (p) { return listed(p, id); }); } };
+    function listed(payload) { return number(without(cardsOf(payload.items), spotlit(payload))); }
+    function ordered(cards, sort) {
+      if (sort === 'az') return watch.expand.byTitle(cards);
+      var at = -1;
+      // A card put back from the row has no number: it stays after the one it follows.
+      return cards.map(function (c) {
+        var n = c.getAttribute('data-order');
+        at = n === null ? at + 0.5 : Number(n);
+        return { card: c, at: at };
+      }).sort(function (a, b) { return a.at - b.at; }).map(function (x) { return x.card; });
+    }
+    function page(load) {
+      if (!asked) asked = load().catch(function (err) { asked = null; throw err; });
+      return asked.then(function (cards) {
+        var fresh = given ? [] : cards;
+        given = true;
+        return fresh;
+      });
+    }
+    function make(load, cards, next, top) {
+      return { cards: cards, next: next, empty: empty, lead: top, place: true,
+        fetchPage: function () { return page(load).then(function (fresh) { return { cards: ordered(fresh, at.sort), next: null }; }); },
+        sort: { label: 'Sort', choose: function (id, _of, held) {
+          return page(load).then(function (fresh) { return { cards: ordered(held.concat(fresh), id), next: null }; });
+        } } };
+    }
     if (at.row && rec && rec.payload.batch && at.sort !== 'az') {
       var top = spotlit(rec.payload);
       var most = PICKS_MOST - (top ? 1 : 0);
-      var cards = without(at.cards(), top).slice(0, most);
+      var cards = number(without(at.cards(), top).slice(0, most));
       var had = new Set(cards.map(titleOf));
-      return { cards: cards, next: 'rest', sort: sort, empty: empty, lead: lead(top), fetchPage: function () {
+      return make(function () {
         return every().then(function (p) {
-          var rest = listed(p).cards.filter(function (c) { return !had.has(titleOf(c)); });
-          return { cards: rest.slice(0, Math.max(0, most - cards.length)), next: null };
+          // What is back in the row since the grid opened is in the grid too.
+          at.cards().forEach(function (c) { had.add(titleOf(c)); });
+          return listed(p).filter(function (c) { return !had.has(titleOf(c)); }).slice(0, Math.max(0, most - cards.length));
         });
-      } };
+      }, cards, 'rest', lead(top));
     }
     var room = lead(null);
-    return { cards: [], next: 'first', sort: sort, empty: empty, lead: room, fetchPage: function () {
+    return make(function () {
       return visit().then(function (payload) {
         return payload.batch ? every() : payload;
       }).then(function (payload) {
         fillLead(room, payload.batch ? spotlit(payload) : null);
-        return payload.batch ? listed(payload, at.sort) : { cards: [], next: null };
+        return payload.batch ? listed(payload) : [];
       }, function (err) {
         fillLead(room, null);
         throw err;
       });
-    } };
+    }, [], 'first', room);
   }
 
   /* A card's title, as no two cards of the picks share one. */

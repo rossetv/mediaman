@@ -104,6 +104,21 @@ def test_the_picks_grid_shows_no_more_than_the_newest_hundred_each_once() -> Non
     assert _run("picksCapped") == {"n": 100, "first": "P1", "last": "P100", "twice": 0}
 
 
+def test_undo_puts_a_pick_back_in_the_open_grid_where_it_stands_in_the_row() -> None:
+    assert _run("pickBack") == {
+        "before": ["P1", "P3", "Apple"],
+        "after": ["P1", "P2", "P3", "Apple"],
+    }
+
+
+def test_the_picks_grid_changes_order_without_asking_the_server_again() -> None:
+    assert _run("picksResorted") == {
+        "az": ["Apple", "P1", "P2", "P3"],
+        "latest": ["P1", "P2", "P3", "Apple"],
+        "asked": [],
+    }
+
+
 def test_a_row_that_is_all_on_the_screen_offers_no_grid() -> None:
     assert _run("whole") == {
         "plain": {"href": None, "label": None, "cue": False},

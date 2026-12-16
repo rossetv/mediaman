@@ -287,7 +287,7 @@
   }
 
   function withSort(id, sort, value) {
-    if (!sort || sort.jump) return sort;
+    if (!sort) return sort;
     if (!own(SORTS, id)) return undefined;
     var first = sortOf(id, null);
     return Object.assign({
