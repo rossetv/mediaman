@@ -175,6 +175,9 @@ function markup() {
 
 // With motion on, the page animates as a browser does, and an animation ends when the test says.
 let motion = false;
+// The page's clock, and the animation frames a scenario steps itself when it holds them in `frames`.
+let clock = 1000;
+let frames = null;
 const animations = [];
 Node.prototype.animate = function animate() {
   const a = { done: false, onfinish: null, oncancel: null };
@@ -212,7 +215,7 @@ async function page(setup = () => {}) {
     location: () => ctx.location,
   };
   const ctx = {
-    document: doc, console, JSON, Array, Object, String, Number, Math, Promise, WeakMap, Date: PinnedDate, performance, parseInt, parseFloat, Error, RegExp, encodeURIComponent,
+    document: doc, console, JSON, Array, Object, String, Number, Math, Promise, WeakMap, Date: PinnedDate, performance: { now: () => clock }, parseInt, parseFloat, Error, RegExp, encodeURIComponent,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     setInterval: () => 0, clearInterval() {},
@@ -223,7 +226,7 @@ async function page(setup = () => {}) {
     DOMMatrix: class { constructor() { this.m41 = 0; this.m42 = 0; this.a = 1; } },
     removeEventListener() {},
     matchMedia: (q) => ({ matches: !(motion && /reduced-motion/.test(q)) }), // reduced motion unless a scenario asks for motion
-    requestAnimationFrame: (fn) => fn(performance.now() + 1e6), cancelAnimationFrame() {},
+    requestAnimationFrame: (fn) => (frames ? frames.push(fn) : fn(clock + 1e6)), cancelAnimationFrame() {},
     innerHeight: 900, innerWidth: 1280,
     location: { pathname: '/', search: '', hash: '' },
     UIFeedback: {
@@ -347,6 +350,15 @@ const scenarios = {
     });
     await p.open();
     return { line: p.text('.space-fig__one.is-on .space-fig__line') };
+  },
+
+  // Two parts that each round down to 100 GB make a total that rounds to 201 GB.
+  async partsRound() {
+    const p = await page((s) => {
+      Object.assign(s.stats.storage, { above_keep_free_bytes: 100.4 * GB, short_of_keep_free_bytes: 0, reclaimable_bytes: 100.4 * GB, available_bytes: 200.8 * GB, disks: [s.stats.storage.disks[0]] });
+    });
+    await p.open();
+    return { big: p.text('.space-fig__one.is-on .space-fig__n'), line: p.text('.space-fig__one.is-on .space-fig__line') };
   },
 
   // The foot's last eviction names the keep-free amount it was made under, or none when unknown.
@@ -752,6 +764,29 @@ scenarios.noDiskListed = unknownRoom((st) => {
   st.evictable_bytes = 0;
   Object.values(st.kinds).forEach((k) => { k.reclaimable_bytes = 0; });
 });
+
+// A size counting to a new amount: halfway in the unit it ends in, then exactly its final text.
+scenarios.countUp = async () => {
+  motion = true;
+  const PB = 1024 ** 5;
+  const out = {};
+  for (const [name, from, to] of [['gb', 300 * GB, 445 * GB], ['tb', 900 * GB, 2.34 * 1024 * GB], ['pb', 1.2 * PB, 1.35 * PB]]) {
+    const p = await page((srv) => { srv.stats.storage.available_bytes = from; });
+    await p.open();
+    p.server.stats.storage.available_bytes = to;
+    frames = [];
+    await p.refresh();
+    // Where the easing has gone two thirds of the way.
+    clock += 700 * (1 - Math.cbrt(1 / 3));
+    const mid = frames.splice(0).map((f) => f(clock));
+    const step = () => p.text('.space-count');
+    const running = step();
+    frames.splice(0).forEach((f) => f(clock + 1e6));
+    out[name] = { running, end: step() };
+    frames = null;
+  }
+  return out;
+};
 
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }

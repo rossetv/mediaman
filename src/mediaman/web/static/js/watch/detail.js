@@ -2652,7 +2652,7 @@
 
   /* ── The way back from an eviction ── */
 
-  /* Whether the title was evicted for room, and Download again brings it back: a film, or a
+  /* Whether the title was evicted for room, and Re-download brings it back: a film, or a
      show of which every season was, until they are back; once asked for, the show no longer
      reads download_again, but its seasons are still on their way back. */
   function comesBack(d) {
@@ -2810,7 +2810,7 @@
     known[ref] = k;
     var refs = Object.keys(known);
     if (refs.length <= KEPT_MOST) return k;
-    // The oldest goes, but for one being sent, just sent or followed: it would offer its Download again.
+    // The oldest goes, but for one being sent, just sent or followed: it would offer its Re-download.
     var spare = refs.filter(function (r) { var o = known[r]; return r !== ref && !o.busy && !o.tracked && !inGrace(o); })[0];
     if (spare) delete known[spare];
     return k;
@@ -3978,7 +3978,7 @@
       k.busy = false;
       if (c && c === cur && asks !== c.asks) takeDownload(ref, downloadOf(data));
       else takeReply(ref, data);
-      // The Arr has it yet lists nothing: pressing Download again can only 409 again.
+      // The Arr has it yet lists nothing: pressing Re-download can only 409 again.
       k.tracked = !k.state;
       redrawActions(ref);
       if (!cur || cur.ref !== ref || !isOpen) return;

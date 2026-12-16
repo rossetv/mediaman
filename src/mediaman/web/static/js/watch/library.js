@@ -1,7 +1,7 @@
 /* Watch: All titles, the whole library as one grid with filters and orders, on
  * MMWatch.library. For an admin its cards carry Keep and Delete in their More
  * menu (watch/admin.js does them), and each change brings its card up to date
- * where it is. Evicted, for everyone, has Download again on each card (watch/core.js).
+ * where it is. Evicted, for everyone, has Re-download on each card (watch/core.js).
  *
  *   durations(card, node, item), menu(card, node, item), act(card, act, item)
  *                    what watch/marks.js puts in a card's menu, and does of it
