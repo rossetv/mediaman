@@ -1214,6 +1214,27 @@ def test_cleanups_strip_leaves_out_a_part_with_nothing_in_it() -> None:
     )
 
 
+def test_cleanups_strip_names_a_disk_under_its_mark_by_more_than_it_can_reclaim() -> None:
+    out = _run("storageFigures")
+    # A: 5 GB free of a 20 GB mark with 10 GB to reclaim counts nothing; B: 40 GB free counts 20 GB
+    assert _plain(out["underUncovered"]["words"]).startswith(
+        "20 GB available of 0.98 TB: 10 GB reclaimable and 45 GB free, less the 40 GB the disks "
+        "keep free. A disk is 15 GB under what it keeps free, more than it can reclaim."
+    )
+    assert _plain(out["underNothing"]["words"]).startswith(
+        "20 GB available of 0.98 TB: 45 GB free, less the 40 GB the disks keep free; nothing is "
+        "reclaimable. A disk is 15 GB under what it keeps free, more than it can reclaim."
+    )
+
+
+def test_cleanups_strip_counts_several_disks_under_their_marks_between_them() -> None:
+    words = _plain(_run("storageFigures")["twoUnder"]["words"])
+    assert words.startswith(
+        "75 GB available of 0.98 TB: 100 GB reclaimable and 15 GB free, less the 40 GB the disks "
+        "keep free. 2 disks are 25 GB under what they keep free, between them."
+    )
+
+
 def test_cleanups_strip_says_when_a_disk_is_under_what_it_keeps_free() -> None:
     words = _plain(_run("storageFigures")["short"]["words"])
     assert words.startswith(

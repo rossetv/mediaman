@@ -195,23 +195,35 @@
     { key: 'free_bytes', label: 'Free', seg: 'space-seg--free space-c--free', sw: 'space-sw space-sw--free' },
   ];
 
-  // What makes up the figure, in amounts that add up to it: what is kept back is worked out from
-  // the figure itself, so a disk whose free space and reclaimable fall short of its mark counts none.
+  // What makes up the figure, from each disk's own figures. A disk counts its free space and what it
+  // can reclaim less what it keeps free, and nothing below that, so a disk under its mark by more than
+  // it can reclaim is named rather than the sum made to balance.
   function nowSum(f) {
     var room = f.reclaimable_bytes || 0;
     var free = f.free_bytes || 0;
-    var kept = Math.max(room + free - (f.available_bytes || 0), 0);
     var disks = f.disks || [];
+    var kept = 0, short = 0, under = 0, uncovered = 0;
+    disks.forEach(function (d) {
+      var keep = d.keep_free_bytes || 0, gap = keep - (d.free_bytes || 0);
+      kept += keep;
+      if (gap > 0) {
+        short += gap;
+        under += 1;
+        if ((d.reclaimable_bytes || 0) < gap) uncovered += 1;
+      }
+    });
     var parts = [room && nb(size(room)) + ' reclaimable', free && nb(size(free)) + ' free'].filter(Boolean);
     var line = parts.length ? parts.join(' and ') : 'nothing is reclaimable or free';
     if (kept) line += ', less the ' + nb(size(kept)) + (disks.length > 1 ? ' the disks keep' : ' the disk keeps') + ' free';
     if (!room && free) line += '; nothing is reclaimable';
     line += '. ';
-    var short = f.short_of_keep_free_bytes || 0;
-    if (short) {
-      var under = disks.filter(function (d) { return d.free_bytes < d.keep_free_bytes; }).length;
-      line += (disks.length <= 1 ? 'The disk is ' : under > 1 ? under + ' disks are ' : 'A disk is ') + nb(size(short)) +
-        ' under what ' + (under > 1 ? 'they keep' : 'it keeps') + ' free. ';
+    if (under === 1) {
+      line += (disks.length === 1 ? 'The disk is ' : 'A disk is ') + nb(size(short)) + ' under what it keeps free' +
+        (uncovered ? ', more than it can reclaim' : '') + '. ';
+    } else if (under > 1) {
+      line += under + ' disks are ' + nb(size(short)) + ' under what they keep free, between them' +
+        (uncovered === under ? ', more than they can reclaim'
+          : uncovered ? '; ' + (uncovered === 1 ? 'one' : uncovered) + ' cannot reclaim enough to cover it' : '') + '. ';
     }
     return line;
   }

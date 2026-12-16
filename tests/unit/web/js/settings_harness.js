@@ -3488,7 +3488,8 @@ const scenarios = {
     const figures = (over) => Object.assign({
       configured: true, readable: true, would_be: false,
       total_bytes: 1000 * G, total: 'server', free_bytes: 45 * G, free: 'server', above_keep_free_bytes: 5 * G,
-      short_of_keep_free_bytes: 0, keep_free_bytes: 20 * G, disks: [{}],
+      short_of_keep_free_bytes: 0, keep_free_bytes: 40 * G,
+      disks: [{ free_bytes: 45 * G, keep_free_bytes: 40 * G, reclaimable_bytes: 300 * G }],
       reclaimable_bytes: 300 * G, reclaimable: 'server', available_bytes: 305 * G, available: 'server',
       stays_bytes: 655 * G, stays: 'server',
       kinds: {
@@ -3531,8 +3532,29 @@ const scenarios = {
       folder: await draw(stats(figures({ configured: false, would_be: true, reclaimable_bytes: 0, available_bytes: 45 * (1 << 30) }))),
       // nothing reclaimable, and all of it free: a part with nothing in it is not drawn
       // one disk 15 GB under the 20 GB it keeps free: the sentence says so, and still adds up
-      short: await draw(stats(figures({ free_bytes: 5 * (1 << 30), above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * (1 << 30), reclaimable_bytes: 40 * (1 << 30), available_bytes: 25 * (1 << 30), disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30) }] }))),
-      noRoom: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 955 * (1 << 30), available_bytes: 5 * (1 << 30) }))),
+      short: await draw(stats(figures({ free_bytes: 5 * (1 << 30), above_keep_free_bytes: 0, short_of_keep_free_bytes: 15 * (1 << 30), reclaimable_bytes: 40 * (1 << 30), available_bytes: 25 * (1 << 30), disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 40 * (1 << 30) }] }))),
+      noRoom: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 955 * (1 << 30), available_bytes: 5 * (1 << 30), disks: [{ free_bytes: 45 * (1 << 30), keep_free_bytes: 40 * (1 << 30), reclaimable_bytes: 0 }] }))),
+      // A is 15 GB under its 20 GB mark with only 10 GB to reclaim, so it counts nothing; B counts 20 GB.
+      underUncovered: await draw(stats(figures({
+        free_bytes: 45 * (1 << 30), reclaimable_bytes: 10 * (1 << 30), available_bytes: 20 * (1 << 30), keep_free_bytes: 40 * (1 << 30),
+        above_keep_free_bytes: 20 * (1 << 30), short_of_keep_free_bytes: 10 * (1 << 30),
+        disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 10 * (1 << 30) },
+          { free_bytes: 40 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 0 }],
+      }))),
+      // the same with nothing to reclaim on A
+      underNothing: await draw(stats(figures({
+        free_bytes: 45 * (1 << 30), reclaimable_bytes: 0, available_bytes: 20 * (1 << 30), keep_free_bytes: 40 * (1 << 30),
+        above_keep_free_bytes: 20 * (1 << 30), short_of_keep_free_bytes: 0,
+        disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 0 },
+          { free_bytes: 40 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 0 }],
+      }))),
+      // two disks under their marks, each covered by what it can reclaim
+      twoUnder: await draw(stats(figures({
+        free_bytes: 15 * (1 << 30), reclaimable_bytes: 100 * (1 << 30), available_bytes: 75 * (1 << 30), keep_free_bytes: 40 * (1 << 30),
+        above_keep_free_bytes: 0, short_of_keep_free_bytes: 25 * (1 << 30),
+        disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 50 * (1 << 30) },
+          { free_bytes: 10 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 50 * (1 << 30) }],
+      }))),
       allFree: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 0, free_bytes: 1000 * (1 << 30), available_bytes: 980 * (1 << 30) }))),
       none: await draw(stats({ configured: false, readable: false })),
       unreadable: await draw(stats({ configured: true, readable: false })),
