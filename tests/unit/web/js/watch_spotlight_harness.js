@@ -26,6 +26,8 @@ function load(opts = {}) {
   const doc = makeDocument();
   doc.hidden = false;
   const observers = [];
+  const watching = { observe: 0, disconnect: 0 };
+  const sights = [];
   const asked = [];
   const ctx = {
     document: Object.assign(doc, { dispatchEvent: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Math, Promise,
@@ -34,7 +36,8 @@ function load(opts = {}) {
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: (q) => ({ matches: !!opts.reduce && /reduce/.test(q), addEventListener() {}, removeEventListener() {} }),
     requestAnimationFrame: (fn) => fn(),
-    MutationObserver: class { constructor(fn) { observers.push(fn); } observe() {} disconnect() {} },
+    MutationObserver: class { constructor(fn) { observers.push(fn); } observe() { watching.observe++; } disconnect() { watching.disconnect++; } },
+    IntersectionObserver: class { constructor(fn) { sights.push(fn); } observe() {} disconnect() {} },
     MM: { api: { get: (url) => { asked.push(url); return Promise.resolve({ in_library: false, download: { state: null, request: { url: '/api/x' } } }); },
       post: () => Promise.resolve({}), messageOf: (e, f) => f } },
     UIFeedback: { toast: () => {} },
@@ -47,7 +50,7 @@ function load(opts = {}) {
   ctx.MMWatch.detail = { open: (ref) => opened.push(ref) };
   const box = ctx.MMWatch.spotlight.node(opts.items || [pick(1), pick(2), pick(3)]);
   if (box) doc.body.appendChild(box);
-  return { ctx, doc, box, observers, asked, opened };
+  return { ctx, doc, box, observers, watching, sights, asked, opened };
 }
 
 /* What the hero shows and says: the pick shown, whether it turns and is held, and its words. */
@@ -197,18 +200,85 @@ const scenarios = {
     };
   },
 
-  // The first picture is asked for at once and the rest once it has come; a title's preview
-  // is asked for as its pick is about to be shown.
+  // The first picture is asked for alone; once it has come the strip's small pictures follow,
+  // and each other pick's own as it is next or chosen. A title's preview is asked for as its
+  // pick is about to be shown.
   async pictures() {
-    const p = load();
+    const p = load({ items: [pick(1), pick(2), pick(3), pick(4)] });
     const srcs = () => p.box.querySelectorAll('.rec-spot__bg').map((i) => i.getAttribute('src'));
-    const before = srcs();
+    const thumbs = () => p.box.querySelectorAll('.rec-spot__thumb img').map((i) => i.getAttribute('src'));
+    const phone = () => p.box.querySelectorAll('.rec-spot__thumb source').map((s) => [s.getAttribute('media'), s.getAttribute('srcset')]);
+    const posters = () => p.box.querySelectorAll('.rec-spot__poster').map((i) => i.getAttribute('src'));
+    const before = { bg: srcs(), thumbs: thumbs(), posters: posters() };
     fire(p.doc, p.box.querySelector('.rec-spot__bg'), 'load');
     await settle();
     const previews = p.asked.slice();
+    const loaded = { bg: srcs(), thumbs: thumbs(), phone: phone(), posters: posters() };
     filled(p);
     await settle();
-    return { before, after: srcs(), previews, later: p.asked.slice(previews.length) };
+    const turned = srcs();
+    click(p.doc, p.box.querySelectorAll('.rec-spot__tab')[3]);
+    return { before, loaded, turned, chosen: srcs(), previews, later: p.asked.slice(previews.length) };
+  },
+
+  // A click on Pause lands: what it shows is drawn anew only when it turns on or off, not when
+  // the pointer pressing it holds the hero.
+  async pauseClick() {
+    const p = load();
+    const pause = p.box.querySelector('.rec-spot__pause');
+    const drawn = pause.childNodes[0];
+    fire(p.doc, p.box, 'pointerenter', { pointerType: 'mouse' });
+    fire(p.doc, pause, 'focusin');
+    const kept = pause.childNodes[0] === drawn;
+    click(p.doc, pause);
+    return { kept, redrawn: pause.childNodes[0] !== drawn, label: pause.getAttribute('aria-label') };
+  },
+
+  // A swipe while a pick's control has the focus takes it to the same control of the next pick,
+  // or to that pick's tab where it has none.
+  async swipeFocus() {
+    const plain = pick(2);
+    delete plain.trailer_key;
+    const p = load({ items: [pick(1), plain, pick(3)] });
+    const on = () => p.box.querySelector('.rec-spot__slide.is-on');
+    const swipe = () => {
+      const target = p.doc.activeElement;
+      fire(p.doc, target, 'touchstart', { touches: [{ clientX: 200, clientY: 300 }] });
+      fire(p.doc, target, 'touchend', { changedTouches: [{ clientX: 100, clientY: 300 }] });
+    };
+    on().querySelector('.rec-spot__more').focus();
+    swipe();
+    const more = p.doc.activeElement === on().querySelector('.rec-spot__more');
+    on().querySelector('.rec-spot__get').focus();
+    swipe();
+    const get = p.doc.activeElement === on().querySelector('.rec-spot__get');
+    click(p.doc, p.box.querySelectorAll('.rec-spot__tab')[0]);
+    on().querySelector('.rec-spot__trailer').focus();
+    swipe();
+    const tab = p.doc.activeElement === p.box.querySelectorAll('.rec-spot__tab')[1];
+    return { more, get, tab, at: state(p).at };
+  },
+
+  // Scrolled until less than about a third of it is in view, it waits.
+  async away() {
+    const p = load();
+    const seen = (ratio) => { p.sights.forEach((fn) => fn([{ isIntersecting: ratio > 0, intersectionRatio: ratio }])); return state(p).held; };
+    return { part: seen(0.2), most: seen(0.8), gone: seen(0) };
+  },
+
+  // The watch on menus over the page is kept only while it turns by itself.
+  async menuWatch() {
+    const p = load();
+    const out = { start: { ...p.watching } };
+    click(p.doc, p.box.querySelector('.rec-spot__pause'));
+    out.paused = { ...p.watching };
+    const menu = p.doc.body.appendChild(p.doc.createElement('button'));
+    menu.setAttribute('aria-expanded', 'true');
+    click(p.doc, p.box.querySelector('.rec-spot__pause'));
+    out.played = { ...p.watching };
+    out.heldByMenu = state(p).held;
+    out.reduced = { ...load({ reduce: true }).watching };
+    return out;
   },
 
   // One pick: the hero alone, with no strip and no carousel.

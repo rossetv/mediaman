@@ -85,14 +85,26 @@ def test_it_is_named_a_carousel_and_each_pick_its_place_among_them() -> None:
     assert out["kicker"] == "Top pick1 of 3"
 
 
-def test_the_rest_of_the_pictures_wait_for_the_first_and_previews_for_their_turn() -> None:
+def test_the_first_picture_comes_alone_then_small_ones_and_each_other_as_its_turn_nears() -> None:
     out = _run("pictures")
 
-    assert out["before"][1:] == [None, None]
-    assert all(out["after"])
+    big = [f"/api/watch/img/tmdb/w1280/w{n}.jpg" for n in (1, 2, 3, 4)]
+    assert out["before"]["bg"] == [big[0], None, None, None]
+    assert out["before"]["thumbs"] == [None] * 4
+    assert out["before"]["posters"] == ["/api/watch/img/tmdb/w342/p1.jpg", None, None, None]
+    # Once it has come: the strip's pictures, small, and the next pick's.
+    assert out["loaded"]["bg"] == [big[0], big[1], None, None]
+    assert out["loaded"]["thumbs"] == [f"/api/watch/img/tmdb/w342/w{n}.jpg" for n in (1, 2, 3, 4)]
+    # On a phone the strip shows each title's poster, which carries its name.
+    assert out["loaded"]["phone"] == [
+        ["(max-width: 599.98px)", f"/api/watch/img/tmdb/w342/p{n}.jpg"] for n in (1, 2, 3, 4)
+    ]
+    assert out["loaded"]["posters"][2:] == [None, None]
+    assert out["turned"] == [big[0], big[1], big[2], None]
+    assert out["chosen"] == big
     # The pick shown and the next are ready; the one after is asked for when it is next.
     assert out["previews"] == ["/api/watch/preview/pick-1", "/api/watch/preview/pick-2"]
-    assert out["later"] == ["/api/watch/preview/pick-3"]
+    assert out["later"][0] == "/api/watch/preview/pick-3"
 
 
 def test_one_pick_is_the_hero_alone_and_none_is_no_hero() -> None:
@@ -110,3 +122,34 @@ def test_a_swipe_across_a_pick_goes_on_or_back_and_a_short_or_upward_one_does_no
     assert (out["left"], out["right"], out["again"]) == (1, 0, 2)
     assert (out["short"], out["up"], out["strip"]) == (2, 2, 2)
     assert out["running"] is False
+
+
+def test_a_click_on_pause_is_not_lost_to_the_hold_the_press_itself_makes() -> None:
+    out = _run("pauseClick")
+
+    assert out["kept"] is True
+    assert out["redrawn"] is True and out["label"] == "Play the top picks"
+
+
+def test_a_swipe_takes_the_focus_to_the_same_control_of_the_next_pick_or_its_tab() -> None:
+    out = _run("swipeFocus")
+
+    assert (out["more"], out["get"], out["tab"]) == (True, True, True)
+    assert out["at"] == 1
+
+
+def test_it_waits_once_most_of_it_is_scrolled_out_of_view() -> None:
+    out = _run("away")
+
+    assert (out["part"], out["most"], out["gone"]) == (True, False, True)
+
+
+def test_menus_are_watched_only_while_it_turns_and_again_once_played() -> None:
+    out = _run("menuWatch")
+
+    assert out["start"]["observe"] > 0 and out["start"]["disconnect"] == 0
+    assert out["paused"]["disconnect"] == 1
+    # Played again under an open menu: watched again, and held by the menu at once.
+    assert out["played"]["observe"] == 2 * out["start"]["observe"]
+    assert out["heldByMenu"] is True
+    assert out["reduced"]["observe"] == 0

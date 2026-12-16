@@ -26,6 +26,13 @@
   var PREVIEW_URL = '/api/watch/preview/';
   var MOST = 5;
   var SWIPE_PX = 48;
+  var IMG_SIZE_RE = /^(\/api\/watch\/img\/tmdb\/)w[0-9]+\//;
+  var THUMB_SIZE = 'w342';
+  var PHONE = '(max-width: 599.98px)';
+  // How much of it must be in view for it to turn by itself.
+  var IN_VIEW = 0.35;
+  // A pick's own controls, matched across picks when a swipe moves the focus.
+  var CONTROLS = ['rec-spot__link', 'rec-spot__get', 'rec-spot__trailer', 'rec-spot__seen', 'rec-spot__more'];
 
   var live = []; // what each hero on the page listens to, and how it stops
   var made = 0; // heroes made, so each one's ids are its own
@@ -57,25 +64,27 @@
     return a;
   }
 
-  /* The picture behind a pick. Only the first is asked for at once; *later* holds the others'
-     addresses until the first has come, so it is not kept waiting behind them. */
-  function picture(item, later) {
+  /* A proxied TMDB image's address at another of the proxy's sizes; any other address as it is. */
+  function sized(src, size) {
+    return src.replace(IMG_SIZE_RE, '$1' + size + '/');
+  }
+
+  /* The picture behind a pick, asked for once *load* is called. */
+  function picture(item) {
     var art = el('div', 'rec-spot__art');
     art.setAttribute('data-tint', String(core.tint(item.title)));
     var wide = safePath(item.backdrop_url);
     var src = wide || safePath(item.poster_url);
     if (!src) {
       art.setAttribute('data-noart', '');
-      return { node: art, img: null };
+      return { node: art, img: null, load: function () {} };
     }
     var img = el('img', 'rec-spot__bg' + (wide ? '' : ' rec-spot__bg--fill'));
     img.setAttribute('alt', '');
     img.setAttribute('decoding', 'async');
     img.setAttribute('data-broken-on-error', '');
-    if (later) later.push(function () { img.setAttribute('src', src); });
-    else img.setAttribute('src', src);
     art.appendChild(img);
-    return { node: art, img: img, src: src };
+    return { node: art, img: img, load: function () { if (!img.hasAttribute('src')) img.setAttribute('src', src); } };
   }
 
   /* "Movie · 2019" and the critics' scores. */
@@ -261,9 +270,9 @@
   function slide(item, place, count, ids) {
     var inner = el('div', 'rec-spot__inner');
     var tall = safePath(item.poster_url);
+    var poster = null;
     if (tall) {
-      var poster = el('img', 'rec-spot__poster');
-      poster.setAttribute('src', tall);
+      poster = el('img', 'rec-spot__poster');
       poster.setAttribute('alt', '');
       poster.setAttribute('decoding', 'async');
       poster.setAttribute('data-broken-on-error', '');
@@ -294,24 +303,40 @@
     var rate = rating(item);
     if (rate) body.appendChild(rate);
     inner.appendChild(body);
-    return { node: inner, heading: heading, wake: get.wake };
+    // Its poster is asked for once it is about to be shown.
+    function dress() {
+      if (poster && !poster.hasAttribute('src')) poster.setAttribute('src', tall);
+    }
+    return { node: inner, heading: heading, wake: get.wake, dress: dress };
   }
 
-  /* A pick in the strip: its picture, name, and a line that fills while it stands. */
-  function tab(item, ids, place) {
+  /* A pick in the strip: its picture, small, or on a phone its poster, which carries its name
+     where there is no room for the words; its name, and a line that fills while it stands. Its
+     pictures are asked for through *later*. */
+  function tab(item, ids, place, later) {
     var t = el('button', 'rec-spot__tab');
     t.type = 'button';
     t.id = ids + 'tab-' + place;
     t.setAttribute('role', 'tab');
     t.setAttribute('aria-controls', ids + 'slide-' + place);
     var thumb = t.appendChild(el('span', 'rec-spot__thumb'));
-    var src = safePath(item.backdrop_url) || safePath(item.poster_url);
-    if (src) {
-      var img = thumb.appendChild(el('img'));
-      img.setAttribute('src', src);
+    var wide = safePath(item.backdrop_url);
+    var tall = safePath(item.poster_url);
+    if (wide || tall) {
+      var frame = thumb.appendChild(el('picture'));
+      var phone = null;
+      if (wide && tall) {
+        phone = frame.appendChild(el('source'));
+        phone.setAttribute('media', PHONE);
+      }
+      var img = frame.appendChild(el('img'));
       img.setAttribute('alt', '');
       img.setAttribute('decoding', 'async');
       img.setAttribute('data-broken-on-error', '');
+      later(function () {
+        if (phone) phone.setAttribute('srcset', tall);
+        img.setAttribute('src', wide ? sized(wide, THUMB_SIZE) : tall);
+      });
     }
     var words = t.appendChild(el('span', 'rec-spot__words'));
     words.appendChild(el('span', 'rec-spot__name', item.title));
@@ -321,6 +346,16 @@
     track.setAttribute('aria-hidden', 'true');
     var fill = track.appendChild(el('i', 'rec-spot__fill'));
     return { node: t, fill: fill };
+  }
+
+  /* The control in pick *to* that does what *control* does in another, or null for none. */
+  function counterpart(control, to) {
+    var mark = CONTROLS.filter(function (c) { return control.classList.contains(c); })[0];
+    if (mark) return to.querySelector('.' + mark);
+    var rate = control.closest('.rec-spot__rate');
+    var other = to.querySelector('.rec-spot__rate');
+    if (!rate || !other) return null;
+    return other.querySelectorAll('button')[Array.prototype.indexOf.call(rate.querySelectorAll('button'), control)] || null;
   }
 
   /* Whether a menu, a dialog or a title's page is open over the page. */
@@ -340,37 +375,48 @@
     var arts = box.appendChild(el('div', 'rec-spot__arts'));
     arts.setAttribute('aria-hidden', 'true');
     var slides = box.appendChild(el('div', 'rec-spot__slides'));
-    var later = [];
     var parts = list.map(function (item, i) {
-      var art = picture(item, i ? later : null);
+      var art = picture(item);
       arts.appendChild(art.node);
       var s = slide(item, i, list.length, ids);
       s.node.id = ids + 'slide-' + i;
       slides.appendChild(s.node);
       return { item: item, art: art, slide: s };
     });
-    // The rest of the pictures come once the first is in, so a turn never shows an empty one.
+    // The first picture is asked for alone, so nothing keeps it waiting; any other wanted
+    // meanwhile is asked for once it is in.
+    var waiting = [];
+    function later(load) {
+      if (waiting) waiting.push(load);
+      else load();
+    }
+    function rest() {
+      var wanted = waiting || [];
+      waiting = null;
+      wanted.forEach(function (load) { load(); });
+    }
     var first = parts[0].art.img;
-    function rest() { later.splice(0).forEach(function (load) { load(); }); }
+    parts[0].art.load();
     if (!first || first.complete) rest();
     else {
       first.addEventListener('load', rest);
       first.addEventListener('error', rest);
     }
     parts[0].art.node.classList.add('is-on');
+    parts[0].slide.dress();
     parts[0].slide.wake();
     if (!many) {
       box.setAttribute('aria-labelledby', parts[0].slide.heading.id);
       return box;
     }
-    return deck(box, slides, parts, ids);
+    return deck(box, slides, parts, ids, later);
   }
 
   /* The carousel of *parts*: one shown, the strip of all under it and Pause. It turns every few
      seconds, a round and no more, unless motion is to be reduced; it waits while the person is on
      it, reads or works elsewhere over it, or the page is not seen; and stays still for good once
      they choose one, act on one, or pause it. */
-  function deck(box, slides, parts, ids) {
+  function deck(box, slides, parts, ids, later) {
     var count = parts.length;
     var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
     box.setAttribute('aria-roledescription', 'carousel');
@@ -386,7 +432,10 @@
     var art = 0; // the picture shown, which follows once its own has come
     var running = !reduce.matches;
     var shown = 1; // picks shown this round
-    var held = { over: false, focus: false, away: false, hidden: !!document.hidden, covered: covered() };
+    var held = { over: false, focus: false, away: false, hidden: !!document.hidden, covered: false };
+    var drawn = null; // whether Pause shows Pause or Play
+    var over = window.MutationObserver ? new window.MutationObserver(function () { hold('covered', covered()); }) : null;
+    var watching = false;
 
     parts.forEach(function (p, i) {
       var s = p.slide.node;
@@ -394,7 +443,7 @@
       s.setAttribute('aria-roledescription', 'slide');
       s.setAttribute('aria-label', (i + 1) + ' of ' + count);
       s.classList.add('rec-spot__slide');
-      p.tab = tab(p.item, ids, i);
+      p.tab = tab(p.item, ids, i, later);
       tabs.appendChild(p.tab.node);
       p.tab.fill.addEventListener('animationiteration', function () { if (i === at && running) step(); });
       p.tab.node.addEventListener('click', function () { choose(i, false); });
@@ -402,7 +451,8 @@
 
     function showArt(i) {
       var img = parts[i].art.img;
-      if (img && !img.complete) {
+      // One not yet asked for counts as complete, and would show nothing.
+      if (img && (!img.complete || !img.hasAttribute('src'))) {
         img.addEventListener('load', function () { if (at === i) showArt(i); });
         return;
       }
@@ -410,7 +460,28 @@
       parts.forEach(function (p, n) { p.art.node.classList.toggle('is-on', n === art); });
     }
 
+    /* A pick about to be shown: its preview, picture and poster are asked for. */
+    function wake(i) {
+      parts[i].slide.wake();
+      later(parts[i].art.load);
+      later(parts[i].slide.dress);
+    }
+
+    /* Menus over the page matter only while it turns by itself. */
+    function follow() {
+      if (!over || watching === running) return;
+      watching = running;
+      if (!running) {
+        over.disconnect();
+        return;
+      }
+      held.covered = covered();
+      over.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+      over.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'open'] });
+    }
+
     function paint() {
+      follow();
       parts.forEach(function (p, i) {
         var on = i === at;
         p.slide.node.classList.toggle('is-on', on);
@@ -419,8 +490,8 @@
         p.tab.node.setAttribute('aria-selected', String(on));
         p.tab.node.tabIndex = on ? 0 : -1;
       });
-      parts[at].slide.wake();
-      parts[(at + 1) % count].slide.wake();
+      wake(at);
+      wake((at + 1) % count);
       if (art !== at) showArt(at);
       var still = held.over || held.focus || held.away || held.hidden || held.covered;
       box.classList.toggle('is-running', running);
@@ -428,6 +499,10 @@
       // Only a turn the person makes is read out.
       slides.setAttribute('aria-live', running ? 'off' : 'polite');
       pause.hidden = reduce.matches;
+      // Drawn anew only as it turns on or off: a press holds it, and a node swapped under the
+      // pointer as it is pressed loses the click.
+      if (drawn === running) return;
+      drawn = running;
       pause.textContent = '';
       pause.appendChild(icon(running ? 'i-pause' : 'i-play'));
       pause.setAttribute('aria-label', running ? 'Pause the top picks' : 'Play the top picks');
@@ -490,22 +565,18 @@
     }
     document.addEventListener('visibilitychange', seen);
     if (reduce.addEventListener) reduce.addEventListener('change', motion);
-    var watchers = [];
+    var sight = null;
     if (window.IntersectionObserver) {
-      var sight = new window.IntersectionObserver(function (es) { hold('away', !es[es.length - 1].isIntersecting); }, { threshold: 0.35 });
+      sight = new window.IntersectionObserver(function (es) {
+        hold('away', es[es.length - 1].intersectionRatio < IN_VIEW);
+      }, { threshold: IN_VIEW });
       sight.observe(box);
-      watchers.push(sight);
-    }
-    if (window.MutationObserver) {
-      var over = new window.MutationObserver(function () { hold('covered', covered()); });
-      over.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-      over.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'open'] });
-      watchers.push(over);
     }
     live.push({ node: box, off: function () {
       document.removeEventListener('visibilitychange', seen);
       if (reduce.removeEventListener) reduce.removeEventListener('change', motion);
-      watchers.forEach(function (w) { w.disconnect(); });
+      if (sight) sight.disconnect();
+      if (over) over.disconnect();
       live = live.filter(function (l) { return l.node !== box; });
     } });
 
@@ -523,7 +594,13 @@
       var dy = e.changedTouches[0].clientY - y0;
       x0 = null;
       if (Math.abs(dx) < SWIPE_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      var had = document.activeElement;
+      var from = parts[at].slide.node;
       choose(at + (dx < 0 ? 1 : -1), false);
+      // The pick it was on is shut to the focus now: it goes to the same control of this one.
+      if (had && from.contains(had)) {
+        (counterpart(had, parts[at].slide.node) || parts[at].tab.node).focus({ preventScroll: true });
+      }
     });
 
     paint();

@@ -4,9 +4,11 @@ chip reads clearly over the picture, and the hero of five fits the screen and tu
 
 from __future__ import annotations
 
+import io
 from typing import Any
 
 import pytest
+from PIL import Image
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
@@ -70,6 +72,9 @@ def _open(browser: Any, app: WatchApp, viewport: str) -> Any:
 def _still(page: Any) -> None:
     """Pause the hero, so the pick shown stays while a test works with it."""
     page.click(".rec-spot__pause")
+    # The first click: the press holds the hero, which must not lose the click that follows.
+    assert page.get_attribute(".rec-spot__pause", "aria-label") == "Play the top picks"
+    assert "is-running" not in (page.get_attribute(".rec-spot", "class") or "")
 
 
 @pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
@@ -224,5 +229,150 @@ def test_the_hero_of_five_fits_the_screen_and_turns_to_a_pick_without_moving_the
         assert third["hero"]["height"] == first["hero"]["height"]
         assert third["card"]["top"] == first["card"]["top"]
         assert page.get_attribute(".rec-spot__slides", "aria-live") == "polite"
+    finally:
+        capture.close(page)
+
+
+def _white(page: Any) -> None:
+    """Every picture the page asks for is plain white: the brightest a backdrop can be."""
+    out = io.BytesIO()
+    Image.new("RGB", (64, 36), "white").save(out, "PNG")
+    body = out.getvalue()
+    page.route("**/api/watch/img/**", lambda r: r.fulfill(body=body, content_type="image/png"))
+
+
+# The boxes of the words of the pick shown, with their colours, and its grey buttons' colours.
+_WORDS = """() => {
+  const shown = document.querySelector('.rec-spot .is-on.rec-spot__slide');
+  const box = (n) => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+  const words = ['.rec-spot__title', '.rec-spot__facts > span', '.rec-spot__reason']
+    .map((s) => shown.querySelector(s)).filter(Boolean)
+    .map((n) => ({ box: box(n), color: getComputedStyle(n).color }));
+  const buttons = [...shown.querySelectorAll('.watch-btn--grey')].map((b) => {
+    const s = getComputedStyle(b);
+    return { color: s.color, background: s.backgroundColor };
+  });
+  return { words, buttons };
+}"""
+
+
+def _contrast(a: float, b: float) -> float:
+    light, dark = max(a, b), min(a, b)
+    return (light + 0.05) / (dark + 0.05)
+
+
+@pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
+@pytest.mark.parametrize("width", [1024, 1280])
+def test_the_hero_s_words_and_grey_buttons_read_at_aa_over_a_white_picture(
+    browser: Any, watch_state: WatchApp, width: int
+) -> None:
+    context = capture.new_context(browser, watch_state.url, token=watch_state.token("amy"))
+    page = context.new_page()
+    try:
+        page.set_viewport_size({"width": width, "height": 768 if width == 1024 else 900})
+        _white(page)
+        page.goto(f"{watch_state.url}{_PICKS}")
+        page.wait_for_selector(f"{_SHOWN} .rec-spot__get:not(.is-waiting)")
+        _still(page)
+        page.mouse.move(2, 2)
+        capture.settle(page)
+        found = page.evaluate(_WORDS)
+
+        # What is under the words, with the words themselves taken away.
+        page.evaluate("() => { document.querySelector('.rec-spot__slides').style.opacity = '0'; }")
+        shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+        for word in found["words"]:
+            left, top, right, bottom = (round(v) for v in word["box"])
+            under = shot.crop((left, top, right, bottom)).getextrema()
+            brightest = tuple(high / 255 for _low, high in under)
+            *ink, alpha = _channels(word["color"])
+            drawn = tuple(alpha * i + (1 - alpha) * b for i, b in zip(ink, brightest, strict=True))
+            ratio = _contrast(_luminance(drawn), _luminance(brightest))
+            assert ratio >= 4.5, (word, brightest, round(ratio, 2))
+        # The grey buttons are solid, so what is under them never shows through.
+        for button in found["buttons"]:
+            *ink, _ = _channels(button["color"])
+            *fill, fill_alpha = _channels(button["background"])
+            assert fill_alpha == 1, button
+            assert _contrast(_luminance(tuple(ink)), _luminance(tuple(fill))) >= 4.5, button
+    finally:
+        capture.close(page)
+
+
+# Each name in the strip: whether it shows in full, and the box of the picture beside it.
+_STRIP = """() => [...document.querySelectorAll('.rec-spot__tab')].map((t) => {
+  const name = t.querySelector('.rec-spot__name');
+  const thumb = t.querySelector('.rec-spot__thumb').getBoundingClientRect();
+  const img = t.querySelector('.rec-spot__thumb img');
+  return { shown: name.getClientRects().length > 0 && getComputedStyle(name).clipPath === 'none',
+    cut: name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1,
+    width: thumb.width, height: thumb.height, src: img.currentSrc };
+})"""
+
+
+@pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
+def test_each_name_in_the_strip_reads_in_full_where_it_is_narrow(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "768")
+    try:
+        for width, height in ((600, 900), (768, 1024), (1024, 768)):
+            page.set_viewport_size({"width": width, "height": height})
+            capture.settle(page)
+            tabs = page.evaluate(_STRIP)
+
+            assert len(tabs) == 5 and all(t["shown"] for t in tabs), (width, tabs)
+            assert not any(t["cut"] for t in tabs), (width, tabs)
+    finally:
+        capture.close(page)
+
+
+# The posters of the picks shown large, in their order.
+_POSTERS = """async () => {
+  const picks = await (await fetch('/api/watch/recommended')).json();
+  return picks.top_picks.map((ref) => picks.items.find((i) => i.pick_ref === ref).poster_url);
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
+def test_on_a_phone_the_strip_shows_each_title_s_poster(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        capture.settle(page)
+        tabs = page.evaluate(_STRIP)
+
+        # Tall, as a poster is, and the poster's own picture, which carries the title.
+        assert all(t["height"] > t["width"] * 1.4 for t in tabs), tabs
+        posters = page.evaluate(_POSTERS)
+        assert [t["src"].removeprefix(watch_state.url) for t in tabs] == posters
+    finally:
+        capture.close(page)
+
+
+# The room held for the hero while it is on its way, against the hero that came.
+_ROOM = """() => {
+  const room = document.querySelector('.rec-spot-room');
+  const held = room.parentNode.insertBefore(document.createElement('div'), room);
+  held.className = 'rec-spot-room is-waiting';
+  const out = { held: held.getBoundingClientRect().height, came: room.getBoundingClientRect().height };
+  held.remove();
+  return out;
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "768", "1280"])
+def test_the_room_held_for_the_hero_is_the_room_it_takes(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        capture.settle(page)
+        room = page.evaluate(_ROOM)
+
+        # The grid under it does not jump as it comes.
+        assert abs(room["held"] - room["came"]) <= 4, room
     finally:
         capture.close(page)

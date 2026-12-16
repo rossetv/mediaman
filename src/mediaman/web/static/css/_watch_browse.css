@@ -366,10 +366,11 @@
   z-index: -1;
   inset: -8px calc(-1 * var(--pad)) 0;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 80%, rgb(0 0 0 / .55) 91%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 4%, #000 80%, rgb(0 0 0 / .55) 91%, transparent);
 }
-/* Darker where the words stand, on the left and at the foot. */
+/* Darker where the words stand, on the left and at the foot, and on past their right edge, so
+   they read over a bright picture at any width. */
 .rec-spot__arts::after {
   content: "";
   position: absolute;
@@ -377,7 +378,7 @@
   inset: 0;
   background:
     linear-gradient(0deg, color-mix(in srgb, var(--scrim) 70%, transparent), transparent 45%),
-    linear-gradient(90deg, color-mix(in srgb, var(--scrim) 90%, transparent) calc(var(--pad) + 8%), color-mix(in srgb, var(--scrim) 55%, transparent) 42%, transparent 72%);
+    linear-gradient(90deg, color-mix(in srgb, var(--scrim) 90%, transparent) calc(var(--pad) + 8%), color-mix(in srgb, var(--scrim) 78%, transparent) 45%, color-mix(in srgb, var(--scrim) 64%, transparent) 70%, transparent 90%);
 }
 /* A picture fades in over the one before, which stays until it is covered: no dip to dark. Each
    fades into the page at its top and its foot. */
@@ -387,8 +388,8 @@
   inset: 0;
   opacity: 0;
   transition: opacity 0s linear var(--spot-fade);
-  -webkit-mask-image: linear-gradient(180deg, transparent, #000 14%, #000 58%, transparent);
-  mask-image: linear-gradient(180deg, transparent, #000 14%, #000 58%, transparent);
+  -webkit-mask-image: linear-gradient(180deg, transparent, rgb(0 0 0 / .5) 12%, #000 26%, #000 58%, transparent);
+  mask-image: linear-gradient(180deg, transparent, rgb(0 0 0 / .5) 12%, #000 26%, #000 58%, transparent);
 }
 .rec-spot__art.is-on { z-index: 1; opacity: 1; transition: opacity var(--spot-fade) var(--ease-out); }
 .rec-spot__bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 25%; }
@@ -429,6 +430,10 @@
 .rec-spot__get[aria-disabled="true"]:not(.is-waiting) { cursor: default; }
 .rec-spot__get[aria-busy="true"] { cursor: progress; }
 .rec-spot__rate .rate__set { --rate-bg: color-mix(in srgb, var(--s2) 82%, transparent); }
+/* Solid, so their words read whatever picture is under them. */
+.rec-spot .watch-btn--grey { background: color-mix(in srgb, var(--t1) 16%, var(--scrim)); }
+@media (hover: hover) { .rec-spot .watch-btn--grey:hover { background: color-mix(in srgb, var(--t1) 24%, var(--scrim)); } }
+.rec-spot .watch-btn--grey:active { background: color-mix(in srgb, var(--t1) 30%, var(--scrim)); }
 
 /* The strip: each pick's picture, name and a line that fills while it stands, and Pause. */
 .rec-spot__strip { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 var(--spot-pad) 4px; }
@@ -456,13 +461,22 @@
 .rec-spot__tab.is-on { color: var(--t1); }
 .rec-spot__tab:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .rec-spot__thumb { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--s2); box-shadow: 0 0 0 1px var(--hair); transition: box-shadow var(--dur) var(--ease-out); }
-.rec-spot__thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: .6; transition: opacity var(--dur) var(--ease-out); }
+.rec-spot__thumb picture { display: contents; }
+.rec-spot__thumb img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: .6; transition: opacity var(--dur) var(--ease-out); }
 .rec-spot__tab.is-on .rec-spot__thumb { box-shadow: 0 0 0 2px var(--t1); }
-.rec-spot__tab.is-on .rec-spot__thumb > img { opacity: 1; }
-@media (hover: hover) { .rec-spot__tab:hover .rec-spot__thumb > img { opacity: .9; } }
+.rec-spot__tab.is-on .rec-spot__thumb img { opacity: 1; }
+@media (hover: hover) { .rec-spot__tab:hover .rec-spot__thumb img { opacity: .9; } }
 .rec-spot__words { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .rec-spot__name { overflow: hidden; font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; }
 .rec-spot__sub { overflow: hidden; font-size: 12px; line-height: 1.3; color: var(--t3); white-space: nowrap; text-overflow: ellipsis; }
+/* Where a name beside its picture would be cut to a letter or two, it goes under it, on up to
+   three lines. */
+@media (min-width: 600px) and (max-width: 1199.98px) {
+  .rec-spot-room.is-waiting,
+  .rec-spot--deck { min-height: 560px; }
+  .rec-spot__tab { grid-template-columns: minmax(0, 1fr); align-content: start; align-items: start; row-gap: 8px; padding: 8px 8px 16px; }
+  .rec-spot__name { display: -webkit-box; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+}
 /* How long the pick shown has left: it fills while it stands, holds while the person is on it,
    and is full once they have taken over. */
 .rec-spot__track { position: absolute; left: 8px; right: 10px; bottom: 5px; height: 3px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--t1) 16%, transparent); }
@@ -483,10 +497,12 @@
 
 /* On a phone the picture is a band across the screen over the words, fading into the page under
    them: the poster beside the title, the rest under both; one row of actions, Download first and
-   the others as round buttons; the strip the pictures alone, their names said to a screen reader. */
+   the others as round buttons; the strip each title's poster, which carries its name, the words
+   said to a screen reader. */
 @media (max-width: 599.98px) {
   .rec-spot-room { margin-bottom: 20px; }
-  .rec-spot-room.is-waiting { min-height: 560px; }
+  /* The picture's band, 16:9 of the width, the posters of the strip and the words. */
+  .rec-spot-room.is-waiting { min-height: calc(86.25vw + 243px); }
   .rec-spot { --spot-pad: 0px; display: block; min-height: 0; }
   .rec-spot__arts { position: relative; z-index: 0; inset: auto; margin: -8px calc(-1 * var(--pad)) 0; aspect-ratio: 16 / 9; -webkit-mask-image: none; mask-image: none; }
   .rec-spot__arts::after { background: none; }
@@ -518,5 +534,5 @@
   .rec-spot__tab { grid-template-columns: minmax(0, 1fr); min-height: 44px; padding: 4px 0 12px; border-radius: 7px; }
   .rec-spot__words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .rec-spot__track { left: 0; right: 0; bottom: 4px; }
-  .rec-spot__thumb { border-radius: 5px; }
+  .rec-spot__thumb { aspect-ratio: 2 / 3; border-radius: 5px; }
 }
