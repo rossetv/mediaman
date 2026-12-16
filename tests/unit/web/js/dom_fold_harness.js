@@ -24,9 +24,9 @@ function load(reduced, openAtStart) {
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(FILE, 'utf8'), ctx);
-  ctx.MM.dom.fold(details, doc.getElementById('s'));
+  const openNow = ctx.MM.dom.fold(details, doc.getElementById('s'));
   const words = () => doc.getElementById('s').textContent;
-  return { doc, details, words, finish: () => finish() };
+  return { doc, details, words, openNow, finish: () => finish() };
 }
 
 const scenarios = {
@@ -57,6 +57,15 @@ const scenarios = {
     p.details.open = true;
     fire(p.doc, p.details, 'toggle');
     return { words: p.words() };
+  },
+  // A save refused while the fold is closing: it ends open, with the open label, once the animation ends.
+  refusedWhileShutting() {
+    const p = load(false, true);
+    click(p.doc, p.doc.getElementById('s'));
+    const shutting = p.words();
+    p.openNow();
+    p.finish();
+    return { shutting, open: p.details.open, words: p.words(), shutCls: p.details.classList.contains('is-shutting') };
   },
 };
 

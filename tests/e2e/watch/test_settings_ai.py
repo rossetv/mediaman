@@ -400,10 +400,12 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
         saved = watch_state.get_json("/api/settings", who="amy")
         assert (saved["ai_picks_per_person"], saved["ai_phrases"]) == (40, 0)
         assert saved["ai_picks_every_days"] == 3
-        # Served again with numbers off their defaults, More settings is open.
+        # Served again with numbers off their defaults, More settings is still shut.
         page.reload()
         page.wait_for_selector("#aio-cost:not(:empty)")
-        assert page.eval_on_selector("#aio-more", "d => d.open")
+        assert not page.eval_on_selector("#aio-more", "d => d.open")
+        page.click("#aio-more-toggle")
+        capture.settle(page)
         # Shut again, a save refused for a number in it opens it and puts the focus there.
         page.fill("#ai_answer_titles", "40")
         page.click("#aio-more-toggle")
