@@ -27,22 +27,56 @@ def _anchors(*titles: str) -> list[dict[str, Any]]:
 
 
 STYLES: list[dict[str, Any]] = [
-    {"key": "harbour-dramas", "name": "Quiet harbour dramas", "source": "lane", "choice": 0,
-     "anchors": _anchors("Salt Harbour", "Low Tide Letters", "The Lamp Keepers")},
-    {"key": "parlour-comedies", "name": "Parlour comedies", "source": "lane", "choice": 0,
-     "anchors": _anchors("Parasol Season", "Mrs Ashby Regrets")},
-    {"key": "neat-heists", "name": "Neat little heists", "source": "lane", "choice": 1,
-     "anchors": _anchors("The Vault at Nine", "Glass Key", "Paper Ledger")},
-    {"key": "orbit-survival", "name": "Survival in orbit", "source": "offer", "choice": 0,
-     "anchors": _anchors("Tessera Station", "Long Orbit")},
-    {"key": "village-mysteries", "name": "Village mysteries", "source": "offer", "choice": 0,
-     "anchors": _anchors("Hollow Lane", "The Mill Pond")},
-    {"key": "loud-action", "name": "Loud action films", "source": "chosen", "choice": -1,
-     "anchors": []},
+    {
+        "key": "harbour-dramas",
+        "name": "Quiet harbour dramas",
+        "source": "lane",
+        "choice": 0,
+        "anchors": _anchors("Salt Harbour", "Low Tide Letters", "The Lamp Keepers"),
+    },
+    {
+        "key": "parlour-comedies",
+        "name": "Parlour comedies",
+        "source": "lane",
+        "choice": 0,
+        "anchors": _anchors("Parasol Season", "Mrs Ashby Regrets"),
+    },
+    {
+        "key": "neat-heists",
+        "name": "Neat little heists",
+        "source": "lane",
+        "choice": 1,
+        "anchors": _anchors("The Vault at Nine", "Glass Key", "Paper Ledger"),
+    },
+    {
+        "key": "orbit-survival",
+        "name": "Survival in orbit",
+        "source": "offer",
+        "choice": 0,
+        "anchors": _anchors("Tessera Station", "Long Orbit"),
+    },
+    {
+        "key": "village-mysteries",
+        "name": "Village mysteries",
+        "source": "offer",
+        "choice": 0,
+        "anchors": _anchors("Hollow Lane", "The Mill Pond"),
+    },
+    {
+        "key": "loud-action",
+        "name": "Loud action films",
+        "source": "chosen",
+        "choice": -1,
+        "anchors": [],
+    },
 ]
 HISTORY = [
     {"role": "person", "text": "I liked the sea ones best.", "at": "2026-12-11T20:00:00+00:00"},
-    {"role": "mediaman", "text": "Noted: more stories by the water.", "at": "2026-12-11T20:00:02+00:00"},
+    {
+        "role": "mediaman",
+        "text": "Noted: more stories by the water.",
+        "at": "2026-12-11T20:00:02+00:00",
+    },
 ]
 _COUNT = """() => { window.__changed = 0;
   document.addEventListener('mm:taste-changed', () => { window.__changed += 1; }); }"""
@@ -57,15 +91,22 @@ def _poster(i: int) -> bytes:
 class _Server:
     """The taste endpoints a page asks: styles and chat answered from here, writes kept to read."""
 
-    def __init__(self, page: Any, *, left: int = 5, history: list | None = None,
-                 chat: str | None = None, hold: bool = False) -> None:
+    def __init__(
+        self,
+        page: Any,
+        *,
+        left: int = 5,
+        history: list[dict[str, Any]] | None = None,
+        chat: str | None = None,
+        hold: bool = False,
+    ) -> None:
         self.styles = copy.deepcopy(STYLES)
         self.left = left
         self.history = HISTORY if history is None else history
         self.chat = chat  # None, or "off" for a chat that cannot be had at all
         self.hold = hold
-        self.puts: list[tuple[str, dict]] = []
-        self.posts: list[dict] = []
+        self.puts: list[tuple[str, dict[str, Any]]] = []
+        self.posts: list[dict[str, Any]] = []
         self.held: list[Any] = []
         page.route("**/api/account/taste/styles", self._styles)
         page.route("**/api/account/taste/styles/*", self._put)
@@ -95,14 +136,20 @@ class _Server:
         else:
             self.answer(route)
 
-    def answer(self, route: Any, body: dict | None = None) -> None:
-        route.fulfill(json=body or {"reply": "Got it.", "note": "", "choices": [], "left": self.left})
+    def answer(self, route: Any, body: dict[str, Any] | None = None) -> None:
+        route.fulfill(
+            json=body or {"reply": "Got it.", "note": "", "choices": [], "left": self.left}
+        )
 
     def _poster(self, route: Any) -> None:
-        route.fulfill(body=_poster(int(route.request.url.rsplit("-", 1)[1])), content_type="image/png")
+        route.fulfill(
+            body=_poster(int(route.request.url.rsplit("-", 1)[1])), content_type="image/png"
+        )
 
 
-def _open(browser: Any, app: WatchApp, viewport: str, *, reduced: bool = True, **server: Any):
+def _open(
+    browser: Any, app: WatchApp, viewport: str, *, reduced: bool = True, **server: Any
+) -> tuple[Any, _Server]:
     context = capture.new_context(
         browser, app.url, viewport=viewport, token=app.token("amy"), reduced=reduced
     )
@@ -115,8 +162,10 @@ def _open(browser: Any, app: WatchApp, viewport: str, *, reduced: bool = True, *
 
 
 def _row(page: Any, name: str) -> Any:
-    return page.locator(_VIEW).locator(".tp-style").filter(
-        has=page.locator(".tp-style__name", has_text=name)
+    return (
+        page.locator(_VIEW)
+        .locator(".tp-style")
+        .filter(has=page.locator(".tp-style__name", has_text=name))
     )
 
 
@@ -126,7 +175,7 @@ def _round_trip(page: Any) -> None:
 
 
 def _changed(page: Any) -> int:
-    return page.evaluate("() => window.__changed")
+    return int(page.evaluate("() => window.__changed"))
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
@@ -140,9 +189,12 @@ def test_a_style_is_more_or_less_at_a_press_and_cleared_by_another(
         more = row.get_by_role("button", name="More of this")
         less = row.get_by_role("button", name="Less of this")
         assert more.get_attribute("aria-pressed") == "false"
-        assert _row(page, "Neat little heists").get_by_role(
-            "button", name="More of this"
-        ).get_attribute("aria-pressed") == "true"
+        assert (
+            _row(page, "Neat little heists")
+            .get_by_role("button", name="More of this")
+            .get_attribute("aria-pressed")
+            == "true"
+        )
 
         more.click()
         assert more.get_attribute("aria-pressed") == "true"
@@ -186,7 +238,9 @@ def test_more_styles_folds_out_the_offers_and_you_asked_for_lists_the_rest(
         assert asked.get_by_role("heading", name="You asked for").is_visible()
         loud = _row(page, "Loud action films")
         assert asked.locator(".tp-style").count() == 1 and loud.is_visible()
-        assert loud.get_by_role("button", name="Less of this").get_attribute("aria-pressed") == "true"
+        assert (
+            loud.get_by_role("button", name="Less of this").get_attribute("aria-pressed") == "true"
+        )
     finally:
         capture.close(page)
 
@@ -212,19 +266,22 @@ def test_a_message_sent_with_enter_is_answered_and_its_changes_show_in_the_style
         assert box["x"] + box["width"] > field["x"] + field["width"] - 20  # it sits right
         dots = page.locator(".tp-msg--typing .tp-dots > i").first
         assert dots.is_visible()
-        assert page.evaluate(
-            "() => document.querySelector('.tp-dots > i').getAnimations().length"
-        ) > 0
+        assert (
+            page.evaluate("() => document.querySelector('.tp-dots > i').getAnimations().length") > 0
+        )
         assert stub.posts == [{"message": "Fewer parlour comedies, please."}]
         assert page.input_value("#taste-chat-inp") == ""
         assert _changed(page) == 0
 
-        stub.answer(stub.held.pop(), {
-            "reply": "Fewer parlour comedies from now on.",
-            "note": "Fewer parlour comedies.",
-            "choices": [{"key": "parlour-comedies", "name": "Parlour comedies", "choice": -1}],
-            "left": 4,
-        })
+        stub.answer(
+            stub.held.pop(),
+            {
+                "reply": "Fewer parlour comedies from now on.",
+                "note": "Fewer parlour comedies.",
+                "choices": [{"key": "parlour-comedies", "name": "Parlour comedies", "choice": -1}],
+                "left": 4,
+            },
+        )
         log.get_by_text("Fewer parlour comedies from now on.").wait_for()
         assert page.locator(".tp-msg--typing").count() == 0
         theirs = log.locator(".tp-msg--mm").last
@@ -241,24 +298,32 @@ def test_a_message_sent_with_enter_is_answered_and_its_changes_show_in_the_style
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("status", ["limit", "off"])
-def test_no_answers_left_or_the_ai_off_shuts_the_chat_and_keeps_what_was_written(
+def test_no_answers_left_shuts_the_chat_with_the_words_kept_and_ai_off_leaves_the_note(
     browser: Any, watch_state: WatchApp, status: str
 ) -> None:
     page, stub = _open(browser, watch_state, "390", hold=True)
     try:
         page.fill("#taste-chat-inp", "More heists.")
         page.locator("#taste-chat-send").click()
-        stub.answer(stub.held.pop(), {"status": status, "left": 0} if status == "limit" else {"status": "off"})
+        shut = {"status": "limit", "left": 0} if status == "limit" else {"status": "off"}
+        stub.answer(stub.held.pop(), shut)
         state = page.locator("#taste-chat-state")
-        state.get_by_text("No AI answers left today" if status == "limit" else "AI is off").wait_for()
+        state.get_by_text(
+            "No AI answers left today" if status == "limit" else "AI is off"
+        ).wait_for()
         assert page.locator("#taste-chat-send").get_attribute("aria-disabled") == "true"
-        assert page.input_value("#taste-chat-inp") == "More heists."
-        assert page.locator("#taste-chat-log .tp-msg--me").count() == 1  # only the one from before
         page.press("#taste-chat-inp", "Enter")
         _round_trip(page)
         assert len(stub.posts) == 1
         assert _changed(page) == 0
-        assert page.locator("#taste-note-form").is_visible() == (status == "off")
+        if status == "limit":
+            assert page.locator("#taste-chat-inp").is_visible()
+            assert page.input_value("#taste-chat-inp") == "More heists."
+            assert page.locator("#taste-chat-log .tp-msg--me").count() == 1  # the one from before
+            assert not page.locator("#taste-note-form").is_visible()
+        else:
+            assert not page.locator(".tp-chat__card").is_visible()
+            assert page.locator("#taste-note-form").is_visible()
     finally:
         capture.close(page)
 
@@ -289,10 +354,13 @@ def test_with_less_motion_mediaman_writing_shows_and_stands_still(
         dots = page.locator(".tp-msg--typing .tp-dots > i")
         dots.first.wait_for()
         assert dots.count() == 3 and all(dots.nth(i).is_visible() for i in range(3))
-        assert page.evaluate(
-            "() => [...document.querySelectorAll('.tp-msg--typing *')]"
-            ".reduce((n, e) => n + e.getAnimations().length, 0)"
-        ) == 0
+        assert (
+            page.evaluate(
+                "() => [...document.querySelectorAll('.tp-msg--typing *')]"
+                ".reduce((n, e) => n + e.getAnimations().length, 0)"
+            )
+            == 0
+        )
         stub.answer(stub.held.pop())
     finally:
         capture.close(page)

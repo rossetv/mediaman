@@ -122,7 +122,7 @@
     var name = el('span', 'tp-style__name', s.name, { id: 'tp-style-' + order.indexOf(key) });
     var text = el('span', 'tp-style__text', [
       name,
-      el('span', 'tp-style__like', like(s) || 'From what you told mediaman'),
+      el('span', 'tp-style__like', like(s) || 'You told mediaman'),
       el('span', 'tp-style__saved', [icon('i-check'), 'Saved'], { 'aria-hidden': 'true' })
     ]);
     var less = el('button', 'tp-style__btn', icon('i-minus'), {
