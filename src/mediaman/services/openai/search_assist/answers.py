@@ -59,6 +59,25 @@ _CHECK_S = 30.0
 _FAILURES_MAX = 2
 # How long the wait for a check lasts before a stop is looked for again.
 _POLL_S = 0.25
+_ROWS_MOST = 5
+_ROW_TITLE_LEN = 60
+#: Titles of the person's own a row's line under its title names: "Like A and B".
+_ROW_LIKE_MOST = 2
+#: The row of titles that no row the model gave holds.
+LEFTOVER_ROW = "More picks"
+_HERO_MOST = 5
+_REWORDINGS_MOST = 3
+_REWORDING_LEN = 60
+#: Titles of their own, played or liked, fewer than which a personal ask cannot follow them.
+_THIN_BELOW = 3
+#: TMDB's genre of animation; with a Japanese origin, a show of it is anime.
+_ANIMATION = 16
+# A row named after one title: "More like Alibi", "Because you watched Alibi", "For fans of
+# Alibi", "In the spirit of Alibi", "If you liked Alibi".
+_ONE_TITLE_RE = re.compile(
+    r"^(?:\w+\s+)?like\b|^because\b|^for fans of\b|^in the spirit of\b|^if you (?:like|love|enjoy)",
+    re.IGNORECASE,
+)
 # A question about the asker ("films I would like", "something like what we watched").
 _PRONOUNS = frozenset({"i", "me", "my", "mine", "myself", "we", "our", "ours"})
 _WORD_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
@@ -126,6 +145,18 @@ class AnswerTitle(TypedDict):
     reason: str
     #: The "Because you liked <title>" *reason* starts with, kept as it names one of theirs.
     reason_lead: str | None
+    #: A show TMDB has as animation of Japanese origin.
+    anime: bool
+
+
+class AnswerRow(TypedDict):
+    title: str
+    #: "Like A and B": titles of the person's own the row follows from; empty when none.
+    sub: str
+    #: Something new to them, beside what they asked for.
+    fresh: bool
+    #: Its titles by TMDB ref ("tmdb-movie-12"), in the model's order.
+    titles: list[str]
 
 
 class AssistAnswer(TypedDict):
@@ -134,6 +165,14 @@ class AssistAnswer(TypedDict):
     instead: list[str]
     #: A few words over the titles. An answer kept from before it was given has none.
     heading: str | None
+    #: The titles grouped by style, each title in one; none when the model grouped none.
+    rows: list[AnswerRow]
+    #: The best fits by TMDB ref, best first.
+    hero: list[str]
+    #: Asked about the asker, who has too little history for it to follow.
+    thin: bool
+    #: Other ways to ask the same wish.
+    rewordings: list[str]
 
 
 def instructions(titles: int) -> str:
@@ -141,18 +180,25 @@ def instructions(titles: int) -> str:
     person come after it."""
     return f"""{ROLE}
 
-Answer with up to {titles} titles, the best fit first.
+Answer with up to {titles} titles, each row's best fit first.
 - Only real, released movies and TV shows that you are sure exist. Never invent one to fill a gap.
 - Every title must fit all of what is asked. Fewer titles, or none, is better than a poor fit.
 - No adult titles. At most two of one franchise. Nothing under "disliked" and little like it.
 - "reason" is one plain British English sentence of at most 90 characters that says how this title fits what is asked, specific to it. No hype, no plot past the set-up, and nothing about the reader.
+- Group the titles into 2 to 5 rows by style, each row a style or sub-style within what is asked, and add at most one row of something new beside it, with "fresh" true. Give each row before its titles.
+- A row's "title" is at most 50 characters and names the style, such as "More dry workplace comedies" or "Slow-burn space thrillers"; a fresh row's starts "Something new: ", such as "Something new: Nordic crime dramas". Never name a row after one title, as "More like <title>" does.
+- A row's "like" is up to two titles the asker's own lists name that the row follows from, when told to give them; else [].
+- Every title gives "row", the number of its row, and "hero": 1 to 5 for the five best fits of all, 1 the best, else 0.
 - Also give 3 or 4 chips: short ways (2 to 4 words) to narrow this answer, such as "Under 100 minutes" or "Funnier".
 - Also give one heading: a plain title of at most 50 characters for the titles you give, such as "Netflix originals worth your time".
+- Also give 2 or 3 rewordings: other ways of at most 60 characters to ask the same wish that might find better titles.
 - If no title fits, give instead 2 or 3 simpler searches, each the same wish with one part dropped.
 Return one JSON object and nothing else:
-{{"items":[{{"kind":"heading","text":"..."}},{{"kind":"title","title":"official English title","year":2017,"media_type":"movie","reason":"..."}},{{"kind":"chip","text":"..."}},{{"kind":"instead","text":"..."}}]}}
+{{"items":[{{"kind":"heading","text":"..."}},{{"kind":"row","row":1,"title":"...","like":[],"fresh":false}},{{"kind":"title","title":"official English title","year":2017,"media_type":"movie","reason":"...","row":1,"hero":1}},{{"kind":"chip","text":"..."}},{{"kind":"reword","text":"..."}},{{"kind":"instead","text":"..."}}]}}
 "media_type" is "movie" or "tv". "year" is the first release year."""
 
+
+INTEGER: dict[str, object] = {"type": "integer"}
 
 SCHEMA = items_schema(
     {
@@ -164,10 +210,24 @@ SCHEMA = items_schema(
                     "year": YEAR,
                     "media_type": MEDIA_TYPE,
                     "reason": STRING,
+                    "row": INTEGER,
+                    "hero": INTEGER,
                 }
             ),
             closed(
-                {"kind": {"type": "string", "enum": ["heading", "chip", "instead"]}, "text": STRING}
+                {
+                    "kind": {"type": "string", "enum": ["row"]},
+                    "row": INTEGER,
+                    "title": STRING,
+                    "like": {"type": "array", "items": STRING},
+                    "fresh": {"type": "boolean"},
+                }
+            ),
+            closed(
+                {
+                    "kind": {"type": "string", "enum": ["heading", "chip", "reword", "instead"]},
+                    "text": STRING,
+                }
             ),
         ]
     }
@@ -193,11 +253,24 @@ def _bounded(portrait: str) -> str:
     return "\n".join([*markers, *kept, *rest, end])
 
 
+def _personal(question: Question, taste: Taste) -> bool:
+    """Whether *question* is answered from the asker's own taste."""
+    has_taste = bool(taste.fields()) or bool(taste.portrait)
+    return not question.like and has_taste and is_personal(question.text)
+
+
+def is_thin(question: Question, taste: Taste) -> bool:
+    """Whether *question* is about the asker, who has too little history for it to follow."""
+    if question.like or not is_personal(question.text) or taste.portrait:
+        return False
+    return len({*taste.played, *taste.liked}) < _THIN_BELOW
+
+
 def _prompt(question: Question, taste: Taste) -> str:
     data: dict[str, object] = {**taste.fields()}
     portrait = _bounded(taste.portrait) if taste.portrait else ""
     has_taste = bool(data) or bool(portrait)
-    personal = not question.like and has_taste and is_personal(question.text)
+    personal = _personal(question, taste)
     if question.like and question.text:
         data["question"] = clean_text(question.text)
         data["title"] = clean_list([question.like])
@@ -222,7 +295,8 @@ def _prompt(question: Question, taste: Taste) -> str:
             wish += (
                 ' Here a "reason" may speak of the reader: each starts with the title of theirs '
                 'it follows from, as "Because you liked <title>:" for one under "liked" or '
-                '"Because you watched <title>:" for one under "played".'
+                '"Because you watched <title>:" for one under "played". Give each row its "like"'
+                ' from under "liked" and "played".'
             )
         if portrait:
             wish += (
@@ -251,7 +325,9 @@ def _prompt(question: Question, taste: Taste) -> str:
     return f"{wish}\n{data_block(data)}" + (f"{portrait}\n" if portrait else "")
 
 
-def _texts(items: list[dict[str, object]], kind: str, max_len: int) -> list[str]:
+def _texts(
+    items: list[dict[str, object]], kind: str, max_len: int, most: int = _MAX_CHIPS
+) -> list[str]:
     found: dict[str, str] = {}
     refused: list[object] = []
     for item in items:
@@ -265,7 +341,7 @@ def _texts(items: list[dict[str, object]], kind: str, max_len: int) -> list[str]
         logger.info(
             "Search answer left out %d %s that may not be shown: %r", len(refused), kind, refused
         )
-    return list(found.values())[:_MAX_CHIPS]
+    return list(found.values())[:most]
 
 
 def _year(value: object) -> int | None:
@@ -307,6 +383,8 @@ class _Checks:
         self._lock = threading.Lock()
         self._taken: set[str] = set()
         self._checked: dict[int, AnswerTitle] = {}
+        #: The row and hero rank the model gave each title checked, by its place.
+        self._placed: dict[int, tuple[int | None, int]] = {}
         self._going: set[Future[None]] = set()
         self._waiting: list[tuple[int, dict[str, object]]] = []
         self.failures = 0
@@ -371,6 +449,7 @@ class _Checks:
         with self._lock:
             if not self.stop.is_set():
                 self._checked[at] = title
+                self._placed[at] = (_number(item.get("row")), _number(item.get("hero")) or 0)
                 self._found_so_far(_in_order(self._checked))
 
     def _failed(self) -> None:
@@ -395,6 +474,14 @@ class _Checks:
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
         return titles
+
+    def placed(self) -> dict[str, tuple[int | None, int]]:
+        """By TMDB ref, the row and hero rank of each title found, as its first place gave."""
+        with self._lock:
+            found: dict[str, tuple[int | None, int]] = {}
+            for at in sorted(self._checked):
+                found.setdefault(title_ref(self._checked[at]), self._placed[at])
+        return found
 
 
 def make_answer(
@@ -473,17 +560,94 @@ def make_answer(
         titles = checks.close()
     if checks.failures and not titles:
         return None
+    rows, hero = _grouped(items, titles, checks.placed(), question, known)
     answer = AssistAnswer(
         titles=titles,
         chips=_texts(items, "chip", _CHIP_LEN) if titles else [],
         instead=[] if titles else _texts(items, "instead", 60),
         heading=_heading(items) if titles else None,
+        rows=rows,
+        hero=hero,
+        thin=is_thin(question, known),
+        rewordings=_rewordings(items, question),
     )
     if titles and not (answer["chips"] and answer["heading"]):
         logger.info(
             "Search answer came back with %s", "no chips" if not answer["chips"] else "no heading"
         )
     return answer
+
+
+def title_ref(title: AnswerTitle) -> str:
+    """*title* as its card names it."""
+    return f"tmdb-{title['media_type']}-{title['tmdb_id']}"
+
+
+def _number(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _rewordings(items: list[dict[str, object]], question: Question) -> list[str]:
+    """The other ways to ask that the model gave, the question itself left out."""
+    asked = question.text.casefold().strip()
+    found = _texts(items, "reword", _REWORDING_LEN, most=_REWORDINGS_MOST + 1)
+    return [t for t in found if t.casefold() != asked][:_REWORDINGS_MOST]
+
+
+def _row_line(said: object, question: Question, taste: Taste) -> str:
+    """ "Like A and B" of the titles *said* that are the asker's own, for a question about them."""
+    if not _personal(question, taste) or not isinstance(said, list):
+        return ""
+    theirs = [*taste.liked, *taste.played]
+    named: dict[str, str] = {}
+    for value in said:
+        title = checked_line(value, _TITLE_LEN)
+        if title and _is_one_of(title, theirs):
+            named.setdefault(title.casefold(), title)
+    shown = list(named.values())[:_ROW_LIKE_MOST]
+    return f"Like {' and '.join(shown)}" if shown else ""
+
+
+def _grouped(
+    items: list[dict[str, object]],
+    titles: list[AnswerTitle],
+    placed: dict[str, tuple[int | None, int]],
+    question: Question,
+    taste: Taste,
+) -> tuple[list[AnswerRow], list[str]]:
+    """The rows of *titles*, each title in one, and the best of them by TMDB ref, best first.
+    Up to _ROWS_MOST rows of a style and one of something new are kept; the titles of a row
+    left out, or of none, stand in a row before the new one. No rows when none was kept."""
+    style: dict[int, AnswerRow] = {}
+    fresh: dict[int, AnswerRow] = {}
+    for item in items:
+        number = _number(item.get("row"))
+        if item.get("kind") != "row" or number is None or number in style or number in fresh:
+            continue
+        title = checked_line(item.get("title"), _ROW_TITLE_LEN)
+        if title is None or _ONE_TITLE_RE.search(title):
+            continue
+        new = item.get("fresh") is True
+        kept = fresh if new else style
+        if len(kept) < (1 if new else _ROWS_MOST):
+            line = "" if new else _row_line(item.get("like"), question, taste)
+            kept[number] = AnswerRow(title=title, sub=line, fresh=new, titles=[])
+    if not (style or fresh):
+        return [], _hero(titles, placed)
+    rows = {**style, **fresh}
+    left = AnswerRow(title=LEFTOVER_ROW, sub="", fresh=False, titles=[])
+    for t in titles:
+        number = placed.get(title_ref(t), (None, 0))[0]
+        row = rows.get(number, left) if number is not None else left
+        row["titles"].append(title_ref(t))
+    grouped = [r for r in [*style.values(), left, *fresh.values()] if r["titles"]]
+    return ([] if grouped == [left] else grouped), _hero(titles, placed)
+
+
+def _hero(titles: list[AnswerTitle], placed: dict[str, tuple[int | None, int]]) -> list[str]:
+    """The titles the model ranked best, by TMDB ref, best first."""
+    ranks = [(placed.get(title_ref(t), (None, 0))[1], at) for at, t in enumerate(titles)]
+    return [title_ref(titles[at]) for rank, at in sorted(ranks) if rank > 0][:_HERO_MOST]
 
 
 def _heading(items: list[dict[str, object]]) -> str | None:
@@ -581,6 +745,11 @@ def _checked(client: TmdbClient, item: dict[str, object], question: Question) ->
     except TitleNotFound:
         return None
     poster, vote = best.get("poster_path"), best.get("vote_average")
+    genres, origin = best.get("genre_ids"), best.get("origin_country")
+    animated = (isinstance(genres, list) and _ANIMATION in genres) or "Animation" in meta["genres"]
+    japanese = best.get("original_language") == "ja" or (
+        isinstance(origin, list) and "JP" in origin
+    )
     return AnswerTitle(
         media_type=kind,
         tmdb_id=tmdb_id,
@@ -593,4 +762,5 @@ def _checked(client: TmdbClient, item: dict[str, object], question: Question) ->
         genre=next(iter(meta["genres"]), None),
         reason=reason,
         reason_lead=None,
+        anime=kind == "tv" and animated and japanese,
     )

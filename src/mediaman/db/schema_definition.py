@@ -683,6 +683,34 @@ CREATE TABLE IF NOT EXISTS taste_portrait_runs (
 CREATE INDEX IF NOT EXISTS idx_taste_portrait_runs_user ON taste_portrait_runs(user_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_taste_portrait_runs_started ON taste_portrait_runs(started_at);
 
+-- A style a person asked for more (1) or less (-1) of, by the key their portrait gave it. name
+-- and anchors (JSON) are kept with it, so the choice outlives a portrait that drops the style.
+CREATE TABLE IF NOT EXISTS user_style_choices (
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    anchors TEXT NOT NULL DEFAULT '[]',
+    choice INTEGER NOT NULL CHECK (choice IN (-1, 1)),
+    chosen_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
+
+-- What a person and mediaman said to each other of their taste: their last 40 messages.
+CREATE TABLE IF NOT EXISTS user_taste_chat (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('person', 'mediaman')),
+    text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 500),
+    at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_taste_chat_user ON user_taste_chat(user_id, id);
+CREATE TRIGGER IF NOT EXISTS user_taste_chat_bound
+AFTER INSERT ON user_taste_chat
+BEGIN
+    DELETE FROM user_taste_chat WHERE user_id = NEW.user_id AND id NOT IN (
+        SELECT id FROM user_taste_chat WHERE user_id = NEW.user_id ORDER BY id DESC LIMIT 40);
+END;
+
 -- Each try at making one person's picks, for their refresh wait and the daily cap. intro: the
 -- line the run wrote to open the person's weekly email.
 CREATE TABLE IF NOT EXISTS user_pick_runs (

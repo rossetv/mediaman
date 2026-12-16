@@ -23,7 +23,11 @@ Seams, all in this process and none in the app:
 - mail: Mailgun answers every send, and each mail sent is written to ``mail.jsonl`` in the
   data dir (to, subject, html), so a test can open the link it holds.
 - AI: a taste portrait asked of the model is answered, after a second and a half, with
-  ``states.NEW_PORTRAIT``; nothing else is asked of it here.
+  ``states.NEW_PORTRAIT``, its styles' anchors then found in the fake TMDB. A message about
+  taste is answered after a second with a reply, the note with the message added, and More of
+  (or Less of, when it says "less") each listed style it names. Nothing else is asked of it.
+- search: a question asked of the AI in search is answered at once with made-up titles in
+  rows, without the model (``_install_search_answer``).
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
   download along; each answers what it did as JSON.
@@ -82,6 +86,106 @@ def _install_portrait_answer() -> None:
         return [states.NEW_PORTRAIT]
 
     taste_portrait.ask = ask  # type: ignore[assignment]
+
+
+def _install_chat_answer() -> None:
+    import re
+    import time
+
+    from mediaman.services.openai.recommendations import taste_chat
+
+    def ask(_job: str, _instructions: str, prompt: str, *_a: object, **_k: object) -> list[Any]:
+        time.sleep(1.0)  # long enough for the page to show mediaman typing
+        said = re.search(r"^Their message: (.*)$", prompt, re.M)
+        note = re.search(r"^Their own note: (.*)$", prompt, re.M)
+        message = said.group(1) if said else ""
+        before = note.group(1) if note and note.group(1) != "(none yet)" else ""
+        choice = -1 if "less" in message.casefold() else 1
+        choices = [
+            {"key": key, "name": name, "choice": choice}
+            for key, name in re.findall(r"^- ([a-z0-9-]+): ([^(\n]+?)(?: \(.*)?$", prompt, re.M)
+            if name.casefold() in message.casefold()
+        ]
+        return [
+            {
+                "reply": "Got it. I will keep that in mind for your picks from now on.",
+                "note": f"{before} {message}".strip()[:600],
+                "choices": choices,
+            }
+        ]
+
+    taste_chat.ask = ask  # type: ignore[assignment]
+
+
+def _install_search_answer() -> None:
+    """A question asked of the AI in search is answered at once, never by the model: films, TV
+    and anime of the made-up TMDB, some the library holds, in rows of a style and one of
+    something new, with the best five and other ways to ask. A chip keeps every other title."""
+    from mediaman.services.openai import search_assist
+    from mediaman.services.openai.search_assist import answers
+
+    titles = {(kind, t.title): t for (kind, _), t in tmdb._titles().items()}
+    films = [m.title for m in lib.MOVIES[:4]]
+    gone = [e.title for e in lib.EVICTIONS if e.show is None][:2]
+    shows = [s.title for s in lib.SHOWS if not s.anime][:4]
+    anime = [s.title for s in lib.SHOWS if s.anime][:3]
+    rows = [
+        ("Quiet character dramas", False, [("movie", n) for n in films]),
+        ("Slow-burn mystery series", False, [("tv", n) for n in shows]),
+        ("Anime worth the binge", False, [("tv", n) for n in anime]),
+        ("Something new: coastal crime stories", True, [("movie", n) for n in gone]),
+    ]
+
+    def card(kind: str, name: str) -> answers.AnswerTitle:
+        t = titles[kind, name]
+        return answers.AnswerTitle(
+            media_type=kind,
+            tmdb_id=t.tmdb_id,
+            title=t.title,
+            year=t.year,
+            poster_path=f"/poster-{kind}-{t.tmdb_id}.jpg",
+            vote_average=7.4,
+            minutes=104 if kind == "movie" else 45,
+            season_count=len(t.seasons) if t.seasons else None,
+            genre="Drama",
+            reason="A patient story that rewards a quiet evening.",
+            reason_lead=None,
+            anime=False,
+        )
+
+    def make_answer(
+        _conn: object, _client: object, question: Any, taste: Callable[[], Any], **_kw: object
+    ) -> answers.AssistAnswer:
+        known = taste()
+        own = list(dict.fromkeys([*known.liked, *known.played]))
+        personal = search_assist.is_personal(question.text)
+        kept = [
+            (title, fresh, named[:: 2 if question.refine else 1]) for title, fresh, named in rows
+        ]
+        found = [card(kind, name) for *_, named in kept for kind, name in named]
+        return answers.AssistAnswer(
+            titles=found,
+            chips=["Under two hours", "Funnier", "Darker"],
+            instead=[],
+            heading="Quiet stories worth your evening",
+            rows=[
+                answers.AnswerRow(
+                    title=title,
+                    # Each row follows two of the asker's own titles, while there are any.
+                    sub=f"Like {' and '.join(theirs)}"
+                    if personal and not fresh and (theirs := own[2 * at : 2 * at + 2])
+                    else "",
+                    fresh=fresh,
+                    titles=[f"tmdb-{kind}-{titles[kind, name].tmdb_id}" for kind, name in named],
+                )
+                for at, (title, fresh, named) in enumerate(kept)
+            ],
+            hero=[answers.title_ref(t) for t in found[::3][:5]],
+            thin=answers.is_thin(question, known),
+            rewordings=["slow dramas set by the sea", "quiet mysteries with a twist"],
+        )
+
+    search_assist.make_answer = make_answer  # type: ignore[assignment]
 
 
 def _install_key_checks() -> None:
@@ -720,7 +824,9 @@ def main() -> None:
     _install_disks()
     _install_smtp()
     _install_portrait_answer()
+    _install_chat_answer()
     _install_key_checks()
+    _install_search_answer()
 
     from mediaman.crypto import is_canary_valid
     from mediaman.db import init_db

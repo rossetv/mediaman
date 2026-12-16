@@ -922,6 +922,28 @@ class TestRuns:
         ).fetchone()
         assert (row["status"], row["finished_at"]) == ("running", None)
 
+    def test_a_search_started_during_a_chat_is_refused_without_the_chats_run_id(
+        self, amy, conn, monkeypatch
+    ):
+        monkeypatch.setattr(assist, "_asked", {})
+        chat = repo.start_run(conn, _id(conn), repo.CHAT, now_utc())
+        assert isinstance(chat, int)
+
+        resp = self._start(amy)
+
+        assert (resp.status_code, resp.json()["error"]) == (409, "chatting")
+        assert resp.json()["run_id"] is None
+
+    def test_polling_a_chats_run_as_a_search_does_not_close_it(self, amy, conn, monkeypatch):
+        monkeypatch.setattr(assist, "_asked", {})
+        run = repo.start_run(conn, _id(conn), repo.CHAT, now_utc())
+        assert isinstance(run, int)
+
+        amy.get(f"{BASE}/runs/{run}")
+
+        status = conn.execute("SELECT status FROM user_ai_runs WHERE id = ?", (run,)).fetchone()
+        assert status["status"] == "running"
+
     def test_startup_closes_the_runs_an_earlier_process_left_open(self, conn, monkeypatch):
         from mediaman import app_factory
 

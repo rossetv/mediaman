@@ -9,6 +9,7 @@ import pytest
 
 from mediaman.db import init_db
 from mediaman.services.last_active import mark_active
+from mediaman.services.openai.recommendations import styles
 from mediaman.services.openai.recommendations import taste_portrait as tp
 from mediaman.services.openai.recommendations.history_digest import (
     DIGEST_MAX_BYTES,
@@ -454,3 +455,220 @@ def test_opening_someone_elses_pick_records_nothing(conn):
 
     assert record_open(conn, "amy", pick, NOW) is False
     assert conn.execute("SELECT COUNT(*) FROM user_pick_opens").fetchone()[0] == 0
+
+
+# ── Styles ──
+
+
+class _Tmdb:
+    """TMDB's multi search, answering each title it holds; ``asked`` lists what was looked up."""
+
+    def __init__(self, *held):
+        self.held = held
+        self.asked = []
+        self.fetched = []
+
+    def search_multi_paged(self, query, page=1):
+        self.asked.append(query)
+        return [dict(r) for r in self.held if r["title"] == query]
+
+    def details(self, kind, tmdb_id):
+        self.fetched.append((kind, tmdb_id))
+        return next(
+            (dict(r) for r in self.held if (r["media_type"], r["id"]) == (kind, tmdb_id)), None
+        )
+
+
+def _held(title, tmdb_id, kind="movie"):
+    return {"title": title, "id": tmdb_id, "media_type": kind, "poster_path": f"/p{tmdb_id}.jpg"}
+
+
+@pytest.fixture
+def tmdb(monkeypatch):
+    fake = _Tmdb(
+        _held("Salt Harbour", 99, "tv"),
+        _held("Salt Harbour", 11),
+        _held("Brass Lantern", 31),
+        _held("Copper Kettle", 32, "tv"),
+    )
+    monkeypatch.setattr(tp.TmdbClient, "from_db", classmethod(lambda *_a, **_k: fake))
+    return fake
+
+
+def _offer(key, name, *anchors):
+    return {"key": key, "name": name, "anchors": list(anchors)}
+
+
+def test_every_style_has_a_key_of_its_own():
+    raw = _portrait(key="NOT A SLUG")
+    raw["lanes"].append({**raw["lanes"][0], "key": "quiet-sea-stories", "share": 20})
+    raw["offers"] = [
+        _offer("quiet-sea-stories", "Sea again", "Brass Lantern"),
+        _offer("cosy-crime", "Cosy crime", "Brass Lantern"),
+    ]
+
+    parsed = tp.parse_portrait(raw)
+
+    assert [lane.key for lane in parsed.lanes] == ["quiet-sea-stories", "quiet-sea-stories-2"]
+    assert [offer.key for offer in parsed.offers] == ["cosy-crime"]
+
+
+def test_the_last_portraits_keys_are_sent_so_a_style_keeps_its_key(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    model.answer = {**_portrait(key="sea-quiet"), "offers": [_offer("cosy-crime", "Cosy crime")]}
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", force=True)
+
+    prompt = model.sent[1][2]
+    assert "[sea-quiet] Quiet sea stories" in prompt
+    assert "[cosy-crime] Cosy crime" in prompt
+
+
+def test_anchors_are_found_in_tmdb_when_the_portrait_is_made_and_kept_with_it(conn, model, tmdb):
+    # amy played Salt Harbour as a film: of the two of that name, hers is found.
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    model.answer = {
+        **_portrait(anchors=["Salt Harbour", "Nowhere Known"]),
+        "offers": [_offer("cosy-crime", "Cosy crime", "Brass Lantern", "Copper Kettle")],
+    }
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    lane, offer = portrait.lanes[0], portrait.offers[0]
+    assert [(a.title, a.media_type, a.tmdb_id) for a in lane.found] == [
+        ("Salt Harbour", "movie", 11)
+    ]
+    assert [(a.media_type, a.tmdb_id, a.poster_path) for a in offer.found] == [
+        ("movie", 31, "/p31.jpg"),
+        ("tv", 32, "/p32.jpg"),
+    ]
+
+
+def test_anchors_found_for_the_last_portrait_are_not_looked_up_again(conn, model, tmdb):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", force=True)
+
+    assert tmdb.fetched == [("movie", 11)] and tmdb.asked == []
+    assert tp.read_portrait(conn, "amy").portrait.lanes[0].found[0].tmdb_id == 11
+
+
+def _choose(conn, name, key, style_name, choice):
+    styles.set_choice(conn, _uid(conn, name), key, style_name, (), choice, NOW)
+
+
+def test_the_prompt_block_holds_the_styles_the_person_asked_for_and_no_one_elses(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    _choose(conn, "amy", "cosy-crime", "Cosy crime", 1)
+    _choose(conn, "amy", "jump-scares", "Jump-scare horror", -1)
+    _choose(conn, "bob", "space-opera", "Space opera", 1)
+
+    block = tp.portrait_prompt_block(conn, "amy")
+
+    assert "asked for more of, which count as their own words do: Cosy crime" in block
+    assert "asked for less of, which count as their own words do: Jump-scare horror" in block
+    assert "Space opera" not in block
+
+
+def test_a_cleared_choice_leaves_the_prompt_block(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    _choose(conn, "amy", "cosy-crime", "Cosy crime", 1)
+
+    _choose(conn, "amy", "cosy-crime", "Cosy crime", 0)
+
+    assert "Cosy crime" not in tp.portrait_prompt_block(conn, "amy")
+
+
+def test_the_next_portrait_is_made_with_the_styles_the_person_asked_for(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    _choose(conn, "amy", "cosy-crime", "Cosy crime", 1)
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", force=True)
+
+    prompt = model.sent[1][2]
+    assert "Styles they asked for:\n- More of: Cosy crime" in prompt
+
+
+def test_a_title_the_person_played_is_fetched_by_its_id_and_not_searched_for(conn, model, tmdb):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+
+    assert tmdb.fetched == [("movie", 11)] and tmdb.asked == []
+    assert tp.read_portrait(conn, "amy").portrait.lanes[0].found[0].poster_path == "/p11.jpg"
+
+
+def test_a_lane_holds_four_anchors_at_most(conn, model, tmdb):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    model.answer = _portrait(anchors=[f"Title {n}" for n in range(6)])
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+
+    assert tmdb.asked == [f"Title {n}" for n in range(4)]
+    assert len(tp.read_portrait(conn, "amy").portrait.lanes[0].anchors) == 4
+
+
+def test_a_title_tmdb_had_no_match_for_is_not_searched_again_at_the_next_rebuild(
+    conn, model, tmdb, monkeypatch
+):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    model.answer = _portrait(anchors=["Salt Harbour", "Brass Lantern"])
+    monkeypatch.setattr(
+        tmdb, "search_multi_paged", lambda q, page=1: tmdb.asked.append(q) or [_held("Other", 77)]
+    )
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", force=True)
+
+    assert tmdb.asked == ["Brass Lantern"]
+    assert tp.read_portrait(conn, "amy").portrait.missed == ("brass lantern",)
+
+
+def test_a_search_that_found_nothing_at_all_is_not_remembered_as_a_miss(conn, model, tmdb):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    model.answer = _portrait(anchors=["Nowhere Known"])
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", force=True)
+
+    assert tmdb.asked == ["Nowhere Known", "Nowhere Known"]
+
+
+def test_anchors_are_looked_up_for_about_twenty_seconds_and_what_resolved_is_kept(
+    conn, model, tmdb
+):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    model.answer = _portrait(anchors=["Brass Lantern", "Copper Kettle"])
+    ticks = iter([0.0, 1.0, 25.0, 25.0, 25.0])
+    portrait = tp.parse_portrait(model.answer)
+
+    made = tp._with_anchors(conn, "amy", portrait, None, "k", clock=lambda: next(ticks))
+
+    assert tmdb.asked == ["Brass Lantern"]
+    assert [a.title for a in made.lanes[0].found] == ["Brass Lantern"]
+
+
+def test_only_the_twelve_latest_chosen_styles_of_a_direction_go_in_the_prompt_block(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    for n in range(15):
+        styles.set_choice(
+            conn,
+            _uid(conn, "amy"),
+            f"style-{n}",
+            f"Style number {n}",
+            (),
+            1,
+            NOW + timedelta(minutes=n),
+        )
+
+    block = tp.portrait_prompt_block(conn, "amy")
+
+    assert "Style number 14" in block and "Style number 3" in block
+    assert "Style number 2" not in block and block.count("Style number") == 12
