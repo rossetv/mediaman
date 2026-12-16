@@ -199,3 +199,18 @@ def test_a_removed_ai_key_reads_remove_key_and_says_it_goes_on_save(
         assert errors == []
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("watch_state", ["ai_anthropic"], indirect=True)
+def test_a_saved_claude_key_is_checked_on_opening_without_leaving_the_machine(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(browser, watch_state.url, token=watch_state.token("amy"))
+    page = context.new_page()
+    try:
+        with page.expect_response("**/api/settings/test/anthropic*") as checked:
+            page.goto(f"{watch_state.url}/?you=settings/integrations/ai")
+        assert checked.value.json() == {"ok": True}
+        assert watch_state.escaped() == []
+    finally:
+        context.close()

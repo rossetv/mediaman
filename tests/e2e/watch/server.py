@@ -84,6 +84,16 @@ def _install_portrait_answer() -> None:
     taste_portrait.ask = ask  # type: ignore[assignment]
 
 
+def _install_key_checks() -> None:
+    """Settings checks a saved Claude key on opening; its SDK dials out, past the fakes of the
+    HTTP client, so the check is answered here."""
+    from fastapi.responses import JSONResponse
+
+    from mediaman.web.routes.settings.testers import TESTERS
+
+    TESTERS["anthropic"] = lambda _settings: JSONResponse({"ok": True})
+
+
 def _install_disks() -> None:
     from mediaman.services.eviction import disks, line
 
@@ -710,6 +720,7 @@ def main() -> None:
     _install_disks()
     _install_smtp()
     _install_portrait_answer()
+    _install_key_checks()
 
     from mediaman.crypto import is_canary_valid
     from mediaman.db import init_db
