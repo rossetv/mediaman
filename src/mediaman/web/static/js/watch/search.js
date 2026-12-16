@@ -1332,6 +1332,9 @@
       var looking = !!item && (item.state === 'thinking' || (item.state === 'new' && ai.autoOk() && !item.halted && !!asking.host.querySelector('.ask__grid')));
       var none = !!live && live.kind === 'none';
       if (none) live.node.hidden = looking;
+      // Under an answer full of titles, a note that none has the words reads as nothing found.
+      var note = none ? live.node.querySelector('.results-none--name') : null;
+      if (note) note.hidden = !!item && item.state === 'answer';
       if (ordinary) ordinary.hidden = !shown || !live || live.kind !== 'results';
       foldHeads();
     }
@@ -2110,7 +2113,7 @@
         return;
       }
       if (plainly) {
-        live.node.appendChild(el('p', 'results-none', 'No title has these words in its name.'));
+        live.node.appendChild(el('p', 'results-none results-none--name', 'No title has these words in its name.'));
         if (!asked) {
           var how = el('p', 'results-none results-none--ai');
           how.appendChild(MM.dom.icon('i-sparkles'));
