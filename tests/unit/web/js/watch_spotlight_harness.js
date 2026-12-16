@@ -22,6 +22,12 @@ function pick(n, extra = {}) {
     reason: 'Because ' + n, trailer_key: 'dQw4w9WgXcQ', tmdb_ref: 'tmdb-movie-' + n, tmdb_id: n, ...extra };
 }
 
+/* A random of its own, the same every run for one seed; with none it leaves the picks in order. */
+function seeded(seed) {
+  let n = seed;
+  return () => { n = (n * 1103515245 + 12345) % 2147483648; return n / 2147483648; };
+}
+
 function load(opts = {}) {
   const doc = makeDocument();
   doc.hidden = false;
@@ -30,8 +36,9 @@ function load(opts = {}) {
   const sights = [];
   const asked = [];
   const ctx = {
-    document: Object.assign(doc, { dispatchEvent: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Math, Promise,
+    document: Object.assign(doc, { dispatchEvent: () => {} }), CustomEvent: class {}, console, JSON, Array, Object, String, Promise,
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent,
+    Math: Object.assign(Object.create(Math), { random: opts.seed ? seeded(opts.seed) : () => 0.999999 }),
     setTimeout: () => 0, clearTimeout: () => {},
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     matchMedia: (q) => ({ matches: !!opts.reduce && /reduce/.test(q), addEventListener() {}, removeEventListener() {} }),
@@ -76,16 +83,14 @@ function filled(p) {
 }
 
 const scenarios = {
-  // It turns a round by itself, then rests on the first and says so.
+  // It turns by itself, round and round.
   async turns() {
     const p = load();
     const out = [state(p)];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       filled(p);
       out.push(state(p));
     }
-    filled(p);
-    out.push(state(p));
     return out;
   },
 
@@ -93,10 +98,12 @@ const scenarios = {
   async holds() {
     const p = load();
     const out = {};
+    for (let i = 0; i < 3; i++) filled(p);
     fire(p.doc, p.box, 'pointerenter', { pointerType: 'mouse' });
     out.mouse = state(p).held;
     fire(p.doc, p.box, 'pointerleave', { pointerType: 'mouse' });
     out.mouseGone = state(p).held;
+    out.goesOn = state(p).running;
     fire(p.doc, p.box, 'pointerenter', { pointerType: 'touch' });
     out.touch = state(p).held;
     const tab = p.box.querySelector('.rec-spot__tab');
@@ -124,7 +131,8 @@ const scenarios = {
     return out;
   },
 
-  // Choosing a pick, acting on one, or pausing stops it for good; Play starts it again.
+  // Choosing a pick shows it and turns on from there; acting on one leaves it turning. Only Pause
+  // stops it, until Play.
   async takenOver() {
     const out = {};
     let p = load();
@@ -132,22 +140,57 @@ const scenarios = {
     out.chose = state(p);
     filled(p);
     out.afterFill = state(p).at;
+    // Chosen with a mouse: the focus the press leaves on the tab does not hold it once the mouse
+    // has gone.
+    p = load();
+    const tab = p.box.querySelectorAll('.rec-spot__tab')[1];
+    tab.matches = (sel) => sel !== ':focus-visible' && Object.getPrototypeOf(tab).matches.call(tab, sel);
+    fire(p.doc, p.box, 'pointerenter', { pointerType: 'mouse' });
+    fire(p.doc, tab, 'focusin');
+    click(p.doc, tab);
+    out.mouseChose = state(p);
+    fire(p.doc, p.box, 'pointerleave', { pointerType: 'mouse' });
+    out.mouseGone = state(p);
     p = load();
     click(p.doc, p.box.querySelector('.rec-spot__slide.is-on .rec-spot__trailer'));
     out.acted = [state(p).running, p.opened];
     p = load();
     click(p.doc, p.box.querySelector('.rec-spot__pause'));
     out.paused = state(p);
+    filled(p);
+    out.pausedFill = state(p).at;
+    click(p.doc, p.box.querySelectorAll('.rec-spot__tab')[1]);
+    out.pausedChose = state(p).running;
     click(p.doc, p.box.querySelector('.rec-spot__pause'));
     out.played = state(p);
+    filled(p);
+    out.playedFill = state(p).at;
     return out;
+  },
+
+  // The picks come in an order of their own on each load: every one once, the strip and the
+  // count following the order shown.
+  async shuffled() {
+    const items = [1, 2, 3, 4, 5].map((n) => pick(n));
+    const order = (seed) => {
+      const p = load({ items, seed });
+        const slides = p.box.querySelectorAll('.rec-spot__slide');
+      const tabs = p.box.querySelectorAll('.rec-spot__tab');
+      return {
+        titles: slides.map((s) => s.querySelector('.rec-spot__title').textContent),
+        labels: slides.map((s) => s.getAttribute('aria-label')),
+        strip: tabs.map((t) => t.querySelector('.rec-spot__name').textContent),
+        shown: p.box.querySelector('.rec-spot__slide.is-on .rec-spot__title').textContent,
+      };
+    };
+    return [order(7), order(2024)];
   },
 
   // With motion to be reduced, it never turns by itself and offers no Pause.
   async reduced() {
     const p = load({ reduce: true });
     const before = state(p);
-    filled(p);
+    for (let i = 0; i < 4; i++) filled(p);
     return [before, state(p)];
   },
 
@@ -264,6 +307,48 @@ const scenarios = {
     const p = load();
     const seen = (ratio) => { p.sights.forEach((fn) => fn([{ isIntersecting: ratio > 0, intersectionRatio: ratio }])); return state(p).held; };
     return { part: seen(0.2), most: seen(0.8), gone: seen(0) };
+  },
+
+  // A touch or pen inside it holds it until it is scrolled out of view or the page is hidden; focus
+  // left in the pick shown holds it too, so it is never lost to a turn.
+  async touchHold() {
+    const out = {};
+    let p = load();
+    const sight = (ratio) => p.sights.forEach((fn) => fn([{ intersectionRatio: ratio }]));
+    const tab = p.box.querySelectorAll('.rec-spot__tab')[1];
+    fire(p.doc, tab, 'pointerdown', { pointerType: 'touch' });
+    out.tapped = state(p);
+    sight(0.1);
+    sight(0.9);
+    out.backInView = state(p);
+    fire(p.doc, tab, 'pointerdown', { pointerType: 'pen' });
+    out.pen = state(p).held;
+    p.doc.hidden = true;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn({}));
+    p.doc.hidden = false;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn({}));
+    out.afterHidden = state(p).held;
+    fire(p.doc, p.box, 'pointerdown', { pointerType: 'mouse' });
+    out.mouseDown = state(p).held;
+
+    // Tapping Pause then Play leaves nothing holding it.
+    p = load();
+    const pause = p.box.querySelector('.rec-spot__pause');
+    fire(p.doc, pause, 'pointerdown', { pointerType: 'touch' });
+    click(p.doc, pause);
+    fire(p.doc, pause, 'pointerdown', { pointerType: 'touch' });
+    click(p.doc, pause);
+    filled(p);
+    out.replayed = state(p);
+
+    p = load();
+    const btn = p.box.querySelector('.rec-spot__slide.is-on .rec-spot__trailer');
+    btn.matches = (sel) => sel !== ':focus-visible' && Object.getPrototypeOf(btn).matches.call(btn, sel);
+    fire(p.doc, btn, 'focusin');
+    out.slideFocus = state(p);
+    fire(p.doc, btn, 'focusout', { relatedTarget: p.doc.body });
+    out.slideFocusGone = state(p).held;
+    return out;
   },
 
   // The watch on menus over the page is kept only while it turns by itself.

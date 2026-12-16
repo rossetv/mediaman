@@ -336,7 +336,7 @@ def test_each_name_in_the_strip_reads_in_full_however_long_at_any_width(
         capture.close(page)
 
 
-# The posters of the picks shown large, in their order.
+# The posters of the picks shown large.
 _POSTERS = """async () => {
   const picks = await (await fetch('/api/watch/recommended')).json();
   return picks.top_picks.map((ref) => picks.items.find((i) => i.pick_ref === ref).poster_url);
@@ -355,7 +355,8 @@ def test_on_a_phone_the_strip_shows_each_title_s_poster(
         # Tall, as a poster is, and the poster's own picture, which carries the title.
         assert all(t["height"] > t["width"] * 1.4 for t in tabs), tabs
         posters = page.evaluate(_POSTERS)
-        assert [t["src"].removeprefix(watch_state.url) for t in tabs] == posters
+        # The picks come in an order of their own on each load: each poster once, in any order.
+        assert sorted(t["src"].removeprefix(watch_state.url) for t in tabs) == sorted(posters)
     finally:
         capture.close(page)
 
