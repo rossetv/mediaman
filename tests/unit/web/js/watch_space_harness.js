@@ -352,13 +352,17 @@ const scenarios = {
     return { line: p.text('.space-fig__one.is-on .space-fig__line') };
   },
 
-  // Two parts that each round down to 100 GB make a total that rounds to 201 GB.
+  // The line's parts, for the cases where the parts and the total round apart.
   async partsRound() {
-    const p = await page((s) => {
-      Object.assign(s.stats.storage, { above_keep_free_bytes: 100.4 * GB, short_of_keep_free_bytes: 0, reclaimable_bytes: 100.4 * GB, available_bytes: 200.8 * GB, disks: [s.stats.storage.disks[0]] });
-    });
-    await p.open();
-    return { big: p.text('.space-fig__one.is-on .space-fig__n'), line: p.text('.space-fig__one.is-on .space-fig__line') };
+    const out = {};
+    for (const [name, above, room] of [['a', 100.2, 100.45], ['b', 60.2, 90.4]]) {
+      const p = await page((s) => {
+        Object.assign(s.stats.storage, { above_keep_free_bytes: above * GB, short_of_keep_free_bytes: 0, reclaimable_bytes: room * GB, available_bytes: (above + room) * GB, disks: [s.stats.storage.disks[0]] });
+      });
+      await p.open();
+      out[name] = p.text('.space-fig__one.is-on .space-fig__line');
+    }
+    return out;
   },
 
   // The foot's last eviction names the keep-free amount it was made under, or none when unknown.
@@ -770,7 +774,7 @@ scenarios.countUp = async () => {
   motion = true;
   const PB = 1024 ** 5;
   const out = {};
-  for (const [name, from, to] of [['gb', 300 * GB, 445 * GB], ['tb', 900 * GB, 2.34 * 1024 * GB], ['pb', 1.2 * PB, 1.35 * PB]]) {
+  for (const [name, from, to] of [['gb', 300 * GB, 445 * GB], ['tb', 900 * GB, 2.34 * 1024 * GB], ['pb', 1.2 * PB, 1.35 * PB], ['edge', 999 * GB, 1.17 * 1024 * GB]]) {
     const p = await page((srv) => { srv.stats.storage.available_bytes = from; });
     await p.open();
     p.server.stats.storage.available_bytes = to;
@@ -778,7 +782,7 @@ scenarios.countUp = async () => {
     await p.refresh();
     // Where the easing has gone two thirds of the way.
     clock += 700 * (1 - Math.cbrt(1 / 3));
-    const mid = frames.splice(0).map((f) => f(clock));
+    frames.splice(0).forEach((f) => f(clock));
     const step = () => p.text('.space-count');
     const running = step();
     frames.splice(0).forEach((f) => f(clock + 1e6));

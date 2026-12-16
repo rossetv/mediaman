@@ -94,14 +94,13 @@
   /* "1.17 TB", "58.4 TB", "201 TB", "445 GB", "20.5 GB": three figures at most, as the meter's
      template writes them. */
   function fig(v) { return v >= 100 ? String(Math.round(v)) : v.toFixed(v >= 10 ? 1 : 2).replace(/\.?0+$/, ''); }
-  /* The unit *n* is written in and the step its figure is rounded to there. */
+  /* The unit *n* is written in. */
   function unitOf(n) {
     var gb = (n || 0) / GIB;
     var tb = gb / 1024;
-    var big = function (v) { return v >= 100 ? 1 : v >= 10 ? 0.1 : 0.01; };
-    if (tb >= 1000) return { name: 'PB', div: GIB * 1048576, step: big(tb / 1024) };
-    if (gb >= 1000) return { name: 'TB', div: GIB * 1024, step: big(tb) };
-    return { name: 'GB', div: GIB, step: gb >= 100 ? 1 : 0.1 };
+    if (tb >= 1000) return { name: 'PB', div: GIB * 1048576 };
+    if (gb >= 1000) return { name: 'TB', div: GIB * 1024 };
+    return { name: 'GB', div: GIB };
   }
   function size(n) {
     var gb = (n || 0) / GIB;
@@ -110,29 +109,6 @@
     if (gb >= 1000) return fig(tb) + ' TB';
     if (gb >= 100) return Math.round(gb) + ' GB';
     return (Math.round(gb * 10) / 10) + ' GB';
-  }
-
-  /* *parts* as [bytes, sign] pairs that make up a total, each written as size() writes it; but where
-     they and the total are in one unit and the total is the coarsest, the parts are rounded so that
-     what is written adds up to the total written, one part taking the unit that is over or short. */
-  function sized(parts) {
-    var total = parts.reduce(function (t, p) { return t + p[0] * p[1]; }, 0);
-    var out = parts.map(function (p) { return nb(size(p[0])); });
-    var u = unitOf(total);
-    if (parts.some(function (p) { var q = unitOf(p[0]); return q.name !== u.name || q.step > u.step; })) return out;
-    var q = parts.map(function (p) { return p[0] / u.div / u.step; });
-    var base = q.map(Math.round);
-    var d = Math.round(total / u.div / u.step) - base.reduce(function (t, b, i) { return t + b * parts[i][1]; }, 0);
-    for (; d !== 0 && Math.abs(d) <= parts.length; d -= Math.sign(d)) {
-      var best = -1;
-      parts.forEach(function (p, i) {
-        // The part furthest from what it was, in the way that is wanted.
-        var off = (q[i] - base[i]) * p[1] * Math.sign(d);
-        if (best < 0 || off > (q[best] - base[best]) * parts[best][1] * Math.sign(d)) best = i;
-      });
-      base[best] += parts[best][1] * Math.sign(d);
-    }
-    return base.map(function (b) { return nb(size(b * u.step * u.div)); });
   }
 
   /* A size that never breaks across lines. */
@@ -1679,17 +1655,14 @@
     var keeps = s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes));
     // A part that is nothing is said in words, never as "0 GB".
     if (blind()) return 'Free space is known, but what is reclaimable is not: no disk could be read.';
-    var named = [['above', above || 0, 1], ['room', room || 0, 1], ['short', short, -1]].filter(function (p) { return p[1]; });
-    var said = {};
-    sized(named.map(function (p) { return [p[1], p[2]]; })).forEach(function (w, i) { said[named[i][0]] = w; });
     var head = short
       ? room
-        ? (above ? said.above + ' free above what each disk keeps free, plus ' : '') +
-          said.room + ' reclaimable, less ' + said.short + ' to get back to ' + keeps + ' free'
-        : said.short + ' short of ' + keeps + ' free, and nothing is reclaimable'
-      : above && room ? said.above + ' free above what each disk keeps free, plus ' + said.room + ' reclaimable'
-      : room ? said.room + ' reclaimable; nothing is free above what each disk keeps free'
-      : above ? said.above + ' free above what each disk keeps free; nothing is reclaimable'
+        ? (above ? nb(size(above)) + ' free above what each disk keeps free, plus ' : '') +
+          nb(size(room)) + ' reclaimable, less ' + nb(size(short)) + ' to get back to ' + keeps + ' free'
+        : nb(size(short)) + ' short of ' + keeps + ' free, and nothing is reclaimable'
+      : above && room ? nb(size(above)) + ' free above what each disk keeps free, plus ' + nb(size(room)) + ' reclaimable'
+      : room ? nb(size(room)) + ' reclaimable; nothing is free above what each disk keeps free'
+      : above ? nb(size(above)) + ' free above what each disk keeps free; nothing is reclaimable'
       : 'Nothing is free above what each disk keeps free, and nothing is reclaimable';
     var h = heldDisks();
     if (!h.length) return head + '.';
