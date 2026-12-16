@@ -1341,6 +1341,25 @@ def test_cleanups_strip_counts_several_disks_under_their_marks_between_them() ->
     )
 
 
+def test_cleanups_strip_says_in_few_words_that_one_of_several_disks_cannot_cover_its_gap() -> None:
+    words = _plain(_run("storageFigures")["mixedUnder"]["words"])
+    assert (
+        "3 disks are 45 GB under what they keep free; one cannot reclaim enough to cover it."
+        in words
+    )
+
+
+def test_cleanups_strip_does_not_call_a_disk_it_cannot_read_under_its_mark() -> None:
+    words = _plain(_run("storageFigures")["unreadableMark"]["words"])
+    assert "under what" not in words
+    assert "less the 60 GB the disks keep free" in words
+
+
+def test_cleanups_strip_says_petabytes_past_a_thousand_terabytes() -> None:
+    out = _run("storageFigures")["petabytes"]
+    assert _plain(out["big"]).startswith("4.54 PB available")
+
+
 def test_cleanups_strip_says_when_a_disk_is_under_what_it_keeps_free() -> None:
     words = _plain(_run("storageFigures")["short"]["words"])
     assert words.startswith(
@@ -1536,6 +1555,9 @@ def test_a_size_reads_as_the_server_says_it() -> None:
         (1 << 30) - 1,
         (1 << 40) - 1,
         int(1.27 * (1 << 40)),
+        1000 << 40,
+        int(4644.53 * (1 << 40)),
+        (1 << 50) * 2000,
     ]
     assert _run("bytes", json.dumps(sizes)) == [format_bytes(n) for n in sizes]
 

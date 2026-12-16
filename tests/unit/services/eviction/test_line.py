@@ -577,12 +577,14 @@ def test_a_title_whose_links_are_not_read_in_time_is_unreadable_never_reclaimabl
     assert _status(conn)["slow"] == ("unreadable", None)
 
 
-def test_an_untrusted_disk_adds_no_keep_free_to_the_total(conn, root):
+def test_an_untrusted_disk_adds_its_keep_free_to_the_total_as_its_available_takes_it_off(
+    conn, root
+):
     storage = available(
         conn, playing=NOBODY, disks=[_disk(), _disk(0, 0, trusted=False)], cfg=ON, now=NOW
     )
 
-    assert storage.keep_free_bytes == 20 * GB
+    assert storage.keep_free_bytes == 40 * GB
 
 
 @pytest.fixture
@@ -642,3 +644,12 @@ def test_a_title_on_another_disk_than_its_delete_root_is_outside_the_folders(
 
     assert status["mounted"][0] == "outside_folders"
     assert status["same-disk"][0] == "reclaimable"
+
+
+def test_a_disk_that_cannot_be_read_has_its_available_worked_from_the_mark_it_reports(conn):
+    from mediaman.services.eviction.line import _figures
+
+    disk = LibraryDisk("/d", ("1",), ("/d",), 500 * GB, 60 * GB, trusted=False, reason="stale")
+    figures = _figures(conn, disk, [], ON, NOW)
+    assert figures.keep_free_bytes == 20 * GB
+    assert figures.available_bytes == figures.free_bytes - figures.keep_free_bytes

@@ -3633,6 +3633,23 @@ const scenarios = {
         disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 50 * (1 << 30) },
           { free_bytes: 10 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 50 * (1 << 30) }],
       }))),
+      // three disks under their marks: the first cannot reclaim enough to cover its gap, the others can
+      mixedUnder: await draw(stats(figures({
+        free_bytes: 15 * (1 << 30), reclaimable_bytes: 70 * (1 << 30), available_bytes: 25 * (1 << 30), keep_free_bytes: 60 * (1 << 30),
+        above_keep_free_bytes: 0, short_of_keep_free_bytes: 20 * (1 << 30),
+        disks: [{ free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 10 * (1 << 30) },
+          { free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 30 * (1 << 30) },
+          { free_bytes: 5 * (1 << 30), keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 30 * (1 << 30) }],
+      }))),
+      // a disk that cannot be read has no free space to be under its mark with
+      unreadableMark: await draw(stats(figures({
+        free_bytes: 45 * (1 << 30), reclaimable_bytes: 0, available_bytes: 5 * (1 << 30), keep_free_bytes: 60 * (1 << 30),
+        above_keep_free_bytes: 5 * (1 << 30), short_of_keep_free_bytes: 0,
+        disks: [{ free_bytes: 45 * (1 << 30), keep_free_bytes: 40 * (1 << 30), reclaimable_bytes: 0, readable: true },
+          { free_bytes: 0, keep_free_bytes: 20 * (1 << 30), reclaimable_bytes: 0, readable: false }],
+      }))),
+      // more than a thousand terabytes
+      petabytes: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 0, free_bytes: 4644.53 * 1024 ** 4, available_bytes: 4644.53 * 1024 ** 4, keep_free_bytes: 0, disks: [] }))),
       allFree: await draw(stats(figures({ reclaimable_bytes: 0, stays_bytes: 0, free_bytes: 1000 * (1 << 30), available_bytes: 980 * (1 << 30) }))),
       none: await draw(stats({ configured: false, readable: false })),
       unreadable: await draw(stats({ configured: true, readable: false })),

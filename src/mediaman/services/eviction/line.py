@@ -497,7 +497,7 @@ def _figures(
         line=tuple(line),
         total_bytes=disk.total_bytes,
         free_bytes=disk.free_bytes,
-        keep_free_bytes=keep_free if disk.trusted else 0,
+        keep_free_bytes=keep_free,
         reclaimable_bytes=reclaimable,
         available_bytes=available,
         stays_bytes=max(used - reclaimable, 0),
