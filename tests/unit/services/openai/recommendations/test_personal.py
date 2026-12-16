@@ -850,6 +850,36 @@ class TestEligible:
         self._done(conn, "bob", _ago(days=9))
         assert personal.eligible_people(conn, NOW) == ["bob", "amy"]
 
+    def test_picks_people_are_those_active_here_in_14_days_with_five_titles_due_or_not(
+        self, conn
+    ):
+        # amy has fresh picks, so is not due, but counts; bob played too few.
+        _plays(conn, "amy", "A", "B", "C", "D", "E", when=_ago(days=9))
+        self._done(conn, "amy", _ago(days=2))
+        insert_user_pick(conn, "amy", batch_id="2026-05-18")
+        _plays(conn, "bob", "A", "B", "C", "D")
+        # cal last played here 20 days ago; dan asked for a download and fin opened a pick since.
+        for name in ("cal", "dan", "fin"):
+            _person(conn, name)
+            _plays(conn, name, "A", "B", "C", "D", "E", when=_ago(days=20))
+        dan = conn.execute("SELECT id FROM admin_users WHERE username = 'dan'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
+            " VALUES (?, 'movie', 1, ?)",
+            (dan, _ago(days=3)),
+        )
+        pick = insert_user_pick(conn, "fin", batch_id="2026-04-30")
+        conn.execute(
+            "INSERT INTO user_pick_opens (pick_id, opened_at) VALUES (?, ?)", (pick, _ago(days=3))
+        )
+        # eve only played in Plex's own apps.
+        _person(conn, "eve")
+        _link(conn, "eve")
+        for title in "ABCDE":
+            _plex_play(conn, "eve", title, _ago(days=1))
+        conn.commit()
+        assert sorted(personal.picks_people(conn, NOW)) == ["amy", "dan", "fin"]
+
 
 class TestScan:
     @pytest.fixture

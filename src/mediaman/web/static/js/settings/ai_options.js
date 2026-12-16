@@ -181,6 +181,12 @@
     if (picks && search) line.append('With these settings, about ', fig(cost.picks + cost.search), ' a month: ', money(cost.picks), ' for picks and ', money(cost.search), ' for search.');
     else if (picks) line.append('With these settings, about ', fig(cost.picks), ' a month for picks. The AI in search is off.');
     else line.append('With these settings, about ', fig(cost.search), ' a month for search.');
+    var all = parseInt(root.getAttribute('data-people'), 10);
+    var got = parseInt(root.getAttribute('data-picks-people'), 10);
+    if (picks && got >= 0 && got < all) {
+      line.append(got ? ' Picks count ' + got + ' of the ' + all + ' people: those active here in the last 14 days with 5 titles played.'
+        : ' No one gets picks yet: they go to people active here in the last 14 days with 5 titles played.');
+    }
     var most = (picks ? cost.picksMost : 0) + (search ? cost.searchMost : 0);
     var more = document.createElement('span');
     more.className = 'aio-cost-most';
@@ -236,7 +242,7 @@
     ['click', 'keydown'].forEach(function (type) {
       document.addEventListener(type, function (e) {
         if (e.target && e.target.closest && e.target.closest('[data-target="suggestions_enabled"]')) { drawPicks(); drawCost(); }
-        else if (e.target && e.target.closest && e.target.closest('.ai2-dlg, .ai2-prov')) drawCost();
+        else if (e.target && e.target.closest && e.target.closest('.ai2-dlg, .ai2-prov, [data-target="openai_web_search_enabled"]')) drawCost();
       });
     });
     drawAll();
