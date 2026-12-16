@@ -12,7 +12,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -91,36 +91,56 @@ def resolve_anchors(
     *,
     known: Mapping[str, tuple[str, int]],
     earlier: Mapping[str, Anchor],
+    missed: set[str],
+    expired: Callable[[], bool] = lambda: False,
 ) -> tuple[Anchor, ...]:
     """Each of *titles* as TMDB knows it; one TMDB does not know is left out. *known* gives,
-    by case-folded title, the kind and id of a title the person played, which wins over
-    another of its name; *earlier* the anchors found before, which are not looked up again."""
+    by case-folded title, the kind and id of a title the person played, which is fetched by
+    its id and not searched for; *earlier* the anchors found before, which are not looked up
+    again. *missed* holds the case-folded titles a search found no match for: those in it are
+    not searched for, and each new one is added. Once *expired* says so, no more are looked
+    up, and the ones left are not noted as missed."""
     found: list[Anchor] = []
     for title in titles:
         fold = title.casefold()
         if fold in earlier:
             found.append(earlier[fold])
             continue
-        if client is None:
+        if client is None or fold in missed or expired():
             continue
-        results = [r for r in client.search_multi_paged(title) if r.get("media_type") in _KINDS]
         hint = known.get(fold)
-        best = next(
-            (r for r in results if hint and (r.get("media_type"), r.get("id")) == hint), None
-        ) or _exact_result(results, title, None)  # type: ignore[arg-type]
-        tmdb_id = best.get("id") if best else None
-        if best is None or not isinstance(tmdb_id, int):
-            continue
-        poster = best.get("poster_path")
-        found.append(
-            Anchor(
+        anchor = _by_id(client, title, hint) if hint else None
+        if anchor is None:
+            results = [r for r in client.search_multi_paged(title) if r.get("media_type") in _KINDS]
+            best = next(
+                (r for r in results if hint and (r.get("media_type"), r.get("id")) == hint), None
+            ) or _exact_result(results, title, None)  # type: ignore[arg-type]
+            tmdb_id = best.get("id") if best else None
+            if best is None or not isinstance(tmdb_id, int):
+                # An empty answer may be TMDB failing, so only a search that found other
+                # titles is a miss to remember.
+                if results:
+                    missed.add(fold)
+                continue
+            poster = best.get("poster_path")
+            anchor = Anchor(
                 title,
                 tmdb_id,
                 str(best.get("media_type")),
                 poster if isinstance(poster, str) else None,
             )
-        )
+        found.append(anchor)
     return tuple(found)
+
+
+def _by_id(client: TmdbClient, title: str, hint: tuple[str, int]) -> Anchor | None:
+    """The title of kind and id *hint* as TMDB has it; None when TMDB does not answer."""
+    kind, tmdb_id = hint
+    details = client.details(kind, tmdb_id)
+    if details is None:
+        return None
+    poster = details.get("poster_path")
+    return Anchor(title, tmdb_id, kind, poster if isinstance(poster, str) else None)
 
 
 # --- Choices -------------------------------------------------------------------

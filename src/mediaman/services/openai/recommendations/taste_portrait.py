@@ -61,7 +61,7 @@ _RUNS_KEPT = timedelta(days=30)
 _LANES_MOST = 7
 _NAME_MAX = 60
 _LOVES_MAX = 300
-_ANCHORS_MOST = 6
+_ANCHORS_MOST = 4
 _OFFERS_MOST = 6
 _OFFER_ANCHORS_MOST = 4
 _AVOID_MOST = 8
@@ -69,6 +69,11 @@ _TITLE_MAX = 200
 _SUMMARY_MAX = 700
 # A scan begins no one's portrait after this long.
 _SCAN_MOST_SECONDS = 600.0
+# Seconds a rebuild spends looking up anchors, and the most titles it remembers as not found.
+_ANCHOR_LOOKUP_SECONDS = 20.0
+_MISSED_MOST = 100
+# The styles chosen more or less of that a prompt names, the latest chosen.
+_CHOSEN_MOST = 12
 
 APPETITES = ("low", "some", "high")
 
@@ -179,6 +184,8 @@ class TastePortrait:
     stretch: str
     summary: str
     offers: tuple[Offer, ...] = ()
+    #: Anchor titles, case-folded, that TMDB had no match for, so they are not searched again.
+    missed: tuple[str, ...] = ()
 
     def as_json(self) -> dict[str, object]:
         return {
@@ -205,6 +212,7 @@ class TastePortrait:
             "avoid": list(self.avoid),
             "stretch": {"appetite": self.appetite, "note": self.stretch},
             "summary": self.summary,
+            "missed": list(self.missed),
         }
 
 
@@ -298,6 +306,7 @@ def parse_portrait(raw: Mapping[str, object]) -> TastePortrait | None:
         else "",
         summary=summary,
         offers=tuple(offers[:_OFFERS_MOST]),
+        missed=tuple(m for m in _items(raw.get("missed")) if isinstance(m, str))[:_MISSED_MOST],
     )
 
 
@@ -511,9 +520,11 @@ def _with_anchors(
     portrait: TastePortrait,
     last: TastePortrait | None,
     secret_key: str,
+    clock: Callable[[], float] = time.monotonic,
 ) -> TastePortrait:
     """*portrait* with the anchors of each style found in TMDB, once, so a list of the styles
-    draws their posters without asking TMDB. One found for *last* is not looked up again."""
+    draws their posters without asking TMDB. One found for *last*, or not found then, is not
+    looked up again, and no new one for longer than _ANCHOR_LOOKUP_SECONDS."""
     styles: tuple[Lane | Offer, ...] = (*last.lanes, *last.offers) if last else ()
     earlier = {a.title.casefold(): a for style in styles for a in style.found}
     known = {
@@ -523,13 +534,29 @@ def _with_anchors(
     }
     client = TmdbClient.from_db(conn, secret_key)
 
-    def found(titles: tuple[str, ...]) -> tuple[Anchor, ...]:
-        return resolve_anchors(client, titles, known=known, earlier=earlier)
+    missed = set(last.missed) if last else set()
+    stop = clock() + _ANCHOR_LOOKUP_SECONDS
 
+    def found(titles: tuple[str, ...]) -> tuple[Anchor, ...]:
+        return resolve_anchors(
+            client,
+            titles,
+            known=known,
+            earlier=earlier,
+            missed=missed,
+            expired=lambda: clock() >= stop,
+        )
+
+    lanes = tuple(replace(lane, found=found(lane.anchors)) for lane in portrait.lanes)
+    offers = tuple(replace(offer, found=found(offer.anchors)) for offer in portrait.offers)
+    # Only titles this portrait still names stay in what is remembered.
+    every: tuple[Lane | Offer, ...] = (*lanes, *offers)
+    named = {t.casefold() for style in every for t in style.anchors}
     return replace(
         portrait,
-        lanes=tuple(replace(lane, found=found(lane.anchors)) for lane in portrait.lanes),
-        offers=tuple(replace(offer, found=found(offer.anchors)) for offer in portrait.offers),
+        lanes=lanes,
+        offers=offers,
+        missed=tuple(sorted(missed & named))[:_MISSED_MOST],
     )
 
 
@@ -621,7 +648,7 @@ def portrait_prompt_block(conn: sqlite3.Connection, username: str) -> str:
     user_id = _user_id(conn, username)
     choices = read_choices(conn, user_id) if user_id is not None else []
     for choice, words in ((1, "more of"), (-1, "less of")):
-        names = [clean(c.name, _NAME_MAX) for c in choices if c.choice == choice]
+        names = [clean(c.name, _NAME_MAX) for c in choices if c.choice == choice][-_CHOSEN_MOST:]
         if names:
             lines.append(
                 f"Styles they asked for {words}, which count as their own words do: "

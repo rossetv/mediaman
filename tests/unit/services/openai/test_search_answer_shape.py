@@ -36,7 +36,7 @@ def checked(monkeypatch):
 
 def test_titles_are_grouped_in_the_models_rows_with_the_new_row_last(model, checked):
     model["items"] = [
-        _row(3, "Something new: Latin American dramas", fresh=True),
+        _row(3, "Something new: Nordic crime dramas", fresh=True),
         _row(1, "Slow-burn space thrillers"),
         _row(2, "Heists that go wrong"),
         *[_titled(1 + at % 3, at=at) for at in range(6)],
@@ -47,15 +47,27 @@ def test_titles_are_grouped_in_the_models_rows_with_the_new_row_last(model, chec
     assert rows == [
         ("Slow-burn space thrillers", False, 2),
         ("Heists that go wrong", False, 2),
-        ("Something new: Latin American dramas", True, 2),
+        ("Something new: Nordic crime dramas", True, 2),
     ]
     assert found["rows"][0]["titles"] == ["tmdb-movie-1", "tmdb-movie-4"]
 
 
-def test_a_row_named_after_one_title_is_refused_and_its_titles_stand_in_a_last_row(model, checked):
+@pytest.mark.parametrize(
+    "named",
+    [
+        "More like Alibi",
+        "Because you watched Alibi",
+        "For fans of Alibi",
+        "In the spirit of Alibi",
+        "If you liked Alibi",
+    ],
+)
+def test_a_row_named_after_one_title_is_refused_and_its_titles_stand_in_a_last_row(
+    model, checked, named
+):
     model["items"] = [
         _row(1, "Slow-burn space thrillers"),
-        _row(2, "More like Alibi"),
+        _row(2, named),
         _titled(1, at=0),
         _titled(2, at=1),
         _titled(9, at=2),

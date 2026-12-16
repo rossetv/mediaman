@@ -241,7 +241,7 @@ def _account(request: Request, user_id: int, username: str) -> str:
     return _digest(request, "account", str(user_id), username)[:32]
 
 
-def _of_another(request: Request, user_id: int, username: str) -> JSONResponse | None:
+def of_another(request: Request, user_id: int, username: str) -> JSONResponse | None:
     """The refusal of what a page still open of someone else sends. A page that does not say
     whose it is is served."""
     said = request.headers.get(_ACCOUNT_HEADER)
@@ -276,7 +276,7 @@ def _paused(conn: sqlite3.Connection) -> JSONResponse | None:
 
 
 def _refused(refused: repo.Refused) -> JSONResponse:
-    if refused.reason in ("running", "stopping"):
+    if refused.reason in ("running", "chatting", "stopping"):
         return respond_err(refused.reason, status=409, run_id=refused.run_id)
     limit: dict[str, Any] = {} if refused.limit is None else {"limit": refused.limit}
     return respond_err(refused.reason, status=429, resets_at=refused.resets_at, **limit)
@@ -334,7 +334,7 @@ def api_record_search(
     conn, user_id = _person(username)
     if user_id is None:
         return not_found()
-    refused = _of_another(request, user_id, username)
+    refused = of_another(request, user_id, username)
     if refused is not None:
         return refused
     if not _WRITE_LIMITER.check(username):
@@ -350,7 +350,7 @@ def api_clear_searches(request: Request, username: str = Depends(get_current_use
     conn, user_id = _person(username)
     if user_id is None:
         return not_found()
-    refused = _of_another(request, user_id, username)
+    refused = of_another(request, user_id, username)
     if refused is not None:
         return refused
     repo.clear_searches(conn, user_id)
@@ -498,7 +498,7 @@ def api_ask(
     conn, user_id = _person(username)
     if user_id is None:
         return not_found()
-    refused = _of_another(request, user_id, username)
+    refused = of_another(request, user_id, username)
     if refused is not None:
         return refused
     client = _client(request, conn)
@@ -555,7 +555,7 @@ def api_like(
     conn, user_id = _person(username)
     if user_id is None:
         return not_found()
-    refused = _of_another(request, user_id, username)
+    refused = of_another(request, user_id, username)
     if refused is not None:
         return refused
     client = _client(request, conn)

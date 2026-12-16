@@ -50,6 +50,9 @@ _RUNS_KEPT = timedelta(days=2)
 _TASTE_LIMIT = 20
 
 PHRASES = "phrases"
+#: The kind of a run that answers a message about the person's taste, which no search may adopt,
+#: poll or stop as its own.
+CHAT = "chat"
 
 _SPACE_RE = re.compile(r"[\s\x00-\x1f\x7f-\x9f]+")
 
@@ -271,7 +274,8 @@ def questions_left(conn: sqlite3.Connection, user_id: int, now: datetime) -> int
 
 @dataclass(frozen=True, slots=True)
 class Refused:
-    """Why there can be no run now: "running" (*run_id* goes on), "stopping" (every place is
+    """Why there can be no run now: "running" (a search's run, *run_id* goes on), "chatting"
+    (a message about their taste is being answered; it has no run id to give), "stopping" (every place is
     taken and some by calls of runs the person stopped), "busy", "limit" (the person's) or
     "limit_everyone" (the number is *limit*)."""
 
@@ -311,9 +315,10 @@ def start_run(conn: sqlite3.Connection, user_id: int, kind: str, now: datetime) 
         mine = conn.execute(  # nosec B608
             "SELECT COUNT(CASE WHEN finished_at IS NULL THEN 1 END) AS open,"
             " MAX(CASE WHEN status = 'running' THEN id END) AS running,"
+            " MAX(CASE WHEN status = 'running' AND kind <> :chat THEN id END) AS searching,"
             " COUNT(CASE WHEN started_at >= :today AND status <> 'cancelled' THEN 1 END) AS today"
             f" FROM user_ai_runs WHERE user_id = :user AND {own}",
-            {"today": today.isoformat(), "user": user_id, "phrases": PHRASES},
+            {"today": today.isoformat(), "user": user_id, "phrases": PHRASES, "chat": CHAT},
         ).fetchone()
         everyone = conn.execute(
             "SELECT COUNT(CASE WHEN finished_at IS NULL THEN 1 END) AS open,"
@@ -321,8 +326,10 @@ def start_run(conn: sqlite3.Connection, user_id: int, kind: str, now: datetime) 
             " WHERE started_at >= ? OR finished_at IS NULL",
             (today.isoformat(), today.isoformat()),
         ).fetchone()
+        if mine["searching"] is not None:
+            return Refused("running", run_id=mine["searching"])
         if mine["running"] is not None:
-            return Refused("running", run_id=mine["running"])
+            return Refused("chatting")
         resets_at = (today + timedelta(days=1)).isoformat()
         limit = daily_limit(conn, "ai_questions_per_day")
         if kind != PHRASES and mine["today"] >= limit:
@@ -401,8 +408,8 @@ def close_orphan(conn: sqlite3.Connection, user_id: int, run_id: int, now: datet
     with conn:
         conn.execute(
             "UPDATE user_ai_runs SET status = 'failed', finished_at = ?"
-            " WHERE id = ? AND user_id = ? AND status = 'running' AND kind <> ?",
-            (now.isoformat(), run_id, user_id, PHRASES),
+            " WHERE id = ? AND user_id = ? AND status = 'running' AND kind NOT IN (?, ?)",
+            (now.isoformat(), run_id, user_id, PHRASES, CHAT),
         )
 
 

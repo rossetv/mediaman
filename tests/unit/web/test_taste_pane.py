@@ -310,3 +310,20 @@ def test_choices_are_limited_to_sixty_a_minute(app, authed_client, conn):
     ]
 
     assert codes[:60] == [200] * 60 and codes[60] == 429
+
+
+def test_a_note_or_a_choice_from_the_page_of_another_account_is_refused_and_kept_not(
+    app, authed_client, conn
+):
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    other = {"X-Assist-Account": "not-this-account"}
+
+    note = client.put("/api/account/taste/note", json={"note": "More comedy"}, headers=other)
+    choice = client.put("/api/account/taste/styles/quiet-sea", json={"choice": 1}, headers=other)
+
+    assert [(r.status_code, r.json()["error"]) for r in (note, choice)] == [
+        (409, "other_account")
+    ] * 2
+    assert conn.execute("SELECT note FROM taste_portraits").fetchone()[0] in (None, "")
+    assert conn.execute("SELECT COUNT(*) FROM user_style_choices").fetchone()[0] == 0

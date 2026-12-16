@@ -72,8 +72,12 @@ _REWORDING_LEN = 60
 _THIN_BELOW = 3
 #: TMDB's genre of animation; with a Japanese origin, a show of it is anime.
 _ANIMATION = 16
-# A row named after one title: "More like Alibi", "Because you watched Alibi".
-_ONE_TITLE_RE = re.compile(r"^(?:\w+\s+)?like\b|^because\b", re.IGNORECASE)
+# A row named after one title: "More like Alibi", "Because you watched Alibi", "For fans of
+# Alibi", "In the spirit of Alibi", "If you liked Alibi".
+_ONE_TITLE_RE = re.compile(
+    r"^(?:\w+\s+)?like\b|^because\b|^for fans of\b|^in the spirit of\b|^if you (?:like|love|enjoy)",
+    re.IGNORECASE,
+)
 # A question about the asker ("films I would like", "something like what we watched").
 _PRONOUNS = frozenset({"i", "me", "my", "mine", "myself", "we", "our", "ours"})
 _WORD_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
@@ -182,7 +186,7 @@ Answer with up to {titles} titles, each row's best fit first.
 - No adult titles. At most two of one franchise. Nothing under "disliked" and little like it.
 - "reason" is one plain British English sentence of at most 90 characters that says how this title fits what is asked, specific to it. No hype, no plot past the set-up, and nothing about the reader.
 - Group the titles into 2 to 5 rows by style, each row a style or sub-style within what is asked, and add at most one row of something new beside it, with "fresh" true. Give each row before its titles.
-- A row's "title" is at most 50 characters and names the style, such as "More Adam Sandler-style comedies" or "Slow-burn space thrillers"; a fresh row's starts "Something new: ", such as "Something new: Latin American dramas". Never name a row after one title, as "More like <title>" does.
+- A row's "title" is at most 50 characters and names the style, such as "More dry workplace comedies" or "Slow-burn space thrillers"; a fresh row's starts "Something new: ", such as "Something new: Nordic crime dramas". Never name a row after one title, as "More like <title>" does.
 - A row's "like" is up to two titles the asker's own lists name that the row follows from, when told to give them; else [].
 - Every title gives "row", the number of its row, and "hero": 1 to 5 for the five best fits of all, 1 the best, else 0.
 - Also give 3 or 4 chips: short ways (2 to 4 words) to narrow this answer, such as "Under 100 minutes" or "Funnier".

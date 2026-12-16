@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 
 import pytest
 
+from mediaman.core.time import now_utc
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import taste_chat
+from mediaman.web.repository import search_assist as assist
 from mediaman.web.routes import taste as taste_route
 from tests.helpers.factories import insert_settings
 
@@ -201,3 +203,49 @@ def test_only_the_last_forty_messages_are_kept(conn):
 
     assert len(kept) == 40
     assert (kept[0].text, kept[-1].text) == ("message 5", "reply 24")
+
+
+def test_a_message_from_the_page_of_another_account_is_refused_and_asks_nothing(
+    app, authed_client, conn, model
+):
+    client = authed_client(app, conn, username="amy")
+
+    resp = client.post(
+        "/api/account/taste/chat",
+        json={"message": "More space opera"},
+        headers={"X-Assist-Account": "not-this-account"},
+    )
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "other_account")
+    assert model.sent == []
+    assert conn.execute("SELECT COUNT(*) FROM user_ai_runs").fetchone()[0] == 0
+
+
+def test_a_chat_that_is_busy_gives_search_no_run_to_adopt(app, authed_client, conn, model):
+    client = authed_client(app, conn, username="amy")
+    user_id = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()[0]
+    assist.start_run(conn, user_id, assist.CHAT, now_utc())
+
+    resp = _send(client)
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "chatting")
+    assert model.sent == []
+
+
+def test_an_answer_whose_run_was_closed_meanwhile_is_not_kept(
+    app, authed_client, conn, model, monkeypatch
+):
+    client = authed_client(app, conn, username="amy")
+    answered = taste_chat.ask
+
+    def stopped_while_asking(*args, **kwargs):
+        args[3].execute("UPDATE user_ai_runs SET status = 'cancelled'")
+        args[3].commit()
+        return answered(*args, **kwargs)
+
+    monkeypatch.setattr(taste_chat, "ask", stopped_while_asking)
+
+    resp = _send(client)
+
+    assert resp.status_code == 502
+    assert client.get("/api/account/taste/chat").json()["messages"] == []

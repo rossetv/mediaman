@@ -49,6 +49,7 @@ from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import search_assist as assist
 from mediaman.web.repository.search_assist import user_id_of
 from mediaman.web.responses import not_found, rate_limited, respond_err, respond_ok
+from mediaman.web.routes.search.assist import of_another
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +149,12 @@ async def api_taste_note(
     note = body.get("note") if isinstance(body, dict) else None
     if not isinstance(note, str) or len(note) > NOTE_MAX_LEN * 2:
         return respond_err("invalid_note", status=400)
-    kept, updating = keep_note(request, get_db(), username, note)
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    refused = None if user_id is None else of_another(request, user_id, username)
+    if refused is not None:
+        return refused
+    kept, updating = keep_note(request, conn, username, note)
     return respond_ok({"note": kept, "updating": updating})
 
 
@@ -182,7 +188,7 @@ StyleKey = Annotated[str, Path(pattern=KEY_PATTERN, max_length=KEY_MAX)]
 
 @router.put("/api/account/taste/styles/{key}")
 def api_taste_style_choice(
-    key: StyleKey, body: _ChoiceBody, username: str = Depends(get_current_user)
+    key: StyleKey, body: _ChoiceBody, request: Request, username: str = Depends(get_current_user)
 ) -> JSONResponse:
     """Keep the person's More of (1) or Less of (-1) one of their styles; 0 clears it. It
     takes effect in their next picks and answers, with no new portrait."""
@@ -190,6 +196,9 @@ def api_taste_style_choice(
         return rate_limited(refusal(_STYLE_LIMITER, username))
     conn = get_db()
     user_id = user_id_of(conn, username)
+    refused = None if user_id is None else of_another(request, user_id, username)
+    if refused is not None:
+        return refused
     style = next((s for s in person_styles(conn, username) if s.key == key), None)
     if user_id is None or style is None:
         return not_found()
@@ -256,9 +265,12 @@ def api_taste_chat_send(
     user_id = user_id_of(conn, username)
     if user_id is None:
         return not_found()
+    refused = of_another(request, user_id, username)
+    if refused is not None:
+        return refused
     if _ai_off(request, conn):
         return respond_ok({"status": "off"})
-    run_id = assist.start_run(conn, user_id, "chat", now_utc())
+    run_id = assist.start_run(conn, user_id, assist.CHAT, now_utc())
     if isinstance(run_id, assist.Refused):
         if run_id.reason in ("limit", "limit_everyone"):
             return respond_ok({"status": "limit", "left": 0})
@@ -275,7 +287,9 @@ def api_taste_chat_send(
         )
         if answer is not None:
             with conn:
-                assist._end(conn, user_id, run_id, "done", now_utc())
+                # Not kept when the run was closed meanwhile, as when it was stopped.
+                if not assist._end(conn, user_id, run_id, "done", now_utc()):
+                    answer = None
     except OpenAIUnavailable:
         answer = None
     finally:
