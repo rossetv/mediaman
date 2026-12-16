@@ -394,3 +394,22 @@ def test_reclaimable_is_not_checked_when_no_disk_can_be_read_or_none_is_listed()
         assert out["room"] == "Reclaimable—not checked"
         assert "nothing is reclaimable" not in out["text"]
         assert "nothing to reclaim" not in out["text"]
+
+
+def test_a_size_counting_up_ends_on_its_final_text_in_the_unit_it_is_in():
+    out = _run("countUp")
+    assert [out[k]["end"] for k in ("gb", "tb", "pb", "edge")] == [
+        "445 GB",
+        "2.34 TB",
+        "1.35 PB",
+        "1.17 TB",
+    ]
+    # A petabyte figure keeps its two decimals while it runs, as a terabyte one does.
+    assert out["pb"]["running"] == "1.30 PB"
+
+
+def test_the_figure_lines_parts_read_as_the_chips_do_for_the_same_bytes():
+    # 100.2 GB and 100.45 GB, or 60.2 GB and 90.4 GB: never bumped to make them add up.
+    out = _run("partsRound")
+    assert out["a"] == "100 GB free above what each disk keeps free, plus 100 GB reclaimable."
+    assert out["b"] == "60.2 GB free above what each disk keeps free, plus 90.4 GB reclaimable."

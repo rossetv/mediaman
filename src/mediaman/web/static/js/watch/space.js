@@ -94,6 +94,14 @@
   /* "1.17 TB", "58.4 TB", "201 TB", "445 GB", "20.5 GB": three figures at most, as the meter's
      template writes them. */
   function fig(v) { return v >= 100 ? String(Math.round(v)) : v.toFixed(v >= 10 ? 1 : 2).replace(/\.?0+$/, ''); }
+  /* The unit *n* is written in. */
+  function unitOf(n) {
+    var gb = (n || 0) / GIB;
+    var tb = gb / 1024;
+    if (tb >= 1000) return { name: 'PB', div: GIB * 1048576 };
+    if (gb >= 1000) return { name: 'TB', div: GIB * 1024 };
+    return { name: 'GB', div: GIB };
+  }
   function size(n) {
     var gb = (n || 0) / GIB;
     var tb = gb / 1024;
@@ -289,12 +297,15 @@
     if (from === undefined || from === bytes || reduce()) { node.textContent = size(bytes); return; }
     var t0 = performance.now();
     var ms = 700;
-    var two = / TB$/.test(size(bytes)) && /\.\d\d /.test(size(bytes));
+    var u = unitOf(bytes);
+    var two = u.name !== 'GB' && /\.\d\d /.test(size(bytes));
+    // Where size() moves up to this unit.
+    var floor = (u.name === 'PB' ? 1000 * 1024 : 1000) * GIB;
     (function step(now) {
       var k = Math.min(1, (now - t0) / ms);
       var v = from + (bytes - from) * (1 - Math.pow(1 - k, 3));
       // A figure that ends with two decimals keeps two while it runs, so it does not twitch.
-      node.textContent = k >= 1 ? size(bytes) : two && v / GIB >= 1000 ? (v / GIB / 1024).toFixed(2) + ' TB' : size(v);
+      node.textContent = k >= 1 ? size(bytes) : two && v >= floor ? (v / u.div).toFixed(2) + ' ' + u.name : size(v);
       node.__run = k < 1 ? requestAnimationFrame(step) : null;
     })(t0);
   }
@@ -3013,7 +3024,7 @@
     if (moved && !first) play();
   }
 
-  /* ── Download again: Evicted → Queued → Downloading N% → Ready → Play ── */
+  /* ── Re-download: Evicted → Queued → Downloading N% → Ready → Play ── */
 
   function rowOf(id) { return panes.evicted.querySelector('.space-item[data-id="' + id + '"]'); }
 

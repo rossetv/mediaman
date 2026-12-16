@@ -273,7 +273,7 @@
   var titles = [];   // the title screens open, the top one last
 
   function draw(el, args) {
-    // `pressed`: Download again pressed for the film; `picked`, for these seasons; each counts as
+    // `pressed`: Re-download pressed for the film; `picked`, for these seasons; each counts as
     // queued until the server says more. `returned`: the seasons seen to come back, said ready.
     var s = { el: el, args: args || {}, gone: false, data: null, seasons: {}, pressed: false, picked: {}, returned: {} };
     el.mmTitle = s;
@@ -488,7 +488,7 @@
     return line;
   }
 
-  /* ── the buttons: play, request, download again ── */
+  /* ── the buttons: play, request, re-download ── */
 
   /* The title's buttons, drawn again, the focus kept at its place in the row. */
   function actions(s) {
@@ -818,7 +818,7 @@
     soon(s);
   }
 
-  /* Download again, pressed for a film: Queued at once, then followed. */
+  /* Re-download, pressed for a film: Queued at once, then followed. */
   function againFilm(s) {
     var d = s.data, e = d.evicted || {}, body = e.request && e.request.body;
     if (!body || !body.tmdb_id || s.asking) return;
@@ -1104,7 +1104,7 @@
     return made;
   }
 
-  /* ── request, and download again ── */
+  /* ── request, and re-download ── */
 
   /* The seasons that may be asked for; a season evicted is downloaded again instead. */
   function pickable(s) {
@@ -1121,7 +1121,7 @@
   }
 
   /* The seasons evicted and not yet asked for again. */
-  /* The evicted seasons Download again can ask for: none where the title says too little to ask. */
+  /* The evicted seasons Re-download can ask for: none where the title says too little to ask. */
   function againNumbers(s, d) {
     var numbers = numbersAt(seasonsBack(s, d), ['evicted']);
     return numbers.length && requestBody(d, numbers, true) ? numbers : [];
@@ -1150,7 +1150,7 @@
     return body.tmdb_id ? body : null;
   }
 
-  /* Asked first, as any film is; one evicted comes back by Download again. */
+  /* Asked first, as any film is; one evicted comes back by Re-download. */
   function askFilm(s, evicted) {
     TV.dialog({
       title: 'Request ' + s.data.title + '?',
