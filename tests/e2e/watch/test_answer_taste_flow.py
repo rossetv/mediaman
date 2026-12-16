@@ -179,7 +179,11 @@ def test_what_you_like_opened_from_an_answer_lands_at_the_lanes_and_from_profile
         page.get_by_role("button", name="What you like").click()
         page.wait_for_selector(f"{_VIEW}.is-on")
         view = page.locator(_VIEW)
-        # At once, with less motion: the summary above is scrolled past.
+        # Once what is below has come in, and at once with less motion: the summary above is
+        # scrolled past.
+        page.wait_for_function(
+            "s => document.querySelector(s).scrollTop > 0", arg=_VIEW, timeout=5000
+        )
         assert view.evaluate("v => v.scrollTop") > 0
         assert 0 <= _lanes_top(page) < 40
 

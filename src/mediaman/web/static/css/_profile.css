@@ -330,7 +330,6 @@
   .tp-lane.has-say > .tp-style__pics > .tp-style__pic:nth-child(3) { display: none; }
   .tp-lane.has-say > .tp-style__say { justify-self: start; margin-top: 10px; }
 }
-}
 @media (max-width: 379.98px) {
   .tp-style { gap: 10px; padding-left: 12px; }
   .tp-style__pics { width: 42px; }
