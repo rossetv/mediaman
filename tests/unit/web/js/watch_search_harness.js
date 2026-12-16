@@ -4388,11 +4388,14 @@ scenarios.pendingQuiet = async () => {
     await p.ask(Q);
     await p.answer('/api/watch/search?', { items: [] });
     await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
-    // The note's own hidden state counts, as does its page's.
+    // The note is found by its words, and it counts as said only if neither it nor anything above it is hidden.
     const said = () => {
-      const n = p.doc.querySelector('.results-none--name');
-      const page = p.doc.querySelector('.results-page--none');
-      return !!n && !n.hidden && !!page && !page.hidden && n.textContent;
+      const all = [];
+      const walk = (n) => n.children.forEach((c) => { all.push(c); walk(c); });
+      walk(p.doc.documentElement || p.doc.body);
+      const n = all.find((c) => c.childNodes.some((t) => t.nodeType === 3 && t.textContent === 'No title has these words in its name.'));
+      for (let a = n; a && a.nodeType === 1; a = a.parentNode) if (a.hidden) return false;
+      return !!n && n.textContent;
     };
     const out = { thinking: said() };
     await p.reply('POST', '/ask', { status: 'running', run_id: 7 });
