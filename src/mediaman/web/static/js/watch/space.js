@@ -111,6 +111,23 @@
     return (Math.round(gb * 10) / 10) + ' GB';
   }
 
+  /* Parts written in their total's unit and precision, so the line adds up as printed. The last
+     part is not rounded on its own: it is what the rounded total leaves, plus the others when
+     it is taken off (sub), else the total less them. */
+  function addUp(total, parts, sub) {
+    var u = unitOf(total);
+    var v = total / u.div;
+    var k = v >= 100 ? 1 : u.name === 'GB' || v >= 10 ? 10 : 100;
+    var out = parts.slice(0, -1).map(function (b) { return Math.round(b / u.div * k); });
+    var rest = out.reduce(function (t, n) { return t + n; }, 0);
+    var whole = Math.round(Math.max(total, 0) / u.div * k);
+    out.push(sub ? rest - whole : whole - rest);
+    // A part too small to show in the total's unit keeps its own, and counts as nothing in the sum.
+    return out.map(function (n, i) {
+      return nb(n || !parts[i] ? String(n / k) + ' ' + u.name : size(parts[i]));
+    });
+  }
+
   /* A size that never breaks across lines. */
   function nb(s) { return s.replace(/ /g, ' '); }
 
@@ -1645,6 +1662,15 @@
     return box;
   }
 
+  function aboveAndRoom(p) {
+    return p[0] + ' free above what each disk keeps free, plus ' + p[1] + ' reclaimable';
+  }
+
+  function sentenceShort(p, above, keeps) {
+    var i = above ? 1 : 0;
+    return (above ? p[0] + ' spare, plus ' : '') + p[i] + ' reclaimable, less ' + p[i + 1] + ' to reach ' + keeps + ' free';
+  }
+
   function figLine() {
     var s = stats.storage;
     if (stats.mode === 'off') return 'Only what is free now: with automatic eviction off, nothing is evicted.';
@@ -1655,12 +1681,12 @@
     var keeps = s.disks.length > 1 ? 'what each disk keeps' : nb(size(s.keep_free_bytes));
     // A part that is nothing is said in words, never as "0 GB".
     if (blind()) return 'Free space is known, but what is reclaimable is not: no disk could be read.';
+    var total = above + room - short;
     var head = short
       ? room
-        ? (above ? nb(size(above)) + ' free above what each disk keeps free, plus ' : '') +
-          nb(size(room)) + ' reclaimable, less ' + nb(size(short)) + ' to get back to ' + keeps + ' free'
+        ? sentenceShort(addUp(total, above ? [above, room, short] : [room, short], true), above, keeps)
         : nb(size(short)) + ' short of ' + keeps + ' free, and nothing is reclaimable'
-      : above && room ? nb(size(above)) + ' free above what each disk keeps free, plus ' + nb(size(room)) + ' reclaimable'
+      : above && room ? aboveAndRoom(addUp(total, [above, room]))
       : room ? nb(size(room)) + ' reclaimable; nothing is free above what each disk keeps free'
       : above ? nb(size(above)) + ' free above what each disk keeps free; nothing is reclaimable'
       : 'Nothing is free above what each disk keeps free, and nothing is reclaimable';

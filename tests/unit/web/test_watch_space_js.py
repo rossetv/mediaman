@@ -24,7 +24,7 @@ def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
     out = _run("figures")
     assert out["meter"] == "1.17 TB available"
     assert out["big"] == "1.17 TBavailable of 1.6 TB"
-    assert out["line"] == "5 GB free above what each disk keeps free, plus 1.16 TB reclaimable."
+    assert out["line"] == "5 GB free above what each disk keeps free, plus 1.17 TB reclaimable."
     assert out["stats"] == [
         "Stays404 GBwon’t be evicted",
         "Reclaimable1.16 TBevicted if needed",
@@ -40,9 +40,7 @@ def test_with_plex_not_set_up_the_pane_sends_an_admin_to_set_it_up():
 
 
 def test_with_free_space_under_keep_free_the_line_adds_up_to_the_figure():
-    assert _run("shortOfKeepFree")["line"] == (
-        "40 GB reclaimable, less 15 GB to get back to 20 GB free."
-    )
+    assert _run("shortOfKeepFree")["line"] == ("40 GB reclaimable, less 15 GB to reach 20 GB free.")
 
 
 def test_the_last_eviction_in_the_foot_names_the_keep_free_amount_it_was_made_under():
@@ -408,8 +406,23 @@ def test_a_size_counting_up_ends_on_its_final_text_in_the_unit_it_is_in():
     assert out["pb"]["running"] == "1.30 PB"
 
 
-def test_the_figure_lines_parts_read_as_the_chips_do_for_the_same_bytes():
-    # 100.2 GB and 100.45 GB, or 60.2 GB and 90.4 GB: never bumped to make them add up.
+def test_the_figure_lines_parts_add_up_to_the_total_in_its_unit():
     out = _run("partsRound")
-    assert out["a"] == "100 GB free above what each disk keeps free, plus 100 GB reclaimable."
-    assert out["b"] == "60.2 GB free above what each disk keeps free, plus 90.4 GB reclaimable."
+    above = " free above what each disk keeps free, plus "
+    assert out["a"] == f"100 GB{above}101 GB reclaimable."
+    assert out["b"] == f"60 GB{above}91 GB reclaimable."
+    # 10.0 + 10.0 would read 20, not the 20.1 the total says.
+    assert out["gb"] == f"10 GB{above}10.1 GB reclaimable."
+    # Across the terabyte and petabyte lines the parts follow the total's unit.
+    assert out["tb"] == f"0.49 TB{above}0.49 TB reclaimable."
+    assert out["pb"] == f"0.59 PB{above}0.48 PB reclaimable."
+
+
+def test_the_short_of_keep_free_line_is_plain_and_its_parts_add_up():
+    out = _run("partsRound")
+    assert out["mixed"] == "5 GB spare, plus 40 GB reclaimable, less 15 GB to reach 20 GB free."
+    # 10 + 20 - 5 is 25, as the total of 25 GB says.
+    assert (
+        out["mixedRound"] == "10 GB spare, plus 20 GB reclaimable, less 5 GB to reach 20 GB free."
+    )
+    assert out["noAbove"] == "40 GB reclaimable, less 15 GB to reach 20 GB free."

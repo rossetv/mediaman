@@ -352,12 +352,18 @@ const scenarios = {
     return { line: p.text('.space-fig__one.is-on .space-fig__line') };
   },
 
-  // The line's parts, for the cases where the parts and the total round apart.
+  // The line's parts, for the cases where the parts and the total round apart (sizes in GB).
   async partsRound() {
     const out = {};
-    for (const [name, above, room] of [['a', 100.2, 100.45], ['b', 60.2, 90.4]]) {
+    const TB = 1024;
+    const cases = {
+      a: [100.2, 100.45, 0], b: [60.2, 90.4, 0], gb: [10.04, 10.04, 0],
+      tb: [500.3, 499.9, 0], pb: [600 * TB, 500 * TB, 0],
+      mixed: [5, 40, 15], mixedRound: [10.04, 20.04, 5.04], noAbove: [0, 40.04, 15.04],
+    };
+    for (const [name, [above, room, short]] of Object.entries(cases)) {
       const p = await page((s) => {
-        Object.assign(s.stats.storage, { above_keep_free_bytes: above * GB, short_of_keep_free_bytes: 0, reclaimable_bytes: room * GB, available_bytes: (above + room) * GB, disks: [s.stats.storage.disks[0]] });
+        Object.assign(s.stats.storage, { above_keep_free_bytes: above * GB, short_of_keep_free_bytes: short * GB, reclaimable_bytes: room * GB, keep_free_bytes: 20 * GB, available_bytes: (above + room - short) * GB, disks: [s.stats.storage.disks[0]] });
       });
       await p.open();
       out[name] = p.text('.space-fig__one.is-on .space-fig__line');
