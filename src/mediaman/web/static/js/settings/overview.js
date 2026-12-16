@@ -5,8 +5,9 @@
  *   - Paint the "Next weekly email" line (#ov-scan-big / #ov-scan-when) from the saved
  *     day and time, on load and after a save or Discard.
  *   - Read /api/dashboard/stats and draw its storage figures twice: the storage bar and its key on Overview
- *     (#ov-storage-*) and the "Right now" strip above Cleanup's settings (#set-now), at the
- *     same times. Solid is what stays, hatched is reclaimable, and free is an empty track.
+ *     (#ov-storage-*) and the strip above Cleanup's settings (#set-now), at the same times. Solid is
+ *     what stays, hatched is reclaimable, and free is an empty track. The strip is drawn with the
+ *     storage panel's own bar and swatches (_watch_space.css), as the panel can open over it.
  *   - Keep Cleanup's side line to the switch, and its "only what can be downloaded again"
  *     switch off while neither Radarr nor Sonarr is entered.
  *   - Paint each service's tile (#ov-status) as its check answers, and the line above them.
@@ -187,15 +188,25 @@
     return tog ? tog.getAttribute('aria-checked') === 'true' : null;
   }
 
-  // The same figures in words, above Cleanup's settings.
+  // The strip's parts in the storage panel's order and words, each with the panel's bar part and swatch.
+  var NOW_PARTS = [
+    { key: 'stays_bytes', label: 'Stays', seg: '', sw: 'space-sw' },
+    { key: 'reclaimable_bytes', label: 'Reclaimable', seg: '', sw: 'space-sw space-hatch' },
+    { key: 'free_bytes', label: 'Free', seg: 'space-seg--free space-c--free', sw: 'space-sw space-sw--free' },
+  ];
+
+  // The same figures as a bar, its key and a line, above Cleanup's settings.
   function paintNow(f) {
     shownStorage = f;
     var box = document.getElementById('set-now');
     var bar = document.getElementById('set-now-bar');
+    var key = document.getElementById('set-now-key');
     var words = document.getElementById('set-now-words');
-    if (!box || !bar || !words) return;
+    if (!box || !bar || !key || !words) return;
     box.classList.remove('is-loading');
     bar.replaceChildren();
+    key.replaceChildren();
+    key.hidden = true;
     words.replaceChildren();
     if (!f || !f.readable) {
       words.textContent = f && !f.configured
@@ -220,27 +231,35 @@
     }
     box.classList.toggle('is-idle', f.would_be);
     var total = f.total_bytes || 1;
-    var stays = el('i');
-    stays.style.setProperty('--w', f.stays_bytes / total * 100 + '%');
-    var hatch = el('i', 'is-hatch');
-    hatch.style.setProperty('--w', f.reclaimable_bytes / total * 100 + '%');
-    bar.appendChild(stays);
-    bar.appendChild(hatch);
-    words.appendChild(el('b', '', 'Right now: ' + nb(size(f.available_bytes)) + ' available'));
-    var rest;
+    // A part with nothing in it is left out, so the bar's round ends are those of the parts it has.
+    var parts = NOW_PARTS.filter(function (p) { return f[p.key] > 0; });
+    parts.forEach(function (p, i) {
+      var seg = el('span', ['space-seg', p.seg, i === 0 && 'space-seg--first', i === parts.length - 1 && 'space-seg--last']
+        .filter(Boolean).join(' '));
+      seg.style.setProperty('--v', f[p.key] / total * 1000);
+      if (p.key === 'reclaimable_bytes') {
+        seg.style.setProperty('--part', 1);
+        seg.appendChild(el('i', 'space-seg__room space-hatch'));
+      }
+      bar.appendChild(seg);
+    });
+    key.hidden = false;
+    NOW_PARTS.forEach(function (p) {
+      var item = el('span');
+      item.appendChild(el('i', p.sw));
+      var label = p.key === 'reclaimable_bytes' && f.configured && f.would_be ? 'Would be reclaimable' : p.label;
+      item.appendChild(document.createTextNode(label + ' '));
+      item.appendChild(el('b', '', nb(size(f[p.key]))));
+      key.appendChild(item);
+    });
+    words.appendChild(el('b', '', nb(size(f.available_bytes)) + ' available'));
+    var rest = ' of ' + nb(size(f.total_bytes));
     if (!f.configured) {
-      rest = ' of ' + nb(size(f.total_bytes)) + ', all of it free space. Give each library a folder under Libraries & Paths and mediaman can tell what is reclaimable. ';
+      rest += ', all of it free space. Give each library a folder under Libraries & Paths and mediaman can tell what is reclaimable. ';
     } else if (f.would_be) {
-      rest = ' of ' + nb(size(f.total_bytes)) + ', only what is free. ' + nb(size(f.reclaimable_bytes)) + ' would be reclaimable with eviction\u00a0on. ';
+      rest += ': only what is free, with eviction off. ';
     } else {
-      var short = f.short_of_keep_free_bytes || 0;
-      var above = f.above_keep_free_bytes || 0;
-      var sum = short
-        ? (above ? nb(size(above)) + ' free above what each disk keeps free, plus ' : '') + nb(size(f.reclaimable_bytes)) +
-          ' reclaimable, less ' + nb(size(short)) + ' to get back to ' +
-          (f.disks && f.disks.length > 1 ? 'what each disk keeps' : nb(size(f.keep_free_bytes))) + ' free'
-        : nb(size(above)) + ' free above what each disk keeps free, plus ' + nb(size(f.reclaimable_bytes)) + ' reclaimable';
-      rest = ' of ' + nb(size(f.total_bytes)) + ': ' + sum + '. ';
+      rest += ': reclaimable plus free, less what each disk keeps free. ';
     }
     words.appendChild(document.createTextNode(rest));
     var open = el('button', 'set-now__link', 'Open the storage panel');
