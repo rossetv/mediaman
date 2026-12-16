@@ -147,6 +147,17 @@ const scenarios = {
     click(p.doc, p.doc.querySelector('[data-key-of="openai"] [data-ai-key-btn]'), { detail: 1 });
     return { typed, saving: p.key('openai'), saves: p.savebar.saves };
   },
+  // The saved key is removed, as its field's Remove leaves it, put back by Undo, then removed and saved.
+  removing(spec) {
+    const p = load(spec);
+    p.type('openai_api_key', '');
+    const removing = p.key('openai');
+    p.type('openai_api_key', '****');
+    const undone = p.key('openai');
+    p.type('openai_api_key', '');
+    click(p.doc, p.doc.querySelector('[data-key-of="openai"] [data-ai-key-btn]'), { detail: 1 });
+    return { removing, undone, saves: p.savebar.saves };
+  },
 };
 
 const spec = JSON.parse(fs.readFileSync(0, 'utf8'));

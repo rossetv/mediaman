@@ -3062,13 +3062,19 @@ const scenarios = {
       const q = (sel) => p.page.querySelector(sel);
       const token = q('#plex_token');
       return {
-        token, replace: q('.inp-replace'), cancel: q('.inp-cancel'), remove: q('.inp-remove'), reveal: q('.inp-reveal'),
+        token, replace: q('.inp-replace'), cancel: q('.inp-cancel'), remove: q('.inp-remove'), reveal: q('.inp-reveal'), undo: q('.inp-undo'),
         state: () => ({
           value: token.value, typed: token._value, type: token.type, on: p.on(),
           saved: q('.inp-secret').classList.contains('is-saved'),
           replacing: q('.inp-secret').classList.contains('is-replacing'),
         }),
         type: (v) => { token._value = v; token.fire('input'); },
+        // What the stylesheet draws from: Show beside what is typed, the removed state, the placeholder.
+        look: () => ({
+          typing: q('.inp-secret').classList.contains('is-typed'),
+          removed: q('.inp-secret').classList.contains('is-removed'),
+          placeholder: token.getAttribute('placeholder'),
+        }),
       };
     };
     const out = {};
@@ -3105,9 +3111,31 @@ const scenarios = {
     p = await open();
     f = parts(p);
     f.remove.fire('click');
-    out.removing = Object.assign(f.state(), { focused: p.h.doc.activeElement === f.token });
+    out.removing = Object.assign(f.state(), f.look(), { focused: p.h.doc.activeElement === f.undo });
     await p.save();
-    out.removed = { sent: p.sent.slice(), state: f.state() };
+    out.removed = { sent: p.sent.slice(), state: f.state(), look: f.look() };
+
+    p = await open();
+    f = parts(p);
+    f.remove.fire('click');
+    f.undo.fire('click');
+    out.undone = Object.assign(f.state(), f.look(), { focused: p.h.doc.activeElement === f.replace });
+
+    p = await open();
+    f = parts(p);
+    f.replace.fire('click');
+    out.showing = { empty: f.look().typing };
+    f.type('abc');
+    f.reveal.fire('click');
+    out.showing.typed = f.look().typing;
+    f.type('');
+    out.showing.cleared = { typing: f.look().typing, type: f.token.type };
+
+    // A browser's autofill writes the input itself, past any script's setter.
+    p = await open();
+    f = parts(p);
+    f.type('autofilled');
+    out.autofilled = f.state();
     return out;
   },
 

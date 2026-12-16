@@ -5,7 +5,7 @@
  *   - The provider chosen: its card, its key's field, and #ai_provider, which a save sends once the
  *     provider chosen has a key saved or typed (the server refuses a switch to one with none)
  *   - Each provider's state on its card, the provider in use on the card's header
- *   - The key's button (Save key, Test) and the line under it; Test asks the provider of the key shown
+ *   - The key's button (Save key, Remove key, Test) and the line under it; Test asks the provider of the key shown
  *   - Each job's model and thinking effort, with an estimate of a month's cost, and the chooser of them
  *   - The fold of the limits and extras, and the line that sums it up
  *
@@ -231,12 +231,14 @@
     var has = hasKey(p);
     var changed = edited(el);
     var typed = typedKey(p);
+    var removing = has && changed && !el.value.trim();
     var using = inUse();
 
     var btn = box.querySelector('[data-ai-key-btn]');
     var kind, words, off = false;
     if (busy[p] === 'saving') { kind = 'btn btn--primary'; words = 'Saving…'; off = true; }
     else if (busy[p] === 'testing') { kind = 'btn-test'; words = 'Testing…'; off = true; }
+    else if (removing) { kind = 'btn btn--primary'; words = 'Remove key'; }
     else if (changed || !has) { kind = 'btn btn--primary'; words = 'Save key'; off = !changed; }
     else { kind = 'btn-test'; words = 'Test'; }
     if (btn.className !== kind) btn.className = kind;
@@ -247,7 +249,9 @@
     else btn.removeAttribute('aria-label');
 
     var note;
-    if (has && !typed && refused[p]) {
+    if (removing) {
+      note = { cls: '', parts: [bold('The saved key is removed when you save.')] };
+    } else if (has && !typed && refused[p]) {
       note = { cls: 'is-err', role: 'alert', parts: [NAMES[p] + ' refused this key. Paste a new one from ', link(p), '.'] };
     } else if (has && !typed && failed[p]) {
       note = { cls: 'is-err', role: 'alert', parts: [failed[p]] };

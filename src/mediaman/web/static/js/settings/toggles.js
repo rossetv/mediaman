@@ -4,7 +4,7 @@
  * Responsibilities:
  *   - Toggle switches (`<span data-toggle>` mirrors to a hidden `<input>`)
  *   - Integration-card collapse/expand (`<[data-intg-toggle]>` headers, `.intg-fold` buttons)
- *   - Secret fields (`.inp-secret`): Saved, Replace, Remove, Cancel, and Show flipping type=password
+ *   - Secret fields (`.inp-secret`): Saved, Replace, Remove, Undo, Cancel, and Show flipping type=password
  *   - The fold of what the AI recommendations send to the AI provider
  *
  * Cross-module dependencies:
@@ -16,7 +16,7 @@
  *
  * Exposes:
  *   MM.settings.toggles.init()
- *   MM.settings.toggles.sync()   — redraws switches from their inputs
+ *   MM.settings.toggles.sync()   — redraws switches and secret fields from their inputs
  */
 (function () {
   'use strict';
@@ -80,7 +80,11 @@
   }
 
   // Redraw each switch from its hidden input, after Discard puts the values back.
+  // Each secret field's redraw, run after the save bar puts values back or saves them.
+  var drawers = [];
+
   function sync() {
+    drawers.forEach(function (draw) { draw(); });
     document.querySelectorAll('.setg-pg [data-toggle]').forEach(function (node) {
       var input = document.getElementById(node.getAttribute('data-target'));
       if (!input) return;
@@ -166,8 +170,24 @@
     var replace = wrap.querySelector('.inp-replace');
     var field = input && valueProperty(input);
     if (!field) return;
+    var undo = wrap.querySelector('.inp-undo');
     var served = wrap.classList.contains('is-saved');
     function typed() { return field.get.call(input); }
+    // What was last saved, which the save bar knows once it is up.
+    function stored() {
+      var bar = MM.settings.savebar;
+      var v = bar && bar.savedValue ? bar.savedValue(input.id) : undefined;
+      return (v === undefined ? input.defaultValue : v) === MASK;
+    }
+    // Show stands only beside what is typed; a stored secret emptied stands as removed.
+    function draw() {
+      var text = typed();
+      var kept = stored();
+      if (!text) conceal();
+      wrap.classList.toggle('is-typed', !!text);
+      wrap.classList.toggle('is-removed', kept && !text && !wrap.classList.contains('is-saved'));
+      input.setAttribute('placeholder', input.getAttribute(kept ? 'data-replace-placeholder' : 'data-placeholder') || '');
+    }
     function conceal() {
       input.type = 'password';
       reveal.textContent = 'Show';
@@ -195,10 +215,12 @@
           conceal();
           wrap.classList.toggle('is-saved', text === MASK);
           wrap.classList.remove('is-replacing');
+          draw();
           return;
         }
         field.set.call(input, text);
         if (wrap.classList.contains('is-saved')) wrap.classList.add('is-replacing');
+        draw();
       },
     });
     Object.defineProperty(input, 'defaultValue', {
@@ -207,7 +229,14 @@
     });
     // A browser going back to the page may put back what was typed under the saved state.
     if (served) field.set.call(input, '');
+    draw();
+    drawers.push(draw);
 
+    // Autofill writes the input past the setter: what it wrote is shown, as it is what a save sends.
+    input.addEventListener('input', function () {
+      if (typed() && wrap.classList.contains('is-saved')) wrap.classList.add('is-replacing');
+      draw();
+    });
     replace.addEventListener('click', function () {
       wrap.classList.add('is-replacing');
       swap();
@@ -223,7 +252,13 @@
       input.value = '';
       swap();
       edited();
-      input.focus();
+      undo.focus();
+    });
+    undo.addEventListener('click', function () {
+      input.value = MASK;
+      swap();
+      edited();
+      replace.focus();
     });
   }
 

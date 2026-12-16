@@ -152,6 +152,14 @@ def test_a_saved_key_is_tested_and_one_typed_over_it_is_saved_by_its_button() ->
     assert out["saves"] == [False]
 
 
+def test_a_removed_key_is_removed_by_its_button_and_the_note_says_so_on_save() -> None:
+    out = _run("removing", OPENAI_IN_USE)
+    assert (out["removing"]["button"], out["removing"]["off"]) == ("Remove key", False)
+    assert "removed when you save" in out["removing"]["note"]
+    assert out["undone"]["button"] == "Test"
+    assert out["saves"] == [False]
+
+
 def test_a_model_no_longer_offered_reads_as_the_default_and_an_empty_search_as_picks() -> None:
     html = _card(
         {

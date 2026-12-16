@@ -201,7 +201,7 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 
 {# A secret's field, with Show for what is typed. The page is never sent a stored secret, only
    "****" for one: that stands as "Saved" with Replace and Remove, and never goes into the input
-   (settings/toggles.js). #}
+   (settings/toggles.js). A removed one stands as removed until saved, with Undo. #}
 {% macro inp_secret(id, value="", placeholder="", aria_label="") -%}
 {% set saved = value == "****" %}
 {% set name = aria_label or "secret" %}
@@ -209,6 +209,7 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
 <div class="inp-wrap inp-secret{% if saved %} is-saved{% endif %}">
   <input class="inp inp--lg" id="{{ id }}" name="{{ id }}" type="password"
          value="" placeholder="{{ 'New ' ~ noun if saved else placeholder }}" autocomplete="off" spellcheck="false"
+         data-placeholder="{{ placeholder }}" data-replace-placeholder="New {{ noun }}"
          {%- if aria_label %} aria-label="{{ aria_label }}"{% endif %}>
   <span class="inp-secret-acts">
     <button type="button" class="inp-reveal" data-reveal-target="{{ id }}"
@@ -221,6 +222,10 @@ AI spending {{ "has reached" if at == "cap" else "is near" }} its limit
       <button type="button" class="inp-replace" aria-label="Replace the saved {{ name }}">Replace</button>
       <button type="button" class="inp-remove" aria-label="Remove the saved {{ name }}">Remove</button>
     </span>
+  </div>
+  <div class="inp-removed">
+    <span class="inp-removed-st">Removed<span class="inp-removed-when"> when you save</span></span>
+    <button type="button" class="inp-undo" aria-label="Undo, keep the saved {{ name }}">Undo</button>
   </div>
 </div>
 {%- endmacro %}

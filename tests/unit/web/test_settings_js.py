@@ -936,7 +936,8 @@ def _saved_secret_field() -> str:
 
     html = _ENV.from_string(
         '{% import "_components.html" as c %}'
-        '{{ c.inp_secret("plex_token", value="****", aria_label="Plex token") }}'
+        '{{ c.inp_secret("plex_token", value="****", placeholder="Paste the token",'
+        ' aria_label="Plex token") }}'
     ).render()
     assert "****" not in html
     parser = _Spec()
@@ -1012,6 +1013,34 @@ def test_remove_asks_the_server_to_delete_the_saved_secret() -> None:
     assert out["removing"]["focused"] is True
     assert out["removed"]["sent"] == [{"plex_token": "__CLEAR__"}]
     assert out["removed"]["state"]["saved"] is False
+
+
+def test_remove_stands_as_removed_when_you_save_with_focus_on_undo() -> None:
+    out = _secret_field()
+    assert out["removing"]["removed"] is True and out["removing"]["typing"] is False
+
+
+def test_undo_of_a_remove_goes_back_to_saved_with_nothing_to_save() -> None:
+    undone = _secret_field()["undone"]
+    assert (undone["value"], undone["saved"], undone["removed"]) == ("****", True, False)
+    assert undone["on"] is False and undone["focused"] is True
+
+
+def test_a_saved_removal_gives_the_field_its_own_placeholder_back() -> None:
+    removed = _secret_field()["removed"]
+    assert removed["look"] == {"typing": False, "removed": False, "placeholder": "Paste the token"}
+
+
+def test_show_stands_only_beside_what_is_typed_and_hides_it_again_once_emptied() -> None:
+    showing = _secret_field()["showing"]
+    assert (showing["empty"], showing["typed"]) == (False, True)
+    assert showing["cleared"] == {"typing": False, "type": "password"}
+
+
+def test_autofill_over_a_saved_secret_shows_the_input_it_will_save() -> None:
+    filled = _secret_field()["autofilled"]
+    assert (filled["value"], filled["on"]) == ("autofilled", True)
+    assert (filled["saved"], filled["replacing"]) == (True, True)
 
 
 def test_a_secret_of_only_spaces_counts_as_emptied() -> None:
