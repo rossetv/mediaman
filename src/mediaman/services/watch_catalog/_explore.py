@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 import requests
 
@@ -343,8 +343,11 @@ def _held_page(
         page = _discover._cache().peek(key, 6 * _HOUR, 7 * _DAY, fetch_until_one_fails, brief=True)
         return page
     try:
-        page = _discover._cache().get_or_fetch(
-            key, 7 * _DAY, 7 * _DAY, _not_asked, allow_fetch=lambda: False
+        page = cast(
+            "dict[str, Any]",
+            _discover._cache().get_or_fetch(
+                key, 7 * _DAY, 7 * _DAY, _not_asked, allow_fetch=lambda: False
+            ),
         )
     except (TmdbUnavailable, disk_cache.Refused):
         return None
