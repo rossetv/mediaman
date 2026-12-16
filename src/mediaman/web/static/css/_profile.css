@@ -302,6 +302,35 @@
 .tp-steer__fold { margin: 0; }
 .tp-steer__fold > summary { align-items: center; min-height: 48px; padding-left: 14px; }
 .tp-steer__sub { margin: 8px 4px 0; }
+.tp-steer__list[hidden] + .tp-steer__fold::before { content: none; }
+/* A lane with its style: its posters, its name over its share with the minus and plus beside
+   them, and its words under both; where it is narrow, the minus and plus go under
+   the words. */
+.tp-lanes { container-type: inline-size; }
+.tp-lanes > .tp-lane.has-say { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; grid-template-areas: "pics top say" "pics loves loves" "pics like like"; align-items: center; column-gap: 14px; padding: 12px 10px 14px 14px; }
+.tp-lane.has-say > .tp-lane__text { display: contents; }
+.tp-lanes > .tp-lane + .tp-lane.has-say::before { left: 84px; }
+.tp-lane.has-say > .tp-style__pics { grid-area: pics; align-self: start; margin-top: 2px; }
+.tp-lane.has-say .tp-lane__top { grid-area: top; flex-direction: column; align-items: flex-start; gap: 1px; }
+.tp-lane.has-say .tp-lane__loves { grid-area: loves; }
+.tp-lane.has-say .tp-lane__anchors { grid-area: like; }
+.tp-lane.has-say > .tp-style__say { grid-area: say; }
+.tp-lane__state { display: grid; }
+.tp-lane__state > * { grid-area: 1 / 1; transition: opacity var(--dur) var(--ease-out); }
+.tp-lane__saved { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--success); white-space: nowrap; opacity: 0; }
+.tp-lane__saved > .ico { font-size: 11px; }
+.tp-lane.is-saved .tp-lane__saved { opacity: 1; }
+.tp-lane.is-saved .tp-lane__share { opacity: 0; }
+.tp-lane__name { transition: opacity var(--dur) var(--ease-out); }
+.tp-lane[data-said="less"] .tp-lane__name, .tp-lane[data-said="less"] .tp-style__pics { opacity: .55; }
+@container (max-width: 379.98px) {
+  .tp-lanes > .tp-lane.has-say { grid-template-columns: 42px minmax(0, 1fr); grid-template-areas: "pics top" "pics loves" "pics like" "pics say"; column-gap: 12px; padding-right: 14px; }
+  .tp-lanes > .tp-lane + .tp-lane.has-say::before { left: 68px; }
+  .tp-lane.has-say > .tp-style__pics { width: 42px; }
+  .tp-lane.has-say > .tp-style__pics > .tp-style__pic:nth-child(3) { display: none; }
+  .tp-lane.has-say > .tp-style__say { justify-self: start; margin-top: 10px; }
+}
+}
 @media (max-width: 379.98px) {
   .tp-style { gap: 10px; padding-left: 12px; }
   .tp-style__pics { width: 42px; }
@@ -358,7 +387,7 @@
   .tp, .tp[aria-busy="true"] .tp-empty__ico { animation: none; }
   .tp-msg:last-child { animation: none; }
   .tp-dots > i { animation: none; opacity: .6; }
-  .tp-style__like, .tp-style__saved, .tp-style__name, .tp-style__pics { transition: none; }
+  .tp-style__like, .tp-style__saved, .tp-style__name, .tp-style__pics, .tp-lane__state > *, .tp-lane__name { transition: none; }
 }
 @media (forced-colors: active) {
   .yo-pic__badge, .dev-ico, .dev-here, .yo-row__ico { border: 1px solid CanvasText; }

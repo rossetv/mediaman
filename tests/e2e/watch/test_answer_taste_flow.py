@@ -19,10 +19,11 @@ _QUESTION = "quiet films to watch tonight that I would love"
 
 
 def _style(page: Any, name: str) -> Any:
+    """A style's row by its name: a lane of the portrait, or one listed below it."""
     return (
         page.locator(_VIEW)
-        .locator(".tp-style")
-        .filter(has=page.locator(".tp-style__name", has_text=name))
+        .locator(".tp-lane[data-key], .tp-style")
+        .filter(has=page.locator(".tp-lane__name, .tp-style__name", has_text=name))
     )
 
 
@@ -73,10 +74,10 @@ def test_an_answer_leads_to_what_you_like_and_a_change_there_offers_new_picks(
         page.wait_for_selector("#taste-chat:not([hidden])")
         more = _style(page, "Slow-burn coastal drama").get_by_role("button", name="More of this")
         more.click()
-        page.locator('.tp-style.is-saved[data-key="slow-burn-coastal-drama"]').wait_for()
+        page.locator('.tp-lane.is-saved[data-key="slow-burn-coastal-drama"]').wait_for()
         less = _style(page, "Gentle period comedy").get_by_role("button", name="Less of this")
         less.click()
-        page.locator('.tp-style.is-saved[data-key="gentle-period-comedy"]').wait_for()
+        page.locator('.tp-lane.is-saved[data-key="gentle-period-comedy"]').wait_for()
 
         page.fill("#taste-chat-inp", "More Clever heists, please.")
         page.press("#taste-chat-inp", "Enter")
@@ -89,17 +90,17 @@ def test_an_answer_leads_to_what_you_like_and_a_change_there_offers_new_picks(
             arg=states.NEW_PORTRAIT["summary"],
             timeout=15000,
         )
-        # Reloaded, the server kept all three past the new portrait, by the styles' keys.
+        # Reloaded, the server kept all three past the new portrait, by the styles' keys: the two
+        # lanes it kept as lanes, the one it dropped under You asked for.
         page.reload()
         page.wait_for_selector(f"{_VIEW}.is-on #taste-styles:not([hidden])")
-        for key, said in (
-            ("slow-burn-coastal-drama", "more"),
-            ("gentle-period-comedy", "less"),
-            ("clever-heists", "more"),
+        for row, key, said in (
+            (".tp-lane", "slow-burn-coastal-drama", "more"),
+            (".tp-lane", "gentle-period-comedy", "less"),
+            ("#taste-styles-chosen .tp-style", "clever-heists", "more"),
         ):
             assert (
-                page.locator(f'{_VIEW} .tp-style[data-key="{key}"]').get_attribute("data-said")
-                == said
+                page.locator(f'{_VIEW} {row}[data-key="{key}"]').get_attribute("data-said") == said
             )
         # Each change said whose page it was sent from, as search knows it.
         account = page.evaluate("() => window.MMWatch.ask.state().account")
@@ -131,7 +132,7 @@ def test_closing_what_you_like_after_a_change_offers_update_picks_which_asks_onc
         page.get_by_role("button", name="What you like").click()
         page.wait_for_selector(f"{_VIEW}.is-on #taste-styles:not([hidden])")
         _style(page, "Clever heists").get_by_role("button", name="Less of this").click()
-        page.locator('.tp-style.is-saved[data-key="clever-heists"]').wait_for()
+        page.locator('.tp-lane.is-saved[data-key="clever-heists"]').wait_for()
 
         page.keyboard.press("Escape")
         bar = page.locator(".ask .ask__news")
@@ -142,5 +143,51 @@ def test_closing_what_you_like_after_a_change_offers_update_picks_which_asks_onc
         bar.wait_for(state="hidden")
         page.wait_for_selector(".ask .ask__line:has-text('titles')")
         assert len(asks) == 2
+    finally:
+        capture.close(page)
+
+
+def _ask(page: Any, url: str) -> None:
+    page.goto(f"{url}/")
+    capture.settle(page)
+    page.fill("#watch-search", _QUESTION)
+    page.press("#watch-search", "Enter")
+    page.wait_for_selector(".ask .ask__line:has-text('titles')")
+
+
+def _lanes_top(page: Any) -> float:
+    """How far the lanes' heading sits below the top of the view, which scrolls."""
+    return float(
+        page.locator(_VIEW).evaluate(
+            "v => document.querySelector('#taste-lanes-head').getBoundingClientRect().top"
+            " - v.getBoundingClientRect().top"
+        )
+    )
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_what_you_like_opened_from_an_answer_lands_at_the_lanes_and_from_profile_at_the_top(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy"), reduced=True
+    )
+    page = context.new_page()
+    try:
+        _ask(page, watch_state.url)
+        page.get_by_role("button", name="What you like").click()
+        page.wait_for_selector(f"{_VIEW}.is-on")
+        view = page.locator(_VIEW)
+        # At once, with less motion: the summary above is scrolled past.
+        assert view.evaluate("v => v.scrollTop") > 0
+        assert 0 <= _lanes_top(page) < 40
+
+        page.keyboard.press("Escape")
+        page.locator("#you").wait_for(state="hidden")
+        page.click(".profile-btn")
+        page.click('.you-view[data-view="profile"] [data-you-go="profile/taste"]')
+        page.wait_for_selector(f"{_VIEW}.is-on")
+        assert view.evaluate("v => v.scrollTop") == 0
     finally:
         capture.close(page)

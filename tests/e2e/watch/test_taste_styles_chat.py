@@ -1,8 +1,10 @@
-"""Profile › What you like, in real browsers: a style made more or less of with a press and cleared
-with another, the styles beyond the person's own folded away, and a word with mediaman that it
+"""Profile › What you like, in real browsers: a lane of the portrait made more or less of with a
+press and cleared with another, each lane listed once with its own minus and plus, the styles
+beyond the person's own folded away, and a word with mediaman that it
 answers, that changes the styles, and that says so when no answers are left or the AI is off.
 
-The server's styles and chat are stood in for by routes, with made-up styles and titles."""
+The server's styles and chat are stood in for by routes, with made-up styles and titles; the lanes
+are those of the stand-in's own portrait, by their keys."""
 
 from __future__ import annotations
 
@@ -28,22 +30,22 @@ def _anchors(*titles: str) -> list[dict[str, Any]]:
 
 STYLES: list[dict[str, Any]] = [
     {
-        "key": "harbour-dramas",
-        "name": "Quiet harbour dramas",
+        "key": "slow-burn-coastal-drama",
+        "name": "Slow-burn coastal drama",
         "source": "lane",
         "choice": 0,
         "anchors": _anchors("Salt Harbour", "Low Tide Letters", "The Lamp Keepers"),
     },
     {
-        "key": "parlour-comedies",
-        "name": "Parlour comedies",
+        "key": "gentle-period-comedy",
+        "name": "Gentle period comedy",
         "source": "lane",
         "choice": 0,
         "anchors": _anchors("Parasol Season", "Mrs Ashby Regrets"),
     },
     {
-        "key": "neat-heists",
-        "name": "Neat little heists",
+        "key": "clever-heists",
+        "name": "Clever heists",
         "source": "lane",
         "choice": 1,
         "anchors": _anchors("The Vault at Nine", "Glass Key", "Paper Ledger"),
@@ -99,8 +101,9 @@ class _Server:
         history: list[dict[str, Any]] | None = None,
         chat: str | None = None,
         hold: bool = False,
+        styles: list[dict[str, Any]] | None = None,
     ) -> None:
-        self.styles = copy.deepcopy(STYLES)
+        self.styles = copy.deepcopy(STYLES if styles is None else styles)
         self.left = left
         self.history = HISTORY if history is None else history
         self.chat = chat  # None, or "off" for a chat that cannot be had at all
@@ -162,10 +165,11 @@ def _open(
 
 
 def _row(page: Any, name: str) -> Any:
+    """A style's row by its name: a lane of the portrait, or one listed below it."""
     return (
         page.locator(_VIEW)
-        .locator(".tp-style")
-        .filter(has=page.locator(".tp-style__name", has_text=name))
+        .locator(".tp-lane[data-key], .tp-style")
+        .filter(has=page.locator(".tp-lane__name, .tp-style__name", has_text=name))
     )
 
 
@@ -185,12 +189,12 @@ def test_a_style_is_more_or_less_at_a_press_and_cleared_by_another(
 ) -> None:
     page, stub = _open(browser, watch_state, viewport)
     try:
-        row = _row(page, "Parlour comedies")
+        row = _row(page, "Gentle period comedy")
         more = row.get_by_role("button", name="More of this")
         less = row.get_by_role("button", name="Less of this")
         assert more.get_attribute("aria-pressed") == "false"
         assert (
-            _row(page, "Neat little heists")
+            _row(page, "Clever heists")
             .get_by_role("button", name="More of this")
             .get_attribute("aria-pressed")
             == "true"
@@ -199,16 +203,16 @@ def test_a_style_is_more_or_less_at_a_press_and_cleared_by_another(
         more.click()
         assert more.get_attribute("aria-pressed") == "true"
         assert less.get_attribute("aria-pressed") == "false"
-        page.locator('.tp-style.is-saved[data-key="parlour-comedies"]').wait_for()
+        page.locator('.tp-lane.is-saved[data-key="gentle-period-comedy"]').wait_for()
         page.wait_for_function("() => window.__changed === 1")
         key, body = stub.puts[-1]
-        assert key == "parlour-comedies"
+        assert key == "gentle-period-comedy"
         assert body == {"choice": 1}
 
         more.click()
         page.wait_for_function("() => window.__changed === 2")
         assert more.get_attribute("aria-pressed") == "false"
-        assert stub.puts[-1] == ("parlour-comedies", {**body, "choice": 0})
+        assert stub.puts[-1] == ("gentle-period-comedy", {**body, "choice": 0})
 
         less.click()
         page.wait_for_function("() => window.__changed === 3")
@@ -220,13 +224,105 @@ def test_a_style_is_more_or_less_at_a_press_and_cleared_by_another(
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_each_lane_is_listed_once_with_its_words_posters_and_minus_and_plus(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page, _ = _open(browser, watch_state, viewport)
+    try:
+        view = page.locator(_VIEW)
+        assert view.locator("#taste-portrait .tp-lanes > .tp-lane").count() == 3
+        for name in ("Slow-burn coastal drama", "Gentle period comedy", "Clever heists"):
+            # Once on the page, and that once is the lane under What you watch most.
+            assert view.get_by_text(name, exact=True).count() == 1
+            row = _row(page, name)
+            assert row.evaluate("li => li.matches('.tp-lanes > .tp-lane.has-say')")
+            assert row.get_by_role("group", name=name).is_visible()
+            assert row.locator(".tp-style__pic img").count() >= 2
+            assert row.locator(".tp-lane__loves").is_visible()
+        # Below them only the styles beyond the lanes, folded away: none of the lanes again.
+        assert view.locator("#taste-styles-list > li").count() == 0
+        assert view.locator("#taste-styles-list").is_hidden()
+        assert view.locator("#taste-styles-more-toggle").is_visible()
+        # The words and the share keep clear of the minus and plus: on the name's line where
+        # there is room, under the words on a phone.
+        heists = _row(page, "Clever heists")
+        say = heists.locator(".tp-style__say").bounding_box()
+        for part in (".tp-lane__name", ".tp-lane__share", ".tp-lane__loves", ".tp-lane__anchors"):
+            box = heists.locator(part).bounding_box()
+            apart = (
+                box["x"] + box["width"] + 8 <= say["x"]
+                or box["y"] + box["height"] <= say["y"]
+                or say["y"] + say["height"] <= box["y"]
+            )
+            assert apart, part
+        if viewport == "390":
+            words = heists.locator(".tp-lane__anchors").bounding_box()
+            assert say["y"] >= words["y"] + words["height"]
+        else:
+            name = heists.locator(".tp-lane__name").bounding_box()
+            assert say["y"] < name["y"] + name["height"] and say["y"] + say["height"] > name["y"]
+        # Tab order: a lane's minus, then its plus, then the next lane's.
+        order = view.locator("#taste-portrait .tp-style__btn").evaluate_all(
+            "bs => bs.map(b => b.closest('[data-key]').dataset.key + ':' + b.dataset.choice)"
+        )
+        assert order == [
+            "slow-burn-coastal-drama:-1",
+            "slow-burn-coastal-drama:1",
+            "gentle-period-comedy:-1",
+            "gentle-period-comedy:1",
+            "clever-heists:-1",
+            "clever-heists:1",
+        ]
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_press_on_a_lane_the_server_refuses_is_put_back(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, _ = _open(browser, watch_state, "1280")
+    try:
+        page.route(
+            "**/api/account/taste/styles/*",
+            lambda route: route.fulfill(status=500, json={"ok": False, "error": "oops"}),
+        )
+        more = _row(page, "Slow-burn coastal drama").get_by_role("button", name="More of this")
+        more.click()
+        page.locator(".ui-toast--error").first.wait_for()
+        assert more.get_attribute("aria-pressed") == "false"
+        assert _row(page, "Slow-burn coastal drama").get_attribute("data-said") == ""
+        assert _changed(page) == 0
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_lane_without_a_style_of_its_own_stays_a_card_of_words(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, _ = _open(
+        browser, watch_state, "1280", styles=[s for s in STYLES if s["key"] != "clever-heists"]
+    )
+    try:
+        heists = page.locator(f'{_VIEW} .tp-lane[data-key="clever-heists"]')
+        assert heists.get_by_text("Clever heists").is_visible()
+        assert heists.locator(".tp-style__say, .tp-style__pics").count() == 0
+        assert "has-say" not in (heists.get_attribute("class") or "")
+        assert _row(page, "Gentle period comedy").locator(".tp-style__btn").count() == 2
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_more_styles_folds_out_the_offers_and_you_asked_for_lists_the_rest(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page, _ = _open(browser, watch_state, "1280")
     try:
         view = page.locator(_VIEW)
-        assert _row(page, "Quiet harbour dramas").is_visible()
+        assert _row(page, "Slow-burn coastal drama").is_visible()
         assert not _row(page, "Survival in orbit").is_visible()
         view.get_by_text("More styles").click()
         _row(page, "Survival in orbit").wait_for()
@@ -256,11 +352,11 @@ def test_a_message_sent_with_enter_is_answered_and_its_changes_show_in_the_style
         assert log.locator(".tp-msg--mm .tp-chat__mark").count() == 1
         assert page.locator("#taste-chat-state").inner_text() == "5 left today"
 
-        page.fill("#taste-chat-inp", "Fewer parlour comedies, please.")
+        page.fill("#taste-chat-inp", "Fewer period comedies, please.")
         page.press("#taste-chat-inp", "Enter")
         page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
         mine = log.locator(".tp-msg--me").last
-        assert mine.inner_text().endswith("Fewer parlour comedies, please.")
+        assert mine.inner_text().endswith("Fewer period comedies, please.")
         box, field = mine.bounding_box(), log.bounding_box()
         assert box["x"] + box["width"] > field["x"] + field["width"] - 20  # it sits right
         dots = page.locator(".tp-msg--typing .tp-dots > i").first
@@ -268,25 +364,27 @@ def test_a_message_sent_with_enter_is_answered_and_its_changes_show_in_the_style
         assert (
             page.evaluate("() => document.querySelector('.tp-dots > i').getAnimations().length") > 0
         )
-        assert stub.posts == [{"message": "Fewer parlour comedies, please."}]
+        assert stub.posts == [{"message": "Fewer period comedies, please."}]
         assert page.input_value("#taste-chat-inp") == ""
         assert _changed(page) == 0
 
         stub.answer(
             stub.held.pop(),
             {
-                "reply": "Fewer parlour comedies from now on.",
-                "note": "Fewer parlour comedies.",
-                "choices": [{"key": "parlour-comedies", "name": "Parlour comedies", "choice": -1}],
+                "reply": "Fewer period comedies from now on.",
+                "note": "Fewer period comedies.",
+                "choices": [
+                    {"key": "gentle-period-comedy", "name": "Gentle period comedy", "choice": -1}
+                ],
                 "left": 4,
             },
         )
-        log.get_by_text("Fewer parlour comedies from now on.").wait_for()
+        log.get_by_text("Fewer period comedies from now on.").wait_for()
         assert page.locator(".tp-msg--typing").count() == 0
         theirs = log.locator(".tp-msg--mm").last
         assert theirs.locator(".tp-chat__mark").count() == 1
         assert theirs.bounding_box()["x"] < field["x"] + 30  # it sits left
-        less = _row(page, "Parlour comedies").get_by_role("button", name="Less of this")
+        less = _row(page, "Gentle period comedy").get_by_role("button", name="Less of this")
         assert less.get_attribute("aria-pressed") == "true"
         assert page.locator("#taste-chat-state").inner_text() == "4 left today"
         assert _changed(page) == 1

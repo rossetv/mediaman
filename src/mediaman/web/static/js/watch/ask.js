@@ -32,6 +32,8 @@
   var LONGEST = 200; // of a question, as the server takes it
   var LOW = 3; // answers left at which a wish waits for Return
 
+  var tasteFromAnswer = false; // What you like was opened from an answer, and is to land at its styles
+
   function tidy(text) { return String(text || '').replace(/\s+/g, ' ').trim().slice(0, LONGEST).trim(); }
 
   function wordCount(text) {
@@ -1222,8 +1224,10 @@
         b.type = 'button';
         b.addEventListener('click', function () { title.click(); });
       }
-      b.appendChild(MM.dom.icon('i-play'));
-      b.appendChild(el('span', '', 'Play'));
+      // One face, as the spotlight's own buttons have, so its icon sits beside the word.
+      var face = b.appendChild(el('span', 'rec-spot__face'));
+      face.appendChild(MM.dom.icon('i-play'));
+      face.appendChild(el('span', '', 'Play'));
       b.setAttribute('aria-label', 'Play ' + t.title);
       return b;
     }
@@ -1258,7 +1262,10 @@
       var b = button('fpill ask__taste', '');
       b.appendChild(MM.dom.icon('i-sparkles'));
       b.appendChild(el('span', '', 'What you like'));
-      b.addEventListener('click', function () { you.go('profile/taste'); });
+      b.addEventListener('click', function () {
+        tasteFromAnswer = true;
+        you.go('profile/taste');
+      });
       return b;
     }
 
@@ -1487,6 +1494,12 @@
     asking: asking,
     view: view,
     similarOf: similarOf,
-    lookSimilar: lookSimilar
+    lookSimilar: lookSimilar,
+    /* Whether What you like was opened from an answer since this was last asked. */
+    tasteFromAnswer: function () {
+      var was = tasteFromAnswer;
+      tasteFromAnswer = false;
+      return was;
+    }
   };
 })();

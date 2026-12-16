@@ -1,6 +1,8 @@
-/** Profile › What you like: the portrait mediaman made of the person's taste, their styles with more
- *  or less of each, and a word with mediaman about what to change. Requires: core/api.js (MM.api),
- *  core/dom.js (MM.dom); watch/ask.js (MMWatch.ask), where loaded, says whose page this is.
+/** Profile › What you like: the portrait mediaman made of the person's taste, its lanes and the
+ *  styles offered beside them with more or less of each, and a word with mediaman about what to
+ *  change. Opened from an answer, it lands at the lanes. Requires: core/api.js (MM.api),
+ *  core/dom.js (MM.dom); watch/ask.js (MMWatch.ask), where loaded, says whose page this is and
+ *  whether an answer opened it.
  *
  *   GET /api/account/taste             → the portrait's HTML (panes/_taste.html), data-made the time
  *                                        it was made, data-updating while an update is on its way
@@ -27,6 +29,7 @@
   var POLL_MS = 4000;
   var POLLS = 45; // three minutes: a model's answer takes one at most
   var SAVED_MS = 1800;
+  var LAND_GAP = 8; // above the lanes' heading, once landed at it
   var el = MM.dom.el;
   var icon = MM.dom.icon;
   var polls = 0;
@@ -73,6 +76,7 @@
       var fresh = document.importNode(got, true);
       var made = old.getAttribute('data-made') !== fresh.getAttribute('data-made');
       old.replaceWith(fresh);
+      if (order.length) drawStyles();
       var still = fresh.hasAttribute('data-updating');
       if (made) {
         say('Updated from what you wrote.', 'ok');
@@ -140,14 +144,7 @@
       el('span', 'tp-style__like', like(s) || 'You told mediaman'),
       el('span', 'tp-style__saved', [icon('i-check'), 'Saved'], { 'aria-hidden': 'true' })
     ]);
-    var less = el('button', 'tp-style__btn', icon('i-minus'), {
-      type: 'button', 'data-choice': '-1', 'aria-label': 'Less of this', title: 'Less of this'
-    });
-    var plus = el('button', 'tp-style__btn', icon('i-plus'), {
-      type: 'button', 'data-choice': '1', 'aria-label': 'More of this', title: 'More of this'
-    });
-    var group = el('span', 'tp-style__say', [less, plus], { role: 'group', 'aria-labelledby': name.id });
-    var li = el('li', 'tp-style', [pics(s), text, group], { 'data-key': key });
+    var li = el('li', 'tp-style', [pics(s), text, toggle(name.id)], { 'data-key': key });
     draw(li, s.choice);
     return li;
   }
@@ -159,27 +156,71 @@
     });
   }
 
+  /* A lane of the portrait as one of the styles: its posters before its words, More and Less after,
+     and a tick for a moment in place of its share once a press is saved. */
+  function lane(li, s) {
+    if (!li.querySelector('.tp-style__say')) {
+      var name = li.querySelector('.tp-lane__name');
+      var top = li.querySelector('.tp-lane__top');
+      var text = li.querySelector('.tp-lane__text');
+      if (!name || !top || !text) return false;
+      var share = top.querySelector('.tp-lane__share');
+      top.appendChild(el('span', 'tp-lane__state', [
+        share,
+        el('span', 'tp-lane__saved', [icon('i-check'), 'Saved'], { 'aria-hidden': 'true' })
+      ]));
+      li.insertBefore(pics(s), text);
+      li.appendChild(toggle(name.id));
+      li.classList.add('has-say');
+    }
+    draw(li, s.choice);
+    return true;
+  }
+
+  function toggle(labelledBy) {
+    var less = el('button', 'tp-style__btn', icon('i-minus'), {
+      type: 'button', 'data-choice': '-1', 'aria-label': 'Less of this', title: 'Less of this'
+    });
+    var plus = el('button', 'tp-style__btn', icon('i-plus'), {
+      type: 'button', 'data-choice': '1', 'aria-label': 'More of this', title: 'More of this'
+    });
+    return el('span', 'tp-style__say', [less, plus], { role: 'group', 'aria-labelledby': labelledBy });
+  }
+
+  var ROWS = '.tp-style[data-key], .tp-lane[data-key]';
+
   function rowOf(key) {
     var found = null;
-    steer.querySelectorAll('.tp-style').forEach(function (li) { if (li.getAttribute('data-key') === key) found = li; });
+    view.querySelectorAll(ROWS).forEach(function (li) { if (li.getAttribute('data-key') === key) found = li; });
     return found;
   }
 
+  /* The lanes take their own styles; the rest are listed below them, the offers folded away. */
   function drawStyles() {
     var by = { lane: [], offer: [], chosen: [] };
     order.forEach(function (key) {
       var s = styles[key];
       (by[s.source] || by.chosen).push(s);
     });
-    var main = by.lane.length ? by.lane : by.offer;
-    var offers = by.lane.length ? by.offer : [];
+    var shown = portrait();
+    var put = {};
+    if (shown) {
+      shown.querySelectorAll('.tp-lane[data-key]').forEach(function (li) {
+        var s = styles[li.getAttribute('data-key')];
+        if (s && s.source === 'lane' && lane(li, s)) put[s.key] = true;
+      });
+    }
+    var rest = by.lane.filter(function (s) { return !put[s.key]; });
+    var laned = rest.length || Object.keys(put).length;
+    var main = laned ? rest : by.offer;
+    var offers = laned ? by.offer : [];
     lists.main.replaceChildren.apply(lists.main, main.map(row));
     lists.offers.replaceChildren.apply(lists.offers, offers.map(row));
     lists.chosen.replaceChildren.apply(lists.chosen, by.chosen.map(row));
     more.hidden = !offers.length;
     lists.main.hidden = !main.length;
     askedFor.hidden = !by.chosen.length;
-    steer.hidden = !order.length;
+    steer.hidden = !main.length && !offers.length && !by.chosen.length;
   }
 
   function take(list) {
@@ -235,10 +276,10 @@
   }
 
   if (steer) {
-    steer.addEventListener('click', function (e) {
+    view.addEventListener('click', function (e) {
       var button = e.target.closest('.tp-style__btn');
       if (!button) return;
-      var li = button.closest('.tp-style');
+      var li = button.closest(ROWS);
       var s = li && styles[li.getAttribute('data-key')];
       if (!s) return;
       var pressed = Number(button.getAttribute('data-choice'));
@@ -341,8 +382,8 @@
   }
 
   function loadChat() {
-    if (!chat) return;
-    MM.api.get(URL_ + '/chat').then(function (data) {
+    if (!chat) return Promise.resolve();
+    return MM.api.get(URL_ + '/chat').then(function (data) {
       var messages = (data && Array.isArray(data.messages)) ? data.messages : [];
       var drawn = messages.filter(function (m) {
         return m && (m.role === 'person' || m.role === 'mediaman') && typeof m.text === 'string' && m.text;
@@ -499,15 +540,39 @@
   })();
 
   /* Its styles and its chat are asked for when the view is first opened, not with Profile. */
+  var loaded = Promise.resolve();
   function opened() {
     if (asked) return;
     asked = true;
-    loadStyles();
-    loadChat();
+    loaded = Promise.all([loadStyles(), loadChat()]);
+  }
+
+  /* From an answer it lands at the lanes, or at the styles where there are none; any other way in,
+     at the top. */
+  function land() {
+    var ask = window.MMWatch && window.MMWatch.ask;
+    var fromAnswer = !!(ask && ask.tasteFromAnswer && ask.tasteFromAnswer());
+    view.scrollTop = 0;
+    if (!fromAnswer) return;
+    // Once what is below has come in, so the view is as long as it will be.
+    loaded.then(function () {
+      var head = view.querySelector('#taste-lanes-head');
+      if (head) scrollTo(head);
+      else if (steer && !steer.hidden) scrollTo(steer);
+    });
+  }
+
+  function scrollTo(node) {
+    requestAnimationFrame(function () {
+      var top = node.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop;
+      view.scrollTo({ top: Math.max(0, top - LAND_GAP), behavior: calm.matches ? 'auto' : 'smooth' });
+    });
   }
 
   document.addEventListener('mm:you-shown', function (e) {
-    if (e.detail && e.detail.view === 'profile/taste') opened();
+    if (!e.detail || e.detail.view !== 'profile/taste') return;
+    opened();
+    land();
   });
   if (view.classList.contains('is-on')) opened();
 

@@ -81,9 +81,11 @@ def _card(n: int, title: str, kind: str, year: int, held: bool) -> dict[str, Any
     }
 
 
-def answer(*, rows: bool = True, kinds: bool = True, **over: Any) -> dict[str, Any]:
-    """A done answer as the server sends it: the library's titles first, then the others. One
-    from before rows comes with none."""
+def answer(
+    *, rows: bool = True, kinds: bool = True, top: tuple[int, ...] = (1, 0, 4, 8, 3), **over: Any
+) -> dict[str, Any]:
+    """A done answer as the server sends it: the library's titles first, then the others, its
+    top picks *top* (places in ``_TITLES``). One from before rows comes with none."""
     titles = [t for t in _TITLES if kinds or t[1] == "movie"]
     cards = [_card(n, *t) for n, t in enumerate(titles)]
     owned = [c for c in cards if c["in_library"]]
@@ -91,7 +93,7 @@ def answer(*, rows: bool = True, kinds: bool = True, **over: Any) -> dict[str, A
     order = owned + others
     place = {c["title"]: i for i, c in enumerate(order)}
 
-    def at(refs: list[int]) -> list[int]:
+    def at(refs: list[int] | tuple[int, ...]) -> list[int]:
         return [place[titles[i][0]] for i in refs if i < len(titles)]
 
     out: dict[str, Any] = {
@@ -108,7 +110,7 @@ def answer(*, rows: bool = True, kinds: bool = True, **over: Any) -> dict[str, A
     if rows:
         out.update(
             rows=[{**r, "refs": at(r["refs"])} for r in _ROWS if at(r["refs"])],
-            hero=at([1, 0, 4, 8, 3]),
+            hero=at(top),
             thin=False,
             rewordings=[
                 "Feel-good films for a quiet night",
@@ -237,6 +239,40 @@ def test_the_answer_draws_its_top_picks_over_a_row_for_each_style(
         assert fresh.locator(".ask__usual").inner_text() == "Not your usual"
         # No grid under the rows.
         assert page.locator(".ask .watch-grid .watch-card").count() == 0
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_play_on_a_top_pick_the_library_holds_is_one_line_as_tall_as_its_neighbours(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    # With less motion, so the picks stand still while they are measured.
+    page, _ = open_page(
+        browser, watch_state, [answer(top=(0, 1, 4))], viewport=viewport, reduced=True
+    )
+    try:
+        slide = page.locator(".ask .rec-spot__slide.is-on")
+        play = slide.locator(".rec-spot__get")
+        assert play.inner_text().strip() == "Play"
+        # Measured at one moment, as the slide may still be coming in.
+        mark, word, tall, beside = play.evaluate(
+            """b => {
+              const box = e => {
+                const r = e.getBoundingClientRect();
+                return [r.x, r.y, r.width, r.height];
+              };
+              const word = [...b.querySelectorAll('span')]
+                .find(s => !s.children.length && s.textContent === 'Play');
+              const more = b.closest('.rec-spot__slide').querySelector('.rec-spot__more');
+              return [box(b.querySelector('svg')), box(word), box(b)[3], box(more)[3]];
+            }"""
+        )
+        # The icon sits beside the word, on its row, not over it.
+        assert mark[0] + mark[2] <= word[0]
+        assert abs((mark[1] + mark[3] / 2) - (word[1] + word[3] / 2)) < 3
+        assert abs(tall - beside) < 1
     finally:
         capture.close(page)
 
