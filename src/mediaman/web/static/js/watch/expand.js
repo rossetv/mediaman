@@ -27,6 +27,7 @@
   var SORTS = {
     'continue': [['added', 'Last watched'], ['az', 'A to Z']],
     recent: [['added', 'Recently added'], ['az', 'A to Z']],
+    recommended: [['added', 'Latest'], ['az', 'A to Z']],
     library: LIBRARY,
     trending: [['all', 'All'], ['movie', 'Films'], ['tv', 'TV']]
   };
@@ -286,7 +287,7 @@
   }
 
   function withSort(id, sort, value) {
-    if (!sort || sort.jump) return sort;
+    if (!sort) return sort;
     if (!own(SORTS, id)) return undefined;
     var first = sortOf(id, null);
     return Object.assign({
@@ -403,7 +404,7 @@
     show('library', sort, Object.assign({ type: type }, how));
   }
 
-  watch.expand = { head: head, row: row, source: source, library: library };
+  watch.expand = { head: head, row: row, source: source, library: library, byTitle: byTitle };
 
   start();
 })();

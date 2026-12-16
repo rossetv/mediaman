@@ -38,6 +38,7 @@ from mediaman.web.routes.watch.catalog_api import held_fields
 router = APIRouter()
 
 _FEW_RATINGS = 5
+_EVERY_PICK_MOST = 100  # the page of every pick shows the newest this many, and no older one
 
 
 def _attach_states(
@@ -213,6 +214,16 @@ def _unseen(
     return items, None
 
 
+def _every_pick(batches: list[dict[str, object]]) -> list[list[dict[str, object]]]:
+    """The picks of each batch, newest first, less the titles a newer batch holds."""
+    seen = catalog.SeenTitles()
+    every: list[list[dict[str, object]]] = []
+    for b in batches:
+        picks: list[dict[str, object]] = b["items"]  # type: ignore[assignment]
+        every.append([pick for pick in picks if _add_pick(seen, pick)])
+    return every
+
+
 def _add_pick(seen: catalog.SeenTitles, pick: dict[str, object]) -> bool:
     tmdb_id, year = pick.get("tmdb_id"), pick.get("year")
     return seen.add(
@@ -238,6 +249,7 @@ def api_watch_recommended(
     batch: str | None = None,
     start: str | None = None,
     visit: bool = False,
+    flat: bool = False,
     username: str = Depends(get_current_user),
     seen: Annotated[bool, Query(include_in_schema=False)] = True,
 ) -> JSONResponse:
@@ -252,7 +264,8 @@ def api_watch_recommended(
     The latest picks come in the order of the day, those made since their visit before
     marked ``new``; ``spotlight`` is the ref of the one shown large, first of them. *visit*:
     the person has come to their picks, so another is put there. *seen* False: a reader that
-    shows no New marks, so what it reads stays new for the next visit."""
+    shows no New marks, so what it reads stays new for the next visit. *flat*: every batch's picks
+    at once, from the latest, in one list of the newest hundred titles, each once."""
     conn = get_db()
     is_admin = get_user_role(conn, username) == "admin"
     enabled = get_bool_setting(conn, "suggestions_enabled", default=True)
@@ -288,32 +301,47 @@ def api_watch_recommended(
     if chosen is None:
         return respond_ok(payload)
 
-    rows, payload["next_batch"] = _unseen(
-        batches, places[start] if start is not None else chosen, chosen
-    )
+    latest = next(p for p, b in enumerate(batches) if b["items"])
+    if flat:
+        chosen, start = latest, None
+        parts = _every_pick(batches)[latest:]
+    else:
+        rows, payload["next_batch"] = _unseen(
+            batches, places[start] if start is not None else chosen, chosen
+        )
+        parts = [rows]
     with answer_within():
         arr = catalog.arr_view(conn, request.app.state.config.secret_key)
-    _attach_states(conn, rows, arr, username)
     libraries = lib.scanned_library_ids(conn)
     client = TmdbClient.from_db(conn, request.app.state.config.secret_key)
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
     payload["batch"] = batches[chosen]["id"]
     held = held_fields(conn, username, libraries)
     marks = card_marks(own, client)
-    pairs = [(row, _card(row, index, arr, held, marks)) for row in rows]
-    pairs = [(row, card) for row, card in pairs if card["poster_url"]]
-    latest = next(p for p, b in enumerate(batches) if b["items"])
-    if chosen == latest:
-        # The person's pool of picks leaves out what the library has come to hold, except a
-        # title still marked as fetched, so its badge says it is ready.
-        pairs = [
-            (row, card)
-            for row, card in pairs
-            if not (card["own"] and card["in_library"] and not card["download_state"])
-        ]
-    items = [card for _row, card in pairs]
+    parted: list[list[tuple[dict[str, object], dict[str, object]]]] = []
+    for rows in parts:
+        _attach_states(conn, rows, arr, username)
+        pairs = [(row, _card(row, index, arr, held, marks)) for row in rows]
+        pairs = [(row, card) for row, card in pairs if card["poster_url"]]
+        if flat or (chosen == latest and not parted):
+            # The person's pool of picks, and the list of every pick, leave out what the library
+            # has come to hold, except a title still marked as fetched, so its badge says it is ready.
+            pairs = [
+                (row, card)
+                for row, card in pairs
+                if not (card["own"] and card["in_library"] and not card["download_state"])
+            ]
+        parted.append(pairs)
+        if flat and sum(map(len, parted)) >= _EVERY_PICK_MOST:
+            break
+    items = [card for pairs in parted for _row, card in pairs]
     scored(conn, items)
     if chosen == latest and (start is None or places[start] == chosen):
-        items, payload["spotlight"] = _freshen(conn, username, pairs, arr, visit=visit, seen=seen)
+        fresh, payload["spotlight"] = _freshen(
+            conn, username, parted[0], arr, visit=visit, seen=seen
+        )
+        items = fresh + items[len(fresh) :]
+    if flat:
+        items = items[:_EVERY_PICK_MOST]
     payload["items"] = items
     return respond_ok(payload)

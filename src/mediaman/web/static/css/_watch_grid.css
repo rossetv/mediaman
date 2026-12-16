@@ -32,24 +32,6 @@
 .watch-grid.is-static .skel,
 .watch-grid.is-static .skel::after { animation: none; }
 
-/* A dated line over a batch of cards. */
-.grid-group {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding-top: 14px;
-  font-family: var(--font-text);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -.01em;
-  line-height: 1.47;
-  color: var(--t2);
-}
-.grid-group:first-child { padding-top: 0; }
-.grid-group > .ai-label { flex: none; }
-.grid-group::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
-
 /* ── What stands under it ── */
 
 .grid-end { padding: 36px 0 8px; text-align: center; font-size: 13px; color: var(--t3); }
@@ -279,8 +261,7 @@
 .watch-card.is-flyer.is-under { z-index: 4; }
 .watch-all__title.is-track { overflow: visible; text-overflow: clip; }
 .watch-ride { position: absolute; z-index: 3; left: 0; top: 0; pointer-events: none; }
-.watch-card.is-gone,
-.grid-group.is-gone { position: fixed; z-index: 1; pointer-events: none; }
+.watch-card.is-gone { position: fixed; z-index: 1; pointer-events: none; }
 /* Chrome would scroll the page after a block that is on its way. */
 html.is-grid-moving .watch-page { overflow-anchor: none; }
 @media (hover: hover) {
@@ -291,7 +272,6 @@ html.is-grid-moving .watch-page { overflow-anchor: none; }
   .watch-all__glass { opacity: 1; background: Canvas; border-bottom-color: CanvasText; }
   .watch-all__tools .row-tool { border: 1px solid ButtonText; }
   .grid-fail { border: 1px solid CanvasText; }
-  .grid-group::after,
   .watch-all__lock::before { background: CanvasText; }
   .watch-all__filters > .fpill { border: 1px solid ButtonText; }
   .watch-all__filters > .fpill.on { background: Highlight; color: HighlightText; }

@@ -28,6 +28,7 @@
   var NO_TMDB = 'Connect TMDB in Settings to get picks.';
   var OFF = 'AI isn’t available right now.';
   var REC_TITLE = 'Recommended for you';
+  var PICKS_MOST = 100; // the newest picks the grid shows, as the server does
   var DISCOVER_ROWS = [
     ['trending', 'Trending this week'],
     ['popular_movies', 'Popular movies'],
@@ -386,11 +387,6 @@
     return Math.max(1, Math.ceil(ms / 60000)) + '\u00a0min';
   }
 
-  function batchName(batch, first) {
-    if (!batch.date_label) return first ? 'Latest' : '';
-    return first ? 'Latest · ' + batch.date_label : batch.date_label;
-  }
-
   function batchLabel(batch, first) {
     if (!batch.date_label) return first ? 'Latest picks' : batch.label;
     return first ? 'Latest picks · ' + batch.date_label : 'Picks of ' + batch.date_label;
@@ -669,63 +665,88 @@
     return note('No picks yet. The first ones are for everyone, until your own are made.', make);
   }
 
-  /* Recommended's grid: each batch under its date, from the one the row starts at. */
+  /* Recommended's grid: the picks of every batch in one list, each title once, newest first
+     or A to Z; no more than the server's newest hundred. Opened from the row, it starts with
+     the row's cards and adds the rest after them. Another order puts in order what it holds. */
   function recGrid(at) {
-    var shown = null; // the batch of the last card
-    var had = new Set();
-    /* A date stands over a title the grid does not have yet: the others are not added. */
-    function isNew(card) {
-      var link = card.querySelector('[data-title-ref]');
-      var title = link.getAttribute('data-kind') + (link.getAttribute('data-tmdb-id') || link.textContent);
-      return !had.has(title) && had.add(title);
-    }
-    function lines(cards, payload) {
-      return cards.reduce(function (out, c) {
-        var id = c.getAttribute('data-batch');
-        if (isNew(c) && id !== shown) {
-          out.push(batchLine(id, payload));
-          shown = id;
-        }
-        return out.concat(c);
-      }, []);
-    }
-    function pages(payload) {
-      var older = olderPicks(payload);
-      return function (batch) {
-        return older(batch).then(function (page) { return { cards: lines(page.cards, payload), next: page.next }; });
-      };
-    }
-    function jump(payload) {
-      var from = payload.batches.map(function (b) { return b.id; }).indexOf(payload.batch);
-      var options = payload.batches.map(function (b, i) { return { id: b.id, label: batchName(b, i === 0) }; }).slice(Math.max(0, from));
-      return options.length > 1 ? { label: 'Jump to', value: payload.batch, options: options, jump: true } : null;
-    }
     var empty = { title: 'No recommendations yet', link: 'Back to all rows', href: '/' };
-    function line(card) { return batchLine(card.getAttribute('data-batch'), rec.payload); }
-    function dates() { return rec.payload.batches.map(function (b) { return b.id; }); }
-    if (at.row && rec && rec.payload.batch) {
-      var top = spotlit(rec.payload);
-      return { cards: lines(without(at.cards(), top), rec.payload), next: recLoader ? recLoader.next() : null,
-        fetchPage: pages(rec.payload), sort: jump(rec.payload), empty: empty, line: line, dates: dates,
-        lead: lead(top) };
+    var numbered = 0;
+    var asked = null; // the page still to come, once asked for: a promise of its cards
+    var took = false; // the grid's loader has put that page in
+    function every() { return MM.api.get(RECOMMENDED_URL + '?flat=1'); }
+    function number(cards) {
+      cards.forEach(function (c) { c.setAttribute('data-order', numbered++); });
+      return cards;
     }
-    var rest = null;
+    function listed(payload) { return number(without(cardsOf(payload.items), spotlit(payload))); }
+    function ordered(cards, sort) {
+      if (sort === 'az') return watch.expand.byTitle(cards);
+      var at = -1;
+      // A card put back from the row has no number: it stays after the one it follows.
+      return cards.map(function (c) {
+        var n = c.getAttribute('data-order');
+        at = n === null ? at + 0.5 : Number(n);
+        return { card: c, at: at };
+      }).sort(function (a, b) { return a.at - b.at; }).map(function (x) { return x.card; });
+    }
+    function page(load) {
+      if (!asked) asked = load().catch(function (err) { asked = null; throw err; });
+      return asked;
+    }
+    function make(load, cards, next, top) {
+      return { cards: cards, next: next, empty: empty, lead: top, place: true,
+        fetchPage: function () {
+          return page(load).then(function (fresh) {
+            took = true;
+            return { cards: ordered(fresh, at.sort), next: null };
+          });
+        },
+        // *held*: what the grid holds once the page is in, so a card taken out meanwhile stays out.
+        sort: { label: 'Sort', choose: function (id, _of, held) {
+          return page(load).then(function (fresh) {
+            // The loader puts the page in a step after it comes: read the grid once it has.
+            return new Promise(function (done) { setTimeout(function () { done(fresh); }); });
+          }).then(function (fresh) {
+            var have = held();
+            if (!took) {
+              var titles = new Set(have.map(titleOf));
+              have = have.concat(fresh.filter(function (c) { return !titles.has(titleOf(c)); }));
+            }
+            return { cards: ordered(have, id), next: null };
+          });
+        } } };
+    }
+    if (at.row && rec && rec.payload.batch && at.sort !== 'az') {
+      var top = spotlit(rec.payload);
+      var most = PICKS_MOST - (top ? 1 : 0);
+      var cards = number(without(at.cards(), top).slice(0, most));
+      var had = new Set(cards.map(titleOf));
+      return make(function () {
+        return every().then(function (p) {
+          // What is back in the row since the grid opened is in the grid too.
+          at.cards().forEach(function (c) { had.add(titleOf(c)); });
+          return listed(p).filter(function (c) { return !had.has(titleOf(c)); }).slice(0, Math.max(0, most - cards.length));
+        });
+      }, cards, 'rest', lead(top));
+    }
     var room = lead(null);
-    return { cards: [], next: 'first', empty: empty, line: line, dates: dates, lead: room, fetchPage: function (batch) {
-      if (batch !== 'first') return rest(batch);
+    return make(function () {
       return visit().then(function (payload) {
-        if (!payload.batch) return { cards: [], next: null };
-        rest = pages(payload);
-        var sort = jump(payload);
-        if (sort && address.value('grid') === at.id) watch.grid.setSort(sort);
-        var top = spotlit(payload);
-        fillLead(room, top);
-        return { cards: lines(without(pickCards(payload), top), payload), next: payload.next_batch };
+        return payload.batch ? every() : payload;
+      }).then(function (payload) {
+        fillLead(room, payload.batch ? spotlit(payload) : null);
+        return payload.batch ? listed(payload) : [];
       }, function (err) {
         fillLead(room, null);
         throw err;
       });
-    } };
+    }, [], 'first', room);
+  }
+
+  /* A card's title, as no two cards of the picks share one. */
+  function titleOf(card) {
+    var link = card.querySelector('[data-title-ref]');
+    return link.getAttribute('data-kind') + (link.getAttribute('data-tmdb-id') || link.textContent);
   }
 
   /* ── The spotlight ── */
@@ -760,13 +781,6 @@
     var spot = top && watch.spotlight ? watch.spotlight.node(top) : null;
     if (spot) room.appendChild(spot);
     else room.remove();
-  }
-
-  function batchLine(id, payload) {
-    var at = payload.batches.map(function (b) { return b.id; }).indexOf(id);
-    var line = watch.grid.group(id, at < 0 ? 'Picks of ' : batchLabel(payload.batches[at], at === 0));
-    line.insertBefore(core.aiLabel('AI picks'), line.firstChild);
-    return line;
   }
 
   watch.expand.source('recommended', recGrid);

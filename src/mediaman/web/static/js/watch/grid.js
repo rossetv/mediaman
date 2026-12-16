@@ -26,10 +26,8 @@
   var AHEAD_PX = 700; // the next page is asked for this near the last card
   var AWAKE_SCREENS = 3; // cards further off than this have their posters unloaded
   var HEARD_MS = 3000; // how long what a grid says of itself as it opens is left to be heard
-  var JUMP_MS = 4000; // a jump whose next page takes longer is not awaited any more
   var POSTER = 1.5; // its height, of its width
   var SAID = '.watch-card__poster > :not(img), .watch-card__sub, .card-tools';
-  var SCROLL_KEYS = /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/;
 
   /* ── Cards ── */
 
@@ -73,13 +71,6 @@
     });
   }
 
-  /* A dated line among the cards (a batch of picks). */
-  function group(id, text) {
-    var line = el('h2', 'grid-group', text);
-    line.setAttribute('data-group', id);
-    return line;
-  }
-
   function plainClick(e) {
     return !(e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
   }
@@ -100,14 +91,12 @@
     var held = false; // nothing loads, and nothing is put in, while the layer moves
     var freed = []; // what waits for that to end
     var inPlace = false; // the first page comes in where its place was held
-    var wanted = null; // the group a jump is on its way to
-    var wantedAt = 0; // when its next page was asked for
     var lead = null; // the card that leads the screen, kept there over a resize
     var width = window.innerWidth;
     var loader = null;
     var status = null;
     var waiting = !!opts.waiting; // what stands is not yet known to be all there is
-    var marks = new Map(); // where each card and dated line taken out stood: a mark in its place, by it
+    var marks = new Map(); // where each card taken out stood: a mark in its place, by it
 
     host.classList.add('watch-grid-host');
     var grid = host.querySelector('.watch-grid') || host.appendChild(el('div', 'watch-grid'));
@@ -167,11 +156,7 @@
       },
       placeholders: function () {
         var n = columns();
-        var last = 0; // cards since the last dated line
-        toArray(grid.children).forEach(function (node) {
-          if (isCard(node)) last++;
-          else if (node.hasAttribute('data-group')) last = 0;
-        });
+        var last = cards().length;
         var lines = inPlace ? Math.ceil((window.innerHeight - grid.getBoundingClientRect().top) / (grid.clientWidth / n * POSTER)) : 0;
         return (n - last % n) % n + Math.max(2, lines) * n;
       },
@@ -184,7 +169,6 @@
         return [from, to];
       },
       failed: function (button) {
-        wanted = null;
         grid.classList.add('is-static');
         var line = el('div', 'grid-fail');
         line.setAttribute('role', 'alert');
@@ -206,9 +190,6 @@
         else if (n) say(core.plural(n, what) + ' loaded.' + (done ? ' That is everything.' : ''));
         else if (done) say('That is everything.');
         if (opts.took) opts.took();
-        if (Date.now() - wantedAt > JUMP_MS) wanted = null;
-        // The loader settles after this; a jump goes on from there.
-        if (wanted !== null) setTimeout(function () { if (wanted !== null) jump(wanted, done); });
       }
     };
 
@@ -285,7 +266,6 @@
       cards().forEach(function (card) { old.set(keyOf(card), card); });
       if (moves) onScreen().forEach(function (card) { before.set(keyOf(card), card.getBoundingClientRect()); });
       loader.stop();
-      wanted = null;
       lead = null;
       if (content.total !== undefined) total = content.total;
       if (content.empty) empty = content.empty;
@@ -348,20 +328,6 @@
           });
         }
       });
-      // A line that comes to stand first loses the space over it: its words stand by its foot.
-      linesOnScreen().forEach(function (line) {
-        var from = before.get(line);
-        var by = from && from.bottom - line.getBoundingClientRect().bottom;
-        if (from) animate(line, [{ transform: 'translateY(' + by + 'px)' }, { transform: 'none' }], { duration: 380 });
-        else animate(line, [{ opacity: 0 }, { opacity: 1 }], { duration: core.tokenMs('--dur-slow', 250) });
-      });
-    }
-
-    function linesOnScreen() {
-      return groups().filter(function (line) {
-        var r = line.getBoundingClientRect();
-        return r.bottom > 0 && r.top < window.innerHeight;
-      });
     }
 
     /* Leave a mark in the place of *node*, which goes. */
@@ -383,143 +349,50 @@
       (node.getAnimations ? node.getAnimations() : []).forEach(function (a) { a.cancel(); });
       node.classList.remove('is-gone', 'is-flyer');
       node.removeAttribute('inert');
-      ['left', 'top', 'width', 'paddingTop'].forEach(function (name) { node.style[name] = ''; });
+      ['left', 'top', 'width'].forEach(function (name) { node.style[name] = ''; });
       return node;
     }
 
-    function isLine(node) { return node.nodeType === 1 && node.hasAttribute('data-group'); }
-
-    /* The dated line over *node*, or the mark of one that went. */
-    function lineOver(node) {
-      var all = toArray(grid.childNodes);
-      for (var i = all.indexOf(node) - 1; i >= 0; i--) {
-        if (isLine(all[i]) || (marks.has(all[i]) && isLine(marks.get(all[i])))) return all[i];
-      }
-      return null;
-    }
-
-    function bare(line) {
-      var next = line.nextElementSibling;
-      return !next || !isCard(next);
-    }
-
-    /* Take *card* out, the others closing up, and the dated line it leaves with none under it.
-       Returns what puts them back. */
+    /* Take *card* out, the others closing up. Returns what puts it back. */
     function take(card) {
       var mark;
-      closeUp(function () {
-        var line = lineOver(card);
-        mark = markOut(card);
-        if (!line || !isLine(line) || !bare(line)) return [];
-        // Off the grid it would have the space over it that it does without when first.
-        line.style.paddingTop = getComputedStyle(line).paddingTop;
-        markOut(line);
-        return [line];
-      }, card);
+      closeUp(function () { mark = markOut(card); }, card);
       if (loader.next() === null) ending();
       return function () {
         closeUp(function () {
           wake(card);
           putIn(mark);
-          lineBack(card);
         }, null);
         if (loader.next() === null) ending();
       };
     }
 
-    function lineBack(card) {
-      var line = lineOver(card);
-      if (line && marks.has(line)) putIn(line);
-    }
-
-    /* The dated lines, each with the cards under it, those taken out by their marks. */
-    function dated() {
-      var out = [];
-      toArray(grid.childNodes).forEach(function (spot) {
-        var node = marks.get(spot) || spot;
-        if (node.nodeType !== 1) return;
-        if (isLine(node)) out.push({ id: idOf(node), spot: spot, cards: [] });
-        else if (out.length && isCard(node)) out[out.length - 1].cards.push({ spot: spot, place: placeOf(node) });
-      });
-      return out;
-    }
-
-    function placeOf(card) { return Number(card.getAttribute('data-place')); }
-
-    /* Put *card* at its place under the line of its date, made by *newLine()* where there is none.
-       *dates*: the dates in their order. */
-    function put(card, dates, newLine) {
-      var date = card.getAttribute('data-batch');
-      var all = dated();
-      var own = all.filter(function (g) { return g.id === date; })[0];
-      function endOf(g) { return (g.cards[g.cards.length - 1] || g).spot.nextSibling; }
+    /* Put *card* in after the card *after*, or first when that is null, and after the places
+       of the cards taken out there that *before(card)* says stand before it. */
+    function put(card, after, before) {
+      var spot = after ? after.nextSibling : grid.firstChild;
+      while (spot && marks.has(spot) && before(marks.get(spot))) spot = spot.nextSibling;
       closeUp(function () {
         wake(card);
-        if (own) {
-          var next = own.cards.filter(function (c) { return c.place > placeOf(card); })[0];
-          grid.insertBefore(card, next ? next.spot : endOf(own));
-          if (marks.has(own.spot)) putIn(own.spot);
-          return;
-        }
-        var later = all.filter(function (g) { return dates.indexOf(g.id) > dates.indexOf(date); })[0];
-        grid.insertBefore(card, later ? later.spot : all.length ? endOf(all[all.length - 1]) : grid.firstChild);
-        card.before(newLine());
+        grid.insertBefore(card, spot);
       }, null);
       if (loader.next() === null) ending();
     }
 
-    /* Make *change*, which returns the lines it takes out, the cards and lines left travelling to their places. */
+    /* Make *change*, the cards left travelling to their places. */
     function closeUp(change, leaving) {
       var gone = new Map();
       var before = new Map();
       if (held || core.reduceMotion() || !grid.animate) { change(); return; }
       if (leaving) gone.set(keyOf(leaving), leaving);
       onScreen().forEach(function (card) { before.set(keyOf(card), card.getBoundingClientRect()); });
-      linesOnScreen().forEach(function (line) { before.set(line, line.getBoundingClientRect()); });
-      (change() || []).forEach(function (line) { gone.set(line, line); });
+      change();
       travel(before, gone);
     }
 
     function busy(on) {
       if (on) host.setAttribute('aria-busy', 'true');
       else host.removeAttribute('aria-busy');
-    }
-
-    /* ── Dated lines ── */
-
-    function groups() { return toArray(grid.querySelectorAll('.grid-group')); }
-
-    function idOf(line) { return line.getAttribute('data-group'); }
-
-    /* Of *ids*, in the order of their lines, those of a line that is there or may come yet. */
-    function toCome(ids) {
-      var there = groups().map(idOf);
-      var gone = Array.from(marks.values()).filter(isLine).map(idOf);
-      var last = ids.reduce(function (at, id, i) { return there.indexOf(id) < 0 ? at : i; }, -1);
-      return ids.filter(function (id, i) {
-        return there.indexOf(id) >= 0 || (i > last && loader.next() !== null && gone.indexOf(id) < 0);
-      });
-    }
-
-    /* Scroll to the line *id*, loading until it is there; *done*: there is no more to load. */
-    function jump(id, done) {
-      var line = groups().filter(function (g) { return idOf(g) === id; })[0];
-      wanted = line || done ? null : id;
-      wantedAt = Date.now();
-      if (line) {
-        window.scrollBy({ top: line.getBoundingClientRect().top - clearTop() - 4, behavior: core.reduceMotion() ? 'auto' : 'smooth' });
-      } else if (!done) {
-        loader.more();
-      }
-    }
-
-    /* The line the screen stands under. */
-    function groupNow() {
-      var all = groups();
-      var edge = clearTop() + 60;
-      var under = all.filter(function (g) { return g.getBoundingClientRect().top < edge; });
-      var line = under[under.length - 1] || all[0];
-      return line ? idOf(line) : null;
     }
 
     /* ── Keyboard ── */
@@ -599,14 +472,7 @@
       loader.check();
     }
 
-    /* A jump still on its way gives in to the person's own scroll. */
-    function onTake() { wanted = null; }
-    function onKey(e) { if (SCROLL_KEYS.test(e.key)) wanted = null; }
-
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('wheel', onTake, { passive: true });
-    window.addEventListener('touchmove', onTake, { passive: true });
-    window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
 
     (opts.cards || []).forEach(function (node) { grid.appendChild(node); });
@@ -622,9 +488,6 @@
       take: take,
       put: put,
       busy: busy,
-      jump: function (id) { jump(id, false); },
-      groupNow: groupNow,
-      toCome: toCome,
       next: function () { return loader.next(); },
       setTotal: function (n) { total = n; },
       enter: enter,
@@ -641,9 +504,6 @@
       stop: function () {
         loader.stop();
         window.removeEventListener('scroll', onScroll);
-        window.removeEventListener('wheel', onTake);
-        window.removeEventListener('touchmove', onTake);
-        window.removeEventListener('keydown', onKey);
         window.removeEventListener('resize', onResize);
       }
     };
@@ -654,7 +514,7 @@
   var page = document.getElementById('watch-page');
   var browse = document.getElementById('watch-browse');
   if (!page || !browse) {
-    watch.grid = { list: list, copy: copy, group: group };
+    watch.grid = { list: list, copy: copy };
     return;
   }
 
@@ -758,13 +618,7 @@
 
   /* ── The header ── */
 
-  /* A date with nothing under it any more is not there to jump to. */
-  function options() {
-    var sort = now.opts.sort;
-    if (!sort.jump) return sort.options;
-    var left = now.list.toCome(sort.options.map(function (o) { return o.id; }));
-    return sort.options.filter(function (o) { return left.indexOf(o.id) >= 0; });
-  }
+  function options() { return now.opts.sort.options; }
 
   function optionNow() {
     return now.opts.sort.options.filter(function (o) { return o.id === now.value; })[0] || now.opts.sort.options[0];
@@ -800,7 +654,7 @@
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-controls', 'watch-all-menu');
-    button.appendChild(o.sort.jump ? icon('i-clock-regular') : sortIcon());
+    button.appendChild(sortIcon());
     button.appendChild(el('span', 'watch-all__value'));
     button.appendChild(icon('i-chevron-down', 'row-tool__chev'));
     dom.tools.appendChild(button);
@@ -912,19 +766,6 @@
     button.setAttribute('aria-label', now.opts.sort.label + ': ' + (fixed || optionNow().label));
     if (fixed) button.setAttribute('aria-disabled', 'true');
     else button.removeAttribute('aria-disabled');
-    fitSort();
-  }
-
-  /* With nothing to choose from there is no button; one that had the focus, or its menu, hands it on. */
-  function fitSort() {
-    var button = dom.tools.querySelector('#watch-all-sort');
-    if (!button) return;
-    var none = !options().length;
-    if (none && !button.hidden) {
-      dom.sortMenu.close(false);
-      if (document.activeElement === button) dom.title.focus({ preventScroll: true });
-    }
-    button.hidden = none;
   }
 
   function setTotal(n) {
@@ -957,14 +798,6 @@
     var mine = now;
     if (!mine || (move && move.to === 'rows')) return;
     settle();
-    var sort = mine.opts.sort;
-    if (sort.jump) {
-      mine.value = id;
-      mine.jumped = true;
-      labelSort();
-      mine.list.jump(id);
-      return;
-    }
     ask(id, mine.filter);
   }
 
@@ -986,7 +819,7 @@
     become(id, of);
     mine.list.busy(true);
     function undo() { become(mine.shown.value, mine.shown.filter); }
-    Promise.resolve(sort.choose(id, of)).then(function (content) {
+    Promise.resolve(sort.choose(id, of, mine.list.cards)).then(function (content) {
       if (now !== mine || mine.asked !== asked) return;
       mine.asked = null;
       mine.list.busy(false);
@@ -1029,9 +862,6 @@
     }
     var back = mine.list.take(card);
     count(-1);
-    mine.jumped = false;
-    nameLine();
-    fitSort();
     return {
       focus: next ? next.querySelector(control) || linkOf(next) : dom.title,
       // Filled anew since, there is no place to go back to: bring() fills it again.
@@ -1039,25 +869,23 @@
         if (now !== mine || mine.fills !== fills) return null;
         back();
         count(1);
-        nameLine();
-        fitSort();
         return card.querySelector(control);
       }
     };
   }
 
   /* *card* is back in its row, whose grid may be open without it. Returns its card
-     in there when the grid was filled again for it, or has it put in. */
+     in there when the grid was filled again for it, or has it put in (opts.place). */
   function bring(card) {
-    var row = now && (now.opts.contents || now.opts.line) && rowOf(now.opts);
+    var row = now && (now.opts.contents || now.opts.place) && rowOf(now.opts);
     if (!row || !row.contains(card)) return null;
-    function twin() { return now.list.cards().filter(function (c) { return keyOf(c) === keyOf(card); })[0] || null; }
-    if (twin()) return null;
+    function twin(of) { return now.list.cards().filter(function (c) { return keyOf(c) === keyOf(of); })[0] || null; }
+    if (twin(card)) return null;
     settle();
     if (!now) return null; // it was closing
-    if (now.opts.line) {
-      putIn(card);
-      return twin();
+    if (now.opts.place) {
+      putIn(card, row);
+      return twin(card);
     }
     var content = now.opts.contents(now.value);
     var none = !now.opts.total;
@@ -1065,17 +893,19 @@
     if (none) drawHead(); else setTotal(content.total);
     now.fills++;
     now.list.set(content, { move: true, stay: true });
-    return twin();
+    return twin(card);
   }
 
-  /* Put a copy of *card* under its date in the open grid, unless the page of that date is still to come. */
-  function putIn(card) {
-    var dates = now.opts.dates();
-    var next = now.list.next();
-    if (next !== null && dates.indexOf(card.getAttribute('data-batch')) >= dates.indexOf(next)) return;
-    now.list.put(copy(card), dates, function () { return now.opts.line(card); });
-    nameLine();
-    fitSort();
+  /* Put a copy of *card* in the open grid after the card that stands before it in *row*, or
+     first when none of those is in the grid; not before the grid's first page is in. */
+  function putIn(card, row) {
+    if (!now.list.count() && now.list.next() !== null) return;
+    var inRow = toArray(row.querySelectorAll('.watch-row__scroll .watch-card'));
+    var earlier = inRow.slice(0, inRow.indexOf(card)).map(keyOf);
+    var held = new Map(now.list.cards().map(function (c) { return [keyOf(c), c]; }));
+    var after = null;
+    for (var i = earlier.length - 1; i >= 0 && !after; i--) after = held.get(earlier[i]) || null;
+    now.list.put(copy(card), after, function (taken) { return earlier.indexOf(keyOf(taken)) >= 0; });
   }
 
   /* ── The two layers ── */
@@ -1278,7 +1108,7 @@
         open: IN_MS, close: OUT_MS, openAfter: after, closeAfter: 0
       });
     }
-    toArray(now.list.node.querySelectorAll('.grid-group, .watch-card--skel')).forEach(function (n) {
+    toArray(now.list.node.querySelectorAll('.watch-card--skel')).forEach(function (n) {
       var r = n.getBoundingClientRect();
       if (r.top < vh && r.bottom > 0) side(n, 0, 0, n.classList.contains('watch-card--skel') ? 0 : 120);
     });
@@ -1475,13 +1305,12 @@
     if (cards) clearBody();
     // What stands over the cards (Recommended's spotlight), first in the reading order too.
     if (opts.lead) dom.body.insertBefore(opts.lead, dom.body.firstChild);
-    now = { opts: opts, value: opts.sort ? opts.sort.value : null, filter: opts.filter ? opts.filter.value : null, list: null, asked: null, shown: null, jumped: false, fills: 0, late: null };
+    now = { opts: opts, value: opts.sort ? opts.sort.value : null, filter: opts.filter ? opts.filter.value : null, list: null, asked: null, shown: null, fills: 0, late: null };
     now.list = list(dom.body, {
       title: opts.title, cards: cards, next: opts.next, fetchPage: opts.fetchPage,
       total: opts.total, empty: opts.empty || { title: 'Nothing in ' + opts.title + ' yet', text: 'What you add shows up here.', link: 'Back to all rows', href: '/' },
       clearTop: headBottom, start: dom.bar, waiting: opts.waiting, refresh: opts.refresh,
-      say: function (text) { if (Date.now() - saidAt > HEARD_MS) say(text); },
-      took: fitSort
+      say: function (text) { if (Date.now() - saidAt > HEARD_MS) say(text); }
     });
     drawHead();
     if (opts.later) follow(now);
@@ -1510,9 +1339,9 @@
     say(o.title + (typeof o.total === 'number' ? ', ' + core.plural(o.total, 'title') : '') + ', as a grid. Press Escape to go back.');
   }
 
-  /* The open grid is asked for in another order. A sort that jumps has none. */
+  /* The open grid is asked for in another order. */
   function resorted(opts) {
-    return !!now.opts.sort && !!opts.sort && !opts.sort.jump &&
+    return !!now.opts.sort && !!opts.sort &&
       (opts.sort.value !== now.value || (!!opts.filter && opts.filter.value !== now.filter));
   }
 
@@ -1667,24 +1496,7 @@
       return;
     }
     stuck();
-    nameLine();
   }, { passive: true });
-
-  /* Name the date the screen stands under. */
-  function nameLine() {
-    if (!now.opts.sort || !now.opts.sort.jump || now.jumped) return;
-    var id = now.list.groupNow();
-    if (id !== null && id !== now.value) {
-      now.value = id;
-      labelSort();
-    }
-  }
-
-  /* A batch jumped to stays named, even where the page is too short to bring it
-     to the top, until the person scrolls on. */
-  ['wheel', 'touchmove', 'keydown'].forEach(function (type) {
-    window.addEventListener(type, function () { if (now) now.jumped = false; }, { passive: true });
-  });
 
   var width = window.innerWidth;
   window.addEventListener('resize', function () {
@@ -1706,7 +1518,6 @@
   watch.grid = {
     list: list,
     copy: copy,
-    group: group,
     open: open,
     close: close,
     leave: leave,

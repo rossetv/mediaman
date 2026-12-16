@@ -83,6 +83,7 @@ async function load(opts = {}) {
     '/api/watch/recommended': () => recommended('b3', [pick(1), pick(2)], 'b2'),
     '/api/watch/recommended?batch=b2&start=b3': () => recommended('b2', [pick(3)], 'b1'),
     '/api/watch/recommended?batch=b1&start=b3': () => recommended('b1', [pick(4)], null),
+    '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(2), pick(3), { ...pick(4), title: 'Apple' }], null),
     '/api/watch/library/movies/row?after=c30': () => ({ items: [film(31)], next: null, total: 32 }),
     '/api/watch/library/movies/row?after=c30&limit=60': () => ({ items: [film(31), film(32)], next: null, total: 32 }),
     '/api/watch/library/library/row?limit=60&type=movies': () => titles('movies', range(1, 33), null),
@@ -434,35 +435,66 @@ const scenarios = {
     return { all: all.things, count: all.count, tail: all.tail, tv: p.grid().things, at: p.at() };
   },
 
-  // Each batch of picks under its date; the pill jumps.
+  // Every batch's picks in one list, newest first, with no dates; A to Z puts them in order.
   async picks() {
     const p = await load();
     await p.open('recommended');
     await p.settle();
     const open = p.grid();
-    const labels = await p.choose('b1');
-    return { things: open.things, sort: open.sort, labels, pill: p.grid().sort, count: open.count };
+    const labels = await p.choose('az');
+    return { things: open.things, sort: open.sort, labels, az: p.grid().things, pill: p.grid().sort, at: p.at() };
   },
 
-  // The batch the row starts at is gone, so the older ones repeat what it held.
-  async picksRepeated() {
-    const p = await load({ routes: {
-      '/api/watch/recommended?batch=b2&start=b3': () => Promise.reject(Object.assign(new Error('404'), { status: 404 })),
-      '/api/watch/recommended?batch=b2': () => recommended('b2', [pick(2), pick(1)], 'b1'),
-      '/api/watch/recommended?batch=b1&start=b2': () => recommended('b1', [pick(1), pick(4)], null),
-    } });
+  // The server sends more than the grid shows: opened from the row, it still shows no more than a hundred.
+  async picksCapped() {
+    const many = range(1, 131).map(pick);
+    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => recommended('b3', many, null) } });
     await p.open('recommended');
     await p.settle();
-    return p.grid().things;
+    const things = p.grid().things;
+    return { n: things.length, first: things[0], last: things[things.length - 1], twice: things.length - new Set(things).size };
   },
 
-  // The first batch holds picks of two days, so it has no date.
-  async picksOfTwoDays() {
-    BATCHES[0].date_label = '';
+  // A pick taken out of the row before its grid opens: Undo puts it back in the grid too, where it
+  // stands in the row.
+  async pickBack() {
+    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => recommended('b3', [pick(1), pick(3), { ...pick(4), title: 'Apple' }], null) } });
+    const row = p.row('recommended');
+    const taken = row.querySelectorAll('.watch-card').find((c) => c.querySelector('.watch-card__title').textContent === 'P2');
+    const kept = p.ctx.MMWatch.keep.fromRow(taken, row, false, '.watch-card__link');
+    await p.open('recommended');
+    await p.settle();
+    const before = p.grid().things;
+    kept.undo();
+    await p.settle();
+    return { before, after: p.grid().things };
+  },
+
+  // A to Z and back put the cards the grid holds in order, asking the server for nothing.
+  async picksResorted() {
     const p = await load();
     await p.open('recommended');
     await p.settle();
-    return { lines: p.grid().things.filter((t) => /AI picks/.test(t)), sort: p.grid().sort };
+    const asked = p.calls.length;
+    await p.choose('az');
+    const az = p.grid().things;
+    await p.choose('added');
+    return { az, latest: p.grid().things, asked: p.calls.slice(asked) };
+  },
+
+  // An order chosen while the rest of the picks is still on its way keeps all of them.
+  async picksResortedWhileLoading() {
+    let release = null;
+    const later = new Promise((resolve) => { release = resolve; });
+    const p = await load({ routes: { '/api/watch/recommended?flat=1': () => later } });
+    await p.open('recommended');
+    await p.settle();
+    const before = p.grid().things.filter((t) => t !== '(skel)');
+    const chosen = p.choose('az');
+    release(recommended('b3', [pick(1), pick(2), pick(3), { ...pick(4), title: 'Apple' }], null));
+    await chosen;
+    await p.settle();
+    return { before, after: p.grid().things };
   },
 
   // A row that shows whole has a plain heading and opens by its address alone.

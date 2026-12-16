@@ -136,13 +136,6 @@ def test_a_copied_card_s_thumb_has_a_mask_of_its_own() -> None:
     assert len(out["ids"]) == 2 and len(set(out["ids"])) == 2 and out["resolve"]
 
 
-def test_a_jump_loads_until_its_line_is_there_and_gives_in_to_the_persons_scroll() -> None:
-    out = _run("jumpLoadsUntilThere")
-    assert (out["before"], out["asked"]) == (1, 2)
-    assert out["taken"] == 3
-    assert out["scrolled"] is True
-
-
 # ── The layer ──
 
 
@@ -293,9 +286,9 @@ def test_nothing_loads_while_it_moves_nor_once_it_is_closed() -> None:
 
 def test_a_stopped_grid_listens_to_nothing_more() -> None:
     out = _run("stopped")
-    assert out["grew"] == [True] * 5
-    assert out["after"][:4] == [0] * 4
-    assert out["after"][4] <= 1  # the loader's own
+    assert out["grew"] == [True] * 2
+    assert out["after"][0] == 0
+    assert out["after"][1] <= 1  # the loader's own
 
 
 def test_a_grid_on_its_way_out_goes_with_the_page_as_it_is_scrolled() -> None:
@@ -308,13 +301,6 @@ def test_a_grid_opened_over_hidden_rows_does_not_close_to_an_earlier_place() -> 
 
 def test_a_grid_left_for_another_view_and_opened_again_closes_to_where_the_rows_were() -> None:
     assert _run("openedAgain") == {"left": 0, "y": 90, "focus": "movie-4"}
-
-
-def test_a_jump_gives_up_when_its_page_fails_or_is_late_and_for_a_key_that_scrolls() -> None:
-    out = _run("jumpGivesUp")
-    assert (out["there"], out["typed"]) == (4, 4)
-    # The page it was waiting for, once more after Try again where it failed.
-    assert (out["failed"], out["key"], out["slow"]) == (2, 1, 1)
 
 
 def test_opening_closes_a_preview_and_copies_no_card_as_previewed() -> None:
@@ -333,78 +319,25 @@ def test_a_card_undone_after_it_faded_out_of_the_grid_is_seen_again() -> None:
     assert _run("backFromAFade") == {"off": True, "held": False, "back": 2}
 
 
-def test_the_last_pick_of_a_date_takes_its_line_along_and_the_first_back_has_it_again() -> None:
-    out = _run("datedOut")
-    assert out["one"] == ["b1", 1, "b2", 3]
-    assert out["gone"]["seq"] == []
-    assert out["loaded"]["seq"] == ["b3", 4]
-    # Back in another order than they went, and before what came later.
-    assert out["first"] == ["b1", 1, "b2", 3, "b3", 4]
-    assert out["back"]["seq"] == ["b1", 1, 2, "b2", 3, "b3", 4]
-
-
-def test_a_date_with_nothing_under_it_any_more_is_not_there_to_jump_to() -> None:
-    out = _run("datedOut")
-    assert out["loaded"]["jumps"] == ["b3"]
-    assert out["back"]["jumps"] == ["b1", "b2", "b3"]
-
-
-def test_the_date_named_is_not_one_that_has_gone_even_if_it_was_jumped_to() -> None:
-    assert _run("datedOut")["gone"]["label"] == "Jump to: b2"
-
-
-@pytest.mark.parametrize(
-    ("case", "focus", "kept"),
-    [
-        ("onButton", "watch-all-title", False),
-        ("inMenu", "watch-all-title", False),
-        ("elsewhere", "watch-all__back", True),
-    ],
-)
-def test_with_no_date_to_jump_to_the_button_goes_and_comes_back_and_no_focus_is_lost(
-    case: str, focus: str, kept: bool
-) -> None:
-    assert _run("datedOut")[case] == {
-        "none": [],
-        "hidden": True,
-        "menu": False,
-        "focus": focus,
-        "kept": kept,
-        "back": False,
-    }
-
-
-def test_a_dates_line_fades_out_with_its_last_pick_and_stands_as_it_did_once_back() -> None:
-    out = _run("datedOut")
-    assert (out["fades"], out["faded"]) == (True, False)
-    assert out["seen"] == [["b1", 1, 2, "b2", 3], False, "grid-group", ""]
-
-
 @pytest.mark.parametrize(
     ("case", "seq", "undone"),
     [
-        ("middle", ["a", 1, 2, 3, "b", 4, "c", 5, "d", 6], []),
-        ("firstOfDate", ["a", 1, 2, 3, "b", 4], []),
-        ("aloneFirst", ["a", 1, "b", 4], []),
-        ("aloneBetween", ["a", 1, 2, 3, "b", 4, "c", 5], []),
-        ("aloneLast", ["a", 1, 2, 3, "c", 5], ["a", 1, 2, 3, "b", 4, "c", 5]),
-        ("aloneAfterTaken", ["a", 1, 2, "b", 4], ["a", 1, 2, 3, "b", 4, "c", 5]),
-        ("dateTaken", ["a", 2, "b", 4], ["a", 1, 2, 3, "b", 4]),
-        ("dateTakenBack", ["a", 2, "b", 4], ["a", 1, 2, 3, "b", 4]),
-        ("onlyMarkOfDate", ["a", 9, "b", 1, "c", 5], ["a", 9, "b", 1, 2, "c", 5]),
-        ("afterAMark", ["a", 1, "b", 4, "c", 5], ["a", 1, 3, "b", 4, "c", 5]),
-        ("allOut", ["a", 1], ["a", 1, "b", 2]),
+        ("middle", [1, 2, 3, 4], []),
+        ("first", [1, 2, 3], []),
+        ("last", [1, 2, 3], []),
+        ("afterTaken", [1, 3, 4], [1, 2, 3, 4]),
+        ("beforeTaken", [1, 2], [1, 2, 3]),
+        ("allOut", [1], [1, 2]),
     ],
 )
-def test_a_pick_back_in_its_row_stands_under_its_date_in_the_grid_opened_without_it(
-    case: str, seq: list[object], undone: list[object]
+def test_a_card_back_in_its_row_stands_after_the_one_before_it_in_the_grid_opened_without_it(
+    case: str, seq: list[int], undone: list[int]
 ) -> None:
-    assert _run("bringsDated")[case] == [True, seq, undone or seq]
+    assert _run("bringsPlaced")[case] == [True, seq, undone or seq]
 
 
-def test_a_pick_of_a_date_whose_page_is_to_come_is_left_to_that_page() -> None:
-    seq = ["a", 1, 2, 3]
-    assert _run("bringsDated")["toCome"] == [False, seq, seq]
+def test_a_card_back_before_the_grid_has_its_first_page_is_left_to_that_page() -> None:
+    assert _run("bringsPlaced")["toCome"] == [False, [], []]
 
 
 def test_a_card_back_in_its_row_comes_back_to_a_grid_that_was_filled_without_it() -> None:
@@ -468,8 +401,6 @@ def test_the_open_grid_asked_for_again_stays_as_it_is_or_takes_the_order_asked_f
     out = _run("opensAgain")
     assert out["same"] == [True, 700]
     assert out["other"] == ["Sort: Recently added", list(range(1, 13))]
-    # A line to jump to says where the screen stands: nothing to follow.
-    assert out["jump"] == "Sort: Recently added"
     assert out["midway"] == ["Sort: Recently added", list(range(1, 13)), True, 0]
 
 

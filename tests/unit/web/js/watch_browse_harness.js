@@ -1361,22 +1361,6 @@ const scenarios = {
     return [...rec(p.doc).querySelectorAll('.watch-card'), scrollerOf(p, 'trending').querySelector('.watch-card')].map(look);
   },
 
-  // See all of the picks, opened while one is gone from them: back in the row, it is under its date there too.
-  async pickBackInGrid() {
-    const p = load({ grids: { recommended: 'Recommended for you' }, routes: { 'GET /api/watch/discover': () => Promise.resolve({ rows: [] }),
-      'GET /api/watch/recommended': () => Promise.resolve(recommended({ items: [pick('rec-1'), pick('rec-2')] })) } });
-    await settle();
-    let made = null;
-    p.ctx.MMWatch.grid.open = (o) => { made = o; };
-    p.doc.body.appendChild(build(p.doc, ['div', { class: 'watch-all__body' }])).toggleAttribute = () => {};
-    const open = p.doc.body.appendChild(build(p.doc, ['a', { href: '/?all=recommended', 'data-row-open': 'recommended' }]));
-    const first = rec(p.doc).querySelector('.watch-card');
-    click(p.doc, open);
-    const heading = made.cards[0];
-    return { group: [heading, made.line(first)].map((n) => n.getAttribute('data-group')), same: made.line(first).textContent === heading.textContent, dates: made.dates(),
-      places: rec(p.doc).querySelectorAll('.watch-card').map((c) => [c.getAttribute('data-batch'), c.getAttribute('data-place')]) };
-  },
-
   // What critics scored each title, over its poster before its name; nothing where none is known.
   // A long title on a poster: each word in a box of its own, so a line breaks only between words.
   async titleWords() {

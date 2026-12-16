@@ -150,7 +150,7 @@ _POOL = """() => ({
 
 @pytest.mark.parametrize("watch_state", ["picks_pool"], indirect=True)
 @pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_the_pool_shows_the_newest_40_of_amy_s_own_picks_under_the_spotlight(
+def test_the_grid_lists_every_pick_once_the_latest_first_and_her_oldest_last(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     page = _open(browser, watch_state, viewport)
@@ -158,11 +158,13 @@ def test_the_pool_shows_the_newest_40_of_amy_s_own_picks_under_the_spotlight(
         capture.settle(page)
         shown = page.evaluate(_POOL)
 
-        # 40 of her own, one of them in the spotlight, and the three shared.
-        assert shown["spot"] and len(shown["cards"]) == 39 + 3
-        # Her four oldest are past the pool's 40.
+        # Her 44 own, one of them in the spotlight, and the three shared, with no dates between.
+        assert shown["spot"] and len(shown["cards"]) == 43 + 3
+        assert len(set(shown["cards"])) == len(shown["cards"])
+        assert page.locator(".watch-all .grid-group").count() == 0
+        # Her four oldest are past the latest's pool of 40, so they come last.
         oldest = {"The Silver Winter", "The Late Winter", "The Broken Winter", "The Golden Winter"}
-        assert not oldest & set(shown["cards"])
+        assert set(shown["cards"][-4:]) == oldest
         assert not shown["wide"]
     finally:
         capture.close(page)

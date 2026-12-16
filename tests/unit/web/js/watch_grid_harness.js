@@ -24,7 +24,7 @@ function boxOf(node) {
   if (node.classList.contains('watch-all')) return [0, 100 - win.y, 1000, 2000];
   if (node.classList.contains('watch-all__head')) return [0, Math.max(BAR, 100 - win.y), 1000, 64];
   if (node.classList.contains('watch-all__body') || node.classList.contains('watch-grid')) return [0, 164 - win.y, 1000, 2000];
-  const card = node.closest && node.closest('.watch-card, .watch-card--skel, .grid-group');
+  const card = node.closest && node.closest('.watch-card, .watch-card--skel');
   if (card && card.parentNode && card.parentNode.classList.contains('watch-grid')) {
     const i = card.parentNode.children.indexOf(card);
     return [(i % 5) * 200, 164 + Math.floor(i / 5) * 300 - win.y, 190, 280];
@@ -146,7 +146,7 @@ function lone(opts, pages) {
     fetchPage: (next) => { p.asked.push(next); const page = pages.shift(); return page instanceof Promise ? page : page.status ? Promise.reject(Object.assign(new Error('no'), page)) : Promise.resolve({ cards: page.cards.map(make), next: page.next, count: page.count }); },
     ...opts, cards: (opts.cards || []).map(make),
   });
-  function make(n) { return typeof n === 'string' ? p.grid.group(n, 'Picks of ' + n) : p.card(n); }
+  function make(n) { return p.card(n); }
   p.make = make;
   p.nums = () => host.querySelectorAll('.watch-card__link').map((a) => Number(a.getAttribute('data-title-ref').slice(6)));
   p.skels = () => host.querySelectorAll('.watch-card--skel').length;
@@ -293,24 +293,6 @@ const scenarios = {
     const ids = p.doc.documentElement.querySelectorAll('mask').map((m) => m.getAttribute('id'));
     const refs = p.doc.documentElement.querySelectorAll('[mask]').map((g) => g.getAttribute('mask'));
     return { ids, resolve: refs.every((r, i) => r === 'url(#' + ids[i] + ')') };
-  },
-
-  async jumpLoadsUntilThere() {
-    const p = lone({ cards: ['a', 1, 2] }, [{ cards: ['b', 3], next: 'p1' }, { cards: ['c', 4], next: 'p2' }, { cards: ['d', 5], next: 'p3' }, { cards: ['e', 6], next: null }]);
-    // The end is far off: only the jump asks for more.
-    p.list.cards().forEach((c) => { c.getBoundingClientRect = () => rect([0, 5000, 190, 280]); });
-    const add = Node.prototype.getBoundingClientRect;
-    Node.prototype.getBoundingClientRect = function () { return this.classList.contains('watch-card') ? rect([0, 5000, 190, 280]) : add.call(this); };
-    await settle();
-    const before = p.asked.length;
-    p.list.jump('c');
-    for (let i = 0; i < 6; i++) { await settle(); p.timers.splice(0).forEach((t) => t.fn()); }
-    const asked = p.asked.length;
-    p.list.jump('zz');
-    p.fire('wheel');
-    for (let i = 0; i < 6; i++) { await settle(); p.timers.splice(0).forEach((t) => t.fn()); }
-    Node.prototype.getBoundingClientRect = add;
-    return { before, asked, taken: p.asked.length, scrolled: win.y > 0 };
   },
 
   async opens() {
@@ -627,16 +609,13 @@ const scenarios = {
     p.grid.open(p.opts({ sort: sort('added') }));
     await settle();
     const other = [label(p), p.refs()];
-    p.grid.open(p.opts({ sort: { ...sort('added'), jump: true, value: 'az' } }));
-    await settle();
-    const jump = label(p);
     p = load({ motion: true });
     p.grid.open(p.opts({ sort: sort('az'), cards: orders.az.map(p.card) }));
     p.finish();
     p.grid.close();
     p.grid.open(p.opts({ sort: sort('added') }));
     p.finish();
-    return { same, other, jump, midway: [label(p), p.refs(), p.state().all, p.leftovers()] };
+    return { same, other, midway: [label(p), p.refs(), p.state().all, p.leftovers()] };
   },
 
   /* Pages that load as it opens, and one loaded later. */
@@ -670,7 +649,7 @@ const scenarios = {
   // A grid that is stopped listens to nothing more.
   async stopped() {
     const p = load();
-    p.listeners = () => ['scroll', 'wheel', 'touchmove', 'keydown', 'resize'].map((t) => p.heard(t));
+    p.listeners = () => ['scroll', 'resize'].map((t) => p.heard(t));
     const before = p.listeners();
     const host = p.doc.querySelector('#watch-page').appendChild(build(p.doc, ['div', {}]));
     const list = p.grid.list(host, { title: 'x', cards: [1].map(p.card), next: null });
@@ -716,32 +695,6 @@ const scenarios = {
     p.grid.open(p.opts({ instant: true, again: true }));
     p.grid.close();
     return { left, y: win.y, focus: p.focus() };
-  },
-
-  // A jump gives up when its page fails, when it takes too long, and for a key that scrolls.
-  async jumpGivesUp() {
-    const run = async (page, meanwhile) => {
-      const p = lone({ cards: ['a', 1] }, [page, { cards: ['c', 4], next: 'p9' }, { cards: ['d', 5], next: 'p10' }, { cards: ['z', 9], next: null }]);
-      const add = Node.prototype.getBoundingClientRect;
-      Node.prototype.getBoundingClientRect = function () { return this.classList.contains('watch-card') ? rect([0, 5000, 190, 280]) : add.call(this); };
-      p.list.jump('z');
-      if (meanwhile) meanwhile(p);
-      for (let i = 0; i < 4; i++) { await settle(); p.timers.splice(0).forEach((t) => t.fn()); }
-      const button = p.host.querySelector('.grid-fail__retry');
-      if (button) button.listeners.click.forEach((fn) => fn({}));
-      for (let i = 0; i < 6; i++) { await settle(); p.timers.splice(0).forEach((t) => t.fn()); }
-      Node.prototype.getBoundingClientRect = add;
-      return p.asked.length;
-    };
-    let give;
-    const slow = new Promise((ok) => { give = ok; });
-    return {
-      there: await run({ cards: ['b', 2], next: 'p1' }),
-      failed: await run({ status: 500 }),
-      key: await run({ cards: ['b', 2], next: 'p1' }, (p) => p.key('PageDown')),
-      typed: await run({ cards: ['b', 2], next: 'p1' }, (p) => p.key('x')),
-      slow: await run(slow, (p) => { vm.runInContext('Date.now = function () { return 1e15; };', p.ctx); give({ cards: [p.make(2)], next: 'p1' }); }),
-    };
   },
 
   // A copy is of the card at rest, without levels that are folding away, and opening closes a preview over it.
@@ -843,101 +796,34 @@ const scenarios = {
     return out;
   },
 
-  // Picks under their dates, in the grid alone: the last of a date takes its line along and the first back has it again,
-  // each in its place, whatever came after and in whatever order they come back.
-  async datedOut() {
-    const seq = (p) => p.grid.querySelector('.watch-grid').children.filter((n) => !n.classList.contains('watch-card--skel'))
-      .map((n) => (n.getAttribute('data-group') || Number(n.querySelector('[data-title-ref]').getAttribute('data-title-ref').slice(6))));
-    const start = (motion) => {
-      const p = load({ motion });
-      const dates = ['b1', 'b2', 'b3'];
-      const list = [p.grid.group('b1', 'Picks of b1'), p.card(1), p.card(2), p.grid.group('b2', 'Picks of b2'), p.card(3)];
-      p.grid.open(p.opts({ total: null, cards: list, next: 'n', fetchPage: () => Promise.resolve({ cards: [p.grid.group('b3', 'Picks of b3'), p.card(4)], next: null }),
-        sort: { label: 'Jump to', value: 'b1', jump: true, options: dates.map((id) => ({ id, label: id })) } }));
-      p.take = (n) => p.grid.take(p.doc.querySelectorAll('.watch-all .watch-card').find((c) => c.querySelector('[data-title-ref="movie-' + n + '"]')), '.watch-card__link');
-      p.seq = () => seq({ grid: p.all() });
-      p.jumps = () => { click(p.doc, p.doc.querySelector('#watch-all-sort')); const ids = p.doc.querySelectorAll('#watch-all-menu [data-value]').map((i) => i.getAttribute('data-value')); p.key('Escape'); return ids; };
-      return p;
-    };
-    const p = start();
-    const took = [p.take(2)];
-    const one = p.seq();
-    pressSort(p, 'b1'); // named until the date has gone
-    took.push(p.take(1));
-    const gone = { label: label(p) };
-    took.push(p.take(3));
-    gone.seq = p.seq();
-    await settle();
-    const loaded = { seq: p.seq(), jumps: p.jumps() };
-    const sort = p.doc.querySelector('#watch-all-sort');
-    const alone = (setup) => {
-      setup();
-      const before = p.doc.activeElement;
-      const last = p.take(4);
-      const now = { none: p.seq(), hidden: !!sort.hidden, menu: p.doc.querySelector('#watch-all-menu').classList.contains('is-open'), focus: p.focus(), kept: p.doc.activeElement === before };
-      last.undo();
-      return { ...now, back: !!sort.hidden };
-    };
-    const out = { one, gone, loaded,
-      onButton: alone(() => sort.focus()),
-      inMenu: alone(() => { click(p.doc, sort); p.doc.querySelector('#watch-all-menu .watch-keep-menu__item').focus(); }),
-      elsewhere: alone(() => p.doc.querySelector('.watch-all__back').focus()) };
-    took[2].undo();
-    took[1].undo();
-    out.first = p.seq();
-    took[0].undo();
-    out.back = { seq: p.seq(), jumps: p.jumps() };
-    const q = start(true);
-    q.finish();
-    const line = q.doc.querySelector('.grid-group[data-group="b2"]');
-    const undo = q.take(3).undo;
-    out.fades = line.classList.contains('is-gone') && q.anims.some((a) => a.node === line && a.frames[1].opacity === 0);
-    q.finish();
-    out.faded = q.doc.body.contains(line);
-    undo();
-    q.finish();
-    out.seen = [q.seq().slice(0, 5), line.hasAttribute('inert'), line.className, line.style.top + line.style.width + line.style.paddingTop];
-    return out;
-  },
-
-  // A pick that had left its row as See all opened: back, it stands at its place under its date, whatever has been taken out of
-  // the grid, and so of the row, since; then that comes back too, each with one line of its date. *more*: a page to come.
-  async bringsDated() {
-    const go = (row, gridOf, n, takes = [], more = {}) => {
-      const p = load({ cards: row.map((r) => r[0]) });
+  // A card that had left its row as the grid opened: back, it stands after the card before it in the row, or first,
+  // whatever has been taken out of the grid, and so of the row, since. With nothing in the grid yet, the first page has it.
+  async bringsPlaced() {
+    const go = (row, inGrid, n, takes = [], more = {}) => {
+      const p = load({ cards: row });
       const scroller = p.rows[0].querySelector('.watch-row__scroll');
       const order = scroller.children;
       const cardIn = (nodes, id) => nodes.find((c) => c.querySelector('[data-title-ref="movie-' + id + '"]'));
-      const places = {};
-      const tag = (c, id, batch, at) => { c.setAttribute('data-batch', batch); c.setAttribute('data-place', at); };
-      row.forEach(([id, batch], i) => { places[id] = row.slice(0, i).filter((r) => r[1] === batch).length; tag(order[i], id, batch, places[id]); });
-      const line = (c) => p.grid.group(c.getAttribute('data-batch'), c.getAttribute('data-batch'));
-      const make = (g) => { if (typeof g === 'string') return p.grid.group(g, g); const c = p.card(g[0]); tag(c, g[0], g[1], places[g[0]] || 0); return c; };
       const rowBack = (id) => { const c = cardIn(order, id); scroller.insertBefore(c, order.slice(order.indexOf(c)).find((o) => o !== c && o.parentNode === scroller) || null); return c; };
       cardIn(order, n).remove();
-      p.grid.open(p.opts({ total: null, cards: gridOf.map(make), line, dates: () => ['a', 'b', 'c', 'd'], fetchPage: () => new Promise(() => {}), ...more }));
+      p.grid.open(p.opts({ total: null, cards: inGrid.map(p.card), place: true, fetchPage: () => new Promise(() => {}), ...more }));
       const grid = p.doc.querySelector('.watch-all .watch-grid');
-      const seq = () => grid.children.filter((c) => !c.classList.contains('watch-card--skel')).map((c) => c.getAttribute('data-group') || Number(c.querySelector('[data-title-ref]').getAttribute('data-title-ref').slice(6)));
-      const taken = takes.map((id) => { const t = p.grid.take(cardIn(grid.children, id), '.watch-card__link'); cardIn(order, id).remove(); return () => { t.undo(); p.grid.bring(rowBack(id)); }; });
+      const seq = () => grid.children.filter((c) => !c.classList.contains('watch-card--skel')).map((c) => Number(c.querySelector('[data-title-ref]').getAttribute('data-title-ref').slice(6)));
+      // Taken out of the grid, a card stays in its row (watch/keep.js).
+      const taken = takes.map((id) => p.grid.take(cardIn(grid.children, id), '.watch-card__link').undo);
       const twin = p.grid.bring(rowBack(n));
       const out = [!!twin && twin === cardIn(grid.children, n), seq()];
       taken.forEach((undo) => undo());
       return out.concat([seq()]);
     };
-    const row = [[1, 'a'], [2, 'a'], [3, 'a'], [4, 'b'], [5, 'c']];
     return {
-      middle: go(row, ['a', [1, 'a'], [3, 'a'], 'b', [4, 'b'], 'c', [5, 'c'], 'd', [6, 'd']], 2),
-      firstOfDate: go(row, ['a', [2, 'a'], [3, 'a'], 'b', [4, 'b']], 1),
-      aloneFirst: go([[1, 'a'], [4, 'b']], ['b', [4, 'b']], 1),
-      aloneBetween: go(row, ['a', [1, 'a'], [2, 'a'], [3, 'a'], 'c', [5, 'c']], 4),
-      aloneLast: go(row, ['a', [1, 'a'], [2, 'a'], [3, 'a'], 'b', [4, 'b']], 5, [4], { next: 'd' }),
-      aloneAfterTaken: go(row, ['a', [1, 'a'], [2, 'a'], [3, 'a'], 'c', [5, 'c']], 4, [3, 5]),
-      dateTaken: go(row, ['a', [1, 'a'], [3, 'a'], 'b', [4, 'b']], 2, [1, 3]),
-      dateTakenBack: go(row, ['a', [1, 'a'], [3, 'a'], 'b', [4, 'b']], 2, [3, 1]),
-      onlyMarkOfDate: go([[9, 'a'], [1, 'b'], [2, 'b'], [5, 'c']], ['a', [9, 'a'], 'b', [2, 'b'], 'c', [5, 'c']], 1, [2]),
-      afterAMark: go([[1, 'a'], [3, 'a'], [4, 'b'], [5, 'c']], ['a', [1, 'a'], [3, 'a'], 'c', [5, 'c']], 4, [3]),
-      allOut: go([[1, 'a'], [2, 'b']], ['b', [2, 'b']], 1, [2]),
-      toCome: go(row, ['a', [1, 'a'], [2, 'a'], [3, 'a']], 4, [], { next: 'b' }),
+      middle: go([1, 2, 3, 4], [1, 3, 4], 2),
+      first: go([1, 2, 3], [2, 3], 1),
+      last: go([1, 2, 3], [1, 2], 3),
+      afterTaken: go([1, 2, 3, 4], [1, 2, 4], 3, [2]),
+      beforeTaken: go([1, 2, 3], [1, 3], 2, [3]),
+      allOut: go([1, 2], [2], 1, [2]),
+      toCome: go([1, 2], [], 1, [], { next: 'b' }),
     };
   },
 

@@ -343,6 +343,26 @@ def _cache_scores(conn, *rows):
     conn.commit()
 
 
+def _portrait(
+    conn, lane, user="amy-secret", made_at="2026-06-01", with_history=1, anchors=(), lanes=1
+):
+    """A stored taste portrait for *user* of *lanes* lanes, each named *lane*."""
+    one = {"name": lane, "share": 100 // lanes, "anchors": list(anchors), "loves": "Slow tension"}
+    portrait = {
+        "lanes": [one] * lanes,
+        "avoid": [],
+        "stretch": {"appetite": "some", "note": ""},
+        "summary": "You like slow tension.",
+    }
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, with_history)"
+        " VALUES (?, ?, 'x', ?, ?) ON CONFLICT (user_id) DO UPDATE SET"
+        " portrait = excluded.portrait, made_at = excluded.made_at",
+        (_id(conn, user), json.dumps(portrait), made_at, with_history),
+    )
+    conn.commit()
+
+
 def _six(model):
     model.items = [{"phrase": f"quiet heist number {n}"} for n in range(8)]
 
@@ -580,6 +600,56 @@ class TestPrivacy:
 
         played = model.prompts[-1].split("<UNTRUSTED_DATA>\n")[1]
         assert '"played": ["Nine Locks", "Marked Heist"]' in played
+
+    def test_a_personal_question_carries_the_askers_portrait_and_nobody_elses(
+        self, people, model, conn
+    ):
+        _rate(conn, 4, 2, "Amys Love")
+        _portrait(conn, "Coastal noir")
+        _portrait(conn, "Space opera", user="bob-secret")
+        _ask(people["amy"], q="films I would like")
+
+        prompt = model.prompts[-1]
+        assert "Coastal noir" in prompt and "<END_TASTE_PORTRAIT>" in prompt
+        assert "Space opera" not in prompt
+
+    def test_a_question_not_about_the_asker_still_weighs_their_portrait(self, amy, model, conn):
+        _rate(conn, 4, 2, "Amys Love")
+        _portrait(conn, "Coastal noir")
+        _ask(amy)
+
+        assert "Coastal noir" in model.prompts[-1]
+
+    def test_with_history_off_no_portrait_is_sent(self, amy, model, conn):
+        # Even one made before any history was kept.
+        _portrait(conn, "Coastal noir", with_history=0)
+        amy.put(f"{BASE}/history", json={"enabled": False})
+        _ask(amy, q="films I would like")
+
+        assert "Coastal noir" not in model.prompts[-1]
+
+    def test_a_long_portrait_is_held_to_its_cap(self, amy, model, conn):
+        anchors = [f"Part {n} " + "of the harbour keepers " * 7 for n in range(6)]
+        _portrait(conn, "Coastal noir", anchors=anchors, lanes=7)
+        _ask(amy, q="films I would like")
+
+        prompt = model.prompts[-1]
+        start = prompt.index("The block between <BEGIN_TASTE_PORTRAIT>")
+        end = prompt.rindex("<END_TASTE_PORTRAIT>") + len("<END_TASTE_PORTRAIT>")
+        assert "Coastal noir" in prompt[start:end]
+        assert end - start <= answers.PORTRAIT_MAX_LEN
+        assert prompt.count("<END_TASTE_PORTRAIT>") == 2
+
+    def test_a_new_portrait_has_a_personal_question_asked_afresh(self, amy, model, conn):
+        model.items = [_title("Alibi")]
+        _portrait(conn, "Coastal noir")
+        _ask(amy, q="films I would like")
+        _ask(amy, q="films I would like")
+        assert len(model.prompts) == 1
+
+        _portrait(conn, "Space opera", made_at="2026-06-08")
+        _ask(amy, q="films I would like")
+        assert len(model.prompts) == 2 and "Space opera" in model.prompts[-1]
 
     def test_with_history_off_only_the_question_is_sent(self, amy, model, conn):
         _search(amy, "amys search")
