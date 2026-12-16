@@ -196,6 +196,8 @@ def test_the_settings_page_is_given_each_providers_refusal_the_choice_and_this_m
     assert page["ai_provider_name"] == "Claude"
     assert page["ai_usage"]["anthropic"]["calls"] == 1
     assert page["ai_usage"]["anthropic"]["cost_usd"] == pytest.approx(4.0)
+    # The admin signed in, so is active, but has played nothing: picks are made for no one yet.
+    assert (page["ai_people"], page["ai_active_people"], page["ai_picks_people"]) == (1, 1, 0)
 
 
 def test_with_nothing_chosen_the_settings_page_says_openai(client):

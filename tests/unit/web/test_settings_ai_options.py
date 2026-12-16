@@ -18,15 +18,15 @@ HARNESS = Path(__file__).parent / "js" / "settings_ai_options_harness.js"
 _ENV = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
 
 
-def _section(settings: dict) -> str:
+def _section(settings: dict, picks_people: int = 2) -> str:
     return _ENV.get_template("settings/_sec_general.html").render(
-        settings=settings, timezones=[], ai_people=2
+        settings=settings, timezones=[], ai_people=2, ai_picks_people=picks_people
     )
 
 
-def _run(scenario: str, settings: dict | None = None) -> dict:
+def _run(scenario: str, settings: dict | None = None, picks_people: int = 2) -> dict:
     parser = _Spec()
-    parser.feed(_section(settings or {}))
+    parser.feed(_section(settings or {}, picks_people))
     result = subprocess.run(
         ["node", str(HARNESS), scenario],
         input=json.dumps(parser.root),
@@ -124,6 +124,23 @@ def test_switching_ai_recommendations_off_shuts_the_picks_and_says_the_search_co
         " At most $6.00 if everyone uses every daily question.",
     }
     assert out["on"] == {"shut": False, "inert": False}
+
+
+def test_the_cost_says_whom_picks_are_priced_for_only_when_fewer_than_everyone() -> None:
+    assert "priced for" not in _run("cost")["cost"]
+    some = _run("cost", picks_people=1)["cost"]
+    assert "Picks are priced for 1 of the 2 people: those who used mediaman in the last 14" in some
+    assert "at least 5 titles" in some
+    assert "No one gets picks yet" in _run("cost", picks_people=0)["cost"]
+
+
+def test_the_most_says_it_holds_the_web_searches_and_that_openai_sets_them_no_limit() -> None:
+    out = _run("cost")
+    assert "web searches" not in out["cost"]
+    assert out["claude"].endswith(
+        "At most $9.00 if everyone uses every daily question and refresh, web searches included."
+    )
+    assert "At most about $9.00" in out["openai"] and "OpenAI sets no limit" in out["openai"]
 
 
 def test_how_often_picks_are_made_is_chosen_and_the_line_says_what_happens() -> None:

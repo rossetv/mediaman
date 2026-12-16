@@ -112,6 +112,25 @@ const scenarios = {
       ['ai_phrases', '12']].forEach(([id, n]) => p.type(id, n));
     return { before, picks, most: p.ai.estimate() };
   },
+  // Three people can sign in, of whom picks are made for three, then one; then web search on.
+  people(spec) {
+    const p = load(['div', {}, spec, ['div', { id: 'aio', 'data-people': '3', 'data-picks-people': '3' }]]);
+    const all = p.ai.estimate();
+    p.$('aio').setAttribute('data-picks-people', '1');
+    const one = p.ai.estimate();
+    p.$('openai_web_search_enabled').value = 'true';
+    return { all, one, web: p.ai.estimate() };
+  },
+  // Three people can sign in, all active, then one, then none: search as usual is for them alone.
+  active(spec) {
+    const p = load(['div', {}, spec, ['div', { id: 'aio', 'data-people': '3', 'data-active-people': '3' }]]);
+    const all = p.ai.estimate();
+    p.$('aio').setAttribute('data-active-people', '1');
+    const one = p.ai.estimate();
+    p.$('aio').setAttribute('data-active-people', '0');
+    p.type('ai_questions_per_day', p.$('ai_questions_per_day').value);
+    return { all, one, none: p.ai.estimate(), row: p.rows().search[1] };
+  },
   // OpenAI answers with its saved key; Claude is chosen with none, then given one, then not.
   switching(spec) {
     const p = load(spec);

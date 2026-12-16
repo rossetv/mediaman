@@ -157,7 +157,7 @@
     {% set every_days = [1, 3, 7] %}
     {% set every = settings.get('ai_picks_every_days', 1) | int %}
     {% if every not in every_days %}{% set every = 1 %}{% endif %}
-    <div class="aio" id="aio" data-people="{{ ai_people or 1 }}">
+    <div class="aio" id="aio" data-people="{{ ai_people or 1 }}" data-active-people="{{ ai_active_people or 0 }}" data-picks-people="{{ ai_picks_people or 0 }}">
       <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks"{% if not sugg_on %} inert{% endif %}><div>
         <div class="aio-hd">
           <h4 class="aio-lbl">Picks</h4>

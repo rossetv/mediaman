@@ -1541,16 +1541,17 @@ def test_storage_evicted_download_is_a_short_button_and_full_history_opens_the_e
             "/history?action=evictions"
         )
         button = page.locator("#space-evicted .space-item .space-go").first
-        assert _text(page, "#space-evicted .space-item .space-go") == "Download"
+        assert _text(page, "#space-evicted .space-item .space-go") == "Re-download"
         title = button.evaluate(
             "b => b.closest('.space-item').querySelector('.space-item__title').textContent"
         )
-        assert button.get_attribute("aria-label") == f"Download {title} again"
+        assert button.get_attribute("aria-label") == f"Re-download {title}"
         # It sizes to its word, and sits inside its row.
         box = button.bounding_box()
         row = button.locator("xpath=..").bounding_box()
         assert box is not None and row is not None
-        assert box["width"] < 120
+        assert box["width"] < 140
+        assert box["height"] <= 44  # one line, still a pill
         assert box["x"] + box["width"] <= row["x"] + row["width"] + 1
     finally:
         capture.close(page)
@@ -1592,7 +1593,7 @@ def test_storage_a_download_s_button_keeps_one_width_through_every_step_so_the_t
         # From the press on, one width: no step moves the title beside it or where it is cut.
         assert len(set(seen.values())) == 1, seen
         # At rest it is the short button, and never wider than the steps it makes room for.
-        assert idle[0] < 120 and idle[0] <= seen["Queued"][0], (idle, seen)
+        assert idle[0] < 140 and idle[0] <= seen["Queued"][0], (idle, seen)
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
         capture.close(page)

@@ -56,7 +56,7 @@ OPENAI: tuple[Model, ...] = (
         output=40.00,
         cache_read=0.40,
         efforts=_LOW_TO_MAX,
-        picks_output=11_500,
+        picks_output=24_000,
     ),
     Model(
         id="gpt-6.2-sol",
@@ -70,7 +70,7 @@ OPENAI: tuple[Model, ...] = (
         output=10.00,
         cache_read=0.10,
         efforts=_LOW_TO_MAX,
-        picks_output=3_850,
+        picks_output=8_100,
     ),
     Model(
         id="gpt-6.1-terra",
@@ -84,7 +84,7 @@ OPENAI: tuple[Model, ...] = (
         output=5.00,
         cache_read=0.05,
         efforts=EFFORT_LEVELS,
-        picks_output=3_300,
+        picks_output=6_950,
     ),
     Model(
         id="gpt-6-luna",
@@ -98,7 +98,7 @@ OPENAI: tuple[Model, ...] = (
         output=0.50,
         cache_read=0.01,
         efforts=EFFORT_LEVELS,
-        picks_output=2_950,
+        picks_output=6_200,
     ),
 )
 
@@ -115,7 +115,7 @@ ANTHROPIC: tuple[Model, ...] = (
         output=40.00,
         cache_read=0.20,
         efforts=_LOW_TO_MAX,
-        picks_output=11_500,
+        picks_output=24_000,
         fallbacks=True,
     ),
     Model(
@@ -130,7 +130,7 @@ ANTHROPIC: tuple[Model, ...] = (
         output=20.00,
         cache_read=0.20,
         efforts=_LOW_TO_MAX,
-        picks_output=9_500,
+        picks_output=20_000,
         fallbacks=True,
     ),
     Model(
@@ -145,7 +145,7 @@ ANTHROPIC: tuple[Model, ...] = (
         output=10.00,
         cache_read=0.10,
         efforts=_LOW_TO_MAX,
-        picks_output=3_850,
+        picks_output=8_100,
         fallbacks=True,
     ),
     Model(
@@ -160,7 +160,7 @@ ANTHROPIC: tuple[Model, ...] = (
         output=0.50,
         cache_read=0.01,
         efforts=_LOW_TO_MAX,
-        picks_output=2_950,
+        picks_output=6_200,
     ),
 )
 

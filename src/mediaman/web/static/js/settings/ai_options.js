@@ -175,16 +175,27 @@
     line.textContent = '';
     if (!cost) return;
     var picks = ($('suggestions_enabled') || {}).value !== 'false';
-    var search = cost.search > 0;
+    var search = cost.searchMost > 0;
     function fig(n) { var b = document.createElement('b'); b.textContent = money(n); return b; }
     if (!picks && !search) { line.append('With these settings, nothing: picks and the AI in search are off.'); return; }
     if (picks && search) line.append('With these settings, about ', fig(cost.picks + cost.search), ' a month: ', money(cost.picks), ' for picks and ', money(cost.search), ' for search.');
     else if (picks) line.append('With these settings, about ', fig(cost.picks), ' a month for picks. The AI in search is off.');
     else line.append('With these settings, about ', fig(cost.search), ' a month for search.');
+    var all = parseInt(root.getAttribute('data-people'), 10);
+    var got = parseInt(root.getAttribute('data-picks-people'), 10);
+    if (picks && got >= 0 && got < all) {
+      var whom = 'who used mediaman in the last 14 days and have played at least 5 titles.';
+      line.append(got ? ' Picks are priced for ' + got + ' of the ' + all + ' people: those ' + whom
+        : ' No one gets picks yet: they go to people ' + whom);
+    }
     var most = (picks ? cost.picksMost : 0) + (search ? cost.searchMost : 0);
     var more = document.createElement('span');
     more.className = 'aio-cost-most';
-    more.textContent = ' At most ' + money(most) + ' if everyone uses every daily question' + (picks ? ' and refresh.' : '.');
+    var words = ' if everyone uses every daily question' + (picks ? ' and refresh' : '');
+    // Claude's searches in a run have a cap; OpenAI's have none, so its most is a guess.
+    if (!picks || !cost.web) more.textContent = ' At most ' + money(most) + words + '.';
+    else if (cost.provider === 'anthropic') more.textContent = ' At most ' + money(most) + words + ', web searches included.';
+    else more.textContent = ' At most about ' + money(most) + words + ', with 10 web searches a scan: OpenAI sets no limit on them.';
     line.append(more);
   }
 
@@ -236,7 +247,7 @@
     ['click', 'keydown'].forEach(function (type) {
       document.addEventListener(type, function (e) {
         if (e.target && e.target.closest && e.target.closest('[data-target="suggestions_enabled"]')) { drawPicks(); drawCost(); }
-        else if (e.target && e.target.closest && e.target.closest('.ai2-dlg, .ai2-prov')) drawCost();
+        else if (e.target && e.target.closest && e.target.closest('.ai2-dlg, .ai2-prov, [data-target="openai_web_search_enabled"]')) drawCost();
       });
     });
     drawAll();

@@ -64,12 +64,16 @@
      titles of history. The shared picks read 5,700 over their two calls. An answer in search reads 440
      tokens and writes 1,300 with 24 titles. A phrase writes about 40. */
   var MONTH = {
-    picks: { tokensIn: 20400, historyIn: 1200, sharedIn: 5700, tokensOut: 2350, base: 'medium' },
+    picks: { tokensIn: 20400, historyIn: 1200, sharedIn: 5700, tokensOut: 4950, base: 'medium' },
     search: { tokensIn: 440, tokensOut: 1300, base: 'low' },
   };
   // What a run writes beside the first call's picks_output: the mix call and the odd second ask.
   var MIX_OUT = 0.4;
   var PHRASE_OUT = 40;
+  /* With web search on, the shared picks of each scan search the web: Claude may search 10 times
+     in a run, and a run usually takes about half. Each search costs a fee, the same with both
+     providers, and the pages it finds are read as input. */
+  var WEB = { searches: 5, most: 10, fee: 10 / 1000, readEach: 4000 };
   var WEEKS_A_MONTH = 52 / 12;
   /* A month of a person's use, as is usual: about 75 questions in search, the day's phrases, and new
      picks asked for every other time they may. At most, a person asks three times a day. */
@@ -134,6 +138,17 @@
     var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-people'), 10);
     return n > 0 ? n : 1;
   }
+  // Who picks are made for; everyone who can sign in on a page that does not say.
+  function picksPeople() {
+    var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-picks-people'), 10);
+    return n >= 0 ? n : people();
+  }
+  // Who used mediaman lately; everyone who can sign in on a page that does not say.
+  function activePeople() {
+    var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-active-people'), 10);
+    return n >= 0 ? n : people();
+  }
+  function webOn() { return ($('openai_web_search_enabled') || {}).value === 'true'; }
   function scansAMonth() {
     var day = $('scan_day');
     var days = day ? String(day.value).split(',').filter(function (d) { return d.trim(); }).length : 1;
@@ -142,9 +157,11 @@
 
   /* An estimate in US dollars of a month of *job* on *m* at *effort*, with the settings on the page:
      as people usually use it, or with *most*, if everyone used every daily question and refresh.
-     Picks: after each weekly email's scan, the new and popular ones; each person's own as often as
-     the page says, taking their watching to change in between, up to the people a day served; and
-     those people ask for. Search: each person's questions and the day's phrases. */
+     Picks: after each weekly email's scan, the new and popular ones, with the web searched if it
+     is on; each person's own, for those picks are made for, as often as the page says, taking
+     their watching to change in between, up to the people a day served; and those people ask for.
+     Search: the questions and the day's phrases of each person active lately, or at most of
+     everyone. */
   function monthly(m, job, effort, most) {
     var j = MONTH[job];
     var think = (EFFORT[effort] || EFFORT[j.base]).mult / EFFORT[j.base].mult;
@@ -154,19 +171,23 @@
       var asked = Math.min(60, Math.max(30, 2 * use('ai_picks_per_person')));
       var out = (m.picks_output || j.tokensOut) * (asked / 30 + MIX_OUT);
       var every = [1, 3, 7].indexOf(use('ai_picks_every_days')) === -1 ? USE.ai_picks_every_days : use('ai_picks_every_days');
-      var made = Math.min(people() * month / every, use('ai_people_per_scan') * month);
+      var made = Math.min(picksPeople() * month / every, use('ai_people_per_scan') * month);
       var own = j.tokensIn + j.historyIn * (use('ai_history_titles') / USE.ai_history_titles - 1);
-      var asksMost = Math.min(use('ai_refreshes_per_day'), people() * TRIES_A_DAY) * month;
+      var asksMost = Math.min(use('ai_refreshes_per_day'), picksPeople() * TRIES_A_DAY) * month;
       var asks = most ? asksMost
-        : Math.min(asksMost, people() * month / (ASKS_EVERY_OTHER * Math.max(1, use('ai_refresh_every_days'))));
-      return cost(scansAMonth(), j.sharedIn, out) + cost(made + asks, own, out);
+        : Math.min(asksMost, picksPeople() * month / (ASKS_EVERY_OTHER * Math.max(1, use('ai_refresh_every_days'))));
+      var searches = webOn() ? (most ? WEB.most : WEB.searches) : 0;
+      var web = scansAMonth() * searches * (WEB.fee + WEB.readEach * m.input / 1e6);
+      return cost(scansAMonth(), j.sharedIn, out) + web + cost(made + asks, own, out);
     }
     var everyone = use('ai_everyone_per_day');
     if (!use('ai_questions_per_day') || !everyone) return 0;
-    var phrasesADay = use('ai_phrases') ? Math.min(people(), everyone) : 0;
+    // Someone who does not come by asks nothing; at most, everyone who can sign in does.
+    var who = most ? people() : activePeople();
+    var phrasesADay = use('ai_phrases') ? Math.min(who, everyone) : 0;
     var phrases = phrasesADay * month;
-    var answersMost = Math.min(people() * use('ai_questions_per_day'), everyone - phrasesADay) * month;
-    var answers = most ? answersMost : Math.min(answersMost, people() * QUESTIONS_A_MONTH);
+    var answersMost = Math.min(who * use('ai_questions_per_day'), everyone - phrasesADay) * month;
+    var answers = most ? answersMost : Math.min(answersMost, who * QUESTIONS_A_MONTH);
     return cost(answers, j.tokensIn, j.tokensOut * use('ai_answer_titles') / USE.ai_answer_titles) +
       cost(phrases, j.tokensIn, PHRASE_OUT * (use('ai_phrases') + 2));
   }
@@ -180,7 +201,8 @@
   function perMonth(job, m, effort) {
     var n = monthly(m, job, effort);
     if (job !== 'search') return aMonth(n);
-    return n ? aMonth(n) + ', at most ' + money(monthly(m, job, effort, true)) : 'off';
+    var top = monthly(m, job, effort, true);
+    return top ? aMonth(n) + ', at most ' + money(top) : 'off';
   }
   function per(n) { return '$' + (n % 1 ? n.toFixed(2) : String(n)); }
 
@@ -657,7 +679,7 @@
     });
     var web = $('ai-web');
     // After toggles.js, which flips the switch on its own element first.
-    if (web) ['click', 'keydown'].forEach(function (type) { web.addEventListener(type, drawMore); });
+    if (web) ['click', 'keydown'].forEach(function (type) { web.addEventListener(type, function () { drawMore(); drawRows(false); }); });
     draw();
   }
 
@@ -677,6 +699,8 @@
         search: monthly(search.model, 'search', search.effort),
         picksMost: monthly(picks.model, 'picks', picks.effort, true),
         searchMost: monthly(search.model, 'search', search.effort, true),
+        provider: shown,
+        web: webOn(),
       };
     },
 

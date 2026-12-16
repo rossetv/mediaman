@@ -2926,11 +2926,11 @@
     if (!it.redownload) return li;
     var b = el('button', 'btn btn--sm btn--secondary space-redo space-go');
     b.type = 'button';
-    b.setAttribute('aria-label', 'Download ' + name + ' again');
+    b.setAttribute('aria-label', 'Re-download ' + name);
     var fill = el('i', 'space-go__fill');
     fill.setAttribute('aria-hidden', 'true');
     var sayIt = el('span', 'space-go__say');
-    add(sayIt, MM.dom.icon('i-download'), el('span', '', 'Download'));
+    add(sayIt, MM.dom.icon('i-download'), el('span', '', 'Re-download'));
     sayIt.__said = sayIt.textContent;
     add(b, fill, sayIt);
     li.append(b);

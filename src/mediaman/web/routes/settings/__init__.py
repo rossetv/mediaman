@@ -30,6 +30,7 @@ from mediaman.services.ai.options import option
 from mediaman.services.ai.usage import month_usage
 from mediaman.services.infra import ConfigDecryptError
 from mediaman.services.openai import client as openai_client
+from mediaman.services.openai.recommendations.personal import active_people, picks_people
 from mediaman.web.auth.middleware import resolve_admin_page_session
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings
@@ -149,8 +150,11 @@ def settings_page(request: Request) -> Response:
             "ai_spent": spent(conn, now_utc()),
             "ai_budget_warns": warns(conn, now_utc()),
             "ai_resumes": until_text(next_month(now_utc())),
-            # Who the estimate of a month's AI use counts: everyone who can sign in.
+            # Who the estimate of a month's AI use counts: for search those active lately, and
+            # at most everyone who can sign in; for picks those they would be made for.
             "ai_people": conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0],
+            "ai_active_people": len(active_people(conn, now_utc())),
+            "ai_picks_people": len(picks_people(conn, now_utc())),
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

@@ -91,7 +91,7 @@ def test_choosing_a_provider_with_no_key_keeps_the_one_saved_until_a_key_is_type
 def test_each_job_s_row_names_its_model_effort_and_a_month_s_estimate() -> None:
     out = _run("switching", OPENAI_IN_USE)
     assert out["first"]["rows"] == {
-        "picks": ["GPT-6.2 Sol · Medium thinking", "about $3.33 a month"],
+        "picks": ["GPT-6.2 Sol · Medium thinking", "about $5.50 a month"],
         "search": ["GPT-6.1 Terra · Low thinking", "about $0.58 a month, at most $4.23"],
     }
     # The rows follow the provider chosen, with its own defaults.
@@ -102,17 +102,17 @@ def test_each_job_s_row_names_its_model_effort_and_a_month_s_estimate() -> None:
 def test_the_estimate_follows_the_ai_options_the_people_and_the_weekly_email_s_days() -> None:
     out = _run("estimate", OPENAI_IN_USE)
     # One person with new picks each day and one email a week, as the page holds none of them.
-    assert out["before"]["picks"][1] == "about $3.33 a month"
+    assert out["before"]["picks"][1] == "about $5.50 a month"
     # Three people with new picks each day, two emails a week, 20 kept of 40 asked, 100 titles
     # of history, and each asking for new picks every other week; search off.
     assert out["more"] == {
-        "picks": ["GPT-6.2 Sol · Medium thinking", "about $11 a month"],
+        "picks": ["GPT-6.2 Sol · Medium thinking", "about $19 a month"],
         "search": ["GPT-6.1 Terra · Low thinking", "off"],
     }
     # With no refreshes a day, only the picks made on their own.
-    assert out["noAsking"] == "about $11 a month"
+    assert out["noAsking"] == "about $18 a month"
     # New picks once a week cost about a seventh of daily ones, beside the shared picks.
-    assert out["weekly"] == "about $2.09 a month"
+    assert out["weekly"] == "about $3.68 a month"
     # 75 questions a person a month, 30 titles each, and no phrases; at most, every question
     # three people may ask a day.
     assert out["search"] == "about $1.93 a month, at most $15"
@@ -129,6 +129,34 @@ def test_at_the_most_of_each_number_the_estimate_grows_with_what_is_asked() -> N
     assert most["picks"] > picks["picks"] and most["picksMost"] > picks["picksMost"]
     assert most["search"] > before["search"] * 1.5
     assert most["searchMost"] > before["searchMost"] * 1.5
+
+
+def test_picks_are_priced_for_those_they_are_made_for_and_search_for_everyone() -> None:
+    out = _run("people", OPENAI_IN_USE)
+    all_, one = out["all"], out["one"]
+    assert one["picks"] < all_["picks"] * 0.6 and one["picksMost"] < all_["picksMost"]
+    assert (one["search"], one["searchMost"]) == (all_["search"], all_["searchMost"])
+
+
+def test_search_as_usual_is_priced_for_the_active_people_and_at_most_for_everyone() -> None:
+    out = _run("active", OPENAI_IN_USE)
+    all_, one, none = out["all"], out["one"], out["none"]
+    assert round(one["search"] * 3, 6) == round(all_["search"], 6)
+    assert one["searchMost"] == all_["searchMost"] == none["searchMost"]
+    # No one active runs no searches, but search is still on, with its most.
+    assert none["search"] == 0
+    assert out["row"].startswith("under 1¢ a month, at most $")
+
+
+def test_web_search_adds_its_fee_and_the_pages_read_to_each_scan_s_shared_picks() -> None:
+    out = _run("people", OPENAI_IN_USE)
+    one, web = out["one"], out["web"]
+    # One scan a week on GPT-6.2 Sol: five searches usually, ten at most, each $0.01 and 4,000
+    # tokens read at $2 a million.
+    scans = 52 / 12
+    assert round(web["picks"] - one["picks"], 4) == round(scans * 5 * 0.018, 4)
+    assert round(web["picksMost"] - one["picksMost"], 4) == round(scans * 10 * 0.018, 4)
+    assert web["search"] == one["search"]
 
 
 def test_with_no_key_the_card_asks_for_one_and_names_no_provider_in_use() -> None:

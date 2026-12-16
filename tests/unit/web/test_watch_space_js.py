@@ -217,7 +217,7 @@ def test_a_title_an_admin_deleted_since_the_press_leaves_the_list_unannounced():
 
 
 def test_a_refused_download_again_puts_the_button_back_and_says_so():
-    assert _run("againRefused") == {"button": "Download", "toast": "error"}
+    assert _run("againRefused") == {"button": "Re-download", "toast": "error"}
 
 
 def test_however_fast_kinds_are_chosen_the_panel_ends_showing_the_last_one_with_its_link():
