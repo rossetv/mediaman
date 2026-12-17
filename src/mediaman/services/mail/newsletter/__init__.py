@@ -140,8 +140,9 @@ def send_newsletter(
 
     With *mark_notified* this is the weekly mail: its window runs from when the last one went,
     and once this week's has gone a later one before the next slot goes only to those it
-    missed. A person's goes only when something in it is new for them, and to someone mediaman
-    knows nothing of yet only once (see ``worth_sending``). Without it (an admin's send to
+    missed. A person's goes only when something in it is new for them (see ``worth_sending``);
+    someone mediaman knows nothing of yet, while picks can be made, is asked to the check-in
+    once, by whichever send reaches them first. Without it (an admin's send to
     chosen recipients) it covers the last 7 days and goes to everyone named whose mail would
     not be empty, leaving the weekly record alone.
 
@@ -170,12 +171,14 @@ def send_newsletter(
         return SendResult()
     since = week.since
 
+    from mediaman.services.ai.call import key_state
     from mediaman.services.arr.build import build_sonarr_from_db
     from mediaman.services.infra import get_bool_setting
     from mediaman.services.media_meta.tmdb import TmdbClient
 
     own_picks: dict[str, list[NewsletterRecItem]] = {}
-    if get_bool_setting(conn, "suggestions_enabled", default=True):
+    picks_on = get_bool_setting(conn, "suggestions_enabled", default=True)
+    if picks_on:
         own_picks = load_own_picks(
             conn,
             recipient_emails,
@@ -199,6 +202,7 @@ def send_newsletter(
         trending=trending(answers, library, base_url=base_url, secret_key=secret_key),
         calendar=read_calendar(build_sonarr_from_db(conn, secret_key), since, now),
         picks=own_picks,
+        can_invite=picks_on and key_state(conn, secret_key) == "ok",
         invited=read_invited(conn),
         base_url=base_url,
         secret_key=secret_key,
@@ -221,10 +225,11 @@ def send_newsletter(
                 for e in successfully_sent
             },
         )
-        if invited:
-            write_invited(conn, invited)
         # An admin's send is recorded by the route that asked for it.
         security_event(conn, event="newsletter.sent", detail={"sent_to": len(successfully_sent)})
+
+    if invited:
+        write_invited(conn, invited)
 
     logger.info(
         "newsletter.sent",

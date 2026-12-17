@@ -130,7 +130,7 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 {%- endif %}
 {#- Recommended for you: the person's own new picks, the best first, each with its reason. -#}
 {%- if picks or more_picks %}
-{%- set sub %}<span aria-hidden="true" style="color:{{ ai }}">✦</span>&nbsp; New this week, picked from what you watch, the best first{% endset %}
+{%- set sub %}<span aria-hidden="true" style="color:{{ ai }}">✦</span>&nbsp; New {{ window }}, picked from what you watch, the best first{% endset %}
 {{ section("Recommended for you",sub) }}
 {%- if picks %}
 {% call row("6px 24px 0") -%}
@@ -158,8 +158,13 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 {%- endif %}
 {#- What they asked for that arrived and they have not watched. -#}
 {%- if week.asked %}
-{{ section("You asked for these", number(week.asked|length)|capitalize ~ " arrived this week. You haven’t watched " ~ ("them" if week.asked|length > 1 else "it") ~ " yet.") }}
-{{ strip(week.asked,"asked") }}
+{{ section("You asked for these", number(week.asked|length)|capitalize ~ " arrived " ~ window ~ ". You haven’t watched " ~ ("them" if week.asked|length > 1 else "it") ~ " yet.") }}
+{{ strip(asked,"asked") }}
+{%- if more_asked %}
+{% call row("0 24px 0") -%}
+<div style="{{ ts(14,20,t2) }}">{{ number(more_asked)|capitalize }} more you asked for arrived {{ window }}.{% if not week.asked_earlier %} <a href="{{ week.links.asked }}" target="_blank" style="color:{{ link }};font-weight:600;text-decoration:none;white-space:nowrap">See them all</a>{% endif %}</div>
+{%- endcall %}
+{%- endif %}
 {%- endif %}
 {%- if week.asked_earlier %}
 {% call row("0 24px 0" if week.asked else "36px 24px 0") -%}
@@ -167,11 +172,11 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 {%- endcall %}
 {%- endif %}
 {%- if library %}
-{{ section("New in the library","Arrived this week, for everyone at home.") }}
+{{ section("New in the library","Arrived " ~ window ~ ", for everyone at home.") }}
 {{ strip(library,"library") }}
 {%- if more_library %}
 {% call row("0 24px 0") -%}
-<div style="{{ ts(14,20,t2) }}">{{ number(more_library)|capitalize }} more arrived this week. <a href="{{ week.links.home }}" target="_blank" style="color:{{ link }};font-weight:600;text-decoration:none;white-space:nowrap">Open mediaman</a></div>
+<div style="{{ ts(14,20,t2) }}">{{ number(more_library)|capitalize }} more arrived {{ window }}. <a href="{{ week.links.home }}" target="_blank" style="color:{{ link }};font-weight:600;text-decoration:none;white-space:nowrap">Open mediaman</a></div>
 {%- endcall %}
 {%- endif %}
 {%- endif %}

@@ -193,6 +193,17 @@ class TestAsked:
         assert got.new[0].url == f"{_BASE_URL}/movie/lamb-2021-605"
         assert (got.earlier, got.earlier_since) == (2, (_NOW - timedelta(days=30)).date())
 
+    def test_a_request_from_long_ago_is_no_longer_read(self, conn):
+        from mediaman.services.mail.newsletter.personal import ASKED_LONGEST
+
+        amy = _person(conn)
+        _request(conn, amy, 7, days_ago=ASKED_LONGEST.days + 30)
+        _film(conn, "m7", "Old", tmdb_id=7, added=_NOW - timedelta(days=30))
+        _request(conn, amy, 8, days_ago=40)
+        _film(conn, "m8", "Recent", tmdb_id=8, added=_NOW - timedelta(days=30))
+
+        assert _asked(conn, amy).earlier == 1
+
     def test_a_title_there_before_they_asked_did_not_come_for_them(self, conn):
         amy = _person(conn)
         _film(conn, "m5", "Lamb", tmdb_id=5, added=_NOW - timedelta(days=30))

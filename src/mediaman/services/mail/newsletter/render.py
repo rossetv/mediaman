@@ -7,11 +7,11 @@ import threading
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from mediaman.services.mail.sending import one_line
 
-from ._types import Week
+from ._types import Arrived, Trending, UpNext, Week
 
 if TYPE_CHECKING:
     from jinja2 import Template
@@ -88,16 +88,20 @@ _MONTHS = (
 )
 
 # How much of each section the mail draws, and what it gives up, in turn, to stay under the
-# cut: (shows up next, picks in full, library posters, trending posters).
+# cut: (shows up next, picks in full, posters of what they asked for, library posters,
+# trending posters).
 _FITS = (
-    (5, 6, 8, 8),
-    (5, 6, 8, 0),
-    (5, 6, 4, 0),
-    (5, 3, 4, 0),
-    (5, 3, 0, 0),
-    (1, 3, 0, 0),
-    (1, 0, 0, 0),
+    (5, 6, 8, 8, 8),
+    (5, 6, 8, 8, 0),
+    (5, 6, 8, 4, 0),
+    (5, 6, 4, 4, 0),
+    (5, 3, 4, 4, 0),
+    (5, 3, 4, 0, 0),
+    (1, 3, 4, 0, 0),
+    (1, 0, 4, 0, 0),
 )
+
+_Titled = TypeVar("_Titled", UpNext, Arrived, Trending)
 
 
 def _cut(text: str, most: int) -> str:
@@ -124,6 +128,13 @@ def _day(d: date, sent_on: date) -> str:
     return _date(d)
 
 
+def _window(week: Week) -> str:
+    """When what the mail calls new came: "this week", unless its window is longer."""
+    if (week.sent_on - week.since).days <= 7:
+        return "this week"
+    return f"since {_date(week.since)}"
+
+
 def _on_day(d: date, sent_on: date) -> str:
     said = _day(d, sent_on)
     return said if said in ("today", "yesterday") else f"on {said}"
@@ -146,8 +157,8 @@ def _named(titles: list[str]) -> str:
 def _trimmed(week: Week) -> Week:
     """*week* with each title and reason cut to a length that takes no other's place."""
 
-    def short(items: tuple, **more: object) -> tuple:
-        return tuple(replace(i, title=_cut(i.title, _MAX_TITLE), **more) for i in items)
+    def short(items: tuple[_Titled, ...]) -> tuple[_Titled, ...]:
+        return tuple(replace(i, title=_cut(i.title, _MAX_TITLE)) for i in items)
 
     return replace(
         week,
@@ -171,14 +182,15 @@ def _fits(html: str) -> bool:
 def render_week(template: Template, week: Week, *, site: str) -> str:
     """One person's weekly mail, small enough that no client cuts it short.
 
-    When it is too long it gives up trending first, then the library's posters, then picks
-    drawn in full (each still named), then the other shows up next. *site* is the base URL
-    the mail's own pictures come from, "" when there is none.
+    When it is too long it gives up trending first, then the library's posters and those of
+    what they asked for, then picks drawn in full (each still named), then the other shows up
+    next; what is not drawn is counted. *site* is the base URL the mail's own pictures come
+    from, "" when there is none.
     """
     week = _trimmed(week)
     sent_on = week.sent_on
     html = ""
-    for up, picks, library, trending in _FITS:
+    for up, picks, asked, library, trending in _FITS:
         html = template.render(
             week=week,
             subject=week_subject(week),
@@ -187,9 +199,12 @@ def render_week(template: Template, week: Week, *, site: str) -> str:
             up_next=week.up_next[:up],
             picks=week.picks[:picks],
             more_picks=week.picks[picks:],
+            asked=week.asked[:asked],
+            more_asked=len(week.asked[asked:]),
             library=week.library[:library],
             more_library=len(week.library[library:]),
             trending=week.trending[:trending],
+            window=_window(week),
             day=lambda d: _day(d, sent_on),
             on_day=lambda d: _on_day(d, sent_on),
             number=_number,
@@ -229,7 +244,7 @@ def week_preheader(week: Week) -> str:
     if week.invite:
         said = "A quick check-in starts your own picks."
         if week.library:
-            said += f" New at home this week: {_named([i.title for i in week.library])}."
+            said += f" New at home {_window(week)}: {_named([i.title for i in week.library])}."
         return one_line(said)
     if first and first.new_on:
         return f"Episode {first.number} is here" + (

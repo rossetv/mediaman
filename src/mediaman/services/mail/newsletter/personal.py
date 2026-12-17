@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 #: A show played no later than this is no longer one they are watching.
 ACTIVE = timedelta(days=60)
 UP_NEXT_MOST = 4
+#: A request made longer ago than this before the mail's window is no longer read.
+ASKED_LONGEST = timedelta(days=90)
 LIBRARY_MOST = 12
 TRENDING_MOST = 4
 
@@ -60,14 +62,19 @@ def _url(base_url: str, path: str) -> str:
     return base_url + path if base_url else ""
 
 
-def has_played(conn: sqlite3.Connection, username: str) -> bool:
-    """Whether *username* has played or marked anything, here or in Plex's own apps."""
+def knows_taste(conn: sqlite3.Connection, person: Person) -> bool:
+    """Whether mediaman knows anything of *person*'s taste: they played or marked anything, here
+    or in Plex's own apps, rated a title, answered the check-in or had picks made."""
     return (
         conn.execute(
             "SELECT 1 FROM watch_progress WHERE username = :name"
             " UNION ALL SELECT 1 FROM played_titles WHERE username = :name"
-            " UNION ALL SELECT 1 FROM plex_plays WHERE username = :name LIMIT 1",
-            {"name": username},
+            " UNION ALL SELECT 1 FROM plex_plays WHERE username = :name"
+            " UNION ALL SELECT 1 FROM user_ratings WHERE user_id = :id"
+            " UNION ALL SELECT 1 FROM user_style_choices WHERE user_id = :id"
+            " UNION ALL SELECT 1 FROM user_taste_chat WHERE user_id = :id AND role = 'person'"
+            " UNION ALL SELECT 1 FROM user_picks WHERE username = :name LIMIT 1",
+            {"name": person.username, "id": person.user_id},
         ).fetchone()
         is not None
     )
@@ -103,7 +110,8 @@ def read_calendar(
             continue
         if on is None or not since.date() <= on <= now.date():
             continue
-        aired = Aired(on, record.get("title") if isinstance(record.get("title"), str) else "")
+        title = record.get("title")
+        aired = Aired(on, title if isinstance(title, str) else "")
         for kind in ("tvdb", "tmdb"):
             show_id = series.get(f"{kind}Id")
             if isinstance(show_id, int) and show_id > 0:
@@ -203,12 +211,13 @@ def up_next(
         keys = [k for *_, k in show.episodes]
         mine = seen.get(key, {})
         furthest = max((i for i, k in enumerate(keys) if k in mine), default=-1)
-        if resume and latest in keys:
-            place = keys.index(latest)
-        else:
-            place = next((i for i in range(furthest + 1, len(keys)) if keys[i] not in mine), None)
-            if place is None:
-                continue
+        place = (
+            keys.index(latest)
+            if resume and latest in keys
+            else next((i for i in range(furthest + 1, len(keys)) if keys[i] not in mine), None)
+        )
+        if place is None:
+            continue
         season, number, episode_key = show.episodes[place]
         aired = next(
             (
@@ -343,7 +352,7 @@ def read_library(
     titles = _held(conn)
     ids = {(t.get("media_type"), t.get("id")) for t in trending}
     held = {("movie" if t.movie else "tv", t.tmdb_id) for t in titles if t.tmdb_id}
-    return Library(titles, since, frozenset(k for k in held if k in ids))  # type: ignore[misc]
+    return Library(titles, since, frozenset(k for k in held if k in ids))
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,16 +365,17 @@ class Asked:
 
 
 def _requests(
-    conn: sqlite3.Connection, person: Person
+    conn: sqlite3.Connection, person: Person, oldest: str
 ) -> list[tuple[str, int | None, int | None, int | None, str]]:
-    """(kind, TMDB id, TVDB id, season, when) of each request the person made: those the app
-    records with their account, and the notifications of a ready title with their name or,
-    made from a mailed link before names were kept, their address alone."""
+    """(kind, TMDB id, TVDB id, season, when) of each request the person made at or after
+    *oldest*: those the app records with their account, and the notifications of a ready title
+    with their name or, made from a mailed link before names were kept, their address alone."""
     found: list[tuple[str, int | None, int | None, int | None, str]] = [
         (r["media_type"], r["tmdb_id"], None, None, r["requested_at"])
         for r in conn.execute(
-            "SELECT media_type, tmdb_id, requested_at FROM user_download_requests WHERE user_id = ?",
-            (person.user_id,),
+            "SELECT media_type, tmdb_id, requested_at FROM user_download_requests"
+            " WHERE user_id = ? AND requested_at >= ?",
+            (person.user_id, oldest),
         )
     ]
     found += [
@@ -378,10 +388,11 @@ def _requests(
         )
         for r in conn.execute(
             "SELECT media_type, tmdb_id, tvdb_id, season_number, created_at"
-            " FROM download_notifications WHERE gave_up_at IS NULL AND (username = :name"
+            " FROM download_notifications WHERE gave_up_at IS NULL AND created_at >= :oldest"
+            " AND (username = :name"
             " OR (username IS NULL AND email = :email COLLATE NOCASE"
             " AND (SELECT COUNT(*) FROM admin_users WHERE email = :email COLLATE NOCASE) = 1))",
-            {"name": person.username, "email": person.email},
+            {"name": person.username, "email": person.email, "oldest": oldest},
         )
     ]
     return found
@@ -420,11 +431,12 @@ def asked(
     base_url: str,
     secret_key: str,
 ) -> Asked:
-    """What *person* asked for that the library holds since and they have not begun, the
-    newest first: a film, a season of a show, or a whole show by when its last asked-for part
-    came."""
+    """What *person* asked for in the last ASKED_LONGEST that the library holds since and they
+    have not begun, the newest first: a film, a season of a show, or a whole show by when its
+    last asked-for part came."""
     came: dict[tuple[bool, str], tuple[_Title, str]] = {}
-    for kind, tmdb_id, tvdb_id, season, at in _requests(conn, person):
+    oldest = (library.since - ASKED_LONGEST).isoformat()
+    for kind, tmdb_id, tvdb_id, season, at in _requests(conn, person, oldest):
         movie = kind == "movie"
         for held in library.titles:
             if held.movie != movie or not (

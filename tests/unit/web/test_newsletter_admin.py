@@ -446,6 +446,11 @@ class TestSendNewsletterOutcome:
     def test_a_reader_with_no_plays_is_sent_the_check_in_invitation(self, authed_client, app):
         conn = app.state.db
         self._configure(conn, with_content=False)
+        with conn:  # picks can be made, so the check-in leads to some
+            conn.execute(
+                "INSERT INTO settings (key, value, encrypted, updated_at)"
+                " VALUES ('openai_api_key', 'sk-test', 0, 'x')"
+            )
         _add_reader(conn, "a@example.com")
         mailgun = MagicMock()
 
@@ -455,6 +460,7 @@ class TestSendNewsletterOutcome:
         assert resp.json()["sent_to"] == 1
         mailgun.send.assert_called_once()
         assert mailgun.send.call_args.kwargs["to"] == "a@example.com"
+        assert "Start the check-in" in mailgun.send.call_args.kwargs["html"]
         assert len(self._audit_rows(conn)) == 1
 
 

@@ -112,7 +112,22 @@ def _plays(conn, username: str) -> None:
         )
 
 
-def test_someone_who_has_played_nothing_is_asked_to_the_check_in_once(conn):
+def _ai_on(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('openai_api_key', 'sk-test', 0, ?)",
+            (_MONDAY.isoformat(),),
+        )
+
+
+_INVITE = "Start the check-in"
+
+
+def test_someone_mediaman_knows_nothing_of_is_asked_to_the_check_in_once_then_mailed_as_usual(
+    conn,
+):
+    _ai_on(conn)
     _user(conn, "ana", "ana@example.com")
 
     first = _send(conn)
@@ -127,8 +142,127 @@ def test_someone_who_has_played_nothing_is_asked_to_the_check_in_once(conn):
     )
     later = _send(conn, _MONDAY + timedelta(days=7))
 
-    assert "profile%2Ftaste" in first["ana@example.com"]["html"]
-    assert later == {}
+    assert _INVITE in first["ana@example.com"]["html"]
+    assert _INVITE not in later["ana@example.com"]["html"]
+    assert "Ronin" in later["ana@example.com"]["html"]
+
+
+def _no_key(conn) -> None:
+    pass
+
+
+def _picks_off(conn) -> None:
+    _ai_on(conn)
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('suggestions_enabled', 'false', 0, ?)",
+            (_MONDAY.isoformat(),),
+        )
+
+
+@pytest.mark.parametrize("setup", [_no_key, _picks_off], ids=["no_ai_key", "picks_off"])
+def test_no_one_is_asked_to_the_check_in_while_picks_cannot_be_made(conn, setup):
+    setup(conn)
+    _user(conn, "ana", "ana@example.com")
+
+    html = _send(conn)["ana@example.com"]["html"]
+
+    assert _INVITE not in html
+    assert "Heat" in html
+
+
+def _ana_id(conn) -> int:
+    return conn.execute("SELECT id FROM admin_users WHERE username = 'ana'").fetchone()[0]
+
+
+def _rated(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+            " VALUES (?, 'movie', 1, 2, ?)",
+            (_ana_id(conn), _MONDAY.isoformat()),
+        )
+
+
+def _checked_in(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO user_style_choices (user_id, key, name, choice, chosen_at)"
+            " VALUES (?, 'slow-burn', 'Slow burn', 1, ?)",
+            (_ana_id(conn), _MONDAY.isoformat()),
+        )
+
+
+def _talked(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO user_taste_chat (user_id, role, text, at) VALUES (?, 'person', 'hi', ?)",
+            (_ana_id(conn), _MONDAY.isoformat()),
+        )
+
+
+def _old_pick(conn) -> None:
+    from tests.helpers.factories import insert_user_pick
+
+    insert_user_pick(conn, "ana", title="Ronin", tmdb_id=8195, batch_id="2025-01-01")
+
+
+@pytest.mark.parametrize(
+    "told", [_rated, _checked_in, _talked, _old_pick], ids=["rated", "checked_in", "chat", "pick"]
+)
+def test_someone_who_told_mediaman_their_taste_is_not_asked_to_the_check_in(conn, told):
+    _ai_on(conn)
+    _user(conn, "ana", "ana@example.com")
+    told(conn)
+
+    html = _send(conn)["ana@example.com"]["html"]
+
+    assert _INVITE not in html
+    assert "Heat" in html
+
+
+def test_an_invitation_an_admin_sent_is_not_sent_again_by_the_weekly_mail(conn):
+    _ai_on(conn)
+    _user(conn, "ana", "ana@example.com")
+    mailgun = MagicMock()
+    with (
+        patch("mediaman.services.mail.mailgun.MailgunClient", return_value=mailgun),
+        patch("mediaman.services.mail.newsletter.now_utc", return_value=_MONDAY),
+    ):
+        send_newsletter(conn, _SECRET_KEY, recipients=["ana@example.com"], mark_notified=False)
+
+    weekly = _send(conn, _MONDAY + timedelta(hours=1))
+
+    assert _INVITE in mailgun.send.call_args.kwargs["html"]
+    assert _INVITE not in weekly["ana@example.com"]["html"]
+
+
+def test_an_address_two_accounts_share_gets_no_one_s_own_sections(conn):
+    from tests.helpers.factories import insert_user_pick
+
+    _ai_on(conn)
+    _user(conn, "ana", "home@example.com")
+    _user(conn, "bea", "bea@example.com")
+    with conn:  # accounts made before addresses had to differ
+        conn.execute("UPDATE admin_users SET email = 'home@example.com' WHERE username = 'bea'")
+    insert_user_pick(
+        conn, "ana", title="Ronin", tmdb_id=8195, batch_id=_MONDAY.strftime("%Y-%m-%d")
+    )
+    with conn:
+        conn.execute(
+            "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
+            " VALUES (?, 'movie', 949, ?)",
+            (_ana_id(conn), (_MONDAY - timedelta(days=3)).isoformat()),
+        )
+        conn.execute("UPDATE media_items SET tmdb_id = 949 WHERE id = 'mi1'")
+
+    with patch("mediaman.services.mail.newsletter.summary.disliked_titles", return_value=set()):
+        html = _send(conn)["home@example.com"]["html"]
+
+    assert "Ronin" not in html and "You asked for these" not in html
+    assert _INVITE not in html and "Notification settings" not in html
+    assert "Heat" in html
 
 
 def test_a_week_with_nothing_new_for_them_sends_nothing(conn):

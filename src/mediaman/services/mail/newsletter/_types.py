@@ -105,12 +105,14 @@ class Links:
 class Week:
     """One person's weekly mail, its sections in the order they are drawn.
 
+    *since* is the day the mail's window opens: what it calls new came after it.
     *invite* asks someone mediaman knows nothing of yet to the check-in, in the hero's place.
     *asked* is what they asked for that arrived since the last mail and they have not watched;
     *asked_earlier* how many more of those came before, the first on *asked_since*.
     """
 
     sent_on: date
+    since: date
     invite: bool
     up_next: tuple[UpNext, ...]
     picks: tuple[Pick, ...]  # the best first; the mail draws the first few in full

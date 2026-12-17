@@ -35,7 +35,7 @@ from .personal import (
     Library,
     Person,
     asked,
-    has_played,
+    knows_taste,
     up_next,
 )
 from .render import render_week, week_subject
@@ -77,6 +77,8 @@ class Shared:
     trending: list[Trending]
     calendar: Calendar
     picks: Mapping[str, list[NewsletterRecItem]]
+    #: Whether picks can be made, so that the check-in leads to some.
+    can_invite: bool
     #: The addresses that have had the one mail asking them to the check-in.
     invited: frozenset[str]
     base_url: str
@@ -149,10 +151,15 @@ def week_for(email: str, person: Person | None, shared: Shared) -> Week:
             secret_key=secret_key,
         )
         mine = asked(shared.conn, person, shared.library, base_url=base_url, secret_key=secret_key)
-        invite = not picks and not has_played(shared.conn, person.username)
+        invite = (
+            shared.can_invite
+            and email.lower() not in shared.invited
+            and not knows_taste(shared.conn, person)
+        )
     theirs = {(a.media_type, a.url) for a in mine.new}
     return Week(
         sent_on=shared.now.date(),
+        since=shared.since.date(),
         invite=invite,
         up_next=tuple(up),
         picks=tuple(picks),
@@ -167,13 +174,15 @@ def week_for(email: str, person: Person | None, shared: Shared) -> Week:
     )
 
 
-def worth_sending(week: Week, *, weekly: bool, invited: bool) -> bool:
-    """Whether the mail goes. The weekly one goes when something is new for them: a new episode
-    of a show they watch, a new pick, something they asked for or anything new in the library;
-    to someone mediaman knows nothing of yet only once, as the check-in's invitation. One an
-    admin sends goes unless it would be empty."""
+def worth_sending(week: Week, *, weekly: bool) -> bool:
+    """Whether the mail goes. One asking them to the check-in always goes. Otherwise the weekly
+    one goes when something is new for them: a new episode of a show they watch, a new pick,
+    something they asked for or anything new in the library; one an admin sends goes unless it
+    would be empty."""
+    if week.invite:
+        return True
     if not weekly:
-        return week.invite or bool(
+        return bool(
             week.up_next
             or week.picks
             or week.asked
@@ -181,8 +190,6 @@ def worth_sending(week: Week, *, weekly: bool, invited: bool) -> bool:
             or week.library
             or week.trending
         )
-    if week.invite:
-        return not invited
     return bool(week.picks or week.asked or week.library or any(u.new_on for u in week.up_next))
 
 
@@ -203,7 +210,7 @@ def _send_to_recipients(
     for email in recipient_emails:
         person = persons.get(email)
         week = week_for(email, person, shared)
-        if not worth_sending(week, weekly=weekly, invited=email.lower() in shared.invited):
+        if not worth_sending(week, weekly=weekly):
             continue
         attempted += 1
         html = render_week(template, week, site=shared.base_url)

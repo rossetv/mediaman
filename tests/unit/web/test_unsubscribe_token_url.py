@@ -73,6 +73,7 @@ class TestUnsubscribeUrlFormat:
             trending=[Trending("Loud", 2026, "tv", "https://example.com/show/loud", "")],
             calendar={},
             picks={},
+            can_invite=False,
             invited=frozenset(),
             base_url="https://example.com",
             secret_key=secret_key,

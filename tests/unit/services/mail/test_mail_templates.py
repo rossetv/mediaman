@@ -85,6 +85,7 @@ def _week(pictures: bool = True, **more: object) -> Week:
     return Week(
         **{
             "sent_on": date(2026, 12, 21),
+            "since": date(2026, 12, 14),
             "invite": False,
             "up_next": (show, replace(show, title="Other Shore", new_on=None)),
             "picks": picks,
@@ -403,3 +404,35 @@ def test_an_address_with_no_account_gets_no_settings_link_and_no_empty_link() ->
     assert 'href=""' not in html
     assert "Notification settings" not in html
     assert 'href="https://example/unsubscribe?token=t"' in html
+
+
+def test_sixty_titles_asked_for_are_cut_to_fit_and_counted_in_one_line() -> None:
+    from mediaman.crypto import sign_poster_url
+
+    week = _week()
+    asked = tuple(
+        replace(
+            week.asked[0],
+            title=f"Asked {n}",
+            url=f"https://mediaman.example.com/movie/asked-{n}-{100000 + n}",
+            play_url=f"https://mediaman.example.com/watch/play/{100000 + n}",
+            poster_url="https://mediaman.example.com" + sign_poster_url(str(100000 + n), "k" * 64),
+        )
+        for n in range(60)
+    )
+
+    html = _render(replace(week, asked=asked))
+
+    assert len(html.encode()) + html.count("<a ") * 300 <= 102_000
+    assert 'href="https://example/unsubscribe?token=t"' in html
+    drawn = len(re.findall(r'aria-label="Play Asked \d+"', html))
+    (more,) = re.findall(r"(\d+) more you asked for arrived this week", html)
+    assert 0 < drawn < 60 and drawn + int(more) == 60
+
+
+def test_a_mail_that_covers_two_weeks_does_not_call_them_this_week() -> None:
+    html = _render(_week(since=date(2026, 12, 7)))
+
+    assert "this week" not in re.sub(r"Trending this week|New this week", "", html)
+    assert "One arrived since 7\xa0December." in html
+    assert "Arrived since 7\xa0December, for everyone at home." in html
