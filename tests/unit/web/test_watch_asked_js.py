@@ -24,7 +24,7 @@ def _run(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
-def test_each_title_says_where_it_is_and_one_that_just_came_is_marked() -> None:
+def test_each_title_here_says_how_it_came_and_what_is_on_its_way_is_one_line() -> None:
     out = _run("drawn")
     assert out["lines"] == [
         "Arrived today",
@@ -33,18 +33,16 @@ def test_each_title_says_where_it_is_and_one_that_just_came_is_marked() -> None:
         "Ready to watch",
         "Arrived 2 days ago",
         "Started",
-        "Almost ready",
-        "Downloading",
-        "Looking for it",
-        "Coming 14 Dec",
-        "Coming Mar 2027",
-        "Not out yet",
     ]
-    assert out["states"][:6] == ["new", "new", "new", "ready", "new", "ready"]
-    assert out["news"] == [True, True, True, False, True, *[False] * 7]
-    assert out["leaves"] == ["Dec14", "Mar1"]
+    assert out["states"] == ["new", "new", "new", "ready", "new", "ready"]
+    assert out["news"] == [True, True, True, False, True, False]
     assert (out["skeleton"], out["before"]) == (False, "next")
-    assert (out["title"], out["line"]) == ("You asked for these", "and haven’t watched them yet")
+    assert out["title"] == "You asked for these"
+    assert out["line"] == "4 arrived this week · 1 earlier you haven’t started"
+    # Arriving, downloading, looking and coming: six titles, said once, that open Downloading.
+    assert (out["way"], out["wayTo"]) == ("6 on their way, see Downloading", "/?dl=1")
+    # What came before the week is set apart from what came in it.
+    assert out["split"] == "movie-4"
 
 
 def test_a_day_is_a_day_of_the_persons_own_calendar() -> None:
@@ -54,7 +52,8 @@ def test_a_day_is_a_day_of_the_persons_own_calendar() -> None:
 def test_a_title_and_a_date_are_never_markup() -> None:
     out = _run("text")
     assert (out["tags"], out["title"]) == (0, "<img src=x onerror=alert(1)>")
-    assert out["lines"] == ["Arrived today", "Not out yet"]
+    assert out["lines"] == ["Arrived today"]
+    assert out["way"] == "1 on its way: Film 2"
 
 
 def test_with_nothing_to_show_there_is_no_row_and_no_hole() -> None:
@@ -112,13 +111,15 @@ def test_a_page_nobody_looks_at_does_not_ask() -> None:
 
 
 def test_what_is_on_its_way_stays_while_a_service_does_not_answer() -> None:
-    assert _run("unanswered")["keys"] == ["movie-1", "movie-2"]
+    out = _run("unanswered")
+    # The one ready is gone from the answer; the one downloading stays on the way line.
+    assert out == {"keys": ["movie-1"], "way": "1 on its way, see Downloading"}
 
 
 def test_a_card_that_did_not_change_is_left_alone_with_the_focus_in_it() -> None:
     out = _run("unchanged")
     assert (out["same"], out["focused"]) == (True, True)
-    assert out["keys"] == ["movie-1", "movie-2", "movie-3"]
+    assert (out["keys"], out["way"]) == (["movie-1", "movie-2"], "1 on its way, see Downloading")
     # Told of a change again and again, it asks once, and not at once.
     assert (out["gets"], out["lit"]) == ([1, 2], 0)
 

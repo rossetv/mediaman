@@ -296,6 +296,11 @@ def _titles(items: list[dict]) -> list[str]:
     return [i["title"] for i in items]
 
 
+def _door(get, door: str, user: str = "aoife") -> list[dict]:
+    """The cards behind one of the library's doors on the home: its grid."""
+    return get(f"/?all={door}", user=user).json()["grid"]["items"]
+
+
 class TestWatchRows:
     def test_rows_come_in_order_with_all_their_items(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
@@ -303,30 +308,29 @@ class TestWatchRows:
 
         ctx = get("/").json()
 
-        assert [r["title"] for r in ctx["rows"]] == [
-            "Continue watching",
-            "Recently added",
-            "Movies",
-            "TV",
-            "Anime",
+        # The library's own rows are doors under them, each a grid.
+        assert [r["title"] for r in ctx["rows"]] == ["Up next", "New in the library"]
+        assert [(d["name"], d["count"], d["unit"]) for d in ctx["doors"]] == [
+            ("Movies", 2, "films"),
+            ("TV", 1, "show"),
+            ("Anime", 1, "show"),
         ]
         rows = _rows(ctx)
-        assert _titles(rows["Movies"]) == ["Glasshouse", "Brightwater"]
-        assert _titles(rows["Recently added"]) == ["Glasshouse"]
-        assert rows["Continue watching"][0]["href"] == "/watch/play/100?resume=1&from=%2F"
-        assert rows["Continue watching"][0]["minutes_left"] == 80
+        assert _titles(_door(get, "movies")) == ["Glasshouse", "Brightwater"]
+        assert _titles(rows["New in the library"]) == ["Glasshouse"]
+        assert rows["Up next"][0]["href"] == "/watch/play/100?resume=1&from=%2F"
+        assert rows["Up next"][0]["minutes_left"] == 80
         assert ctx["watch_error"] is None
 
-    def test_anime_show_is_in_anime_row_only(self, get):
-        rows = _rows(get("/").json())
+    def test_anime_show_is_behind_the_anime_door_only(self, get):
+        tv = _door(get, "tv")
 
-        assert _titles(rows["Anime"]) == ["Spirit Lanes"]
-        assert _titles(rows["TV"]) == ["The Long Coast"]
-        assert (rows["TV"][0]["href"], rows["TV"][0]["ref"]) == (
-            "/show/the-long-coast-500",
-            "show-500",
-        )
-        assert rows["TV"][0]["poster_url"] == "/api/poster/500"
+        assert _titles(_door(get, "anime")) == ["Spirit Lanes"]
+        assert _titles(tv) == ["The Long Coast"]
+        assert (tv[0]["href"], tv[0]["ref"]) == ("/show/the-long-coast-500", "show-500")
+        assert tv[0]["poster_url"] == "/api/poster/500"
+        doors = {d["id"]: d["posters"] for d in get("/").json()["doors"]}
+        assert (doors["tv"], doors["anime"]) == (["/api/poster/500"], ["/api/poster/600"])
 
     def test_nothing_scheduled_for_deletion_is_said_to_be_leaving(self, get, conn):
         _schedule(conn, "502", 2)
@@ -356,7 +360,7 @@ class TestWatchRows:
 
         ctx = get("/", user="cian").json()
 
-        assert "Continue watching" not in _rows(ctx)
+        assert "Up next" not in _rows(ctx)
         assert ctx["banner"]["primary"]["label"] == "Play"
         assert ctx["banner"]["title"] == "Glasshouse"
         assert ctx["banner"]["ref"] == "movie-101"
@@ -365,7 +369,7 @@ class TestWatchRows:
         _play(conn, "aoife", "511", position=3000, duration=3000, item="501", show="500")
         _play(conn, "aoife", "511", position=10, duration=3000, item="501", show="500")
 
-        [card] = _rows(get("/").json())["Continue watching"]
+        [card] = _rows(get("/").json())["Up next"]
 
         assert card["subtitle"] == "S1 · E2"
         assert card["progress_pct"] is None
@@ -373,7 +377,7 @@ class TestWatchRows:
     def test_finished_episode_is_followed_by_the_next_unwatched_one(self, get, conn):
         _play(conn, "aoife", "512", position=3000, duration=3000, item="501", show="500")
 
-        cw = _rows(get("/").json())["Continue watching"]
+        cw = _rows(get("/").json())["Up next"]
 
         assert cw == [
             {
@@ -419,7 +423,7 @@ class TestWatchRows:
             spent = pages._NEXT_EPISODE_COST + pages._SHOW_COST
             monkeypatch.setattr(pages, "_PLEX_LOOKUP_BUDGET", spent)
 
-        assert "Continue watching" not in _rows(get("/").json())
+        assert "Up next" not in _rows(get("/").json())
 
     def test_a_season_gone_from_plex_is_passed_over(self, get, conn, plex, monkeypatch):
         plex.add_show(
@@ -439,7 +443,7 @@ class TestWatchRows:
         monkeypatch.setattr(plex, "get_season_episodes", gone)
 
         for _ in range(2):  # the second time from the cache
-            cw = _rows(get("/").json())["Continue watching"]
+            cw = _rows(get("/").json())["Up next"]
             assert [c["mark_key"] for c in cw] == ["531"]
 
     def test_a_long_history_of_finished_shows_makes_a_bounded_number_of_plex_calls(
@@ -473,14 +477,14 @@ class TestWatchRows:
                 conn, id=f"{4000 + n}", plex_rating_key=f"{4000 + n}", title=f"Film {n}"
             )
 
-        cw = _rows(get("/").json())["Continue watching"]
+        cw = _rows(get("/").json())["Up next"]
 
         assert len(cw) == pages._CONTINUE_LIMIT
 
     def test_show_with_nothing_left_drops_out(self, get, conn):
         _play(conn, "aoife", "611", position=3000, duration=3000, item="601", show="600")
 
-        assert "Continue watching" not in _rows(get("/").json())
+        assert "Up next" not in _rows(get("/").json())
 
     def test_banner_resumes_the_latest_episode_in_progress(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100", minutes_ago=60)
@@ -504,9 +508,9 @@ class TestWatchRows:
 
         ctx = get("/").json()
 
-        banner, [card] = ctx["banner"], _rows(ctx)["Continue watching"]
+        banner, [card] = ctx["banner"], _rows(ctx)["Up next"]
         assert (banner["title"], banner["ref"]) == ("The Long Coast", "show-500")
-        assert (banner["kicker"], banner["progress_pct"]) == ("Continue watching", None)
+        assert (banner["why"]["kind"], banner["progress_pct"]) == ("resume", None)
         assert banner["line"] == 'Season 2 · Episode 1 · "Episode 521"'
         assert banner["line_short"] == "S2 · E1"
         assert banner["primary"] == {"label": "Play", "href": "/watch/play/521?from=%2F"}
@@ -525,7 +529,7 @@ class TestWatchRows:
             conn.execute("INSERT INTO watch_together VALUES ('500', ?, ?, '2026')", (aoife, cian))
 
         ctx = get("/").json()
-        show, film = _rows(ctx)["Continue watching"]
+        show, film = _rows(ctx)["Up next"]
         assert show["together"] == {
             "names": ["cian"],
             "long": "With cian",
@@ -536,7 +540,7 @@ class TestWatchRows:
         assert ctx["banner"]["together"] == show["together"]
         # The other of the two is told the same of the one.
         theirs = get("/", user="cian").json()
-        assert _rows(theirs)["Continue watching"][0]["together"]["names"] == ["aoife"]
+        assert _rows(theirs)["Up next"][0]["together"]["names"] == ["aoife"]
 
     def test_a_film_watched_together_says_so_and_no_longer_once_they_share_no_tv(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
@@ -545,13 +549,13 @@ class TestWatchRows:
         with conn:
             conn.execute("INSERT INTO watch_together VALUES ('100', ?, ?, '2026')", (aoife, cian))
 
-        [card] = _rows(get("/").json())["Continue watching"]
+        [card] = _rows(get("/").json())["Up next"]
         assert card["together"]["long"] == "With cian"
 
         with conn:
             conn.execute("DELETE FROM tv_people WHERE user_id = ?", (cian,))
         ctx = get("/").json()
-        assert _rows(ctx)["Continue watching"][0]["together"] is None
+        assert _rows(ctx)["Up next"][0]["together"] is None
         assert ctx["banner"]["together"] is None
 
     @pytest.mark.parametrize(
@@ -573,7 +577,7 @@ class TestWatchRows:
                 [(ids[0], other) for other in ids[1:]],
             )
 
-        [card] = _rows(get("/").json())["Continue watching"]
+        [card] = _rows(get("/").json())["Up next"]
         assert card["together"]["long"] == long
         assert card["together"]["names"] == sorted(["cian", *others])
 
@@ -582,21 +586,21 @@ class TestWatchRows:
         _play(conn, "aoife", "511", position=3000, duration=3000, item="501", show="500")
 
         ctx = get("/").json()
-        banner, cards = ctx["banner"], _rows(ctx)["Continue watching"]
+        banner, cards = ctx["banner"], _rows(ctx)["Up next"]
         assert [c["dismiss_ref"] for c in cards] == ["show-500", "movie-100"]
         assert banner["dismiss_ref"] == "show-500"
         assert banner["primary"] == {"label": "Play", "href": cards[0]["href"]}
 
         dismiss(conn, "aoife", "500", NOW)
         ctx = get("/").json()
-        banner, [card] = ctx["banner"], _rows(ctx)["Continue watching"]
+        banner, [card] = ctx["banner"], _rows(ctx)["Up next"]
         assert banner["ref"] == "movie-100"
         assert banner["href"] == "/movie/brightwater-2024-100"
         assert banner["primary"] == {"label": "Resume", "href": card["href"]}
 
         dismiss(conn, "aoife", "100", NOW)
         banner = get("/").json()["banner"]
-        assert banner["kicker"] == "Recently added"
+        assert banner["why"]["words"].startswith("New in the library · added ")
         assert banner["href"].startswith(("/movie/", "/show/"))
         assert banner["href"].endswith("-" + banner["ref"].partition("-")[2])
 
@@ -626,19 +630,20 @@ class TestWatchRows:
     def test_the_banner_says_continue_watching_for_a_title_in_progress(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
 
-        assert get("/").json()["banner"]["kicker"] == "Continue watching"
+        why = get("/").json()["banner"]["why"]
+        assert why == {"kind": "resume", "words": "Continue watching · you watched it today"}
 
     def test_the_newest_title_is_recently_added_only_within_the_rows_window(self, get, conn):
-        assert get("/").json()["banner"]["kicker"] == "Recently added"
+        assert get("/").json()["banner"]["why"]["words"] == "New in the library · added 2 days ago"
 
         added = (NOW - timedelta(days=pages.RECENT_DAYS + 10)).isoformat()
         conn.execute("UPDATE media_items SET added_at = ? WHERE id = '101'", (added,))
         conn.commit()
         ctx = get("/").json()
 
-        assert "Recently added" not in _rows(ctx)
+        assert "New in the library" not in _rows(ctx)
         assert ctx["banner"]["title"] == "Glasshouse"
-        assert ctx["banner"]["kicker"] == "From your library"
+        assert ctx["banner"]["why"] == {"kind": "recent", "words": "From your library"}
 
     def test_plex_not_set_up_still_lists_the_library(self, get, conn):
         conn.execute("DELETE FROM settings WHERE key IN ('plex_url', 'plex_token')")
@@ -647,7 +652,7 @@ class TestWatchRows:
         ctx = get("/").json()
 
         assert ctx["watch_error"] == "not_set_up"
-        assert "Movies" in _rows(ctx)
+        assert "movies" in {d["id"] for d in ctx["doors"]}
 
     def test_plex_unreachable_is_reported_and_rows_still_built(self, get, conn, plex):
         plex.error = PlexUnavailable("Plex could not be reached")
@@ -657,8 +662,8 @@ class TestWatchRows:
 
         assert ctx["watch_error"] is None
         assert ctx["plex_unreachable"] is True
-        assert _rows(ctx)["Continue watching"][0]["href"].startswith("/watch/play/522?resume=1")
-        assert "Movies" in _rows(ctx)
+        assert _rows(ctx)["Up next"][0]["href"].startswith("/watch/play/522?resume=1")
+        assert "movies" in {d["id"] for d in ctx["doors"]}
 
     def test_plex_down_is_reported_even_when_no_episode_needs_it(self, get, conn, plex):
         plex.error = PlexUnavailable("Plex could not be reached")
@@ -667,7 +672,7 @@ class TestWatchRows:
         ctx = get("/").json()
 
         assert ctx["plex_unreachable"] is True
-        assert "Continue watching" in _rows(ctx)
+        assert "Up next" in _rows(ctx)
 
     def test_a_good_reachability_check_is_reused_for_a_while(self, get, plex, monkeypatch):
         pings = []
@@ -688,12 +693,12 @@ class TestWatchRows:
         ctx = get("/").json()
 
         assert len(lookups) == 1
-        assert "Continue watching" not in _rows(ctx)
+        assert "Up next" not in _rows(ctx)
 
-    def test_in_progress_movie_shows_its_bar_in_the_movies_row(self, get, conn):
+    def test_in_progress_movie_shows_its_bar_behind_the_movies_door(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
 
-        movies = {c["title"]: c for c in _rows(get("/").json())["Movies"]}
+        movies = {c["title"]: c for c in _door(get, "movies")}
 
         assert movies["Brightwater"]["progress_pct"] == 20
         assert movies["Glasshouse"]["progress_pct"] is None
@@ -702,7 +707,7 @@ class TestWatchRows:
         _play(conn, "aoife", "100", position=6000 - 3120, duration=6000, item="100")
         _play(conn, "aoife", "101", position=1200, duration=6000, item="101", minutes_ago=20)
 
-        cards = _rows(get("/").json())["Continue watching"]
+        cards = _rows(get("/").json())["Up next"]
 
         assert [c["subtitle"] for c in cards] == ["Movie · 52 min left", "Movie · 1 h 20 min left"]
         assert pages.duration_text(100) == "1 h 40 min"
@@ -876,9 +881,7 @@ class TestLibraryRowOrder:
         _add_movie(conn, "104", "alder", day)
         _add_movie(conn, "105", "Aaa Undated", "")
 
-        rows = _rows(get("/").json())
-
-        assert _titles(rows["Movies"]) == [
+        assert _titles(_door(get, "movies")) == [
             "Glasshouse",
             "alder",
             "Zephyr",
@@ -904,29 +907,29 @@ class TestLibraryRowOrder:
                 added_at=NOW - timedelta(days=days),
             )
 
-        rows = _rows(get("/").json())
         listed = get("/?all=tv", user=admin).json()["grid"]["items"]
 
-        assert _titles(rows["TV"]) == ["Zebra Street", "Badger", "The Long Coast"]
-        assert [t for t in _titles(listed) if t != "Hidden Show"] == _titles(rows["TV"])
+        assert _titles(_door(get, "tv")) == ["Zebra Street", "Badger", "The Long Coast"]
+        assert [t for t in _titles(listed) if t != "Hidden Show"] == _titles(_door(get, "tv"))
 
     def test_a_long_row_says_where_its_first_page_ends(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
 
-        rows = {r["title"]: r for r in get("/").json()["rows"]}
+        [short] = [r for r in get("/").json()["rows"] if r["title"] == "New in the library"]
+        _add_movie(conn, "103", "Zephyr", NOW - timedelta(days=3))
+        [long] = [r for r in get("/").json()["rows"] if r["title"] == "New in the library"]
 
-        assert (rows["Movies"]["kind"], rows["Movies"]["page_size"]) == ("movies", 1)
-        assert rows["Movies"]["next"] is not None
-        assert (rows["TV"]["kind"], rows["TV"]["next"]) == ("tv", None)
-        assert (rows["Recently added"]["kind"], rows["Recently added"]["next"]) == ("recent", None)
+        assert (short["kind"], short["next"]) == ("recent", None)
+        assert (long["kind"], long["page_size"]) == ("recent", 1)
+        assert long["next"] is not None
 
     def test_a_long_row_carries_its_full_count_not_its_first_page(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
+        _add_movie(conn, "103", "Zephyr", NOW - timedelta(days=3))
 
-        rows = {r["title"]: r for r in get("/").json()["rows"]}
+        [row] = [r for r in get("/").json()["rows"] if r["title"] == "New in the library"]
 
-        assert (len(rows["Movies"]["items"]), rows["Movies"]["total"]) == (1, 2)
-        assert rows["Recently added"]["total"] == len(rows["Recently added"]["items"])
+        assert (len(row["items"]), row["total"]) == (1, 2)
 
     def test_the_page_reads_progress_of_only_the_cards_a_row_shows(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 2)
@@ -938,11 +941,11 @@ class TestLibraryRowOrder:
             pages, "get_progress", lambda c, u, keys: real(c, u, read.extend(keys) or keys)
         )
 
-        rows = _rows(get("/").json())
+        get("/")
 
-        assert len(rows["Movies"]) == 2
-        # The two of Movies; Recently added holds one of them and the banner's is among them.
-        assert len(read) == len(set(read)) <= 4
+        # Films only behind the Movies door are not read for the home; each read is once.
+        assert not {f"2{n}" for n in range(6)} & set(read)
+        assert len(read) == len(set(read))
 
     def test_a_row_opened_as_a_grid_reads_beyond_its_first_page(self, get, conn, monkeypatch):
         monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 1)
@@ -975,7 +978,7 @@ class TestLibraryRowOrder:
 
         ctx = get("/").json()
 
-        row = next(r for r in ctx["rows"] if r["title"] == "Recently added")
+        row = next(r for r in ctx["rows"] if r["title"] == "New in the library")
         assert _titles(row["items"]) == ["The Long Coast", "Glasshouse"]
         assert _titles(get("/?all=recent").json()["grid"]["items"]) == [
             "The Long Coast",
@@ -989,9 +992,7 @@ class TestLibraryRowOrder:
     def test_a_film_of_a_known_year_says_it(self, get, conn):
         _add_movie(conn, "103", "Zephyr", NOW, file_path="/films/Zephyr (2026)/Zephyr.mkv")
 
-        rows = _rows(get("/").json())
-
-        assert {c["title"]: c["subtitle"] for c in rows["Movies"]}["Zephyr"] == "Movie · 2026"
+        assert {c["title"]: c["subtitle"] for c in _door(get, "movies")}["Zephyr"] == "Movie · 2026"
 
     def test_the_year_plex_gave_stands_over_the_folders_in_every_row(self, get, conn):
         _add_movie(conn, "103", "Zephyr", NOW, file_path="/films/Zephyr (2026)/Zephyr.mkv")
@@ -1001,8 +1002,8 @@ class TestLibraryRowOrder:
 
         rows = _rows(get("/").json())
 
-        for row in ("Movies", "Recently added"):
-            captions = {c["title"]: c["subtitle"] for c in rows[row]}
+        for cards in (_door(get, "movies"), rows["New in the library"]):
+            captions = {c["title"]: c["subtitle"] for c in cards}
             assert captions["Zephyr"] == "Movie · 1983"
             assert captions.get("Bare", "Movie") == "Movie"
 
@@ -1012,8 +1013,8 @@ class TestMarks:
         _play(conn, "aoife", "100", position=6000, duration=6000, item="100", minutes_ago=99)
         _play(conn, "aoife", "100", position=300, duration=6000, item="100")
 
-        mine = {c["title"]: c for c in _rows(get("/").json())["Movies"]}
-        theirs = {c["title"]: c for c in _rows(get("/", user="cian").json())["Movies"]}
+        mine = {c["title"]: c for c in _door(get, "movies")}
+        theirs = {c["title"]: c for c in _door(get, "movies", user="cian")}
 
         assert (mine["Brightwater"]["watched"], mine["Glasshouse"]["watched"]) == (True, False)
         assert theirs["Brightwater"]["watched"] is False
@@ -1025,9 +1026,9 @@ class TestMarks:
     def test_a_show_is_marked_once_every_counted_episode_is_seen(self, get, conn):
         _mark(conn, "511", "512")
         _count_episodes(conn, s501=2, s502=2)
-        [partly] = _rows(get("/").json())["TV"]
+        [partly] = _door(get, "tv")
         _mark(conn, "521", "522", "523", season="502")  # one more than the scan counted
-        [seen] = _rows(get("/").json())["TV"]
+        [seen] = _door(get, "tv")
 
         assert (partly["watched"], partly["subtitle"]) == (False, "TV · 2 seasons · 2 left")
         assert (seen["watched"], seen["subtitle"]) == (True, "TV · 2 seasons")
@@ -1037,7 +1038,7 @@ class TestMarks:
         _mark(conn, "521", "522", season="502")
         _count_episodes(conn, s501=2)
 
-        [show] = _rows(get("/").json())["TV"]
+        [show] = _door(get, "tv")
 
         assert (show["watched"], show["subtitle"]) == (False, "TV · 2 seasons")
 
@@ -1048,7 +1049,7 @@ class TestMarks:
 
         ctx = get("/").json()
 
-        [card] = _rows(ctx)["Continue watching"]
+        [card] = _rows(ctx)["Up next"]
         assert card["dismiss_ref"] == ctx["banner"]["dismiss_ref"] == "movie-100"
         assert ctx["banner"]["mark_key"] == "100"
 
@@ -1072,7 +1073,7 @@ class TestMarks:
         _play(conn, "aoife", "3001", position=3000, duration=3000, item="301", show="300")
         _mark(conn, *season1, season="301", show="300")
 
-        [card] = _rows(get("/").json())["Continue watching"]
+        [card] = _rows(get("/").json())["Up next"]
 
         assert (card["subtitle"], card["mark_key"]) == ("S2 · E1", "3101")
 
@@ -1400,7 +1401,7 @@ class TestOpenRow:
         _play(conn, "aoife", "101", position=1200, duration=6000, item="101")
         ctx = get("/?all=continue").json()
         assert ctx["grid"]["items"] == ctx["rows"][0]["items"]
-        assert (ctx["grid"]["title"], ctx["grid"]["total"]) == ("Continue watching", 2)
+        assert (ctx["grid"]["title"], ctx["grid"]["total"]) == ("Up next", 2)
         assert ctx["page_data"]["grid"] == {
             "id": "continue",
             "total": 2,
@@ -1414,7 +1415,7 @@ class TestOpenRow:
 
     def test_a_row_with_nothing_in_it_opens_empty(self, get):
         grid = get("/?all=continue").json()["grid"]
-        assert (grid["title"], grid["items"], grid["total"]) == ("Continue watching", [], 0)
+        assert (grid["title"], grid["items"], grid["total"]) == ("Up next", [], 0)
 
     def test_there_is_no_leaving_soon_row_to_open(self, get, conn):
         _schedule(conn, "100", 2)
@@ -1729,7 +1730,7 @@ def test_pages_render_with_the_real_templates(app_factory, conn, library, plex, 
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
 
     for path, text in [
-        ("/", 'data-row-id="continue"'),
+        ("/", 'data-row-id="lead"'),
         ("/watch/play/512?resume=1", 'data-start-s="1200'),
     ]:
         resp = client.get(path)
@@ -1784,12 +1785,7 @@ class TestWatchShell:
     def test_library_rows_are_marked_to_sit_under_their_divider(self, get):
         rows = get("/").json()["rows"]
 
-        assert {r["title"]: r["library"] for r in rows} == {
-            "Recently added": False,
-            "Movies": True,
-            "TV": True,
-            "Anime": True,
-        }
+        assert {r["title"]: r["library"] for r in rows} == {"New in the library": False}
 
     def test_page_data_says_whether_tmdb_is_set_up_and_links_settings_for_admins(
         self, get, conn, admin
@@ -1823,18 +1819,19 @@ def test_the_root_is_the_watch_page_for_a_viewer_and_an_admin(
     assert 'id="watch-page"' in resp.text
 
 
-def test_discover_sits_between_recently_added_and_the_library_rows(
+def test_discover_comes_before_new_in_the_library_and_the_library_s_doors_after(
     app_factory, conn, library, plex, monkeypatch
 ):
     insert_settings(conn, tmdb_read_token="tok")
+    _play(conn, "aoife", "100", position=900, duration=3600, item="100")
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
-    recent = html.index('aria-label="Recently added"')
     slot = html.index('id="watch-discover-slot"')
+    recent = html.index('aria-label="New in the library"')
     divider = html.index(">Your library<")
-    movies = html.index('aria-label="Movies"')
-    assert recent < slot < divider < movies
-    assert "watch-row--skel" in html[slot:divider]
+    movies = html.index('href="/?all=movies" data-row-open="movies"')
+    assert slot < recent < divider < movies
+    assert "watch-row--skel" in html[slot:recent]
 
 
 def _asked(conn, username: str) -> None:
@@ -1858,10 +1855,10 @@ def test_what_a_person_asked_for_comes_after_continue_watching_and_before_the_re
     places = [
         html.index(part)
         for part in (
-            'aria-label="Continue watching"',
+            'aria-label="Up next"',
             'id="watch-asked"',
             'class="asked-skel"',
-            'aria-label="Movies"',
+            'data-row-open="movies"',
         )
     ]
     assert places == sorted(places)
@@ -1874,7 +1871,7 @@ def test_what_a_person_asked_for_comes_after_continue_watching_and_before_the_re
 
 
 @pytest.mark.parametrize("user", ["orla", "aoife"])
-def test_what_is_downloading_comes_with_the_page_between_continue_watching_and_what_was_asked_for(
+def test_what_is_downloading_comes_with_the_page_as_a_line_of_what_was_asked_for(
     app_factory, conn, library, plex, monkeypatch, admin, user
 ):
     """It is the same for an admin and a viewer, of what they asked for."""
@@ -1894,8 +1891,9 @@ def test_what_is_downloading_comes_with_the_page_between_continue_watching_and_w
 
     html = _page(app_factory, conn, monkeypatch, "/", user).text
 
-    places = [html.index(f'id="{name}"') for name in ("watch-downloading", "watch-asked")]
-    assert html.index('data-row-id="continue"') < places[0] < places[1]
+    # No row of its own on the home: the row of what was asked for says what is on its way.
+    assert 'id="watch-downloading"' not in html
+    assert html.index('data-row-id="lead"') < html.index('id="watch-asked"')
     data = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
     assert [i["title"] for i in data["downloading"]["items"]] == ["Dune", "Sicario"]
     assert data["downloading"]["summary"]["percent"] == 42
@@ -1921,15 +1919,10 @@ def test_a_player_that_cannot_open_has_one_way_back_to_where_the_person_was(
     assert backs == ["/?genre=action"]
 
 
-def _downloading_slot(html: str) -> str:
-    return re.search(r'<div class="[^"]*" id="watch-downloading"[^>]*>', html)[0]
-
-
-def test_the_downloading_row_holds_its_room_from_the_start_with_a_card_for_each_own_title(
+def test_the_home_holds_no_room_for_a_downloading_row(
     app_factory, conn, library, plex, monkeypatch
 ):
-    """So the rows under it do not move when watch/downloading.js draws it: a card for each
-    title this person asked for, which is all the row shows."""
+    """What is on its way is a line of the row of what was asked for, which keeps its own room."""
     items = tuple(
         strip.StripItem(
             key=f"radarr::{n}", title=t, kind="movie", state="downloading", tmdb_id=n + 1
@@ -1939,25 +1932,12 @@ def test_the_downloading_row_holds_its_room_from_the_start_with_a_card_for_each_
     held = strip.Shared()
     held.get(lambda _before: strip.Strip(items))
     monkeypatch.setattr(strip, "shared", held)
-
     for tmdb_id in (1, 3):
         requested.record(conn, "aoife", "movie", tmdb_id, NOW)
 
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
-    slot = _downloading_slot(html)
-    assert "is-open" in slot and "hidden" not in slot
-    assert html.count("dlx-skel__card") == 2
-
-
-def test_the_downloading_row_holds_no_room_while_nothing_is_known(
-    app_factory, conn, library, plex, monkeypatch
-):
-    monkeypatch.setattr(strip, "shared", strip.Shared())
-
-    html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
-
-    assert "hidden" in _downloading_slot(html)
+    assert 'id="watch-downloading"' not in html
     assert "dlx-skel" not in html
 
 
@@ -1978,7 +1958,7 @@ def test_no_place_is_held_for_what_stands_in_continue_watching(
     _play(conn, "aoife", "101", position=900, duration=3600, item="101")
     html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
 
-    assert 'data-dismiss-ref="movie-101"' in html
+    assert 'data-watch-dismiss="movie-101"' in html
     assert 'id="watch-asked"' in html
     assert "asked-skel" not in html
 
@@ -1993,12 +1973,12 @@ def test_the_row_of_what_was_asked_for_opens_as_a_grid(get):
 @pytest.mark.parametrize(
     ("tmdb", "picks", "as_admin", "rows", "recommended", "note"),
     [
-        (True, True, False, 4, 1, 0),
+        (True, True, False, 2, 1, 0),
         (False, True, False, 1, 1, 0),
-        (True, False, False, 3, 0, 0),
+        (True, False, False, 1, 0, 0),
         (False, False, False, 0, 0, 0),
         (False, False, True, 1, 0, 1),
-        (True, False, True, 4, 0, 1),
+        (True, False, True, 2, 0, 1),
     ],
 )
 def test_the_discover_skeleton_holds_a_place_for_each_row_that_will_arrive(
@@ -2040,7 +2020,7 @@ def test_plex_not_set_up_keeps_the_search_and_discover_but_not_the_rows(
     assert "Plex isn’t set up yet." in html
     assert 'id="watch-search"' in html
     assert "watch-row--skel" in html
-    assert 'aria-label="Movies"' not in html
+    assert 'data-row-open="movies"' not in html
     assert "Your library" not in html
 
 
@@ -2118,3 +2098,120 @@ def test_a_shows_held_tmdb_id_is_read_without_listing_the_library(conn, monkeypa
     show = SimpleNamespace(key="500", tvdb_id=None)
 
     assert pages.held_show_tmdb_id(conn, show) == 4242
+
+
+def _came(conn, *, hours_ago: float, asked_days_ago: float = 2) -> None:
+    """Glasshouse came into the library *hours_ago*, which aoife asked for before that."""
+    conn.execute(
+        "UPDATE media_items SET tmdb_id = 11, added_at = ? WHERE id = '101'",
+        ((NOW - timedelta(hours=hours_ago)).isoformat(),),
+    )
+    conn.commit()
+    catalog.clear_library_index()
+    insert_download_notification(
+        conn,
+        title="Glasshouse",
+        tmdb_id=11,
+        username="aoife",
+        email="a@example.com",
+        created_at=NOW - timedelta(days=asked_days_ago),
+    )
+
+
+class TestHomeLead:
+    """The picture that leads the home, and Up next at its foot."""
+
+    def test_a_film_only_opened_or_left_a_month_is_not_up_next(self, get, conn):
+        _play(conn, "aoife", "100", position=30, duration=6000, item="100")
+        _play(conn, "aoife", "101", position=1200, duration=6000, item="101", minutes_ago=31 * 1440)
+
+        assert "Up next" not in _rows(get("/").json())
+
+    def test_a_film_left_under_a_month_stays_up_next(self, get, conn):
+        _play(conn, "aoife", "101", position=1200, duration=6000, item="101", minutes_ago=29 * 1440)
+
+        assert _titles(_rows(get("/").json())["Up next"]) == ["Glasshouse"]
+
+    def test_a_show_left_three_weeks_is_not_up_next(self, get, conn):
+        _play(conn, "aoife", "522", position=1200, duration=3000, item="502", show="500")
+        assert "Up next" in _rows(get("/").json())
+
+        _play(
+            conn,
+            "aoife",
+            "522",
+            position=1200,
+            duration=3000,
+            item="502",
+            show="500",
+            minutes_ago=22 * 1440,
+        )
+
+        assert "Up next" not in _rows(get("/").json())
+
+    def test_what_just_came_for_the_person_leads_over_what_they_watched_today(self, get, conn):
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
+        _came(conn, hours_ago=3)
+
+        banner = get("/").json()["banner"]
+
+        assert (banner["ref"], banner["why"]["kind"]) == ("movie-101", "arrived")
+        assert banner["why"]["words"] == "You asked for this · arrived today"
+
+    def test_what_was_watched_today_leads_over_what_came_two_days_ago(self, get, conn):
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
+        _came(conn, hours_ago=48, asked_days_ago=3)
+
+        assert get("/").json()["banner"]["ref"] == "movie-100"
+
+    def test_what_came_two_days_ago_leads_over_what_was_watched_before_today(self, get, conn):
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100", minutes_ago=3 * 1440)
+        _came(conn, hours_ago=48, asked_days_ago=3)
+
+        banner = get("/").json()["banner"]
+
+        assert (banner["ref"], banner["why"]["kind"]) == ("movie-101", "arrived")
+
+    def test_a_title_in_the_library_before_it_was_asked_for_never_leads_as_arrived(self, get, conn):
+        _came(conn, hours_ago=3, asked_days_ago=0.01)
+
+        assert get("/").json()["banner"]["why"]["kind"] != "arrived"
+
+    def test_up_next_stands_at_the_lead_s_foot_and_with_none_what_just_came(self, get, conn):
+        idle = get("/").json()
+        _play(conn, "aoife", "100", position=1200, duration=6000, item="100")
+        _play(conn, "aoife", "101", position=1200, duration=6000, item="101", minutes_ago=99)
+        busy = get("/").json()
+
+        assert idle["dock_title"] == "Just added"
+        assert [d["ref"] for d in idle["dock"]] == ["movie-101"]
+        assert busy["dock_title"] == "Up next"
+        assert [d["ref"] for d in busy["dock"]] == ["movie-100", "movie-101"]
+        assert busy["dock"][0]["why"]["kind"] == "resume"
+
+    def test_the_page_carries_the_check_in_invitation_for_this_person(self, get, conn, monkeypatch):
+        from mediaman.web.routes import taste as taste_routes
+
+        asked = []
+        monkeypatch.setattr(
+            taste_routes,
+            "taste_invite",
+            lambda c, user_id, key: (
+                asked.append(user_id) or {"state": "unknown", "auto_open": False}
+            ),
+        )
+
+        data = get("/").json()["page_data"]
+
+        assert data["taste_invite"] == {"state": "unknown", "auto_open": False}
+        assert len(asked) == 1
+
+
+@pytest.mark.parametrize("as_admin", [False, True])
+def test_only_an_admin_s_home_has_the_storage_meter_and_keep(
+    app_factory, conn, library, plex, monkeypatch, admin, as_admin
+):
+    html = _page(app_factory, conn, monkeypatch, "/", admin if as_admin else "aoife").text
+
+    assert ('data-space-open="storage"' in html) is as_admin
+    assert ("watch-admin.js" in html) is as_admin

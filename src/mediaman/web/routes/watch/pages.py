@@ -56,6 +56,8 @@ from mediaman.services.search_taste import search_taste
 from mediaman.services.tv.players import get_players
 from mediaman.web.auth.middleware import resolve_page_session
 from mediaman.web.auth.password_hash import get_user_role
+from mediaman.web.repository import asked as asked_repo
+from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import search_assist as assist_repo
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as tvs
@@ -106,6 +108,17 @@ _ASKED_ROW = ("asked", "You asked for these")
 # The Continue watching row stops filling at this many cards, and a page load spends at most
 # this many Plex HTTP calls on it however long the person's history is.
 _CONTINUE_LIMIT = 20
+# Up next leaves out a film opened for under this share of it, or left a month, and a show left
+# three weeks.
+_FILM_OPENED = 0.01
+_FILM_QUIET = timedelta(days=30)
+_SHOW_QUIET = timedelta(days=21)
+# The home's lead: what came in or was played within a day is told first, a request that came
+# in within three days before what is merely in progress.
+_LEAD_JUST = timedelta(days=1)
+_LEAD_RECENT = timedelta(days=3)
+# How many titles the home's dock holds when nothing is in progress.
+_DOCK_ADDED = 10
 _PLEX_LOOKUP_BUDGET = 60
 # next_episode() makes up to four Plex calls (the episode, its season, the show's seasons, the
 # next season), get_show() three; each is charged the worst case.
@@ -719,6 +732,18 @@ def _finds_next(entry: ContinueCard) -> bool:
     return entry.find_next or (entry.progress.seen and not resumable(entry.progress))
 
 
+def gone_quiet(progress: WatchProgress, now: datetime, *, finds_next: bool = False) -> bool:
+    """Whether a title the person began has left Up next: a film only opened (under about 1%
+    played) or left a month, a show left three weeks."""
+    played = _added(progress.updated_at)
+    if progress.show_rating_key is not None:
+        return now - played > _SHOW_QUIET
+    opened = progress.position_s < _FILM_OPENED * progress.duration_s
+    if not finds_next and progress.duration_s > 0 and opened:
+        return True
+    return now - played > _FILM_QUIET
+
+
 def _continue_watching(
     conn: sqlite3.Connection,
     username: str,
@@ -726,10 +751,23 @@ def _continue_watching(
     movies: dict[str, lib.LibraryMovie],
     shows: dict[str, lib.LibraryShow],
     marks: seen_titles.PersonMarks,
+    *,
+    up_next: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """This person's Continue watching cards, and the banner, which stands for the first."""
+    """This person's Continue watching cards, and the banner, which stands for the first. With
+    *up_next*, the time now, it is the home's Up next: what has gone quiet is left out, and each
+    card carries the lead it would make (``lead``) and when it was last played (``played_at``)."""
     cards: list[dict[str, Any]] = []
     banner: dict[str, Any] | None = None
+
+    def lead_of(made: dict[str, Any], progress: WatchProgress) -> None:
+        nonlocal banner
+        if banner is None:
+            banner = made
+        if up_next is not None:
+            cards[-1]["lead"] = made
+            cards[-1]["played_at"] = progress.updated_at
+
     shared = watched_with(conn, username)
     entries = continue_watching(conn, username)
     plex.read_items(
@@ -744,6 +782,8 @@ def _continue_watching(
             break
         progress = entry.progress
         key = progress.rating_key
+        if up_next is not None and gone_quiet(progress, up_next, finds_next=_finds_next(entry)):
+            continue
         if progress.show_rating_key is None:
             movie = movies.get(key)
             if movie is None:
@@ -766,9 +806,10 @@ def _continue_watching(
                 )
             )
             cards[-1]["together"] = shared.get(movie.key)
-            if banner is None:
-                banner = _banner(movie, left_text, pct, href, "movie")
-                _mark_banner(banner, cards[-1])
+            made = _banner(movie, left_text, pct, href, "movie")
+            _mark_banner(made, cards[-1])
+            made["dock_line"] = left_text or "Movie"
+            lead_of(made, progress)
             continue
 
         show = shows.get(progress.show_rating_key)
@@ -794,13 +835,14 @@ def _continue_watching(
                 )
             )
             cards[-1]["together"] = shared.get(show.key)
-            if banner is None:
-                line = _episode_line(episode.season_index, episode.index, episode.title)
-                banner = _banner(show, line, None, href, "show")
-                _mark_banner(banner, cards[-1])
-                banner["primary"]["label"] = "Play"
-                banner["line_short"] = label
-                banner["episodes_href"] = _episodes_href(show, episode.season_index)
+            line = _episode_line(episode.season_index, episode.index, episode.title)
+            made = _banner(show, line, None, href, "show")
+            _mark_banner(made, cards[-1])
+            made["primary"]["label"] = "Play"
+            made["line_short"] = label
+            made["episodes_href"] = _episodes_href(show, episode.season_index)
+            made["dock_line"] = " · ".join(p for p in (label, episode.title) if p)
+            lead_of(made, progress)
             continue
 
         item = plex.item(key)
@@ -824,19 +866,20 @@ def _continue_watching(
             )
         )
         cards[-1]["together"] = shared.get(show.key)
-        if banner is None:
-            if item is not None:
-                line = _episode_line(item.parent_index, item.index, item.title)
-                line = " · ".join(p for p in (line, left_text) if p)
-                line_short = " · ".join(p for p in (label, left_text) if p)
-                episodes_href = _episodes_href(show, item.parent_index)
-            else:
-                line = line_short = left_text
-                episodes_href = _episodes_href(show, None)
-            banner = _banner(show, line, pct, play_href(key, resume=True, origin="/"), "show")
-            _mark_banner(banner, cards[-1])
-            banner["line_short"] = line_short
-            banner["episodes_href"] = episodes_href
+        if item is not None:
+            line = _episode_line(item.parent_index, item.index, item.title)
+            line = " · ".join(p for p in (line, left_text) if p)
+            line_short = " · ".join(p for p in (label, left_text) if p)
+            episodes_href = _episodes_href(show, item.parent_index)
+        else:
+            line = line_short = left_text
+            episodes_href = _episodes_href(show, None)
+        made = _banner(show, line, pct, play_href(key, resume=True, origin="/"), "show")
+        _mark_banner(made, cards[-1])
+        made["line_short"] = line_short
+        made["episodes_href"] = episodes_href
+        made["dock_line"] = " · ".join(p for p in (label, item.title if item else left_text) if p)
+        lead_of(made, progress)
     return cards, banner
 
 
@@ -897,6 +940,126 @@ def _mark_banner(banner: dict[str, Any], of: dict[str, Any]) -> None:
     """Give the banner the marks of the card it stands for."""
     copied = ("watched", "mark_kind", "mark_key", "dismiss_ref", "together")
     banner.update({k: of[k] for k in copied})
+
+
+def _ago(when: datetime, now: datetime) -> str:
+    days = (now.date() - when.date()).days
+    return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago"
+
+
+def _why(lead: dict[str, Any], kind: str, words: str) -> dict[str, Any]:
+    """*lead*, with the pill that says why it leads: *kind* colours it."""
+    lead["why"] = {"kind": kind, "words": words}
+    return lead
+
+
+def _library_lead(
+    title: lib.LibraryMovie | lib.LibraryShow, of: dict[str, Any], line: str | None = None
+) -> dict[str, Any]:
+    """The lead for a library title whose card is *of*: a film plays, a show opens its page."""
+    kind, key = _kind_of(title), title.key
+    lead = {
+        "title": of["title"],
+        "ref": f"{kind}-{key}",
+        "href": title_path(f"{kind}-{key}", title.title, year=title.year),
+        "line": line or of["subtitle"],
+        "progress_pct": None,
+        "primary": {
+            "label": "Play",
+            "href": play_href(key, origin="/") if kind == "movie" else of["href"],
+        },
+        "episodes_href": None,
+        "dock_line": of["subtitle"],
+        **_banner_art(key),
+    }
+    _mark_banner(lead, of)
+    return lead
+
+
+def _arrived(
+    conn: sqlite3.Connection,
+    username: str,
+    libraries: list[str],
+    index: catalog.LibraryIndex,
+    skip: set[str],
+) -> list[tuple[datetime, lib.LibraryMovie | lib.LibraryShow]]:
+    """What this person asked for that is now in the library, unwatched and not in *skip*, with
+    when it came, newest first. One the library held before they asked is left out: when it came
+    for them is not known."""
+    requests = asked_repo.requests_of(conn, username)
+    if not requests:
+        return []
+    held = asked_repo.held_library(conn, username, libraries, index)
+    found: dict[str, tuple[datetime, lib.LibraryMovie | lib.LibraryShow]] = {}
+    for request in requests:
+        ref = held.ref_of(request)
+        if ref is None or ref in skip or not held.is_there(ref, request.season):
+            continue
+        if held.is_watched(ref, request.season):
+            continue
+        kind, _, key = ref.partition("-")
+        title = held.movies.get(key) if kind == "movie" else held.shows.get(key)
+        if title is None:
+            continue
+        landed = _added(title.added_at)
+        if landed >= request.asked_at and (ref not in found or found[ref][0] < landed):
+            found[ref] = (landed, title)
+    return sorted(found.values(), key=lambda pair: pair[0], reverse=True)
+
+
+def _top_pick(
+    conn: sqlite3.Connection, username: str, index: catalog.LibraryIndex
+) -> tuple[sqlite3.Row, str | None] | None:
+    """The person's own pick shown first on this visit, and its library ref if the library has it."""
+    shown = visits.read_visit(conn, username).spotlight or ""
+    media_type, _, tmdb = shown.partition(":")
+    if media_type not in ("movie", "tv") or not tmdb.isdigit():
+        return None
+    row = conn.execute(
+        "SELECT id, title, year, media_type, tmdb_id, reason, backdrop_url FROM user_picks"
+        " WHERE username = ? AND media_type = ? AND tmdb_id = ?"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        (username, media_type, int(tmdb)),
+    ).fetchone()
+    if row is None:
+        return None
+    held = index.movies_by_tmdb if media_type == "movie" else index.shows_by_tmdb
+    return row, held.get(int(tmdb))
+
+
+def _pick_lead(row: sqlite3.Row) -> dict[str, Any]:
+    """The lead for a pick the library does not have: More info opens it, where it is had."""
+    kind = "movie" if row["media_type"] == "movie" else "show"
+    ref = f"pick-{row['id']}"
+    href = title_path(ref, row["title"], year=row["year"], kind=kind)
+    return {
+        "title": row["title"],
+        "ref": ref,
+        "kind": kind,
+        "href": href,
+        "line": row["reason"] or "",
+        "progress_pct": None,
+        "primary": {"label": "More info", "href": href, "opens": True},
+        "episodes_href": None,
+        "backdrop_url": catalog.tmdb_image_url(row["backdrop_url"], "w1280"),
+        "poster_url": None,
+    }
+
+
+def _trending_held(index: catalog.LibraryIndex) -> list[str]:
+    """The library refs of this week's trending titles, as last fetched; TMDB is not asked."""
+    shelves = catalog.held_shelves()
+    # A shelf TMDB never answered is missing, so the first is trending only with all there.
+    if len(shelves) != len(catalog.SHELVES) or catalog.SHELVES[0][0] != "trending":
+        return []
+    refs = []
+    for item in shelves[0]:
+        tmdb = item.get("id")
+        held = index.movies_by_tmdb if item.get("media_type") == "movie" else index.shows_by_tmdb
+        ref = held.get(tmdb) if isinstance(tmdb, int) else None
+        if ref:
+            refs.append(ref)
+    return refs
 
 
 def _row(row_id: str, title: str, items: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1054,7 +1217,9 @@ def watch_shell(
     films = {m.key: m for m in movies}
     by_key = {s.key: s for s in shows}
     try:
-        continue_row, banner = _continue_watching(conn, username, plex, films, by_key, marks)
+        continue_row, _first = _continue_watching(
+            conn, username, plex, films, by_key, marks, up_next=now
+        )
     except BaseException:
         plex.end_reads()
         raise
@@ -1069,29 +1234,79 @@ def watch_shell(
     tv = [s for s in shows if not s.anime]
     anime = [s for s in shows if s.anime]
     # Only a row's first page is drawn; the rest of it is read when its grid or next page is.
-    first_pages: list[Sequence[lib.LibraryMovie | lib.LibraryShow]] = [recent, movies, tv, anime]
-    cards_of([t for row in first_pages for t in row[:ROW_PAGE_SIZE]] + newest[:1])
+    cards_of(recent[:ROW_PAGE_SIZE] + newest[:1])
+    index = catalog.library_index(conn, tmdb, libraries, lib.library_movies, lib.library_shows)
+    continuing = {c["dismiss_ref"] for c in continue_row}
+    picks_on = get_bool_setting(conn, "suggestions_enabled", default=True)
+
+    def library_title(ref: str) -> lib.LibraryMovie | lib.LibraryShow | None:
+        kind, _, key = ref.partition("-")
+        return films.get(key) if kind == "movie" else by_key.get(key)
+
+    def lead_of_ref(ref: str, why: str, words: str, line: str | None = None) -> dict[str, Any]:
+        title = library_title(ref)
+        assert title is not None
+        return _why(_library_lead(title, cards_of([title])[0], line), why, words)
+
+    arrived = _arrived(conn, username, libraries, index, continuing) if set_up else []
+    # Each Up next card's lead and when it was played, taken off the card the row sends.
+    leads = [(c.pop("lead"), _added(c.pop("played_at"))) for c in continue_row]
+    for lead, played in leads:
+        said = "you watched it" if now - played <= _LEAD_JUST else "last watched"
+        _why(lead, "resume", f"Continue watching · {said} {_ago(played, now)}")
+    played_today = [lead for lead, played in leads if now - played <= _LEAD_JUST]
+    banner: dict[str, Any] | None = None
+    for landed, title in arrived[:1]:
+        if now - landed <= _LEAD_JUST:
+            banner = lead_of_ref(
+                f"{_kind_of(title)}-{title.key}",
+                "arrived",
+                f"You asked for this · arrived {_ago(landed, now)}",
+            )
+    if banner is None and played_today:
+        banner = played_today[0]
+    if banner is None and arrived and now - arrived[0][0] <= _LEAD_RECENT:
+        landed, title = arrived[0]
+        banner = lead_of_ref(
+            f"{_kind_of(title)}-{title.key}",
+            "arrived",
+            f"You asked for this · arrived {_ago(landed, now)}",
+        )
+    if banner is None and continue_row:
+        banner = leads[0][0]
+    pick = _top_pick(conn, username, index) if banner is None and picks_on else None
+    if pick is not None:
+        row, ref = pick
+        lead = (
+            lead_of_ref(ref, "pick", "Picked for you", row["reason"])
+            if ref and library_title(ref)
+            else _pick_lead(row)
+        )
+        banner = _why(lead, "pick", "Picked for you")
+    if banner is None:
+        trending = [r for r in _trending_held(index) if library_title(r)]
+        if trending:
+            banner = lead_of_ref(trending[0], "trending", "Trending this week · ready to play")
     if banner is None and newest:
         first = newest[0]
-        kind, key = _kind_of(first), first.key
-        latest = cards[kind, key]
-        banner = {
-            # Only as true as the Recently added row: an older newest title gets a neutral label.
-            "kicker": "Recently added" if recent else "From your library",
-            "title": latest["title"],
-            "ref": f"{kind}-{key}",
-            "href": title_path(f"{kind}-{key}", first.title, year=first.year),
-            "line": latest["subtitle"],
-            "progress_pct": None,
-            # A movie plays, a show opens its page.
-            "primary": {
-                "label": "Play",
-                "href": play_href(key, origin="/") if kind == "movie" else latest["href"],
-            },
-            "episodes_href": None,
-            **_banner_art(key),
-        }
-        _mark_banner(banner, latest)
+        added = _added(first.added_at)
+        # Only as true as the New in the library row: an older newest title gets a neutral label.
+        words = f"New in the library · added {_ago(added, now)}" if recent else "From your library"
+        banner = lead_of_ref(f"{_kind_of(first)}-{first.key}", "recent", words)
+
+    # Up next stands at the lead's foot; with nothing in progress, what came in of late does.
+    dock: list[dict[str, Any]] = [lead for lead, _played in leads]
+    dock_title = "Up next"
+    if not dock and recent:
+        dock_title = "Just added"
+        dock = [
+            lead_of_ref(
+                f"{_kind_of(t)}-{t.key}",
+                "recent",
+                f"New in the library · added {_ago(_added(t.added_at), now)}",
+            )
+            for t in recent[:_DOCK_ADDED]
+        ]
 
     # Discover goes between the rows above the "Your library" divider and those under it.
     entries: dict[str, Sequence[lib.LibraryMovie | lib.LibraryShow]] = {
@@ -1100,25 +1315,41 @@ def watch_shell(
         "tv": tv,
         "anime": anime,
     }
+    # The library's own rows are doors on the home: a row opens as a grid alone.
     rows = [
-        _row("continue", "Continue watching", continue_row),
+        _row("continue", "Up next", continue_row),
         _paged_row(
-            "Recently added", "recent", recent, cards_of(recent[:ROW_PAGE_SIZE]), library=False
+            "New in the library",
+            "recent",
+            recent,
+            cards_of(recent[:ROW_PAGE_SIZE]),
+            library=False,
         ),
-        _paged_row("Movies", "movies", movies, cards_of(movies[:ROW_PAGE_SIZE])),
-        _paged_row("TV", "tv", tv, cards_of(tv[:ROW_PAGE_SIZE])),
-        _paged_row("Anime", "anime", anime, cards_of(anime[:ROW_PAGE_SIZE])),
     ]
-    index = catalog.library_index(conn, tmdb, libraries, lib.library_movies, lib.library_shows)
-    continuing = {c["dismiss_ref"] for c in continue_row}
+    doors = [
+        {
+            "id": door_id,
+            "name": name,
+            "count": len(entries[door_id]),
+            "unit": unit if len(entries[door_id]) == 1 else f"{unit}s",
+            "posters": [poster_url(t.key) for t in entries[door_id][:3]],
+        }
+        for door_id, name, unit in (
+            ("movies", "Movies", "film"),
+            ("tv", "TV", "show"),
+            ("anime", "Anime", "show"),
+        )
+        if entries[door_id]
+    ]
     asked_waiting = has_any(conn, username, libraries, index, continuing)
-    picks_on = get_bool_setting(conn, "suggestions_enabled", default=True)
     later = [_ASKED_ROW, *([_RECOMMENDED_ROW] if picks_on else [])] + (
         [(shelf[0], shelf[1]) for shelf in catalog.SHELVES] if tmdb_configured else []
     )
     # What ?all= may name. Not set up, the page has no row of its own to open, but an admin still
     # has what the scans found.
     grid_titles = {r["id"]: r["title"] for r in rows if set_up} | dict(later)
+    if set_up:
+        grid_titles |= {"movies": "Movies", "tv": "TV", "anime": "Anime"}
     if set_up or is_admin:
         grid_titles["library"] = _LIBRARY_TITLE
     grid: dict[str, Any] | None = None
@@ -1196,6 +1427,9 @@ def watch_shell(
         {
             "username": username,
             "banner": banner,
+            "dock": dock,
+            "dock_title": dock_title,
+            "doors": doors,
             "rows": [row for row in rows if row["items"]],
             # Not set up blanks the browse rows (nothing can play); a failure part way only
             # drops what came from Plex and shows a notice above the rows.
@@ -1233,6 +1467,7 @@ def watch_shell(
                 "settings_tmdb_href": "/settings#setg-integrations" if is_admin else None,
                 "downloading": seeded,
                 "taste": _search_taste(conn, username, now),
+                "taste_invite": _taste_invite(conn, username, request.app.state.config.secret_key),
             },
         },
     )
@@ -1370,6 +1605,18 @@ def _search_taste(conn: sqlite3.Connection, username: str, now: datetime) -> dic
     if user_id is None or not assist_repo.uses_history(conn, user_id):
         return None
     return search_taste(conn, username, user_id, now)
+
+
+def _taste_invite(
+    conn: sqlite3.Connection, username: str, secret_key: str
+) -> dict[str, Any] | None:
+    """Whether Recommended's place asks the person to check in (``state`` "unknown"), says their
+    taste moved ("moved"), or neither; None when nothing is to be said."""
+    # Read here: the taste routes reach this module through search.
+    from mediaman.web.routes import taste as taste_routes
+
+    user_id = assist_repo.user_id_of(conn, username)
+    return None if user_id is None else taste_routes.taste_invite(conn, user_id, secret_key)
 
 
 def _primary_episode(

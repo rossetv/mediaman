@@ -50,6 +50,7 @@ STATES = (
     "ai_budget_near",  # this month's AI spending at 85% of its cap: admins are warned
     "picks",  # amy's own picks, some made since her last visit, and an older shared batch
     "picks_pool",  # ... and older ones, 44 in all over four batches: the row shows the newest 40
+    "home",  # as picks, amy part way through films, some left long ago, and an ask come in
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
     "taste_updating",  # ... and a new one of amy's being made from a note she just wrote
     "taste_held",  # ... and a note of amy's that waits for its update until the hour is up
@@ -1153,6 +1154,59 @@ def _picks(conn: sqlite3.Connection, world: World) -> None:
     )
 
 
+def _progress(
+    conn: sqlite3.Connection,
+    key: str,
+    show: str | None,
+    played: str,
+    *,
+    done: float,
+    watched: bool = False,
+) -> None:
+    """amy has played *done* of the episode or film *key* (of the show *show*) by *played*."""
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, show_rating_key, position_s,"
+        " duration_s, watched, updated_at, seen_at) VALUES ('amy', ?, ?, ?, ?, ?, ?, ?)",
+        (
+            key,
+            show,
+            done * 6000,
+            6000.0,
+            int(watched),
+            _at(played).isoformat(),
+            _at(played).isoformat() if watched else None,
+        ),
+    )
+
+
+def _home(conn: sqlite3.Connection, world: World) -> None:
+    """amy's picks as in picks; she played Midnight at the Orchard this morning, is part way
+    through three more films, and asked for Quiet Engines, which came in yesterday. A film she
+    only opened and a show she left a month ago are not up next."""
+    _picks(conn, world)
+    titles = keys()
+    _progress(conn, titles["Midnight at the Orchard"], None, "2026-12-12T09:00:00", done=0.4)
+    _progress(conn, titles["The Blue Hour"], None, "2026-12-10T21:00:00", done=0.15)
+    _progress(conn, titles["Lowlands"], None, "2026-12-03T20:00:00", done=0.7)
+    _progress(conn, titles["Orchard Hours"], None, "2026-11-30T20:00:00", done=0.85)
+    _progress(conn, titles["Salt and Ember"], None, "2026-12-11T20:00:00", done=0.004)
+    _progress(
+        conn,
+        titles["Dockside · Season 1"] + "02",
+        titles["Dockside"],
+        "2026-11-10T20:00:00",
+        done=1,
+        watched=True,
+    )
+    user = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()[0]
+    quiet = next(i for i, m in enumerate(lib.MOVIES) if m.title == "Quiet Engines")
+    conn.execute(
+        "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
+        " VALUES (?, 'movie', ?, ?)",
+        (user, 5000 + quiet, _at("2026-12-10T18:00:00").isoformat()),
+    )
+
+
 _POOL_WORDS = (
     ("Quiet", "Northern", "Paper", "Silver", "Late", "Broken", "Golden", "Distant"),
     ("Harbour", "Signal", "Orchard", "Winter", "Lantern"),
@@ -1482,6 +1536,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "ai_budget_near": _ai_budget_near,
     "picks": _picks,
     "picks_pool": _picks_pool,
+    "home": _home,
     "taste": _taste,
     "taste_updating": _taste_updating,
     "taste_held": _taste_held,

@@ -128,3 +128,25 @@
   .asked-new { color: CanvasText; background: Canvas; }
   .watch-card--asked[data-asked-state="new"] .watch-card__poster::before { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* What is still on its way: one line at the row's head, which opens Downloading. */
+.asked-row > .watch-row__head { gap: 12px; }
+.asked-way { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; padding: 2px 0; border-radius: var(--r-xs); font-size: 12.5px; color: var(--t3); text-decoration: none; white-space: nowrap; }
+.asked-way[hidden] { display: none; }
+.asked-way__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); box-shadow: var(--glow-warning); }
+.asked-way__names { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.asked-way__warn { flex: none; color: var(--warning); font-weight: 600; }
+.asked-way__warn::before { content: "·"; margin-right: 6px; color: var(--t3); font-weight: 400; }
+.asked-way.is-stuck .asked-way__dot { background: var(--danger); box-shadow: none; }
+.asked-way:hover { color: var(--t2); }
+.asked-way:hover .asked-way__count { text-decoration: underline; text-underline-offset: 3px; }
+.asked-way:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+@media (max-width: 759.98px) { .asked-way__names { display: none; } }
+.asked-line > b { color: var(--t2); font-weight: 500; }
+/* Nothing has come yet: the heading and its line alone. */
+.asked-row.is-only-coming > .watch-row__viewport { display: none; }
+
+/* Between what came this week and what came before it. */
+.asked-row .watch-row__scroll > .asked-split { flex: 0 0 auto; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 92px; margin-left: 4px; padding-left: 14px; border-left: 1px solid var(--hair-strong); font-size: 12px; line-height: 1.35; color: var(--t3); }
+.asked-split > b { font-size: 12.5px; font-weight: 600; color: var(--t2); }
+.asked-split ~ .watch-card { opacity: .86; }

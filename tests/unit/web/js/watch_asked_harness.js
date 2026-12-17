@@ -117,7 +117,8 @@ const scenarios = {
     await settle();
     const row = t.row();
     return { lines: t.lines(), states: t.states(), news: t.has('.asked-new'), leaves: t.doc.querySelectorAll('.asked-leaf').map((l) => l.textContent),
-      skeleton: !!t.q('.asked-skel'), before: row.nextElementSibling.id, title: row.querySelector('.watch-row__head').textContent, line: t.q('.asked-line').textContent };
+      skeleton: !!t.q('.asked-skel'), before: row.nextElementSibling.id, title: row.querySelector('.watch-row__head').children[0].textContent, line: t.q('.asked-line').textContent,
+      way: t.q('.asked-way').getAttribute('aria-label'), wayTo: t.q('.asked-way').getAttribute('href'), split: t.q('.asked-split') && t.q('.asked-split').nextElementSibling.getAttribute('data-asked') };
   },
   async late_evening() {
     // Came at 23:30 yesterday, by the person's own clock; it is 9 in the morning.
@@ -128,7 +129,7 @@ const scenarios = {
   async text() {
     const t = load({ items: [ready(1, 0, { title: '<img src=x onerror=alert(1)>', release_date: '2026-13-01"><b>' }), item(2, 'coming', { release_date: '2026-99-01' })] });
     await settle();
-    return { tags: t.row().querySelectorAll('img, b').length, title: t.q('.watch-card__title').textContent, lines: t.lines() };
+    return { tags: t.row().querySelectorAll('img, .watch-card b').length, way: t.q('.asked-way').textContent, title: t.q('.watch-card__title').textContent, lines: t.lines() };
   },
   async nothing() {
     const t = load({ items: [] }, { skeleton: true });
@@ -195,7 +196,7 @@ const scenarios = {
     await t.answer({ items: [ready(1, 3)], complete: false });
     t.fire('mm:title-changed');
     await t.pass(6000);
-    return { keys: t.keys() };
+    return { keys: t.keys(), way: t.q('.asked-way').getAttribute('aria-label') };
   },
   async unchanged() {
     const t = load({ items: [ready(1, 3), ready(2, 4)] });
@@ -208,7 +209,7 @@ const scenarios = {
     await t.pass(1000);
     const early = t.api.gets;
     await t.pass(5000);
-    return { same: t.q('.asked-row .watch-card') === first, focused: first.contains(t.doc.activeElement), keys: t.keys(), gets: [early, t.api.gets], lit: t.doc.querySelectorAll('.asked-arriving').length };
+    return { same: t.q('.asked-row .watch-card') === first, focused: first.contains(t.doc.activeElement), keys: t.keys(), way: t.q('.asked-way').getAttribute('aria-label'), gets: [early, t.api.gets], lit: t.doc.querySelectorAll('.asked-arriving').length };
   },
   async marked() {
     const t = load({ items: [ready(1, 3)] });

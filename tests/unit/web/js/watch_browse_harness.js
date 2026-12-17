@@ -32,7 +32,9 @@ const DISCOVER = {
       card('tmdb-tv-3', { kind: 'show', download_state: 'downloading', download_pct: 42 }),
       card('tmdb-movie-4', { title: '<img src=x onerror=alert(1)>' }),
       card('javascript:alert(1)'),
+      card('tmdb-movie-5'),
     ] },
+    // Rows the home no longer draws: the server may still send them.
     { id: 'popular_movies', title: 'Popular movies', items: [card('tmdb-movie-5')] },
     { id: 'popular_tv', title: 'Popular TV', items: [card('tmdb-tv-6', { kind: 'show' })] },
   ],
@@ -86,7 +88,7 @@ function page(doc, opts) {
     ['div', { class: 'watch-keep-menu', id: 'watch-keep-menu', hidden: '' },
       ['button', { class: 'watch-keep-menu__item', 'data-days': '30' }, 'Keep 30 days']]]));
   doc.body.appendChild(build(doc, ['script', { id: 'watch-page-data' },
-    JSON.stringify({ is_admin: !!opts.admin, tmdb_configured: opts.tmdb !== false, grids: opts.grids })]));
+    JSON.stringify({ is_admin: !!opts.admin, tmdb_configured: opts.tmdb !== false, grids: opts.grids, taste_invite: opts.invite || null })]));
 }
 
 /* *routes* maps a URL to a function returning a promise; calls are recorded. */
@@ -149,15 +151,17 @@ function load(opts = {}) {
   ctx.MM.downloading = { importing, label, left };
   const went = [];
   ctx.MM.you = { go: (to) => went.push(to) };
+  const checkins = [];
+  if (opts.checkin) ctx.MMTaste = { openCheckin: (o) => checkins.push(o) };
   // The sign-in address as the real api.js builds it from the page's place.
   const pageApi = { location: ctx.location, URL, addEventListener() {} };
   pageApi.window = pageApi;
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), pageApi);
   ctx.MM.api.loginUrl = pageApi.MM.api.loginUrl;
   vm.createContext(ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/spotlight.js', 'watch/browse.js', 'watch-rows.js']
+  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/top-picks.js', 'watch-rows.js']
     .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
-  return { ctx, doc, toasts, timers, beats, calls, asked, routes, replaced, pushed, scrolls, went };
+  return { ctx, doc, toasts, timers, beats, calls, asked, routes, replaced, pushed, scrolls, went, checkins };
 }
 
 /* Run the timers due now (the poll), in order, once each. */
@@ -207,15 +211,15 @@ function refsOf(scroller) { return scroller.querySelectorAll('.watch-card__link'
 
 function range(from, to) { return Array.from({ length: to - from }, (_, i) => from + i); }
 
-/* The page with one TMDB row, Popular movies, of *first* and the later *pages* by number: each
+/* The page with one TMDB row, Trending, of *first* and the later *pages* by number: each
    {items, next_page}, or a function returning a promise. */
 function loadPages(first, pages, extra = {}) {
   layout();
   const routes = { 'GET /api/watch/discover': () => Promise.resolve({ rows: [
-    { id: 'popular_movies', title: 'Popular movies', items: first, next_page: 2 }] }) };
+    { id: 'trending', title: 'Trending this week', items: first, next_page: 2 }] }) };
   Object.keys(pages).forEach((n) => {
     const page = pages[n];
-    routes['GET /api/watch/discover?row=popular_movies&page=' + n] = () => (typeof page === 'function' ? page() : Promise.resolve(page));
+    routes['GET /api/watch/discover?row=trending&page=' + n] = () => (typeof page === 'function' ? page() : Promise.resolve(page));
   });
   return load({ ...extra, routes: { ...routes, ...extra.routes } });
 }
@@ -273,7 +277,7 @@ const scenarios = {
         card('tmdb-movie-5', { title: 'Title tmdb-movie-4' })], next_page: null },
     });
     await settle();
-    const scroller = scrollerOf(p, 'popular_movies');
+    const scroller = scrollerOf(p, 'trending');
     await scroll(scroller, 0);
     await scroll(scroller, 0);
     return { refs: refsOf(scroller), calls: pageCalls(p), things: scroller.children.length,
@@ -285,7 +289,7 @@ const scenarios = {
     let answer;
     const p = loadPages(movies(...range(0, 10)), { 2: () => new Promise((resolve) => { answer = resolve; }) });
     await settle();
-    const scroller = scrollerOf(p, 'popular_movies');
+    const scroller = scrollerOf(p, 'trending');
     const far = { calls: pageCalls(p).length };
     for (const left of [100, 700, 800, 1760]) await scroll(scroller, left);
     const waiting = { calls: pageCalls(p), things: scroller.children.length, busy: scroller.getAttribute('aria-busy'),
@@ -302,7 +306,7 @@ const scenarios = {
   async pageNotNear() {
     const p = loadPages(movies(...range(0, 40)), { 2: { items: [], next_page: null } });
     await settle();
-    await scroll(scrollerOf(p, 'popular_movies'), 0);
+    await scroll(scrollerOf(p, 'trending'), 0);
     return pageCalls(p);
   },
 
@@ -312,7 +316,7 @@ const scenarios = {
     range(2, 40).forEach((n) => { pages[n] = { items: movies(1), next_page: n + 1 }; });
     const p = loadPages(movies(1), pages);
     await settle();
-    const scroller = scrollerOf(p, 'popular_movies');
+    const scroller = scrollerOf(p, 'trending');
     await scroll(scroller, 0);
     for (let i = 0; i < 10; i++) await settle();
     return { calls: pageCalls(p).length, things: scroller.children.length, more: scroller.parentNode.hasAttribute('data-row-more') };
@@ -326,7 +330,7 @@ const scenarios = {
       3: () => Promise.reject(apiError(502, {})),
     });
     await settle();
-    const scroller = scrollerOf(p, 'popular_movies');
+    const scroller = scrollerOf(p, 'trending');
     await scroll(scroller, 0);
     await scroll(scroller, 10);
     const tile = () => scroller.querySelector('.watch-row__more');
@@ -350,7 +354,7 @@ const scenarios = {
   async pageTooMany() {
     const p = loadPages(movies(1), { 2: () => Promise.reject(apiError(429, {})) });
     await settle();
-    const scroller = scrollerOf(p, 'popular_movies');
+    const scroller = scrollerOf(p, 'trending');
     await scroll(scroller, 0);
     const quiet = { tile: !!scroller.querySelector('.watch-row__more'), skel: scroller.querySelectorAll('.watch-card--skel').length };
     await scroll(scroller, 5);
@@ -369,7 +373,7 @@ const scenarios = {
     const own = process.argv[3] === 'own';
     const p = loadPages(movies(...range(0, 100)).map((m) => (own ? { ...m, poster_url: '/api/poster/1' } : m)), { 2: { items: [], next_page: null } });
     await settle();
-    const scroller = scrollerOf(p, 'popular_movies');
+    const scroller = scrollerOf(p, 'trending');
     const src = (i) => scroller.querySelectorAll('.watch-card')[i].querySelector('img').getAttribute(own ? 'srcset' : 'src');
     await scroll(scroller, 0);
     const atStart = [src(0), src(99)];
@@ -384,7 +388,7 @@ const scenarios = {
     const own = (ref, url) => card('tmdb-movie-' + ref, { poster_url: url });
     const p = loadPages([own('1', '/api/poster/1'), own('2', '/api/poster/2?w=200'), card('tmdb-movie-3')], { 2: { items: [], next_page: null } });
     await settle();
-    const scroller = scrollerOf(p, 'popular_movies');
+    const scroller = scrollerOf(p, 'trending');
     return [...scroller.querySelectorAll('.watch-card')].map((c) => [c.querySelector('img').getAttribute('src'), c.querySelector('img').getAttribute('srcset')]);
   },
 
@@ -503,7 +507,7 @@ const scenarios = {
       const row = p.doc.activeElement.closest('[data-discover-row]');
       return row && row.getAttribute('data-discover-row');
     };
-    return { discover: await run('popular_tv', '/api/watch/discover', DISCOVER),
+    return { discover: await run('trending', '/api/watch/discover', DISCOVER),
       recommended: await run('recommended', '/api/watch/recommended', recommended()) };
   },
 
@@ -670,6 +674,36 @@ const scenarios = {
       return [text(note.children[0]), link && link.getAttribute('href')];
     };
     return { viewer: await at({}), admin: await at({ admin: true }), noKey: await at({ admin: true, mine: MINE.noKey }) };
+  },
+
+  // Someone mediaman does not know yet: the invitation stands in the empty slot, or as the last
+  // card where there are picks; someone whose picture moved gets the strip under the line.
+  async invite() {
+    const send = (doc, name, detail) => (doc.listeners[name] || []).forEach((fn) => fn({ detail }));
+    const empty = load({ items: [], batches: [], invite: { state: 'unknown' }, checkin: true });
+    await settle();
+    const ci = rec(empty.doc);
+    const button = ci.querySelector('[data-taste-checkin]');
+    click(empty.doc, button);
+    const withPicks = load({ invite: { state: 'unknown' }, checkin: true });
+    await settle();
+    const card = rec(withPicks.doc).querySelectorAll('.rec-ci-card').length;
+    const moved = load({ invite: { state: 'moved' }, checkin: true });
+    await settle();
+    const strip = rec(moved.doc).querySelectorAll('.rec-moved').length;
+    send(moved.doc, 'mm:taste-seen', { state: null });
+    const noTaste = load({ items: [], batches: [], invite: { state: 'unknown' } });
+    await settle();
+    const nothing = load({ items: [], batches: [], checkin: true });
+    await settle();
+    return {
+      invitation: ci.classList.contains('rec-ci'),
+      opened: empty.checkins,
+      card, strip,
+      stripAfterSeen: rec(moved.doc).querySelectorAll('.rec-moved').length,
+      withoutTaste: rec(noTaste.doc).classList.contains('rec-ci'),
+      withoutInvite: rec(nothing.doc).classList.contains('rec-ci'),
+    };
   },
 
   // The tools of the row and every Refresh in it.
@@ -1197,22 +1231,19 @@ const scenarios = {
     return out;
   },
 
-  // The latest picks with two shown large, the spotlight first, and two new; the row has all
-  // three, and its grid the hero over the third.
+  // Three picks, two new: the spotlight leads the top row, the rest follow by how well they fit,
+  // and the grid under it keeps every pick.
   async spotlight() {
     const pick = (ref, extra) => card(ref, { pick_ref: ref, ai_pick: true, own: true, tmdb_ref: 'tmdb-movie-' + ref.slice(5), tmdb_id: Number(ref.slice(5)), ...extra });
     const items = [
-      pick('pick-1', { new: true, spotlight: true, reason: 'Quiet and strange, as you like them.', rt: 81, imdb: '7.2',
-        backdrop_url: '/api/watch/img/tmdb/w1280/w.jpg', trailer_key: 'dQw4w9WgXcQ' }),
-      pick('pick-2', { new: true }),
-      pick('pick-3'),
+      pick('pick-1', { new: true, fit: 3, reason: 'Quiet and strange, as you like them.' }),
+      pick('pick-2', { new: true, fit: 2 }),
+      pick('pick-3', { fit: 1 }),
+      pick('pick-4'),
     ];
-    // A random that leaves the picks in the order they came.
-    const p = load({ random: () => 0.999999, grids: { recommended: 'Recommended for you' },
-      routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-1', top_picks: ['pick-1', 'pick-2'] }) } });
-    let opened = null;
+    const p = load({ grids: { recommended: 'Recommended for you' },
+      routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-2' }) } });
     await settle();
-    p.ctx.MMWatch.detail = { open: (ref, o) => { opened = [ref, o.trailer]; } };
     const row = refsOf(scrollerOf(p, 'recommended'));
     const fresh = scrollerOf(p, 'recommended').querySelectorAll('.watch-card').map((c) => text(c.querySelector('.rec-new') || { textContent: '' }));
     let made = null;
@@ -1220,20 +1251,16 @@ const scenarios = {
     p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=recommended', 'data-row-open': 'recommended' }, 'Row']]));
     click(p.doc, p.doc.querySelector('[data-row-open="recommended"][href]'));
     await settle();
-    const spot = made.lead.querySelector('.rec-spot');
-    click(p.doc, spot.querySelector('.rec-spot__trailer'));
+    const top = made.lead.querySelector('.rec-top');
     return {
       visits: p.asked.filter((c) => /recommended\?visit=1$/.test(c)).length,
       row, fresh,
       grid: made.cards.filter((c) => c.querySelector).map((c) => c.querySelector('[data-pick-ref]')).filter(Boolean).map((l) => l.getAttribute('data-pick-ref')),
-      title: text(spot.querySelector('.rec-spot__title')),
-      titleRef: spot.querySelector('.rec-spot__link').getAttribute('data-title-ref'),
-      kicker: text(spot.querySelector('.rec-spot__kicker')),
-      reason: text(spot.querySelector('.rec-spot__reason')),
-      buttons: spot.querySelector('.rec-spot__actions').children.map((b) => b.getAttribute('aria-label') || text(b)),
-      art: spot.querySelector('.rec-spot__bg').getAttribute('src'),
-      strip: spot.querySelectorAll('.rec-spot__tab').map(text),
-      opened,
+      top: top.querySelectorAll('.rec-top__card [data-pick-ref]').map((l) => l.getAttribute('data-pick-ref')),
+      ranks: top.querySelectorAll('.rec-rank').map((r) => text(r)),
+      first: top.querySelectorAll('.rec-rank--top').length,
+      more: text(top.querySelector('.rec-top__more-title')),
+      turns: top.querySelectorAll('[aria-roledescription="carousel"], .rec-spot__pause').length,
     };
   },
 

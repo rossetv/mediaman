@@ -2,6 +2,11 @@
    next_backdrop_url (tried when that is no wide picture) and poster_url, any of them missing,
    and the title and ref the stand-in for no picture at all is drawn from. #}
 {% from "_watch_card.html" import tint, tv_mark %}
+{% from "_components.html" import icon %}
+{% from "_avatar.html" import avatar %}
+{# What Dismiss takes out of Up next, for watch/marks.js: a lead's own only while it is there to resume. #}
+{% macro dismissing(lead) -%}{{ lead.dismiss_ref if lead.dismiss_ref and lead.why and lead.why.kind == 'resume' else '' }}{%- endmacro %}
+
 {% macro pictures(art) -%}
 {# Shown while no picture stands: a gradient in the title's tint, with a glyph of its kind where the poster would be. #}
 <span class="watch-banner__blank" data-tint="{{ tint(art.title) }}"{{ tv_mark(art) }} aria-hidden="true"></span>
@@ -24,4 +29,60 @@
 
 {% macro title(text) -%}
 <h1 class="watch-banner__title{% if text|length > 80 %} watch-banner__title--longest{% elif text|length > 40 %} watch-banner__title--long{% endif %}">{{ text }}</h1>
+{%- endmacro %}
+
+{# The home's lead: one title chosen for the person now, with a pill that says why it leads
+   (routes/watch/pages.py chooses it), and what they can do with it. *lead* as the page gives it. #}
+{% macro lead_body(lead) -%}
+{% if lead.why %}<p class="watch-lead__why watch-lead__why--{{ lead.why.kind }}">{% if lead.why.kind == 'pick' %}{{ icon("i-sparkles") }}{% else %}<i aria-hidden="true"></i>{% endif %}<span>{{ lead.why.words }}</span>{% if lead.together %}<span class="watch-banner__with">{{ avatar(lead.together.names[0], lead.together.avatar, 96, eager=true) }}<span>{{ lead.together.long }}</span></span>{% endif %}</p>{% endif %}
+{{ title(lead.title) }}
+{% if lead.line %}
+<p class="watch-banner__line watch-banner__line--long">{{ lead.line }}</p>
+<p class="watch-banner__line watch-banner__line--short">{{ lead.line_short or lead.line }}</p>
+{% endif %}
+{% if lead.progress_pct %}<progress class="watch-bar watch-bar--banner" max="100" value="{{ lead.progress_pct }}" aria-hidden="true"></progress>{% endif %}
+<div class="watch-actions">
+  {% if lead.primary.opens %}
+  <a class="btn btn--lg watch-btn--play" href="{{ lead.primary.href }}" data-title-ref="{{ lead.ref }}" data-pick-ref="{{ lead.ref }}" data-kind="{{ lead.kind }}" data-title="{{ lead.title }}"{% if lead.line %} data-ai-why="{{ lead.line }}"{% endif %}>{{ icon("i-circle-info") }}{{ lead.primary.label }}</a>
+  {% else %}
+  <a class="btn btn--lg watch-btn--play" href="{{ lead.primary.href }}">{{ icon("i-play") }}{{ lead.primary.label }}</a>
+  {% if lead.episodes_href %}<a class="btn btn--lg watch-btn--grey" href="{{ lead.episodes_href }}" data-title-ref="{{ lead.ref }}" data-title="{{ lead.title }}" data-title-at="episodes">Episodes</a>{% endif %}
+  <a class="btn btn--lg watch-btn--grey" href="{{ lead.href }}" data-title-ref="{{ lead.ref }}" data-title="{{ lead.title }}">Details</a>
+  {% endif %}
+  {% if dismissing(lead) %}<button type="button" class="btn btn--lg watch-btn--grey watch-banner__dismiss" data-watch-dismiss="{{ lead.dismiss_ref }}" data-mark-name="{{ lead.title }}" aria-label="Dismiss {{ lead.title }} from Up next">{{ icon("i-xmark") }}<span>Dismiss</span></button>{% endif %}
+</div>
+{%- endmacro %}
+
+{# A title at the lead's foot: pressed, it takes the lead; pressed again, it opens. Its picture is
+   the title's backdrop at the narrowest width the route serves. #}
+{% macro dock_item(item, i, current) -%}
+<article class="watch-card watch-lead__th">
+  <a class="watch-lead__go" href="{{ item.href }}" data-lead="{{ i }}" data-title-ref="{{ item.ref }}" data-title="{{ item.title }}"{% if item.kind %} data-kind="{{ item.kind }}"{% endif %}{% if current %} aria-current="true"{% endif %} aria-label="{{ item.title }}{% if item.dock_line %}, {{ item.dock_line }}{% endif %}{{ ', in the lead' if current else ', show it in the lead' }}">
+    <span class="watch-lead__pic" data-tint="{{ tint(item.title) }}">
+      {% if item.backdrop_url %}<img src="{{ item.backdrop_url }}{{ '&' if '?' in item.backdrop_url else '?' }}w=1280" alt=""{% if i > 3 %} loading="lazy"{% endif %} decoding="async" data-broken-on-error>{% endif %}
+      {% if item.progress_pct %}<progress class="watch-bar" max="100" value="{{ item.progress_pct }}" aria-hidden="true"></progress>{% endif %}
+    </span>
+    <span class="watch-lead__text"><b>{{ item.title }}</b>{% if item.dock_line %}<span>{{ item.dock_line }}</span>{% endif %}</span>
+  </a>
+</article>
+{%- endmacro %}
+
+{% macro lead(banner, dock, dock_title) -%}
+<section class="watch-banner watch-lead" aria-label="For you now"{% if dock %} data-lead-dock{% endif %}{% if dismissing(banner) %} data-dismiss-ref="{{ dismissing(banner) }}"{% endif %}>
+  {{ pictures(banner) }}
+  <div class="watch-banner__body">{{ lead_body(banner) }}</div>
+  {% if dock %}
+  <div class="watch-lead__dock">
+    <div class="watch-lead__head"><h2 class="watch-lead__name">{{ dock_title }}</h2><p class="watch-lead__count">{% if dock_title == "Up next" %}{{ dock|length }} you’re in the middle of{% else %}new in the library this month{% endif %}</p></div>
+    <div class="watch-row watch-lead__row" data-row-id="lead">
+      <div class="watch-row__viewport">
+        <div class="watch-row__scroll" tabindex="0" role="region" aria-label="{{ dock_title }}">
+          {% for item in dock %}{{ dock_item(item, loop.index0, item is sameas banner) }}{% endfor %}
+        </div>
+      </div>
+    </div>
+    {% for item in dock %}<template data-lead-of="{{ loop.index0 }}"{% if dismissing(item) %} data-dismiss="{{ dismissing(item) }}"{% endif %}>{{ pictures(item) }}<div class="watch-banner__body">{{ lead_body(item) }}</div></template>{% endfor %}
+  </div>
+  {% endif %}
+</section>
 {%- endmacro %}

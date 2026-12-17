@@ -61,7 +61,8 @@ def test_the_row_offers_no_choice_of_batches(browser: Any, watch_state: WatchApp
     page = context.new_page()
     try:
         page.goto(f"{watch_state.url}/")
-        page.wait_for_selector(f"{_ROW} .watch-card")
+        # bob has no picks of his own: his row says so, and has no menu either.
+        page.wait_for_selector(_ROW)
         capture.settle(page)
         row = page.locator(_ROW)
         assert row.locator("[aria-haspopup]").count() == 0

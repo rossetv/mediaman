@@ -8,6 +8,7 @@
  *   node(items, {act})  the hero of other titles, in their own order: any title ref will do, and
  *                act(item, title) may give the button that stands in Download's place
  *   stop(root)   the heroes in *root*, about to be taken off the page, stop listening
+ *   parts        its buttons and links, for Recommended's row of top picks (watch/top-picks.js)
  *
  * Its titles and More info are links with the card's data-title-ref, so the detail opens them as
  * it opens a card; the eye is the title page's (watch/marks.js), the thumbs ratings.js's.
@@ -624,5 +625,6 @@
     return box;
   }
 
-  watch.spotlight = { node: node, stop: stop };
+  watch.spotlight = { node: node, stop: stop,
+    parts: { download: download, more: more, seen: seen, titleLink: titleLink, sized: sized } };
 })();

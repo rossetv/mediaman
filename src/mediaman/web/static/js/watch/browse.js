@@ -1,6 +1,7 @@
-/* Watch page: the Discover rows (Recommended for you, Trending this week,
- * Popular movies, Popular TV) that load after the page in place of their
- * skeleton, the badges on their posters, and each person's Refresh of their own picks;
+/* Watch page: Recommended for you and Trending this week, which load after the page in place
+ * of their skeleton; in Recommended's place, the invitation to check in for someone mediaman
+ * does not know yet, and a word when their taste has moved; the badges on their posters, and
+ * each person's Refresh of their own picks;
  * the rest of the library rows as they are scrolled;
  * and what each of these rows holds when it is opened as a grid.
  * Needs watch/core.js, watch/address.js, watch/search.js, watch/rows-load.js, watch/making.js and watch/expand.js.
@@ -22,18 +23,15 @@
   var LIBRARY_URL = '/api/watch/library/';
   var OWN_URL = '/api/watch/picks/refresh';
   var SETTINGS_HREF = '/settings#setg-general';
-  var SHARED_HREF = '/settings#setg-integrations';
   var NO_KEY = 'New ones need an OpenAI key, set in Settings.';
   var NO_CLAUDE_KEY = 'New ones need a Claude key, set in Settings.';
   var NO_TMDB = 'Connect TMDB in Settings to get picks.';
   var OFF = 'AI isn’t available right now.';
   var REC_TITLE = 'Recommended for you';
   var PICKS_MOST = 100; // the newest picks the grid shows, as the server does
-  var DISCOVER_ROWS = [
-    ['trending', 'Trending this week'],
-    ['popular_movies', 'Popular movies'],
-    ['popular_tv', 'Popular TV']
-  ];
+  var DISCOVER_ROWS = [['trending', 'Trending this week']];
+  // Rows no longer on the page whose grids an old address still opens.
+  var DISCOVER_GRIDS = DISCOVER_ROWS.concat([['popular_movies', 'Popular movies'], ['popular_tv', 'Popular TV']]);
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$|^(rec|pick)-[0-9]{1,10}$/;
   var PICK_RE = /^(rec|pick)-[0-9]{1,10}$/;
   var GRID_PAGE = 60;
@@ -356,7 +354,7 @@
   }
 
   watch.expand.source('recent', libraryGrid);
-  DISCOVER_ROWS.forEach(function (r) { watch.expand.source(r[0], discoverGrid); });
+  DISCOVER_GRIDS.forEach(function (r) { watch.expand.source(r[0], discoverGrid); });
 
   /* ── Recommended for you ── */
 
@@ -459,12 +457,7 @@
       link.setAttribute('href', SETTINGS_HREF);
       return note('Recommendations are switched off.', link);
     }
-    var make = null;
-    if (payload.refresh && !noKey(payload)) {
-      make = el('a', 'watch-row__link', 'Refresh shared picks in Settings');
-      make.setAttribute('href', SHARED_HREF);
-    }
-    return note('No picks yet. The first ones are for everyone, until your own are made.', make);
+    return note('No picks yet. Play a few titles, or tell mediaman what you like.');
   }
 
   /* Recommended's grid: the picks of every batch in one list, each title once, best for you,
@@ -481,7 +474,7 @@
       cards.forEach(function (c) { c.setAttribute('data-order', numbered++); });
       return cards;
     }
-    function listed(payload) { return number(without(cardsOf(payload.items), spotlit(payload))); }
+    function listed(payload) { return number(cardsOf(payload.items)); }
     function ordered(cards, sort) {
       if (sort === 'az') return watch.expand.byTitle(cards);
       var at = -1;
@@ -551,8 +544,9 @@
     }
     if (at.row && rec && rec.payload.batch && at.sort !== 'az') {
       var top = spotlit(rec.payload);
-      var most = PICKS_MOST - top.length;
-      var cards = number(without(at.cards(), top).slice(0, most));
+      var most = PICKS_MOST;
+      var total = (rec.payload.items || []).length;
+      var cards = number(at.cards().slice(0, most));
       var had = new Set(cards.map(titleOf));
       var rest = function () {
         return every().then(function (p) {
@@ -561,15 +555,15 @@
           return listed(p).filter(function (c) { return !had.has(titleOf(c)); }).slice(0, Math.max(0, most - cards.length));
         });
       };
-      if (at.sort !== 'best') return make(rest, cards, 'rest', top.length ? lead(top) : null);
+      if (at.sort !== 'best') return make(rest, cards, 'rest', top.length ? lead(top, total) : null);
       // By rank the rest cannot follow the row's picks: it comes in among them, in one go.
-      return Object.assign(make(rest, ordered(cards, 'best'), null, top.length ? lead(top) : null), {
+      return Object.assign(make(rest, ordered(cards, 'best'), null, top.length ? lead(top, total) : null), {
         waiting: true,
         later: function () {
           return page(rest).then(function (fresh) {
             // The row as it is now, less what was taken out meanwhile, plus what was put back.
             var order = new Map(cards.map(function (c) { return [titleOf(c), c.getAttribute('data-order')]; }));
-            var row = without(at.cards(), top).slice(0, most);
+            var row = at.cards().slice(0, most);
             row.forEach(function (c) { if (order.has(titleOf(c))) c.setAttribute('data-order', order.get(titleOf(c))); });
             return { cards: ordered(row.concat(fresh), 'best'), next: null };
           });
@@ -582,8 +576,9 @@
         return payload.batch ? every() : payload;
       }).then(function (payload) {
         var top = payload.batch ? spotlit(payload) : [];
-        fillLead(room, top);
-        return payload.batch ? listed(payload).slice(0, PICKS_MOST - top.length) : [];
+        var all = payload.batch ? listed(payload).slice(0, PICKS_MOST) : [];
+        fillLead(room, top, all.length);
+        return all;
       }, function (err) {
         fillLead(room, []);
         throw err;
@@ -597,42 +592,64 @@
     return link.getAttribute('data-kind') + (link.getAttribute('data-tmdb-id') || link.textContent);
   }
 
-  /* ── The spotlight ── */
+  /* ── The top picks ── */
 
-  /* The picks shown large over the grid, the spotlight first; none without one. */
+  var TOP_MOST = 10; // the most the top row is given; it shows as many as fit
+
+  /* The best of the picks, to stand large over the grid: by the rank the server gives each, the
+     spotlight first, those with no rank after in the order they come. */
   function spotlit(payload) {
-    var refs = payload.top_picks && payload.top_picks.length ? payload.top_picks : payload.spotlight ? [payload.spotlight] : [];
-    var items = payload.items || [];
-    return refs.map(function (ref) {
-      return items.filter(function (i) { return i.pick_ref === ref; })[0];
-    }).filter(Boolean);
+    var items = (payload.items || []).filter(function (i) { return PICK_RE.test(i.pick_ref || ''); });
+    var first = payload.spotlight;
+    return items.map(function (item, i) {
+      var fit = item.pick_ref === first ? 0 : Number.isInteger(item.fit) && item.fit > 0 ? item.fit : Infinity;
+      return { item: item, fit: fit, i: i };
+    }).sort(function (a, b) { return (a.fit === b.fit ? 0 : a.fit - b.fit) || a.i - b.i; })
+      .slice(0, TOP_MOST).map(function (x) { return x.item; });
   }
 
-  /* The grid's cards less those shown large over it. */
-  function without(cards, top) {
-    if (!top.length) return cards;
-    var refs = top.map(function (t) { return t.pick_ref; });
-    return cards.filter(function (c) {
-      var link = c.querySelector('[data-pick-ref]');
-      return !link || refs.indexOf(link.getAttribute('data-pick-ref')) < 0;
-    });
-  }
-
-  /* Where the picks shown large stand over the grid: drawn at once when they are known, else
-     their room is held until they are, and given back when there are none. */
-  function lead(top) {
-    var room = el('div', 'rec-spot-room');
-    if (!watch.spotlight) return room;
-    if (top.length) fillLead(room, top);
+  /* Where the top picks stand over the grid: drawn at once when they are known, else their room
+     is held until they are, and given back when there are none. *total*: how many picks there are. */
+  function lead(top, total) {
+    var room = el('div', 'rec-top-room');
+    if (!watch.topPicks) return room;
+    if (top.length) fillLead(room, top, total);
     else room.classList.add('is-waiting', 'skel');
     return room;
   }
 
-  function fillLead(room, top) {
+  function fillLead(room, top, total) {
     room.classList.remove('is-waiting', 'skel');
-    var spot = top.length && watch.spotlight ? watch.spotlight.node(top) : null;
-    if (spot) room.appendChild(spot);
-    else room.remove();
+    var refs = [];
+    // The grid keeps every pick, as how many the row holds changes with the width: its cards of
+    // those the row shows are hidden, again as the grid fills and is sorted.
+    function mark() {
+      var host = room.parentNode;
+      if (!host) return;
+      toArray(host.querySelectorAll('.watch-grid > .watch-card')).forEach(function (c) {
+        var link = c.querySelector('[data-pick-ref]');
+        c.classList.toggle('is-in-top', !!link && refs.indexOf(link.getAttribute('data-pick-ref')) >= 0);
+      });
+    }
+    var spot = top.length && watch.topPicks ? watch.topPicks.node(top, {
+      more: 'More picks',
+      shown: function (shown) {
+        refs = shown;
+        mark();
+        spot.setMore((total || top.length) - shown.length);
+      }
+    }) : null;
+    if (!spot) { room.remove(); return; }
+    room.appendChild(spot);
+    var watching = window.MutationObserver ? new window.MutationObserver(function () {
+      if (!room.isConnected) { watching.disconnect(); return; }
+      mark();
+    }) : null;
+    // Once the room is in the grid's page, its cards are there to be watched.
+    setTimeout(function () {
+      if (watching && room.parentNode) watching.observe(room.parentNode, { childList: true, subtree: true });
+      mark();
+    });
   }
 
   watch.expand.source('recommended', recGrid);
@@ -658,19 +675,14 @@
     var mine = payload.my_refresh;
     if (state === 'busy') return 'Making your picks. It can take a minute or two.';
     if (mine.reason === 'daily_limit' && state === 'cooldown') return 'That’s all the refreshes for now.';
-    if (mine.reason === 'not_enough_plays') return ((payload.items || []).length && !ownOf(payload) ? 'For everyone. ' : '') + 'Play five titles and these become yours.';
+    if (mine.reason === 'not_enough_plays') return (payload.items || []).length ? 'From what you told mediaman.' : 'Play five titles and these become yours.';
     if (mine.reason === 'not_configured' && isAdmin) return tmdbOff ? NO_TMDB : mine.provider === 'Claude' ? NO_CLAUDE_KEY : NO_KEY;
     if (mine.reason === 'unavailable') return OFF;
     if (mine.reason === 'paused') return 'New picks are paused until ' + (mine.resumes || 'next month') + '.';
     if (mine.reason === 'off') return (ownOf(payload) ? 'From your plays. ' : '') + 'New picks on request are turned off.';
     if (ownFailed) return ownOff ? OFF : 'Couldn’t make new ones.' + (state === 'ready' ? ' Try again.' : '');
-    var items = payload.items || [];
-    if (ownOf(payload)) {
-      return items.every(function (i) { return i.own; }) ? 'From your plays.' : 'From your plays, then new and popular.';
-    }
-    if (!items.length) return state === 'ready' ? 'Refresh for your own.' : '';
-    if (state === 'ready') return 'For everyone, until you refresh.';
-    return state === 'cooldown' ? 'For everyone, until yours are made.' : 'For everyone.';
+    if ((payload.items || []).length) return 'From your plays.';
+    return state === 'ready' ? 'Refresh for your own.' : '';
   }
 
   /* The line under the heading: what these are, the person's own Refresh, and the way to What you
@@ -682,25 +694,24 @@
     text.setAttribute('role', 'status');
     line.appendChild(text);
     var you = window.MM.you;
-    if (you && you.go) {
+    if (window.MMTaste || (you && you.go)) {
       var taste = el('button', 'rec-line__taste');
       taste.type = 'button';
       taste.appendChild(icon('i-sliders', 'rec-line__taste-ico'));
       taste.appendChild(el('span', 'rec-line__taste-word'));
       taste.appendChild(icon('i-chevron-right', 'rec-line__taste-chev'));
-      taste.addEventListener('click', function () { you.go('profile/taste'); });
+      taste.addEventListener('click', function () {
+        if (window.MMTaste) window.MMTaste.openCheckin({ from: 'link' });
+        else you.go('profile/taste');
+      });
       line.appendChild(taste);
     }
     return line;
   }
 
-  /* One shown picks for everyone, who could have their own made now, is told this is where those start. */
-  function drawTaste(line, state) {
+  function drawTaste(line) {
     var taste = line.querySelector('.rec-line__taste');
-    if (!taste) return;
-    var items = rec.payload.items || [];
-    var could = state === 'ready' && !ownOff;
-    taste.querySelector('.rec-line__taste-word').textContent = could && items.length && !ownOf(rec.payload) ? 'Make them yours' : 'What you like';
+    if (taste) taste.querySelector('.rec-line__taste-word').textContent = 'What you like';
   }
 
   /* While picks are made the line's words are for a screen reader alone, and others change beside
@@ -745,7 +756,7 @@
       said.textContent = says;
     }
     drawMaking(line, said, state === 'busy');
-    drawTaste(line, state);
+    drawTaste(line);
     if (state === 'none') {
       var focused = button && document.activeElement === button;
       if (button) button.remove();
@@ -820,9 +831,105 @@
     }, ownError);
   }
 
+  /* ── The check-in, in Recommended's place ── */
+
+  var invite = null; // page_data.taste_invite: { state: 'unknown' | 'moved' | null }
+
+  function checkIn() { if (window.MMTaste) window.MMTaste.openCheckin({ from: 'invite' }); }
+
+  /* For someone mediaman does not know yet and who has no picks: the invitation, where their
+     picks will be. *fan*: the addresses of a few posters to fan behind it. */
+  function invitation(fan) {
+    var section = el('section', 'watch-row rec-ci');
+    section.setAttribute('data-discover-row', 'recommended');
+    section.setAttribute('data-row-id', 'recommended');
+    section.setAttribute('aria-labelledby', 'rec-ci-title');
+    var box = section.appendChild(el('div', 'rec-ci__box'));
+    var pics = box.appendChild(el('div', 'rec-ci__fan'));
+    pics.setAttribute('aria-hidden', 'true');
+    fan.slice(0, 3).forEach(function (src) {
+      var img = el('img');
+      img.setAttribute('src', src);
+      img.setAttribute('alt', '');
+      img.setAttribute('decoding', 'async');
+      img.setAttribute('data-broken-on-error', '');
+      pics.appendChild(el('span')).appendChild(img);
+    });
+    var body = box.appendChild(el('div', 'rec-ci__body'));
+    var kick = body.appendChild(el('p', 'rec-ci__kick'));
+    kick.appendChild(core.aiLabel(REC_TITLE));
+    var time = kick.appendChild(el('span', 'rec-ci__time'));
+    time.appendChild(icon('i-clock-regular'));
+    time.appendChild(el('span', null, 'About a minute'));
+    var title = body.appendChild(el('h2', 'rec-ci__title', 'Tell mediaman what you like, and your own picks start here'));
+    title.id = 'rec-ci-title';
+    body.appendChild(el('p', 'rec-ci__text', 'A few titles, one at a time: say whether you’ve seen each and how you found it. Only you see your answers and your picks.'));
+    var start = el('button', 'btn btn--lg watch-btn--play rec-ci__start');
+    start.type = 'button';
+    start.setAttribute('data-taste-checkin', '');
+    start.appendChild(icon('i-play'));
+    start.appendChild(el('span', null, 'Start the check-in'));
+    body.appendChild(el('div', 'rec-ci__acts')).appendChild(start);
+    return section;
+  }
+
+  /* For someone whose picks are here but whom mediaman does not know yet: a card at the row's end. */
+  function inviteCard() {
+    var b = el('button', 'rec-ci-card');
+    b.type = 'button';
+    b.setAttribute('data-taste-checkin', '');
+    b.appendChild(core.aiLabel('Sharper picks'));
+    b.appendChild(el('b', null, 'Tell mediaman what you like'));
+    b.appendChild(el('span', null, 'A one-minute check-in makes these picks yours, not just your history’s.'));
+    var go = b.appendChild(el('em', null, 'Start'));
+    go.appendChild(icon('i-chevron-right'));
+    return b;
+  }
+
+  /* For someone whose taste mediaman sees otherwise now: a quiet strip under the row's line. */
+  function movedStrip() {
+    var strip = el('p', 'rec-moved');
+    strip.appendChild(el('span', 'rec-moved__dot'));
+    strip.appendChild(el('span', 'rec-moved__say', 'mediaman’s picture of what you like has moved.'));
+    var b = el('button', 'rec-moved__go');
+    b.type = 'button';
+    b.setAttribute('data-taste-checkin', '');
+    b.appendChild(el('span', null, 'See what changed'));
+    b.appendChild(icon('i-chevron-right'));
+    strip.appendChild(b);
+    return strip;
+  }
+
+  function dressInvite(section, payload) {
+    if (!section || !payload.enabled || !invite || !window.MMTaste) return;
+    if (invite.state === 'moved') {
+      var line = section.querySelector('.rec-line');
+      if (line) line.after(movedStrip());
+    } else if (invite.state === 'unknown') {
+      var scroller = section.querySelector('.watch-row__scroll');
+      if (scroller) scroller.appendChild(inviteCard());
+    }
+  }
+
+  /* The posters of the trending row, to fan behind the invitation. */
+  function fanOf(rows) {
+    var found = [];
+    rows.forEach(function (r) {
+      toArray(r.querySelectorAll('.watch-card__poster > img')).forEach(function (img) {
+        var src = img.getAttribute('src');
+        if (src && found.indexOf(src) < 0) found.push(src);
+      });
+    });
+    return found;
+  }
+
   /* The Recommended row for *payload*; null when a viewer has it switched off. */
-  function recSection(payload) {
-    if (!payload.enabled && !payload.refresh) return null;
+  function recSection(payload, fan) {
+    if (!payload.enabled && !isAdmin) return null;
+    if (payload.enabled && !(payload.items || []).length && invite && invite.state === 'unknown' && window.MMTaste) {
+      rec = null;
+      return invitation(fan || fanOf(toArray(document.querySelectorAll('[data-discover-row="trending"]'))));
+    }
     var section = rowSection('recommended', REC_TITLE);
     if (payload.enabled) section.appendChild(ownLine());
     var body = recBody(payload);
@@ -831,6 +938,7 @@
     if (!payload.enabled) return section;
     ownRefs = ownOf(payload);
     drawOwn();
+    dressInvite(section, payload);
     return section;
   }
 
@@ -860,7 +968,7 @@
   }
 
   function loadRecommended() {
-    return visit().then(recSection, recFailed);
+    return visit().then(function (payload) { return payload; }, recFailed);
   }
 
   /* Put a newer answer into the row that is there, without moving it. */
@@ -981,13 +1089,14 @@
 
   function start(slot, data) {
     isAdmin = !!data.is_admin;
+    invite = data.taste_invite || null;
     tmdbOff = data.tmdb_configured === false;
     var discover = data.tmdb_configured ? loadDiscover() : Promise.resolve([]);
     Promise.all([loadRecommended(), discover]).then(function (got) {
-      var rows = (got[0] ? [got[0]] : []).concat(got[1]);
+      var picks = got[0] && got[0].nodeType ? got[0] : got[0] ? recSection(got[0], fanOf(got[1])) : null;
+      var rows = (picks ? [picks] : []).concat(got[1]);
       if (!rows.length) { fill(slot, null); return; }
       var content = el('div', 'watch-discover');
-      content.appendChild(el('p', 'watch-group-label', 'Discover'));
       rows.forEach(function (r) { content.appendChild(r); });
       function show() {
         fill(slot, content);
@@ -1015,6 +1124,33 @@
     }
     var own = target.closest('[data-own-refresh]');
     if (own) refreshOwn(own);
+    if (target.closest('[data-taste-checkin]')) checkIn();
+  });
+
+  /* The check-in is over: what asked for it goes. */
+  document.addEventListener('mm:taste-seen', function () {
+    invite = null;
+    toArray(document.querySelectorAll('.rec-moved, .rec-ci-card')).forEach(function (n) { n.remove(); });
+  });
+
+  /* Answers were saved: picks may follow, so Recommended is read again, now and once more later. */
+  var AFTER_ANSWERS_MS = 120000;
+  function freshRec() {
+    var old = document.querySelector('[data-discover-row="recommended"]');
+    if (!old) return;
+    visiting = null;
+    visit().then(function (payload) {
+      if (old.classList.contains('rec-ci') && !(payload.items || []).length) return;
+      var section = recSection(payload);
+      if (!section || !old.isConnected) return;
+      core.swap(old, section);
+      startRows(section);
+    }, function () { /* it stays as it was */ });
+  }
+  document.addEventListener('mm:taste-changed', function (e) {
+    if (invite && invite.state === 'unknown') invite = { state: null };
+    freshRec();
+    if (e.detail && e.detail.picks) setTimeout(freshRec, AFTER_ANSWERS_MS);
   });
 
   watch.browse = { card: card };
