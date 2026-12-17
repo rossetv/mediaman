@@ -120,10 +120,18 @@
   .asked-way:hover .asked-way__count { text-decoration: underline; text-underline-offset: 3px; }
 }
 .asked-way:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-/* On a phone the line has its own row under the heading and wraps between words, so no title is cut. */
+/* On a phone the line has its own row after the heading's subtitle, so the two stay together, and
+   wraps between words, so no title is cut. The head gives up its box so the line can be ordered
+   past the subtitle, which is not inside it. */
 @media (max-width: 599.98px) {
-  .asked-row > .watch-row__head { flex-wrap: wrap; row-gap: 4px; }
-  .asked-way { flex-basis: 100%; align-items: baseline; margin-left: 0; white-space: normal; }
+  .asked-row { display: flex; flex-direction: column; }
+  .asked-row > .watch-row__head { display: contents; }
+  .asked-row > .watch-row__head > .watch-row__title { position: relative; z-index: 1; padding: 0 var(--pad); margin: 0 0 2px; }
+  .asked-row > .watch-row__head > .asked-way { order: 1; }
+  .asked-row > .asked-line { margin-bottom: 0; }
+  .asked-row > .watch-row__viewport { order: 2; }
+  .asked-row > .sr-only { order: 3; }
+  .asked-way { align-items: baseline; margin: 0 0 10px; padding: 2px var(--pad); white-space: normal; }
   .asked-way__dot { align-self: flex-start; margin-top: 5px; }
   .asked-way__words { overflow: visible; }
 }

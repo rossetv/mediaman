@@ -781,9 +781,19 @@ def test_a_card_s_preview_and_its_picture_s_fade_hide_the_card_under_them() -> N
     assert fade.startswith(f"linear-gradient(0deg, var({opaque[1]}) 0%")
 
 
+def test_on_a_phone_the_line_of_what_is_on_its_way_follows_the_subtitle() -> None:
+    phone = "(max-width: 599.98px)"
+    assert (
+        style(".asked-row > .watch-row__head", "_watch_asked.css", phone)["display"] == "contents"
+    )
+    assert style(".asked-row", "_watch_asked.css", phone)["flex-direction"] == "column"
+    way = style(".asked-row > .watch-row__head > .asked-way", "_watch_asked.css", phone)
+    viewport = style(".asked-row > .watch-row__viewport", "_watch_asked.css", phone)
+    assert 0 < int(way["order"]) < int(viewport["order"])
+
+
 def test_on_a_phone_the_line_of_what_is_on_its_way_wraps_and_cuts_no_title() -> None:
     phone = "(max-width: 599.98px)"
-    assert style(".asked-row > .watch-row__head", "_watch_asked.css", phone)["flex-wrap"] == "wrap"
     way = style(".asked-way", "_watch_asked.css", phone)
-    assert (way["flex-basis"], way["white-space"]) == ("100%", "normal")
+    assert way["white-space"] == "normal"
     assert style(".asked-way__words", "_watch_asked.css", phone)["overflow"] == "visible"

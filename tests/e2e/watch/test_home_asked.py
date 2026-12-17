@@ -42,3 +42,27 @@ def test_what_she_asked_for_is_there_and_what_is_on_its_way_is_named(
         assert row["label"] == "2 on their way, see Downloading"
     finally:
         capture.close(page)
+
+
+_ORDER = """() => {
+  const top = (sel) => document.querySelector(sel).getBoundingClientRect().top;
+  return { title: top('.asked-row .watch-row__title'), line: top('.asked-row .asked-line'),
+           way: top('.asked-row .asked-way') };
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_on_a_phone_what_is_on_its_way_comes_after_the_subtitle(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport="390", token=watch_state.token("amy")
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/")
+        page.wait_for_selector(".asked-row .asked-way:not([hidden])")
+        at = page.evaluate(_ORDER)
+        assert at["title"] < at["line"] < at["way"]
+    finally:
+        capture.close(page)
