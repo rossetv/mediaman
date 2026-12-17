@@ -52,6 +52,12 @@ _FIRST_NAME = """() => {
 }"""
 
 
+_WHOLE = """() => {
+  const words = document.querySelector('.asked-row .asked-way__words');
+  return words.scrollWidth <= words.clientWidth && words.scrollHeight <= words.clientHeight + 1;
+}"""
+
+
 @pytest.mark.parametrize("watch_state", ["home"], indirect=True)
 def test_on_a_phone_the_line_still_names_the_first_title_on_its_way(
     browser: Any, watch_state: WatchApp
@@ -69,5 +75,7 @@ def test_on_a_phone_the_line_still_names_the_first_title_on_its_way(
         assert first is not None
         assert first["said"] == ": Marrow"
         assert first["ends"] <= first["cut"] + 0.5, first
+        # No title after it is cut either: the line wraps between words.
+        assert page.evaluate(_WHOLE), "the line of what is on its way is cut"
     finally:
         capture.close(page)

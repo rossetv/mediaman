@@ -145,6 +145,13 @@
   .asked-way:hover .asked-way__count { text-decoration: underline; text-underline-offset: 3px; }
 }
 .asked-way:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+/* On a phone the line has its own row under the heading and wraps between words, so no title is cut. */
+@media (max-width: 599.98px) {
+  .asked-row > .watch-row__head { flex-wrap: wrap; row-gap: 4px; }
+  .asked-way { flex-basis: 100%; align-items: baseline; margin-left: 0; white-space: normal; }
+  .asked-way__dot { align-self: flex-start; margin-top: 5px; }
+  .asked-way__words { overflow: visible; }
+}
 .asked-line > b { color: var(--t2); font-weight: 500; }
 /* Nothing has come yet: the heading and its line alone. */
 .asked-row.is-only-coming > .watch-row__viewport { display: none; }

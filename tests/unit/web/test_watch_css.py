@@ -770,3 +770,20 @@ def test_waiting_for_space_is_the_same_amber_on_the_home_strip_and_the_downloads
 def test_the_check_in_invitation_s_buttons_stack_full_width_on_a_phone() -> None:
     phone = style(".rec-ci__acts > .btn", "_watch_browse.css", "(max-width: 759.98px)")
     assert phone["flex"] == "1 1 100%"
+
+
+def test_a_card_s_preview_and_its_picture_s_fade_hide_the_card_under_them() -> None:
+    opaque = re.fullmatch(
+        r"var\((--[\w-]+)\)", style(".rec-peek", "_watch_browse.css")["background"]
+    )
+    assert opaque and "/" not in token(opaque[1])
+    fade = style(".rec-peek__pic::after", "_watch_browse.css")["background"]
+    assert fade.startswith(f"linear-gradient(0deg, var({opaque[1]}) 0%")
+
+
+def test_on_a_phone_the_line_of_what_is_on_its_way_wraps_and_cuts_no_title() -> None:
+    phone = "(max-width: 599.98px)"
+    assert style(".asked-row > .watch-row__head", "_watch_asked.css", phone)["flex-wrap"] == "wrap"
+    way = style(".asked-way", "_watch_asked.css", phone)
+    assert (way["flex-basis"], way["white-space"]) == ("100%", "normal")
+    assert style(".asked-way__words", "_watch_asked.css", phone)["overflow"] == "visible"

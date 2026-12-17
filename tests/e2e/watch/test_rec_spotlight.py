@@ -140,6 +140,8 @@ def test_a_card_pointed_at_grows_into_its_preview_with_why_and_what_can_be_done(
         assert peek.locator(".rec-peek__acts .rec-spot__get").count() == 1
         assert peek.locator(".rec-peek__acts .rec-spot__more").count() == 1
         assert peek.locator(".rec-peek__foot .rate__b").count() == 4
+        # Fully opaque: nothing of the card under it shows through.
+        assert peek.evaluate("e => getComputedStyle(e).backgroundColor").startswith("rgb(")
 
         page.mouse.move(5, 5)
         page.wait_for_function("() => !document.querySelector('.rec-peek.is-open')")
