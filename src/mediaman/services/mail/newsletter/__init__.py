@@ -203,7 +203,7 @@ def send_newsletter(
         base_url=base_url,
         secret_key=secret_key,
     )
-    successfully_sent, invited = _send_to_recipients(
+    successfully_sent, invited, attempted = _send_to_recipients(
         recipient_emails=recipient_emails,
         shared=shared,
         persons=people(conn, recipient_emails),
@@ -230,7 +230,7 @@ def send_newsletter(
         "newsletter.sent",
         extra={"sent": len(successfully_sent), "total": len(recipient_emails)},
     )
-    return SendResult(sent=len(successfully_sent), attempted=len(recipient_emails))
+    return SendResult(sent=len(successfully_sent), attempted=attempted)
 
 
 __all__ = ["NewsletterConfigError", "SendResult", "send_newsletter"]

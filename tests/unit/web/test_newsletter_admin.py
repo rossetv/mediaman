@@ -425,6 +425,12 @@ class TestSendNewsletterOutcome:
         conn = app.state.db
         self._configure(conn, with_content=False)
         _add_reader(conn, "a@example.com")
+        conn.execute(
+            "INSERT INTO played_titles (username, media_type, title, played_at)"
+            " VALUES ('a', 'movie', 'Heat', ?)",
+            (now_utc().isoformat(),),
+        )
+        conn.commit()
         mailgun = MagicMock()
 
         resp = self._send(authed_client, ["a@example.com"], mailgun)

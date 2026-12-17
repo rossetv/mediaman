@@ -194,16 +194,18 @@ def _send_to_recipients(
     template: _JinjaTemplate,
     mailer: MailSender,
     weekly: bool,
-) -> tuple[list[str], list[str]]:
-    """Build, render and send each recipient's mail. Returns the addresses that got it, and of
-    those the ones it asked to the check-in."""
+) -> tuple[list[str], list[str], int]:
+    """Build, render and send each recipient's mail. Returns the addresses that got it, of
+    those the ones it asked to the check-in, and how many it tried to mail."""
     sent: list[str] = []
     invited: list[str] = []
+    attempted = 0
     for email in recipient_emails:
         person = persons.get(email)
         week = week_for(email, person, shared)
         if not worth_sending(week, weekly=weekly, invited=email.lower() in shared.invited):
             continue
+        attempted += 1
         html = render_week(template, week, site=shared.base_url)
         try:
             mailer.send(
@@ -227,4 +229,4 @@ def _send_to_recipients(
         sent.append(email)
         if week.invite:
             invited.append(email)
-    return sent, invited
+    return sent, invited, attempted
