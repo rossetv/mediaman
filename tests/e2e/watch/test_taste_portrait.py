@@ -336,6 +336,9 @@ def test_a_new_portrait_is_toasted_only_where_its_strip_cannot_be_seen(
         box.press("Enter")
         status = view.locator('#tp-status[data-state="updating"]')
         expect(status).to_be_visible()
+        # The line left idle, so it is put away as the portrait lands.
+        expect(view.locator("#taste-said-log")).to_contain_text("Got it.")
+        page.locator(".tp-tell__eg").first.focus()
         if strip == "on screen":
             status.evaluate("n => n.scrollIntoView({ block: 'center' })")
         else:
@@ -414,6 +417,8 @@ def test_a_portrait_a_scan_made_lands_as_updated_and_no_more(
         box.fill("Less horror, please.")
         box.press("Enter")
         expect(view.locator('#tp-status[data-state="updating"]')).to_be_visible()
+        expect(view.locator("#taste-said-log")).to_contain_text("Got it.")
+        page.locator(".tp-tell__eg").first.focus()
         view.evaluate("n => { n.scrollTop = n.scrollHeight; }")
         landed = view.locator('#tp-status[data-state="landed"]')
         expect(landed.locator("b").first).to_have_text("Updated", timeout=15000)
@@ -467,5 +472,48 @@ def test_a_portrait_landing_leaves_the_line_open_under_someone_still_typing(
         expect(page.locator("#taste-dock")).to_have_class("tp-dock is-open")
         expect(box).to_be_focused()
         expect(box).to_have_value("And more")
+    finally:
+        capture.close(page)
+
+
+_OVER_THE_LINE = """() => {
+  const line = document.querySelector('#taste-tell').getBoundingClientRect();
+  return [...document.querySelectorAll('.ui-toast')].map(t => t.getBoundingClientRect())
+    .filter(t => t.bottom > line.top && t.top < line.bottom && t.right > line.left && t.left < line.right)
+    .length;
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+@pytest.mark.parametrize("then", ["shown a style", "still writing"])
+def test_a_portrait_landing_is_never_toasted_over_the_line_to_tell_mediaman(
+    browser: Any, watch_state: WatchApp, viewport: str, then: str
+) -> None:
+    page = _page(browser, watch_state, viewport, "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        page.wait_for_selector("#taste-dock:not([hidden])")
+        view.locator(".tp-hero [data-tell]").click()
+        box = page.locator("#taste-tell-in")
+        box.fill("more gentle period comedy please")
+        box.press("Enter")
+        log = view.locator("#taste-said-log")
+        chip = log.locator('[data-show-style="gentle-period-comedy"]')
+        chip.click()
+        if then == "still writing":
+            box.click()
+            box.press_sequentially("And")
+        expect(view.locator('#tp-status[data-state="landed"]')).to_be_attached(timeout=15000)
+        page.wait_for_timeout(600)
+        assert page.evaluate(_OVER_THE_LINE) == 0
+        if page.locator("#taste-dock.is-open").count():
+            # Open, the line says it itself, with a way to the strip.
+            expect(log).to_contain_text("Portrait updated")
+            expect(page.locator(".ui-toast", has_text="Your portrait")).to_have_count(0)
+            log.get_by_role("button", name="See it").click()
+            expect(view.locator("#tp-status")).to_be_in_viewport()
+        else:
+            expect(page.locator(".ui-toast", has_text="Your portrait")).to_have_count(1)
     finally:
         capture.close(page)

@@ -239,7 +239,8 @@
           // Landed while the person is here: the strip says so, with nothing over it, unless they
           // are still writing on the line.
           setStrip({ state: 'landed', first: !shown });
-          if (!writing()) closeDock();
+          var atLine = writing();
+          if (!atLine) closeDock();
           // One they asked for is seen as it lands; a scan's waits for the check-in on their next visit.
           if (p && p.made_by === 'person' && made !== data.seen_made_at) {
             data.seen_made_at = made;
@@ -247,11 +248,10 @@
           }
           var told = !shown ? 'Your portrait is ready.'
             : p && p.made_by === 'scan' ? 'Your portrait was updated.' : 'Your portrait was updated from what you wrote.';
-          if (window.UIFeedback && !inSight(view.querySelector('#tp-status'))) {
-            UIFeedback.toast(told, {
-              variant: 'success',
-              action: { label: 'See', onClick: function () { closeDock(); scrollTo(view.querySelector('#tp-status'), 'start'); } }
-            });
+          // Someone at the line is told on it, never by a toast laid over it.
+          if (atLine) landedLine(shown ? 'Portrait updated.' : 'Your portrait is ready.');
+          else if (window.UIFeedback && !inSight(view.querySelector('#tp-status'))) {
+            UIFeedback.toast(told, { variant: 'success', action: { label: 'See', onClick: seeStatus } });
           }
           say(told);
         } else {
@@ -624,6 +624,26 @@
     ])], { role: 'status' });
   }
 
+  function landedLine(text) {
+    var hello = log.querySelector('.tp-said__none');
+    if (hello) hello.remove();
+    log.appendChild(el('li', 'tp-said__x', el('p', 'tp-said__mm tp-said__upd', [icon('i-check'), el('span', null, [
+      text + ' ', el('button', 'txt', 'See it', { type: 'button', 'data-see-status': '' })
+    ])])));
+    down();
+  }
+
+  function seeStatus() {
+    closeDock();
+    scrollTo(view.querySelector('#tp-status'), 'start');
+  }
+
+  /* How far up the screen the line reaches, so a toast stands above it rather than over it. */
+  function lineReach() {
+    var top = dock && !dock.hidden ? dock.getBoundingClientRect().top : window.innerHeight;
+    document.documentElement.style.setProperty('--tp-line', Math.max(0, Math.round(window.innerHeight - top)) + 'px');
+  }
+
   function none() {
     return el('li', 'tp-said__none', 'Say it as you would to a friend: what you are in the mood for, what you have gone off, what it got wrong. Each message uses one of your AI answers for the day.');
   }
@@ -813,6 +833,8 @@
       b.addEventListener('click', function () { setBox(b.textContent); box.focus({ preventScroll: true }); });
     });
     dock.querySelector('.tp-dock__x').addEventListener('click', function () { closeDock({ mine: true }); });
+    if (window.ResizeObserver) new ResizeObserver(lineReach).observe(dock);
+    window.addEventListener('resize', lineReach);
     // Escape shuts the line first; the pane's own Escape waits for a key nothing took.
     dock.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && dock.classList.contains('is-open')) { e.preventDefault(); closeDock(); }
@@ -914,6 +936,7 @@
     var mix = t.closest('[data-mix]');
     if (mix) { flash(mix.getAttribute('data-mix')); return; }
     if (t.closest('[data-status-x]')) { setStrip(null); return; }
+    if (t.closest('[data-see-status]')) { seeStatus(); return; }
     if (t.closest('[data-retry]')) { loadStyles(); return; }
     if (t.closest('[data-checkin]')) { if (window.MMTasteCheckin) window.MMTasteCheckin.open(); return; }
     if (dock && dock.classList.contains('is-open') && !t.closest('.tp-dock')) closeDock();
