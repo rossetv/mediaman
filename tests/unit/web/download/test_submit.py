@@ -559,6 +559,33 @@ class TestDownloadSubmitRecipient:
         )
         assert self._redeem(app_factory, conn, token) == ["viewer@example.com"]
 
+    def test_a_link_for_one_of_two_accounts_sharing_an_address_is_noted_as_that_one_s(
+        self, app_factory, conn, secret_key
+    ):
+        for name in ("ana", "bea"):
+            conn.execute(
+                "INSERT INTO admin_users (username, password_hash, role, created_at, email)"
+                " VALUES (?, 'x', 'viewer', '2026-01-01', 'home@example.com')",
+                (name,),
+            )
+        conn.commit()
+        bea = conn.execute("SELECT id FROM admin_users WHERE username = 'bea'").fetchone()[0]
+        token = generate_download_token(
+            user_id=bea,
+            action="download",
+            title="Dune",
+            media_type="movie",
+            tmdb_id=42,
+            recommendation_id=None,
+            secret_key=secret_key,
+        )
+
+        assert self._redeem(app_factory, conn, token) == ["home@example.com"]
+        assert [r[0] for r in conn.execute("SELECT username FROM download_notifications")] == [
+            "bea"
+        ]
+        assert [r[0] for r in conn.execute("SELECT user_id FROM user_download_requests")] == [bea]
+
     def test_a_link_for_an_account_since_removed_downloads_and_notifies_no_one(
         self, app_factory, conn, secret_key
     ):

@@ -65,6 +65,7 @@ from ._tokens import (
     _unmark_token_used,
     add_went_unanswered,
     note_unanswered_add,
+    token_account,
 )
 from .confirm import drop_arr_cache, read_download_state
 
@@ -87,6 +88,8 @@ class DownloadPayload(TypedDict):
     title: str
     tmdb_id: int | None
     email: str | None
+    #: The account the link names; None for an older link, which names only an address.
+    username: str | None
     audit_action: str
     audit_detail: str
     actor: str | None
@@ -106,6 +109,7 @@ def _record_and_respond(
     audit_detail: str,
     secret_key: str,
     actor: str | None = None,
+    username: str | None = None,
     tvdb_id: int | None = None,
     season_number: int | None = None,
 ) -> JSONResponse:
@@ -134,6 +138,7 @@ def _record_and_respond(
                 tvdb_id=tvdb_id,
                 service=service,
                 season_number=season_number,
+                username=username,
             )
         if tmdb_id is not None and tvdb_id is not None:
             remember_tvdb_id(conn, tmdb_id=tmdb_id, tvdb_id=tvdb_id)
@@ -213,6 +218,7 @@ def _note_if_unanswered(
                 tvdb_id=tvdb_id,
                 service=service,
                 season_number=season.season_number if season else None,
+                username=payload["username"],
             )
         if payload["tmdb_id"] is not None and tvdb_id is not None:
             remember_tvdb_id(conn, tmdb_id=payload["tmdb_id"], tvdb_id=tvdb_id)
@@ -263,6 +269,7 @@ def _already_there_error(
                 tmdb_id=tmdb_id,
                 tvdb_id=tvdb_id,
                 season_number=season_number,
+                username=payload["username"],
             )
     if held is not None and tvdb_id is not None and not held.get("tmdbId"):
         with conn:
@@ -337,6 +344,7 @@ def _submit_to_radarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
     return _record_and_respond(
         conn=conn,
         email=email,
+        username=payload["username"],
         title=title,
         media_type="movie",
         tmdb_id=tmdb_id,
@@ -469,6 +477,7 @@ def _submit_to_sonarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
     return _record_and_respond(
         conn=conn,
         email=email,
+        username=payload["username"],
         title=title,
         media_type="tv",
         tmdb_id=tmdb_id,
@@ -538,18 +547,6 @@ def _still_evicted(conn: sqlite3.Connection, payload: DownloadTokenPayload) -> b
     )
 
 
-def token_email(conn: sqlite3.Connection, payload: DownloadTokenPayload) -> str | None:
-    """The address a download link was sent to: the current one of the account it names, or
-    the one an older link carries; None for a link minted for no one or an account gone."""
-    uid = payload.get("uid")
-    if uid is None:
-        return payload.get("email") or None
-    if not isinstance(uid, int) or isinstance(uid, bool):
-        return None
-    row = conn.execute("SELECT email FROM admin_users WHERE id = ?", (uid,)).fetchone()
-    return (row[0] or None) if row is not None else None
-
-
 def _build_dl_payload(
     conn: sqlite3.Connection,
     token: str,
@@ -563,7 +560,7 @@ def _build_dl_payload(
     title = payload.get("title", "")
     media_type = payload.get("mt", "")
     tmdb_id = payload.get("tmdb")
-    email = token_email(conn, payload)
+    email, username = token_account(conn, payload)
     action = payload.get("act", "download")
     is_redownload = action == "redownload"
     audit_action = "re_downloaded" if is_redownload else "downloaded"
@@ -583,6 +580,7 @@ def _build_dl_payload(
         "title": title,
         "tmdb_id": tmdb_id,
         "email": email,
+        "username": username,
         "audit_action": audit_action,
         "audit_detail": audit_detail,
         "actor": actor,
@@ -662,7 +660,7 @@ def _note_asker(
 ) -> None:
     """Note the title as asked for by whoever is signed in, else by the person the link was
     sent to, where one is known."""
-    asker = actor or requested.owner_of(conn, dl_payload["email"])
+    asker = actor or dl_payload["username"] or requested.owner_of(conn, dl_payload["email"])
     tmdb_id = dl_payload["tmdb_id"]
     if asker and tmdb_id:
         kind = "movie" if media_type == "movie" else "tv"
