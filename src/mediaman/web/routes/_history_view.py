@@ -91,7 +91,7 @@ def _day(moment: str, zone: tzinfo, with_year: bool = True) -> str:
     except ValueError:
         return ""
     at = (at.replace(tzinfo=UTC) if at.tzinfo is None else at).astimezone(zone)
-    return f"{at.day} {at:%b %Y}" if with_year else f"{at.day} {at:%B}"
+    return f"{at.day}\u00a0{at:%b %Y}" if with_year else f"{at.day}\u00a0{at:%B}"
 
 
 def _size(size: int) -> str:
