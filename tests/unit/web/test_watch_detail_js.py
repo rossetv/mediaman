@@ -151,11 +151,11 @@ def test_a_title_no_card_opened_gives_the_focus_to_one_of_its_cards_that_shows()
     assert _run("directLinkFocus") == {"library": "shown", "scanned": "tmdb-movie-77"}
 
 
-def test_an_old_recommendation_link_opens_the_pick() -> None:
+def test_an_old_recommendation_link_opens_the_plain_title_with_no_why_and_no_share() -> None:
     out = _run("oldRecommendationLink")
     assert out["history"][0] == ["replace", "/#title=rec-5"]
     assert out["gets"][0] == "/api/watch/title/rec-5"
-    assert "two slow mysteries" in out["reason"]
+    assert (out["why"], out["share"]) == (False, False)
 
 
 def test_a_person_s_own_pick_is_labelled_and_names_what_they_played() -> None:
@@ -175,13 +175,11 @@ def test_an_own_pick_downloads_at_its_own_address_is_emailed_about_and_has_no_sh
 
 def test_a_pick_says_why_it_suits_them_and_names_their_titles_once() -> None:
     out = _run("pickWhy")
-    own, shared = out["own"], out["shared"]
+    own = out["own"]
     assert own["head"] == "AI pickWhy you’ll like it"
     assert own["box"].endswith("You loved Salt, and this is the same slow sea.")
     assert "A slow mystery by the sea." not in own["box"]
     assert own["because"] is None
-    assert shared["head"] == "AI pickWhy it’s here"
-    assert shared["box"].endswith("not from your own viewing.")
 
 
 def test_a_pick_is_labelled_even_with_no_reason_to_give() -> None:
@@ -463,15 +461,6 @@ def test_a_series_shows_no_director() -> None:
     assert _run("showDirector") == {"credit": None}
 
 
-def test_a_poll_mid_share_keeps_sharing_and_copied_and_sends_one_request() -> None:
-    out = _run("shareDuringPoll")
-    assert out["during"] == {"label": "Sharing…", "busy": "true", "primary": "Downloading 20%"}
-    assert out["shares"] == 1
-    assert out["copied"] == "Copied"
-    assert out["copiedAfterPoll"] == "Copied"
-    assert out["primary"] == "Downloading 30%"
-
-
 def test_a_failed_download_shows_the_reason_inline_and_try_again_sends_it_again() -> None:
     out = _run("downloadFails")
     assert "Try again later." in out["err"]["text"]
@@ -647,7 +636,10 @@ def test_opening_a_title_brings_its_cards_into_line() -> None:
 
 def test_a_pick_downloads_through_its_own_route_and_promises_the_email() -> None:
     out = _run("recDownload")
-    assert out["posts"] == [{"url": "/api/recommended/5/download"}]
+    assert out["posts"] == [
+        {"url": "/api/watch/picks/5/opened"},
+        {"url": "/api/watch/picks/5/download"},
+    ]
     assert out["email"] is True
     assert out["share"] is False
 
@@ -1229,59 +1221,6 @@ def test_without_the_admin_actions_an_admin_has_the_facts_and_no_keep() -> None:
     assert _run("adminWithoutApi") == {"facts": True, "foot": False, "keep": False}
 
 
-def test_share_says_copied_with_one_timer_then_goes_back() -> None:
-    out = _run("share")
-    assert out["copied"] == "Copied"
-    assert (out["timersSet"], out["timersAfterSecond"]) == (1, 1)
-    assert out["after"] == "Share"
-
-
-def test_what_a_share_came_to_is_announced() -> None:
-    out = _run("shareSaid")
-    assert out["copied"] == {"before": "", "said": "Link copied.", "again": ""}
-    assert "Settings" in out["refused"]["said"]
-
-
-def test_share_holds_one_width_through_sharing_and_copied() -> None:
-    states = _run("shareWidth")
-    assert [s["text"] for s in states] == ["Share", "Sharing…", "Copied"]
-    # Every state lays out the longest label unseen, so the button never resizes.
-    longest = max((s["text"] for s in states), key=len)
-    assert {s["widest"] for s in states} == {longest}
-    # The icon and the label sit in one group, which is all the button holds: the group
-    # centres inside the held width, so the label is never spaced away from its icon.
-    assert all(
-        s["group"] == "ttl__share-group" and s["inButton"] and s["groups"] == 1 for s in states
-    )
-    assert [s["icon"] for s in states] == [
-        "#i-share-nodes",
-        "#i-share-nodes",
-        "#i-check",
-    ]
-
-
-def test_share_without_the_clipboard_shows_the_link_to_copy() -> None:
-    out = _run("shareClipboardFails")
-    assert out == {
-        "value": "https://example.test/download/tok",
-        "readOnly": True,
-        "focused": True,
-        "label": "Share",
-    }
-
-
-def test_share_refused_by_the_server_says_why_in_plain_words() -> None:
-    out = _run("shareRefused")
-    assert any("Settings" in n for n in out["note"])
-    assert out["label"] == "Share"
-
-
-def test_sharing_again_takes_away_what_the_last_share_said() -> None:
-    out = _run("shareAgain")
-    for case in ("refused", "shown"):
-        assert out[case] == {"stale": 1, "label": "Copied", "left": 0, "focus": True}
-
-
 def test_the_bar_of_close_is_marked_once_the_titles_text_reaches_it() -> None:
     assert _run("scrolledPastHead") == [False, False, True, True, False]
 
@@ -1663,7 +1602,7 @@ def test_a_title_still_looked_for_says_so_as_its_card_does() -> None:
         "redrawn": False,  # nothing new: an open menu stays
         "stuck": [
             "Looking for a copy",
-            "Nothing found yet · next attempt in ~4h. Follow it in Downloading.",
+            "Looking for a copy · next attempt in ~4h. Follow it in Downloading.",
         ],
         "queued": queued,
         "other": queued,
@@ -2149,11 +2088,6 @@ def test_back_to_a_title_left_during_its_trailer_does_not_play_the_trailer_again
     assert out["playing"] is True
     assert out["title"] == "Meridian"
     assert (out["trailer"], out["frame"]) == (False, False)
-
-
-def test_a_pick_s_copied_goes_back_to_share_though_another_was_shared_after_it() -> None:
-    out = _run("shareEachItsOwn")
-    assert out["first"] == "Share"
 
 
 def test_an_answer_asked_for_before_a_mark_does_not_undo_the_mark_it_comes_after() -> None:

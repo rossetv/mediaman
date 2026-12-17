@@ -91,7 +91,7 @@ def test_choosing_a_provider_with_no_key_keeps_the_one_saved_until_a_key_is_type
 def test_each_job_s_row_names_its_model_effort_and_a_month_s_estimate() -> None:
     out = _run("switching", OPENAI_IN_USE)
     assert out["first"]["rows"] == {
-        "picks": ["GPT-6.2 Sol · Medium thinking", "about $5.50 a month"],
+        "picks": ["GPT-6.2 Sol · Medium thinking", "about $4.96 a month"],
         "search": ["GPT-6.1 Terra · Low thinking", "about $0.58 a month, at most $4.23"],
     }
     # The rows follow the provider chosen, with its own defaults.
@@ -99,20 +99,20 @@ def test_each_job_s_row_names_its_model_effort_and_a_month_s_estimate() -> None:
     assert out["chosen"]["rows"]["search"][0] == "Claude Haiku 5.5 · Low thinking"
 
 
-def test_the_estimate_follows_the_ai_options_the_people_and_the_weekly_email_s_days() -> None:
+def test_the_estimate_follows_the_ai_options_and_the_people() -> None:
     out = _run("estimate", OPENAI_IN_USE)
-    # One person with new picks each day and one email a week, as the page holds none of them.
-    assert out["before"]["picks"][1] == "about $5.50 a month"
-    # Three people with new picks each day, two emails a week, 20 kept of 40 asked, 100 titles
+    # One person with new picks each day, as the page holds none of them.
+    assert out["before"]["picks"][1] == "about $4.96 a month"
+    # Three people with new picks each day, 20 kept of 40 asked, 100 titles
     # of history, and each asking for new picks every other week; search off.
     assert out["more"] == {
-        "picks": ["GPT-6.2 Sol · Medium thinking", "about $19 a month"],
+        "picks": ["GPT-6.2 Sol · Medium thinking", "about $18 a month"],
         "search": ["GPT-6.1 Terra · Low thinking", "off"],
     }
     # With no refreshes a day, only the picks made on their own.
-    assert out["noAsking"] == "about $18 a month"
-    # New picks once a week cost about a seventh of daily ones, beside the shared picks.
-    assert out["weekly"] == "about $3.68 a month"
+    assert out["noAsking"] == "about $17 a month"
+    # New picks once a week cost about a seventh of daily ones.
+    assert out["weekly"] == "about $2.36 a month"
     # 75 questions a person a month, 30 titles each, and no phrases; at most, every question
     # three people may ask a day.
     assert out["search"] == "about $1.93 a month, at most $15"
@@ -148,15 +148,27 @@ def test_search_as_usual_is_priced_for_the_active_people_and_at_most_for_everyon
     assert out["row"].startswith("under 1¢ a month, at most $")
 
 
-def test_web_search_adds_its_fee_and_the_pages_read_to_each_scan_s_shared_picks() -> None:
-    out = _run("people", OPENAI_IN_USE)
-    one, web = out["one"], out["web"]
-    # One scan a week on GPT-6.2 Sol: five searches usually, ten at most, each $0.01 and 4,000
-    # tokens read at $2 a million.
-    scans = 52 / 12
-    assert round(web["picks"] - one["picks"], 4) == round(scans * 5 * 0.018, 4)
-    assert round(web["picksMost"] - one["picksMost"], 4) == round(scans * 10 * 0.018, 4)
-    assert web["search"] == one["search"]
+def test_the_card_offers_no_shared_picks_and_no_web_search() -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    html = env.get_template("settings/_sec_integrations.html").render(settings={})
+    ai = html.split('id="intg-ai"')[1].split('id="intg-tmdb"')[0]
+    assert 'id="intg-ai' in html and "ai2-more" in ai
+    for gone in (
+        "btn-refresh-picks",
+        "Shared picks",
+        "openai_web_search_enabled",
+        "new and popular",
+    ):
+        assert gone not in ai
+
+
+def test_the_ai_switch_and_its_numbers_speak_only_of_each_persons_own_picks() -> None:
+    general = _ENV.get_template("settings/_sec_general.html").render(
+        settings={}, timezones=[], ai_people=2, ai_picks_people=2
+    )
+    for gone in ("for everyone", "New and popular", "new and popular", "both kinds"):
+        assert gone not in general
+    assert "each person their own picks" in general
 
 
 def test_with_no_key_the_card_asks_for_one_and_names_no_provider_in_use() -> None:

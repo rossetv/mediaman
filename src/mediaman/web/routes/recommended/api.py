@@ -5,16 +5,14 @@ import logging
 import re
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import requests
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.audit import log_audit
 from mediaman.core.time import now_iso, now_utc
-from mediaman.crypto import generate_download_token
 from mediaman.db import get_db
 from mediaman.services import watch_catalog
 from mediaman.services.arr.add_outcome import movie_add_landed, series_add_landed
@@ -28,20 +26,17 @@ from mediaman.services.arr.state import (
 )
 from mediaman.services.downloads import requested
 from mediaman.services.downloads.notifications import record_download_notification
-from mediaman.services.infra import SafeHTTPError, get_string_setting
+from mediaman.services.infra import SafeHTTPError
 from mediaman.services.openai.recommendations import user_picks
 from mediaman.services.openai.recommendations.repository import (
     SuggestionDetail,
     fetch_suggestion_by_id,
-    fetch_suggestion_header,
     mark_downloaded,
 )
 from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_admin, get_current_user
+from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.auth.password_hash import get_user_email
 from mediaman.web.middleware.rate_limit import refusal
-from mediaman.web.repository.recommended import fetch_recommendations_page
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download.confirm import drop_arr_cache
 from mediaman.web.routes.search._seasons import (
@@ -61,87 +56,6 @@ _RowId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 _DOWNLOAD_ACTION_LIMITER = RateLimiter(
     max_attempts=30, window_seconds=60, max_per_day=500, key="actor"
 )
-_SHARE_TOKEN_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_day=500, key="actor")
-
-# TTL for share tokens minted by the share-token endpoint.  Named with the
-# unit; computed via timedelta to avoid the manual-seconds footgun.
-_SHARE_TOKEN_TTL_DAYS = 14
-
-
-_RECOMMENDED_LIMIT_DEFAULT = 50
-_RECOMMENDED_LIMIT_MAX = 200
-
-
-@router.get("/api/recommended")
-def api_recommended(
-    username: str = Depends(get_current_user),
-    limit: int = Query(default=_RECOMMENDED_LIMIT_DEFAULT, ge=1, le=_RECOMMENDED_LIMIT_MAX),
-    offset: int = Query(default=0, ge=0, le=10_000),
-) -> JSONResponse:
-    conn = get_db()
-    sliced, total = fetch_recommendations_page(conn, limit=limit, offset=offset)
-    return JSONResponse(
-        {
-            "recommendations": sliced,
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-        }
-    )
-
-
-@router.post("/api/recommended/{recommendation_id}/share-token")
-def api_share_token(
-    recommendation_id: _RowId,
-    request: Request,
-    admin: str = Depends(get_current_admin),
-) -> JSONResponse:
-    if not _SHARE_TOKEN_LIMITER.check(admin):
-        return respond_failure(refusal(_SHARE_TOKEN_LIMITER, admin), status=429)
-
-    conn = get_db()
-    config = request.app.state.config
-
-    row = fetch_suggestion_header(conn, recommendation_id)
-    if not row:
-        return respond_failure("Recommendation not found", status=404)
-
-    if not row.tmdb_id:
-        return respond_failure(
-            "Can’t make a share link: this recommendation has no TMDB match.", status=422
-        )
-
-    base_url = (get_string_setting(conn, "base_url") or "").rstrip("/")
-    if not base_url:
-        return respond_failure("Can’t make a share link: the Base URL isn’t set up.", status=503)
-
-    expires_at = (datetime.now(UTC) + timedelta(days=_SHARE_TOKEN_TTL_DAYS)).isoformat()
-
-    # No email: the payload is only base64, and whoever is given the link can
-    # read it. The redeemer then records no "ready" notification for it.
-    share_token = generate_download_token(
-        email=None,
-        action="download",
-        title=row.title,
-        media_type=row.media_type,
-        tmdb_id=row.tmdb_id,
-        recommendation_id=row.id,
-        secret_key=config.secret_key,
-        ttl_days=_SHARE_TOKEN_TTL_DAYS,
-    )
-    share_url = f"{base_url}/download/{share_token}"
-
-    logger.info(
-        "Share token minted by admin '%s' for recommendation_id=%d title='%s'",
-        _sanitise_log_field(admin),
-        recommendation_id,
-        row.title,
-    )
-    return JSONResponse(
-        {"ok": True, "token": share_token, "share_url": share_url, "expires_at": expires_at}
-    )
-
-
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 

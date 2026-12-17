@@ -70,8 +70,9 @@ _MISSING_POSTERS: dict[str, float] = {}
 # many megabytes under the body cap. A poster asked for with no width is the 600 one it always was.
 POSTER_WIDTHS = (100, 200, 300, 360, 480, 600)
 POSTER_WIDTH = 600
-# A backdrop for a phone or a small window, and one for a full screen.
-ART_WIDTHS = (1280, 1920)
+# A backdrop for a thumbnail, one for a dense phone's thumbnail or a small window, one for a
+# phone or the home's lead, and one for a full screen.
+ART_WIDTHS = (640, 960, 1280, 1920)
 ART_WIDTH = 1920
 
 # A picture asked while Plex cannot be reached is asked for again after this many seconds.

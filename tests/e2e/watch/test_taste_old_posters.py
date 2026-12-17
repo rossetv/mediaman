@@ -1,6 +1,7 @@
-"""Profile › What you like, for a portrait kept before its styles' anchors were found in TMDB: the
-first read has them looked up behind the page, and the page and its check-in show their posters
-as they come, with no reload and nothing moving."""
+"""What you like, for a portrait kept before its styles' anchors were found in TMDB: the first read
+has them looked up behind the page, and the check-in shows their posters as they come, with no
+reload and nothing moving; a lookup that outlasts its minute is let be, and the next one is
+followed for a minute of its own."""
 
 from __future__ import annotations
 
@@ -14,88 +15,84 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
 
-_VIEW = '.you-view[data-view="profile/taste"]'
-# Waits, without a timer, until the page has taken more than *n* reads of the portrait.
-_TAKEN = (
-    "n => window.__read > n || new Promise(r =>"
-    " document.addEventListener('mm:taste-portrait', () => r(true), { once: true }))"
-)
+_DIALOG = "dialog.ck"
+
+
+def _page(browser: Any, app: WatchApp, viewport: str) -> Any:
+    context = capture.new_context(
+        browser, app.url, viewport=viewport, token=app.token("amy"), reduced=True
+    )
+    return context.new_page()
 
 
 @pytest.mark.parametrize("watch_state", ["taste_old"], indirect=True)
-def test_an_old_portrait_gets_its_posters_on_the_page_and_in_the_check_in(
+def test_an_old_portrait_gets_its_posters_in_the_check_in_as_they_come(
     browser: Any, watch_state: WatchApp
 ) -> None:
-    context = capture.new_context(
-        browser, watch_state.url, viewport="390", token=watch_state.token("amy"), reduced=True
-    )
-    page = context.new_page()
+    page = _page(browser, watch_state, "390")
     try:
         page.goto(f"{watch_state.url}/profile/taste")
-        view = page.locator(f"{_VIEW}.is-on")
-        view.wait_for()
-        tile = view.locator(".tp-lane .tp-pp").first
-        hero = view.locator(".tp-hero")
-        before = (tile.bounding_box(), hero.bounding_box())
-        expect(hero.locator(".tp-hero__wall")).to_have_count(0)
+        dialog = page.locator(_DIALOG)
+        tile = dialog.locator(".ck-tile").first
+        expect(tile).to_be_visible(timeout=8000)
+        before = tile.bounding_box()
 
-        # No reload: the page reads the portrait again while the posters are looked up.
-        expect(tile.locator("img")).to_be_visible(timeout=20000)
-        expect(hero.locator(".tp-hero__wall img")).to_have_count(12)
-        assert (tile.bounding_box(), hero.bounding_box()) == before
-        view.get_by_role("button", name="Check in").click()
-        dialog = page.locator("dialog.ck")
-        expect(dialog.locator(".ck-pp img").first).to_be_visible(timeout=5000)
+        # No reload: the check-in reads the portrait again while the posters are looked up.
+        expect(tile.locator(".ck-pp img").first).to_be_visible(timeout=20000)
+        assert tile.bounding_box() == before
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste_old"], indirect=True)
-def test_the_page_keeps_reading_while_a_slow_lookup_runs_and_then_stops(
+def test_a_lookup_is_followed_for_a_minute_and_the_next_one_for_a_minute_of_its_own(
     browser: Any, watch_state: WatchApp
 ) -> None:
-    context = capture.new_context(
-        browser, watch_state.url, viewport="1280", token=watch_state.token("amy"), reduced=True
-    )
-    page = context.new_page()
+    page = _page(browser, watch_state, "1280")
     reads: list[int] = []
 
     def slow(route: Any) -> None:
-        # The first reads find the lookup still running, as a slow TMDB keeps it for ~40s.
+        # Every read finds the lookup still running, as a TMDB that never answers keeps it.
         reads.append(1)
         data = route.fetch().json()
-        if len(reads) <= 10:
-            data["filling"] = True
-            for lane in data["portrait"]["lanes"]:
-                for anchor in lane["anchors"]:
-                    anchor["poster"] = None
+        data["filling"] = True
+        for lane in data["portrait"]["lanes"]:
+            for anchor in lane["anchors"]:
+                anchor["poster"] = None
         route.fulfill(json=data)
 
     try:
         page.clock.install()
-        page.add_init_script(
-            "window.__read = 0;"
-            "document.addEventListener('mm:taste-portrait', function () { window.__read += 1; });"
-        )
         page.route("**/api/account/taste/portrait", slow)
         page.goto(f"{watch_state.url}/profile/taste")
-        view = page.locator(f"{_VIEW}.is-on")
-        view.wait_for()
-        tile = view.locator(".tp-lane .tp-pp").first
-        page.evaluate(_TAKEN, 0)
-        for n in range(1, 13):
-            if tile.locator("img").count():
-                break
-            # Each read the page takes asks for the next a few seconds on, until the lookup ends.
-            with page.expect_request("**/api/account/taste/portrait", timeout=5000):
-                page.clock.run_for(4100)
-            page.evaluate(_TAKEN, n)
-        expect(tile.locator("img")).to_be_visible()
+        dialog = page.locator(_DIALOG)
+        expect(dialog.locator(".ck-tile").first).to_be_visible(timeout=8000)
+        first = len(reads)
 
-        # Done, it reads no more.
-        settled = len(reads)
+        # A read every few seconds, for a minute, and then none.
+        for _ in range(20):
+            page.clock.run_for(4100)
+            page.wait_for_timeout(50)
+        followed = len(reads) - first
+        assert 10 <= followed <= 16, followed
         page.clock.run_for(60000)
-        page.wait_for_timeout(500)
-        assert len(reads) == settled
+        page.wait_for_timeout(300)
+        assert len(reads) - first == followed
+
+        # Opened again, the lookup still running is followed anew, not given up on at once.
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        page.evaluate("() => window.MMTaste.openCheckin({ from: 'button' })")
+        expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=5000)
+        again = len(reads)
+        with page.expect_request("**/api/account/taste/portrait", timeout=5000):
+            page.clock.run_for(4100)
+        with page.expect_request("**/api/account/taste/portrait", timeout=5000):
+            page.clock.run_for(4100)
+        for _ in range(20):
+            if len(reads) >= again + 2:
+                break
+            page.wait_for_timeout(100)
+        assert len(reads) >= again + 2
     finally:
         capture.close(page)

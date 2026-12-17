@@ -81,7 +81,7 @@ from mediaman.web.routes.avatars import photo_answer
 from mediaman.web.routes.cast import _CastRequest
 from mediaman.web.routes.cast import _start as _start_cast
 from mediaman.web.routes.poster import _serve_art
-from mediaman.web.routes.poster.fetch import ART_WIDTH, ART_WIDTHS, snap_width
+from mediaman.web.routes.poster.fetch import ART_WIDTH, snap_width
 from mediaman.web.routes.watch.browse_api import api_watch_thumb
 from mediaman.web.routes.watch.chapter_api import chapter_picture
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
@@ -107,6 +107,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(route_class=_StreamRoute)
 # Pictures keep the cache headers they are given.
 images = APIRouter()
+
+# The backdrop widths a TV is given: the web page has smaller ones the TV never asks for.
+_TV_ART_WIDTHS = (1280, 1920)
 
 _CODE_RE = re.compile(r"[0-9]{6}")
 _POLL_MS = {
@@ -1107,7 +1110,10 @@ def device_art(request: Request, play_id: str, w: str | None = None) -> Response
     user, rating_key, episode = playing
     if not episode:
         art = _serve_art(
-            request.app.state.config, rating_key, "private", snap_width(w, ART_WIDTHS, ART_WIDTH)
+            request.app.state.config,
+            rating_key,
+            "private",
+            snap_width(w, _TV_ART_WIDTHS, ART_WIDTH),
         )
         if art is not None:
             return art
@@ -2674,7 +2680,7 @@ def _plex_art(request: Request, rating_key: str, w: str | None) -> Response:
     conn = get_db()
     if not is_poster_key_allowed(conn, scanned_library_ids(conn), rating_key):
         return Response(status_code=404)
-    width = snap_width(w, ART_WIDTHS, ART_WIDTH)
+    width = snap_width(w, _TV_ART_WIDTHS, ART_WIDTH)
     art = _serve_art(request.app.state.config, rating_key, "private", width)
     return art if art is not None else Response(status_code=404)
 

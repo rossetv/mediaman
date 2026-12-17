@@ -489,11 +489,6 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__download[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 .ttl__download[aria-busy="true"] { cursor: progress; }
 .ttl__download .btn-spinner { margin-right: 0; }
-.ttl__share { --share-icon: 16px; --share-gap: 7px; display: inline-grid; place-items: center; }
-.ttl__share-group { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: var(--share-gap); }
-.ttl__share-group > .ico { width: var(--share-icon); font-size: 13px; }
-.ttl__share::after { content: attr(data-widest); grid-area: 1 / 1; height: 0; overflow: hidden; visibility: hidden; padding-inline-start: calc(var(--share-icon) + var(--share-gap)); }
-.ttl__share[aria-disabled="true"] { cursor: progress; }
 /* Keep is a grey button as the others are, and green once the title is kept: its see-through green
    lies on a dark floor, so the word holds over the glass on a light page. */
 .watch-btn--keep { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 20px; font-size: 16px; }

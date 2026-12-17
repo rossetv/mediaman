@@ -25,10 +25,12 @@ from mediaman.services.openai.recommendations import (
     prompts,
     user_picks,
 )
-from mediaman.services.openai.recommendations.persist import refresh_recommendations, store_batch
+from mediaman.services.openai.recommendations.persist import store_batch
 from mediaman.services.openai.recommendations.pick_outcomes import record_open
 from mediaman.services.openai.recommendations.plays import PlayedTitle, person_plays
+from mediaman.services.openai.recommendations.styles import Anchor, set_choice
 from mediaman.services.openai.recommendations.taste import Rating
+from mediaman.services.openai.recommendations.taste_portrait import save_note
 from mediaman.services.openai.recommendations.user_picks import RefreshState
 from mediaman.services.watch_catalog import TitleNotFound, TmdbUnavailable
 from mediaman.web.repository.watch_progress import save_progress
@@ -271,15 +273,14 @@ class TestMaking:
 
         _make(conn, "amy")
         _make(conn, "bob")
-        refresh_recommendations(conn, secret_key=_KEY)
 
-        amys, bobs, shared = openai.prompts
+        amys, bobs = openai.prompts
         assert "Alpha" in amys and "Rho" in bobs
         assert "Bobs Earlier Pick" in bobs
         for title in ("Rho", "Sigma", "Tau", "Phi", "Psi", "Bobs Earlier Pick", "Household Pick"):
-            assert title not in amys and (title not in shared)
-        for title in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon"):
-            assert title not in bobs and title not in shared
+            assert title not in amys
+        for title in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Household Pick"):
+            assert title not in bobs
         for prompt in openai.prompts:
             assert "amy" not in prompt and "bob" not in prompt
 
@@ -383,7 +384,8 @@ class TestMaking:
 
         today = [r["title"] for r in user_picks.fetch_picks(conn, "amy", latest_only=True)]
         # Picked Long Ago is among the person's newest picks still, so it is not picked again.
-        assert today == ["Fresh", "Shared Before"]
+        # A title once among the shared picks keeps none of these out.
+        assert today == ["Shared Now", "Fresh", "Shared Before"]
 
     def test_fourteen_are_kept(self, conn, openai):
         _plays(conn, "amy", "Alpha", "Beta", "Gamma", "Delta", "Epsilon")
@@ -1047,52 +1049,71 @@ class TestRefreshLimits:
         assert isinstance(user_picks.start_run(conn, "amy", "person", NOW), int)
 
 
-class TestSharedPicks:
-    def test_every_run_drops_stored_picks_found_to_be_adult_and_marks_its_own_as_checked(
-        self, conn, openai, monkeypatch
-    ):
-        insert_suggestion(conn, title="Adult", tmdb_id=6, batch_id="2026-05-01")
-        conn.commit()
-        client = MagicMock()
-        client.search_results_or_raise.return_value = [{"id": 5, "title": "New"}]
-        client.details_or_raise.side_effect = lambda _t, n: {"id": n, "adult": n == 6}
-        client.details.return_value = {"id": 5, "adult": False}
-        client.shape_card = TmdbClient.shape_card
-        client.shape_detail = TmdbClient.shape_detail
-        monkeypatch.setattr(TmdbClient, "from_db", lambda *_a: client)
-        openai.items = [_pick("New")]
+def _id(conn, username) -> int:
+    return conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()[0]
 
-        refresh_recommendations(conn, secret_key=_KEY)
 
-        rows = conn.execute("SELECT title, adult_checked FROM suggestions").fetchall()
-        assert [tuple(r) for r in rows] == [("New", 1)]
-        assert "adult" in openai.prompts[0]
+def _choose(conn, username, name, *anchors, choice=1):
+    found = [Anchor(title, 100 + n, "movie") for n, title in enumerate(anchors)]
+    set_choice(conn, _id(conn, username), name.lower(), name, found, choice, NOW)
 
-    def test_the_shared_batch_leaves_out_what_the_library_holds_or_it_had_lately(
-        self, conn, openai
-    ):
-        insert_media_item(conn, id="held", title="Held", plex_rating_key="held")
-        insert_suggestion(conn, title="Lately", batch_id="2026-05-01")
-        insert_suggestion(conn, title="Household", category="personal", batch_id="2026-05-01")
-        openai.items = [_pick("Held"), _pick("Lately"), _pick("Household"), _pick("New")]
 
-        refresh_recommendations(conn, secret_key=_KEY)
+def _from_answers(conn, username="amy") -> bool:
+    return personal.own_picks_from_answers(conn, _id(conn, username), secret_key=_KEY)
 
-        rows = conn.execute("SELECT title FROM suggestions WHERE batch_id = '2026-05-20'")
-        assert [r["title"] for r in rows] == ["Household", "New"]
 
-    def test_the_prompt_lists_the_newest_earlier_titles_first(self, conn, openai):
-        insert_suggestion(conn, title="Older", batch_id="2026-05-01")
-        insert_suggestion(conn, title="Newer", batch_id="2026-05-10")
-        refresh_recommendations(conn, secret_key=_KEY)
-        assert '["Newer", "Older"]' in openai.prompts[0]
+class TestPicksFromAnswers:
+    """A person with too few plays has picks made from what they told in their check-in."""
 
-    def test_a_pick_downloaded_today_may_be_picked_again(self, conn, openai):
-        insert_suggestion(conn, title="Had", batch_id="2026-05-20", downloaded_at=_ago(hours=1))
-        openai.items = [_pick("Had")]
-        assert refresh_recommendations(conn, secret_key=_KEY) == 1
-        rows = conn.execute("SELECT title, downloaded_at FROM suggestions").fetchall()
-        assert [tuple(r) for r in rows] == [("Had", _ago(hours=1))]
+    def test_what_they_told_reaches_the_prompt_and_their_picks_are_stored(self, conn, openai):
+        _play(conn, "amy", "Only Film")
+        save_note(conn, "amy", "Slow Nordic crime, nothing gory.", NOW)
+        _choose(conn, "amy", "Quiet heists", "Lantern Job")
+        _choose(conn, "amy", "Loud action", "Boom Town", choice=-1)
+        openai.items = [_pick("New One")]
+
+        assert _from_answers(conn) is True
+
+        prompt = openai.prompts[0]
+        assert "Slow Nordic crime, nothing gory." in prompt
+        assert "Quiet heists (shown by: Lantern Job)" in prompt
+        assert "less of" in prompt and "Loud action" in prompt
+        assert "Lantern Job (movie), not played" in prompt and "Only Film" in prompt
+        assert _titles(conn, "amy") == ["New One"]
+
+    def test_a_title_they_chose_is_never_picked_for_them(self, conn, openai):
+        _choose(conn, "amy", "Quiet heists", "Lantern Job")
+        openai.items = [_pick("Lantern Job"), _pick("New One")]
+
+        assert _from_answers(conn) is True
+        assert _titles(conn, "amy") == ["New One"]
+
+    @pytest.mark.parametrize(
+        "why",
+        ["told nothing", "picks off", "no key", "asked lately", "enough plays"],
+    )
+    def test_nothing_is_asked_of_the_ai_when_there_is_no_call_for_it(self, conn, openai, why):
+        if why != "told nothing":
+            save_note(conn, "amy", "Slow Nordic crime.", NOW)
+        if why == "picks off":
+            insert_settings(conn, suggestions_enabled="false")
+        if why == "no key":
+            conn.execute("DELETE FROM settings WHERE key = 'openai_api_key'")
+            conn.commit()
+        if why == "asked lately":
+            run = user_picks.start_run(conn, "amy", "person", NOW - timedelta(days=1))
+            user_picks.finish_run(conn, run, "done", NOW - timedelta(days=1))
+        if why == "enough plays":
+            _plays(conn, "amy", "A", "B", "C", "D", "E")
+        openai.items = [_pick("New One")]
+
+        assert _from_answers(conn) is False
+        assert openai.prompts == []
+        assert _titles(conn, "amy") == []
+
+    def test_a_person_unknown_to_mediaman_gets_nothing(self, conn, openai):
+        assert personal.own_picks_from_answers(conn, 9999, secret_key=_KEY) is False
+        assert openai.prompts == []
 
 
 class TestAdminSettings:
@@ -1140,11 +1161,6 @@ class TestAdminSettings:
         openai.items = [_pick(f"New {n}") for n in range(60)]
         assert _make(conn, "amy") == 40
 
-    def test_the_shared_batch_keeps_as_many_picks_as_the_setting_says(self, conn, openai):
-        insert_settings(conn, ai_picks_per_person="7")
-        openai.items = [_pick(f"New {n}") for n in range(16)]
-        assert refresh_recommendations(conn, secret_key=_KEY) == 7
-
     @pytest.mark.parametrize(
         ("kept", "asked"), [(None, 30), ("18", 36), ("20", 40), ("30", 60), ("40", 60)]
     )
@@ -1155,10 +1171,8 @@ class TestAdminSettings:
             insert_settings(conn, ai_picks_per_person=kept)
         _plays(conn, "amy", "A", "B", "C", "D", "E")
         _make(conn, "amy")
-        refresh_recommendations(conn, secret_key=_KEY)
-        own, shared = openai.prompts
+        [own] = openai.prompts
         assert f"Suggest {asked} movies" in own and f"Return {asked} items" in own
-        assert f"Return {asked} items" in shared
 
     def test_the_history_sent_is_as_long_as_the_setting_says(self, conn, openai):
         insert_settings(conn, ai_history_titles="20")

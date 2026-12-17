@@ -338,7 +338,7 @@ def test_a_rewording_asks_that_question(browser: Any, watch_state: WatchApp) -> 
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_what_you_like_is_a_button_that_opens_the_taste_pane(
+def test_what_you_like_is_a_button_that_opens_the_check_in_over_the_answer(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page, _ = open_page(browser, watch_state, [answer()])
@@ -349,9 +349,11 @@ def test_what_you_like_is_a_button_that_opens_the_taste_pane(
         )
         assert taste.evaluate("b => b.tagName") == "BUTTON"
         assert taste.locator("svg use").get_attribute("href") == "#i-sliders"
+        at = page.evaluate("location.pathname + location.search")
         taste.click()
-        page.wait_for_selector('.you-view[data-view="profile/taste"].is-on')
-        assert page.evaluate("location.pathname") == "/profile/taste"
+        page.wait_for_selector("dialog.ck[open]")
+        # Over the answer, which stays at its own address.
+        assert page.evaluate("location.pathname + location.search") == at
     finally:
         capture.close(page)
 
@@ -364,10 +366,12 @@ def test_update_picks_shows_once_what_you_like_changed_and_closed_and_asks_once_
     try:
         bar = page.locator(".ask .ask__news")
         assert bar.is_hidden()
-        page.get_by_role("button", name="What you like").click()
-        page.wait_for_selector('.you-view[data-view="profile/taste"].is-on')
+        page.get_by_role("region", name="AI answer").get_by_role(
+            "button", name="What you like"
+        ).click()
+        page.wait_for_selector("dialog.ck[open]")
         page.evaluate("document.dispatchEvent(new CustomEvent('mm:taste-changed'))")
-        # Not while the pane is open.
+        # Not while the check-in is open.
         assert bar.is_hidden()
         page.keyboard.press("Escape")
         bar.wait_for()

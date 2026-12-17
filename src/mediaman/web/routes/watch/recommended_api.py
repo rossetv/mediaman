@@ -14,16 +14,14 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.time import now_utc
-from mediaman.db import get_db, is_refresh_running
+from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr import answer_within
-from mediaman.services.arr.state import ACTION_QUEUED, clear_stale_downloaded_at
+from mediaman.services.arr.state import ACTION_QUEUED
 from mediaman.services.infra import get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.recommendations import user_picks
-from mediaman.services.openai.recommendations.throttle import refresh_cooldown_remaining
 from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_role
 from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.recommended import (
@@ -37,7 +35,6 @@ from mediaman.web.repository.search import card_scores
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.recommended.own import my_refresh
-from mediaman.web.routes.recommended.refresh import _refresh_thread_alive
 from mediaman.web.routes.watch.card_marks import CardMarks, card_marks, scored, title_key
 from mediaman.web.routes.watch.catalog_api import held_fields
 
@@ -61,7 +58,6 @@ def _attach_states(
     mark here and in the database, so it stops showing as queued. A view that an
     invalidate has outdated heals nothing: the flag may have been set since."""
     stale: list[object] = []
-    stale_own: list[object] = []
     for row in rows:
         tmdb_id = row.get("tmdb_id")
         media_type = row.get("media_type")
@@ -73,9 +69,8 @@ def _attach_states(
             row["download_pct"] = pct
         elif row.get("downloaded_at") and arr.answers_for(media_type) and arr.is_current():
             row["downloaded_at"] = None
-            (stale_own if row["own"] else stale).append(row["id"])
-    clear_stale_downloaded_at(conn, stale)
-    user_picks.clear_downloaded(conn, username, stale_own)
+            stale.append(row["id"])
+    user_picks.clear_downloaded(conn, username, stale)
 
 
 def _card(
@@ -85,8 +80,7 @@ def _card(
     held: Callable[[str | None], dict[str, object]],
     marks: CardMarks,
 ) -> dict[str, object]:
-    own = bool(row["own"])
-    pick_ref = f"{'pick' if own else 'rec'}-{row['id']}"
+    pick_ref = f"pick-{row['id']}"
     kind: Literal["movie", "tv"] = "movie" if row.get("media_type") == "movie" else "tv"
     tmdb_id = row.get("tmdb_id")
     title = str(row.get("title") or "")
@@ -124,9 +118,9 @@ def _card(
         # The pick's own scores, from when it was made; the ratings cache's, newer, win.
         **card_scores(_text(row.get("rt_rating")), _text(row.get("imdb_rating"))),
         "tmdb_id": tmdb_id if isinstance(tmdb_id, int) and tmdb_id > 0 else None,
-        "rec_id": None if own else row["id"],
+        "rec_id": None,
         "pick_ref": pick_ref,
-        "own": own,
+        "own": True,
         "ai_pick": True,
         "reason": row.get("reason") or None,
     }
@@ -164,8 +158,7 @@ def _freshen(
     top, and since when picks are new to the person. Those shown large are none, or the spotlight and up to four more of the person's own that are still to be
     rated or fetched, those that *fit* them best. A *visit* puts another of the best at the top;
     anything else reads the visit's. The top one comes first, then those made since the visit
-    before, then the rest by the day's draw; one rated down stays last, and the person's own stay
-    before the shared."""
+    before, then the rest by the day's draw; one rated down stays last."""
     keys = [
         visits.title_key(row.get("media_type"), row.get("tmdb_id"), str(card["pick_ref"]))
         for row, card in pairs
@@ -189,14 +182,13 @@ def _freshen(
     spotlight = going.spotlight if going.spotlight in keys else None
     today = date.today()
 
-    def place(i: int) -> tuple[bool, bool, bool, bool, str]:
+    def place(i: int) -> tuple[bool, bool, bool, str]:
         row, card = pairs[i]
         level = card["level"]
         return (
             keys[i] != spotlight,
             isinstance(level, int) and level < 0,
             not card.get("new"),
-            not card["own"],
             visits.day_place(username, today, keys[i]),
         )
 
@@ -210,7 +202,7 @@ def _freshen(
         pairs[top][1]["spotlight"] = True
         # The person's own that fit them best after it, in the page's order, while there is
         # something to do with them.
-        mine = [i for i in order if i != top and i in free and pairs[i][1]["own"]]
+        mine = [i for i in order if i != top and i in free]
         fits_best = set(
             sorted(mine, key=lambda i: -fit(pairs[i][0], going.since))[: _TOP_PICKS - 1]
         )
@@ -274,15 +266,6 @@ def _add_pick(seen: catalog.SeenTitles, pick: dict[str, object]) -> bool:
     )
 
 
-def _refresh_block(conn: sqlite3.Connection) -> dict[str, object]:
-    cooldown = refresh_cooldown_remaining(conn)
-    return {
-        "available": cooldown is None,
-        "next_available_at": None if cooldown is None else (now_utc() + cooldown).isoformat(),
-        "running": is_refresh_running(conn) or _refresh_thread_alive(),
-    }
-
-
 @router.get("/api/watch/recommended")
 def api_watch_recommended(
     request: Request,
@@ -293,9 +276,8 @@ def api_watch_recommended(
     username: str = Depends(get_current_user),
     seen: Annotated[bool, Query(include_in_schema=False)] = True,
 ) -> JSONResponse:
-    """The person's own picks and the shared ones of one batch (the latest of both unless
-    *batch* names another), the list of batches, whether they may have their own made again, and for
-    an admin the cooldown of the shared ones. No title comes twice: *start* names
+    """The person's own picks of one batch (the latest unless *batch* names another), the
+    list of batches, and whether they may have their picks made again. No title comes twice: *start* names
     the batch the row began with, and what the batches from it to this one hold is left
     out. No title without a poster, or that they rated a strong no or marked watched, is among them, and one rated down
     comes last in its batch. ``next_batch`` is the older batch to go on with, or None when the picks are
@@ -310,14 +292,11 @@ def api_watch_recommended(
     shows no New marks, so what it reads stays new for the next visit. *flat*: every batch's picks
     at once, from the latest, in one list of the newest hundred titles, each once."""
     conn = get_db()
-    is_admin = get_user_role(conn, username) == "admin"
     enabled = get_bool_setting(conn, "suggestions_enabled", default=True)
     payload: dict[str, object] = {"enabled": enabled, "batch": None, "batches": [], "items": []}
     payload["next_batch"] = None
     payload["spotlight"] = None
     payload["top_picks"] = []
-    if is_admin:
-        payload["refresh"] = _refresh_block(conn)
     payload["my_refresh"] = my_refresh(conn, username, request.app.state.config.secret_key)
     if not enabled:
         return respond_ok(payload)
@@ -373,14 +352,14 @@ def api_watch_recommended(
             pairs = [
                 (row, card)
                 for row, card in pairs
-                if not (card["own"] and card["in_library"] and not card["download_state"])
+                if not (card["in_library"] and not card["download_state"])
             ]
         parted.append(pairs)
         if flat and sum(map(len, parted)) >= _EVERY_PICK_MOST:
             break
     items = [card for pairs in parted for _row, card in pairs]
     scored(conn, items)
-    median = scored_median([row for row in everything if row["own"]])
+    median = scored_median(everything)
     rated = rated_titles(conn, username)
 
     def fit(row: dict[str, object], since: datetime | None) -> float:

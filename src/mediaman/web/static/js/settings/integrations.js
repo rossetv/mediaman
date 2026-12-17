@@ -7,7 +7,6 @@
  *   - Manual test buttons (<button data-test-service="…">), which test what their card holds
  *   - Auto-test configured services on page load, and those a save has changed
  *   - Plex library sync button (#btn-sync-library), with the server's reason on failure
- *   - Refresh of the shared picks (#btn-refresh-picks), with how long until the next
  *   - The line by the AI switch (#setg-ai-need): a key to save, or the one the provider in use refused
  *   - The section list's badge counting the services whose check failed
  *   - The Email card's provider cards, and its fields and mark for the provider chosen in them
@@ -364,162 +363,18 @@
     });
   }
 
-  /* ── Shared picks ── */
-
-  var PICKS_URL = '/api/recommended/refresh';
-  var POLL_MS = 3000;
-  var POLL_MAX_MS = 30000;
-  var MAX_FAILURES = 8;
-  var IDLE_LIMIT = 2; // "idle" twice running: the worker died without a result
-  var picks = { known: false, running: false, nextAt: null, hasKey: false, on: false, provider: 'openai' };
-  var picksTimer = null;
-
-  /* "14 h" or "75 min": how long until *iso*; minutes below two hours, so it never reads shorter than it is. */
-  function waitText(iso) {
-    var minutes = Math.ceil((new Date(iso).getTime() - Date.now()) / 60000);
-    if (!(minutes > 0)) return '';
-    return (minutes >= 120 ? Math.round(minutes / 60) + '\u00a0h' : minutes + '\u00a0min');
-  }
-
-  function picksButton() { return document.getElementById('btn-refresh-picks'); }
-
-  /* Why the shared picks cannot be refreshed now, in words; empty when they can. */
-  function picksWhy() {
-    if (!picks.on) return 'AI recommendations are switched off.';
-    if (!picks.hasKey) return 'Save ' + (picks.provider === 'openai' ? 'an ' : 'a ') + aiName(picks.provider) + ' key first.';
-    var left = picks.nextAt && waitText(picks.nextAt);
-    return left ? 'The shared picks can be refreshed again in ' + left + '.' : '';
-  }
-
-  function drawPicks() {
-    var btn = picksButton();
-    if (!btn) return;
-    var name = 'Refresh shared picks for everyone';
-    var left = picks.on && picks.hasKey && picks.nextAt ? waitText(picks.nextAt) : '';
-    // The row says what it refreshes; the button, short, says when.
-    var why = picks.running ? '' : picksWhy();
-    btn.textContent = '';
-    if (picks.running) {
-      var spinner = document.createElement('span');
-      spinner.className = 'btn-spinner';
-      spinner.setAttribute('aria-hidden', 'true');
-      btn.appendChild(spinner);
-    }
-    btn.appendChild(document.createTextNode(picks.running ? 'Refreshing…' : left ? 'Refresh in ' + left : 'Refresh'));
-    if (picks.running || !picks.known || why) btn.setAttribute('aria-disabled', 'true');
-    else btn.removeAttribute('aria-disabled');
-    btn.setAttribute('aria-label', picks.running ? 'Refreshing shared picks for everyone' : left ? name + ', available in ' + left : name);
-    if (why) btn.setAttribute('title', why);
-    else btn.removeAttribute('title');
-    clearTimeout(picksTimer);
-    if (left && !picks.running) picksTimer = setTimeout(drawPicks, 60000);
-  }
-
-  function takePicks(st) {
-    picks.known = true;
-    picks.nextAt = st.next_available_at || null;
-  }
-
-  function picksFailed(message) {
-    picks.running = false;
-    drawPicks();
-    window.UIFeedback.error(message);
-  }
-
-  /* The session ended (to sign-in) or is no admin's any more (home, still signed in),
-     unless that would lose edits. A 401 gets here only then, and MM.api has told the person. */
-  function picksLoggedOut(err) {
-    if (!err || (err.status !== 401 && err.status !== 403)) return false;
-    if (MM.api.hasUnsavedChanges()) {
-      picks.running = false;
-      drawPicks();
-      // A redirected read has been told by MM.api already.
-      if (err.status === 403 && !(err.data && err.data.redirect)) window.UIFeedback.error('You are no longer signed in as an admin.');
-    } else {
-      window.location.href = err.status === 403 ? '/' : MM.api.loginUrl();
-    }
-    return true;
-  }
-
-  /* Follow a running refresh to its end. */
-  function followPicks() {
-    var failures = 0;
-    var idle = 0;
-    picks.running = true;
-    drawPicks();
-    function later(ms) { setTimeout(MM.api.poll(tick), ms); }
-    function tick() {
-      if (document.hidden) { later(POLL_MS); return; }
-      MM.api.get(PICKS_URL + '/status').then(function (st) {
-        failures = 0;
-        idle = st.status === 'idle' ? idle + 1 : 0;
-        if (st.status === 'running' || (st.status === 'idle' && idle < IDLE_LIMIT)) { later(POLL_MS); return; }
-        takePicks(st);
-        if (st.status === 'done' && st.result && st.result.ok) {
-          picks.running = false;
-          drawPicks();
-          window.UIFeedback.success('New shared picks are on Watch.');
-          return;
-        }
-        picksFailed((st.result && st.result.error) || 'The refresh stopped before it finished. Try again.');
-      }).catch(function (err) {
-        if (picksLoggedOut(err)) return;
-        failures += 1;
-        if (failures < MAX_FAILURES) { later(Math.min(POLL_MS * Math.pow(2, failures), POLL_MAX_MS)); return; }
-        picksFailed('Couldn’t reach the server. Check your connection and try again.');
-      });
-    }
-    later(POLL_MS);
-  }
-
-  function refreshPicks() {
-    if (picks.running || !picks.known) return;
-    var why = picksWhy();
-    if (why) { window.UIFeedback.toast(why); return; }
-    picks.running = true;
-    drawPicks();
-    MM.api.post(PICKS_URL).then(followPicks, function (err) {
-      if (picksLoggedOut(err)) return;
-      var next = err && err.status === 429 && err.data && err.data.next_available_at;
-      if (next) {
-        picks.running = false;
-        picks.nextAt = next;
-        drawPicks();
-        return;
-      }
-      picksFailed(MM.api.messageOf(err, 'Couldn’t refresh the shared picks. Try again.'));
-    });
-  }
-
-  /* What the refresh needs, as the settings are stored. */
-  function readPicksSettings(valueOf) {
-    picks.provider = aiProvider(valueOf);
-    picks.hasKey = !!valueOf(picks.provider + '_api_key');
-    picks.on = [false, 'false'].indexOf(valueOf('suggestions_enabled')) === -1;
-  }
-
-  function startPicks() {
-    var btn = picksButton();
-    if (!btn) return;
-    readPicksSettings(fieldValue);
-    drawPicks();
-    btn.addEventListener('click', refreshPicks);
-    MM.api.get(PICKS_URL + '/status').then(function (st) {
-      takePicks(st);
-      if (st.status === 'running') followPicks();
-      else drawPicks();
-    }, function () {
-      // Not known: the server says so when it is pressed.
-      picks.known = true;
-      drawPicks();
-    });
-  }
-
   /* ── The line by the AI switch ── */
   var aiRefused = false;
+  var ai = { hasKey: false, provider: 'openai' };
   /* How full the month's AI budget is as the page was drawn: 'near', 'over' or '' (it cannot change under the page). */
   var aiBudget = '';
   var aiResumes = '';
+
+  /* The provider in use and whether its key is stored, as the settings are stored. */
+  function readAiSettings(valueOf) {
+    ai.provider = aiProvider(valueOf);
+    ai.hasKey = !!valueOf(ai.provider + '_api_key');
+  }
 
   function aiLine() { return document.getElementById('setg-ai-need'); }
 
@@ -529,8 +384,8 @@
     if (!line) return;
     var sw = document.querySelector('[data-target="suggestions_enabled"]');
     var on = !sw || sw.getAttribute('aria-checked') === 'true';
-    var need = aiRefused ? 'refused' : on && !picks.hasKey ? 'key' : aiBudget ? 'budget' : '';
-    var name = aiName(picks.provider);
+    var need = aiRefused ? 'refused' : on && !ai.hasKey ? 'key' : aiBudget ? 'budget' : '';
+    var name = aiName(ai.provider);
     var said = need + ':' + name + ':' + aiBudget;
     if (line.getAttribute('data-said') === said || (!need && !line.getAttribute('data-need'))) return;
     line.setAttribute('data-need', need);
@@ -548,7 +403,7 @@
         : 'This month’s AI spending is near its limit. See the ', link, '.');
       return;
     }
-    text.append(need === 'refused' ? name + ' refused the key. Check it in the ' : 'Needs ' + (picks.provider === 'openai' ? 'an ' : 'a '), link, '.');
+    text.append(need === 'refused' ? name + ' refused the key. Check it in the ' : 'Needs ' + (ai.provider === 'openai' ? 'an ' : 'a '), link, '.');
   }
 
   function startAiNeed() {
@@ -557,7 +412,7 @@
     aiRefused = line.getAttribute('data-need') === 'refused';
     aiBudget = line.getAttribute('data-budget') || '';
     aiResumes = line.getAttribute('data-resumes') || 'next month';
-    readPicksSettings(fieldValue);
+    readAiSettings(fieldValue);
     // On the document, so the switch has flipped by the time the line is drawn.
     ['click', 'keydown'].forEach(function (type) {
       document.addEventListener(type, function (e) {
@@ -679,9 +534,8 @@
        a field may hold a newer edit. */
     recheck: function (keys, values) {
       if (MM.settings.ai) MM.settings.ai.saved(keys);
-      readPicksSettings(function (id) { return values[id]; });
-      drawPicks();
-      if (keys.indexOf(picks.provider + '_api_key') !== -1 || keys.indexOf('ai_provider') !== -1) aiRefused = false;
+      readAiSettings(function (id) { return values[id]; });
+      if (keys.indexOf(ai.provider + '_api_key') !== -1 || keys.indexOf('ai_provider') !== -1) aiRefused = false;
       drawAiNeed();
       function valueOf(id) { return values[id]; }
       autoTest(AUTO_CHECKS.filter(function (c) {
@@ -890,7 +744,6 @@
 
       if (MM.settings.ai) MM.settings.ai.init();
       autoTest(AUTO_CHECKS, fieldValue);
-      startPicks();
       startAiNeed();
 
       var syncBtn = document.getElementById('btn-sync-library');

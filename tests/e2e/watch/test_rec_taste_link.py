@@ -1,5 +1,5 @@
-"""The Recommended row leads to What you like, for a viewer shown the picks for everyone too: with
-no AI to make picks of their own, nothing promises them any."""
+"""The Recommended row leads to What you like, for a viewer with no picks too: with no AI to make
+picks of their own, nothing promises them any."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
 
-_VIEW = '.you-view[data-view="profile/taste"].is-on'
+_CHECKIN = "dialog.ck[open]"
 
 
 @pytest.mark.parametrize("watch_state", ["picks_pool"], indirect=True)
@@ -29,10 +29,14 @@ def test_a_viewer_who_cannot_have_picks_made_is_led_to_what_you_like_by_a_tap(
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         line = page.locator(".rec-line")
-        line.get_by_text("For everyone.").wait_for()
+        taste = line.get_by_role("button", name="What you like")
+        taste.wait_for()
         assert line.get_by_role("button", name="Make them yours").count() == 0
-        line.get_by_role("button", name="What you like").tap()
-        page.wait_for_selector(_VIEW)
+        assert line.locator("[data-own-refresh]").count() == 0
+        said = line.locator(".rec-line__text").inner_text()
+        assert "Refresh" not in said and "yours" not in said
+        taste.tap()
+        page.wait_for_selector(_CHECKIN)
     finally:
         capture.close(page)
 
@@ -50,12 +54,13 @@ def test_a_person_reaches_what_you_like_from_the_row_by_keyboard(
         capture.settle(page)
         page.locator(".rec-line").get_by_role("button", name="What you like").focus()
         page.keyboard.press("Enter")
-        page.wait_for_selector(_VIEW)
+        page.wait_for_selector(_CHECKIN)
     finally:
         capture.close(page)
 
 
-# The longest words the line has at 320px: beside no Refresh, and beside one waiting out its week.
+# The line at 320px with its longest words, beside no Refresh, and with a Refresh waiting out its
+# week beside the way to What you like.
 _FEW = {
     "available": False,
     "reason": "not_enough_plays",
@@ -71,12 +76,19 @@ _COOLDOWN = {
 
 
 @pytest.mark.parametrize("watch_state", ["picks_pool"], indirect=True)
-@pytest.mark.parametrize("mine", [_FEW, _COOLDOWN], ids=["few_plays", "cooldown"])
+@pytest.mark.parametrize(
+    ("mine", "drawn"),
+    [
+        (_FEW, '.rec-line__text:text-is("From what you told mediaman.")'),
+        (_COOLDOWN, "[data-own-refresh][aria-disabled=true]"),
+    ],
+    ids=["few_plays", "cooldown"],
+)
 def test_the_line_keeps_to_the_room_held_for_it_on_the_narrowest_phone(
-    browser: Any, watch_state: WatchApp, mine: dict[str, Any]
+    browser: Any, watch_state: WatchApp, mine: dict[str, Any], drawn: str
 ) -> None:
     context = capture.new_context(
-        browser, watch_state.url, viewport="390", token=watch_state.token("bob"), reduced=True
+        browser, watch_state.url, viewport="390", token=watch_state.token("amy"), reduced=True
     )
     page = context.new_page()
     page.set_viewport_size({"width": 320, "height": 700})
@@ -90,7 +102,8 @@ def test_the_line_keeps_to_the_room_held_for_it_on_the_narrowest_phone(
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
         line = page.locator(".rec-line")
-        line.locator(".rec-line__text", has_text="For everyone").wait_for()
+        line.locator(drawn).wait_for()
+        line.get_by_role("button", name="What you like").wait_for()
         # The room the page holds for the line below 360px, so the row under it never moves.
         assert line.evaluate("(l) => l.getBoundingClientRect().height") <= 56
     finally:

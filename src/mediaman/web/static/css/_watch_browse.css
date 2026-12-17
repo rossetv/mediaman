@@ -334,7 +334,7 @@
 .watch-card__poster:has(> .watch-badge--state) > .rec-new { display: none; }
 @media (max-width: 599.98px) { .watch-badge.rec-new { left: 6px; } }
 
-/* Recommended's top picks, large over its grid: the picture runs to the page's edges and fades
+/* The answer page's top picks (watch/spotlight.js), large over its rows: the picture runs to the page's edges and fades
    into it, darkened behind the words from the left; the poster stands beside the words, its foot
    on their last line. With two or more, the words of each share one cell, so the tallest sets the
    height and nothing under it moves as they turn; a strip of them runs under. Its room is held
@@ -531,3 +531,161 @@
   .rec-spot__track { left: 0; right: 0; bottom: 4px; }
   .rec-spot__thumb { aspect-ratio: 2 / 3; border-radius: 5px; }
 }
+
+/* Recommended's top picks: one row of large ranked cards over its grid, as many as fit the
+   width (watch/top-picks.js), then the grid of the rest under "More picks". */
+.rec-top-room { margin-bottom: 8px; }
+/* In the grid's page, whose own edges are already kept. */
+.rec-top-room > .rec-top { --pad: 0px; }
+/* The row's height: its heading, a poster at 2:3, its caption and the heading after it. */
+/* --top-card-w: the width the cards will share, set by watch/browse.js while the row is on its way. */
+.rec-top-held { min-height: calc(var(--top-card-w, var(--top-w)) * 1.5 + 142px); border-radius: var(--r-lg); }
+.rec-top-probe { width: var(--top-w); height: 0; visibility: hidden; }
+.rec-top-room { --top-w: clamp(150px, 41vw, 180px); }
+@media (min-width: 600px) { .rec-top-room { --top-w: clamp(178px, 17vw, 236px); } }
+@media (min-width: 1800px) { .rec-top-room { --top-w: 250px; } }
+.rec-top { display: flex; flex-direction: column; }
+.rec-top__head { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--pad); margin-bottom: 12px; }
+.rec-top__title { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+.rec-top__hint { margin: 0; font-size: 13px; color: var(--t3); }
+.rec-top__hint--touch { display: none; }
+@media (hover: none), (pointer: coarse) { .rec-top__hint--hover { display: none; } .rec-top__hint--touch { display: block; } }
+/* One row that never scrolls: the cards that do not fit are not in it. */
+.rec-top__row .watch-row__scroll { --top-gap: 16px; column-gap: var(--top-gap); gap: var(--top-gap); overflow: hidden; padding-top: 4px; scroll-snap-type: none; -webkit-mask-image: none; mask-image: none; }
+/* Each card at least --top-w: as many as that fits are shown, and they share the width left over,
+   so the row ends where the grid under it does. A short list grows them only so far. */
+.rec-top__row .watch-row__scroll > .watch-card { flex: 1 1 var(--top-w); width: auto; min-width: 0; max-width: calc(var(--top-w) * 1.5); }
+.rec-top__row .watch-row__arrow { display: none; }
+/* The last card reaches the row's edge, which clips: its tools, and a finger's room round them,
+   keep inside it. */
+.rec-top__row .watch-card > .card-tools { right: 0; }
+@media not ((hover: hover) and (pointer: fine)) { .rec-top__row .watch-card > .card-tools { right: 6px; } }
+.rec-top__row .watch-card__title { font-size: 15px; }
+.rec-top__card .watch-card__poster { transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .rec-top__card:hover .watch-card__poster { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card); } }
+@media (prefers-reduced-motion: reduce) { .rec-top__card .watch-card__poster { transition: none; } }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) { .rec-top__card:hover .watch-card__poster { transform: none; } }
+.rec-top__more { display: flex; align-items: baseline; gap: 12px; padding: 0 var(--pad); margin: 32px 0 12px; }
+.rec-top__more-title { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+.rec-top__more-count { margin: 0; font-size: 13px; color: var(--t3); }
+/* The grid's own card of a pick the row shows. */
+.watch-grid > .watch-card.is-in-top { display: none; }
+
+/* The rank, in the app's chip language: a small dark pill, never a numeral artwork. */
+.rec-rank { position: absolute; z-index: 2; top: 10px; left: 10px; display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: var(--r-pill); background: var(--g-tip); color: var(--t1); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1px var(--hair-strong); }
+.rec-rank--top { background: color-mix(in srgb, var(--purple) 34%, var(--g-tip)); color: var(--ai-pill-text); }
+.rec-top__card .watch-badge.rec-new { display: none; }
+
+/* A card's preview: it grows out of the card, over the page, inward at the screen's edges. */
+.rec-peek {
+  position: absolute;
+  z-index: var(--z-dropdown);
+  width: var(--peek-w, 380px);
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--g-opaque);
+  box-shadow: 0 0 0 1px var(--g-edge), var(--g-inset), var(--shadow-card);
+  opacity: 0;
+  transform: scale(.82);
+  transform-origin: var(--peek-ox, 50%) var(--peek-oy, 20%);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
+  pointer-events: none;
+}
+.rec-peek.is-open { opacity: 1; transform: none; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .rec-peek { transform: none; transition: none; } }
+.rec-peek__pic { position: relative; aspect-ratio: 16 / 9; background: radial-gradient(ellipse at 70% 30%, color-mix(in srgb, var(--tint, var(--s4)) 40%, var(--s3)), var(--s2)); }
+.rec-peek__pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.rec-peek__pic > img.is-tall { object-position: 50% 20%; }
+.rec-peek__pic > img[data-broken] { display: none; }
+.rec-peek__pic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, var(--g-opaque) 0%, transparent 42%); }
+.rec-peek__body { position: relative; display: flex; flex-direction: column; gap: 10px; margin-top: -26px; padding: 0 16px 14px; }
+.rec-peek__title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.015em; line-height: 1.15; }
+.rec-peek__link { color: inherit; text-decoration: none; border-radius: var(--r-xs); }
+@media (hover: hover) { .rec-peek__link:hover { text-decoration: underline; text-underline-offset: .12em; } }
+.rec-peek__facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 12.5px; color: var(--g-t3); }
+.rec-peek__scores { display: inline-flex; gap: 10px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--t1); }
+/* The reason is what the preview is for: its largest words after the title. */
+.rec-peek__why { display: -webkit-box; margin: 0; overflow: hidden; font-size: 14px; line-height: 1.45; color: var(--g-t2); text-wrap: pretty; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.rec-peek__acts { display: flex; align-items: center; gap: 8px; }
+.rec-peek__acts > .btn { min-height: 38px; padding: 8px 16px; font-size: 14px; }
+.rec-peek__acts > .btn.mk-title { flex: 0 0 38px; width: 38px; height: 38px; min-height: 0; padding: 0; justify-content: center; border-radius: 50%; }
+.rec-peek__foot { display: flex; align-items: center; gap: 10px; padding-top: 10px; border-top: 1px solid var(--g-edge); }
+.rec-peek__only { margin-left: auto; font-size: 12px; color: var(--g-t3); }
+.rec-peek__rate .rate__line:not(.is-bad) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rec-peek :focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+.rec-spot__more > .ico { width: 15px; height: 15px; }
+
+/* In Recommended's place, for someone mediaman does not know yet: the invitation to check in. */
+.rec-ci__box {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  margin: 0 var(--pad);
+  padding: 22px;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--purple) 20%, transparent), transparent 60%), radial-gradient(90% 120% at 100% 100%, color-mix(in srgb, var(--pink) 12%, transparent), transparent 60%), var(--s1);
+  box-shadow: inset 0 0 0 1px var(--hair-strong);
+}
+@media (min-width: 760px) { .rec-ci__box { grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); align-items: center; gap: 32px; padding: 26px 34px 26px 26px; } }
+.rec-ci__fan { position: relative; height: 170px; }
+.rec-ci__fan:empty { display: none; }
+@media (min-width: 760px) { .rec-ci__fan { height: 190px; } .rec-ci__fan:empty { display: block; } }
+.rec-ci__fan > span { position: absolute; top: 50%; left: 50%; width: 104px; aspect-ratio: 2 / 3; border-radius: var(--r-md); overflow: hidden; background: var(--s3); box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card); }
+@media (min-width: 760px) { .rec-ci__fan > span { width: 116px; } }
+.rec-ci__fan img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rec-ci__fan img[data-broken] { visibility: hidden; }
+.rec-ci__fan > span:nth-child(1) { transform: translate(-112%, -47%) rotate(-9deg); }
+.rec-ci__fan > span:nth-child(2) { z-index: 2; transform: translate(-50%, -54%); }
+.rec-ci__fan > span:nth-child(3) { transform: translate(12%, -47%) rotate(9deg); }
+.rec-ci__body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.rec-ci__kick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 12px; color: var(--t2); }
+.rec-ci__title { margin: 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 700; letter-spacing: -.02em; line-height: 1.12; text-wrap: balance; }
+.rec-ci__text { margin: 0; max-width: 52ch; font-size: 15px; line-height: 1.45; color: var(--t2); text-wrap: pretty; }
+.rec-ci__acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+/* On a phone the two buttons stack, each the width of the box. */
+@media (max-width: 759.98px) { .rec-ci__acts > .btn { flex: 1 1 100%; } }
+
+/* Under the line of picks: mediaman is still getting to know the person, or their taste moved.
+   Pressed, the check-in opens; the X puts the strip aside. */
+.rec-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: -2px var(--pad) 14px;
+  padding: 10px 8px 10px 12px;
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--purple) 10%, var(--s1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent);
+  animation: watch-ask-rise var(--dur) var(--ease-out) backwards;
+}
+.ask__orb.rec-strip__orb { width: 26px; height: 26px; margin: 0; border-radius: 8px; font-size: 12px; }
+.rec-strip__words { flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 1.4; color: var(--t2); text-wrap: pretty; }
+.rec-strip__words > b { color: var(--t1); font-weight: 600; }
+.btn.rec-strip__go { flex: none; min-height: 36px; padding: 0 16px; font-size: 14px; }
+.rec-strip__x { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--t3); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.rec-strip__x .ico { width: 14px; height: 14px; }
+@media (hover: hover) { .rec-strip__x:hover { background: var(--s3); color: var(--t1); } }
+.rec-strip__x:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+@media (max-width: 699.98px) {
+  .rec-strip { flex-wrap: wrap; }
+  .rec-strip__words { flex-basis: calc(100% - 80px); }
+  .btn.rec-strip__go { margin-left: 38px; }
+}
+@media (prefers-reduced-motion: reduce) { .rec-strip { animation: none; } }
+
+/* The person's first picks being made from their answers, in the invitation's place. */
+.rec-making__line { display: flex; align-items: center; gap: 10px; min-height: var(--rec-line-h); padding: 0 var(--pad); margin: 0 0 12px; font-size: 14px; color: var(--t2); }
+.rec-making .watch-row__scroll { overflow: hidden; }
+
+/* Over Recommended's top picks: whose they are, how many are new, and the way to What you like.
+   Always as tall, words or none yet, so the room held for the row does not change with them. */
+.rec-intro { display: flex; align-items: center; gap: 8px 12px; margin: 0 0 18px; font-size: 13.5px; line-height: 20px; color: var(--t3); }
+.rec-intro__text { flex: 0 1 auto; min-width: 0; min-height: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rec-intro__text > b { color: var(--t2); font-weight: 500; }
+@media (max-width: 599.98px) { .rec-intro { flex-wrap: wrap; } .rec-intro__text { order: 3; flex-basis: 100%; } .rec-intro__taste { margin-left: auto; } }
+.rec-intro__taste { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--accent-text); font: 500 13px/1.35 var(--font-text); cursor: pointer; }
+.rec-intro__taste .ico { width: 10px; height: 10px; }
+@media (hover: hover) { .rec-intro__taste:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.rec-intro__taste:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }

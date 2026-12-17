@@ -67,13 +67,11 @@ function load(spec) {
 }
 
 const scenarios = {
-  // The estimate with the numbers of the AI features card and the weekly email's days beside the card,
-  // as typed one after another.
+  // The estimate with the numbers of the AI features card beside the card, as typed one after another.
   estimate(spec) {
     const before = load(spec).rows();
     const extra = [
       ['div', { id: 'aio', 'data-people': '3' }],
-      ['input', { id: 'scan_day', value: 'mon,thu' }],
       ['input', { id: 'ai_picks_per_person', value: '14' }],
       ['input', { id: 'ai_history_titles', value: '50' }],
       ['input', { id: 'ai_answer_titles', value: '24' }],
@@ -114,14 +112,12 @@ const scenarios = {
       ['ai_phrases', '12']].forEach(([id, n]) => p.type(id, n));
     return { before, picks, most: p.ai.estimate() };
   },
-  // Three people can sign in, of whom picks are made for three, then one; then web search on.
+  // Three people can sign in, of whom picks are made for three, then one.
   people(spec) {
     const p = load(['div', {}, spec, ['div', { id: 'aio', 'data-people': '3', 'data-picks-people': '3' }]]);
     const all = p.ai.estimate();
     p.$('aio').setAttribute('data-picks-people', '1');
-    const one = p.ai.estimate();
-    p.$('openai_web_search_enabled').value = 'true';
-    return { all, one, web: p.ai.estimate() };
+    return { all, one: p.ai.estimate() };
   },
   // Three people can sign in, all active, then one, then none: search as usual is for them alone.
   active(spec) {

@@ -104,10 +104,6 @@ SHOW = {"tmdb_ref": "tmdb-tv-44", "level": 1, "watched": True}
 
 
 def test_the_library_says_it_on_its_rows_and_in_its_search(marked):
-    rows = {r["title"]: _by_title(r["items"]) for r in marked.get("/watch").json()["rows"]}
-    assert rows["Movies"] == {"The Glasshouse": FILM}
-    assert rows["TV"] == {"Glass Coast": SHOW}
-
     for kind, want in (("movies", FILM), ("tv", SHOW)):
         [item] = marked.get(f"/api/watch/library/{kind}/row").json()["items"]
         assert _own(item) == want

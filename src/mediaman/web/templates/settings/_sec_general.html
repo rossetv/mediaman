@@ -108,7 +108,7 @@
     <div class="setg-row">
       <div>
         <div class="setg-row-lbl">AI recommendations</div>
-        <div class="setg-row-sub"><p id="setg-ai-sub">{{ ai_name }} makes picks for each person, and new and popular picks for everyone, using your key. It never gets an account name. Turning this off stops both kinds of picks, but people can still ask in search.</p></div>
+        <div class="setg-row-sub"><p id="setg-ai-sub">{{ ai_name }} makes each person their own picks, from what they watch and what they told mediaman, using your key. It never gets an account name. Turning this off stops the picks, but people can still ask in search.</p></div>
       </div>
       <div>
         <span class="tog {% if sugg_on %}on{% endif %}" role="switch" tabindex="0" aria-label="AI recommendations" aria-describedby="setg-ai-sub"
@@ -188,7 +188,7 @@
         <div>
           <div class="aio-fold{% if not sugg_on %} is-shut is-gone{% endif %}" id="aio-picks-more"{% if not sugg_on %} inert{% endif %}><div>
             <div class="aio-hd"><h4 class="aio-lbl">Picks and refreshes</h4></div>
-            {{ ai_option("ai_picks_per_person", "Picks for each person", "Added to each person’s picks each time. Watch keeps about the newest 40; the weekly email shows up to 20. New and popular picks get as many.", "pick", "picks") }}
+            {{ ai_option("ai_picks_per_person", "Picks for each person", "Added to each person’s picks each time. Watch keeps about the newest 40; the weekly email shows up to 20.", "pick", "picks") }}
             {{ ai_option("ai_people_per_scan", "People each time", "Up to this many get new picks a day, longest waiting first. A run starts no one new after about 20 minutes; the rest get theirs the next day.", "person", "people") }}
             {{ ai_option("ai_history_titles", "Watch history sent", "Each person’s most recent titles, for their picks. More can sharpen them, and costs a little more.", "title", "titles") }}
             {{ ai_option("ai_refresh_every_days", "Wait between refreshes", "After someone asks for new picks, how long until they can ask again.", "day", "days") }}

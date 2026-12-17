@@ -109,6 +109,9 @@
 
   function onPicture(link, target) { return link === posterOf(link) || !!target.closest('.watch-card__poster'); }
 
+  /* A card of Recommended's top row, which grows into a preview of its own (watch/top-picks.js). */
+  function ownPreview(link) { return !!link.closest('.rec-top__card'); }
+
   function refOf(link) {
     var card = cardOf(link);
     var ref = link.getAttribute('data-title-ref') || (card && card.getAttribute('data-dismiss-ref')) || '';
@@ -1344,7 +1347,7 @@
     }
     // From the picture alone, and not once a level was given or while the levels are over it.
     var of = link && onPicture(link, target) ? cardOf(link) : null;
-    if (!of || !refOf(link) || of.classList.contains('is-lifted') || of.classList.contains('is-quiet')) {
+    if (!of || !refOf(link) || ownPreview(link) || of.classList.contains('is-lifted') || of.classList.contains('is-quiet')) {
       disarm();
       return;
     }
@@ -1381,7 +1384,7 @@
       return;
     }
     var link = target && target.closest(LINK);
-    if (!link || !e.isPrimary || !onPicture(link, target) || !refOf(link)) return;
+    if (!link || !e.isPrimary || !onPicture(link, target) || !refOf(link) || ownPreview(link)) return;
     var card = cardOf(link);
     if (live || card.classList.contains('is-lifted') || card.classList.contains('is-quiet') ||
       now() - scrolledAt < SETTLE_MS || covered()) return;

@@ -107,7 +107,7 @@ def get_anthropic_key(conn: sqlite3.Connection | None, secret_key: str | None = 
 
 
 def get_model(conn: sqlite3.Connection | None, job: str) -> str:
-    """The model for *job*: the main model for picks, research and portrait, the search model else."""
+    """The model for *job*: the main model for picks and portrait, the search model else."""
     key, default = (
         ("anthropic_model", ANTHROPIC_DEFAULT)
         if job in MAIN_JOBS

@@ -59,6 +59,7 @@
 .grid-empty > .ico { margin-bottom: 8px; font-size: 30px; color: var(--t3); }
 .grid-empty__title { font-size: 16px; font-weight: 600; text-wrap: balance; }
 .grid-empty__text { font-size: 14px; color: var(--t3); }
+.grid-empty__go { margin-top: 10px; }
 .grid-empty__link { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; font-weight: 600; color: var(--accent); }
 @media (hover: hover) {
   .grid-empty__link:hover { color: var(--accent-hi); }

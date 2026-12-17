@@ -52,7 +52,7 @@ class TestAScanSchedulesAndDeletesNothing:
     def _scan(self, conn, plex):
         with (
             patch("mediaman.scanner.engine._send_newsletter") as news,
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             result = ScanEngine(
                 conn=conn,
@@ -149,7 +149,7 @@ class TestAnUnreachableServiceIsRecorded:
     def _scan(self, conn, plex, radarr):
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             ScanEngine(
                 conn=conn,
@@ -193,7 +193,7 @@ class TestATitleHeldForItsArrDate:
         ]
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             ScanEngine(
                 conn=conn,
@@ -289,7 +289,7 @@ class TestArrIdsAndTrackedFiles:
     def _scan(self, conn, plex, lib_type, **clients):
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             ScanEngine(
                 conn=conn,
@@ -537,7 +537,7 @@ class TestPostScanFollowupsAreBestEffort:
     def test_newsletter_failure_does_not_fail_the_scan(self, conn, mock_plex, error):
         with (
             patch("mediaman.scanner.engine._send_newsletter", side_effect=error),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             engine = ScanEngine(
                 conn=conn,
@@ -554,7 +554,7 @@ class TestPostScanFollowupsAreBestEffort:
         with (
             patch("mediaman.scanner.engine._send_newsletter") as mock_news,
             patch(
-                "mediaman.scanner.engine._refresh_recommendations",
+                "mediaman.scanner.engine._drop_adult_picks",
                 side_effect=SafeHTTPError(500, "boom", "https://api.openai.com/v1/x"),
             ),
         ):

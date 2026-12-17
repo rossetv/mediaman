@@ -50,10 +50,11 @@ STATES = (
     "ai_budget_near",  # this month's AI spending at 85% of its cap: admins are warned
     "picks",  # amy's own picks, some made since her last visit, and an older shared batch
     "picks_pool",  # ... and older ones, 44 in all over four batches: the row shows the newest 40
+    "home",  # as picks, amy part way through films, some left long ago, an ask come in, two on their way
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
     "taste_updating",  # ... and a new one of amy's being made from a note she just wrote
     "taste_held",  # ... and a note of amy's that waits for its update until the hour is up
-    "taste_moved",  # ... made an hour ago over one with other shares, which she last looked over
+    "taste_moved",  # ... a scan's, an hour ago, over one with other shares she last looked over
     "taste_old",  # ... kept before styles had their anchors found, so it has no posters yet
 )
 #: The states with amy's taste portrait.
@@ -1153,6 +1154,70 @@ def _picks(conn: sqlite3.Connection, world: World) -> None:
     )
 
 
+def _progress(
+    conn: sqlite3.Connection,
+    key: str,
+    show: str | None,
+    played: str,
+    *,
+    done: float,
+    watched: bool = False,
+) -> None:
+    """amy has played *done* of the episode or film *key* (of the show *show*) by *played*."""
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, show_rating_key, position_s,"
+        " duration_s, watched, updated_at, seen_at) VALUES ('amy', ?, ?, ?, ?, ?, ?, ?)",
+        (
+            key,
+            show,
+            done * 6000,
+            6000.0,
+            int(watched),
+            _at(played).isoformat(),
+            _at(played).isoformat() if watched else None,
+        ),
+    )
+
+
+def _home(conn: sqlite3.Connection, world: World) -> None:
+    """amy's picks as in picks; she played Midnight at the Orchard this morning, is part way
+    through three more films, and asked for Quiet Engines, which came in yesterday, and for
+    Tallow Hill and Marrow again, which are on their way. A film she only opened and a show she
+    left a month ago are not up next."""
+    _picks(conn, world)
+    titles = keys()
+    _progress(conn, titles["Midnight at the Orchard"], None, "2026-12-12T09:00:00", done=0.4)
+    _progress(conn, titles["The Blue Hour"], None, "2026-12-10T21:00:00", done=0.15)
+    _progress(conn, titles["Lowlands"], None, "2026-12-03T20:00:00", done=0.7)
+    _progress(conn, titles["Orchard Hours"], None, "2026-11-30T20:00:00", done=0.85)
+    _progress(conn, titles["Salt and Ember"], None, "2026-12-11T20:00:00", done=0.004)
+    _progress(
+        conn,
+        titles["Dockside · Season 1"] + "02",
+        titles["Dockside"],
+        "2026-11-10T20:00:00",
+        done=1,
+        watched=True,
+    )
+    user = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()[0]
+    quiet = next(i for i, m in enumerate(lib.MOVIES) if m.title == "Quiet Engines")
+    conn.execute(
+        "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
+        " VALUES (?, 'movie', ?, ?)",
+        (user, 5000 + quiet, _at("2026-12-10T18:00:00").isoformat()),
+    )
+    # The row of what a person asked for reads the request the app keeps to tell them it came.
+    conn.execute(
+        "INSERT INTO download_notifications (email, title, media_type, tmdb_id, service,"
+        " notified, created_at, username) VALUES ('', 'Quiet Engines', 'movie', ?, 'radarr', 1,"
+        " ?, 'amy')",
+        (5000 + quiet, _at("2026-12-10T18:00:00").isoformat()),
+    )
+    download(conn, world, "Tallow Hill", "queued")
+    download(conn, world, "Marrow", "queued")
+    download(conn, world, "Marrow", "downloading", 40)
+
+
 _POOL_WORDS = (
     ("Quiet", "Northern", "Paper", "Silver", "Late", "Broken", "Golden", "Distant"),
     ("Harbour", "Signal", "Orchard", "Winter", "Lantern"),
@@ -1430,12 +1495,22 @@ def _taste_held(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _taste_moved(conn: sqlite3.Connection, world: World) -> None:
-    """As taste, with amy's portrait made an hour ago at her asking, over one she last looked
-    over: coastal drama was 52% and gentle comedy 20%, heists are new, and quiet thrillers have
-    gone."""
+    """As taste, with amy's portrait made an hour ago by the weekly scan, over one she last
+    looked over: coastal drama was 52% and gentle comedy 20%, heists are new, and quiet
+    thrillers have gone. She has played enough since for picks of her own, so Watch tells her
+    that her taste moved: the strip under Recommended and the dot on her profile button."""
     _taste(conn, world)
+    played = (_at(lib.NOW) - timedelta(days=1)).isoformat()
+    conn.executemany(
+        "INSERT INTO played_titles (username, media_type, title, played_at) VALUES (?, ?, ?, ?)",
+        [
+            ("amy", "movie", "Fourteen Summers", played),
+            ("amy", "movie", "Brass Sparrow", played),
+            ("amy", "tv", "Echoes of Aldermoor", played),
+        ],
+    )
     conn.execute(
-        "UPDATE taste_portraits SET made_by = 'person', made_at = ?, seen_made_at = ?,"
+        "UPDATE taste_portraits SET made_by = 'scan', made_at = ?, seen_made_at = ?,"
         " prev_shares = ?",
         (
             (_at(lib.NOW) - timedelta(hours=1)).isoformat(),
@@ -1482,6 +1557,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "ai_budget_near": _ai_budget_near,
     "picks": _picks,
     "picks_pool": _picks_pool,
+    "home": _home,
     "taste": _taste,
     "taste_updating": _taste_updating,
     "taste_held": _taste_held,
@@ -1512,6 +1588,10 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         conn.execute("DROP TRIGGER audit_log_no_delete")
         for table in _TABLES:
             conn.execute(f"DELETE FROM {table}")  # nosec B608 - names are this module's
+        # What each person did with the invitation to get to know them is the last state's too.
+        conn.execute(
+            "UPDATE admin_users SET taste_invite_seen_at = NULL, taste_invite_later_until = NULL"
+        )
         conn.execute(guard)
         conn.commit()
     finally:

@@ -11,7 +11,7 @@ import pytest
 
 from mediaman.services.media_meta import omdb
 from mediaman.web.routes.watch import catalog_api
-from tests.helpers.factories import insert_suggestion
+from tests.helpers.factories import insert_user_pick
 from tests.unit.web.watch.test_watch_card_marks import (
     _fresh_memo,
     arr,
@@ -52,11 +52,11 @@ def _scores(items):
 
 
 def test_library_rows_carry_what_the_cache_holds(client):
-    rows = {r["title"]: _scores(r["items"]) for r in client.get("/watch").json()["rows"]}
-    assert rows["Movies"] == {"The Glasshouse": (85, "7.8")}
-    assert rows["TV"] == {"Glass Coast": (59, None)}
-    [item] = client.get("/api/watch/library/movies/row").json()["items"]
-    assert (item.get("rt"), item.get("imdb")) == (85, "7.8")
+    def row(kind):
+        return _scores(client.get(f"/api/watch/library/{kind}/row").json()["items"])
+
+    assert row("movies") == {"The Glasshouse": (85, "7.8")}
+    assert row("tv") == {"Glass Coast": (59, None)}
 
 
 def test_discover_and_search_cards_carry_it_and_nothing_for_a_score_omdb_did_not_give(client):
@@ -74,8 +74,9 @@ def test_a_pick_carries_its_own_scores_where_the_cache_holds_none(pick_viewer, c
         " fetched_at) VALUES (2, 'movie', NULL, '91%', NULL, '2026-01-01T00:00:00+00:00')"
     )
     for tmdb_id, title in ((1, "Own"), (2, "Cached")):
-        insert_suggestion(
+        insert_user_pick(
             conn,
+            "viewer",
             title=title,
             tmdb_id=tmdb_id,
             rt_rating="40%",

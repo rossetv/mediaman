@@ -148,7 +148,7 @@ async function load(opts = {}) {
   ctx.window = ctx;
   ctx.MM.downloading = { importing, label, left };
   vm.createContext(ctx);
-  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/library.js']
+  ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/top-picks.js', 'watch/library.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f }));
   // Stands in for watch-rows.js.
   if (opts.rows) ctx.MMWatch.rows = opts.rows;
@@ -653,8 +653,8 @@ const scenarios = {
     seen.push(look());
     await deep('movies');
     seen.push(look());
-    await deep('popular_movies');
-    return { seen, other: [p.offer('popular_movies'), p.call('popular_movies')] };
+    await deep('trending');
+    return { seen, other: [p.offer('trending'), p.call('trending')] };
   },
 
   // Gone back to the row's start while its heading moves; a page hidden meanwhile; a grid opened meanwhile.

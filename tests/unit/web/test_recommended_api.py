@@ -1,6 +1,6 @@
 """Tests for `mediaman.web.routes.recommended.api`.
 
-Covers share-token minting and related guards.
+Covers a recommendation's download and what it records.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.crypto import validate_download_token
 from mediaman.db import set_connection
 from mediaman.services.arr.base import SearchUnanswered, SeasonsNotListed
 from mediaman.services.infra.http import SafeHTTPError
@@ -40,29 +39,6 @@ def _make_rec_app(conn) -> TestClient:
     app.dependency_overrides[get_current_admin] = lambda: "admin"
     app.dependency_overrides[get_current_user] = lambda: "admin"
     return TestClient(app, raise_server_exceptions=True)
-
-
-class TestMintRequiresTmdbId:
-    """Share-token mint must refuse recommendations without a TMDB id."""
-
-    def test_mint_without_tmdb_id_returns_422(self, conn):
-        """Minting a share token for a suggestion without tmdb_id must return 422."""
-        sid = insert_suggestion(conn, title="Test Movie", tmdb_id=None)
-        client = _make_rec_app(conn)
-        resp = client.post(f"/api/recommended/{sid}/share-token")
-        assert resp.status_code == 422
-        body = resp.json()
-        assert not body.get("ok")
-        assert "TMDB" in body.get("error", "")
-        assert body["message"] == body["error"]
-
-    def test_mint_with_tmdb_id_would_succeed_if_base_url_set(self, conn):
-        """Minting with a tmdb_id present does not fail on the identifier check."""
-        sid = insert_suggestion(conn, title="Test Movie", tmdb_id=12345)
-        client = _make_rec_app(conn)
-        resp = client.post(f"/api/recommended/{sid}/share-token")
-        # Should NOT return 422; may return 200 or other error (e.g. missing base_url)
-        assert resp.status_code != 422
 
 
 class TestDownloadRecommendationAdminEmail:
@@ -177,35 +153,6 @@ class TestDownloadRecommendationAdminEmail:
         mock_sonarr.add_series.assert_called_once()
         rows = conn.execute("SELECT email, username FROM download_notifications").fetchall()
         assert [tuple(r) for r in rows] == [("", "admin")]
-
-
-class TestShareTokenCarriesNoEmail:
-    """A share link goes to a friend, who can decode the token payload, so
-    the minted token must never carry the admin's email address.
-    """
-
-    @staticmethod
-    def _set_base_url(conn) -> None:
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at) "
-            "VALUES ('base_url', 'https://mm.example.com', 0, datetime('now'))"
-        )
-        conn.commit()
-
-    def test_token_payload_has_no_email_when_the_admin_has_one(self, conn):
-        create_user(conn, "admin", "password1234", enforce_policy=False)
-        set_user_email(conn, "admin", "admin@example.com")
-        self._set_base_url(conn)
-        sid = insert_suggestion(conn, title="Inception", tmdb_id=27205, media_type="movie")
-        client = _make_rec_app(conn)
-
-        resp = client.post(f"/api/recommended/{sid}/share-token")
-
-        assert resp.status_code == 200
-        payload = validate_download_token(resp.json()["token"], _SECRET)
-        assert payload is not None
-        assert payload["email"] is None
-        assert payload["tmdb"] == 27205
 
 
 class TestDownloadRecommendationAlreadyThere:

@@ -10,21 +10,22 @@ const mod = { exports: {} };
 new Function('require', 'module', '__dirname', source)(require, mod, __dirname);
 const { load, item, settle } = mod.exports;
 
-const lineOf = (t) => t.doc.querySelectorAll('.asked-state').map((s) => [s.querySelector('.asked-state__text').textContent, s.querySelector('use').getAttribute('href')]);
-
+const wayOf = (t) => {
+  const way = t.doc.querySelector('.asked-way');
+  return { said: way.getAttribute('aria-label'), warn: way.querySelectorAll('.asked-way__warn').map((s) => s.textContent), cards: t.doc.querySelectorAll('.asked-state').length };
+};
 const scenarios = {
-  // All of it in and the import all that is left: its line says Importing, as its poster's badge does.
-  async importing() {
-    const t = load({ items: [item(1, 'downloading', { download_state: 'downloading', download_pct: 100 })] });
-    await settle();
-    return lineOf(t);
-  },
-  // Its line says it needs attention, with the warning icon; one still coming in says Downloading.
+  // Downloads are one line on the row: one that needs attention is said on it, with the warning look.
   async needsAttention() {
     const t = load({ items: [item(1, 'downloading', { download_state: 'needs_attention' }), item(2, 'downloading', { download_state: 'downloading', download_pct: 40 })] });
     await settle();
-    return t.doc.querySelectorAll('.asked-state').map((s) => [s.querySelector('.asked-state__text').textContent, s.querySelector('use').getAttribute('href')]);
+    return wayOf(t);
+  },
+  // All of it in and the import all that is left: still on its way, with nothing to fix.
+  async importing() {
+    const t = load({ items: [item(1, 'downloading', { download_state: 'downloading', download_pct: 100 })] });
+    await settle();
+    return wayOf(t);
   },
 };
-
 scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)), (err) => { console.error(err); process.exit(1); });

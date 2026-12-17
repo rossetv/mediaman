@@ -170,7 +170,7 @@ class TestPerLibraryOrphanGuard:
 
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             engine = ScanEngine(
                 conn=conn,
@@ -244,7 +244,7 @@ class TestOrphanGuardTwoScanConfirmation:
 
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
             caplog.at_level("WARNING", logger="mediaman"),
         ):
             self._make_engine(conn, mock_plex).run_scan()
@@ -260,7 +260,7 @@ class TestOrphanGuardTwoScanConfirmation:
 
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
             caplog.at_level("WARNING", logger="mediaman"),
         ):
             self._make_engine(conn, mock_plex).run_scan()  # first: pending
@@ -279,7 +279,7 @@ class TestOrphanGuardTwoScanConfirmation:
 
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             mock_plex.get_movie_items.return_value = []  # glitch
             self._make_engine(conn, mock_plex).run_scan()  # first suspicious → pending
@@ -377,7 +377,7 @@ class TestUnknownLibraryType:
     ):
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             engine = ScanEngine(
                 conn=conn,
@@ -401,7 +401,7 @@ class TestUnknownLibraryType:
     ):
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             engine = ScanEngine(
                 conn=conn,
@@ -461,9 +461,7 @@ class TestSyncWithOneBadLibrary:
 class TestScanWithOneBadLibrary:
     @pytest.fixture(autouse=True)
     def _no_followups(self, monkeypatch):
-        monkeypatch.setattr(
-            "mediaman.scanner.engine._refresh_recommendations", lambda *a, **k: None
-        )
+        monkeypatch.setattr("mediaman.scanner.engine._drop_adult_picks", lambda *a, **k: None)
         monkeypatch.setattr("mediaman.scanner.engine._send_newsletter", lambda **k: None)
 
     @staticmethod
@@ -519,9 +517,7 @@ class TestScanWithAnUnreadableLibrary:
 
     @pytest.fixture(autouse=True, params=[{}, {"1": "photo"}], ids=["missing", "unsupported"])
     def _types(self, request, conn, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "mediaman.scanner.engine._refresh_recommendations", lambda *a, **k: None
-        )
+        monkeypatch.setattr("mediaman.scanner.engine._drop_adult_picks", lambda *a, **k: None)
         monkeypatch.setattr("mediaman.scanner.engine._send_newsletter", lambda **k: None)
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
         conn.execute(
@@ -572,9 +568,7 @@ class TestGoneLibrary:
     @pytest.fixture(autouse=True)
     def _library(self, conn, tmp_path, monkeypatch, freezer):
         freezer.move_to(datetime(2026, 11, 24, 12, tzinfo=UTC))
-        monkeypatch.setattr(
-            "mediaman.scanner.engine._refresh_recommendations", lambda *a, **k: None
-        )
+        monkeypatch.setattr("mediaman.scanner.engine._drop_adult_picks", lambda *a, **k: None)
         monkeypatch.setattr("mediaman.scanner.engine._send_newsletter", lambda **k: None)
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
         conn.execute(

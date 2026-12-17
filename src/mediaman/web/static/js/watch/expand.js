@@ -40,7 +40,7 @@
   // Evicted comes newest first, whatever the order chosen.
   var FIXED = { evicted: 'Most recent' };
   var EMPTY = {
-    'continue': { title: 'Nothing in Continue watching', text: 'What you start shows up here.' }
+    'continue': { title: 'Nothing in Up next', text: 'What you start shows up here.' }
   };
   var OTHERS = { all: null, view: null, q: null, genre: null, type: null, where: null, decade: null, person: null, page: null, per_page: null, sort: null };
   var OFFER_SCREENS = 2.6; // of the same row, less OFFER_LESS px, before its grid is offered

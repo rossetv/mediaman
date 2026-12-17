@@ -52,7 +52,7 @@ class TestScanToQueueFlow:
         # Suppress newsletter and recommendations side-effects.
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
             patch("mediaman.services.infra.storage.get_aggregate_disk_usage", return_value={}),
         ):
             engine = ScanEngine(
@@ -98,7 +98,7 @@ class TestScanToQueueFlow:
 
         with (
             patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._refresh_recommendations"),
+            patch("mediaman.scanner.engine._drop_adult_picks"),
         ):
             engine = ScanEngine(
                 conn=conn,

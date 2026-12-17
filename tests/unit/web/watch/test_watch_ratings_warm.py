@@ -190,7 +190,8 @@ def test_a_library_title_is_asked_by_its_year(as_user, library, clock, monkeypat
         ratings_warm, "lookup_ratings", lambda t, y, _m, **_k: (asks.setdefault(t, y), {})[1]
     )
     monkeypatch.setattr(ratings_warm, "TITLES_PER_RUN", 1000)
-    as_user("viewer").get("/watch")
+    # Films are shown behind the home's Movies door: its row is where their cards come from.
+    assert as_user("viewer").get("/api/watch/library/movies/row").status_code == 200
 
     _warm(library)
 

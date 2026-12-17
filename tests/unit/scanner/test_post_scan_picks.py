@@ -1,4 +1,5 @@
-"""After a scan the shared picks, each person's own and the newsletter: none costs the next."""
+"""After a scan adult picks are dropped, then each person's own are made and the newsletter
+sent: none costs the next."""
 
 from __future__ import annotations
 
@@ -46,7 +47,7 @@ def scan(db_path, monkeypatch):
     conn.close()
 
 
-_ALL = ["_read_plays", "_refresh_recommendations", "_refresh_people", "_send_newsletter"]
+_ALL = ["_read_plays", "_drop_adult_picks", "_refresh_people", "_send_newsletter"]
 
 
 def test_each_persons_picks_are_made_before_the_newsletter(scan):
@@ -56,8 +57,8 @@ def test_each_persons_picks_are_made_before_the_newsletter(scan):
 @pytest.mark.parametrize(
     "error", [SafeHTTPError(500, "boom", "u"), ValueError("surrogate"), RecursionError()]
 )
-def test_a_failure_of_the_shared_picks_does_not_cost_people_theirs(scan, error):
-    assert scan(_refresh_recommendations=error) == _ALL
+def test_a_failure_dropping_adult_picks_does_not_cost_people_theirs(scan, error):
+    assert scan(_drop_adult_picks=error) == _ALL
 
 
 def test_plex_plays_that_cannot_be_read_do_not_cost_people_their_picks(scan):

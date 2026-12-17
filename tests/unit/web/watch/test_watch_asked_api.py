@@ -614,6 +614,25 @@ class TestOnItsWay:
         assert (item["ref"], item["state"]) == ("tmdb-tv-70", "coming")
         assert item["release_date"] == airs[:10]
 
+    def test_a_show_still_airing_whose_download_waits_its_turn_is_on_its_way(
+        self, aoife, conn, sonarr
+    ):
+        airs = (NOW + timedelta(days=12)).isoformat()
+        season = {"seasonNumber": 1, "monitored": True, "statistics": {"nextAiring": airs}}
+        sonarr.series = [
+            {"tmdbId": 70, "tvdbId": 77, "title": "Coast", "monitored": True, "seasons": [season]}
+        ]
+        sonarr.queue = [
+            {"series": {"tmdbId": 70}, "size": 100, "sizeleft": 100, "status": "queued"}
+        ]
+        _ask(conn, "Coast", tvdb_id=77)
+
+        (item,) = _body(aoife)["items"]
+
+        assert (item["state"], item["release_date"]) == ("downloading", None)
+        # Its card says it waits its turn.
+        assert item["download_state"] == "queued"
+
     @pytest.mark.parametrize(("hours", "shown"), [(1, ["Glass House"]), (72, [])])
     @pytest.mark.parametrize("notified", [0, 1])
     def test_a_file_plex_does_not_list_yet_is_on_its_way_for_a_while(

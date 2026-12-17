@@ -135,12 +135,12 @@ class TestRequest:
 
     def test_web_search_adds_the_search_tool_and_no_search_sends_none(self, conn, sdk):
         _reply(sdk, _answer([]))
-        claude.ask_claude("research", "i", "p", conn, web_search=True)
+        claude.ask_claude("picks", "i", "p", conn, web_search=True)
         (tool,) = _sent(sdk)["tools"]
         assert (tool["type"], tool["name"]) == ("web_search_20260318", "web_search")
         assert 1 <= tool["max_uses"] <= 20
 
-        claude.ask_claude("research", "i", "p", conn, web_search=False)
+        claude.ask_claude("picks", "i", "p", conn, web_search=False)
         assert "tools" not in _sent(sdk)
 
     def test_the_main_model_falls_back_on_a_decline(self, conn, sdk):
@@ -185,14 +185,14 @@ class TestAnswer:
                 _text('{"items": [{"title": "Dune"}]}'),
             ),
         )
-        items = claude.ask_claude("research", "i", "p", conn, web_search=True)
+        items = claude.ask_claude("picks", "i", "p", conn, web_search=True)
         assert items == [{"title": "Dune"}]
 
     def test_a_paused_web_search_is_sent_on_with_what_it_had_done(self, conn, sdk):
         paused = _message(SimpleNamespace(type="server_tool_use"), stop="pause_turn")
         _reply(sdk, paused, _answer([{"title": "Dune"}]))
 
-        items = claude.ask_claude("research", "i", "p", conn, web_search=True)
+        items = claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
         assert items == [{"title": "Dune"}]
         resent = sdk.beta.messages.stream.call_args_list[1].kwargs["messages"]
@@ -203,7 +203,7 @@ class TestAnswer:
         paused.container = SimpleNamespace(id="container_1")
         _reply(sdk, paused, _answer([{"title": "Dune"}]))
 
-        claude.ask_claude("research", "i", "p", conn, web_search=True)
+        claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
         first, resumed = sdk.beta.messages.stream.call_args_list
         assert "container" not in first.kwargs
@@ -212,7 +212,7 @@ class TestAnswer:
     def test_a_hostile_title_from_a_web_search_rejects_the_whole_answer(self, conn, sdk):
         _reply(sdk, _answer([{"title": "Dune"}, {"title": "[click](https://evil.example)"}]))
         with pytest.raises(OpenAIUnavailable):
-            claude.ask_claude("research", "i", "p", conn, web_search=True)
+            claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
     def test_the_answer_job_streams_each_item_as_it_arrives(self, conn, sdk):
         given = []
@@ -350,7 +350,7 @@ class TestUsageLog:
         )
         _reply(sdk, paused, done)
         with caplog.at_level(logging.INFO):
-            claude.ask_claude("research", "i", "p", conn, web_search=True)
+            claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
         line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
         for part in ("input=300", "output=50", "cache_read=3000", "cache_write=50"):
@@ -372,7 +372,7 @@ def test_the_web_searches_of_every_request_are_logged_and_priced(conn, sdk, capl
     paused = searched(2, stop="pause_turn")
     _reply(sdk, paused, searched(1))
     with caplog.at_level(logging.INFO):
-        claude.ask_claude("research", "i", "p", conn, web_search=True)
+        claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
     line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
     assert "web_searches=3" in line
@@ -395,7 +395,7 @@ def test_the_search_cap_holds_for_the_whole_call_across_resumed_requests(conn, s
     )
     # with none left the call is not resumed: it ends as one whose search did not finish
     with pytest.raises(OpenAIUnavailable):
-        claude.ask_claude("research", "i", "p", conn, web_search=True)
+        claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
     calls = sdk.beta.messages.stream.call_args_list
     assert [c.kwargs["tools"][0]["max_uses"] for c in calls] == [cap, cap - 4]
@@ -471,7 +471,7 @@ class TestStreaming:
         _reply(sdk, paused)
 
         with pytest.raises(OpenAIUnavailable):
-            claude.ask_claude("research", "i", "p", conn, web_search=True)
+            claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
         assert sdk.beta.messages.stream.call_count == 1
 
@@ -505,7 +505,7 @@ class TestStreaming:
         _reply(sdk, paused)
 
         with pytest.raises(OpenAIUnavailable):
-            claude.ask_claude("research", "i", "p", conn, web_search=True)
+            claude.ask_claude("picks", "i", "p", conn, web_search=True)
 
         assert sdk.beta.messages.stream.call_count == 4
 

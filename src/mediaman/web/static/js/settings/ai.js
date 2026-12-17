@@ -43,7 +43,7 @@
     anthropic: { picks: ['anthropic_model', 'anthropic_picks_effort'], search: ['anthropic_search_model', 'anthropic_search_effort'] },
   };
   var JOBS = {
-    picks: { label: 'Recommendations', use: 'makes the picks for each person, and the new and popular picks' },
+    picks: { label: 'Recommendations', use: 'makes the picks for each person' },
     search: { label: 'Search', use: 'answers questions and suggests phrases in search' },
   };
   var LEVELS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -61,20 +61,15 @@
      candidates with their facts) and writes a model's picks_output with 30 asked for, thinking and all;
      the mix call, which always follows, reads 8,600 and writes about 0.38 of that; and one run in four
      asks again for a few reasons, 4,400 in and 0.03 out each time. About 1,200 of what is read is 50
-     titles of history. The shared picks read 5,700 over their two calls. An answer in search reads 440
-     tokens and writes 1,300 with 24 titles. A phrase writes about 40. */
+     titles of history. An answer in search reads 440 tokens and writes 1,300 with 24 titles. A phrase
+     writes about 40. */
   var MONTH = {
-    picks: { tokensIn: 20400, historyIn: 1200, sharedIn: 5700, tokensOut: 4950, base: 'medium' },
+    picks: { tokensIn: 20400, historyIn: 1200, tokensOut: 4950, base: 'medium' },
     search: { tokensIn: 440, tokensOut: 1300, base: 'low' },
   };
   // What a run writes beside the first call's picks_output: the mix call and the odd second ask.
   var MIX_OUT = 0.4;
   var PHRASE_OUT = 40;
-  /* With web search on, the shared picks of each scan search the web: Claude may search 10 times
-     in a run, and a run usually takes about half. Each search costs a fee, the same with both
-     providers, and the pages it finds are read as input. */
-  var WEB = { searches: 5, most: 10, fee: 10 / 1000, readEach: 4000 };
-  var WEEKS_A_MONTH = 52 / 12;
   /* A month of a person's use, as is usual: about 75 questions in search, the day's phrases, and new
      picks asked for every other time they may. At most, a person asks three times a day. */
   var QUESTIONS_A_MONTH = 75;
@@ -148,17 +143,10 @@
     var n = parseInt(($('aio') || { getAttribute: function () { return ''; } }).getAttribute('data-active-people'), 10);
     return n >= 0 ? n : people();
   }
-  function webOn() { return ($('openai_web_search_enabled') || {}).value === 'true'; }
-  function scansAMonth() {
-    var day = $('scan_day');
-    var days = day ? String(day.value).split(',').filter(function (d) { return d.trim(); }).length : 1;
-    return days * WEEKS_A_MONTH;
-  }
 
   /* An estimate in US dollars of a month of *job* on *m* at *effort*, with the settings on the page:
      as people usually use it, or with *most*, if everyone used every daily question and refresh.
-     Picks: after each weekly email's scan, the new and popular ones, with the web searched if it
-     is on; each person's own, for those picks are made for, as often as the page says, taking
+     Picks: each person's own, for those picks are made for, as often as the page says, taking
      their watching to change in between, up to the people a day served; and those people ask for.
      Search: the questions and the day's phrases of each person active lately, or at most of
      everyone. */
@@ -176,9 +164,7 @@
       var asksMost = Math.min(use('ai_refreshes_per_day'), picksPeople() * TRIES_A_DAY) * month;
       var asks = most ? asksMost
         : Math.min(asksMost, picksPeople() * month / (ASKS_EVERY_OTHER * Math.max(1, use('ai_refresh_every_days'))));
-      var searches = webOn() ? (most ? WEB.most : WEB.searches) : 0;
-      var web = scansAMonth() * searches * (WEB.fee + WEB.readEach * m.input / 1e6);
-      return cost(scansAMonth(), j.sharedIn, out) + web + cost(made + asks, own, out);
+      return cost(made + asks, own, out);
     }
     var everyone = use('ai_everyone_per_day');
     if (!use('ai_questions_per_day') || !everyone) return 0;
@@ -375,8 +361,7 @@
   function drawMore() {
     var sum = $('ai2-more-sum');
     if (!sum) return;
-    var web = ($('openai_web_search_enabled') || {}).value === 'true';
-    sum.textContent = 'Web search ' + (web ? 'on' : 'off') + ' · ' + (($('ai_questions_per_day') || {}).value || '0') +
+    sum.textContent = (($('ai_questions_per_day') || {}).value || '0') +
       ' questions a person · ' + (($('ai_everyone_per_day') || {}).value || '0') + ' calls a day';
   }
 
@@ -669,16 +654,13 @@
       var n = $(id);
       if (n) n.addEventListener('input', drawMore);
     });
-    // The estimate follows the numbers of the AI features card and the weekly email's days.
+    // The estimate follows the numbers of the AI features card.
     ['input', 'change'].forEach(function (type) {
       document.addEventListener(type, function (e) {
         var id = e.target && e.target.id;
-        if (id && (id in USE || id === 'scan_day')) drawRows(false);
+        if (id && id in USE) drawRows(false);
       });
     });
-    var web = $('ai-web');
-    // After toggles.js, which flips the switch on its own element first.
-    if (web) ['click', 'keydown'].forEach(function (type) { web.addEventListener(type, function () { drawMore(); drawRows(false); }); });
     draw();
   }
 
@@ -699,7 +681,6 @@
         picksMost: monthly(picks.model, 'picks', picks.effort, true),
         searchMost: monthly(search.model, 'search', search.effort, true),
         provider: shown,
-        web: webOn(),
       };
     },
 

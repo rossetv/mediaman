@@ -13,11 +13,11 @@ from mediaman.services import watch_catalog as catalog
 from mediaman.services.watch_catalog import _arr, _library
 from mediaman.web.repository.recommended_visits import choose_spotlight
 from mediaman.web.routes.watch import recommended_api
+from tests.helpers.factories import insert_suggestion
 from tests.unit.web.watch.test_watch_catalog_api import FakeArr
 from tests.unit.web.watch.test_watch_recommended_api import (
     _client,
     _get,
-    insert_suggestion,
     insert_user_pick,
 )
 
@@ -192,7 +192,15 @@ class TestTopPicks:
         self, viewer, conn, clock
     ):
         _picks(conn, 7)
-        insert_suggestion(conn, title="Shared", tmdb_id=50, batch_id="2026-12-14", created_at=MADE)
+        insert_suggestion(
+            conn,
+            title="Shared",
+            tmdb_id=50,
+            batch_id="2026-12-14",
+            created_at=MADE,
+            poster_url="/p.jpg",
+            backdrop_url="https://image.tmdb.org/t/p/original/wide.jpg",
+        )
         conn.execute(
             "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
             " VALUES (?, 'movie', 101, 1, '2026')",
@@ -205,6 +213,7 @@ class TestTopPicks:
         by_ref = {i["pick_ref"]: i for i in body["items"]}
 
         assert len(tops) == 5 and tops[0] == body["spotlight"]
+        assert "Shared" not in [i["title"] for i in body["items"]]
         places = [[i["pick_ref"] for i in body["items"]].index(r) for r in tops]
         assert places == sorted(places)
         assert "Pick 1" not in [by_ref[r]["title"] for r in tops]
@@ -324,26 +333,29 @@ class TestOrderOfTheDay:
 
         assert _titles(_get(viewer)) == [t for t in before if t != "Pick 3"]
 
-    def test_own_picks_stay_before_shared_ones_and_one_rated_down_last(self, viewer, conn, clock):
+    def test_a_stored_shared_pick_is_never_shown_and_an_own_pick_rated_leaves_the_pool(
+        self, viewer, conn, clock
+    ):
         _picks(conn, 4)
         for i in range(3):
             insert_suggestion(
-                conn, title=f"Shared {i}", tmdb_id=500 + i, batch_id="2026-12-14", created_at=MADE
+                conn,
+                title=f"Shared {i}",
+                tmdb_id=500 + i,
+                batch_id="2026-12-14",
+                created_at=MADE,
+                poster_url="/p.jpg",
             )
-        for tmdb_id in (101, 500):
-            conn.execute(
-                "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
-                " VALUES (?, 'movie', ?, -1, '2026')",
-                (_user_id(conn), tmdb_id),
-            )
+        conn.execute(
+            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+            " VALUES (?, 'movie', 101, -1, '2026')",
+            (_user_id(conn),),
+        )
         conn.commit()
 
         titles = _titles(_get(viewer))
 
-        # An own pick rated is out of the pool; a shared one rated down goes last.
-        assert "Pick 1" not in titles and titles[-1] == "Shared 0"
-        assert all(t.startswith("Pick") for t in titles[:3])
-        assert all(t.startswith("Shared") for t in titles[3:])
+        assert sorted(titles) == ["Pick 0", "Pick 2", "Pick 3"]
 
     def test_an_older_batch_keeps_its_order_with_nothing_new_or_on_top(self, viewer, conn, clock):
         _picks(conn, 6, batch="2026-11-01", made="2026-11-01T09:00:00+00:00")

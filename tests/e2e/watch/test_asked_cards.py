@@ -1,5 +1,6 @@
-"""The row of what the person asked for, in real browsers: a title not out yet says when it comes
-in full, on the narrowest cards the row draws."""
+"""The row of what the person asked for, in real browsers: a title not out yet is no card of the row,
+and is counted whole in the row's line of what is on its way, at the widths where its cards are
+narrowest."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from tests.e2e.watch.app import WatchApp
 # Each test starts in the usual state, whatever the one before it left.
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
-# This year's date with the longest month name, and a date in a later year.
+# Titles not out yet: one this year, one in a later year.
 _DATES = ("2026-09-28", "2027-09-28")
 
 
@@ -44,9 +45,19 @@ def _coming(route: Any) -> None:
     route.fulfill(response=answer, body=json.dumps(data))
 
 
+# Where the count of what is on its way ends, and where the line's words are cut off.
+_COUNT = """() => {
+  const count = document.querySelector('.asked-row .asked-way__count');
+  const shown = count.closest('.asked-way').getBoundingClientRect();
+  const words = count.parentNode.getBoundingClientRect();
+  return { said: count.textContent, ends: count.getBoundingClientRect().right,
+    cut: Math.min(shown.right, words.right) };
+}"""
+
+
 # Each side of the 600px break: the cards are narrowest there, with a mouse.
 @pytest.mark.parametrize("width", [599, 600])
-def test_asked_coming_line_is_whole_on_the_narrowest_cards(
+def test_asked_coming_title_is_counted_whole_on_the_way_line_and_is_no_card(
     browser: Any, watch_app: WatchApp, width: int
 ) -> None:
     context = browser.new_context(viewport={"width": width, "height": 900})
@@ -58,14 +69,13 @@ def test_asked_coming_line_is_whole_on_the_narrowest_cards(
         context.route("**/api/watch/asked", _coming)
         page = context.new_page()
         page.goto(f"{watch_app.url}/")
-        lines = page.locator('[data-asked-state="coming"] .asked-state__text')
-        lines.nth(len(_DATES) - 1).wait_for()
-        sizes = lines.evaluate_all(
-            "els => els.map(e => [e.textContent, e.scrollWidth, e.clientWidth])"
-        )
-        assert len(sizes) == len(_DATES)
-        for text, needed, shown in sizes:
-            assert text.startswith("Coming ")
-            assert needed <= shown, f"{text!r} is cut off: {needed}px in {shown}px"
+        way = page.locator(".asked-row .asked-way")
+        way.wait_for()
+        assert page.locator('[data-asked-state="coming"]').count() == 0
+        count = page.evaluate(_COUNT)
+        number = int(count["said"].split()[0])
+        assert number >= len(_DATES), count
+        assert count["said"] == f"{number} on their way"
+        assert count["ends"] <= count["cut"] + 0.5, f"{count['said']!r} is cut off"
     finally:
         context.close()

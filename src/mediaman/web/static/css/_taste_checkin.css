@@ -1,7 +1,8 @@
-/* Profile › What you like: the check-in (profile-taste-checkin.js). A new portrait, one card at a
-   time: how mediaman sees the person, each style (Less, About right, More), what to try, what
-   misses, a word of their own, and what the visit changed. A glass sheet over the page; on a
-   phone it fills the screen, the picture above the words and the answers at the foot. */
+/* What you like: the check-in (profile-taste-checkin.js). First how mediaman sees the person, then
+   one card at a time: each style (Less, About right, More), what to try, what misses, a word of
+   their own, and what the visit changed; or, for someone it does not know yet, a few cards to get
+   to know them. A glass sheet over the page; on a phone it fills the screen, the picture above the
+   words and the answers at the foot. */
 
 .ck {
   position: fixed; inset: 0; z-index: var(--z-modal);
@@ -188,6 +189,75 @@
 .ck-note__said { margin: 0; font-size: 13px; line-height: 1.45; color: var(--t2); }
 .ck-note__said:empty { display: none; }
 
+/* The first card: how mediaman sees the person, read at a glance; each part opens its own card. */
+.ck-step.is-overview { align-content: start; padding-top: 22px; }
+.ck-ov { gap: 0; }
+.ck-ov > .ck-title { max-width: 30ch; }
+.ck-ov__sum { max-width: 64ch; color: var(--t1); font-size: 16.5px; line-height: 1.55; }
+.ck-ov__sum.is-clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+.ck-ov__more, .ck-ov__link {
+  position: relative; margin-top: 6px; padding: 0; color: var(--accent-text); font-size: 14px; font-weight: 500;
+}
+.ck-ov__more::after, .ck-ov__link::after { content: ""; position: absolute; inset: -12px -8px; }
+.ck-ov__more[hidden] { display: none; }
+.ck-ov__link:disabled { color: var(--t3); cursor: default; }
+@media (hover: hover) { .ck-ov__more:hover, .ck-ov__link:not(:disabled):hover { text-decoration: underline; } }
+.ck-ov__moved { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.ck-ov__moved > .ck-got--fell { color: var(--t3); }
+.ck-ov__moved > .ck-got--fell > b { color: var(--t2); }
+.ck-ov__line { margin-top: 14px; }
+.ck-ov__styles { width: 100%; margin-top: 26px; }
+.ck-ov__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.ck-ov__h { margin: 0; font-size: 15px; font-weight: 600; color: var(--t1); }
+.ck-ov__sub { margin: 0; font-size: 13px; color: var(--t3); }
+.ck-ov__bar { display: flex; gap: 2px; height: 6px; margin: 10px 0 12px; overflow: hidden; border-radius: 3px; }
+.ck-ov__bar > span { min-width: 4px; background: var(--t1); }
+.ck-ov__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ck-ov__grid > li { display: flex; min-width: 0; }
+.ck-tile {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; min-width: 0; padding: 12px; border: 1px solid var(--hair); border-radius: 16px;
+  background: var(--s2); color: var(--t1); text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) { .ck-tile:not(:disabled):hover { border-color: var(--hair-strong); background: var(--s3); } }
+.ck-tile:active:not(:disabled) { transform: scale(.985); }
+.ck-tile:disabled { cursor: default; opacity: .7; }
+.ck-tile__pics { position: relative; flex: none; width: 74px; height: 66px; }
+.ck-tile__pics > .ck-pp { position: absolute; top: 0; left: 0; width: 44px; box-shadow: 0 0 0 2px var(--s2), var(--shadow-card); }
+.ck-tile__pics > .ck-pp:nth-child(1) { z-index: 3; }
+.ck-tile__pics > .ck-pp:nth-child(2) { z-index: 2; top: 3px; left: 17px; width: 40px; filter: brightness(.7); }
+.ck-tile__pics > .ck-pp:nth-child(3) { z-index: 1; top: 6px; left: 34px; width: 36px; filter: brightness(.5); }
+.ck-tile__pics .ck-pp__name { display: none; }
+.ck-tile[data-choice="-1"] > .ck-tile__pics { opacity: .45; filter: saturate(.3); }
+.ck-tile__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ck-tile__share { display: flex; align-items: center; gap: 7px; font: 700 14px/1.2 var(--font-display); font-variant-numeric: tabular-nums; }
+.ck-tile__share > i { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--t1); }
+.ck-tile__name { font-size: 14.5px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.ck-tile__loves { display: -webkit-box; overflow: hidden; font-size: 12.5px; line-height: 1.4; color: var(--t3); -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.ck-tile__said { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12.5px; font-weight: 600; color: var(--t1); }
+.ck-tile__said:empty { display: none; }
+.ck-tile__said > .ico { font-size: 10px; }
+.ck-ov__rows { width: 100%; margin: 22px 0 0; border-top: 1px solid var(--hair); }
+.ck-ov__row { display: grid; grid-template-columns: 190px minmax(0, 1fr) auto; align-items: baseline; gap: 4px 18px; padding: 14px 0; border-bottom: 1px solid var(--hair); }
+.ck-ov__row > dt { font-size: 14px; font-weight: 600; color: var(--t1); }
+.ck-ov__row > dd { margin: 0; font-size: 14px; line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; }
+.ck-ov__row > dd.is-none { color: var(--t3); }
+.ck-ov__row > .ck-ov__act > .ck-ov__link { margin: 0; }
+.ck-ov__foot { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; font-size: 12.5px; color: var(--t3); }
+.ck-ov__foot > .ico { flex: none; font-size: 11px; }
+
+/* Getting to know someone: titles of the library to press as loved. */
+.ck-loved { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 720px; margin: 16px 0 0; padding: 0; list-style: none; }
+.ck-loved__b { position: relative; display: block; width: 100%; padding: 0; border-radius: var(--r-sm); transition: transform var(--dur-fast) var(--ease-out); }
+.ck-loved__b > .ck-pp { width: 100%; transition: box-shadow var(--dur-fast) var(--ease-out); }
+.ck-loved__b[aria-pressed="true"] > .ck-pp { box-shadow: 0 0 0 3px var(--t1); }
+.ck-loved__tick { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: rgb(0 0 0 / .55); color: var(--t1); font-size: 11px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ck-loved__b[aria-pressed="true"] > .ck-loved__tick { background: var(--t1); color: var(--bg); opacity: 1; }
+.ck-loved__b:active { transform: scale(.97); }
+.ck-chip:disabled { opacity: .45; cursor: default; }
+.ck-chip--nope[aria-pressed="true"] { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.ck-note--know { max-width: 640px; }
+
 /* Done: what this visit asked for, and what the rewrite is doing. */
 .ck-sum-wrap { display: contents; }
 .ck-sum { display: flex; flex-wrap: wrap; gap: 6px; max-width: 640px; margin-top: 14px; }
@@ -225,8 +295,16 @@
   .ck-pick > button { min-height: 68px; }
   .ck__hint { display: none; }
   .ck__foot { padding-inline: 16px; }
+  .ck-step.is-overview { padding-top: 14px; }
+  .ck-ov__grid { grid-template-columns: minmax(0, 1fr); }
+  .ck-ov__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .ck-ov__row > dt { grid-column: 1; }
+  .ck-ov__row > .ck-ov__act { grid-column: 2; grid-row: 1; }
+  .ck-ov__row > dd:not(.ck-ov__act) { grid-column: 1 / -1; }
+  .ck-loved { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ck__foot > .btn { padding-inline: 18px; }
 }
+@media (min-width: 760px) and (max-width: 999.98px) { .ck-ov__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-height: 760px) and (max-width: 759.98px) { .ck-art { padding-inline: 16%; } }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -237,18 +315,21 @@
 @keyframes ck-dot { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
 /* Still: nothing fades, slides or grows; the cards change in place. */
 @media (prefers-reduced-motion: reduce) {
-  .ck, .ck__card, .ck-step, .ck__bg > img, .ck__prog > i, .ck-art > .ck-pp, .ck-row__pics, .ck-pick > button, .ck-rb, .ck-chip, .ck-tell__ex, .ck-tell__box, .ck-tell__go, .ck__x, .ck__foot > .btn { transition: none; }
+  .ck, .ck__card, .ck-step, .ck__bg > img, .ck__prog > i, .ck-art > .ck-pp, .ck-row__pics, .ck-pick > button, .ck-rb, .ck-chip, .ck-tell__ex, .ck-tell__box, .ck-tell__go, .ck__x, .ck__foot > .btn,
+  .ck-tile, .ck-loved__b, .ck-loved__b > .ck-pp, .ck-loved__tick { transition: none; }
   /* An icon takes its colour and weight from its button: left to the app's hundredth of a
      millisecond, it would still change by degrees. */
   .ck .ico, .ck .ico * { transition: none; }
   .ck__card { transform: none; }
   .ck-step, .ck-step.is-back, .ck-said__x { animation: none; }
-  .ck-pick > button:active, .ck-rb:active, .ck-chip:active, .ck-tell__go:active:not(:disabled) { transform: none; }
+  .ck-pick > button:active, .ck-rb:active, .ck-chip:active, .ck-tell__go:active:not(:disabled), .ck-tile:active:not(:disabled), .ck-loved__b:active { transform: none; }
   .ck-said__dots { display: none; }
 }
 @media (forced-colors: active) {
   .ck-pick > button, .ck-rb { border: 1px solid ButtonText; }
   .ck-pick > button[aria-checked="true"], .ck-rb[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .ck__prog > i { background: GrayText; }
+  .ck-tile { border: 1px solid CanvasText; }
+  .ck-loved__b[aria-pressed="true"] > .ck-pp { forced-color-adjust: none; box-shadow: 0 0 0 3px Highlight; }
   .ck__prog > i.is-done, .ck__prog > i.is-on { background: Highlight; }
 }

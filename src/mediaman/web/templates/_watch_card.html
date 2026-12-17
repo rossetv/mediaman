@@ -77,7 +77,7 @@
 <span class="watch-badge watch-badge--watched">{{ icon("i-eye") }}<span class="watch-badge__word">Watched</span></span>
 {%- endmacro %}
 
-{# Whom the person watches a title with, on its Continue watching poster: the first one's picture
+{# Whom the person watches a title with, on its Up next poster: the first one's picture
    and their name. #}
 {% macro with_badge(together) -%}
 <span class="watch-card__with" title="{{ together.long }}">{{ avatar(together.names[0], together.avatar, 96) }}<span class="watch-card__with-name">With {{ together.names[0] }}</span>{% if together.names|length > 1 %}<span class="watch-card__with-more">+{{ together.names|length - 1 }}</span>{% endif %}</span>
@@ -101,14 +101,14 @@
 </svg>
 {%- endmacro %}
 
-{# A card's buttons under its poster: the person's rating and mark, Dismiss in Continue watching,
+{# A card's buttons under its poster: the person's rating and mark, Dismiss in Up next,
    and for an admin what All titles can do of it. One Tab stop, which the arrow keys move. #}
 {% macro tools(item, cuts) -%}
 {%- set mark = item.mark_kind ~ "/" ~ item.mark_key if item.mark_key else item.tmdb_ref -%}
 {%- if mark or item.admin -%}
 {%- set kind = item.mark_kind if item.mark_key else "show" if (mark or "").startswith("tmdb-tv-") else "movie" -%}
 <div class="card-tools{% if item.tmdb_ref %} has-thumb{% endif %}" role="toolbar" aria-label="{{ item.title }}">
-  {%- if item.dismiss_ref %}<button type="button" class="card-tool card-tool--x" data-watch-dismiss="{{ item.dismiss_ref }}" data-mark-name="{{ item.title }}" aria-label="Dismiss {{ item.title }} from Continue watching" title="Dismiss">{{ icon("i-xmark") }}</button>{% endif %}
+  {%- if item.dismiss_ref %}<button type="button" class="card-tool card-tool--x" data-watch-dismiss="{{ item.dismiss_ref }}" data-mark-name="{{ item.title }}" aria-label="Dismiss {{ item.title }} from Up next" title="Dismiss">{{ icon("i-xmark") }}</button>{% endif %}
   {%- if item.admin %}<button type="button" class="card-tool card-tool--more"{% if item.dismiss_ref %} tabindex="-1"{% endif %} data-watch-more aria-haspopup="menu" aria-expanded="false" aria-label="More for {{ item.title }}">{{ icon("i-ellipsis") }}</button>{% endif %}
   {%- if mark %}<button type="button" class="card-tool card-tool--eye"{% if item.dismiss_ref or item.admin %} tabindex="-1"{% endif %} data-mark-toggle="{{ mark }}" aria-pressed="{{ 'true' if item.watched else 'false' }}" aria-label="Mark {{ kind ~ ' ' if kind != 'movie' else '' }}as watched" title="Mark as {{ 'not ' if item.watched else '' }}watched">{{ icon("i-eye") }}</button>{% endif %}
   {%- if item.tmdb_ref %}<button type="button" class="card-tool card-tool--thumb{% if item.level %} {{ 'is-up' if item.level > 0 else 'is-down' }}{{ ' is-double' if item.level in (2, -2) }}{% endif %}" tabindex="-1" data-card-rate aria-expanded="false" aria-label="Rate {{ item.title }}{% if item.level %}: {{ {2: 'I love it', 1: 'I like it', -1: 'Not for me', -2: 'Strong no'}[item.level] }}{% endif -%}">{{ thumb(item.level or 1, item.level, cuts) }}</button>{% endif -%}

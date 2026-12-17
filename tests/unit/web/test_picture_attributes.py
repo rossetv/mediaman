@@ -151,7 +151,7 @@ def test_the_blurred_fill_of_the_hero_asks_the_smallest_poster() -> None:
     assert 'src="/api/poster/12?w=200"' in fill
 
 
-def test_the_hero_backdrop_offers_both_widths_the_art_route_serves_across_the_viewport() -> None:
+def test_the_hero_backdrop_offers_the_art_route_s_widths_up_to_1280_across_the_viewport() -> None:
     html = _ENV.get_template("_watch_hero.html").module.pictures(
         {
             "backdrop_url": "/api/poster/1?kind=art",
@@ -161,8 +161,8 @@ def test_the_hero_backdrop_offers_both_widths_the_art_route_serves_across_the_vi
     art = next(t for t in html.split("<img") if "watch-banner__bg--art" in t)
     assert 'src="/api/poster/1?kind=art"' in art
     assert (
-        'srcset="/api/poster/1?kind=art&amp;w=1280 1280w, /api/poster/1?kind=art&amp;w=1920 1920w"'
-        in art
+        'srcset="/api/poster/1?kind=art&amp;w=640 640w, /api/poster/1?kind=art&amp;w=960 960w, '
+        '/api/poster/1?kind=art&amp;w=1280 1280w"' in art
     )
     assert 'sizes="100vw"' in art
     assert 'fetchpriority="high"' in art and "data-wide-art" in art and "data-next-src" in art
@@ -178,3 +178,84 @@ def test_a_hero_backdrop_that_is_not_ours_is_left_as_one_address() -> None:
         {"backdrop_url": "/api/watch/img/tmdb/w1280/a.jpg"}
     )
     assert "srcset" not in html
+
+
+def test_an_up_next_thumbnail_asks_the_640_backdrop_and_the_960_only_for_dense_phones() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+    env.globals["tint"] = lambda _title: "0"
+    item = {"title": "Dune", "href": "/watch/movie/1", "ref": "movie-1"}
+    html = str(
+        env.get_template("_watch_hero.html").module.dock_item(
+            {**item, "backdrop_url": "/api/poster/1?kind=art"}, 0, False
+        )
+    )
+    pic = html.split("<img", 1)[1].split(">", 1)[0]
+    assert 'src="/api/poster/1?kind=art&amp;w=640"' in pic
+    assert (
+        'srcset="/api/poster/1?kind=art&amp;w=640 640w, /api/poster/1?kind=art&amp;w=960 960w"'
+        in pic
+    )
+    assert 'sizes="(max-width: 599.98px) 64vw, clamp(200px, 17vw, 280px)"' in pic
+
+
+def _picked(srcset: str, slot: float, density: int) -> int:
+    """The candidate a browser takes for a slot *slot* CSS pixels wide at *density*: the
+    narrowest that covers it, else the widest."""
+    widths = sorted(int(part.split()[-1].rstrip("w")) for part in srcset.split(","))
+    return next((w for w in widths if w >= slot * density), widths[-1])
+
+
+_SCREENS = {"phone": (402, 3), "tablet": (1024, 2), "laptop": (1440, 2), "desktop": (1920, 1)}
+
+
+def _srcset(html: str, cls: str) -> str:
+    tag = next(t for t in html.split("<img") if cls in t)
+    return tag.split('srcset="')[1].split('"')[0]
+
+
+def test_no_screen_fetches_more_than_the_1280_backdrop_for_the_lead() -> None:
+    html = str(
+        _ENV.get_template("_watch_hero.html").module.pictures(
+            {"backdrop_url": "/api/poster/1?kind=art"}
+        )
+    )
+    srcset = _srcset(html, "watch-banner__bg--art")
+    picked = {name: _picked(srcset, vw, dpr) for name, (vw, dpr) in _SCREENS.items()}
+    assert picked == {"phone": 1280, "tablet": 1280, "laptop": 1280, "desktop": 1280}
+    # A 2x phone takes the middle width.
+    assert _picked(srcset, 390, 2) == 960
+
+
+def test_a_phone_fetches_no_up_next_thumbnail_wider_than_the_middle_backdrop() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+    env.globals["tint"] = lambda _title: "0"
+    item = {
+        "title": "Dune",
+        "href": "/watch/movie/1",
+        "ref": "movie-1",
+        "backdrop_url": "/api/poster/1?kind=art",
+    }
+    srcset = _srcset(
+        str(env.get_template("_watch_hero.html").module.dock_item(item, 0, False)), "srcset"
+    )
+    phone, dpr = _SCREENS["phone"]
+    assert _picked(srcset, phone * 0.64, dpr) == 960
+    laptop, dpr = _SCREENS["laptop"]
+    assert _picked(srcset, min(max(200, laptop * 0.17), 280), dpr) == 640
+
+
+def test_only_the_up_next_thumbnails_a_phone_shows_at_once_load_before_the_lead_s_picture() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+    env.globals["tint"] = lambda _title: "0"
+    item = {
+        "title": "Dune",
+        "href": "/watch/movie/1",
+        "ref": "movie-1",
+        "backdrop_url": "/api/poster/1?kind=art",
+    }
+    lazy = [
+        'loading="lazy"'
+        in str(env.get_template("_watch_hero.html").module.dock_item(item, i, False))
+        for i in range(4)
+    ]
+    assert lazy == [False, False, True, True]

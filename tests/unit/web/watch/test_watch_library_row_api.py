@@ -75,22 +75,31 @@ def _page(client, kind, **params):
     return resp.json()
 
 
-def _all(client, kind, limit, **params):
-    items, after = [], ""
+def _all(client, kind, limit, after="", **params):
+    items = []
     while after is not None:
         page = _page(client, kind, limit=limit, after=after, **params)
         items, after = items + page["items"], page["next"]
     return items
 
 
-@pytest.mark.parametrize(
-    ("kind", "title"),
-    [("movies", "Movies"), ("tv", "TV"), ("anime", "Anime"), ("recent", "Recently added")],
-)
-def test_the_pages_of_a_row_are_the_watch_pages_row(client, kind, title):
-    rows = {r["title"]: r["items"] for r in client.get("/watch").json()["rows"]}
-    assert _all(client, kind, 2) == rows[title]
-    assert _page(client, kind)["total"] == len(rows[title])
+def _home(client):
+    return client.get("/watch").json()
+
+
+def test_the_pages_of_new_in_the_library_are_the_watch_pages_row(client):
+    [row] = [r["items"] for r in _home(client)["rows"] if r["id"] == "recent"]
+    assert _all(client, "recent", 2) == row
+    assert _page(client, "recent")["total"] == len(row)
+
+
+@pytest.mark.parametrize(("kind", "name"), [("movies", "Movies"), ("tv", "TV"), ("anime", "Anime")])
+def test_a_door_on_the_watch_page_counts_its_row_and_shows_its_first_posters(client, kind, name):
+    door = next(d for d in _home(client)["doors"] if d["id"] == kind)
+    items = _all(client, kind, 2)
+    assert door["name"] == name
+    assert door["count"] == len(items) == _page(client, kind)["total"]
+    assert door["posters"] == [i["poster_url"] for i in items[:3]]
 
 
 def test_a_show_with_a_deletion_on_a_season_says_nothing_of_leaving(client, conn):
@@ -108,10 +117,10 @@ def test_a_show_with_a_deletion_on_a_season_says_nothing_of_leaving(client, conn
 
 def test_the_watch_pages_cursor_goes_on_where_its_first_page_ends(client, monkeypatch):
     monkeypatch.setattr(pages, "ROW_PAGE_SIZE", 2)
-    row = next(r for r in client.get("/watch").json()["rows"] if r["title"] == "Movies")
-    rest = _page(client, "movies", after=row["next"])["items"]
+    row = next(r for r in _home(client)["rows"] if r["id"] == "recent")
+    rest = _all(client, "recent", 2, after=row["next"])
     assert len(row["items"]) == 2
-    assert row["items"] + rest == _all(client, "movies", 2)
+    assert row["items"] + rest == _all(client, "recent", 2)
 
 
 def test_recently_added_pages_films_and_shows_together_without_the_older_ones(client, conn):
@@ -226,8 +235,7 @@ def test_what_one_person_has_seen_of_a_show_says_nothing_to_another(client, conn
     conn.commit()
 
     def tv():
-        rows = {r["title"]: r["items"] for r in client.get("/watch").json()["rows"]}
-        return [c["subtitle"] for c in rows["TV"]]
+        return [c["subtitle"] for c in _page(client, "tv")["items"]]
 
     mine = tv()
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "cian"))

@@ -192,7 +192,7 @@ ANTHROPIC_DEFAULT = _model(ANTHROPIC, "claude-sonnet-5-5")
 ANTHROPIC_SEARCH_DEFAULT = _model(ANTHROPIC, "claude-haiku-5-5")
 
 #: The thinking effort of each pair of jobs when none is saved: recommendations (picks and
-#: research) are worth thinking over; a person waits on search (answer and phrases).
+#: portrait) are worth thinking over; a person waits on search (answer and phrases).
 EFFORT_DEFAULTS = {"picks": "medium", "search": "low"}
 
 # A five-minute cache write costs a quarter more than the same tokens read fresh.

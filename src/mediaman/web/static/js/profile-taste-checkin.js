@@ -1,25 +1,34 @@
-/** Profile › What you like: the check-in. When mediaman has made the person a new portrait it
- *  walks them through it one card at a time: how it sees them, each of their styles (Less, About
- *  right or More), the styles offered beside them, what tends to miss, a word in their own words,
- *  and what this visit changed. It opens by itself as the person arrives on the page with a
- *  portrait they have not been through, and from the page's button through MMTasteCheckin.open();
- *  once closed, that portrait counts as seen, on every device. Requires: core/api.js (MM.api),
- *  core/dom.js (MM.dom); modal-a11y.js (MM.inertPage), ui-feedback.js (UIFeedback), watch/you.js (MM.you)
- *  and watch/ask.js (MMWatch.ask), where loaded.
+/** What you like: the check-in, a dialog over Watch. Its first card is how mediaman sees the person:
+ *  the summary, their styles, what tends to miss and their own words; Refresh taste walks on through
+ *  each style (Less, About right or More), the styles offered beside them, what misses, a word in
+ *  their own words, and what the visit changed. Someone mediaman has no portrait of gets four cards
+ *  to get to know them instead: what they put on, titles they loved, what to skip, and a note; so
+ *  does someone whose portrait came from too few plays for picks, when the invitation brought them,
+ *  as their answers are what their first picks are made from.
+ *  Opened through MMTasteCheckin.open({from, at}); watch/you.js loads it on demand. Once closed, the
+ *  portrait it showed counts as seen, on every device. Requires: core/api.js (MM.api), core/dom.js
+ *  (MM.dom); modal-a11y.js (MM.inertPage), ui-feedback.js (UIFeedback), watch/you.js (MM.you) and
+ *  watch/ask.js (MMWatch.ask), where loaded.
  *
- *   mm:taste-portrait on document     detail: what GET /api/account/taste/portrait gives
- *   GET  /api/account/taste/portrait  → {available, portrait: null | {made_at, made, summary,
- *                                        lanes:[{key, name, share, loves, was_share, new, choice,
- *                                        anchors:[{title, poster}]}], offers:[{key, name, choice,
- *                                        anchors}], avoid, stretch:{note}},
- *                                        updating, held: null | {reason, next_at}, seen_made_at,
- *                                        note, left}
+ *   GET  /api/account/taste/portrait  → {available, filling, portrait: null | {made_at, made, made_by,
+ *                                        summary, lanes:[{key, name, share, loves, was_share, new,
+ *                                        choice, anchors:[{title, poster}]}], offers:[…], avoid,
+ *                                        stretch:{note}}, updating, updating_by, held, seen_made_at,
+ *                                        note, left, enough_plays}; asked at each opening, and again while a
+ *                                        rewrite runs or posters are looked up
+ *   GET  /api/account/taste/know      → {kinds, titles:[{ref, title, poster}], plays, available}
+ *   POST /api/account/taste/answers   {kinds, nope, loved, note} → {answered, picks, held: null |
+ *                                        {reason: 'disabled'|'off'|'wait'|'daily_limit', until}}
  *   PUT  /api/account/taste/styles/K  {choice: -1|0|1}
  *   POST /api/account/taste/chat      {message} → {status, reply, note, choices, left, updating, held}
  *   PUT  /api/account/taste/note      {note} → {note, updating, held}
  *   PUT  /api/account/taste/seen      {made_at}
+ *   PUT  /api/account/taste/invite    {did: 'opened'}: it opened by itself, which it does once only;
+ *                                     {did: 'later'}: Not now, which puts the invitation aside; on
+ *                                     the check-in that opened by itself Not now sends nothing, and
+ *                                     the invitation stays in Recommended
  *
- *  Each change saved dispatches mm:taste-changed on document, as the page's own do.
+ *  Each change saved dispatches mm:taste-changed on document; closing it dispatches mm:taste-seen.
  */
 (function () {
   'use strict';
@@ -30,19 +39,27 @@
   var HOP_MS = 520;      // an answer is seen lit this long before the next card comes
   var HOP_AGAIN_MS = 260;
   var OUT_MS = 200;      // the dialog's fade, as --dur
+  var POLL_MS = 4000;
+  var QUICK_POLLS = 45;  // three minutes; a rewrite takes one or two
+  var SLOW_POLL_MS = 20000;
+  var FILL_MS = 60000;   // a poster lookup's twenty seconds, and a slow TMDB's last answer after them
+  var LEAD_WORDS = 16;   // a first sentence longer than this is no heading
   var SAY_MAX = 500;
   var NOTE_MAX = 600;
   var EXAMPLES = ['More stories set at sea', 'I’ve gone off sitcoms lately', 'Less superhero stuff, more heists'];
+  var SHADES = [100, 70, 52, 40, 30, 22];
   var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  var data = null;       // the latest portrait, as the page or the API gave it
-  var asked = null;      // the made_at the check-in last opened by itself for
+  var data = null;       // the latest portrait, as the API gave it
+  var know = null;       // what the cards that get to know the person offer
+  var deck = null;       // 'portrait', 'know' or 'writing'
   var opening = false;
   var dlg = null;
   var steps = [];
   var at = 0;
   var hop = null;
   var opener = null;
+  var from = null;       // how the open check-in came: 'auto', 'invite', 'link' or 'button'
   var wrong = [];
   var before = {};       // style key → its choice as the check-in opened
   var choices = {};      // style key → its choice now
@@ -51,6 +68,10 @@
   var names = {};
   var visit = null;
   var walk = null;       // the portrait the open check-in walks through
+  var answers = null;    // {kinds, loved, nope, note, saved: null | {answered, picks, held}}
+  var polls = 0;
+  var pollTimer = null;
+  var fillSince = 0;
 
   /* ── Helpers ── */
 
@@ -60,30 +81,24 @@
     });
   }
   function ico(name) { return MM.dom.icon(name).outerHTML; }
-  function changed() { document.dispatchEvent(new CustomEvent('mm:taste-changed')); }
+  function changed(detail) { document.dispatchEvent(new CustomEvent('mm:taste-changed', { detail: detail || null })); }
   function say(text) {
     var live = dlg && dlg.querySelector('[data-ck-live]');
     if (!live) return;
     live.textContent = '';
     setTimeout(function () { live.textContent = text; }, 30);
   }
-  function toast(text) { if (window.UIFeedback) UIFeedback.toast(text, { variant: 'error' }); }
+  function toast(text, variant) { if (window.UIFeedback) UIFeedback.toast(text, { variant: variant || 'error' }); }
+  function wordCount(s) { return String(s || '').split(/\s+/).filter(Boolean).length; }
 
-  /* Send a change with whose page this is, as the page does: the server refuses it for another. */
+  /* Send a change with whose page this is: the server refuses it for another. */
   function write(method, path, body) {
     var ask = window.MMWatch && window.MMWatch.ask;
-    var known = !ask ? Promise.resolve() : ask.state() ? Promise.resolve() : ask.load();
+    var known = !ask ? Promise.resolve() : ask.state() ? Promise.resolve() : ask.load().catch(function () {});
     return known.then(function () {
       var who = ask && ask.state() && ask.state().account;
       return MM.api[method](URL_ + path, body, who ? { headers: { 'X-Assist-Account': who } } : {});
     });
-  }
-
-  function load() {
-    return MM.api.get(URL_ + '/portrait').then(function (d) {
-      if (!data) data = d;
-      return data;
-    }, function () { return data; });
   }
 
   function clock(d) { return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
@@ -91,7 +106,7 @@
     var d = new Date(iso);
     if (isNaN(d)) return '';
     var days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(Date.now()).setHours(0, 0, 0, 0)) / 864e5);
-    if (days <= 0) return 'at ' + clock(d);
+    if (days <= 0) return 'today at ' + clock(d);
     if (days === 1) return 'tomorrow at ' + clock(d);
     return 'on ' + MM.dom.day(d) + ' at ' + clock(d);
   }
@@ -110,21 +125,35 @@
     return null;
   }
 
-  /* The summary's first sentence is the card's heading; the rest is its text. */
+  /* The summary's first sentence is the heading when it reads as one; else the whole is the text. */
   function split(summary) {
     var s = String(summary || ''), cut = s.indexOf('. ');
-    return cut < 0 ? [s, ''] : [s.slice(0, cut + 1), s.slice(cut + 2)];
+    var parts = cut < 0 ? [s, ''] : [s.slice(0, cut + 1), s.slice(cut + 2)];
+    return wordCount(parts[0]) > LEAD_WORDS ? ['This is how mediaman sees you.', s] : parts;
+  }
+
+  /* The styles a rewrite by a scan moved, while the person has not looked it over. */
+  function movedLanes(p) {
+    if (!p || p.made_by === 'person' || p.made_at === data.seen_made_at) return [];
+    return (p.lanes || []).filter(function (l) { return l.new || (l.was_share != null && l.share && l.was_share !== l.share); });
   }
 
   /* ── The cards ── */
 
   function plan() {
-    var p = walk, list = [{ kind: 'cover' }];
-    (p.lanes || []).forEach(function (l) { list.push({ kind: 'lane', lane: l }); });
-    if ((p.offers || []).length) list.push({ kind: 'offers' });
-    if ((p.avoid || []).length) list.push({ kind: 'avoid' });
-    list.push({ kind: 'say' }, { kind: 'done' });
-    return list;
+    if (deck === 'writing') return [{ kind: 'writing' }];
+    if (deck === 'know') {
+      var list = [{ kind: 'kcover' }, { kind: 'kinds' }];
+      if (know.titles.length >= 4) list.push({ kind: 'titles' });
+      list.push({ kind: 'nope' }, { kind: 'ksay' }, { kind: 'kdone' });
+      return list;
+    }
+    var p = walk, cards = [{ kind: 'overview' }];
+    (p.lanes || []).forEach(function (l) { cards.push({ kind: 'lane', lane: l }); });
+    if ((p.offers || []).length) cards.push({ kind: 'offers' });
+    if ((p.avoid || []).length) cards.push({ kind: 'avoid' });
+    cards.push({ kind: 'say' }, { kind: 'done' });
+    return cards;
   }
 
   function laneKick(l) {
@@ -150,18 +179,158 @@
       '<button type="button" class="ck-rb" data-steer="' + esc(o.key) + '" data-want="1" aria-pressed="false" aria-label="I’d try ' + esc(o.name) + '">' + ico('i-plus') + '</button></span></li>';
   }
 
-  function stepHTML(s) {
-    var p = walk, lanes = p.lanes || [];
-    if (s.kind === 'cover') {
-      var words = split(p.summary);
+  /* Why no picks come from the answers now, and when they may. */
+  function heldPicks(held) {
+    if (held.reason === 'disabled' || held.reason === 'off') return 'New picks are switched off for now, so none are made from them yet.';
+    var at = held.until ? when(held.until) : '';
+    return at ? 'New picks can be made for you ' + at + ', so none are made from them yet.'
+      : 'New picks can’t be made for you right now, so none are made from them yet.';
+  }
+
+  function saidOf(c) { return c ? ico(c > 0 ? 'i-plus' : 'i-minus') + (c > 0 ? 'You asked for more' : 'You asked for less') : ''; }
+
+  /* What stands in the way of a check-in now, said on the first card. */
+  function lineHTML() {
+    var w;
+    if (data.updating) {
+      w = ['i-sparkles', data.updating_by === 'scan' ? 'mediaman is rewriting your portrait from what you played.' : 'Rewriting your portrait from what you said.',
+        polls > QUICK_POLLS ? 'This is taking longer than usual; it shows here once it is ready.' : 'About a minute. Refresh your taste once the new one is here.', ' is-working'];
+    } else if (!data.available) {
+      w = ['i-circle-info', 'The AI is off for now.', 'More and Less still count, and your words are saved as a note.', ''];
+    } else if (data.left <= 0) {
+      w = ['i-circle-info', 'No answers left today.', 'More and Less still count, and what you type is kept for tomorrow.', ''];
+    } else if (data.held) {
+      w = ['i-clock', 'Your portrait updates later.', heldWords(data.held), ' is-held'];
+    } else {
+      return '';
+    }
+    return '<p class="ck-upd ck-ov__line' + w[3] + '" role="status" data-ck-line><span class="ck-orb">' + ico(w[0]) + '</span><span><b>' + esc(w[1]) + '</b> ' + esc(w[2]) + '</span></p>';
+  }
+
+  function overviewHTML() {
+    var p = walk, lanes = p.lanes || [], words = split(p.summary), moved = movedLanes(p);
+    var h = '<div class="ck-words ck-ov"><p class="ck-kick">' + (moved.length ? 'Your taste moved' : 'How mediaman sees you') + '</p>' +
+      '<h2 class="ck-title" id="ck-title">' + esc(words[0]) + '</h2>' +
+      (words[1] ? '<p class="ck-text ck-ov__sum is-clamped" id="ck-ov-sum">' + esc(words[1]) + '</p><button type="button" class="ck-ov__more" data-ck-more aria-expanded="false" aria-controls="ck-ov-sum" hidden>Read all</button>' : '');
+    if (moved.length) {
+      h += '<div class="ck-ov__moved" aria-label="What moved">' + moved.map(function (l) {
+        var up = l.new || l.share > l.was_share;
+        return '<span class="ck-got ' + (up ? 'ck-got--more' : 'ck-got--fell') + '">' + ico(up ? 'i-arrow-up' : 'i-arrow-down') + '<b>' + (l.new ? 'New' : l.was_share + '% → ' + l.share + '%') + '</b><span>' + esc(l.name) + '</span></span>';
+      }).join('') + '</div>';
+    }
+    h += lineHTML();
+    var off = data.updating ? ' disabled' : '';
+    if (lanes.length) {
+      h += '<section class="ck-ov__styles" aria-labelledby="ck-ov-styles"><div class="ck-ov__head"><h3 class="ck-ov__h" id="ck-ov-styles">Your styles</h3><p class="ck-ov__sub">Press one to check in on it.</p></div>' +
+        '<div class="ck-ov__bar" aria-hidden="true">' + lanes.map(function (l, i) {
+          return '<span style="flex: ' + Math.max(1, l.share || 1) + ' 1 0; opacity: ' + (SHADES[i] || 20) / 100 + '"></span>';
+        }).join('') + '</div><ul class="ck-ov__grid">' + lanes.map(function (l, i) {
+          var c = choices[l.key] || 0;
+          return '<li><button type="button" class="ck-tile" data-go="' + esc(l.key) + '" data-style="' + esc(l.key) + '" data-choice="' + c + '"' + off +
+            ' aria-label="' + esc(l.name) + (l.share ? ', about ' + l.share + '% of what you watch' : '') + '. Check in on it">' +
+            '<span class="ck-tile__pics" aria-hidden="true">' + anchorsOf(l).slice(0, 3).map(poster).join('') + '</span>' +
+            '<span class="ck-tile__text"><span class="ck-tile__share"><i style="opacity: ' + (SHADES[i] || 20) / 100 + '"></i>' + (l.share ? l.share + '%' : 'A little') + '</span>' +
+            '<b class="ck-tile__name">' + esc(l.name) + '</b>' + (l.loves ? '<span class="ck-tile__loves">' + esc(l.loves) + '</span>' : '') +
+            '<span class="ck-tile__said" data-said="' + esc(l.key) + '">' + saidOf(c) + '</span></span></button></li>';
+        }).join('') + '</ul></section>';
+    }
+    h += '<dl class="ck-ov__rows">';
+    if ((p.avoid || []).length) {
+      h += '<div class="ck-ov__row"><dt>Tends to miss with you</dt><dd>' + p.avoid.map(esc).join(' · ') + '</dd><dd class="ck-ov__act"><button type="button" class="ck-ov__link" data-go="avoid"' + off + '>Not right?</button></dd></div>';
+    }
+    h += '<div class="ck-ov__row"><dt>In your words</dt><dd' + (data.note ? '' : ' class="is-none"') + '>' + esc(data.note || 'Nothing yet.') + '</dd>' +
+      '<dd class="ck-ov__act"><button type="button" class="ck-ov__link" data-go="say"' + off + '>' + (data.note ? 'Change' : 'Add something') + '</button></dd></div></dl>' +
+      '<p class="ck-ov__foot">' + ico('i-lock') + '<span>Only you can see this, an admin included' + (p.made ? '. Updated ' + esc(p.made) : '') + '.</span></p></div>';
+    return h;
+  }
+
+  function knowCount(kind) {
+    var cards = steps.filter(function (s) { return /^(kinds|titles|nope|ksay)$/.test(s.kind); });
+    for (var i = 0; i < cards.length; i++) if (cards[i].kind === kind) return 'Card ' + (i + 1) + ' of ' + cards.length;
+    return '';
+  }
+  function knowArt(i) {
+    var t = know.titles[i % Math.max(1, know.titles.length)];
+    return t && t.poster ? t : null;
+  }
+
+  function knowHTML(s) {
+    if (s.kind === 'kcover') {
+      var fan = know.titles.slice(0, 3);
       return {
-        cls: 'is-cover', art: withArt(lanes),
-        html: '<div class="ck-art" aria-hidden="true">' + lanes.slice(0, 3).map(function (l) { return poster(anchorsOf(l)[0]); }).join('') + '</div>' +
-          '<div class="ck-words"><p class="ck-kick">Check-in · about a minute</p><h2 class="ck-title" id="ck-title">' + esc(words[0]) + '</h2>' +
-          (words[1] ? '<p class="ck-text">' + esc(words[1]) + '</p>' : '') +
-          '<p class="ck-ask">That is how mediaman sees you' + (p.made ? ', as of ' + esc(p.made) : '') + '. Next, each of your styles in turn: say whether it is right.</p></div>'
+        cls: fan.length ? 'is-cover' : 'is-cover is-plain', art: knowArt(0),
+        html: (fan.length ? '<div class="ck-art" aria-hidden="true">' + fan.map(poster).join('') + '</div>' : '') +
+          '<div class="ck-words"><p class="ck-kick">Get to know you · about a minute</p><h2 class="ck-title" id="ck-title">What do you like to watch?</h2>' +
+          '<p class="ck-text">' + (know.plays ? 'mediaman has seen a little of what you play, not enough to know your taste yet.' : 'mediaman doesn’t know your taste yet.') +
+          ' A few quick cards, and your picks start from what you say.</p><p class="ck-ask">Only you see your answers. Change them any time in What you like.</p></div>'
       };
     }
+    if (s.kind === 'kinds' || s.kind === 'nope') {
+      var nope = s.kind === 'nope', set = nope ? answers.nope : answers.kinds;
+      return {
+        cls: 'is-plain', art: knowArt(nope ? 2 : 1),
+        html: '<div class="ck-words"><p class="ck-kick">' + knowCount(s.kind) + '</p><h2 class="ck-title" id="ck-title">' + (nope ? 'Anything you’d rather skip?' : 'What do you put on?') + '</h2>' +
+          '<p class="ck-text">' + (nope ? 'Press any mediaman should keep away from your picks.' : 'Press as many as you like.') + '</p>' +
+          '<div class="ck-chips" role="group" aria-label="' + (nope ? 'What to skip' : 'What you put on') + '">' + know.kinds.map(function (k) {
+            var dis = nope && answers.kinds.indexOf(k) >= 0;
+            return '<button type="button" class="ck-chip' + (nope ? ' ck-chip--nope' : '') + '" data-know="' + (nope ? 'nope' : 'kinds') + '" data-v="' + esc(k) + '" aria-pressed="' + (set.indexOf(k) >= 0) + '"' +
+              (dis ? ' disabled title="You put this on"' : '') + '>' + (nope ? '<s>' + esc(k) + '</s>' : esc(k)) + '</button>';
+          }).join('') + '</div></div>'
+      };
+    }
+    if (s.kind === 'titles') {
+      return {
+        cls: 'is-plain', art: knowArt(3),
+        html: '<div class="ck-words"><p class="ck-kick">' + knowCount('titles') + '</p><h2 class="ck-title" id="ck-title">Any of these you loved?</h2>' +
+          '<p class="ck-text">From the library. Press the ones you loved, wherever you watched them.</p>' +
+          '<ul class="ck-loved" role="group" aria-label="Titles you loved">' + know.titles.map(function (t) {
+            return '<li><button type="button" class="ck-loved__b" data-loved="' + esc(t.ref) + '" aria-pressed="' + (answers.loved.indexOf(t.ref) >= 0) + '">' + poster(t).replace('class="ck-pp"', 'class="ck-pp" aria-hidden="true"') +
+              '<span class="ck-loved__tick" aria-hidden="true">' + ico('i-check') + '</span><span class="sr-only">' + esc(t.title) + '</span></button></li>';
+          }).join('') + '</ul></div>'
+      };
+    }
+    if (s.kind === 'ksay') {
+      return {
+        cls: 'is-plain', art: knowArt(4),
+        html: '<div class="ck-words"><p class="ck-kick">' + knowCount('ksay') + '</p><h2 class="ck-title" id="ck-title">Anything else mediaman should know?</h2>' +
+          '<p class="ck-text">What you are in the mood for, or anything you have gone off. You can leave it empty.</p>' +
+          '<div class="ck-say"><form class="ck-note ck-note--know" novalidate><label class="ck-note__label" for="ck-note-in">In your words</label>' +
+          '<textarea class="ck-note__in inp" id="ck-note-in" rows="4" maxlength="' + NOTE_MAX + '" placeholder="For example: I’ve gone off horror, and I love anything set at sea."></textarea>' +
+          '<div class="ck-note__foot"><span class="ck-note__count"></span></div></form></div></div>'
+      };
+    }
+    // kdone
+    var got = answers.kinds.length + answers.loved.length + answers.nope.length + (answers.note ? 1 : 0);
+    var title = function (ref) { var t = know.titles.filter(function (x) { return x.ref === ref; })[0]; return t ? t.title : ''; };
+    var sum = got ? '<div class="ck-sum">' +
+      answers.kinds.map(function (k) { return '<span class="ck-got ck-got--more">' + ico('i-plus') + '<span>' + esc(k) + '</span></span>'; }).join('') +
+      answers.loved.map(function (r) { return '<span class="ck-got ck-got--more">' + ico('i-check') + '<span>' + esc(title(r)) + '</span></span>'; }).join('') +
+      answers.nope.map(function (k) { return '<span class="ck-got ck-got--less">' + ico('i-minus') + '<span>' + esc(k) + '</span></span>'; }).join('') +
+      (answers.note ? '<span class="ck-got ck-got--note">' + ico('i-pencil') + '<span>Kept in your words</span></span>' : '') + '</div>' : '';
+    var saved = answers.saved || {}, held = saved.held;
+    var status = !got ? '' : saved.picks
+      ? '<p class="ck-upd is-working" role="status"><span class="ck-orb">' + ico('i-sparkles') + '</span><span><b>Making your picks.</b> A minute or two. They land in Recommended on Watch.</span></p>'
+      : held ? '<p class="ck-upd is-held" role="status"><span class="ck-orb">' + ico('i-clock') + '</span><span><b>Your answers are kept.</b> ' + esc(heldPicks(held)) + '</span></p>'
+        : '<p class="ck-text">Your picks use what you said from now.</p>';
+    return {
+      cls: 'is-plain', art: knowArt(5),
+      html: '<div class="ck-words"><p class="ck-kick">Done</p><h2 class="ck-title" id="ck-title">' + (got ? 'Thanks. That’s a start.' : 'Nothing to go on yet.') + '</h2>' +
+        (got ? sum + status : '<p class="ck-text">You pressed nothing, so mediaman will learn from what you play instead. You can do this any time from What you like.</p>') + '</div>'
+    };
+  }
+
+  function stepHTML(s) {
+    if (s.kind === 'writing') {
+      return {
+        cls: 'is-plain',
+        html: '<div class="ck-words"><p class="ck-kick">What you like</p><h2 class="ck-title" id="ck-title">Writing your first portrait</h2>' +
+          '<p class="ck-text">mediaman is reading what you have played and what you told it. About a minute. You can close this: it will be here when you come back.</p>' +
+          '<p class="ck-upd is-working" role="status"><span class="ck-orb">' + ico('i-sparkles') + '</span><span><b>Writing.</b> This card turns into your portrait once it is ready.</span></p></div>'
+      };
+    }
+    if (deck === 'know') return knowHTML(s);
+    var p = walk, lanes = p.lanes || [];
+    if (s.kind === 'overview') return { cls: 'is-plain is-overview', art: withArt(lanes), html: overviewHTML() };
     if (s.kind === 'lane') {
       var l = s.lane;
       return {
@@ -301,7 +470,7 @@
         putBack(text);
         return;
       }
-      if (typeof r.left === 'number') visit.left = r.left;
+      if (typeof r.left === 'number') visit.left = data.left = r.left;
       var noteChanged = typeof r.note === 'string' && r.note !== (data.note || '');
       if (noteChanged) { data.note = r.note; visit.note = true; }
       var got = (r.choices || []).filter(function (c) { return c && c.key; });
@@ -338,7 +507,8 @@
     if (!form) return;
     var box = form.querySelector('textarea');
     form.querySelector('.ck-note__count').textContent = box.value.length + ' of ' + NOTE_MAX;
-    form.querySelector('button[type="submit"]').disabled = form.classList.contains('is-saving') || box.value.trim() === (data.note || '');
+    var save = form.querySelector('button[type="submit"]');
+    if (save) save.disabled = form.classList.contains('is-saving') || box.value.trim() === (data.note || '');
   }
 
   function saveNote(form) {
@@ -368,7 +538,7 @@
   /* ── What this visit changed, and what the rewrite is doing ── */
 
   function rewriteFrom(r) {
-    if (r.updating) { visit.updating = true; visit.held = null; }
+    if (r.updating) { visit.updating = true; visit.held = null; data.updating = true; data.updating_by = 'person'; follow(); }
     else if (r.held && !visit.updating) visit.held = r.held;
   }
 
@@ -387,7 +557,7 @@
 
   function statusHTML() {
     var line;
-    if (visit.landed) line = ['i-check', 'Your portrait was rewritten from what you said', 'It shows on the page now.', ''];
+    if (visit.landed) line = ['i-check', 'Your portrait was rewritten from what you said', 'It is on the first card now.', ''];
     else if (visit.updating || data.updating) line = ['i-sparkles', 'Rewriting your portrait', 'About a minute; you don’t need to wait here.', ' is-working'];
     else {
       var held = visit.held || data.held;
@@ -421,7 +591,8 @@
       else b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     Array.prototype.forEach.call(dlg.querySelectorAll('[data-style]'), function (n) { n.dataset.choice = String(choices[n.dataset.style] || 0); });
-    var offers = walk.offers || [];
+    Array.prototype.forEach.call(dlg.querySelectorAll('[data-said]'), function (n) { n.innerHTML = saidOf(choices[n.dataset.said] || 0); });
+    var offers = (walk && walk.offers) || [];
     Array.prototype.forEach.call(dlg.querySelectorAll('[data-sub]'), function (n) {
       var o = offers.filter(function (x) { return x.key === n.dataset.sub; })[0];
       if (o) n.innerHTML = offerSub(o);
@@ -455,6 +626,27 @@
     hop = setTimeout(function () { if (dlg && at === was) show(at + 1); }, ms);
   }
 
+  /* ── Getting to know someone ── */
+
+  function finishKnow() {
+    var box = dlg.querySelector('.ck-note textarea');
+    answers.note = box ? box.value.replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX) : answers.note;
+    var got = answers.kinds.length + answers.loved.length + answers.nope.length + (answers.note ? 1 : 0);
+    if (!got) { show(at + 1); return; }
+    var next = dlg.querySelector('[data-ck-next]');
+    next.disabled = true;
+    next.textContent = 'Saving';
+    var mine = dlg;
+    write('post', '/answers', { kinds: answers.kinds, nope: answers.nope, loved: answers.loved, note: answers.note }).then(function (r) {
+      answers.saved = { answered: !!r.answered, picks: !!r.picks, held: r.held || null };
+      changed({ answered: answers.saved.answered, picks: answers.saved.picks, held: answers.saved.held });
+      if (dlg === mine) show(at + 1);
+    }, function (err) {
+      toast(MM.api.messageOf(err, 'Couldn’t save your answers. Try again in a moment.'));
+      if (dlg === mine) { next.disabled = false; next.textContent = 'Finish'; }
+    });
+  }
+
   /* ── The dialog ── */
 
   /* A card taller than its sheet fades at its foot until its end is reached. */
@@ -463,6 +655,27 @@
     if (!n) return;
     n.classList.toggle('is-long', n.scrollHeight > n.clientHeight + 2);
     n.classList.toggle('is-end', n.scrollTop + n.clientHeight >= n.scrollHeight - 2);
+  }
+
+  /* The summary is cut to a few lines, with Read all, only where it runs longer. */
+  function clampSum() {
+    var sum = dlg && dlg.querySelector('.ck-ov__sum'), more = dlg && dlg.querySelector('[data-ck-more]');
+    if (!sum || !more || more.getAttribute('aria-expanded') === 'true') return;
+    more.hidden = sum.scrollHeight <= sum.clientHeight + 2;
+  }
+
+  function footer(s) {
+    var back_ = dlg.querySelector('[data-ck-back]'), next = dlg.querySelector('[data-ck-next]'), alt = dlg.querySelector('[data-ck-alt]'), hint = dlg.querySelector('.ck__hint');
+    var first = at === 0, last = at === steps.length - 1;
+    back_.hidden = first || s.kind === 'kdone';
+    alt.hidden = !(s.kind === 'kcover' || s.kind === 'done' || s.kind === 'kdone' && answers.saved && answers.saved.picks);
+    alt.textContent = s.kind === 'kcover' ? 'Not now' : 'See your picks';
+    next.disabled = s.kind === 'overview' && !!data.updating;
+    next.textContent = s.kind === 'overview' ? 'Refresh taste' : s.kind === 'kcover' ? 'Start' : s.kind === 'writing' ? 'Close'
+      : last ? 'Done' : s.kind === 'say' || s.kind === 'ksay' ? 'Finish' : 'Next';
+    next.className = 'btn btn--lg ' + (s.kind === 'lane' ? 'watch-btn--grey' : 'watch-btn--play');
+    var cards = steps.length - 2;
+    hint.textContent = s.kind === 'lane' ? 'Card ' + at + ' of ' + cards : '';
   }
 
   function show(n, back) {
@@ -485,11 +698,10 @@
       });
     }
 
-    // The bar counts the cards between the cover and Done, as the hint does: none lit on the
-    // cover, all on Done.
+    // The bar counts the cards between the first and the last: none lit on the first, all on the last.
     var cards = steps.length - 2;
     Array.prototype.forEach.call(dlg.querySelectorAll('.ck__prog > i'), function (i, k) { i.className = k + 1 < at ? 'is-done' : k + 1 === at ? 'is-on' : ''; });
-    dlg.querySelector('.ck__prog').setAttribute('aria-valuenow', Math.min(at, cards));
+    dlg.querySelector('.ck__prog').setAttribute('aria-valuenow', Math.max(0, Math.min(at, cards)));
 
     var tell = stage.querySelector('.ck-tell');
     if (tell) {
@@ -501,71 +713,184 @@
     var note = stage.querySelector('.ck-note');
     if (note) {
       var nbox = note.querySelector('textarea'), extra = wrongWords();
-      nbox.value = visit.draft != null ? visit.draft : (data.note || '') + (extra && (data.note || '').indexOf(extra) < 0 ? ((data.note ? ' ' : '') + extra) : '');
+      if (deck === 'know') nbox.value = answers.note;
+      else nbox.value = visit.draft != null ? visit.draft : (data.note || '') + (extra && (data.note || '').indexOf(extra) < 0 ? ((data.note ? ' ' : '') + extra) : '');
       drawNote();
     }
     sync();
-
-    var back_ = dlg.querySelector('[data-ck-back]'), next = dlg.querySelector('[data-ck-next]'), alt = dlg.querySelector('[data-ck-alt]'), hint = dlg.querySelector('.ck__hint');
-    back_.hidden = at === 0;
-    alt.hidden = !(s.kind === 'cover' || s.kind === 'done');
-    alt.textContent = s.kind === 'cover' ? 'Not now' : 'See your picks';
-    next.textContent = s.kind === 'cover' ? 'Start' : s.kind === 'done' ? 'Done' : s.kind === 'say' ? 'Finish' : 'Next';
-    next.className = 'btn btn--lg ' + (s.kind === 'lane' ? 'watch-btn--grey' : 'watch-btn--play');
-    var lanes = steps.filter(function (x) { return x.kind === 'lane'; }).length;
-    hint.textContent = s.kind === 'lane' ? 'Card ' + at + ' of ' + cards : '';
-
+    footer(s);
+    clampSum();
     long();
     step.addEventListener('scroll', long, { passive: true });
     step.focus({ preventScroll: true });
     var title = stage.querySelector('#ck-title');
+    var lanes = steps.filter(function (x) { return x.kind === 'lane'; }).length;
     say((s.kind === 'lane' ? 'Style ' + at + ' of ' + lanes + ': ' : '') + (title ? title.textContent : ''));
   }
 
-  function build() {
-    var p = walk = data.portrait;
+  /* The four cards, not the portrait: for someone with none, and for someone whose portrait came
+     from too few plays for picks when the invitation brought them, since picks follow only answers. */
+  function knowing(d, how) {
+    return !d.portrait ? !d.updating : d.enough_plays === false && (how === 'invite' || how === 'auto');
+  }
+
+  function fresh() {
+    var p = walk = knowing(data, from) ? null : data.portrait;
     before = {}; choices = {}; sent = {}; queue = {}; names = {}; wrong = [];
-    (p.lanes || []).concat(p.offers || []).forEach(function (s) { names[s.key] = s.name; before[s.key] = s.choice || 0; });
-    Object.keys(before).forEach(function (k) { choices[k] = sent[k] = before[k]; });
-    visit = { left: typeof data.left === 'number' ? data.left : 0, busy: false, problem: null, said: null, draft: null, note: false, updating: false, held: null, landed: false, madeAt: p.made_at };
-    steps = plan();
-    opener = document.activeElement;
-    // Safari gives a pressed button no focus, and a check-in that opened by itself had no
-    // trigger: the keyboard then goes back to the page's own button.
-    if (!opener || !opener.matches('button, a[href], input, select, textarea, summary')) {
-      opener = document.querySelector('[data-view="profile/taste"].is-on [data-checkin]') || opener;
+    if (p) {
+      (p.lanes || []).concat(p.offers || []).forEach(function (s) { names[s.key] = s.name; before[s.key] = s.choice || 0; });
+      Object.keys(before).forEach(function (k) { choices[k] = sent[k] = before[k]; });
     }
+    visit = { left: typeof data.left === 'number' ? data.left : 0, busy: false, problem: null, said: null, draft: null, note: false, updating: false, held: null, landed: false, madeAt: p && p.made_at };
+    answers = { kinds: [], loved: [], nope: [], note: '', saved: null };
+    deck = p ? 'portrait' : knowing(data, from) ? 'know' : 'writing';
+    steps = plan();
+  }
+
+  /* The cards drawn again for what the server says now, as when a first portrait lands. */
+  function redeck(to) {
+    var cards = steps.length;
+    fresh();
+    if (steps.length !== cards) drawProg();
+    show(to || 0);
+  }
+
+  function drawProg() {
+    var prog = dlg.querySelector('.ck__prog');
+    prog.innerHTML = steps.slice(2).map(function () { return '<i></i>'; }).join('');
+    prog.setAttribute('aria-valuemax', String(Math.max(0, steps.length - 2)));
+  }
+
+  function startAt(to) {
+    if (!to) return 0;
+    for (var i = 0; i < steps.length; i++) {
+      var s = steps[i];
+      if ((s.kind === 'lane' && s.lane.key === to) || s.kind === to) return i;
+    }
+    return 0;
+  }
+
+  function build(opts) {
+    fresh();
+    opener = opts.opener || document.activeElement;
+    // Safari gives a pressed button no focus, and a check-in that opened by itself had no trigger:
+    // the keyboard then goes back to Recommended's What you like, or the profile button.
+    if (!opener || opener === document.body || !opener.matches('button, a[href], input, select, textarea, summary')) opener = null;
 
     dlg = document.createElement('dialog');
     dlg.className = 'ck';
-    dlg.setAttribute('aria-label', 'Check-in: go through your portrait');
+    dlg.setAttribute('aria-label', deck === 'know' ? 'Get to know you' : 'What you like');
     dlg.innerHTML = '<div class="ck__veil" data-ck-close></div><div class="ck__card"><div class="ck__bg" aria-hidden="true"></div>' +
-      '<header class="ck__top"><div class="ck__prog" role="progressbar" aria-label="Check-in progress" aria-valuemin="0" aria-valuemax="' + (steps.length - 2) + '">' + steps.slice(2).map(function () { return '<i></i>'; }).join('') + '</div>' +
-      '<button type="button" class="ck__x" data-ck-close aria-label="Close the check-in">' + ico('i-xmark') + '</button></header><div class="ck__stage"></div>' +
+      '<header class="ck__top"><div class="ck__prog" role="progressbar" aria-label="Check-in progress" aria-valuemin="0"></div>' +
+      '<button type="button" class="ck__x" data-ck-close aria-label="Close">' + ico('i-xmark') + '</button></header><div class="ck__stage"></div>' +
       '<footer class="ck__foot"><button type="button" class="btn btn--lg btn--ghost" data-ck-back>Back</button><span class="ck__hint"></span><span class="ck__gap"></span>' +
       '<button type="button" class="btn btn--lg watch-btn--grey" data-ck-alt></button><button type="button" class="btn btn--lg watch-btn--play" data-ck-next></button></footer>' +
       '<p class="sr-only" aria-live="polite" data-ck-live></p></div>';
+    drawProg();
     wire(dlg);
     document.body.appendChild(dlg);
     dlg.showModal();
     if (MM.inertPage) MM.inertPage.hold(dlg);
-    show(0);
+    show(deck === 'portrait' && !data.updating ? startAt(opts.at) : 0);
     var mine = dlg;
     if (calm.matches) mine.classList.add('is-open');
     else requestAnimationFrame(function () { requestAnimationFrame(function () { mine.classList.add('is-open'); }); });
+    follow();
   }
 
-  function open() {
-    if (dlg || opening) return;
+  function load(how) {
+    return MM.api.get(URL_ + '/portrait').then(function (d) {
+      data = d;
+      if (!knowing(d, how)) return d;
+      return MM.api.get(URL_ + '/know').then(function (k) {
+        know = { kinds: k.kinds || [], titles: k.titles || [], plays: k.plays || 0 };
+        return d;
+      });
+    });
+  }
+
+  /* opts: {from: 'auto' | 'invite' | 'link' | 'button', at: a style's key, 'avoid' or 'say'}. */
+  function open(opts) {
+    opts = opts || {};
+    if (dlg || opening) return Promise.resolve(false);
     opening = true;
-    (data && data.portrait ? Promise.resolve(data) : load()).then(function (d) {
-      if (d && d.portrait && !dlg) build();
-    }).then(function () { opening = false; }, function () { opening = false; });
+    return load(opts.from || 'button').then(function () {
+      opening = false;
+      if (dlg) return false;
+      // Not over what came up meanwhile, when nobody asked for it.
+      if (opts.from === 'auto' && document.querySelector('dialog[open]')) return false;
+      from = opts.from || 'button';
+      build(opts);
+      if (from === 'auto') write('put', '/invite', { did: 'opened' }).catch(function () {});
+      return true;
+    }, function (err) {
+      opening = false;
+      if (opts.from !== 'auto') toast(MM.api.messageOf(err, 'What you like didn’t load. Try again in a moment.'));
+      return false;
+    });
   }
 
-  /* Closed any way, the portrait it walked through counts as seen, here and on every device, and
-     so does the one its own rewrite made while it was open; any other that landed meanwhile is
-     still to be checked in on. */
+  /* While a rewrite runs, the server is asked again every few seconds for three minutes, then now
+     and then; while posters are looked up, every few seconds for a minute. */
+  function follow() {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+    if (!dlg) return;
+    if (data.updating) {
+      fillSince = 0;
+    } else if (data.filling) {
+      if (!fillSince) fillSince = Date.now();
+      if (Date.now() - fillSince >= FILL_MS) { fillSince = 0; return; }
+    } else {
+      fillSince = 0;
+      polls = 0;
+      return;
+    }
+    pollTimer = setTimeout(function () {
+      polls += 1;
+      MM.api.get(URL_ + '/portrait').then(take, function () {}).then(follow);
+    }, data.updating && polls >= QUICK_POLLS ? SLOW_POLL_MS : POLL_MS);
+  }
+
+  function stopFollowing() {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+    polls = 0;
+    fillSince = 0;
+  }
+
+  /* What the server says now: a portrait that landed is drawn on the first card; posters found are
+     put on the cards that showed only a title. */
+  function take(d) {
+    if (!dlg || !d) return;
+    var was = data;
+    data = d;
+    if (!data.seen_made_at && was.seen_made_at) data.seen_made_at = was.seen_made_at;
+    var made = d.portrait && d.portrait.made_at, had = was.portrait && was.portrait.made_at;
+    if (visit.updating && !d.updating) {
+      visit.updating = false;
+      visit.landed = !!made && made !== visit.madeAt;
+    }
+    if (typeof d.left === 'number' && !visit.busy) { visit.left = d.left; drawTell(); }
+    var kind = steps[at].kind;
+    if (made !== had && (kind === 'overview' || kind === 'writing')) { redeck(0); return; }
+    if (made === had && made) {
+      walk = d.portrait;
+      steps.forEach(function (s) {
+        if (s.kind === 'lane') s.lane = (walk.lanes || []).filter(function (l) { return l.key === s.lane.key; })[0] || s.lane;
+      });
+    }
+    if (kind === 'overview' || kind === 'lane' || kind === 'offers') {
+      var scroll = dlg.querySelector('.ck-step').scrollTop;
+      show(at);
+      dlg.querySelector('.ck-step').scrollTop = scroll;
+    } else {
+      drawSum();
+    }
+  }
+
+  /* Closed any way, the portrait it showed counts as seen, here and on every device, and so does
+     the one its own rewrite made while it was open. */
   function markSeen() {
     var p = visit && visit.landed && data && data.portrait ? data.portrait : walk;
     if (!p || !data || data.seen_made_at === p.made_at) return;
@@ -575,25 +900,47 @@
 
   function close(then) {
     if (!dlg) return;
-    var n = dlg;
+    var n = dlg, how = from, k = steps[at] && steps[at].kind;
     dlg = null;
     clearTimeout(hop);
+    stopFollowing();
     n.classList.remove('is-open');
     markSeen();
+    document.dispatchEvent(new CustomEvent('mm:taste-seen', { detail: { state: null } }));
+    if (how === 'auto' && deck === 'know' && k !== 'kdone') toast('It won’t open by itself again. It waits here, in Recommended.', 'info');
     setTimeout(function () {
       if (n.open) n.close();
       n.remove();
       if (MM.inertPage) MM.inertPage.release(n);
-      var back = opener && opener.isConnected && !opener.closest('[inert]') ? opener : document.querySelector('[data-view="profile/taste"].is-on');
+      // Answers can put the picks being made, or where they stand, in the invitation's place.
+      var rec = '[data-discover-row="recommended"]';
+      var back = [opener, document.querySelector(rec + ' .rec-line__taste'), document.querySelector(rec + ' .rec-ci__start'),
+        document.querySelector(rec + ':not([inert])'), document.querySelector('.profile-btn')].filter(function (b) {
+        return b && b.isConnected && !b.closest('[inert]') && b.getClientRects().length;
+      })[0];
+      if (back && back.matches(rec) && !back.hasAttribute('tabindex')) back.setAttribute('tabindex', '-1');
       if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       if (then) then();
     }, calm.matches ? 0 : OUT_MS);
   }
 
-  function radios(from, dir) {
-    var group = Array.prototype.slice.call(from.parentNode.querySelectorAll('[role="radio"]'));
-    var to = group[(group.indexOf(from) + dir + group.length) % group.length];
+  function radios(f, dir) {
+    var group = Array.prototype.slice.call(f.parentNode.querySelectorAll('[role="radio"]'));
+    var to = group[(group.indexOf(f) + dir + group.length) % group.length];
     to.focus();
+  }
+
+  function next() {
+    var s = steps[at];
+    if (s.kind === 'writing' || at === steps.length - 1) return close();
+    if (s.kind === 'ksay') return finishKnow();
+    show(at + 1);
+  }
+
+  function toggle(list, v) {
+    var i = list.indexOf(v);
+    if (i >= 0) list.splice(i, 1); else list.push(v);
+    return i < 0;
   }
 
   function wire(n) {
@@ -604,8 +951,9 @@
       if (e.target.closest('textarea, input')) return;
       var radio = e.target.closest('[role="radio"]');
       if (radio && /^Arrow/.test(e.key)) { e.preventDefault(); radios(radio, e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1); return; }
-      if (e.key === 'ArrowRight' && at < steps.length - 1) { e.preventDefault(); show(at + 1); }
-      else if (e.key === 'ArrowLeft' && at > 0) { e.preventDefault(); show(at - 1, true); }
+      var s = steps[at].kind;
+      if (e.key === 'ArrowRight' && at < steps.length - 1 && s !== 'ksay' && s !== 'writing' && !(s === 'overview' && data.updating)) { e.preventDefault(); show(at + 1); }
+      else if (e.key === 'ArrowLeft' && at > 0 && s !== 'kdone') { e.preventDefault(); show(at - 1, true); }
     });
     n.addEventListener('click', function (e) {
       if (n !== dlg) return;
@@ -613,10 +961,24 @@
       if (t.closest('[data-ck-close]')) return close();
       if (t.closest('[data-ck-back]')) return show(at - 1, true);
       if (t.closest('[data-ck-alt]')) {
-        var done = steps[at].kind === 'done';
-        return close(done && window.MM.you ? function () { MM.you.close(); } : null);
+        var picks = steps[at].kind !== 'kcover';
+        // The invitation that brought the check-in goes for a while; one that opened by itself only
+        // stops doing so, and the invitation stays in Recommended.
+        if (!picks && from !== 'auto') write('put', '/invite', { did: 'later' }).catch(function () {});
+        return close(picks && window.MM.you ? function () { MM.you.close(); } : null);
       }
-      if (t.closest('[data-ck-next]')) return at === steps.length - 1 ? close() : show(at + 1);
+      var nx = t.closest('[data-ck-next]');
+      if (nx) return nx.disabled ? null : next();
+      var more = t.closest('[data-ck-more]');
+      if (more) {
+        var sum = n.querySelector('.ck-ov__sum'), on = more.getAttribute('aria-expanded') !== 'true';
+        sum.classList.toggle('is-clamped', !on);
+        more.setAttribute('aria-expanded', String(on));
+        more.textContent = on ? 'Show less' : 'Read all';
+        return long();
+      }
+      var go = t.closest('[data-go]');
+      if (go) return go.disabled ? null : show(startAt(go.dataset.go));
       var pick = t.closest('.ck-pick > [role="radio"]');
       if (pick) {
         var want = Number(pick.dataset.want), again = (choices[pick.dataset.steer] || 0) === want;
@@ -630,13 +992,17 @@
       }
       var chip = t.closest('[data-wrong]');
       if (chip) {
-        var on = chip.getAttribute('aria-pressed') !== 'true';
-        chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+        var on2 = chip.getAttribute('aria-pressed') !== 'true';
+        chip.setAttribute('aria-pressed', on2 ? 'true' : 'false');
         wrong = wrong.filter(function (x) { return x !== chip.dataset.wrong; });
-        if (on) wrong.push(chip.dataset.wrong);
+        if (on2) wrong.push(chip.dataset.wrong);
         visit.draft = null;
-        return say((on ? 'Marked as wrong: ' : 'Unmarked: ') + chip.dataset.wrong);
+        return say((on2 ? 'Marked as wrong: ' : 'Unmarked: ') + chip.dataset.wrong);
       }
+      var kb = t.closest('[data-know]');
+      if (kb && !kb.disabled) return kb.setAttribute('aria-pressed', String(toggle(answers[kb.dataset.know], kb.dataset.v)));
+      var lb = t.closest('[data-loved]');
+      if (lb) return lb.setAttribute('aria-pressed', String(toggle(answers.loved, lb.dataset.loved)));
       var eg = t.closest('.ck-tell__eg');
       if (eg) {
         var box = n.querySelector('.ck-tell textarea');
@@ -654,8 +1020,8 @@
         grow(box);
         drawTell();
       } else if (box.closest('.ck-note')) {
-        visit.draft = box.value;
-        n.querySelector('.ck-note__said').textContent = '';
+        if (deck === 'know') answers.note = box.value;
+        else { visit.draft = box.value; n.querySelector('.ck-note__said').textContent = ''; }
         drawNote();
       }
     });
@@ -668,49 +1034,11 @@
     n.addEventListener('submit', function (e) {
       e.preventDefault();
       if (e.target.classList.contains('ck-tell')) send(e.target);
-      else if (e.target.classList.contains('ck-note')) saveNote(e.target);
+      else if (e.target.classList.contains('ck-note') && deck !== 'know') saveNote(e.target);
     });
   }
 
-  /* ── When it opens by itself ── */
+  window.addEventListener('resize', function () { if (dlg) { clampSum(); long(); } });
 
-  function onTaste() {
-    var view = document.querySelector('[data-view="profile/taste"].is-on');
-    return !!view && !view.closest('[hidden]') && (!window.MM.you || MM.you.shown('profile'));
-  }
-
-  function maybeOpen() {
-    var p = data && data.portrait;
-    if (dlg || !p || p.made_at === data.seen_made_at || asked === p.made_at || !onTaste()) return;
-    if (document.querySelector('dialog[open]')) return;
-    asked = p.made_at;
-    open();
-  }
-
-  /* Kept, never opened on: one that lands while the person is on the page is the page's to show,
-     and the check-in opens by itself only as they arrive. */
-  document.addEventListener('mm:taste-portrait', function (e) {
-    if (!e.detail) return;
-    var was = data;
-    data = e.detail;
-    if (was && was.seen_made_at && !data.seen_made_at) data.seen_made_at = was.seen_made_at;
-    if (!dlg) return;
-    // The rewrite this visit started landed, or ended without a new portrait.
-    if (visit.updating && !data.updating) {
-      visit.updating = false;
-      visit.landed = !!data.portrait && data.portrait.made_at !== visit.madeAt;
-    }
-    if (typeof data.left === 'number' && !visit.busy) { visit.left = data.left; drawTell(); }
-    drawSum();
-  });
-
-  document.addEventListener('mm:you-shown', function (e) {
-    if (!e.detail || e.detail.view !== 'profile/taste') return;
-    if (data) maybeOpen();
-    else load().then(maybeOpen);
-  });
-
-  if (onTaste()) load().then(maybeOpen);
-
-  window.MMTasteCheckin = { open: open };
+  window.MMTasteCheckin = { open: open, isOpen: function () { return !!dlg || opening; } };
 })();

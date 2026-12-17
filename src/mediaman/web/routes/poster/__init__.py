@@ -41,6 +41,7 @@ from mediaman.services.rate_limit.instances import (
 from mediaman.services.rate_limit.instances import (
     POSTER_SIGNED_LIMITER as _POSTER_SIGNED_LIMITER,
 )
+from mediaman.services.watch_catalog import tmdb_image_url
 from mediaman.web.auth.middleware import get_optional_user
 from mediaman.web.repository.watch_library import is_poster_key_allowed, scanned_library_ids
 from mediaman.web.routes.poster.cache import (
@@ -174,7 +175,8 @@ def proxy_poster(
 
     ?w= asks for a width in CSS pixels times the screen's pixel ratio: the poster comes at the
     narrowest of 100, 200, 300, 360, 480 and 600 that covers it (600 without one), a backdrop at
-    1280 or 1920 (1920 without one). A width that is no number is taken as none.
+    640, 960, 1280 or 1920 (1920 without one; TMDB's stand-in at w780 for 640, else w1280). A width
+    that is no number is taken as none.
 
     Needs a signed-in session or a valid HMAC signature in ?sig=. The 401 comes before any
     rating_key validity or existence check, so the endpoint is no oracle for enumerating
@@ -207,6 +209,8 @@ def proxy_poster(
             if username is not None
             else None
         )
+        if fallback and width <= 780:
+            fallback = tmdb_image_url(fallback, "w780")
         if not fallback and art is not None:
             return art
         answer = RedirectResponse(fallback, 302) if fallback else Response(status_code=404)

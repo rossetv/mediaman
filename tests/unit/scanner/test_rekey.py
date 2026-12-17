@@ -120,7 +120,7 @@ class _Library:
 def conn(db_path, monkeypatch, freezer):
     freezer.move_to(_NOW)
     monkeypatch.setattr("mediaman.scanner.engine._send_newsletter", lambda **k: None)
-    monkeypatch.setattr("mediaman.scanner.engine._refresh_recommendations", lambda *a, **k: None)
+    monkeypatch.setattr("mediaman.scanner.engine._drop_adult_picks", lambda *a, **k: None)
     return init_db(str(db_path))
 
 
@@ -2532,7 +2532,7 @@ class _FilmPlex:
 @pytest.fixture
 def film_conn(db_path, monkeypatch):
     monkeypatch.setattr("mediaman.scanner.engine._send_newsletter", lambda **k: None)
-    monkeypatch.setattr("mediaman.scanner.engine._refresh_recommendations", lambda *a, **k: None)
+    monkeypatch.setattr("mediaman.scanner.engine._drop_adult_picks", lambda *a, **k: None)
     return init_db(str(db_path))
 
 
@@ -2928,7 +2928,7 @@ class _ShowPlex:
 def show_conn(db_path, monkeypatch, freezer):
     freezer.move_to(_NOW)
     monkeypatch.setattr("mediaman.scanner.engine._send_newsletter", lambda **k: None)
-    monkeypatch.setattr("mediaman.scanner.engine._refresh_recommendations", lambda *a, **k: None)
+    monkeypatch.setattr("mediaman.scanner.engine._drop_adult_picks", lambda *a, **k: None)
     show_conn = init_db(str(db_path))
     show_conn.executemany(
         "INSERT INTO admin_users (username, password_hash, created_at) VALUES (?, 'h', '2020')",

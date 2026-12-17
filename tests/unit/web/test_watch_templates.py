@@ -283,7 +283,7 @@ def test_a_card_watched_together_says_with_whom_on_its_poster_and_no_other_does(
 
 def test_the_banner_says_with_whom_after_its_label_and_only_when_watched_together() -> None:
     banner = {
-        "kicker": "Continue watching",
+        "why": {"kind": "resume", "words": "Continue watching · you watched it today"},
         "title": "The Long Coast",
         "line": "Season 2 · Episode 4",
         "progress_pct": 38,
@@ -314,7 +314,7 @@ def test_a_card_watched_with_several_counts_the_rest_apart_from_the_first_ones_n
 
 def test_banner_shows_episodes_button_only_when_given() -> None:
     banner = {
-        "kicker": "Continue watching",
+        "why": {"kind": "resume", "words": "Continue watching · you watched it today"},
         "title": "The Long Coast",
         "line": "Season 2 · Episode 4",
         "progress_pct": 38,
@@ -329,9 +329,9 @@ def test_banner_shows_episodes_button_only_when_given() -> None:
     assert ">Episodes<" in with_eps
 
 
-def test_banner_shows_the_label_it_is_given_and_none_when_it_has_none() -> None:
+def test_banner_shows_why_it_leads_and_nothing_when_it_has_no_reason() -> None:
     banner = {
-        "kicker": "From your library",
+        "why": {"kind": "recent", "words": "From your library"},
         "title": "Salt & Iron",
         "line": "Movie",
         "progress_pct": None,
@@ -340,9 +340,12 @@ def test_banner_shows_the_label_it_is_given_and_none_when_it_has_none() -> None:
         "backdrop_url": None,
     }
     html = _watch(banner=banner)
-    assert '<span class="watch-banner__kicker">From your library</span>' in html
-    assert "Recently added" not in html and "Continue watching" not in html
-    assert "watch-banner__kicker" not in _watch(banner={**banner, "kicker": None})
+    assert re.search(
+        r'<p class="watch-lead__why watch-lead__why--recent">.*?<span>From your library</span></p>',
+        html,
+    )
+    assert "New in the library" not in html and "Continue watching" not in html
+    assert "watch-lead__why" not in _watch(banner={**banner, "why": None})
 
 
 def test_banner_poster_waits_for_the_backdrop_and_every_picture_may_fail() -> None:
@@ -538,7 +541,8 @@ def test_discover_skeleton_puts_recommended_first_with_its_tools_height() -> Non
     html = _watch(tmdb_configured=True, picks_on=True)
     skeleton = html.split('class="watch-discover-skel"', 1)[1].split('id="watch-results"', 1)[0]
     rows = skeleton.split('class="watch-row watch-row--skel')[1:]
-    assert len(rows) == 4
+    # Recommended for you, then Trending this week.
+    assert len(rows) == 2
     assert rows[0].startswith(" watch-row--skel-tools")
     assert not any("skel-tools" in r for r in rows[1:])
     assert "watch-discover-skel" not in _watch()
@@ -843,7 +847,7 @@ def _marked(**over: object) -> dict:
 
 
 _BANNER = {
-    "kicker": "Continue watching",
+    "why": {"kind": "resume", "words": "Continue watching · you watched it today"},
     "title": "Salt & Iron",
     "ref": "movie-1",
     "line": "31 min left",
@@ -1029,7 +1033,7 @@ def test_dismiss_is_offered_by_a_continue_watching_card_and_its_banner_alone() -
     tree = _Tree(_watch(banner=_BANNER, rows=rows))
     assert [a["data-dismiss-ref"] for a in tree.having("data-dismiss-ref")] == ["movie-1"] * 2
     labels = [b["aria-label"] for b in tree.having("data-watch-dismiss")]
-    assert labels == [f"Dismiss {t} from Continue watching" for t in ("Salt & Iron", "Brightwater")]
+    assert labels == [f"Dismiss {t} from Up next" for t in ("Salt & Iron", "Brightwater")]
 
     other = _Tree(
         _watch(

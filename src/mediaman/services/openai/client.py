@@ -65,7 +65,7 @@ _DEFAULT_MODEL = OPENAI_DEFAULT
 _DEFAULT_SEARCH_MODEL = OPENAI_SEARCH_DEFAULT
 
 # The jobs of the main model; the others, where a person waits, go to the search model.
-MAIN_JOBS = ("picks", "research", "portrait")
+MAIN_JOBS = ("picks", "portrait")
 
 # The digest of the key OpenAI last refused, in memory only: a changed key is not refused.
 _refused_key: str | None = None
@@ -515,7 +515,7 @@ def ask_openai(
 ) -> list[dict[str, object]]:
     """Send a prompt to the Responses API and parse the JSON array response.
 
-    *kind* names the call in the log lines each call leaves; a call for picks or research goes
+    *kind* names the call in the log lines each call leaves; a call for picks or portrait goes
     to the main model and any other to the search model. *effort*, when given, is brought to
     the nearest level the model takes. *instructions* and *schema* are as ``_build_request``
     takes them. *read_seconds* lets a main job wait longer than usual for an answer not

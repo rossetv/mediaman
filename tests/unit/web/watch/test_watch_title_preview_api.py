@@ -558,8 +558,16 @@ class TestPicks:
 
         assert [(b["overview"], b["reason"]) for b in bodies] == [
             ("Stored.", "Because."),
-            ("Stored.", "Shared."),
+            ("Stored.", None),
         ]
+        assert bodies[1]["why"] is None
+
+    def test_a_shared_pick_shows_no_reason_though_tmdb_answers(self, viewer, library, tmdb, plex):
+        rec = insert_suggestion(library, title="Glass Onion", tmdb_id=12, reason="Shared.")
+
+        body = _preview(viewer, f"rec-{rec}").json()
+
+        assert (body["reason"], body["why"]) == (None, None)
 
 
 @pytest.mark.parametrize("ref", ["tmdb-movie-12", "movie-100"])

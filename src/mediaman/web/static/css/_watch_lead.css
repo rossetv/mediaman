@@ -1,0 +1,148 @@
+/* The Watch home's lead: one large picture chosen for the person now, a pill that says why,
+   and at its foot what else they are in the middle of, to put in the lead by hand. Built on
+   the banner (_watch.css); only what differs is here. */
+
+.watch-banner.watch-lead {
+  min-height: clamp(560px, 86vh, 900px);
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: calc(var(--banner-lift, 0px) + 24px) 0 6px;
+  --banner-foot: linear-gradient(0deg, var(--bg) 0%, color-mix(in srgb, var(--scrim) 86%, transparent) 18%, color-mix(in srgb, var(--scrim) 42%, transparent) 44%, transparent 70%);
+  --banner-top: linear-gradient(180deg, color-mix(in srgb, var(--scrim) 45%, transparent) 0%, transparent 22%);
+}
+.watch-lead::after { background: var(--banner-foot), var(--banner-side), var(--banner-top); }
+.watch-lead > .watch-banner__body { max-width: min(600px, 100%); padding: 0 var(--pad); transition: opacity var(--dur) var(--ease-out); }
+.watch-lead > .watch-banner__body.is-out { opacity: 0; }
+.watch-lead > .watch-banner__body::before { content: none; }
+.watch-lead .watch-banner__title { font-size: clamp(34px, 4.6vw, 64px); text-shadow: var(--g-hero-text-shadow); }
+.watch-lead .watch-banner__title--long { font-size: clamp(28px, 3.4vw, 46px); }
+.watch-lead .watch-banner__title--longest { font-size: clamp(24px, 2.6vw, 34px); }
+.watch-lead .watch-banner__line { font-size: 16px; line-height: 1.45; text-shadow: var(--g-hero-text-shadow); }
+/* The poster that stands in for no backdrop keeps above the foot. */
+.watch-lead .watch-banner__poster { top: calc(var(--banner-lift, 0px) + 24px); transform: none; max-height: calc(100% - var(--banner-lift, 0px) - 300px); }
+.watch-lead .watch-banner__blank::before { top: calc(var(--banner-lift, 0px) + 24px); transform: none; }
+
+/* Why it leads: glass, with a dot in the colour of the reason. */
+.watch-lead__why {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 12px 5px 10px;
+  border-radius: var(--r-pill);
+  background: var(--g-thin);
+  -webkit-backdrop-filter: var(--g-filter);
+  backdrop-filter: var(--g-filter);
+  box-shadow: inset 0 0 0 1px var(--g-edge), var(--g-inset);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--g-t2);
+}
+.watch-lead__why > span:not(.watch-banner__with) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-lead__why > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--t2); }
+.watch-lead__why--arrived > i { background: var(--success); box-shadow: var(--glow-success); }
+.watch-lead__why--trending > i { background: var(--accent); }
+.watch-lead__why--pick { color: var(--ai-pill-text); background: color-mix(in srgb, var(--purple) 26%, var(--g-thin)); }
+.watch-lead__why--pick > .ico { width: 14px; height: 12px; }
+.watch-lead__why .watch-banner__with { margin-left: 2px; font-weight: 500; }
+
+/* The dock. */
+.watch-lead__dock { position: relative; z-index: 1; margin-top: 26px; }
+.watch-lead__head { display: flex; align-items: baseline; gap: 12px; padding: 0 var(--pad); margin-bottom: 10px; }
+.watch-lead__name { margin: 0; font-size: 15px; font-weight: 600; color: var(--t1); }
+.watch-lead__count { margin: 0; font-size: 12.5px; color: var(--t3); }
+.watch-lead__row { --th-w: clamp(200px, 17vw, 280px); }
+.watch-lead__row .watch-row__scroll > .watch-card { flex: 0 0 var(--th-w); width: var(--th-w); }
+.watch-lead__row .watch-row__arrow { top: calc(var(--th-w) * .5625 / 2 - 22px); }
+.watch-lead__go { display: flex; flex-direction: column; gap: 8px; min-width: 0; color: inherit; text-decoration: none; border-radius: var(--r-md); }
+.watch-lead__pic {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--tint, var(--s4)) 40%, var(--s2)), var(--s1));
+  box-shadow: inset 0 0 0 1px var(--hair);
+  transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+.watch-lead__pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.watch-lead__pic > img[data-broken] { display: none; }
+.watch-lead__pic > .watch-bar { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 3px; border-radius: 0; }
+.watch-lead__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 2px; }
+.watch-lead__text > b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-lead__text > span { font-size: 12px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-lead__go[aria-current="true"] .watch-lead__pic { box-shadow: 0 0 0 2px var(--t1); }
+.watch-lead__go[aria-current="true"] .watch-lead__text > b::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 2px 0; border-radius: 50%; background: var(--t1); vertical-align: middle; }
+@media (hover: hover) and (pointer: fine) {
+  .watch-lead__go:hover .watch-lead__pic { transform: scale(1.03); box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card); }
+  .watch-lead__go[aria-current="true"]:hover .watch-lead__pic { box-shadow: 0 0 0 2px var(--t1), var(--shadow-card); }
+}
+.watch-lead__go:focus-visible { outline: none; }
+.watch-lead__go:focus-visible .watch-lead__pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--g-focus); }
+/* A new picture in the lead comes over the old one. */
+.watch-lead > img.is-leaving { opacity: 0; transition: opacity calc(var(--dur) * 1.8) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) { .watch-lead__go:hover .watch-lead__pic { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .watch-lead > .watch-banner__body,
+  .watch-lead > img.is-leaving { transition: none; }
+}
+
+@media (max-width: 599.98px) {
+  .watch-banner.watch-lead { min-height: min(86vh, 760px); padding: calc(var(--banner-lift, 0px) + 24px) 0 4px; }
+  .watch-lead::after { background: linear-gradient(0deg, var(--bg) 0%, color-mix(in srgb, var(--scrim) 88%, transparent) 30%, color-mix(in srgb, var(--scrim) 40%, transparent) 52%, transparent 72%), var(--banner-top); }
+  .watch-lead > .watch-banner__body { gap: 10px; }
+  .watch-lead .watch-banner__title { font-size: 30px; }
+  .watch-lead .watch-banner__title--long { font-size: 26px; }
+  .watch-lead .watch-banner__title--longest { font-size: 21px; }
+  .watch-lead .watch-banner__line { font-size: 14px; }
+  .watch-lead .watch-banner__poster { left: auto; right: var(--pad); }
+  .watch-lead__dock { margin-top: 20px; }
+  .watch-lead__row { --th-w: 64vw; }
+  /* Play and Details share one row; Dismiss keeps its place there as its icon, and Episodes is in Details. */
+  .watch-banner.watch-lead .watch-actions .btn { flex: 1 1 auto; }
+  .watch-banner.watch-lead .watch-actions .watch-btn--play { flex-basis: auto; }
+  .watch-banner.watch-lead .watch-actions .watch-banner__dismiss { flex: 0 0 44px; padding: 0; }
+  .watch-lead .watch-banner__dismiss > span { display: none; }
+  .watch-lead .watch-actions [data-title-at="episodes"] { display: none; }
+}
+@media (max-height: 500px) and (orientation: landscape) and (min-aspect-ratio: 4 / 3) {
+  .watch-banner.watch-lead { min-height: 0; }
+}
+
+/* The library's rows, as three doors. */
+.watch-doors { display: flex; flex-direction: column; gap: 16px; }
+.watch-doors > .watch-group-label { margin-bottom: 0; }
+.watch-doors__set { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--watch-gap); padding: 0 var(--pad); }
+.watch-door {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-height: 132px;
+  padding: 16px 18px;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  color: inherit;
+  text-decoration: none;
+  background: var(--s1);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) { .watch-door:hover { background: var(--s2); } }
+.watch-door:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+.watch-door__pics { position: absolute; right: 12px; top: 50%; display: flex; transform: translateY(-50%); }
+.watch-door__pics > span { width: 58px; aspect-ratio: 2 / 3; margin-left: -22px; border-radius: var(--r-sm); overflow: hidden; background: var(--s3); box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card); }
+.watch-door__pics > span:nth-child(1) { transform: rotate(-6deg); }
+.watch-door__pics > span:nth-child(3) { transform: rotate(6deg); }
+.watch-door__pics img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.watch-door__pics img[data-broken] { visibility: hidden; }
+.watch-door__name { position: relative; display: flex; flex-direction: column; gap: 2px; }
+.watch-door__name > b { font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+.watch-door__name > span { font-size: 13px; color: var(--t3); }
+@media (max-width: 759.98px) {
+  .watch-doors__set { grid-template-columns: minmax(0, 1fr); }
+  .watch-door { min-height: 92px; padding: 14px 16px; }
+  .watch-door__pics > span { width: 46px; }
+}

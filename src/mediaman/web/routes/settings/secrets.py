@@ -59,7 +59,6 @@ ALL_KEYS: frozenset[str] = SECRET_FIELDS | frozenset(
         "daily_limit_on",
         "evict_only_recoverable",
         "suggestions_enabled",
-        "openai_web_search_enabled",
         "openai_model",
         "openai_search_model",
         "ai_provider",

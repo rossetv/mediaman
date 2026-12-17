@@ -9,6 +9,7 @@ style. Every read and write names the one person it is for.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import unicodedata
@@ -25,6 +26,8 @@ from mediaman.services.watch_catalog import tmdb_image_url
 
 if TYPE_CHECKING:
     from mediaman.services.media_meta.tmdb import TmdbClient
+
+logger = logging.getLogger(__name__)
 
 KEY_MAX = 40
 KEY_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
@@ -104,7 +107,9 @@ def resolve_anchors(
     again. *missed* holds the case-folded titles a search found no match for: those in it are
     not searched for, and each new one is added. Once *expired* says so, no more are looked
     up, and the ones left are not noted as missed. *empty*, when given, gets the case-folded
-    titles TMDB answered with no film or show at all; a search that failed is in neither."""
+    titles TMDB answered with no film or show at all, or refused to search for with a client
+    error other than a refused token, which asking again would not change; a search that failed
+    otherwise is in neither."""
     found: list[Anchor] = []
     for title in titles:
         fold = title.casefold()
@@ -118,7 +123,19 @@ def resolve_anchors(
         if anchor is None:
             try:
                 answer = client.search_multi_paged_or_raise(title)
-            except (SafeHTTPError, requests.RequestException, ValueError):
+            except (SafeHTTPError, requests.RequestException, ValueError) as exc:
+                status = exc.status_code if isinstance(exc, SafeHTTPError) else None
+                # The title itself stays out of the log: it is the person's own.
+                logger.warning(
+                    "Looking up a taste style's title in TMDB failed: %s",
+                    status or type(exc).__name__,
+                )
+                # Slow down and a refused token (fixed in settings later) say nothing of the title.
+                refused = (
+                    status is not None and 400 <= status < 500 and status not in (401, 403, 429)
+                )
+                if refused and empty is not None:
+                    empty.add(fold)
                 continue  # TMDB failing says nothing of the title: it is looked up again
             results = [r for r in answer if r.get("media_type") in _KINDS]
             if not results and empty is not None:

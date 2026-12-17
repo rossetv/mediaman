@@ -257,7 +257,7 @@ class TestSchemaV15JobRunTables:
 
 
 class TestJobRunHelpers:
-    """Tests for the scan_runs / refresh_runs DB helper functions."""
+    """Tests for the scan_runs DB helper functions."""
 
     def test_is_scan_running_false_when_empty(self, db_path):
         from mediaman.db import is_scan_running
@@ -381,29 +381,6 @@ class TestJobRunHelpers:
         run_id = start_scan_run(conn)
         row = conn.execute("SELECT owner_id FROM scan_runs WHERE id = ?", (run_id,)).fetchone()
         assert row["owner_id"]
-
-    def test_is_refresh_running_false_when_empty(self, db_path):
-        from mediaman.db import is_refresh_running
-
-        conn = init_db(str(db_path))
-        assert is_refresh_running(conn) is False
-
-    def test_start_and_finish_refresh_run(self, db_path):
-        from mediaman.db import finish_refresh_run, is_refresh_running, start_refresh_run
-
-        conn = init_db(str(db_path))
-        run_id = start_refresh_run(conn)
-        assert run_id is not None
-        assert is_refresh_running(conn) is True
-        finish_refresh_run(conn, run_id, "done")
-        assert is_refresh_running(conn) is False
-
-    def test_second_refresh_run_blocked(self, db_path):
-        from mediaman.db import start_refresh_run
-
-        conn = init_db(str(db_path))
-        assert start_refresh_run(conn) is not None
-        assert start_refresh_run(conn) is None
 
 
 class TestSchemaV18KeepTokensUsed:

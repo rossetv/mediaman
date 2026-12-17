@@ -1,5 +1,6 @@
 /* Watch page: the row of what the person asked to download and has not watched,
- * under Continue watching: what is there, then what is on its way. It loads
+ * under the lead: what came this week, then what came before it, with what is still on its way
+ * told in one line at its head, which opens Downloading. It loads
  * after the page, follows what is watched, asked for or arrives while the page
  * is open, and is not there when it has nothing to show. What stands in
  * Continue watching is not repeated in it.
@@ -20,12 +21,13 @@
   var LINE = 'and haven’t watched them yet';
   var ROW_MAX = 20; // the rest are in the grid
   var NEW_DAYS = 14;
+  var WEEK_DAYS = 7; // what came within it leads the row; the rest is "Earlier"
+  var DL_HREF = '/?dl=1';
   var DAY_MS = 86400000;
   var POLL_MS = 60000; // while something downloads
   var AGAIN_MS = 5000; // at least, from one asking to the next
   var SWEEP_MS = 1400; // past the arrival's animations
   var SETTLE_MS = 900; // a card just marked shows its mark before it goes
-  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
   var anchor = core.byId('watch-asked');
 
@@ -41,6 +43,14 @@
 
   /* ── What a card says ── */
 
+  function isReady(item) { return item.state === 'ready'; }
+
+  /* Came within the week, and not begun. */
+  function thisWeek(item) {
+    var days = daysHere(item);
+    return days !== null && days < WEEK_DAYS;
+  }
+
   function midnight(date) { return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); }
 
   /* Days since *item* came, by the person's own calendar; null when long ago, unknown or begun since. */
@@ -51,32 +61,11 @@
     return days < NEW_DAYS ? days : null;
   }
 
-  /* { day, month, year } of "2027-03-14", or null. */
-  function dateOf(item) {
-    var found = /^(\d{4})-(\d{2})-(\d{2})$/.exec(item.release_date || '');
-    var month = found && MONTHS[Number(found[2]) - 1];
-    return month ? { day: Number(found[3]), month: month, year: Number(found[1]) } : null;
-  }
-
-  function comingText(item) {
-    var date = dateOf(item);
-    if (!date) return 'Not out yet';
-    // Short enough for the narrowest card; a later year's day is on the poster's calendar leaf.
-    if (date.year === new Date(Date.now()).getFullYear()) return 'Coming ' + date.day + ' ' + date.month.slice(0, 3);
-    return 'Coming ' + date.month.slice(0, 3) + ' ' + date.year;
-  }
-
   /* [what it says, its icon or null for a dot] */
   function says(item) {
     var days = daysHere(item);
     if (days !== null) return ['Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), null];
-    if (item.state === 'ready') return [item.started ? 'Started' : 'Ready to watch', 'i-play'];
-    if (item.state === 'arriving') return ['Almost ready', 'i-clock-regular'];
-    if (item.state === 'downloading' && item.download_state === 'needs_attention') return [window.MM.downloading.label.needs_attention, 'i-triangle-exclamation'];
-    if (item.state === 'downloading' && window.MM.downloading.importing(item.download_state, item.download_pct)) return ['Importing', 'i-arrow-down'];
-    if (item.state === 'downloading') return ['Downloading', 'i-arrow-down'];
-    if (item.state === 'queued') return ['Looking for it', 'i-magnifying-glass'];
-    return [comingText(item), 'i-clock-regular'];
+    return [item.started ? 'Started' : 'Ready to watch', 'i-play'];
   }
 
   function stateLine(item) {
@@ -86,15 +75,6 @@
     else line.appendChild(el('span', 'asked-state__dot'));
     line.appendChild(el('span', 'asked-state__text', said[0]));
     return line;
-  }
-
-  /* The date a title comes out, as a leaf of a calendar; the line under it says it. */
-  function leaf(date) {
-    var node = el('span', 'asked-leaf');
-    node.setAttribute('aria-hidden', 'true');
-    node.appendChild(el('span', 'asked-leaf__month', date.month.slice(0, 3)));
-    node.appendChild(el('span', 'asked-leaf__day', String(date.day)));
-    return node;
   }
 
   function card(item) {
@@ -107,8 +87,6 @@
     node.classList.add('watch-card--asked');
     node.setAttribute('data-asked', item.key);
     node.setAttribute('data-asked-state', days === null ? item.state : 'new');
-    var date = item.state === 'coming' ? dateOf(item) : null;
-    if (date) poster.appendChild(leaf(date));
     if (days !== null) {
       var mark = el('span', 'watch-badge asked-new', 'New');
       mark.setAttribute('aria-hidden', 'true');
@@ -144,6 +122,10 @@
     section.setAttribute('data-row-id', ID);
     section.appendChild(watch.expand.head(ID, TITLE));
     section.appendChild(el('p', 'asked-line', LINE));
+    var way = el('a', 'asked-way');
+    way.setAttribute('href', DL_HREF);
+    way.hidden = true;
+    section.querySelector('.watch-row__head').appendChild(way);
     var viewport = el('div', 'watch-row__viewport');
     viewport.setAttribute('data-row-kind', ID);
     var strip = el('div', 'watch-row__scroll');
@@ -155,11 +137,60 @@
     var said = el('p', 'sr-only');
     said.setAttribute('role', 'status');
     section.appendChild(said);
-    items.slice(0, ROW_MAX).forEach(function (item) {
+    items.filter(isReady).slice(0, ROW_MAX).forEach(function (item) {
       var node = card(item);
       if (node) strip.appendChild(node);
     });
     count();
+    tell();
+  }
+
+  /* The line under the heading, what is on its way, and the "Earlier" mark between what came this
+     week and before it. */
+  function tell() {
+    var ready = items.filter(isReady);
+    var week = ready.filter(thisWeek).length;
+    var earlier = ready.filter(function (item) { return !item.started && !thisWeek(item); }).length;
+    var coming = items.filter(function (item) { return !isReady(item); });
+    var line = section.querySelector('.asked-line');
+    line.textContent = '';
+    if (week) {
+      line.appendChild(el('b', null, week + ' arrived this week'));
+      if (earlier) line.appendChild(document.createTextNode(' · ' + earlier + ' earlier you haven’t started'));
+    } else {
+      line.appendChild(document.createTextNode(ready.length ? LINE : 'None here yet'));
+    }
+    var way = section.querySelector('.asked-way');
+    way.hidden = !coming.length;
+    way.textContent = '';
+    if (coming.length) {
+      way.appendChild(el('span', 'asked-way__dot'));
+      var said = coming.length + ' on ' + (coming.length === 1 ? 'its' : 'their') + ' way';
+      // One part of the line, so the gap between its parts never falls before the colon.
+      var words = way.appendChild(el('span', 'asked-way__words'));
+      words.appendChild(el('span', 'asked-way__count', said));
+      words.appendChild(el('span', 'asked-way__names', ': ' + coming.slice(0, 3).map(function (item) { return item.title; }).join(', ') + (coming.length > 3 ? ' and more' : '')));
+      var stuck = coming.filter(function (item) { return item.download_state === 'needs_attention'; }).length;
+      var warn = stuck ? stuck + (stuck === 1 ? ' needs' : ' need') + ' attention' : '';
+      if (warn) way.appendChild(el('span', 'asked-way__warn', warn));
+      way.classList.toggle('is-stuck', !!stuck);
+      way.setAttribute('aria-label', said + (warn ? ', ' + warn : '') + ', see Downloading');
+    }
+    section.classList.toggle('is-only-coming', !ready.length);
+    var split = section.querySelector('.asked-split');
+    var cards = cardsShown();
+    var first = cards.filter(function (node) {
+      var item = byKey(items)[node.getAttribute('data-asked')];
+      return item && !thisWeek(item);
+    })[0];
+    if (!first || first === cards[0]) { if (split) split.remove(); return; }
+    if (!split) {
+      split = el('div', 'asked-split');
+      split.setAttribute('aria-hidden', 'true');
+      split.appendChild(el('b', null, 'Earlier'));
+      split.appendChild(el('span', null, 'still waiting for you'));
+    }
+    if (split.nextElementSibling !== first) first.before(split);
   }
 
   function skeleton() {
@@ -196,7 +227,7 @@
   function update(fresh) {
     var before = byKey(items);
     items = fresh;
-    var wanted = fresh.slice(0, ROW_MAX);
+    var wanted = fresh.filter(isReady).slice(0, ROW_MAX);
     var here = {};
     var over = [];
     var play = core.flip(cardsShown());
@@ -241,6 +272,7 @@
         arrived.map(function (a) { return a[1].title; }).join(', ') + (arrived.length === 1 ? ' is' : ' are') + ' ready to watch.';
     }
     count();
+    tell();
     watch.expand.row(section);
   }
 

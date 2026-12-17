@@ -36,9 +36,7 @@ class _GoneLibrary:
     @pytest.fixture(autouse=True)
     def _library(self, conn, tmp_path, monkeypatch, freezer):
         freezer.move_to(datetime(2026, 11, 24, 12, tzinfo=UTC))
-        monkeypatch.setattr(
-            "mediaman.scanner.engine._refresh_recommendations", lambda *a, **k: None
-        )
+        monkeypatch.setattr("mediaman.scanner.engine._drop_adult_picks", lambda *a, **k: None)
         monkeypatch.setattr("mediaman.scanner.engine._send_newsletter", lambda **k: None)
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
         self.conn, self.freezer = conn, freezer

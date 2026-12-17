@@ -80,6 +80,12 @@ def test_the_end_says_how_many_and_an_empty_grid_says_why_with_a_link_inside_the
     assert out["href"] == "/"
 
 
+def test_an_empty_grid_can_offer_the_check_in_before_its_way_back() -> None:
+    out = _run("emptyOffersTheCheckin")
+    assert out["tail"] == "No picks yetTell us.Get to know youBack"
+    assert out["go"] == ["BUTTON", "button"]
+
+
 def test_other_contents_keep_the_posters_that_stay_and_drop_a_page_still_on_its_way() -> None:
     out = _run("otherContentsDropTheOldPages")
     assert out["nums"] == [3, 9, 1]

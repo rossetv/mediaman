@@ -688,6 +688,8 @@ def on_the_page(app_factory, conn, client, templates_stub, monkeypatch):
     """The key of the episode that the Watch page offers to go on with."""
     monkeypatch.setattr(marks_api, "_MARK_LIMITER", RateLimiter(10**6, 60, key="actor"))
     monkeypatch.setattr(pages, "_reachable_until", [float("inf")])
+    # Up next leaves out what has gone quiet, so the page reads the plays at the time they were made.
+    monkeypatch.setattr(pages, "now_utc", lambda: NOW)
     app = app_factory(pages.router, conn=conn, state_extras={"templates": templates_stub})
     page = TestClient(app)
     page.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))

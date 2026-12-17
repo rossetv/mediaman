@@ -2,8 +2,7 @@
 
 What: assembles personalised prompts from a user's Plex watch history and
 ratings, calls the OpenAI chat API via mediaman.services.openai.client,
-validates the LLM response, persists accepted suggestions, and enforces a
-per-day refresh cooldown.
+validates the LLM response, and persists each person's accepted picks.
 
 Depends on: ``mediaman.services.openai.client`` (HTTP wrapper),
 ``mediaman.services.media_meta`` (Plex / TMDB lookups),
@@ -15,9 +14,3 @@ passing through the ``_validate_llm_string`` guard in
 prompts — prompt-injection
 defence lives there.
 """
-
-from __future__ import annotations
-
-from mediaman.services.openai.recommendations.persist import refresh_recommendations
-
-__all__ = ["refresh_recommendations"]

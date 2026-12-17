@@ -88,6 +88,7 @@ _REMOTE_JS = ("js/watch/tracks.js", "js/tv-remote.js")
 
 _WATCH_CSS = (
     "css/_watch_browse.css",
+    "css/_watch_lead.css",
     "css/_watch_making.css",
     "css/_watch_search.css",
     "css/_watch_ask.css",
@@ -121,6 +122,8 @@ _WATCH_JS = (
     "js/watch/expand.js",
     "js/watch/spotlight.js",
     "js/watch/browse.js",
+    "js/watch/top-picks.js",
+    "js/watch/lead.js",
     "js/watch/library.js",
     "js/watch/downloading.js",
     "js/watch/asked.js",

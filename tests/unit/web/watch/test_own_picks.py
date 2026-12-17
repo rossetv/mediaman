@@ -26,7 +26,6 @@ from mediaman.services.openai.recommendations import (
     prompts,
     user_picks,
 )
-from mediaman.services.openai.recommendations.reasons import SHARED_WHY
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -36,9 +35,10 @@ from mediaman.web.routes import recommended
 from mediaman.web.routes.recommended import api as recommended_api_module
 from mediaman.web.routes.recommended import own
 from mediaman.web.routes.watch import catalog_api, recommended_api
+from tests.helpers import factories
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.unit.web.watch.test_watch_catalog_api import DictCache, FakeArr, FakeTmdb
-from tests.unit.web.watch.test_watch_recommended_api import insert_suggestion, insert_user_pick
+from tests.unit.web.watch.test_watch_recommended_api import insert_user_pick
 
 DAY = "2099-01-02"
 
@@ -100,59 +100,48 @@ def _titles(client, **params) -> list[str]:
     return [i["title"] for i in _row(client, **params)["items"]]
 
 
+def insert_suggestion(conn, **fields) -> int:
+    """A stored shared pick, as made for everyone before."""
+    return factories.insert_suggestion(conn, **{"poster_url": "/p.jpg", **fields})
+
+
 class TestRow:
-    def test_each_person_sees_their_own_picks_then_the_shared_ones(self, people, conn):
+    def test_each_person_sees_their_own_picks_and_no_stored_shared_one(self, people, conn):
         insert_suggestion(conn, title="Shared", tmdb_id=501, batch_id=DAY)
         insert_user_pick(conn, "amy", title="Amys", tmdb_id=502, batch_id=DAY)
         insert_user_pick(conn, "bob", title="Bobs", tmdb_id=503, batch_id=DAY)
 
-        assert _titles(people["amy"]) == ["Amys", "Shared"]
-        assert _titles(people["bob"]) == ["Bobs", "Shared"]
-        assert _titles(people["admin"]) == ["Shared"]
+        assert _titles(people["amy"]) == ["Amys"]
+        assert _titles(people["bob"]) == ["Bobs"]
+        assert _titles(people["admin"]) == []
 
     def test_a_batch_only_another_person_has_does_not_exist(self, people, conn):
         insert_suggestion(conn, title="Shared", batch_id="2099-01-01")
         insert_user_pick(conn, "bob", title="Bobs", batch_id=DAY)
 
-        assert [b["id"] for b in _row(people["admin"])["batches"]] == ["2099-01-01"]
-        resp = people["admin"].get("/api/watch/recommended", params={"batch": DAY})
-        assert resp.status_code == 404
+        assert _row(people["admin"])["batches"] == []
+        for batch in (DAY, "2099-01-01"):
+            resp = people["admin"].get("/api/watch/recommended", params={"batch": batch})
+            assert resp.status_code == 404
 
-    def test_the_row_begins_with_the_persons_latest_picks_before_newer_shared_ones(
-        self, people, conn
-    ):
+    def test_a_newer_stored_shared_batch_is_no_batch_of_the_row(self, people, conn):
         insert_suggestion(conn, title="Shared new", tmdb_id=1, batch_id="2099-01-03")
         insert_user_pick(conn, "amy", title="Amys", tmdb_id=2, batch_id="2099-01-02")
-        insert_suggestion(conn, title="Shared mid", tmdb_id=3, batch_id="2099-01-02")
         insert_user_pick(conn, "amy", title="Amys old", tmdb_id=4, batch_id="2099-01-01")
 
         body = _row(people["amy"])
-        titles = [i["title"] for i in body["items"]]
-        # The pool's own picks, in the order of the day, before the shared ones.
-        assert sorted(titles[:2]) == ["Amys", "Amys old"] and titles[2:] == ["Shared new"]
-        assert (body["batch"], body["next_batch"]) == ("2099-01-03", "2099-01-02")
-        assert [b["id"] for b in body["batches"]] == ["2099-01-03", "2099-01-02", "2099-01-01"]
-        assert _titles(people["amy"], batch="2099-01-02", start="2099-01-03") == ["Shared mid"]
-        assert _titles(people["amy"], batch="2099-01-01", start="2099-01-03") == []
-        # Chosen by itself, a batch has all of its own.
-        assert _titles(people["amy"], batch="2099-01-02") == ["Amys", "Shared mid"]
-        assert _titles(people["bob"]) == ["Shared new"]
-
-    def test_the_latest_shared_picks_follow_newer_ones_of_the_persons_own(self, people, conn):
-        insert_user_pick(conn, "amy", title="Amys", tmdb_id=2, batch_id="2099-01-03")
-        insert_suggestion(conn, title="Shared", tmdb_id=1, batch_id="2099-01-02")
-
-        body = _row(people["amy"])
-        assert [i["title"] for i in body["items"]] == ["Amys", "Shared"]
-        assert body["next_batch"] is None
+        assert sorted(i["title"] for i in body["items"]) == ["Amys", "Amys old"]
+        assert (body["batch"], body["next_batch"]) == ("2099-01-02", None)
+        assert [b["id"] for b in body["batches"]] == ["2099-01-02", "2099-01-01"]
+        assert _titles(people["bob"]) == []
 
     @pytest.mark.parametrize(
-        ("batch", "titles"), [("2026-04-22", ["Amys", "Shared"]), ("2026-04-21", ["Shared"])]
+        ("batch", "titles"), [("2026-04-22", ["Newest", "Amys"]), ("2026-04-21", ["Newest"])]
     )
     def test_own_picks_over_28_days_old_no_longer_come_first(self, batch, titles):
         rows = [
-            {"title": "Shared", "category": "trending", "batch_id": "2026-05-20"},
-            {"title": "Amys", "category": "personal", "batch_id": batch},
+            {"title": "Newest", "tmdb_id": 1, "batch_id": "2026-05-20"},
+            {"title": "Amys", "tmdb_id": 2, "batch_id": batch},
         ]
         first = group_into_batches(rows, date(2026, 5, 20))[0]
         assert [i["title"] for i in first["items"]] == titles
@@ -168,12 +157,11 @@ class TestRow:
             pick("new", 4, "2026-05-13"),
             pick("Watched", 5, "2026-05-13"),
             pick("Too old", 6, "2026-04-01"),
-            {"title": "Shared", "category": "trending", "batch_id": "2026-05-20"},
         ]
         levels = {("movie", 2): 1}
         first = group_into_batches(rows, date(2026, 5, 20), levels, {("movie", 5)})[0]
 
-        assert [i["title"] for i in first["items"]] == ["New", "Week old", "Shared"]
+        assert [i["title"] for i in first["items"]] == ["New", "Week old"]
 
     def test_the_first_batch_holds_at_most_the_pools_newest_picks(self):
         rows = [
@@ -194,18 +182,15 @@ class TestRow:
         insert_media_item(conn, id="9", plex_rating_key="9", title="Held")
         conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = '9'")
         pick = insert_user_pick(conn, "amy", title="Held", tmdb_id=77, batch_id=DAY, reason="")
-        rec = insert_suggestion(conn, title="Shared", tmdb_id=78, batch_id=DAY)
-        insert_suggestion(conn, title="Newer", tmdb_id=79, batch_id="2099-01-03")
+        insert_user_pick(conn, "amy", title="Newer", tmdb_id=79, batch_id="2099-01-03")
 
         # The library holds it, so it is out of the pool; its own batch still shows it.
         assert _titles(people["amy"]) == ["Newer"]
-        own_card, shared_card = _row(people["amy"], batch=DAY)["items"]
+        (own_card,) = _row(people["amy"], batch=DAY)["items"]
 
         assert own_card["ref"] == "movie-9"
         assert own_card["pick_ref"] == f"pick-{pick}"
         assert (own_card["ai_pick"], own_card["own"], own_card["rec_id"]) == (True, True, None)
-        assert (shared_card["ai_pick"], shared_card["own"]) == (True, False)
-        assert (shared_card["pick_ref"], shared_card["rec_id"]) == (f"rec-{rec}", rec)
 
     def test_the_titles_that_led_to_a_pick_are_not_in_the_row(self, people, conn):
         insert_user_pick(conn, "amy", batch_id=DAY, because_of='["Secret Film"]')
@@ -230,14 +215,16 @@ class TestRatedRow:
 
     @pytest.fixture
     def picks(self, people, conn):
-        insert_suggestion(conn, title="S3", tmdb_id=3, media_type="movie", batch_id="2099-01-03")
-        insert_user_pick(
-            conn, "amy", title="A3", tmdb_id=30, media_type="movie", batch_id="2099-01-03"
-        )
-        insert_suggestion(conn, title="S2", tmdb_id=2, media_type="movie", batch_id="2099-01-02")
-        for n in (1, 4):
-            insert_suggestion(
-                conn, title=f"S{n}", tmdb_id=n, media_type="movie", batch_id="2099-01-01"
+        # Batches older than the pool's weeks: only the newest is the pool.
+        for title, tmdb_id, batch in (
+            ("S3", 3, "2020-01-03"),
+            ("A3", 30, "2020-01-03"),
+            ("S2", 2, "2020-01-02"),
+            ("S1", 1, "2020-01-01"),
+            ("S4", 4, "2020-01-01"),
+        ):
+            insert_user_pick(
+                conn, "amy", title=title, tmdb_id=tmdb_id, media_type="movie", batch_id=batch
             )
         conn.commit()
 
@@ -252,9 +239,7 @@ class TestRatedRow:
     def test_a_strong_no_leaves_that_persons_row_alone(self, people, picks):
         picks(-2, 3, 30)
         assert _titles(people["amy"]) == ["S2"]
-        assert _titles(people["bob"]) == ["S3"]
-        picks(1, 3)
-        assert _titles(people["amy"]) == ["S3"]
+        assert _titles(people["bob"]) == []
 
     def test_only_someone_who_rated_fewer_than_five_titles_rated_few(self, people, picks):
         picks(1, 1, 2, 3, 4)
@@ -268,37 +253,39 @@ class TestRatedRow:
     ):
         picks(-1, 30, 1)
         assert _titles(people["amy"]) == ["S3"]
-        assert _titles(people["amy"], batch="2099-01-01") == ["S4", "S1"]
+        assert _titles(people["amy"], batch="2020-01-01") == ["S4", "S1"]
 
     def test_a_batch_left_empty_is_not_listed_and_the_next_is_the_latest(self, people, picks):
         picks(-2, 3, 30)
         body = _row(people["amy"])
-        assert body["batches"][0]["id"] == "2099-01-02"
+        assert body["batches"][0]["id"] == "2020-01-02"
         assert len(body["batches"]) == 2
-        assert (body["batch"], body["next_batch"]) == ("2099-01-02", "2099-01-01")
+        assert (body["batch"], body["next_batch"]) == ("2020-01-02", "2020-01-01")
 
     def test_a_row_being_read_goes_on_past_a_batch_rated_away_with_none_lost_or_twice(
         self, people, picks
     ):
-        assert _row(people["amy"])["next_batch"] == "2099-01-02"
+        assert _row(people["amy"])["next_batch"] == "2020-01-02"
         # The batch it began with, and the one it is to ask for, are emptied in between.
         picks(-2, 3, 30, 2)
-        body = _row(people["amy"], batch="2099-01-02", start="2099-01-03")
-        assert [i["title"] for i in body["items"]] == ["S1", "S4"]
-        assert (body["batch"], body["next_batch"]) == ("2099-01-01", None)
+        body = _row(people["amy"], batch="2020-01-02", start="2020-01-03")
+        assert sorted(i["title"] for i in body["items"]) == ["S1", "S4"]
+        assert (body["batch"], body["next_batch"]) == ("2020-01-01", None)
 
     def test_the_pool_holds_own_picks_of_older_batches_once_and_loses_one_rated(
         self, people, picks, conn
     ):
+        for title, tmdb_id, batch in (("B3", 50, "2099-01-03"), ("B2", 40, "2099-01-02")):
+            insert_user_pick(
+                conn, "amy", title=title, tmdb_id=tmdb_id, media_type="movie", batch_id=batch
+            )
         insert_user_pick(
-            conn, "amy", title="A2", tmdb_id=20, media_type="movie", batch_id="2099-01-02"
+            conn, "amy", title="B3", tmdb_id=50, media_type="movie", batch_id="2099-01-02"
         )
         conn.commit()
-        titles = _titles(people["amy"])
-        assert sorted(titles[:2]) == ["A2", "A3"] and titles[2:] == ["S3"]
-        assert _titles(people["amy"], batch="2099-01-02", start="2099-01-03") == ["S2"]
-        picks(-2, 30)
-        assert _titles(people["amy"]) == ["A2", "S3"]
+        assert sorted(_titles(people["amy"])) == ["B2", "B3"]
+        picks(-2, 50)
+        assert _titles(people["amy"]) == ["B2"]
 
     def test_with_every_title_rated_away_the_row_is_empty(self, people, picks):
         picks(-2, 1, 2, 3, 4, 30)
@@ -375,21 +362,14 @@ class TestDetail:
             ["Alpha"],
         )
 
-    @pytest.mark.parametrize(
-        ("reason", "why"),
-        [
-            ("Its heist plays out in real time.", "Its heist plays out in real time."),
-            # Written as if for one person, though everyone sees it.
-            ("You loved Alpha, and this is as sharp.", SHARED_WHY),
-            (None, SHARED_WHY),
-        ],
-    )
-    def test_a_shared_pick_gives_its_reason_or_says_it_was_made_for_everyone(
-        self, people, conn, reason, why
-    ):
+    @pytest.mark.parametrize("reason", ["Its heist plays out in real time.", "", None])
+    def test_an_old_address_of_a_shared_pick_opens_the_plain_title(self, people, conn, reason):
         rec = insert_suggestion(conn, tmdb_id=12, reason=reason)
-        body = people["amy"].get(f"/api/watch/title/rec-{rec}").json()
-        assert body["why"] == why
+        body = people["admin"].get(f"/api/watch/title/rec-{rec}").json()
+        plain = people["admin"].get("/api/watch/title/tmdb-movie-12").json()
+        said = ("reason", "why", "ai_pick", "because_of")
+        assert [body[k] for k in said] == [plain[k] for k in said] == [None, None, False, []]
+        assert body["download"] == plain["download"]
 
     @pytest.mark.parametrize("other", ["bob", "admin"])
     def test_anyone_else_gets_the_answer_of_a_pick_that_does_not_exist(
@@ -404,10 +384,7 @@ class TestDetail:
             assert theirs.json() == missing.json()
         assert arr.movies == []
 
-    def test_a_shared_pick_names_no_titles_and_a_library_title_is_no_ai_pick(self, people, conn):
-        rec = insert_suggestion(conn, tmdb_id=12, reason="")
-        body = people["amy"].get(f"/api/watch/title/rec-{rec}").json()
-        assert (body["ai_pick"], body["reason"], body["because_of"]) == (True, None, [])
+    def test_a_library_title_is_no_ai_pick(self, people, conn):
         assert people["amy"].get("/api/watch/title/tmdb-movie-12").json()["ai_pick"] is False
 
 
@@ -453,12 +430,9 @@ class TestOldHouseholdPicks:
         client = people[who]
 
         assert _row(client)["batches"] == []
-        body = client.get("/api/recommended").json()
-        assert (body["recommendations"], body["total"]) == ([], 0)
+        assert client.get("/api/recommended").status_code == 404
         assert client.get(f"/api/watch/title/rec-{old}").status_code == 404
         assert client.post(f"/api/recommended/{old}/download").status_code == 404
-        if who == "admin":
-            assert client.post(f"/api/recommended/{old}/share-token").status_code == 404
 
 
 class TestRefresh:

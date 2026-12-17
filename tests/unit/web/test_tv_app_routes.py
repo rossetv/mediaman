@@ -319,7 +319,7 @@ def test_a_narrow_width_the_web_page_asks_is_widened_to_the_tvs_card(tv, home, a
         },
     )
     addresses = [shown["thumb_url"], shown["poster_url"], shown["poster"]]
-    assert _plex_widths(tv, monkeypatch, addresses) == ["600", "300", "1280"]
+    assert _plex_widths(tv, monkeypatch, addresses) == ["600", "300", "960"]
 
 
 def test_home_is_the_chosen_persons_not_the_tv_owners(tv, home, library, conn):
@@ -784,6 +784,19 @@ def test_a_title_already_downloading_is_told_so(tv, home, monkeypatch):
             return ("downloading", 40) if (kind, tmdb_id) == ("movie", 438631) else (None, None)
 
     monkeypatch.setattr(tv_app.catalog, "arr_view", lambda conn, key: Downloading())
+    assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
+
+
+def test_a_film_waiting_its_turn_to_download_is_already_downloading(tv, home, monkeypatch):
+    _arr_answers(monkeypatch, "already_tracked")
+
+    class Waiting:
+        caches = {"radarr_queue_waiting": {438631}}
+
+        def state(self, kind, tmdb_id):
+            return ("queued", 0) if (kind, tmdb_id) == ("movie", 438631) else (None, None)
+
+    monkeypatch.setattr(tv_app.catalog, "arr_view", lambda conn, key: Waiting())
     assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
 
 

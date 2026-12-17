@@ -1,4 +1,4 @@
-"""A person's own pick is told opened however its title opens: a card pressed, the spotlight, or
+"""A person's own pick is told opened however its title opens: a card pressed, opened by script, or
 a preview carried open; and once a page, not once for the card and again for the title."""
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def test_a_pick_is_told_opened_once_whichever_way_its_title_opens(
     page = context.new_page()
     try:
         page.goto(f"{watch_state.url}/?all=recommended")
-        page.wait_for_selector(_CARDS)
+        page.wait_for_selector(_CARDS, state="attached")
         refs = page.eval_on_selector_all(
             _CARDS, "ns => ns.map((n) => n.getAttribute('data-pick-ref'))"
         )
@@ -43,7 +43,7 @@ def test_a_pick_is_told_opened_once_whichever_way_its_title_opens(
         page.evaluate("(ref) => MMWatch.detail.draw(ref, {})", refs[0])
         assert page.evaluate("() => window.__told") == []
         page.evaluate("() => MMWatch.detail.openDrawn()")
-        # As the spotlight's Trailer does it.
+        # Opened by script, as another part of the page may.
         page.evaluate("(ref) => MMWatch.detail.open(ref)", refs[1])
         # A card pressed, under the title now open.
         page.evaluate(

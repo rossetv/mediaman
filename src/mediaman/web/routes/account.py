@@ -11,7 +11,6 @@ from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
 from mediaman.core.format import format_day_month
-from mediaman.core.time import now_utc
 from mediaman.services.avatars import drawn
 from mediaman.services.mail.choices import Choices, user_choices
 from mediaman.services.plex_link import sync
@@ -23,7 +22,6 @@ from mediaman.web.auth.reauth import reauth_seconds_left
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import search_assist as assist_repo
-from mediaman.web.routes.taste import taste_context
 from mediaman.web.routes.users.email_change import link_sender
 from mediaman.web.routes.watch.pages import watch_shell
 
@@ -117,7 +115,6 @@ def account_page(request: Request) -> Response:
             "auto_skip": track_choices.skips_on_tv(conn, username),
             "role": getattr(request.state, "user_role", "admin"),
             "password_good_for": reauth_seconds_left(conn, read_session_token(request), username),
-            "taste": taste_context(conn, username, now_utc()),
         },
     )
     response.headers["Cache-Control"] = "no-store, private"

@@ -32,7 +32,6 @@
   var LONGEST = 200; // of a question, as the server takes it
   var LOW = 3; // answers left at which a wish waits for Return
 
-  var tasteFromAnswer = false; // What you like was opened from an answer, and is to land at its styles
 
   function tidy(text) { return String(text || '').replace(/\s+/g, ' ').trim().slice(0, LONGEST).trim(); }
 
@@ -500,7 +499,7 @@
     start(item, '', null, false, false, true);
   }
 
-  var tasteNews = false; // what the person likes changed, and the pane they changed it in is still open
+  var tasteNews = false; // what the person likes changed, and the check-in they changed it in is still open
 
   /* Each answer drawn before tells the person it may be out of date. Nothing is asked by itself. */
   function tasteSeen() {
@@ -514,10 +513,10 @@
 
   document.addEventListener('mm:taste-changed', function () {
     tasteNews = true;
-    var you = window.MM.you;
-    if (!(you && you.shown && you.shown('profile'))) tasteSeen();
+    var checkin = window.MMTasteCheckin;
+    if (!(checkin && checkin.isOpen())) tasteSeen();
   });
-  document.addEventListener('mm:you-hidden', function () { if (tasteNews) tasteSeen(); });
+  document.addEventListener('mm:taste-seen', function () { if (tasteNews) tasteSeen(); });
 
   /* Narrow the answer by *chip*; by the one it is narrowed by already, back to all of it. */
   function narrow(item, chip) {
@@ -1257,15 +1256,11 @@
 
     /* What you like: the way to tell mediaman, from the answer. */
     function tasteButton() {
-      var you = window.MM.you;
-      if (!you || !you.go) return null;
+      if (!window.MMTaste) return null;
       var b = button('fpill ask__taste', '');
       b.appendChild(MM.dom.icon('i-sliders'));
       b.appendChild(el('span', '', 'What you like'));
-      b.addEventListener('click', function () {
-        tasteFromAnswer = true;
-        you.go('profile/taste');
-      });
+      b.addEventListener('click', function () { window.MMTaste.openCheckin({ from: 'link', opener: b }); });
       return b;
     }
 
@@ -1494,12 +1489,6 @@
     asking: asking,
     view: view,
     similarOf: similarOf,
-    lookSimilar: lookSimilar,
-    /* Whether What you like was opened from an answer since this was last asked. */
-    tasteFromAnswer: function () {
-      var was = tasteFromAnswer;
-      tasteFromAnswer = false;
-      return was;
-    }
+    lookSimilar: lookSimilar
   };
 })();

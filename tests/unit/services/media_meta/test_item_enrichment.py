@@ -419,10 +419,8 @@ class TestFillBackdrop:
         assert "reason" not in again
         assert [c.args[0]["media_type"] for c in fetch.call_args_list] == ["movie", "tv"]
 
-    @pytest.mark.parametrize(("category", "shown"), [("trending", "A heist."), ("personal", None)])
-    def test_a_reason_made_from_everyones_viewing_is_not_shown_on_a_redownload(
-        self, conn, category, shown
-    ):
+    @pytest.mark.parametrize("category", ["trending", "personal"])
+    def test_a_redownload_shows_no_reason_a_shared_pick_was_given(self, conn, category):
         insert_suggestion(
             conn, tmdb_id=42, poster_url="https://x/p.jpg", category=category, reason="A heist."
         )
@@ -430,7 +428,7 @@ class TestFillBackdrop:
 
         enrich_redownload_item(item, conn, SECRET)
 
-        assert (item["reason"], item["poster_url"]) == (shown, "https://x/p.jpg")
+        assert (item.get("reason"), item["poster_url"]) == (None, "https://x/p.jpg")
 
 
 class TestTidySummary:

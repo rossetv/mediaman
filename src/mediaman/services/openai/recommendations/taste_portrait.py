@@ -745,6 +745,17 @@ def lookup_due(portrait: TastePortrait, now: datetime) -> bool:
     return last is None or now - last >= wait
 
 
+def _keep_lookup(
+    conn: sqlite3.Connection, username: str, made_at: str | None, portrait: TastePortrait
+) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE taste_portraits SET portrait = ? WHERE made_at = ?"
+            " AND user_id = (SELECT id FROM admin_users WHERE username = ?)",
+            (json.dumps(portrait.as_json()), made_at, username),
+        )
+
+
 def fill_anchors(
     conn: sqlite3.Connection,
     username: str,
@@ -759,7 +770,20 @@ def fill_anchors(
     portrait = stored.portrait
     if portrait is None or portrait.looked_up or TmdbClient.from_db(conn, secret_key) is None:
         return False
-    filled = _with_anchors(conn, username, portrait, portrait, secret_key, clock)
+    try:
+        filled = _with_anchors(conn, username, portrait, portrait, secret_key, clock)
+    except Exception:
+        # The next lookup still waits its turn, so one that keeps failing is not run at every
+        # visit to the page.
+        _keep_lookup(
+            conn,
+            username,
+            stored.made_at,
+            replace(
+                portrait, lookup_at=now_utc().isoformat(), lookup_tries=portrait.lookup_tries + 1
+            ),
+        )
+        raise
     styles: tuple[Lane | Offer, ...] = (*filled.lanes, *filled.offers)
     with conn:
         cursor = conn.execute(

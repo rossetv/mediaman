@@ -83,10 +83,10 @@ def test_the_effort_is_sent_as_the_nearest_level_the_model_takes(
     assert sent[0]["reasoning"] == {"effort": sent_effort}
 
 
-def test_research_goes_to_the_main_model(conn, posted):
+def test_portrait_goes_to_the_main_model(conn, posted):
     sent, _ = posted
     insert_settings(conn, openai_model="gpt-6.3-astra", openai_search_model="gpt-6-luna")
-    ask_openai("p", conn, kind="research")
+    ask_openai("p", conn, kind="portrait")
     ask_openai("p", conn, kind="answer")
     assert [b["model"] for b in sent] == ["gpt-6.3-astra", "gpt-6-luna"]
 
@@ -94,7 +94,7 @@ def test_research_goes_to_the_main_model(conn, posted):
 def test_web_search_is_told_after_the_given_instructions(conn, posted):
     sent, _ = posted
     insert_settings(conn, openai_web_search_enabled="true")
-    ask_openai("p", conn, True, kind="research", instructions="rules")
+    ask_openai("p", conn, True, kind="picks", instructions="rules")
     assert sent[0]["instructions"].startswith("rules")
     assert "web search" in sent[0]["instructions"]
     assert sent[0]["tools"] == [{"type": "web_search_preview"}]
@@ -163,7 +163,7 @@ def test_each_web_search_the_answer_made_is_logged_and_priced(conn, posted, capl
     ]
     replies.append(reply)
     with caplog.at_level(logging.INFO):
-        ask_openai("p", conn, True, kind="research")
+        ask_openai("p", conn, True, kind="picks")
 
     line = next(r.getMessage() for r in caplog.records if "AI usage" in r.getMessage())
     assert "web_searches=2" in line

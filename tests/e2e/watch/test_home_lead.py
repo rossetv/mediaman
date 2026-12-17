@@ -1,0 +1,122 @@
+"""The home's lead, in Chromium and WebKit: the title chosen for the person now, with why it
+leads; Up next at its foot, whose titles take the lead when pressed and open when pressed again;
+the rows in their order under it; and none of an admin's things for a viewer."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+
+pytestmark = [pytest.mark.e2e]
+
+_LEAD = """() => {
+  const lead = document.querySelector('.watch-lead');
+  return {
+    title: lead.querySelector(':scope > .watch-banner__body .watch-banner__title').textContent,
+    why: lead.querySelector(':scope > .watch-banner__body .watch-lead__why').textContent.trim(),
+    dock: [...lead.querySelectorAll('.watch-lead__go')].map((a) => a.querySelector('b').textContent),
+    current: [...lead.querySelectorAll('.watch-lead__go')].findIndex((a) => a.getAttribute('aria-current') === 'true'),
+  };
+}"""
+
+# Where each part of the home stands down the page, by its first mark; -1 for one not there.
+_ORDER = """() => {
+  const at = (sel) => { const n = document.querySelector(sel); return n ? n.getBoundingClientRect().top + scrollY : -1; };
+  return {
+    lead: at('.watch-lead'),
+    asked: at('.asked-row'),
+    recommended: at('[data-discover-row="recommended"]'),
+    trending: at('[data-discover-row="trending"]'),
+    recent: at('[data-row-id="recent"]'),
+    doors: at('.watch-doors'),
+    popular: document.querySelectorAll('[data-discover-row^="popular"]').length,
+  };
+}"""
+
+
+def _home(browser: Any, app: WatchApp, who: str, viewport: str = "1280") -> Any:
+    context = capture.new_context(browser, app.url, viewport=viewport, token=app.token(who))
+    page = context.new_page()
+    page.goto(f"{app.url}/")
+    page.wait_for_selector('[data-discover-row="trending"]')
+    capture.settle(page)
+    return page
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_what_was_watched_today_leads_with_up_next_at_its_foot(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _home(browser, watch_state, "amy")
+    try:
+        lead = page.evaluate(_LEAD)
+
+        assert lead["title"] == "Midnight at the Orchard"
+        assert lead["why"] == "Continue watching · you watched it today"
+        # A film only opened, and a show left for weeks, are not in it.
+        assert lead["dock"] == [
+            "Midnight at the Orchard",
+            "The Blue Hour",
+            "Lowlands",
+            "Orchard Hours",
+        ]
+        assert lead["current"] == 0
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_a_title_at_the_foot_takes_the_lead_and_pressed_again_opens(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _home(browser, watch_state, "amy", viewport)
+    try:
+        at = page.url
+        page.locator(".watch-lead__go").nth(2).click()
+        page.wait_for_function(
+            "() => document.querySelector('.watch-lead > .watch-banner__body .watch-banner__title').textContent === 'Lowlands'"
+        )
+        lead = page.evaluate(_LEAD)
+
+        assert lead["current"] == 2 and page.url == at
+        assert page.locator(".ttl:visible").count() == 0
+
+        page.locator(".watch-lead__go").nth(2).click()
+        page.wait_for_selector(".ttl", state="visible")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+def test_the_rows_come_in_their_order_under_the_lead(browser: Any, watch_state: WatchApp) -> None:
+    page = _home(browser, watch_state, "amy")
+    try:
+        page.wait_for_selector(".asked-row")
+        order = page.evaluate(_ORDER)
+
+        assert order["popular"] == 0
+        places = [order[k] for k in ("lead", "asked", "recommended", "trending", "recent", "doors")]
+        assert -1 not in places and places == sorted(places), order
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_a_viewer_s_home_has_no_storage_meter_and_no_keep(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _home(browser, watch_state, "bob", viewport)
+    try:
+        assert page.locator(".space-meter").count() == 0
+        assert page.locator("#watch-keep-menu").count() == 0
+        assert not page.evaluate(
+            "() => document.documentElement.scrollWidth > document.documentElement.clientWidth"
+        )
+    finally:
+        capture.close(page)

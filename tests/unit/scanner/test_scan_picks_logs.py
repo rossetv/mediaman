@@ -1,10 +1,9 @@
-"""What a scan logs when the shared picks get no answer from OpenAI: never a traceback for a
-missing key, a refused one or a network failure; a bug in the code keeps its traceback."""
+"""What a scan asks of OpenAI and logs: nothing of its own beyond each person's picks, so no
+alarm without a key or with a failing one; a bug in the picks keeps its traceback."""
 
 from __future__ import annotations
 
 import logging
-from datetime import date
 from unittest.mock import MagicMock
 
 import pytest
@@ -12,7 +11,6 @@ import requests
 
 from mediaman.db import init_db
 from mediaman.scanner import engine as engine_mod
-from mediaman.services.ai.budget import AIPaused
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.openai import client as openai_client
 from tests.helpers.factories import insert_settings
@@ -55,33 +53,14 @@ def test_an_install_without_openai_logs_nothing_alarming(scan):
 
 
 @pytest.mark.parametrize(
-    ("exc", "said"),
-    [
-        (SafeHTTPError(401, "", "https://api.openai.com"), "401"),
-        (requests.Timeout("slow"), "timed out"),
-        (requests.ConnectionError("down"), "network"),
-    ],
+    "exc", [SafeHTTPError(401, "", "https://api.openai.com"), requests.ConnectionError("down")]
 )
-def test_no_answer_from_openai_is_one_plain_line_that_says_why(scan, exc, said):
-    [record] = scan(exc)
-    assert record.levelno == logging.WARNING
-    assert record.exc_info is None
-    assert said in record.getMessage()
+def test_a_scan_asks_openai_for_no_picks_everyone_shares(scan, exc):
+    assert scan(exc) == []
 
 
 def test_a_bug_in_the_picks_keeps_its_traceback(scan, monkeypatch):
-    monkeypatch.setattr(
-        engine_mod, "_refresh_recommendations", MagicMock(side_effect=RuntimeError("bug"))
-    )
+    monkeypatch.setattr(engine_mod, "_refresh_people", MagicMock(side_effect=RuntimeError("bug")))
     [record] = scan(None)
     assert record.levelno == logging.ERROR
     assert record.exc_info is not None
-
-
-def test_a_scan_stopped_by_the_monthly_cap_says_so_in_one_line(scan, monkeypatch):
-    def paused(*_a, **_k):
-        raise AIPaused(date(2027, 1, 1))
-
-    monkeypatch.setattr(engine_mod, "_refresh_recommendations", paused)
-    warnings = scan(None)
-    assert len(warnings) == 1 and "1 January" in warnings[0].getMessage()

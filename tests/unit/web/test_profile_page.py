@@ -386,9 +386,9 @@ def test_each_thing_openai_is_sent_is_said_in_the_right_part_beside_its_switch(
 
 # Each of the three sentences always in view beside the settings switch, by the words it must hold.
 _SHORT = [
-    ("picks for each person", "new and popular", "your key"),
+    ("each person their own picks", "what they watch", "your key"),
     ("never", "account name"),
-    ("stops both kinds of picks", "still ask in search"),
+    ("stops the picks", "still ask in search"),
 ]
 
 

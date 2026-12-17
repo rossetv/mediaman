@@ -28,6 +28,7 @@ from starlette.responses import Response
 from mediaman.db import get_db
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.arr import answer_within
+from mediaman.services.arr.state import waits_its_turn
 from mediaman.services.downloads import strip
 from mediaman.services.infra.settings_reader import plex_is_configured
 from mediaman.services.rate_limit import RateLimiter
@@ -713,7 +714,11 @@ def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
     if answer.status_code == 409:
         with answer_within():
             arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
-        state, _pct = arr.state("movie" if body.media_type == "movie" else "show", body.tmdb_id)
+        kind = "movie" if body.media_type == "movie" else "show"
+        state, _pct = arr.state(kind, body.tmdb_id)
+        # One waiting its turn reads Queued on Watch, but the TV says it is on its way.
+        if state == "queued" and waits_its_turn(kind, body.tmdb_id, arr.caches):
+            state = "downloading"
         return "already_downloading" if state == "downloading" else "already_asked"
     if answer.status_code == 429:
         return "already_asked" if _body(answer).get("duplicate") else "over_quota"

@@ -337,51 +337,21 @@ def test_a_stale_answer_without_javascript_never_says_downloads_cannot_be_checke
     assert "check downloads" not in shown
 
 
-def test_a_stale_answer_never_seeds_the_scripted_row_but_holds_its_room(
-    signed_in, downloading, asked, monkeypatch
+@pytest.mark.parametrize("age_s", [5 * 60, 12 * 60, 2 * 60 * 60])
+def test_an_answer_held_from_before_never_seeds_a_downloading_row_nor_holds_room_for_one(
+    signed_in, downloading, asked, monkeypatch, age_s
 ):
-    """Old only because nobody asked lately: the row must not open on titles that may be long
-    gone, nor say that downloads cannot be checked, before its first answer; but its room is
-    kept, so a download still there does not push the rows under it down at the first poll."""
+    """The home tells what is on its way in a line, not a Downloading row: an old answer must not
+    open one on titles that may be long gone, and no room is kept for one."""
     import json
 
-    _held_answer(monkeypatch, 12 * 60)
+    _held_answer(monkeypatch, age_s)
 
     html = signed_in("viewer").get("/").text
     seed = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
 
     assert seed["downloading"] is None
-    assert html.count("dlx-skel__card") == 1
-
-
-def test_a_long_old_answer_holds_no_room_for_the_scripted_row(
-    signed_in, downloading, asked, monkeypatch
-):
-    """Hours old, the downloads it names have likely finished: reserving their room would only
-    collapse at the first poll."""
-    import json
-
-    _held_answer(monkeypatch, 2 * 60 * 60)
-
-    html = signed_in("viewer").get("/").text
-    seed = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
-
-    assert seed["downloading"] is None
-    assert html.count("dlx-skel__card") == 0
-
-
-def test_a_recent_answer_holds_its_room_without_seeding_the_scripted_row(
-    signed_in, downloading, asked, monkeypatch
-):
-    import json
-
-    _held_answer(monkeypatch, 5 * 60)
-
-    html = signed_in("viewer").get("/").text
-    seed = json.loads(re.search(r'id="watch-page-data">(.*?)</script>', html, re.S)[1])
-
-    assert seed["downloading"] is None
-    assert html.count("dlx-skel__card") == 1
+    assert "dlx-skel__card" not in html and 'id="watch-downloading"' not in html
 
 
 def test_a_stale_answer_without_javascript_still_says_a_check_that_failed(
