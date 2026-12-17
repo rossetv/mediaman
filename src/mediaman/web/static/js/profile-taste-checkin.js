@@ -560,10 +560,11 @@
     }).then(function () { opening = false; }, function () { opening = false; });
   }
 
-  /* Closed any way, the portrait it walked through counts as seen, here and on every device. */
+  /* Closed any way, the portrait it walked through counts as seen, here and on every device; one
+     that landed while it was open is still to be checked in on. */
   function markSeen() {
-    var p = data && data.portrait;
-    if (!p || data.seen_made_at === p.made_at) return;
+    var p = walk;
+    if (!p || !data || data.seen_made_at === p.made_at) return;
     data.seen_made_at = p.made_at;
     write('put', '/seen', { made_at: p.made_at }).catch(function () {});
   }

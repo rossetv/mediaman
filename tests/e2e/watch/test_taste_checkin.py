@@ -242,3 +242,35 @@ def test_the_check_in_moves_only_when_motion_is_welcome(
             assert moves == ["0.2s", "0.25s", "ck-in"]
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    made_at = _portrait(watch_state)["portrait"]["made_at"]
+    page = _open(browser, watch_state, "1280")
+    marked: list[dict[str, Any]] = []
+
+    def seen(route: Any) -> None:
+        marked.append(json.loads(route.request.post_data or "{}"))
+        route.fallback()
+
+    page.route("**/api/account/taste/seen", seen)
+    try:
+        expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=5000)
+        # A rewrite lands while the check-in is open.
+        page.evaluate(
+            """async (newer) => {
+              const d = await (await fetch('/api/account/taste/portrait')).json();
+              d.portrait.made_at = newer;
+              document.dispatchEvent(new CustomEvent('mm:taste-portrait', { detail: d }));
+            }""",
+            "2099-01-01T00:00:00+00:00",
+        )
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        page.wait_for_timeout(300)
+        assert marked == [{"made_at": made_at}]
+    finally:
+        capture.close(page)
