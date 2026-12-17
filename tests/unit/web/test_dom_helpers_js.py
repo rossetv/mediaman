@@ -35,12 +35,12 @@ def test_a_speed_drops_a_whole_number_s_point_zero_and_has_none_for_a_missing_fi
 
 def test_a_day_names_its_year_only_when_it_is_not_this_one():
     out = _out()
-    assert out["day"] == ["3 Mar", "3 Mar 2025"]
-    assert out["dayTime"] == "3 Mar, 10:05"
+    assert out["day"] == ["3\u00a0Mar", "3\u00a0Mar 2025"]
+    assert out["dayTime"] == "3\u00a0Mar, 10:05"
 
 
 def test_a_moment_reads_as_today_a_weekday_or_its_day():
-    assert _out()["lately"] == ["today, 09:30", "Monday, 09:30", "20 Nov", ""]
+    assert _out()["lately"] == ["today, 09:30", "Monday, 09:30", "20\u00a0Nov", ""]
 
 
 def test_a_count_that_is_missing_reads_as_none_rather_than_throwing():

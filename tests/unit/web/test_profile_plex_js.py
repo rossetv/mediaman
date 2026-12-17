@@ -144,9 +144,9 @@ def test_a_person_whose_link_moved_sees_it_until_they_dismiss_it() -> None:
     out = _run("moved")
     assert out["first"]["note"] is True
     assert out["first"]["shown"] == "unlinked"
-    assert "1 Mar 2026" in out["first"]["when"]
+    assert "1\u00a0Mar 2026" in out["first"]["when"]
     assert out["failed"] == {"note": True, "error": "Unreachable."}
-    assert "2 Mar 2026" in out["newer"]
+    assert "2\u00a0Mar 2026" in out["newer"]
     assert (out["after"]["note"], out["after"]["focus"]) == (False, "plex-start")
 
 

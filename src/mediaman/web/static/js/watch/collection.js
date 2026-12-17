@@ -39,7 +39,7 @@
   var plural = core.plural;
 
   function day(iso) {
-    return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).replace(' ', '\u00a0');
   }
 
   function isOf(film, ref) { return film.ref === ref || film.library_ref === ref; }

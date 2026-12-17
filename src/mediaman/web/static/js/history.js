@@ -459,7 +459,7 @@
     function clock(at) { return at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
 
     function fullTime(at) {
-      return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' +
+      return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).replace(' ', '\u00a0') + ', ' +
         at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
 
@@ -523,7 +523,7 @@
       var gap = Math.round((dayStart(now) - dayStart(at)) / DAY_MS);
       var words = { weekday: 'long', day: 'numeric', month: 'long' };
       if (at.getFullYear() !== now.getFullYear()) words.year = 'numeric';
-      var text = at.toLocaleDateString('en-GB', words).replace(',', '');
+      var text = at.toLocaleDateString('en-GB', words).replace(',', '').replace(/(\d) (?=[A-Za-z])/, '$1\u00a0');
       return gap === 0 ? ['Today', text] : gap === 1 ? ['Yesterday', text] : [text, ''];
     }
 

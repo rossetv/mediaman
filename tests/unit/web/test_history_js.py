@@ -57,7 +57,7 @@ def test_what_is_below_an_opening_row_slides_down_from_where_it_was() -> None:
 def test_copy_puts_the_labels_and_values_on_the_clipboard_and_keeps_the_row_open() -> None:
     out = _run("copy")
     assert out["copied"] == [
-        "When: 25 Nov 2026, 01:45:03 (2026-11-24 20:15:03 UTC)\nWho: ana\nStored record: <i>"
+        "When: 25\u00a0Nov 2026, 01:45:03 (2026-11-24 20:15:03 UTC)\nWho: ana\nStored record: <i>"
     ]
     assert out["toasts"] == ["Details copied."]
     assert out["open"] is True
@@ -73,7 +73,7 @@ def test_the_arrow_and_edge_keys_let_a_long_menu_follow_the_focused_option() -> 
 
 def test_events_are_grouped_by_the_readers_own_days() -> None:
     out = _run("days")
-    assert out["days"] == ["Today", "Yesterday", "Thursday 2 January 2025", "Day not known"]
+    assert out["days"] == ["Today", "Yesterday", "Thursday 2\u00a0January 2025", "Day not known"]
     assert out["sizes"] == [2, 1, 1, 1]
 
 
@@ -88,7 +88,7 @@ def test_the_next_page_is_asked_for_once_and_lists_no_event_twice() -> None:
 def test_a_list_whose_oldest_event_is_today_ends_without_naming_today() -> None:
     assert _run("endOfToday") == [
         "That is everything.",
-        "That is everything, back to 24 Nov.",
+        "That is everything, back to 24\u00a0Nov.",
     ]
 
 
@@ -275,7 +275,7 @@ def test_a_name_every_object_has_is_no_account_and_has_no_picture() -> None:
 
 def test_the_details_are_what_was_recorded_in_the_readers_time_with_the_record_last() -> None:
     assert _run("details") == {
-        "fields": ["When: 25 Nov 2026, 01:45:03", "Who: ana", "Stored record: <i>"],
+        "fields": ["When: 25\u00a0Nov 2026, 01:45:03", "Who: ana", "Stored record: <i>"],
         "utc": "2026-11-24 20:15:03 UTC",
     }
 

@@ -22,7 +22,7 @@ def _run(scenario: str, zone: str = "UTC") -> dict:
 def test_live_sign_ins_are_listed_and_the_others_can_be_signed_out() -> None:
     out = _run("sessions")
     assert (out["first"]["rows"], out["first"]["disabled"]) == (2, False)
-    assert "30 May," in out["first"]["text"] and "1 Jun," in out["first"]["text"]
+    assert "30\u00a0May," in out["first"]["text"] and "1\u00a0Jun," in out["first"]["text"]
     assert out["posts"] == 1
     assert (out["after"]["rows"], out["after"]["disabled"]) == (1, True)
     assert out["after"]["say"][0].endswith(" ok")
@@ -35,8 +35,8 @@ def test_the_sign_in_of_this_device_is_told_from_the_others() -> None:
 
 def test_a_sign_in_names_its_device_as_text_or_has_its_dates_alone() -> None:
     here, unnamed, old = _run("thisDevice")
-    assert here.startswith("Chrome on macOS") and "Signed in 30 May," in here
-    assert unnamed.startswith("Signed in 30 May,") and unnamed.count("Signed in") == 1
+    assert here.startswith("Chrome on macOS") and "Signed in 30\u00a0May," in here
+    assert unnamed.startswith("Signed in 30\u00a0May,") and unnamed.count("Signed in") == 1
     assert old.startswith("<b>Safari on iPhone")
 
 
@@ -133,13 +133,13 @@ def test_the_view_and_the_hubs_row_say_when_the_password_changed() -> None:
     never, this_year, earlier = _run("passwordChanged")
     effect = "It signs out the others."
     assert never == [effect, ""]
-    assert this_year == [f"14 Mar {effect}", "Changed 14 Mar"]
-    assert earlier[1] == "Changed 14 Mar 2025"
+    assert this_year == [f"14\u00a0Mar {effect}", "Changed 14\u00a0Mar"]
+    assert earlier[1] == "Changed 14\u00a0Mar 2025"
 
 
 def test_the_day_the_password_changed_is_the_readers_own() -> None:
     _never, this_year, _earlier = _run("passwordChanged", zone="Pacific/Honolulu")
-    assert this_year[1] == "Changed 13 Mar"
+    assert this_year[1] == "Changed 13\u00a0Mar"
 
 
 def test_the_form_says_how_many_devices_and_tvs_a_new_password_signs_out() -> None:
@@ -534,16 +534,16 @@ def test_a_persons_tvs_are_listed_as_text_and_with_none_there_is_no_section() ->
     out = _run("tvs")
     assert (out["hidden"], out["none"]) == (False, True)
     living, den, long_ago = out["rows"]
-    assert living == ["Living room", "On now. Paired 12 Mar."]
+    assert living == ["Living room", "On now. Paired 12\u00a0Mar."]
     assert den[0] == "<b>Den" and den[1].startswith("Last seen Sunday, ")
-    assert "Last seen 15 May. " in long_ago[1] or "Last seen 16 May. " in long_ago[1]
+    assert "Last seen 15\u00a0May. " in long_ago[1] or "Last seen 16\u00a0May. " in long_ago[1]
 
 
 def test_an_admin_sees_the_tvs_of_others_and_unpairs_one_only_after_a_yes() -> None:
     out = _run("tvsOfAll")
     # not their own again
     assert len(out["rows"]) == 1
-    assert "Theirs" in out["rows"][0] and "Paired by bob 12 Mar." in out["rows"][0]
+    assert "Theirs" in out["rows"][0] and "Paired by bob 12\u00a0Mar." in out["rows"][0]
     assert out["asked"][0]["title"] == "Unpair Theirs?"
     assert out["left"] == 1
 

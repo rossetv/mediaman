@@ -123,7 +123,7 @@ def test_a_line_starts_at_its_first_reading_and_says_beside_it_from_when():
 
 def test_a_24_hour_tooltip_says_the_day_of_a_point_that_is_not_today():
     out = _run("day")
-    assert out["before"] == "Fri 27 Nov, 12:43"  # reading 3, in en-GB and UTC
+    assert out["before"] == "Fri 27\u00a0Nov, 12:43"  # reading 3, in en-GB and UTC
     assert out["today"] == "12:00"
 
 

@@ -119,7 +119,7 @@
   function clock(at, withDay) {
     var d = new Date(at * 1000);
     var t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return withDay ? d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + t : t;
+    return withDay ? d.toLocaleDateString([], { weekday: 'short' }) + ' ' + d.toLocaleDateString([], { day: 'numeric', month: 'short' }).replace(/ /g, '\u00a0') + ', ' + t : t;
   }
   function clockSec(at) { return new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
   function ago(at, now) {

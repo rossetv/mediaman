@@ -95,7 +95,7 @@ def test_the_dialog_lists_what_is_missing_and_says_what_is_left_out_and_why() ->
     assert out["out"] == [
         "Already in the library: Film 1",
         "Already asked for: Film 5",
-        "Not out yet: Film 6 (12 Jul 2027)",
+        "Not out yet: Film 6 (12\u00a0Jul 2027)",
         "No release date yet: Film 7",
     ]
     assert (out["go"], out["fewer"], out["posts"]) == ("Download 3", "Download 2", 0)
