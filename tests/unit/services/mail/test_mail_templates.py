@@ -7,16 +7,25 @@ import re
 import struct
 import zlib
 from collections.abc import Callable, Iterator
+from dataclasses import replace
+from datetime import date
 
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
 from mediaman.app_factory import _STATIC_DIR
-from mediaman.services.mail.newsletter.render import _TEMPLATE_DIR
+from mediaman.services.mail.newsletter._types import (
+    Arrived,
+    Links,
+    Pick,
+    Trending,
+    UpNext,
+    Week,
+)
+from mediaman.services.mail.newsletter.render import _TEMPLATE_DIR, render_week
 from tests.unit.services.mail.test_download_ready_email import _render as _ready
 
 _HEX = r"#[0-9a-f]{6}"
-_PAGE = ("#ffffff", "#f2f2f4")  # the card, and the page around it
 _ENV = Environment(loader=FileSystemLoader(str(_TEMPLATE_DIR)), autoescape=True)
 
 
@@ -33,72 +42,76 @@ def _contrast(one: str, other: str) -> float:
     return (light + 0.05) / (dark + 0.05)
 
 
-def _pick(title: str, category: str, **more: object) -> dict:
-    return {
-        "id": 1,
-        "title": title,
-        "media_type": "movie",
-        "category": category,
-        "reason": "A reason.",
-        "poster_url": "https://example/p.jpg",
-        "rating": 7.5,
-        **more,
-    }
+def _week(pictures: bool = True, **more: object) -> Week:
+    """A full week: a new episode and another show, picks past those drawn in full, what was
+    asked for, the library and trending."""
+    poster = "https://example/p.jpg" if pictures else ""
+    show = UpNext(
+        title="Harbour Lights",
+        url="https://example/show/harbour-lights",
+        play_url="https://example/watch/play/1",
+        poster_url=poster,
+        season=2,
+        number=4,
+        episode_title="The Lamp",
+        new_on=date(2026, 12, 20),
+        seen_season=2,
+        seen_number=3,
+        seen_on=date(2026, 12, 15),
+    )
+    picks = tuple(
+        Pick(
+            title=f"Pick {n}",
+            year=2024,
+            media_type="movie",
+            url=f"https://example/movie/pick-{n}",
+            poster_url=poster,
+            reason="A reason.",
+            download_url=f"https://example/download/{n}",
+            download_state="queued" if n == 1 else None,
+        )
+        for n in range(8)
+    )
+    arrived = Arrived(
+        title="Fresh",
+        year=2025,
+        media_type="movie",
+        url="https://example/movie/fresh",
+        play_url="https://example/watch/play/2",
+        poster_url=poster,
+        arrived_on=date(2026, 12, 16),
+        trending=True,
+    )
+    return Week(
+        **{
+            "sent_on": date(2026, 12, 21),
+            "invite": False,
+            "up_next": (show, replace(show, title="Other Shore", new_on=None)),
+            "picks": picks,
+            "asked": (arrived,),
+            "asked_earlier": 3,
+            "asked_since": date(2026, 11, 25),
+            "library": (replace(arrived, title="Also Fresh"),),
+            "trending": (
+                Trending("Loud", 2026, "tv", "https://example/show/loud", poster_url=poster),
+            ),
+            "links": Links(
+                home="https://example/",
+                picks="https://example/all/recommended",
+                asked="https://example/all/asked",
+                taste="https://example/profile/taste",
+                settings="https://example/login?next=settings",
+                unsubscribe="https://example/unsubscribe?token=t",
+            ),
+            **more,
+        }
+    )
 
 
 def _newsletter(pictures: bool = True) -> str:
-    ctx: dict = {
-        "report_date": "12 December",
-        "preheader": "Preview.",
-        "base_url": "https://example",
-        "dashboard_url": "https://example",
-        "unsubscribe_url": "https://example/unsubscribe",
-        "trial": True,
-        "new_items": [
-            {
-                "title": "Fresh",
-                "media_type": "movie",
-                "poster_url": "https://example/n.jpg",
-                "watch_url": "https://example/movie/fresh",
-            }
-        ],
-        "more_new": 2,
-        "this_week_items": [
-            _pick("Mine", "personal", download_state="queued"),
-            _pick("Theirs", "trending", download_url="https://example/download/t"),
-        ],
-        "unlisted_picks": 1,
-        "coming_items": [
-            {"title": "Soon", "line": "Movie", "when": "18 Dec", "poster_url": "https://e/c.jpg"}
-        ],
-        "evicted_items": [
-            {
-                "title": "Gone",
-                "kind": "TV · Season 2",
-                "evicted_on": "today",
-                "poster_url": "https://example/e.jpg",
-                "redownload_url": "https://example/download/r",
-            }
-        ],
-        "unlisted_evicted": 1,
-        "storage": {
-            "free": "45 GB",
-            "reclaimable": "1.16 TB",
-            "total": "1.6 TB",
-            "rword": "would be reclaimable",
-            "note": [],
-            "parts": [
-                ("Stays", 25.0, "#0071e3", "sty"),
-                ("Reclaimable", 72.0, "#a8cbf3", "rec"),
-                ("Free", 3.0, "#ffffff", "fre"),
-            ],
-        },
-    }
-    if not pictures:
-        for group in ("new_items", "coming_items", "evicted_items", "this_week_items"):
-            for item in ctx[group]:
-                item["poster_url"] = ""
-    return _ENV.get_template("newsletter.html").render(**ctx)
+    return render_week(
+        _ENV.get_template("newsletter.html"), _week(pictures), site="https://example"
+    )
 
 
 def _ready_mail(pictures: bool = True) -> str:
@@ -117,6 +130,10 @@ def _ready_mail(pictures: bool = True) -> str:
 
 MAILS: dict[str, Callable[..., str]] = {"newsletter": _newsletter, "ready": _ready_mail}
 every_mail = pytest.mark.parametrize("mail", MAILS.values(), ids=MAILS.keys())
+# The ready mail is light, with rules for a reader's dark mail; the weekly one is dark everywhere.
+light_mail = pytest.mark.parametrize("mail", [_ready_mail], ids=["ready"])
+# Where text sits on no plate of its own: the card, and the page around it.
+_PAGES = {_newsletter: ("#000000", "#1d1d1f"), _ready_mail: ("#ffffff", "#f2f2f4")}
 
 
 def _found(pattern: str, text: str) -> str | None:
@@ -171,11 +188,11 @@ def test_all_text_reads_at_the_aa_contrast_without_the_styles(mail: Callable[...
     for classes, text, plate in texts:
         if "man" in classes:
             continue  # the name, a logo, which no contrast rule covers
-        for under in [plate] if plate else _PAGE:
+        for under in [plate] if plate else _PAGES[mail]:
             assert _contrast(text, under) >= 4.5, (classes, text, under)
 
 
-@every_mail
+@light_mail
 def test_all_text_reads_at_the_aa_contrast_in_the_reader_s_dark_mail(
     mail: Callable[..., str],
 ) -> None:
@@ -189,7 +206,7 @@ def test_all_text_reads_at_the_aa_contrast_in_the_reader_s_dark_mail(
             assert _contrast(text, under) >= 4.5, (name, under)
 
 
-@every_mail
+@light_mail
 def test_text_on_the_page_turns_light_in_the_reader_s_dark_mail(mail: Callable[..., str]) -> None:
     html = mail()
     rules = _dark_rules(html)
@@ -201,8 +218,8 @@ def test_text_on_the_page_turns_light_in_the_reader_s_dark_mail(mail: Callable[.
 
 @every_mail
 def test_no_picture_leaves_no_image_tag(mail: Callable[..., str]) -> None:
-    assert '<img class="pic"' in mail()
-    assert '<img class="pic"' not in mail(pictures=False)
+    assert '<img class="pic' in mail()
+    assert '<img class="pic' not in mail(pictures=False)
 
 
 def test_a_poster_that_fails_to_load_keeps_its_full_height_tile() -> None:
@@ -217,7 +234,7 @@ def test_a_poster_that_fails_to_load_keeps_its_full_height_tile() -> None:
 
 @every_mail
 def test_each_button_names_its_own_font(mail: Callable[..., str]) -> None:
-    buttons = re.findall(r'<td[^>]*>(?=<a[^>]* style="display:block)', mail())
+    buttons = re.findall(r'<td[^>]*>(?=<a[^>]* style="display:block;padding)', mail())
 
     assert buttons
     assert [b for b in buttons if "font-family:" not in b] == []
@@ -278,7 +295,7 @@ def _letters_lightness(png: bytes) -> float:
     return sum(sum(px[:3]) / 765 for px in solid) / len(solid)
 
 
-@every_mail
+@light_mail
 def test_a_dark_mail_draws_the_name_in_light_letters(mail: Callable[..., str]) -> None:
     html = mail()
     source = _found(r"<picture>(<source [^>]*>)<img [^>]*alt=\"mediaman\"", html) or ""
@@ -303,20 +320,77 @@ def test_the_name_is_drawn_small_beside_the_date_and_in_the_app_s_proportions(
     assert width / height == pytest.approx(4210 / 970, rel=0.01)  # the app's wordmark box
 
 
-def test_each_more_link_opens_the_list_it_counts_in_the_app() -> None:
-    from urllib.parse import parse_qs, urlsplit
-
-    from mediaman.web.routes.watch.all_titles import known_type
-
+def test_the_weekly_mail_is_dark_in_every_inbox() -> None:
+    """Its colours are all inline: none waits on the reader's scheme, which Gmail never says."""
     html = _newsletter()
-    links = {
-        text.split(" in mediaman")[0].split()[-1]: href
-        for href, text in re.findall(r'<a class="link" href="([^"]+)"[^>]*>(and [^<]+)</a>', html)
-    }
+    body = html.split("<body", 1)[1]
 
-    assert links["titles"] == "https://example/all/recent"
-    assert links["pick"] == "https://example/all/recommended"
-    evicted = urlsplit(links["title"])
-    assert evicted.path == "/all/library"
-    # A viewer, too, is shown the Evicted filter of All titles.
-    assert known_type(parse_qs(evicted.query)["type"][0], admin=False) == "evicted"
+    assert "prefers-color-scheme" not in html
+    assert re.match(r'[^>]*style="[^"]*background:#000000', body)
+    assert 'bgcolor="#000000"' in body
+
+
+def test_the_weekly_mail_draws_the_name_in_light_letters() -> None:
+    src = _found(r'src="[^"]*/static/([^"]+)"', _name_picture(_newsletter()) or "") or "missing.png"
+
+    assert _letters_lightness((_STATIC_DIR / src).read_bytes()) > 0.6
+
+
+def test_each_more_line_opens_the_list_it_counts_in_the_app() -> None:
+    html = _newsletter()
+
+    assert re.search(r'href="https://example/all/recommended"[^>]*>See all your picks<', html)
+    assert re.search(r'href="https://example/all/asked"[^>]*>See them all<', html)
+
+
+def _render(week: Week) -> str:
+    return render_week(_ENV.get_template("newsletter.html"), week, site="https://example")
+
+
+def test_six_picks_are_drawn_in_full_and_the_rest_named_in_one_line() -> None:
+    html = _newsletter()
+
+    assert html.count('href="https://example/download/') == 5  # Pick 1 is queued: no button
+    assert ">Pick 5</a>" in html and "Queued" in html
+    assert re.search(r"Two more for you:\s+<a[^>]*>Pick 6</a> and <a[^>]*>Pick 7</a>\.", html)
+    assert 'href="https://example/download/6"' not in html
+
+
+def test_a_new_episode_leads_with_when_it_came_and_when_it_was_last_watched() -> None:
+    html = _newsletter()
+
+    assert "New episode · arrived yesterday" in html
+    assert "New yesterday. You watched episode 3 on Tuesday." in html
+    assert "Play episode 4" in html
+
+
+def test_someone_mediaman_does_not_know_is_asked_to_the_check_in_in_the_hero_s_place() -> None:
+    html = _render(_week(invite=True, up_next=(), picks=()))
+
+    assert re.search(r'href="https://example/profile/taste"[^>]*>Start the check-in<', html)
+    assert "Up next" not in html and "Recommended for you" not in html
+
+
+def test_a_week_too_big_for_gmail_is_cut_to_fit_and_keeps_its_unsubscribe_link() -> None:
+    long = "word " * 200
+    poster = "https://example/" + "p" * 4000 + ".jpg"
+    week = _week()
+    week = replace(
+        week,
+        picks=tuple(replace(week.picks[0], title=f"{n} {long}", reason=long) for n in range(60)),
+        library=tuple(replace(week.library[0], poster_url=poster) for _ in range(40)),
+        trending=tuple(replace(week.trending[0], poster_url=poster) for _ in range(40)),
+    )
+
+    html = _render(week)
+
+    assert len(html.encode()) + html.count("<a ") * 300 <= 102_000
+    assert 'href="https://example/unsubscribe?token=t"' in html
+    assert "Trending this week" not in html  # the least personal goes first
+    assert "Recommended for you" in html and "word word" in html
+
+
+def test_the_weekly_mail_lists_nothing_evicted_and_no_storage() -> None:
+    text = re.sub(r"<[^>]+>", " ", _newsletter()).lower()
+
+    assert "evicted" not in text and "storage" not in text

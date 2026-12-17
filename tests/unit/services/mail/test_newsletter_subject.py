@@ -1,30 +1,56 @@
-"""The subject names what is new."""
+"""The subject and preheader say what is most worth opening the weekly mail for."""
 
 from __future__ import annotations
 
-from mediaman.services.mail.newsletter.render import _build_subject
+from dataclasses import replace
+
+from mediaman.services.mail.newsletter.render import week_preheader, week_subject
+from tests.unit.services.mail.test_mail_templates import _week
 
 
-def _new(*titles: str) -> list:
-    return [{"title": t} for t in titles]
+def test_a_new_episode_of_a_show_in_progress_leads_the_subject():
+    week = _week()
+
+    assert week_subject(week) == "New episode: Harbour Lights"
+    assert week_preheader(week) == "Episode 4 is here, plus new picks for you."
 
 
-def test_one_new_title_is_named():
-    assert _build_subject(_new("Glasswater"), 0) == "New this week: Glasswater"
+def test_without_a_new_episode_the_picks_and_what_was_asked_for_are_counted():
+    week = _week()
+    week = replace(week, up_next=week.up_next[1:], asked=week.asked * 3)
+
+    assert week_subject(week) == "New picks for you, and three films you asked for"
+    assert week_preheader(week) == "Up next: Other Shore, Season 2, Episode 4."
 
 
-def test_more_new_titles_are_counted_after_the_first():
-    assert _build_subject(_new("A", "B", "C"), 3) == "New this week: A and 5 more"
+def test_what_was_asked_for_is_named_by_its_kind():
+    week = _week(up_next=(), picks=())
+    show = replace(week.asked[0], media_type="tv")
+
+    assert week_subject(replace(week, asked=(show,))) == "One show you asked for arrived"
+    assert week_subject(replace(week, asked=(show, week.asked[0]))) == (
+        "Two titles you asked for arrived"
+    )
 
 
-def test_a_week_with_nothing_new_has_a_plain_subject():
-    assert _build_subject([], 0) == "This week on mediaman"
+def test_someone_mediaman_does_not_know_is_asked_what_they_like():
+    week = _week(invite=True, up_next=(), picks=())
+
+    assert week_subject(week) == "Tell mediaman what you like"
+    assert week_preheader(week) == (
+        "A quick check-in starts your own picks. New at home this week: Also Fresh."
+    )
 
 
 def test_a_title_with_line_breaks_or_control_characters_still_gives_a_sendable_subject():
     from mediaman.services.mail.sending import fold_subject, validate_header_value
 
-    subject = _build_subject(_new("Glass\r\nwater\x00\t\x07  II\n"), 0)
+    week = _week()
+    week = replace(
+        week, up_next=(replace(week.up_next[0], title="Glass\r\nwater\x00\t\x07  II\n"),)
+    )
 
-    assert subject == "New this week: Glass water II"
+    subject = week_subject(week)
+
+    assert subject == "New episode: Glass water II"
     validate_header_value(fold_subject(subject), "subject")
