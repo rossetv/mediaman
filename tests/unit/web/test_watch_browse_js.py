@@ -112,6 +112,16 @@ def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_se
     assert (out["withoutTaste"], out["withoutInvite"]) == (False, False)
 
 
+def test_not_now_puts_the_invitation_aside_on_the_server_and_moves_on_to_the_next_row() -> None:
+    out = _run("inviteLater")
+    ok = out["ok"]
+    assert ok["label"] == "Not now"
+    assert (ok["put"], ok["bodies"]) == (["PUT /api/account/taste/invite"], [{"did": "later"}])
+    assert (ok["invitation"], ok["focus"], ok["opened"]) == (0, "trending", 0)
+    refused = out["refused"]
+    assert (refused["invitation"], refused["toasts"]) == (1, ["error"])
+
+
 def test_the_row_has_one_refresh_the_person_s_own_for_everyone_and_no_menu_of_batches() -> None:
     assert _run("tools") == [[0, ["Refresh my picks"], []]] * 3
 

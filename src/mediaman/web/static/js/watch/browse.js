@@ -22,6 +22,7 @@
   var RECOMMENDED_URL = '/api/watch/recommended';
   var LIBRARY_URL = '/api/watch/library/';
   var OWN_URL = '/api/watch/picks/refresh';
+  var INVITE_URL = '/api/account/taste/invite';
   var SETTINGS_HREF = '/settings#setg-general';
   var NO_KEY = 'New ones need an OpenAI key, set in Settings.';
   var NO_CLAUDE_KEY = 'New ones need a Claude key, set in Settings.';
@@ -869,8 +870,40 @@
     start.setAttribute('data-taste-checkin', '');
     start.appendChild(icon('i-play'));
     start.appendChild(el('span', null, 'Start the check-in'));
-    body.appendChild(el('div', 'rec-ci__acts')).appendChild(start);
+    var acts = body.appendChild(el('div', 'rec-ci__acts'));
+    acts.appendChild(start);
+    var later = acts.appendChild(el('button', 'btn btn--lg watch-btn--grey', 'Not now'));
+    later.type = 'button';
+    later.setAttribute('data-taste-later', '');
     return section;
+  }
+
+  /* Not now: the server keeps it, so the invitation stays away for a while, and it goes from here. */
+  function putAside(button) {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    var section = button.closest('.rec-ci');
+    button.setAttribute('aria-disabled', 'true');
+    MM.api.put(INVITE_URL, { did: 'later' }).then(function () {
+      invite = null;
+      if (!section || !section.isConnected) return;
+      var focused = section.contains(document.activeElement);
+      var after = section.nextElementSibling;
+      while (after && !after.querySelector('.row-open, .watch-row__title a')) after = after.nextElementSibling;
+      function gone() {
+        section.remove();
+        if (!focused) return;
+        var next = after && after.isConnected ? after.querySelector('.row-open, .watch-row__title a') : null;
+        if (next) core.focusSoftly(next);
+        else if (byId('main-content')) byId('main-content').focus({ preventScroll: true });
+      }
+      if (core.reduceMotion() || !section.animate) { gone(); return; }
+      var fade = section.animate([{ opacity: 1 }, { opacity: 0 }],
+        { duration: core.tokenMs('--dur', 200), easing: core.token('--ease-out', 'ease-out'), fill: 'forwards' });
+      fade.onfinish = gone;
+    }, function (err) {
+      button.removeAttribute('aria-disabled');
+      if (!loggedOut(err)) core.toast('Couldn’t put this aside. Try again.', { variant: 'error' });
+    });
   }
 
   /* For someone whose picks are here but whom mediaman does not know yet: a card at the row's end. */
@@ -1125,6 +1158,8 @@
     var own = target.closest('[data-own-refresh]');
     if (own) refreshOwn(own);
     if (target.closest('[data-taste-checkin]')) checkIn();
+    var later = target.closest('[data-taste-later]');
+    if (later) putAside(later);
   });
 
   /* The check-in is over: what asked for it goes. */

@@ -111,6 +111,7 @@ function load(opts = {}) {
     'GET /api/watch/recommended': () => Promise.resolve(recommended(opts)),
   }, opts.routes || {});
   const asked = [];
+  const bodies = [];
   const call = (method) => (url) => {
     asked.push(method + ' ' + url);
     // The page's first ask for the picks is the person's visit; it is answered as any other.
@@ -143,7 +144,7 @@ function load(opts = {}) {
     scrollY: opts.scrollY || 0,
     scrollBy(o) { scrolls.push(o); },
     UIFeedback: { toast: (message, o) => toasts.push({ message, opts: o }) },
-    MM: { api: { poll: (fn) => fn, get: call('GET'), post: call('POST'), messageOf: (e, f) => (e && e.data && e.data.message) || f } },
+    MM: { api: { poll: (fn) => fn, get: call('GET'), post: call('POST'), put: (url, body) => { bodies.push(body); return call('PUT')(url); }, messageOf: (e, f) => (e && e.data && e.data.message) || f } },
     addEventListener() {},
     removeEventListener() {},
   };
@@ -161,7 +162,7 @@ function load(opts = {}) {
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/top-picks.js', 'watch-rows.js']
     .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
-  return { ctx, doc, toasts, timers, beats, calls, asked, routes, replaced, pushed, scrolls, went, checkins };
+  return { ctx, doc, toasts, timers, beats, calls, asked, bodies, routes, replaced, pushed, scrolls, went, checkins };
 }
 
 /* Run the timers due now (the poll), in order, once each. */
@@ -704,6 +705,31 @@ const scenarios = {
       withoutTaste: rec(noTaste.doc).classList.contains('rec-ci'),
       withoutInvite: rec(nothing.doc).classList.contains('rec-ci'),
     };
+  },
+
+  // Not now on the invitation: kept on the server, then the invitation goes and the focus moves
+  // on to the next row's heading; one the server refused stays, and says so.
+  async inviteLater() {
+    const at = async (answer) => {
+      const p = load({ items: [], batches: [], invite: { state: 'unknown' }, checkin: true,
+        routes: { 'PUT /api/account/taste/invite': answer } });
+      await settle();
+      const later = rec(p.doc).querySelector('[data-taste-later]');
+      later.focus();
+      click(p.doc, later);
+      await settle();
+      const active = p.doc.activeElement;
+      return {
+        label: text(later),
+        put: p.calls.filter((c) => c.startsWith('PUT')),
+        bodies: p.bodies,
+        invitation: p.doc.querySelectorAll('.rec-ci').length,
+        focus: active === p.doc.body ? 'body' : active.getAttribute('data-row-open') || active.id || active.className,
+        toasts: p.toasts.map((t) => t.opts && t.opts.variant),
+        opened: p.checkins.length,
+      };
+    };
+    return { ok: await at(() => Promise.resolve({ state: null, auto_open: false })), refused: await at(() => Promise.reject(apiError(500, {}))) };
   },
 
   // The tools of the row and every Refresh in it.

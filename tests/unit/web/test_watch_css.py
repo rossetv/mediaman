@@ -765,3 +765,8 @@ def test_waiting_for_space_is_the_same_amber_on_the_home_strip_and_the_downloads
     assert strip and card
     assert "color: var(--g-warning-text)" in strip[1]
     assert "color: var(--g-warning-text)" in card[1]
+
+
+def test_the_check_in_invitation_s_buttons_stack_full_width_on_a_phone() -> None:
+    phone = style(".rec-ci__acts > .btn", "_watch_browse.css", "(max-width: 759.98px)")
+    assert phone["flex"] == "1 1 100%"

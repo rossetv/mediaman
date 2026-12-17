@@ -637,6 +637,8 @@
 .rec-ci__title { margin: 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 700; letter-spacing: -.02em; line-height: 1.12; text-wrap: balance; }
 .rec-ci__text { margin: 0; max-width: 52ch; font-size: 15px; line-height: 1.45; color: var(--t2); text-wrap: pretty; }
 .rec-ci__acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+/* On a phone the two buttons stack, each the width of the box. */
+@media (max-width: 759.98px) { .rec-ci__acts > .btn { flex: 1 1 100%; } }
 
 /* At the end of a row of picks, for someone mediaman does not know yet. */
 .watch-row__scroll > .rec-ci-card {
