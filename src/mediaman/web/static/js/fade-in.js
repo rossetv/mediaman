@@ -18,9 +18,33 @@
       sheet.replaceSync('@view-transition { navigation: auto; }');
       d.adoptedStyleSheets = d.adoptedStyleSheets.concat(sheet);
     } catch (e) { return; /* no sheets made in script: the page cuts in */ }
+    // Once a move off the page has begun, the opt-in stays until the page is seen to stay: Chromium
+    // readies the move's fade before pageswap, and the opt-in going in between aborts it with an
+    // error nobody can catch. The fade into the page ends as that move starts, so the drop would
+    // land just there. A move that never comes (a 204, a download, a declined prompt) or a page
+    // brought back from the back-forward cache lets it go.
+    var STAYED_MS = 2000;
+    var due = false;
+    var leaving = 0;
     function drop() {
+      due = true;
+      if (leaving) return;
+      window.removeEventListener('beforeunload', leave);
+      window.removeEventListener('pageshow', back);
       d.adoptedStyleSheets = d.adoptedStyleSheets.filter(function (s) { return s !== sheet; });
     }
+    function stay() {
+      window.clearTimeout(leaving);
+      leaving = 0;
+      if (due) drop();
+    }
+    function leave() {
+      window.clearTimeout(leaving);
+      leaving = window.setTimeout(stay, STAYED_MS);
+    }
+    function back(e) { if (e.persisted) stay(); }
+    window.addEventListener('beforeunload', leave);
+    window.addEventListener('pageshow', back);
     window.addEventListener('pagereveal', function (e) {
       if (e.viewTransition) e.viewTransition.finished.then(drop, drop);
       else drop();
