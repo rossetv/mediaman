@@ -7,7 +7,6 @@ from collections import OrderedDict
 from collections.abc import Container, Mapping
 from datetime import date
 
-from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.user_picks import (
     PICKS_LAST,
     POOL,
@@ -31,19 +30,13 @@ _SUGGESTIONS_COLS = (
 # Watch page's cards from it with ``.get(...)``; a dataclass would add ceremony
 # without removing that column coupling.
 def fetch_recommendations(conn: sqlite3.Connection, username: str) -> list[dict[str, object]]:
-    """Return **all** cached recommendations *username* may see, newest batch first: their
-    own, with ``own`` true, and the shared ones.
+    """Return **all** of *username*'s own picks, newest batch first, each with ``own`` true.
+    The shared picks once made for everyone are never among them.
 
     Returns ``dict[str, object]`` rather than a dataclass: the caller reads
-    rows with ``.get(...)`` and annotates them in place. Callers that need
-    pagination should use `fetch_recommendations_page` instead.
+    rows with ``.get(...)`` and annotates them in place.
     """
-    shared = conn.execute(
-        f"SELECT {_SUGGESTIONS_COLS} FROM suggestions WHERE {SHARED_ONLY}"
-        " ORDER BY batch_id DESC, id ASC"
-    ).fetchall()
-    rows = [{**row, "own": True} for row in fetch_picks(conn, username)]
-    rows += [{**dict(r), "own": False} for r in shared]
+    rows: list[dict[str, object]] = [{**row, "own": True} for row in fetch_picks(conn, username)]
     rows.sort(key=_batch_of, reverse=True)
     return rows
 
@@ -53,77 +46,35 @@ def _batch_of(row: dict[str, object]) -> str:
     return str(row.get("batch_id") or (created[:10] if isinstance(created, str) else ""))
 
 
-def fetch_recommendations_page(
-    conn: sqlite3.Connection,
-    *,
-    limit: int,
-    offset: int,
-) -> tuple[list[dict[str, object]], int]:
-    """Return a paginated page of the shared recommendations plus the total row count.
-
-    Pushes ``LIMIT``/``OFFSET`` into SQL so the full table is never loaded
-    into memory for a single API request.
-
-    Returns ``(rows, total)`` where *rows* is at most *limit* dicts and
-    *total* is the count of all rows matching the query.
-    """
-    total: int = conn.execute(f"SELECT COUNT(*) FROM suggestions WHERE {SHARED_ONLY}").fetchone()[0]
-    rows = conn.execute(
-        f"SELECT {_SUGGESTIONS_COLS} FROM suggestions WHERE {SHARED_ONLY} "
-        "ORDER BY batch_id DESC, id ASC "
-        "LIMIT ? OFFSET ?",
-        (limit, offset),
-    ).fetchall()
-    return [dict(r) for r in rows], total
-
-
-def _pool(
-    groups: Mapping[str, Mapping[str, list[dict[str, object]]]],
-    oldest: str,
-    levels: Mapping[tuple[str, int], int],
-    seen: Container[tuple[str, int]],
-) -> list[dict[str, object]]:
-    """The newest picks for the person, newest batch first, of the first batch and those since
-    *oldest*: none rated or marked watched, each title once, at most POOL."""
-    rows = [row for group in groups.values() for row in group["personal"]]
-    return pool_of(rows, next(iter(groups), ""), oldest, levels, seen)
-
-
 def group_into_batches(
     recommendations: list[dict[str, object]],
     today: date,
     levels: Mapping[tuple[str, int], int] | None = None,
     seen: Container[tuple[str, int]] = (),
 ) -> list[dict[str, object]]:
-    """Group recommendations by batch, newest first, every batch kept.
+    """Group the person's picks by batch, newest first, every batch kept.
 
-    A batch is ``{"id", "items"}``; its items are the
-    person's own picks followed by the shared ones. The first holds the pool of picks for
-    the person: up to POOL of the newest not yet rated or marked watched, from its own batch
-    and any within PICKS_LAST, each title once; and the latest shared ones, unless old, also
-    where those are from an earlier batch. The earlier batches keep their picks too.
-    A row without a ``batch_id`` falls back to the date of its ``created_at``.
+    A batch is ``{"id", "items"}``. The first holds the pool of picks for the person: up to
+    POOL of the newest not yet rated or marked watched, from its own batch and any within
+    PICKS_LAST, each title once. The earlier batches keep their picks too. A row without a
+    ``batch_id`` falls back to the date of its ``created_at``.
 
     *levels* are the person's ratings, and *seen* the titles they marked watched. The grouping
     of the earlier batches does not depend on them, so that a row read in parts stays whole when
     a title is rated or marked in between: a batch may be left with no items, and the row starts
     at the first with some.
     """
-    groups: OrderedDict[str, dict[str, list[dict[str, object]]]] = OrderedDict()
+    groups: OrderedDict[str, list[dict[str, object]]] = OrderedDict()
     for row in recommendations:
-        group = groups.setdefault(_batch_of(row), {"personal": [], "trending": []})
-        group["trending" if row.get("category") == "trending" else "personal"].append(row)
+        groups.setdefault(_batch_of(row), []).append(row)
 
     oldest = (today - PICKS_LAST).isoformat()
-    for latest in list(groups.values())[:1]:
-        if not latest["trending"]:
-            latest["trending"] = next(
-                (g["trending"] for bid, g in groups.items() if bid >= oldest and g["trending"]), []
-            )
-        latest["personal"] = _pool(groups, oldest, levels or {}, seen)
+    for latest in list(groups)[:1]:
+        rows = [row for group in groups.values() for row in group]
+        groups[latest] = pool_of(rows, latest, oldest, levels or {}, seen)
 
     return [
-        {"id": bid, "items": suggestible(group["personal"] + group["trending"], levels or {}, seen)}
+        {"id": bid, "items": suggestible(group, levels or {}, seen)}
         for bid, group in groups.items()
     ]
 
@@ -169,7 +120,6 @@ __all__ = [
     "POOL",
     "effective_fit",
     "fetch_recommendations",
-    "fetch_recommendations_page",
     "group_into_batches",
     "rated_titles",
     "scored_median",

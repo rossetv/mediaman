@@ -558,7 +558,7 @@ def _scan(conn, monkeypatch, films):
     plex.get_movie_items.return_value = films
     bundle = runner.PlexClientBundle(plex, ["1"], {"1": "movie"}, {"1": "Films"})
     monkeypatch.setattr(runner, "_build_plex_client", lambda *_: bundle)
-    for name in ("_read_plays", "_refresh_recommendations", "_refresh_people"):
+    for name in ("_read_plays", "_drop_adult_picks", "_refresh_people"):
         monkeypatch.setattr(engine, name, lambda *a, **k: None)
     monkeypatch.setattr(engine, "_send_newsletter", lambda **k: None)
     runner.run_scan_from_db(conn, _SECRET)

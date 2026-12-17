@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
 
 import pytest
 import requests
@@ -323,7 +322,6 @@ class TestPersonalPrompt:
         prompts.generate_personal(
             None, prompts.make_portrait([{"title": "A", "type": "movie"}], (), [bad])
         )
-        prompts.generate_trending(None, [bad])
         for call in calls:
             assert '["Old Film b"]' in call["prompt"]
 
@@ -421,32 +419,6 @@ class TestPersonalPrompt:
             None, prompts.make_portrait([{"title": "Alpha", "type": "movie"}])
         )
         assert [call["web_search"] for call in calls] == [False]
-
-
-class TestTrendingPrompt:
-    @pytest.mark.parametrize("web", [True, False])
-    def test_the_prompt_names_today_with_its_year_once(self, monkeypatch, web):
-        calls = _answering(monkeypatch)
-        monkeypatch.setattr(prompts, "is_web_search_enabled", lambda _conn: web)
-        monkeypatch.setattr(prompts, "now_utc", lambda: datetime(2026, 11, 25, 12, tzinfo=UTC))
-        prompts.generate_trending(None)
-        assert calls[0]["prompt"].startswith("Today is 25 November 2026.")
-        assert calls[0]["prompt"].count("25 November 2026") == 1
-
-    def test_last_week_is_named_in_one_form_from_monday_to_sunday(self, monkeypatch):
-        calls = _answering(monkeypatch)
-        monkeypatch.setattr(prompts, "is_web_search_enabled", lambda _conn: True)
-        monkeypatch.setattr(prompts, "now_utc", lambda: datetime(2026, 11, 25, 12, tzinfo=UTC))
-        prompts.generate_trending(None)
-        assert "The week: 16 November 2026–22 November 2026." in calls[0]["prompt"]
-
-    @pytest.mark.parametrize("web", [True, False])
-    def test_the_model_is_told_to_search_only_when_it_can(self, monkeypatch, web):
-        calls = _answering(monkeypatch)
-        monkeypatch.setattr(prompts, "is_web_search_enabled", lambda _conn: web)
-        prompts.generate_trending(None)
-        assert ("Search the web" in calls[0]["instructions"]) is web
-        assert ("You cannot search the web" in calls[0]["instructions"]) is not web
 
 
 class TestSellIt:

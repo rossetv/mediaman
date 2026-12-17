@@ -3,8 +3,6 @@ same on every call, so the provider can cache them, with what changes left to th
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import pytest
 
 from mediaman.services.openai.recommendations import mix, prompts
@@ -13,7 +11,6 @@ from mediaman.services.openai.search_assist.answers import Question
 from mediaman.services.openai.search_assist.taste import Taste
 
 SCHEMAS = {
-    "shared picks": prompts._SHARED_SCHEMA,
     "personal picks": prompts._PERSONAL_SCHEMA,
     "shared mix": mix.SHARED_SCHEMA,
     "personal mix": mix.PERSONAL_SCHEMA,
@@ -66,12 +63,6 @@ def _person(*titles):
     )
 
 
-def _trending(monkeypatch, day, previous, web):
-    monkeypatch.setattr(prompts, "is_web_search_enabled", lambda _conn: web)
-    monkeypatch.setattr(prompts, "now_utc", lambda: datetime(2026, 11, day, 12, tzinfo=UTC))
-    prompts.generate_trending(None, previous)
-
-
 def _picks(*titles):
     return [
         {"title": t, "media_type": "movie", "reason": "", "because_of": [], "year": 2001}
@@ -91,18 +82,6 @@ def _answer(text, liked):
 
 
 CALLS = {
-    "shared picks, web": (
-        "research",
-        prompts._SHARED_SCHEMA,
-        lambda mp: _trending(mp, 3, ["Quillon Bay"], True),
-        lambda mp: _trending(mp, 25, ["Marrow Lane"], True),
-    ),
-    "shared picks, no web": (
-        "research",
-        prompts._SHARED_SCHEMA,
-        lambda mp: _trending(mp, 3, ["Quillon Bay"], False),
-        lambda mp: _trending(mp, 25, ["Marrow Lane"], False),
-    ),
     "personal picks": (
         "picks",
         prompts._PERSONAL_SCHEMA,

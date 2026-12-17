@@ -89,7 +89,6 @@
       anthropic_search_model: v('anthropic_search_model'),
       anthropic_picks_effort: v('anthropic_picks_effort'),
       anthropic_search_effort: v('anthropic_search_effort'),
-      openai_web_search_enabled: v('openai_web_search_enabled'),
       // As text: an emptied field is refused, where a 0 would switch the AI off.
       ai_questions_per_day:  v('ai_questions_per_day'),
       ai_everyone_per_day:   v('ai_everyone_per_day'),

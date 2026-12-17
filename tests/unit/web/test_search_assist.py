@@ -27,7 +27,9 @@ from mediaman.services.watch_catalog import _arr, _discover, _library, _title_me
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import search_assist as repo
+from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.routes.search import assist
+from tests.helpers import factories
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.unit.web.watch.test_watch_catalog_api import DictCache
 
@@ -1590,6 +1592,18 @@ class TestTonight:
 
         assert [t for t, *_ in self._elsewhere(people["amy"], 120)] == ["Harbour"]
         assert len(self._elsewhere(people["bob"], 120)) == 4
+
+    def test_a_stored_shared_pick_is_never_offered_but_the_persons_own_is(self, people, conn):
+        today = now_utc().strftime("%Y-%m-%d")
+        factories.insert_suggestion(
+            conn, title="Shared", tmdb_id=8, category="trending", batch_id=today
+        )
+        factories.insert_user_pick(conn, "amy-secret", title="Mine", tmdb_id=9, batch_id=today)
+        conn.commit()
+
+        picks = assist._picks(conn, "amy-secret", person_marks(conn, "amy-secret"))
+
+        assert [p["title"] for p in picks] == ["Mine"]
 
     def test_tmdb_out_of_reach_is_no_error(self, amy, conn, tmdb):
         _own(conn, 1)

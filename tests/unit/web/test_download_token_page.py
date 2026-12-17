@@ -729,6 +729,39 @@ class TestYoutubeTrailerKeyValidation:
         # The malicious key must have been sanitised
         assert ctx["item"]["trailer_key"] is None
 
+    @pytest.mark.parametrize("stored", [True, False])
+    def test_an_old_link_to_a_shared_pick_still_opens_whether_or_not_the_pick_is_kept(
+        self, app_factory, conn, secret_key, templates_stub, stored
+    ):
+        sid = 9001
+        if stored:
+            sid = insert_suggestion(
+                conn,
+                title="Dune",
+                tmdb_id=42,
+                category="trending",
+                reason="Sand, spice and a slow-burning epic.",
+                created_at="2026-01-01",
+            )
+        token = generate_download_token(
+            email="test@example.com",
+            action="download",
+            title="Dune",
+            media_type="movie",
+            tmdb_id=42,
+            recommendation_id=sid,
+            secret_key=secret_key,
+        )
+        app = app_factory(download_router, conn=conn, state_extras={"templates": templates_stub})
+
+        resp = TestClient(app).get(f"/download/{token}")
+
+        assert resp.status_code == 200
+        ctx = resp.json()
+        assert (ctx["state"], ctx["item"]["title"]) == ("confirm", "Dune")
+        reason = "Sand, spice and a slow-burning epic." if stored else None
+        assert ctx["item"]["reason"] == reason
+
     def test_the_page_gets_the_stored_backdrop_and_a_whole_summary(
         self, app_factory, conn, secret_key, templates_stub
     ):

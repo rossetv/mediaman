@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import requests
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.core.audit import log_audit
@@ -41,7 +41,6 @@ from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.web.auth.middleware import get_current_admin, get_current_user
 from mediaman.web.auth.password_hash import get_user_email
 from mediaman.web.middleware.rate_limit import refusal
-from mediaman.web.repository.recommended import fetch_recommendations_page
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download.confirm import drop_arr_cache
 from mediaman.web.routes.search._seasons import (
@@ -66,28 +65,6 @@ _SHARE_TOKEN_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, max_per_d
 # TTL for share tokens minted by the share-token endpoint.  Named with the
 # unit; computed via timedelta to avoid the manual-seconds footgun.
 _SHARE_TOKEN_TTL_DAYS = 14
-
-
-_RECOMMENDED_LIMIT_DEFAULT = 50
-_RECOMMENDED_LIMIT_MAX = 200
-
-
-@router.get("/api/recommended")
-def api_recommended(
-    username: str = Depends(get_current_user),
-    limit: int = Query(default=_RECOMMENDED_LIMIT_DEFAULT, ge=1, le=_RECOMMENDED_LIMIT_MAX),
-    offset: int = Query(default=0, ge=0, le=10_000),
-) -> JSONResponse:
-    conn = get_db()
-    sliced, total = fetch_recommendations_page(conn, limit=limit, offset=offset)
-    return JSONResponse(
-        {
-            "recommendations": sliced,
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-        }
-    )
 
 
 @router.post("/api/recommended/{recommendation_id}/share-token")

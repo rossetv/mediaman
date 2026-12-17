@@ -60,17 +60,15 @@ from mediaman.scanner.phases.delete import remove_orphans
 from mediaman.scanner.phases.upsert import upsert_item as _phase_upsert_item
 from mediaman.scanner.repository.scheduled_actions import fetch_gone_library_ids
 from mediaman.services import watch_catalog
-from mediaman.services.ai.budget import AIPaused, until_text
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.infra import get_bool_setting as _get_bool_setting
 from mediaman.services.mail.newsletter import NewsletterConfigError
 from mediaman.services.mail.newsletter import send_newsletter as _send_newsletter
-from mediaman.services.openai.client import OpenAIUnavailable
-from mediaman.services.openai.recommendations.persist import (
-    prune_old_picks as _prune_old_picks,
+from mediaman.services.openai.recommendations.enrich import (
+    drop_adult_picks as _drop_adult_picks,
 )
 from mediaman.services.openai.recommendations.persist import (
-    refresh_recommendations as _refresh_recommendations,
+    prune_old_picks as _prune_old_picks,
 )
 from mediaman.services.openai.recommendations.personal import (
     refresh_people as _refresh_people,
@@ -529,16 +527,15 @@ class ScanEngine:
         self._conn.commit()
 
     def _run_post_scan_followups(self) -> None:
-        """Read people's Plex plays, refresh AI recommendations and send the newsletter.
+        """Read people's Plex plays, make their own picks and send the newsletter.
 
-        Recommendations refresh runs FIRST so the newsletter reflects
-        this week's picks rather than last week's stale batch — the
-        cards are loaded from the ``suggestions`` and ``user_picks``
-        tables that _refresh_recommendations and _refresh_people, which
-        needs the plays _read_plays brings, rewrite; people's taste
-        portraits are brought up to date just before their picks. A failure of any step
-        is logged and the next one still runs: none may abort a successful
-        scan.
+        Picks are made FIRST so the newsletter reflects this week's picks
+        rather than last week's — the cards are loaded from the
+        ``user_picks`` table that _refresh_people, which needs the plays
+        _read_plays brings, writes; stored picks TMDB holds for adult titles
+        are dropped before, and people's taste portraits are brought up to
+        date just before their picks. A failure of any step is logged and the
+        next one still runs: none may abort a successful scan.
         """
         try:
             _read_plays(self._conn, self._secret_key)
@@ -550,13 +547,9 @@ class ScanEngine:
             logger.exception("Old picks were not removed — scan results unaffected")
         if _get_bool_setting(self._conn, "suggestions_enabled", default=True):
             try:
-                _refresh_recommendations(self._conn, secret_key=self._secret_key)
-            except AIPaused as exc:
-                logger.warning("AI is paused until %s; no picks this scan", until_text(exc.until))
-            except OpenAIUnavailable:
-                pass  # the client has said why in one line
-            except Exception:  # rationale: what a model answers must never cost a scan
-                logger.exception("Recommendation generation failed — scan results unaffected")
+                _drop_adult_picks(self._conn, self._secret_key)
+            except Exception:  # rationale: what TMDB answers must never cost a scan
+                logger.exception("Adult picks were not dropped — scan results unaffected")
             try:
                 _refresh_portraits(self._conn, secret_key=self._secret_key)
             except Exception:  # rationale: what a model answers must never cost a scan

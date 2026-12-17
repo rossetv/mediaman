@@ -45,7 +45,7 @@ def root(tmp_path, monkeypatch):
     (root / "other.mkv").write_bytes(b"x")
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
     monkeypatch.setattr("mediaman.scanner.engine._send_newsletter", lambda **k: None)
-    monkeypatch.setattr("mediaman.scanner.engine._refresh_recommendations", lambda *a, **k: None)
+    monkeypatch.setattr("mediaman.scanner.engine._drop_adult_picks", lambda *a, **k: None)
     return root
 
 

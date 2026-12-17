@@ -1,6 +1,6 @@
-"""The Watch "Recommended for you" JSON: every batch reachable, picks marked with their
-library or download state, the refresh cooldown for admins only, and a 200 whatever state
-Radarr and Sonarr are in."""
+"""The Watch "Recommended for you" JSON: the person's own picks alone, every batch reachable,
+picks marked with their library or download state, and a 200 whatever state Radarr and Sonarr
+are in."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from mediaman.core.time import now_utc
 from mediaman.services import watch_catalog as catalog
 from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.recommendations.throttle import record_manual_refresh
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -30,12 +29,13 @@ from tests.unit.web.watch.test_watch_catalog_api import DictCache, FakeArr, Fake
 
 
 # A pick without a poster is left out of the row, so a pick here has one unless a test says not.
-def insert_suggestion(conn, **fields) -> int:
-    return factories.insert_suggestion(conn, **{"poster_url": "/p.jpg", **fields})
-
-
 def insert_user_pick(conn, username: str, **fields) -> int:
     return factories.insert_user_pick(conn, username, **{"poster_url": "/p.jpg", **fields})
+
+
+def insert_pick(conn, **fields) -> int:
+    """A pick of the viewer's own."""
+    return insert_user_pick(conn, "viewer", **fields)
 
 
 @pytest.fixture(autouse=True)
@@ -74,6 +74,14 @@ def admin(app_factory, conn, arr):
     return _client(app_factory, conn, "admin")
 
 
+def _held(conn, client) -> list[dict]:
+    """The picks of batch 2020-01-01 read as an older batch: the person's newest picks leave
+    out what the library holds, and these are about how a held title shows."""
+    insert_pick(conn, title="Newer", tmdb_id=999, batch_id="2020-02-01")
+    conn.commit()
+    return _get(client, batch="2020-01-01")["items"]
+
+
 def _get(client, **params) -> dict:
     resp = client.get("/api/watch/recommended", params=params)
     assert resp.status_code == 200
@@ -81,34 +89,36 @@ def _get(client, **params) -> dict:
 
 
 class TestBatches:
-    def test_the_latest_batch_is_shown_with_personal_picks_before_trending(self, viewer, conn):
-        insert_suggestion(conn, title="Trend", category="trending", batch_id="2099-01-02")
-        insert_user_pick(conn, "viewer", title="Mine", batch_id="2099-01-02")
-        insert_suggestion(conn, title="Old", batch_id="2098-12-01")
+    def test_the_latest_batch_is_shown_and_no_stored_shared_pick_is_among_it(self, viewer, conn):
+        factories.insert_suggestion(
+            conn, title="Trend", category="trending", poster_url="/p.jpg", batch_id="2020-01-02"
+        )
+        insert_pick(conn, title="Mine", batch_id="2020-01-02")
+        insert_pick(conn, title="Old", batch_id="2019-12-01")
         conn.commit()
 
         body = _get(viewer)
 
         assert body["enabled"] is True
-        assert body["batch"] == "2099-01-02"
-        assert [i["title"] for i in body["items"]] == ["Mine", "Trend"]
+        assert body["batch"] == "2020-01-02"
+        assert [i["title"] for i in body["items"]] == ["Mine"]
         # A batch is named by its id alone: the row shows the picks as one list.
-        assert body["batches"][0] == {"id": "2099-01-02"}
+        assert body["batches"][0] == {"id": "2020-01-02"}
 
     def test_every_batch_is_listed_and_reachable_not_just_the_newest_four(self, viewer, conn):
         for day in range(1, 8):
-            insert_suggestion(conn, title=f"Pick {day}", batch_id=f"2099-01-0{day}")
+            insert_pick(conn, title=f"Pick {day}", batch_id=f"2020-01-0{day}")
         conn.commit()
 
-        body = _get(viewer, batch="2099-01-01")
+        body = _get(viewer, batch="2020-01-01")
 
         assert len(body["batches"]) == 7
-        assert body["batch"] == "2099-01-01"
+        assert body["batch"] == "2020-01-01"
         assert [i["title"] for i in body["items"]] == ["Pick 1"]
-        assert body["batches"][-1]["id"] == "2099-01-01"
+        assert body["batches"][-1]["id"] == "2020-01-01"
 
     def test_an_unknown_batch_is_a_404(self, viewer, conn):
-        insert_suggestion(conn, batch_id="2099-01-01")
+        insert_pick(conn, batch_id="2020-01-01")
         conn.commit()
 
         assert viewer.get("/api/watch/recommended", params={"batch": "nope"}).status_code == 404
@@ -124,7 +134,7 @@ class TestBatches:
         )
 
     def test_when_recommendations_are_off_nothing_is_returned(self, viewer, conn):
-        insert_suggestion(conn, title="Hidden", batch_id="2099-01-01")
+        insert_pick(conn, title="Hidden", batch_id="2020-01-01")
         insert_settings(conn, suggestions_enabled="false")
         conn.commit()
 
@@ -140,15 +150,15 @@ def _add_repeating_batches(conn) -> None:
 
     def add(batch, *picks):
         for tmdb_id, title, extra in picks:
-            insert_suggestion(
+            insert_pick(
                 conn, batch_id=batch, tmdb_id=tmdb_id, title=title, **{"year": 2020, **extra}
             )
 
-    add("2099-01-05", (1, "A", {}), (2, "B", {}), (2, "B", {"category": "trending"}))
-    add("2099-01-04", (1, "A renamed", {}), (2, "B", {"media_type": "tv"}), (3, "C", {}))
-    add("2099-01-03", (1, "A", {}), (3, "C", {}))
-    add("2099-01-02", (None, "c", {"year": 2021}), (None, "D", {}), (4, "B", {}))
-    add("2099-01-01", (9, "D", {}), (1, "A", {}))
+    add("2020-01-05", (1, "A", {}), (2, "B", {}))
+    add("2020-01-04", (1, "A renamed", {}), (2, "B", {"media_type": "tv"}), (3, "C", {}))
+    add("2020-01-03", (1, "A", {}), (3, "C", {}))
+    add("2020-01-02", (None, "c", {"year": 2021}), (None, "D", {}), (4, "B", {}))
+    add("2020-01-01", (9, "D", {}), (1, "A", {}))
     conn.commit()
 
 
@@ -170,26 +180,26 @@ class TestOlderBatches:
     def test_no_title_comes_twice_and_a_batch_of_repeats_is_passed_over(self, viewer, picks):
         # A title with no id is the one of its name (years at most one apart); two ids, or a
         # film and a show, are two titles. The latest come in the order of the day.
-        latest, *older = self._walk(viewer, "2099-01-05")
+        latest, *older = self._walk(viewer, "2020-01-05")
         assert [sorted(latest), *older] == [["A", "B"], ["B", "C"], ["D", "B"]]
 
     def test_the_walk_starts_at_the_batch_chosen_and_leaves_newer_ones_out_of_it(
         self, viewer, picks
     ):
-        assert self._walk(viewer, "2099-01-03") == [["A", "C"], ["D", "B"]]
+        assert self._walk(viewer, "2020-01-03") == [["A", "C"], ["D", "B"]]
 
     def test_the_oldest_batch_has_none_to_go_on_with(self, viewer, picks):
-        assert _get(viewer, batch="2099-01-01")["next_batch"] is None
+        assert _get(viewer, batch="2020-01-01")["next_batch"] is None
 
     def test_an_unknown_start_is_a_404(self, viewer, picks):
-        resp = viewer.get("/api/watch/recommended", params={"batch": "2099-01-01", "start": "nope"})
+        resp = viewer.get("/api/watch/recommended", params={"batch": "2020-01-01", "start": "nope"})
 
         assert resp.status_code == 404
 
     def test_a_viewer_learns_no_more_of_an_older_pick_than_of_one_in_its_own_batch(
         self, viewer, picks
     ):
-        older = _get(viewer, batch="2099-01-04", start="2099-01-05")
+        older = _get(viewer, batch="2020-01-04", start="2020-01-05")
 
         assert set(older) == set(_get(viewer))
         assert set(older["items"][0]) == set(_get(viewer)["items"][0])
@@ -211,8 +221,8 @@ class TestEveryPick:
     def test_no_more_than_the_newest_hundred_are_listed(self, viewer, conn):
         for day in range(1, 4):
             for n in range(40):
-                insert_suggestion(
-                    conn, title=f"D{day} N{n}", tmdb_id=day * 100 + n, batch_id=f"2099-01-0{day}"
+                insert_pick(
+                    conn, title=f"D{day} N{n}", tmdb_id=day * 100 + n, batch_id=f"2020-01-0{day}"
                 )
         conn.commit()
 
@@ -225,8 +235,8 @@ class TestEveryPick:
     def test_the_spotlight_comes_with_the_list_and_the_older_picks_after_the_latest(
         self, viewer, conn
     ):
-        insert_suggestion(conn, title="Today", tmdb_id=1, batch_id="2099-01-02")
-        insert_suggestion(conn, title="Before", tmdb_id=2, batch_id="2099-01-01")
+        insert_pick(conn, title="Today", tmdb_id=1, batch_id="2020-01-02")
+        insert_pick(conn, title="Before", tmdb_id=2, batch_id="2020-01-01")
         conn.commit()
         _get(viewer, visit=True)
 
@@ -238,7 +248,7 @@ class TestEveryPick:
     def test_an_own_pick_the_library_now_holds_is_left_out_whatever_its_day(self, viewer, conn):
         insert_media_item(conn, id="100", plex_rating_key="100", title="Held")
         conn.execute("UPDATE media_items SET tmdb_id = 100 WHERE id = '100'")
-        insert_user_pick(conn, "viewer", title="Fresh", tmdb_id=7, batch_id="2099-01-02")
+        insert_user_pick(conn, "viewer", title="Fresh", tmdb_id=7, batch_id="2020-01-02")
         insert_user_pick(conn, "viewer", title="Held", tmdb_id=100, batch_id="2020-01-01")
         conn.commit()
 
@@ -250,8 +260,8 @@ class TestEveryPick:
 class TestOwnMarks:
     @pytest.fixture
     def rows(self, conn, viewer):
-        insert_user_pick(conn, "viewer", title="Mine", tmdb_id=5, batch_id="2099-01-02")
-        insert_suggestion(conn, title="Shared", tmdb_id=6, batch_id="2099-01-02")
+        insert_pick(conn, title="Mine", tmdb_id=5, batch_id="2020-01-02")
+        insert_pick(conn, title="Other", tmdb_id=6, batch_id="2020-01-02")
         insert_admin_user(conn, username="cian", role="viewer")
         conn.commit()
 
@@ -267,7 +277,7 @@ class TestOwnMarks:
         )
         conn.commit()
 
-    @pytest.mark.parametrize(("tmdb_id", "left"), [(5, ["Shared"]), (6, ["Mine"])])
+    @pytest.mark.parametrize(("tmdb_id", "left"), [(5, ["Other"]), (6, ["Mine"])])
     def test_a_pick_marked_watched_is_gone_the_next_time(self, viewer, conn, rows, tmdb_id, left):
         self._mark(conn, tmdb_id)
 
@@ -283,12 +293,10 @@ class TestOwnMarks:
         conn.commit()
 
         cards = [(i["title"], i["level"], i["watched"]) for i in _get(viewer)["items"]]
-        assert cards == [("Mine", None, False), ("Shared", None, False)]
+        assert sorted(cards) == [("Mine", None, False), ("Other", None, False)]
 
-    def test_a_shared_pick_carries_what_it_is_rated_by_and_an_own_one_rated_is_gone(
-        self, viewer, conn, rows
-    ):
-        for tmdb_id in (5, 6):
+    def test_a_pick_rated_is_gone(self, viewer, conn, rows):
+        for tmdb_id in (5,):
             conn.execute(
                 "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
                 " VALUES (?, 'movie', ?, 1, '2026')",
@@ -296,27 +304,26 @@ class TestOwnMarks:
             )
         conn.commit()
 
-        (shared,) = _get(viewer)["items"]
-        assert (shared["tmdb_ref"], shared["level"]) == ("tmdb-movie-6", 1)
+        assert [i["title"] for i in _get(viewer)["items"]] == ["Other"]
 
 
 class TestCards:
     def test_a_pick_carries_its_ref_reason_and_proxied_poster(self, viewer, conn):
-        rec_id = insert_suggestion(
+        rec_id = insert_pick(
             conn,
             title="Arrival",
             year=2016,
             tmdb_id=100,
             reason="Because you like quiet sci-fi",
             poster_url="https://image.tmdb.org/t/p/w500/abc.jpg",
-            batch_id="2099-01-01",
+            batch_id="2020-01-01",
         )
         conn.commit()
 
         (item,) = _get(viewer)["items"]
 
-        assert item["rec_id"] == rec_id
-        assert item["ref"] == f"rec-{rec_id}"
+        assert item["rec_id"] is None
+        assert item["ref"] == f"pick-{rec_id}"
         assert item["reason"] == "Because you like quiet sci-fi"
         assert item["kind"] == "movie"
         assert item["tmdb_id"] == 100
@@ -326,10 +333,8 @@ class TestCards:
         assert item["download_state"] is None
 
     def test_a_pick_without_a_poster_is_left_out_of_the_row(self, viewer, conn):
-        insert_suggestion(conn, title="Bare", tmdb_id=200, poster_url=None, batch_id="2099-01-01")
-        insert_suggestion(
-            conn, title="Shown", tmdb_id=201, poster_url="/s.jpg", batch_id="2099-01-01"
-        )
+        insert_pick(conn, title="Bare", tmdb_id=200, poster_url=None, batch_id="2020-01-01")
+        insert_pick(conn, title="Shown", tmdb_id=201, poster_url="/s.jpg", batch_id="2020-01-01")
         conn.commit()
 
         assert [i["title"] for i in _get(viewer)["items"]] == ["Shown"]
@@ -340,7 +345,7 @@ class TestCards:
         cache = DictCache()
         cache.store[_discover._details_key("movie", 202)] = {"poster_url": "/held.jpg"}
         monkeypatch.setattr(_discover, "_cache", lambda: cache)
-        insert_suggestion(conn, title="Held", tmdb_id=202, poster_url=None, batch_id="2099-01-01")
+        insert_pick(conn, title="Held", tmdb_id=202, poster_url=None, batch_id="2020-01-01")
         conn.commit()
 
         (item,) = _get(viewer)["items"]
@@ -348,7 +353,7 @@ class TestCards:
         assert item["poster_url"] == "/api/watch/img/tmdb/w342/held.jpg"
 
     def test_a_pick_title_with_markup_comes_back_as_it_was_stored(self, viewer, conn):
-        insert_suggestion(conn, title="<!--<script>", tmdb_id=101, batch_id="2099-01-01")
+        insert_pick(conn, title="<!--<script>", tmdb_id=101, batch_id="2020-01-01")
         conn.commit()
 
         (item,) = _get(viewer)["items"]
@@ -358,10 +363,10 @@ class TestCards:
     def test_a_pick_the_library_holds_uses_the_library_ref(self, viewer, conn):
         insert_media_item(conn, id="100", plex_rating_key="100", title="Arrival")
         conn.execute("UPDATE media_items SET tmdb_id = 100 WHERE id = '100'")
-        insert_suggestion(conn, title="Arrival", tmdb_id=100, batch_id="2099-01-01")
+        insert_pick(conn, title="Arrival", tmdb_id=100, batch_id="2020-01-01")
         conn.commit()
 
-        (item,) = _get(viewer)["items"]
+        (item,) = _held(conn, viewer)
 
         assert (item["ref"], item["in_library"], item["library_ref"]) == (
             "movie-100",
@@ -374,12 +379,12 @@ class TestCards:
         for key, tmdb_id in (("42", 11), ("43", 12)):
             insert_media_item(conn, id=key, plex_rating_key=key, title=f"Film {key}")
             conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (tmdb_id, key))
-            insert_suggestion(conn, title=f"Film {key}", tmdb_id=tmdb_id, batch_id="2099-01-01")
-        insert_suggestion(conn, title="Elsewhere", tmdb_id=13, batch_id="2099-01-01")
+            insert_pick(conn, title=f"Film {key}", tmdb_id=tmdb_id, batch_id="2020-01-01")
+        insert_pick(conn, title="Elsewhere", tmdb_id=13, batch_id="2020-01-01")
         conn.commit()
         mark_watched(conn, "viewer", [MarkTarget("42", "42", None, 0)], now_utc())
 
-        items = {i["title"]: i for i in _get(viewer)["items"]}
+        items = {i["title"]: i for i in _held(conn, viewer)}
 
         assert {t: (i["watched"], i["mark_key"]) for t, i in items.items()} == {
             "Film 42": (True, "42"),
@@ -391,11 +396,11 @@ class TestCards:
         for key in ("42", "43"):
             insert_media_item(conn, id=key, plex_rating_key=key, title=f"Film {key}")
             conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (int(key), key))
-            insert_suggestion(conn, title=f"Film {key}", tmdb_id=int(key), batch_id="2099-01-01")
+            insert_pick(conn, title=f"Film {key}", tmdb_id=int(key), batch_id="2020-01-01")
         execute_at = (now_utc() + timedelta(days=3)).isoformat()
         insert_scheduled_action(conn, media_item_id="42", execute_at=execute_at)
 
-        items = {i["title"]: i for i in _get(viewer)["items"]}
+        items = {i["title"]: i for i in _held(conn, viewer)}
 
         assert set(items) == {"Film 42", "Film 43"}
         assert not any({"leaving_days", "keep_id"} & i.keys() for i in items.values())
@@ -407,7 +412,7 @@ class TestCards:
             conn, id="1", plex_rating_key="1", title="The Thing", file_path="/m/The Thing (1982)/f"
         )
         arr.movies.append({"tmdbId": 60935, "title": "The Thing", "hasFile": True})
-        insert_suggestion(conn, title="The Thing", year=2011, tmdb_id=60935, batch_id="2099-01-01")
+        insert_pick(conn, title="The Thing", year=2011, tmdb_id=60935, batch_id="2020-01-01")
         conn.commit()
 
         (item,) = _get(viewer)["items"]
@@ -428,12 +433,10 @@ class TestCards:
             show_rating_key="9",
         )
         conn.execute("UPDATE media_items SET tmdb_id = 95396 WHERE id = '55'")
-        insert_suggestion(
-            conn, title="Severance", media_type="tv", tmdb_id=95396, batch_id="2099-01-01"
-        )
+        insert_pick(conn, title="Severance", media_type="tv", tmdb_id=95396, batch_id="2020-01-01")
         conn.commit()
 
-        (item,) = _get(viewer)["items"]  # no TMDB token is set: still a 200
+        (item,) = _held(conn, viewer)  # no TMDB token is set: still a 200
 
         assert (item["in_library"], item["library_ref"]) == (True, "show-9")
 
@@ -450,9 +453,9 @@ class TestCards:
             return []
 
         monkeypatch.setattr(watch_library, "library_movies", library_movies)
-        insert_suggestion(conn, title="Pick", tmdb_id=100, batch_id="2099-01-01")
         insert_settings(conn, plex_libraries='["1"]')
         insert_admin_user(conn, username="viewer", role="viewer")
+        insert_pick(conn, title="Pick", tmdb_id=100, batch_id="2020-01-01")
         conn.commit()
         client = TestClient(app_factory(recommended_api.router, catalog_api.router, conn=conn))
         client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "viewer"))
@@ -463,17 +466,17 @@ class TestCards:
         assert reads == [["1"]]
 
     def test_a_pick_without_a_tmdb_id_still_gets_a_card(self, viewer, conn):
-        insert_suggestion(conn, title="No Id", tmdb_id=None, batch_id="2099-01-01")
+        insert_pick(conn, title="No Id", tmdb_id=None, batch_id="2020-01-01")
         conn.commit()
 
         (item,) = _get(viewer)["items"]
 
         assert (item["title"], item["tmdb_id"]) == ("No Id", None)
-        assert item["ref"].startswith("rec-")
+        assert item["ref"].startswith("pick-")
 
     def test_a_pick_radarr_is_fetching_shows_its_state(self, viewer, conn, arr):
         arr.add_movie(100, "Arrival")
-        insert_suggestion(conn, title="Arrival", tmdb_id=100, batch_id="2099-01-01")
+        insert_pick(conn, title="Arrival", tmdb_id=100, batch_id="2020-01-01")
         conn.commit()
 
         (item,) = _get(viewer)["items"]
@@ -483,9 +486,7 @@ class TestCards:
     @pytest.mark.parametrize("media_type", ["movie", "tv"])
     def test_a_down_arr_stack_still_answers_200_without_badges(self, viewer, conn, arr, media_type):
         arr.down = True
-        insert_suggestion(
-            conn, title="Pick", media_type=media_type, tmdb_id=200, batch_id="2099-01-01"
-        )
+        insert_pick(conn, title="Pick", media_type=media_type, tmdb_id=200, batch_id="2020-01-01")
         conn.commit()
 
         (item,) = _get(viewer)["items"]
@@ -504,8 +505,8 @@ class TestCards:
             _arr.arr_build, "build_sonarr_from_db", lambda *_a: reads.append("sonarr") or arr
         )
         arr.add_movie(100, "Arrival")
-        insert_suggestion(conn, title="Arrival", tmdb_id=100, batch_id="2099-01-01")
-        insert_suggestion(conn, title="Show", media_type="tv", tmdb_id=200, batch_id="2099-01-01")
+        insert_pick(conn, title="Arrival", tmdb_id=100, batch_id="2020-01-01")
+        insert_pick(conn, title="Show", media_type="tv", tmdb_id=200, batch_id="2020-01-01")
         conn.commit()
 
         items = _get(viewer)["items"]
@@ -518,22 +519,22 @@ class TestCards:
     def test_a_pick_sent_for_download_that_radarr_no_longer_tracks_loses_the_mark(
         self, viewer, conn, arr
     ):
-        rec_id = insert_suggestion(
-            conn, title="Gone", tmdb_id=300, downloaded_at="2099-01-01", batch_id="2099-01-01"
+        rec_id = insert_pick(
+            conn, title="Gone", tmdb_id=300, downloaded_at="2020-01-01", batch_id="2020-01-01"
         )
         conn.commit()
 
         (item,) = _get(viewer)["items"]
 
         assert item["download_state"] is None
-        row = conn.execute("SELECT downloaded_at FROM suggestions WHERE id = ?", (rec_id,))
+        row = conn.execute("SELECT downloaded_at FROM user_picks WHERE id = ?", (rec_id,))
         assert row.fetchone()[0] is None
 
     def test_a_view_outdated_by_an_invalidate_does_not_clear_the_mark(
         self, viewer, conn, arr, monkeypatch
     ):
-        rec_id = insert_suggestion(
-            conn, title="Sent", tmdb_id=300, downloaded_at="2099-01-01", batch_id="2099-01-01"
+        rec_id = insert_pick(
+            conn, title="Sent", tmdb_id=300, downloaded_at="2020-01-01", batch_id="2020-01-01"
         )
         conn.commit()
         real = catalog.arr_view
@@ -548,48 +549,27 @@ class TestCards:
         (item,) = _get(viewer)["items"]
 
         assert item["download_state"] == "queued"
-        row = conn.execute("SELECT downloaded_at FROM suggestions WHERE id = ?", (rec_id,))
-        assert row.fetchone()[0] == "2099-01-01"
+        row = conn.execute("SELECT downloaded_at FROM user_picks WHERE id = ?", (rec_id,))
+        assert row.fetchone()[0] == "2020-01-01"
 
     def test_with_radarr_down_a_pick_sent_for_download_still_shows_queued(self, viewer, conn, arr):
         arr.down = True
-        rec_id = insert_suggestion(
-            conn, title="Sent", tmdb_id=300, downloaded_at="2099-01-01", batch_id="2099-01-01"
+        rec_id = insert_pick(
+            conn, title="Sent", tmdb_id=300, downloaded_at="2020-01-01", batch_id="2020-01-01"
         )
         conn.commit()
 
         (item,) = _get(viewer)["items"]
 
         assert item["download_state"] == "queued"
-        row = conn.execute("SELECT downloaded_at FROM suggestions WHERE id = ?", (rec_id,))
-        assert row.fetchone()[0] == "2099-01-01"
+        row = conn.execute("SELECT downloaded_at FROM user_picks WHERE id = ?", (rec_id,))
+        assert row.fetchone()[0] == "2020-01-01"
 
 
-class TestRefresh:
-    def test_a_viewer_gets_no_refresh_block(self, viewer, conn):
-        insert_suggestion(conn, batch_id="2099-01-01")
+class TestNoSharedRefresh:
+    @pytest.mark.parametrize("on", ["true", "false"])
+    def test_an_admin_is_told_of_no_refresh_of_shared_picks(self, admin, conn, on):
+        insert_settings(conn, suggestions_enabled=on)
         conn.commit()
 
-        assert "refresh" not in _get(viewer)
-
-    def test_an_admin_sees_the_refresh_available_when_not_on_cooldown(self, admin):
-        refresh = _get(admin)["refresh"]
-
-        assert refresh == {"available": True, "next_available_at": None, "running": False}
-
-    def test_an_admin_sees_the_cooldown_end_after_a_recent_refresh(self, admin, conn):
-        record_manual_refresh(conn, now_utc() - timedelta(hours=1))
-
-        refresh = _get(admin)["refresh"]
-
-        assert refresh["available"] is False
-        assert refresh["next_available_at"] > now_utc().isoformat()
-
-    def test_an_admin_still_gets_the_block_when_recommendations_are_off(self, admin, conn):
-        insert_settings(conn, suggestions_enabled="false")
-        conn.commit()
-
-        body = _get(admin)
-
-        assert body["enabled"] is False
-        assert "refresh" in body
+        assert "refresh" not in _get(admin)
