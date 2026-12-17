@@ -50,7 +50,7 @@ STATES = (
     "ai_budget_near",  # this month's AI spending at 85% of its cap: admins are warned
     "picks",  # amy's own picks, some made since her last visit, and an older shared batch
     "picks_pool",  # ... and older ones, 44 in all over four batches: the row shows the newest 40
-    "home",  # as picks, amy part way through films, some left long ago, and an ask come in
+    "home",  # as picks, amy part way through films, some left long ago, an ask come in, two on their way
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
     "taste_updating",  # ... and a new one of amy's being made from a note she just wrote
     "taste_held",  # ... and a note of amy's that waits for its update until the hour is up
@@ -1181,8 +1181,9 @@ def _progress(
 
 def _home(conn: sqlite3.Connection, world: World) -> None:
     """amy's picks as in picks; she played Midnight at the Orchard this morning, is part way
-    through three more films, and asked for Quiet Engines, which came in yesterday. A film she
-    only opened and a show she left a month ago are not up next."""
+    through three more films, and asked for Quiet Engines, which came in yesterday, and for
+    Tallow Hill and Marrow again, which are on their way. A film she only opened and a show she
+    left a month ago are not up next."""
     _picks(conn, world)
     titles = keys()
     _progress(conn, titles["Midnight at the Orchard"], None, "2026-12-12T09:00:00", done=0.4)
@@ -1205,6 +1206,16 @@ def _home(conn: sqlite3.Connection, world: World) -> None:
         " VALUES (?, 'movie', ?, ?)",
         (user, 5000 + quiet, _at("2026-12-10T18:00:00").isoformat()),
     )
+    # The row of what a person asked for reads the request the app keeps to tell them it came.
+    conn.execute(
+        "INSERT INTO download_notifications (email, title, media_type, tmdb_id, service,"
+        " notified, created_at, username) VALUES ('', 'Quiet Engines', 'movie', ?, 'radarr', 1,"
+        " ?, 'amy')",
+        (5000 + quiet, _at("2026-12-10T18:00:00").isoformat()),
+    )
+    download(conn, world, "Tallow Hill", "queued")
+    download(conn, world, "Marrow", "queued")
+    download(conn, world, "Marrow", "downloading", 40)
 
 
 _POOL_WORDS = (

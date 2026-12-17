@@ -132,7 +132,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
       ['button', { class: 'profile-btn', id: 'profile' }]]]));
   doc.body.appendChild(build(doc, ['div', { id: 'watch-page' },
     ['div', { id: 'watch-veil' }],
-    ['div', { id: 'watch-browse' }, ['div', { id: 'watch-downloading' }]],
+    ['div', { id: 'watch-browse' }],
     ['section', { id: 'watch-results' }],
     ['script', { id: 'watch-page-data' }, JSON.stringify(data)]]));
   const $ = (id) => doc.getElementById(id);

@@ -10,12 +10,13 @@ const v8 = require('v8');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom');
 
 // The words the page shares for a download in each state.
-const { label } = (() => {
+const SHARED = (() => {
   const c = { document: { getElementById: () => null }, window: {} };
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../../../src/mediaman/web/static/js/core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../../../src/mediaman/web/static/js/downloading.js'), 'utf8'), c);
   return c.window.MM.downloading;
 })();
+const { label } = SHARED;
 
 const WEB = path.resolve(__dirname, '../../../../src/mediaman/web');
 const JS = path.join(WEB, 'static/js');
@@ -306,7 +307,7 @@ function load(opts = {}) {
       person: () => new Promise(() => {}) };
   };
   const run = () => {
-    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? 'watch/play-on.js' : [], opts.languages ? 'watch/languages.js' : [], 'watch/detail.js')
+    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? 'watch/play-on.js' : [], opts.languages ? 'watch/languages.js' : [], opts.downloads ? 'watch/downloading.js' : [], 'watch/detail.js')
       .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
     explore();
     ctx.MMWatch.address.start();
@@ -1653,11 +1654,10 @@ const scenarios = {
   // A title still looked for: what the row of downloads says of it, and as that changes.
   async lookedFor() {
     const queued = { '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'queued', answered: true }) }) };
-    const p = load({ routes: queued });
+    const p = load({ routes: queued, downloads: true });
     let tell;
     let state = { items: [{ ref: 'tmdb-movie-77', state: 'searching', line: '' }, { ref: 'tmdb-movie-78', state: 'stuck', line: 'x' }] };
-    p.ctx.MM.downloading = { label, last: () => state, subscribe(fn) { tell = fn; } };
-    p.ctx.MMWatch.downloading = { line: (item) => 'Nothing found yet · ' + item.line };
+    p.ctx.MM.downloading = Object.assign({}, SHARED, { last: () => state, subscribe(fn) { tell = fn; } });
     p.run();
     tell();
     await openCard(p, 'tmdb-movie-77');

@@ -1436,6 +1436,13 @@ class TestPosterTmdbBackdrop:
 
         assert (r.status_code, r.headers["location"]) == (302, "/api/watch/img/tmdb/w780/back.jpg")
 
+    def test_a_middle_width_backdrop_is_sent_to_the_tmdb_size_that_covers_it(self, ask):
+        self._item(ask, id="700", tmdb_id=42)
+
+        r, _asked = ask("700", details={"backdrop_url": self._IMAGE}, query="&w=960")
+
+        assert (r.status_code, r.headers["location"]) == (302, self._IMAGE)
+
     def test_a_full_width_backdrop_is_sent_to_tmdb_s_full_size(self, ask):
         self._item(ask, id="700", tmdb_id=42)
 

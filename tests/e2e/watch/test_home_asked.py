@@ -1,0 +1,44 @@
+"""The home's row of what a person asked for, in Chromium and WebKit: what came is in it, and the
+line under its heading names what is still on its way."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+
+pytestmark = [pytest.mark.e2e]
+
+_ROW = """() => {
+  const row = document.querySelector('.asked-row');
+  const way = row.querySelector('.asked-way');
+  return {
+    titles: [...row.querySelectorAll('.watch-card__title')].map((n) => n.textContent.trim()),
+    way: way.hidden ? null : way.textContent.trim(),
+    label: way.getAttribute('aria-label'),
+  };
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["home"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_what_she_asked_for_is_there_and_what_is_on_its_way_is_named(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{watch_state.url}/")
+        page.wait_for_selector(".asked-row .asked-way:not([hidden])")
+        row = page.evaluate(_ROW)
+
+        assert "Quiet Engines" in row["titles"]
+        assert row["way"] == "2 on their way: Marrow, Tallow Hill"
+        assert row["label"] == "2 on their way, see Downloading"
+    finally:
+        capture.close(page)

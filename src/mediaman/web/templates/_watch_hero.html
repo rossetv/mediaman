@@ -13,10 +13,10 @@
 {% if art.backdrop_url %}
 {% set own_art = art.backdrop_url.startswith('/api/poster/') %}
 {% set art_joiner = '&' if '?' in art.backdrop_url else '?' %}
-{# Our own backdrop comes at the two widths the route serves, and a phone's screen is covered by the narrower. #}
-<img class="watch-banner__bg watch-banner__bg--art" src="{{ art.backdrop_url }}"{% if own_art %} srcset="{{ art.backdrop_url ~ art_joiner }}w=1280 1280w, {{ art.backdrop_url ~ art_joiner }}w=1920 1920w" sizes="100vw"{% endif %} alt="" fetchpriority="high" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-wide-art data-broken-on-error>
+{# Our own backdrop comes at the route's widths up to 1280, which even a wide or dense screen takes: under the lead's shade a wider one would only load slower. #}
+<img class="watch-banner__bg watch-banner__bg--art" src="{{ art.backdrop_url }}"{% if own_art %} srcset="{{ art.backdrop_url ~ art_joiner }}w=640 640w, {{ art.backdrop_url ~ art_joiner }}w=960 960w, {{ art.backdrop_url ~ art_joiner }}w=1280 1280w" sizes="100vw"{% endif %} alt="" fetchpriority="high" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-wide-art data-broken-on-error>
 {# The same picture, at the same addresses so one download serves both, blurred and darkened, seen only as the page signs in or out: only its opacity moves, so the blur is drawn once. #}
-<img class="mm-bg-blur" src="{{ art.backdrop_url }}"{% if own_art %} srcset="{{ art.backdrop_url ~ art_joiner }}w=1280 1280w, {{ art.backdrop_url ~ art_joiner }}w=1920 1920w" sizes="100vw"{% endif %} alt="" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-broken-on-error>{% endif %}
+<img class="mm-bg-blur" src="{{ art.backdrop_url }}"{% if own_art %} srcset="{{ art.backdrop_url ~ art_joiner }}w=640 640w, {{ art.backdrop_url ~ art_joiner }}w=960 960w, {{ art.backdrop_url ~ art_joiner }}w=1280 1280w" sizes="100vw"{% endif %} alt="" decoding="async"{% if art.next_backdrop_url %} data-next-src="{{ art.next_backdrop_url }}"{% endif %} data-broken-on-error>{% endif %}
 {# Lazy and hidden until no backdrop loads that is a wide picture, so the browser only then asks for the poster. #}
 {% if art.poster_url %}
 {% set joiner = '&' if '?' in art.poster_url else '?' %}
@@ -59,7 +59,7 @@
 <article class="watch-card watch-lead__th">
   <a class="watch-lead__go" href="{{ item.href }}" data-lead="{{ i }}" data-title-ref="{{ item.ref }}" data-title="{{ item.title }}"{% if item.kind %} data-kind="{{ item.kind }}"{% endif %}{% if current %} aria-current="true"{% endif %} aria-label="{{ item.title }}{% if item.dock_line %}, {{ item.dock_line }}{% endif %}{{ ', in the lead' if current else ', show it in the lead' }}">
     <span class="watch-lead__pic" data-tint="{{ tint(item.title) }}">
-      {% if item.backdrop_url %}{% set at = item.backdrop_url ~ ('&' if '?' in item.backdrop_url else '?') %}<img src="{{ at }}w=640" srcset="{{ at }}w=640 640w, {{ at }}w=1280 1280w" sizes="(max-width: 599.98px) 64vw, 280px" alt=""{% if i > 3 %} loading="lazy"{% endif %} decoding="async" data-broken-on-error>{% endif %}
+      {% if item.backdrop_url %}{% set at = item.backdrop_url ~ ('&' if '?' in item.backdrop_url else '?') %}<img src="{{ at }}w=640" srcset="{{ at }}w=640 640w, {{ at }}w=960 960w" sizes="(max-width: 599.98px) 64vw, clamp(200px, 17vw, 280px)" alt=""{% if i > 1 %} loading="lazy"{% endif %} decoding="async" data-broken-on-error>{% endif %}
       {% if item.progress_pct %}<progress class="watch-bar" max="100" value="{{ item.progress_pct }}" aria-hidden="true"></progress>{% endif %}
     </span>
     <span class="watch-lead__text"><b>{{ item.title }}</b>{% if item.dock_line %}<span>{{ item.dock_line }}</span>{% endif %}</span>

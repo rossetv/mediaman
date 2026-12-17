@@ -189,9 +189,15 @@ class TestWidths:
 
     @pytest.mark.parametrize(
         ("asked", "width"),
-        [("&w=300", "640"), ("&w=640", "640"), ("&w=641", "1280"), ("&w=1300", "1920")],
+        [
+            ("&w=300", "640"),
+            ("&w=640", "640"),
+            ("&w=641", "960"),
+            ("&w=961", "1280"),
+            ("&w=1300", "1920"),
+        ],
     )
-    def test_a_backdrop_is_asked_of_plex_at_640_1280_or_1920(self, client, plex, asked, width):
+    def test_a_backdrop_is_asked_of_plex_at_640_960_1280_or_1920(self, client, plex, asked, width):
         assert _get(client, "&kind=art" + asked).status_code == 200
         assert plex.asked()["width"] == width
         assert plex.asked()["height"] == str(int(width) * 9 // 16)

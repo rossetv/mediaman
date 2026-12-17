@@ -1663,7 +1663,7 @@ def test_a_title_still_looked_for_says_so_as_its_card_does() -> None:
         "redrawn": False,  # nothing new: an open menu stays
         "stuck": [
             "Looking for a copy",
-            "Nothing found yet · next attempt in ~4h. Follow it in Downloading.",
+            "Looking for a copy · next attempt in ~4h. Follow it in Downloading.",
         ],
         "queued": queued,
         "other": queued,
