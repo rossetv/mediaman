@@ -103,11 +103,10 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 .tp-mix__key i { flex: none; align-self: flex-start; width: 9px; height: 9px; margin-top: calc((1lh - 9px) / 2); border-radius: 3px; background: color-mix(in srgb, var(--t1) var(--o), var(--s2)); }
 .tp-mix__key b { flex: none; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
 .tp-mix__key button.is-lit { color: var(--t1); }
-/* A finger's height each, so the key's lines stand a little apart on a touch screen; the bar's
-   own reach goes up, clear of the key. */
+/* On a touch screen each line of the key is a finger's height; the bar's own reach goes up, clear
+   of the key. */
 @media (pointer: coarse) {
   .tp-mix__seg::after { inset: -22px 0 -8px; }
-  .tp-mix__key { row-gap: 2px; }
   .tp-mix__key button { min-height: 44px; padding-block: 13px; }
 }
 
