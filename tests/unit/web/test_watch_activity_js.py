@@ -299,9 +299,9 @@ def test_the_arrow_keys_move_a_graph_s_crosshair_from_reading_to_reading():
 
 
 def test_a_period_on_its_way_or_failed_says_so_over_the_graph():
-    out = _plain("waits")
+    out = _run("waits")
     assert out["loading"] == "Loading the last hour…"
-    assert out["failed"] == "Can’t load the last hour · trying again"
+    assert out["failed"] == "Can’t load the last hour\u00a0·\u00a0trying again"
 
 
 def test_another_period_fades_in_once_and_nothing_is_eased_from_the_old_graph():
@@ -413,17 +413,17 @@ def test_a_paint_that_throws_shows_the_graphs_broken_logs_once_and_the_asking_go
 
 
 def test_a_401_handed_back_stops_the_asking_and_says_signed_out_not_unreachable():
-    out = _plain("signedOut")
+    out = _run("signedOut")
     assert (out["asked"], out["waiting"]) == (0, 0)
-    assert out["foot"] == "Signed out · sign in again to see it live"
+    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again to see it live"
     assert out["graph"] is True  # what was drawn stays; no failure screen over it
 
 
 def test_a_401_before_anything_has_come_takes_the_skeleton_down_and_says_signed_out():
-    out = _plain("signedOutFirst")
+    out = _run("signedOutFirst")
     assert out["skeleton"] is False
     assert out["say"].startswith("Signed out")
-    assert out["foot"] == "Signed out · sign in again to see it live"
+    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again to see it live"
 
 
 def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and_after():
