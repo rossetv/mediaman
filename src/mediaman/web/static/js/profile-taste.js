@@ -123,6 +123,7 @@
       return { title: 'Updated from what you wrote', sub: moved && moved.length ? '' : 'The wording changed; your styles kept their places.' };
     }
     if (strip.state === 'stalled') return { title: 'Couldn’t update this time', sub: 'Your words are saved. mediaman tries again after the next library scan.' };
+    if (strip.state === 'held') return { title: 'Your portrait updates later', sub: heldWords(strip.held) + ' What you said counts in your picks and searches already.' };
     return { title: 'Saved. Your words count in your picks and searches from now.', sub: heldWords(strip.held) };
   }
 
@@ -236,6 +237,9 @@
     } else if (wasUpdating) {
       setStrip({ state: 'stalled' });
       say('Your portrait couldn’t be updated this time.');
+    } else if (!before && !strip && data.held) {
+      // A rewrite asked for on an earlier visit and put off: why, and when the next can run.
+      setStrip({ state: 'held', held: data.held });
     } else {
       drawWas();
     }

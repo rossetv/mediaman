@@ -64,8 +64,8 @@
 .tp-status-slot:empty { display: none; }
 .tp-status { display: flex; align-items: center; gap: 12px; margin-top: 4px; padding: 10px 10px 10px 12px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--purple) 10%, var(--s1)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent); animation: watch-ask-rise var(--dur) var(--ease-out) backwards; }
 .tp-status > .ask__orb { flex: none; width: 28px; height: 28px; margin: 0; border-radius: 9px; font-size: 13px; }
-.tp-status:is([data-state="stalled"], [data-state="refused"]) { background: var(--s1); box-shadow: inset 0 0 0 1px var(--hair-strong); }
-.tp-status:is([data-state="stalled"], [data-state="refused"]) > .ask__orb { background: var(--s3); box-shadow: none; color: var(--t2); }
+.tp-status:is([data-state="stalled"], [data-state="refused"], [data-state="held"]) { background: var(--s1); box-shadow: inset 0 0 0 1px var(--hair-strong); }
+.tp-status:is([data-state="stalled"], [data-state="refused"], [data-state="held"]) > .ask__orb { background: var(--s3); box-shadow: none; color: var(--t2); }
 .tp-status__words { flex: 1; min-width: 0; }
 .tp-status__words > b { display: block; font-size: 14px; font-weight: 600; }
 .tp-status__words > span { display: block; margin-top: 1px; font-size: 13px; line-height: 1.4; color: var(--t2); }

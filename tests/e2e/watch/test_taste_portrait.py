@@ -117,6 +117,18 @@ def test_a_portrait_new_to_the_person_says_what_moved_from_the_one_before(
         capture.close(page)
 
 
+@pytest.mark.parametrize("watch_state", ["taste_held"], indirect=True)
+def test_a_rewrite_put_off_before_the_page_opened_says_why_and_when_the_next_can_run(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "390", "amy", "/profile/taste", checkin=False)
+    try:
+        status = _shown(page).locator("#tp-status")
+        expect(status).to_contain_text("at most once an hour, so the next can start at")
+    finally:
+        capture.close(page)
+
+
 @pytest.mark.parametrize("watch_state", ["taste_updating"], indirect=True)
 def test_a_rewrite_is_followed_past_three_minutes_and_says_it_is_taking_longer(
     browser: Any, watch_state: WatchApp
