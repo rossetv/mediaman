@@ -109,9 +109,9 @@ def test_the_server_draws_the_meter_as_space_js_redraws_it(stats) -> None:
 def test_the_meter_reads_what_is_available() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
     html = str(env.get_template("_watch_space.html").module.meter(_stats()))
-    assert ">1.17 TB<" in html and " available<" in html
+    assert ">1.17&nbsp;TB<" in html and " available<" in html
     assert (
-        'aria-label="Storage: 1.17 TB available of 1.6 TB: 45 GB free and 1.16 TB reclaimable"'
+        'aria-label="Storage: 1.17&nbsp;TB available of 1.6&nbsp;TB: 45&nbsp;GB free and 1.16&nbsp;TB reclaimable"'
         in html
     )
 
