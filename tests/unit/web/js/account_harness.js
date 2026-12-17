@@ -425,7 +425,7 @@ const scenarios = {
     }
     return {
       play: [await hub([signIn('amy', -1), event('marlowe', -2, { action: 'play', finished: true, action_label: 'finished' })], null),
-        'marlowe finished Interstellar ·\u00a0' + clock(at(-2))],
+        'marlowe finished Interstellar\u00a0\u00b7 ' + clock(at(-2))],
       down: await hub([], [['plex', 'err'], ['openai', 'err'], ['sonarr', 'warn'], ['radarr', 'off']]),
       oneDown: await hub([signIn('amy', -1)], [['plex', 'ok'], ['sonarr', 'err'], ['sonarr', 'err']]),
       refused: await hub([], [['plex', 'err'], ['sonarr', 'err is-refused'], ['openai', 'err is-refused'], ['radarr', 'ok']]),

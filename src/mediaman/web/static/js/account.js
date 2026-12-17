@@ -954,7 +954,7 @@
   function devicesSay(sessions, tvs) {
     var n = sessions.count(), t = tvs.count();
     if (n === null) return '';
-    return n + (n === 1 ? ' sign-in' : ' sign-ins') + (t ? ' ·\u00a0' + t + (t === 1 ? ' TV' : ' TVs') : '');
+    return n + (n === 1 ? ' sign-in' : ' sign-ins') + (t ? '\u00a0\u00b7 ' + t + (t === 1 ? ' TV' : ' TVs') : '');
   }
 
   function initLogout() {
@@ -990,7 +990,7 @@
   // The server's labels that read as a verb before a title; the others follow the title.
   var VERBS = ['downloaded', 're-downloaded', 'deleted', 'kept', 'scheduled'];
 
-  // "marlowe finished Interstellar · 21:04", the dot held to the time by a no-break space so a wrapped line never ends on it. A security event is named by its title, and an event whose
+  // "marlowe finished Interstellar · 21:04", the dot held to the words before it by a no-break space so a wrapped line never starts on it. A security event is named by its title, and an event whose
   // label is no verb as "Title: label".
   function eventLine(item, me) {
     var name = item.who && item.who.name;
@@ -1002,7 +1002,7 @@
     else words = item.line_title + ': ' + verb;
     var at = (item.fields || []).filter(function (f) { return f.at; })[0];
     var time = at ? lastWhen(at.at) : '';
-    return time ? words + ' ·\u00a0' + time : words;
+    return time ? words + '\u00a0\u00b7 ' + time : words;
   }
 
   function initTiles() {
