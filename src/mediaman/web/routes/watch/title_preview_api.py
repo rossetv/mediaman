@@ -432,12 +432,13 @@ def _other_title(
             raise
         except catalog.TmdbUnavailable:
             pass  # The pick's own text is better than none.
+    if kind != "pick":
+        # A shared pick's reason was written for everyone; it opens as a plain title.
+        out["reason"] = out["why"] = None
+        return out
     out["reason"] = rec.reason or None
     out["why"] = pick_why(
-        rec.reason,
-        rec.because_of,
-        own=kind == "pick",
-        disliked=disliked_titles(conn, username) if kind == "pick" else (),
+        rec.reason, rec.because_of, own=True, disliked=disliked_titles(conn, username)
     )
     return out
 

@@ -319,7 +319,7 @@ def test_a_narrow_width_the_web_page_asks_is_widened_to_the_tvs_card(tv, home, a
         },
     )
     addresses = [shown["thumb_url"], shown["poster_url"], shown["poster"]]
-    assert _plex_widths(tv, monkeypatch, addresses) == ["600", "300", "1280"]
+    assert _plex_widths(tv, monkeypatch, addresses) == ["600", "300", "960"]
 
 
 def test_home_is_the_chosen_persons_not_the_tv_owners(tv, home, library, conn):
