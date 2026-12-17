@@ -407,6 +407,18 @@ const scenarios = {
     return { stored: await words({ keep_free_bytes: 30 * GB }), unknown: await words({ keep_free_bytes: null }) };
   },
 
+  // An older date keeps its day and month together, in the foot's sentence and a group's head.
+  async olderDates() {
+    const p = await page((s) => {
+      s.stats.last_evicted.at = '2026-12-08T04:40:00+00:00';
+      s.evicted.groups[0].at = '2026-12-08T04:40:00+00:00';
+    });
+    await p.open();
+    const foot = p.$('.space-after').textContent;
+    await p.open('evicted');
+    return { foot, head: p.$('#space-evicted .space-group b').textContent };
+  },
+
   // What each evicted group says the room was for: the keep-free amount is the one it was made under.
   async groupHeads() {
     const p = await page((s) => {

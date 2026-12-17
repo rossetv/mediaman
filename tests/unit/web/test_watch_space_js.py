@@ -50,6 +50,12 @@ def test_the_last_eviction_in_the_foot_names_the_keep_free_amount_it_was_made_un
     assert out["unknown"] == "Last evicted today at 04:40: Windward, to keep space free"
 
 
+def test_an_older_date_never_splits_its_day_from_its_month():
+    out = _run("olderDates")
+    assert out["foot"].startswith("Last evicted on 8\u00a0December: Windward")
+    assert out["head"] == "8\u00a0December"
+
+
 def test_an_evicted_group_names_what_it_was_for_and_the_keep_free_amount_it_was_made_under():
     heads = _run("groupHeads")["heads"]
     assert "· for Quiet Engines" in heads[1]
