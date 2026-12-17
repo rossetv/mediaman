@@ -856,7 +856,9 @@
     return url + (v ? '?v=' + v[1] : '');
   }
 
+  var checkedIn = false; // once the check-in has been opened, by anyone, it is no longer due by itself
   function openCheckin(opts) {
+    checkedIn = true;
     return Promise.all([style(versioned('/static/css/_taste_checkin.css')), script(versioned('/static/js/profile-taste-checkin.js'))]).then(function () {
       return window.MMTasteCheckin ? window.MMTasteCheckin.open(opts || {}) : false;
     }, function () {
@@ -887,7 +889,7 @@
 
   /* Nothing else is on show or under way: Watch as it opens, with no title, panel or dialog over it. */
   var lastTouch = -Infinity;
-  ['keydown', 'pointerdown', 'wheel', 'touchstart', 'scroll'].forEach(function (type) {
+  ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove', 'scroll'].forEach(function (type) {
     window.addEventListener(type, function () { lastTouch = Date.now(); }, { passive: true, capture: true });
   });
 
@@ -909,7 +911,10 @@
     document.addEventListener('mm:taste-seen', function () { tasteDot(false); });
     if (!taste.auto_open) return;
     function look() {
-      if (quiet()) openCheckin({ from: 'auto' });
+      if (checkedIn) return;
+      if (document.visibilityState !== 'visible') {
+        document.addEventListener('visibilitychange', look, { once: true });
+      } else if (quiet()) openCheckin({ from: 'auto' });
       else setTimeout(look, RECHECK_MS);
     }
     function later() { setTimeout(look, SETTLE_MS); }
