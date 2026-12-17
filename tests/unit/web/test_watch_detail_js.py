@@ -862,7 +862,7 @@ def test_without_sonarr_a_season_still_to_come_is_not_ticked_as_if_it_were_out()
     assert out["chips"] == [
         ["1", "8 episodes", True],
         ["2", "8 episodes", True],
-        ["3", "Out 31 Jan 2999", True],
+        ["3", "Out 31\u00a0Jan 2999", True],
         ["4", "Not out yet", True],
     ]
 
@@ -983,15 +983,15 @@ def test_a_season_pill_swaps_the_episodes_in_place_and_keeps_focus() -> None:
 
 def test_an_episode_says_what_it_is_about_when_it_aired_and_what_was_seen_of_it() -> None:
     watched, begun, other, unaired = _run("seasonTexts")["rows"]
-    assert (watched["about"], watched["meta"]) == ("It <i>begins</i>.", "50 min 4 May 2019")
+    assert (watched["about"], watched["meta"]) == ("It <i>begins</i>.", "50 min 4\u00a0May 2019")
     # Watched, the row steps back; the mark beside it says so, not a tick on its picture.
     assert (watched["watched"], watched["tick"], watched["state"]) == (True, False, None)
     assert (begun["state"], begun["meta"]) == ("Continue", "50 min 30 min left")
     # Only the episode Play plays is the one to continue.
     assert (other["state"], other["about"], other["more"]) == ("In progress", None, 0)
-    assert (unaired["state"], unaired["meta"]) == (None, "50 min Airs 2 Jan 2999")
+    assert (unaired["state"], unaired["meta"]) == (None, "50 min Airs 2\u00a0Jan 2999")
     # Each fact is held whole, so a narrow row breaks only between them.
-    assert watched["facts"] == ["50 min", "4 May 2019"]
+    assert watched["facts"] == ["50 min", "4\u00a0May 2019"]
     assert begun["facts"] == ["50 min", "30 min left"]
 
 
@@ -1027,7 +1027,7 @@ def test_a_text_opened_stays_open_as_its_season_is_drawn_again_and_no_longer() -
 
 def test_a_seasons_words_come_into_the_rows_on_show_and_leave_the_focus() -> None:
     out = _run("lateWords")
-    said = [["50 min 4 May 2019", "About one.", 1], ["50 min", None, 0]]
+    said = [["50 min 4\u00a0May 2019", "About one.", 1], ["50 min", None, 0]]
     assert (out["before"]["text"], out["before"]["rows"][0]) == (None, ["50 min", None, 0])
     assert out["came"] == {"facts": "2017 · 2 episodes", "text": "Words on 2", "rows": said}
     assert out["same"] == [True, True, 1]

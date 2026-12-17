@@ -2,7 +2,7 @@
 // ask that a stale poll must not undo, each way asking the AI fails, and a failed film database.
 // Usage: node --expose-internals tv_search_edges_harness.js <scenario> [argument]
 'use strict';
-const { tv, ready, SCREENS, OK, BACK } = require('./tv_harness');
+const { tv, ready, film, SCREENS, OK, BACK } = require('./tv_harness');
 const UP = 38;
 
 const aCard = (title) => ({ ref: 'r-' + title, rating_key: null, title, year: 2024, kind: 'movie', poster: '/img/' + title, progress: null, state: null });
@@ -262,6 +262,43 @@ const scenarios = {
     const going = { count: leaving.length, reach: leaving.map((n) => n.querySelectorAll('[data-f]').length), shown: t.text('.tv-sc-t'), kept: old.parentNode !== null };
     await t.step(300);
     return { going, after: t.appDoc.querySelectorAll('.tv-sr').length, gone: old.parentNode === null, errors: t.errors };
+  },
+  // Keys of a keyboard plugged into the TV type where the on-screen ones do; arrows and Back keep their meanings.
+  async physicalKeys() {
+    const t = await onSearch({ 'app/search?q=dune%20%26&only=library': { library: [], elsewhere: [] } });
+    const body = { tagName: 'BODY' };
+    const hit = (keyCode, key, more = {}) => t.press(keyCode, { key, target: body, ...more });
+    const typed = [hit(68, 'd'), hit(85, 'u'), hit(78, 'n'), hit(69, 'e'), hit(32, ' '), hit(55, '&', { shiftKey: true })];
+    const afterTyping = t.field().value;
+    const prevented = typed.map((e) => Boolean(e.prevented));
+    hit(8, 'Backspace');
+    const afterBackspace = t.field().value;
+    const ctrl = hit(67, 'c', { ctrlKey: true });
+    const arrow = hit(39, 'ArrowRight');
+    const kept = t.field().value;
+    // An on-screen key still types, once.
+    [...t.appDoc.querySelectorAll('.tv-k')].filter((k) => k.textContent === 'Q')[0].click();
+    const onScreen = t.field().value;
+    // Backspace with nothing to delete is Back.
+    t.field().value = '';
+    t.field().listeners.input.forEach((fn) => fn({}));
+    hit(8, 'Backspace');
+    await t.step(400);
+    return { afterTyping, prevented, afterBackspace, ctrlTyped: kept !== 'dune ', ctrlPrevented: Boolean(ctrl.prevented), arrow: kept, onScreen, left: t.win.TV.screen.top(), errors: t.errors };
+  },
+  // A film sent from a phone while Search is open: the player has the keyboard, so Space and Backspace are not taken.
+  async playerUp() {
+    const t = await onSearch();
+    await t.input('dune');
+    t.now = film();
+    t.answers.poll = () => ready({ play: t.now });
+    await t.step(2500);
+    const body = { tagName: 'BODY' };
+    t.press(32, { key: ' ', target: body });
+    const afterSpace = t.field().value;
+    t.press(8, { key: 'Backspace', target: body });
+    t.press(8, { key: 'Backspace', target: body });
+    return { top: t.win.TV.screen.top(), shown: t.win.MMTV.mode(), afterSpace, field: t.field().value, errors: t.errors };
   },
   // The film database failing is not "nothing found".
   async filmsDown(how) {

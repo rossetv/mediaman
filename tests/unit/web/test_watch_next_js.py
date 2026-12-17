@@ -108,6 +108,17 @@ def test_it_stops_asking_once_the_sources_are_dry_and_goes_when_it_had_nothing()
     assert out["noTmdb"] == {"asked": 1, "gone": True}
 
 
+def test_the_section_stays_collapsed_until_a_first_page_has_titles() -> None:
+    assert _run("revealsOnFirstTitles") == {
+        "before": True,
+        "asking": True,
+        "filled": False,
+        "empty": True,
+        "failed": False,
+        "recalled": False,
+    }
+
+
 def test_a_hidden_section_asks_for_nothing() -> None:
     assert _run("hiddenAsksNothing") == 0
 

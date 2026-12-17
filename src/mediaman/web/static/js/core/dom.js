@@ -116,7 +116,8 @@
       var at = new Date(date);
       var parts = { day: 'numeric', month: 'short' };
       if (at.getFullYear() !== new Date(Date.now()).getFullYear()) parts.year = 'numeric';
-      return at.toLocaleDateString('en-GB', parts);
+      // The day and month stay on one line.
+      return at.toLocaleDateString('en-GB', parts).replace(' ', '\u00a0');
     },
 
     // Safari puts "at" between a date and its time made in one, so they are made apart.

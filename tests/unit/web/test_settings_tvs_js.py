@@ -126,6 +126,10 @@ def test_an_off_tv_says_when_it_was_last_seen_in_words_and_an_on_one_shows_only_
     assert _run("seen") == [None, ["seen 3 days ago", "true"], None]
 
 
+def test_a_tv_last_seen_long_ago_keeps_its_day_and_month_on_one_line() -> None:
+    assert _run("seenLongAgo") == "seen 29\u00a0Jan"
+
+
 def test_a_persons_chip_is_as_roomy_after_its_name_as_after_its_unpair() -> None:
     plain = style(".setg-pg .tv-ppl li", PANELS)
     with_x = style(".setg-pg .tv-ppl li:has(.tv-ppl__x)", PANELS)

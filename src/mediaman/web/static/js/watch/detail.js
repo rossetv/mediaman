@@ -146,7 +146,7 @@
   function day(iso) {
     var d = new Date(iso);
     if (isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).replace(' ', '\u00a0');
   }
 
   function hide(node, on) { node.hidden = !!on; }
@@ -3164,7 +3164,7 @@
   function outOn(s) {
     var d = airs(s);
     if (isNaN(d.getTime()) || d.getTime() < Date.now()) return 'Not out yet';
-    return 'Out ' + d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    return 'Out ' + d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).replace(' ', '\u00a0');
   }
 
   /* What a season's chip says under its name, and the icon of it. */

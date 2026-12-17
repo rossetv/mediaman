@@ -512,6 +512,22 @@
     submit(s);
   }), true);
 
+  /* A keyboard plugged into the TV types as the on-screen one does. Arrows, Enter and Escape keep
+     their meanings, and Backspace with nothing to delete is still Back. The shell's own handler
+     would take a letter for nothing and Backspace for Back, so what types is kept from it. Registered
+     at script time, so it runs before the shell's handler, which is added in start(); while a film
+     plays the shell is hidden and the player must keep Space and Backspace. */
+  document.addEventListener('keydown', TV.safe(function (e) {
+    var s = now;
+    if (!s || TV.screen.top() !== 'search' || window.MMTV.mode() !== 'idle' || e.target === s.field || e.isComposing) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    var typed = e.key === 'Backspace' ? 'delete' : typeof e.key === 'string' && e.key.length === 1 ? e.key : null;
+    if (!typed || (typed === 'delete' && !s.field.value)) return;
+    if (e.preventDefault) e.preventDefault();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    type(s, typed);
+  }), true);
+
   TV.screen.add('search', {
     draw: draw,
     key: key,

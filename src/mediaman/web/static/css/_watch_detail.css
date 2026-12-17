@@ -530,6 +530,8 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 .ttl__ratings { display: flex; flex-wrap: wrap; gap: 6px; }
 /* A title that turns out late to have no rating keeps the room, so that nothing moves. */
 .ttl__main > .rate[hidden] { display: flex !important; visibility: hidden; }
+/* The note starts at the content's edge, not 4px in. */
+.ttl__main > .rate > .rate__line { padding-left: 0; }
 /* As tall as the set and the line under it. */
 .ttl__rate-skel { height: 78px; }
 .ttl__rate-skel > .skel--pill { width: 222px; max-width: 100%; height: 52px; }

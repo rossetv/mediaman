@@ -121,6 +121,14 @@
     return node;
   }
 
+  /* The section stands collapsed (wn--wait) until there is something to show: titles, or a failure
+     to try again. A viewer with nothing to continue never sees its heading come and go. */
+  function reveal() {
+    if (!sec.classList.contains('wn--wait')) return;
+    sec.classList.remove('wn--wait');
+    sec.classList.add('is-revealed');
+  }
+
   function cards() { return toArray(grid.children).filter(function (n) { return n.classList.contains('watch-card'); }); }
 
   function skels() { return toArray(grid.children).filter(function (n) { return n.classList.contains('watch-card--skel'); }); }
@@ -330,6 +338,7 @@
     });
     if (first) note.toggleAttribute('hidden', data.personal !== false || !fresh.length);
     place(fresh, false);
+    if (fresh.length) reveal();
     if (fresh.length) said.textContent = core.plural(fresh.length, 'more title') + ' loaded.';
     if (data.failed === true) {
       // TMDB failed: more may come, once asked again.
@@ -381,6 +390,7 @@
   function failed(again) {
     waits = 0;
     state = 'failed';
+    reveal();
     var button = retryButton();
     if (button) {
       button.removeAttribute('aria-disabled');
@@ -623,6 +633,7 @@
       }
     });
     place(nodes, true);
+    if (nodes.length) sec.classList.remove('wn--wait');
     armed = true;
     document.addEventListener('DOMContentLoaded', focusOpened);
   }

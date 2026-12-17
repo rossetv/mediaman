@@ -250,13 +250,14 @@ const scenarios = {
     const p = load({ items: [pick(1), pick(2), pick(3), pick(4)] });
     const srcs = () => p.box.querySelectorAll('.rec-spot__bg').map((i) => i.getAttribute('src'));
     const thumbs = () => p.box.querySelectorAll('.rec-spot__thumb img').map((i) => i.getAttribute('src'));
-    const phone = () => p.box.querySelectorAll('.rec-spot__thumb source').map((s) => [s.getAttribute('media'), s.getAttribute('srcset')]);
+    const phone = () => p.box.querySelectorAll('.rec-spot__thumb source').map((s) => [s.getAttribute('media'), s.getAttribute('srcset'), s.getAttribute('sizes')]);
+    const sets = () => p.box.querySelectorAll('.rec-spot__thumb img').map((i) => [i.getAttribute('srcset'), i.getAttribute('sizes')]);
     const posters = () => p.box.querySelectorAll('.rec-spot__poster').map((i) => i.getAttribute('src'));
-    const before = { bg: srcs(), thumbs: thumbs(), posters: posters() };
+    const before = { bg: srcs(), thumbs: thumbs(), sets: sets(), phone: phone(), posters: posters() };
     fire(p.doc, p.box.querySelector('.rec-spot__bg'), 'load');
     await settle();
     const previews = p.asked.slice();
-    const loaded = { bg: srcs(), thumbs: thumbs(), phone: phone(), posters: posters() };
+    const loaded = { bg: srcs(), thumbs: thumbs(), sets: sets(), phone: phone(), posters: posters() };
     filled(p);
     await settle();
     const turned = srcs();

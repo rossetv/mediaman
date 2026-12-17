@@ -77,14 +77,19 @@
     } catch (e) { /* storage blocked: Watch opens as on any load */ }
   }
 
-  // The page fades into Watch's first frame (_watch.css). Asked for here, and by watch/arrive.js,
-  // not in a stylesheet, where it would fade every move between two pages of the app.
+  // The page fades into Watch's first frame (_watch.css), and into the page that refuses a sign-in:
+  // a page that moves away opted in, and the one it moves to must too, or Chromium logs an error
+  // and cuts. Asked for as the sign-in is sent, and by watch/arrive.js and fade-in.js as those
+  // pages arrive, not in a stylesheet, where it would fade every move between two pages of the app.
+  var fading = false;
   function fadeOut() {
+    if (fading) return;
+    fading = true;
     try {
       var sheet = new window.CSSStyleSheet();
       sheet.replaceSync('@view-transition { navigation: auto; }');
       d.adoptedStyleSheets = d.adoptedStyleSheets.concat(sheet);
-    } catch (e) { /* no sheets made in script: the page cuts to Watch */ }
+    } catch (e) { /* no sheets made in script: the page cuts */ }
   }
 
   var holding = 0;

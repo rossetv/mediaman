@@ -30,7 +30,12 @@
   var MOST = 5;
   var SWIPE_PX = 48;
   var IMG_SIZE_RE = /^(\/api\/watch\/img\/tmdb\/)w[0-9]+\//;
-  var THUMB_SIZE = 'w342';
+  // The strip's pictures are drawn 72 px wide on a desktop, which w185 serves at twice the density;
+  // on a phone and a tablet they follow the screen's width (the calc()s are fitted to the CSS's
+  // grid and padding), and from about 700 px at twice the density it takes w342.
+  var THUMB_SIZE = 'w185';
+  var THUMB_SIZE_LARGE = 'w342';
+  var THUMB_SIZES = '(max-width: 599.98px) calc(20vw - 23px), (max-width: 1199.98px) calc(18.5vw - 38px), 72px';
   var PHONE = '(max-width: 599.98px)';
   // How much of it must be in view for it to turn by itself.
   var IN_VIEW = 0.35;
@@ -315,8 +320,8 @@
 
   /* A pick in the strip: its picture, small, or on a phone its poster, which carries its name
      where there is no room for the words; its name, and a line that fills while it stands. Its
-     pictures are asked for through *later*. */
-  function tab(item, ids, place, later) {
+     pictures are asked for as it is made, not after the big picture, which they are far smaller than. */
+  function tab(item, ids, place) {
     var t = el('button', 'rec-spot__tab');
     t.type = 'button';
     t.id = ids + 'tab-' + place;
@@ -336,10 +341,15 @@
       img.setAttribute('alt', '');
       img.setAttribute('decoding', 'async');
       img.setAttribute('data-broken-on-error', '');
-      later(function () {
-        if (phone) phone.setAttribute('srcset', tall);
-        img.setAttribute('src', wide ? sized(wide, THUMB_SIZE) : tall);
-      });
+      var set = function (src) {
+        return sized(src, THUMB_SIZE) + ' 185w, ' + sized(src, THUMB_SIZE_LARGE) + ' 342w';
+      };
+      // The poster the pick's slide shows, so a phone draws it from what it already has.
+      if (phone) phone.setAttribute('srcset', tall);
+      var main = wide || tall;
+      img.setAttribute('srcset', set(main));
+      img.setAttribute('sizes', THUMB_SIZES);
+      img.setAttribute('src', sized(main, THUMB_SIZE));
     }
     var words = t.appendChild(el('span', 'rec-spot__words'));
     words.appendChild(el('span', 'rec-spot__name', item.title));
@@ -453,7 +463,7 @@
       s.setAttribute('aria-roledescription', 'slide');
       s.setAttribute('aria-label', (i + 1) + ' of ' + count);
       s.classList.add('rec-spot__slide');
-      p.tab = tab(p.item, ids, i, later);
+      p.tab = tab(p.item, ids, i);
       tabs.appendChild(p.tab.node);
       p.tab.fill.addEventListener('animationiteration', function () { if (i === at && running) step(); });
       p.tab.node.addEventListener('click', function () { choose(i, false); });

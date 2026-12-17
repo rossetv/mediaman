@@ -126,8 +126,8 @@ def test_the_team_list_shows_each_person_s_own_picture_as_decoration() -> None:
 
 def test_the_team_list_says_whose_plex_is_linked_and_offers_unlink_for_others_only() -> None:
     assert _run("plexLinks")["states"] == [
-        {"text": "Plex linked 1 Oct", "unlink": None},
-        {"text": "Plex linked 12 Nov", "unlink": "Unlink Plex"},
+        {"text": "Plex linked 1\u00a0Oct", "unlink": None},
+        {"text": "Plex linked 12\u00a0Nov", "unlink": "Unlink Plex"},
         None,
     ]
 
@@ -492,21 +492,21 @@ def test_an_admin_changes_someones_email_in_their_row() -> None:
         "value": " ann@x.example ",
         "msg": "Another user has this address.",
         "focused": True,
-        "sub": "old@x.example · joined 2 Jan",
+        "sub": "old@x.example · joined 2\u00a0Jan",
     }
     assert out["clearedOnInput"] == ""
     assert out["cancelled"] == {"open": True, "msg": ""}
     assert out["sending"] == {"sent": 1, "open": True, "busy": "true"}
     assert out["saved"] == {
         "open": False,
-        "sub": "new@x.example · joined 2 Jan",
+        "sub": "new@x.example · joined 2\u00a0Jan",
         "focused": True,
         "sent": ["/api/users/2/email", "ann@x.example"],
         "busy": None,
     }
     assert out["again"] == out["forgotten"] == "new@x.example"
     assert out["removed"] == {
-        "sub": "new@x.example · joined 2 Jan",
+        "sub": "new@x.example · joined 2\u00a0Jan",
         "sent": ["/api/users/2/email", ""],
         "msg": "An email address can be changed but not removed.",
         "open": True,
@@ -566,6 +566,15 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
         "unreachable": "3 selected",
         "none": "3 selected",
         "oneGone": "2 of 3 selected",
+    }
+
+
+def test_two_libraries_on_one_folder_ask_the_disk_once() -> None:
+    assert _run("diskUsageAsks") == {
+        "asked": [
+            "/api/settings/disk-usage?path=%2Fmovies",
+            "/api/settings/disk-usage?path=%2Ftv",
+        ]
     }
 
 

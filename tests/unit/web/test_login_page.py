@@ -126,6 +126,28 @@ def test_only_a_sign_in_that_lands_on_watch_fades_the_page_out(href, fades):
     assert [bool(_FADE.fullmatch(s.strip())) for s in sheets] == ([True] if fades else [])
 
 
+def test_only_a_page_that_refused_a_sign_in_takes_the_fade_from_the_page_that_sent_it(client):
+    # The page that posted opted in to fade away; one that is not opted in too would abort it
+    # with an error in the console, and cut in. Asked for in the head, before the first paint.
+    fade_in = re.compile(r'<script src="/static/js/fade-in\.js[^"]*"></script>')
+    refused = client.post("/login", data={"username": "admin", "password": "wrong"}).text
+    tag = fade_in.search(refused)
+    assert tag and refused.index(tag[0]) < refused.index("</head>")
+    for plain in ("/login", "/login?out=1", "/login?out=safety"):
+        assert not fade_in.search(client.get(plain).text)
+
+
+@pytest.mark.parametrize("opts", [{"refused": "Invalid username or password."}, {}, {"out": True}])
+def test_the_page_stays_opted_out_of_the_fade_until_a_sign_in_is_sent(opts):
+    # Opted in as it stands, the move off it by any link would abort with an error in the console.
+    assert _run("load", **opts)["sheets"] == []
+
+
+def test_a_page_that_refused_a_sign_in_fades_out_on_the_next_one():
+    sheets = _run("submit", refused="Invalid username or password.")["sheets"]
+    assert [bool(_FADE.fullmatch(s.strip())) for s in sheets] == [True]
+
+
 def test_a_sign_in_that_is_not_sent_does_not_fade_the_page_out():
     assert _run("empty", username="")["sheets"] == []
     assert _run("submit", offline=True)["sheets"] == []

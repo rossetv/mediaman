@@ -136,11 +136,16 @@ async function page(opts = {}) {
     Date: class extends Date {
       constructor(...a) { super(...(a.length ? a : [(opts.now || NOW) * 1000])); }
       static now() { return (opts.now || NOW) * 1000; }
-      toLocaleDateString(l, o) { return super.toLocaleDateString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
-      toLocaleTimeString(l, o) { return super.toLocaleTimeString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
+      toLocaleDateString(l, o) { return super.toLocaleDateString(l && l.length ? l : opts.locale || LOCALE, { ...zone, ...o }); }
+      toLocaleTimeString(l, o) { return super.toLocaleTimeString(l && l.length ? l : opts.locale || LOCALE, { ...zone, ...o }); }
       toDateString() { return this.toISOString().slice(0, 10); }
       getTimezoneOffset() { return opts.zone ? -offsetIn(opts.zone, this.getTime()) / 60 : 0; }
-      toLocaleString(l, o) { return super.toLocaleString(l && l.length ? l : LOCALE, { ...zone, ...o }); }
+      toLocaleString(l, o) { return super.toLocaleString(l && l.length ? l : opts.locale || LOCALE, { ...zone, ...o }); }
+    },
+    Intl: {
+      DateTimeFormat: class extends Intl.DateTimeFormat {
+        constructor(l, o) { super(l && l.length ? l : opts.locale || LOCALE, { ...zone, ...o }); }
+      },
     },
     CustomEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
     getComputedStyle: () => ({ getPropertyValue: () => '', transform: 'none' }),
@@ -506,8 +511,8 @@ const scenarios = {
   },
 
   // Away from today, a 24 h tooltip says the day as well as the time.
-  async day() {
-    const p = await page();
+  async day(locale) {
+    const p = await page({ locale });
     await p.open();
     await p.click(p.one('#space-activity [data-period="24h"]'));
     const box = p.one('#space-activity .act-net .act-chart');
@@ -516,6 +521,9 @@ const scenarios = {
     await p.pointer(box, 'pointermove', 300);
     return { before, today: p.text('#space-activity .act-net .act-tip__when') };
   },
+
+  // The day keeps the locale's own order and punctuation.
+  async dayUs() { return scenarios.day('en-US'); },
 
   // With the server's size set, memory is in GB and the heading names the server.
   async sized() {
@@ -869,6 +877,15 @@ const scenarios = {
       }
     }
     return out;
+  },
+
+  // The day marks under the 30 day graph.
+  async dayMarks() {
+    const end = 1806195600;
+    const p = await page({ zone: 'Europe/Dublin', now: end, live: { at: end } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="30d"]'));
+    return p.one('#space-activity .act-net .act-x__track').querySelectorAll('.act-x__t').map((t) => t.textContent);
   },
 
   // An hour with a single reading: it is drawn as a dot, with no scale while nothing else is.

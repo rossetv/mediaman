@@ -165,6 +165,16 @@ def test_sign_in_with_plex_finds_the_server_and_saves_it_without_the_token(fresh
     assert PLEX_TOKEN not in page.request.get(f"{app.url}/api/settings").text()
 
 
+def test_sign_in_with_plex_keeps_focus_on_the_step_it_is_at(fresh) -> None:
+    app, page = fresh
+    _create_account(page, app)
+    page.click("#plex-signin")
+    page.wait_for_function("document.activeElement && document.activeElement.id === 'plex-wait'")
+    page.wait_for_selector("#plex-found:not([hidden])", timeout=20000)
+    assert page.evaluate("document.activeElement.matches('form.su-step .su-next')")
+    assert page.evaluate("document.activeElement.closest('form').dataset.step") == "plex"
+
+
 def test_sign_in_with_plex_says_so_when_the_account_has_no_server(fresh) -> None:
     app, page = fresh
     app.plex_tv("no_server")

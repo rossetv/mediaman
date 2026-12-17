@@ -14,7 +14,8 @@
 {% block nav %}{% include "_watch_bar.html" %}{% endblock %}
 
 {% block head %}
-{# Not deferred: it marks a page opened straight after signing in before the first paint. #}
+{# Not deferred: they mark a page opened straight after signing in before the first paint. #}
+<script src="/static/js/fade-in.js?v={{ static_v }}" data-on-request></script>
 <script src="/static/js/watch/arrive.js?v={{ static_v }}"></script>
 <link rel="stylesheet" href="/static/bundle/watch.css?v={{ static_v }}">
 {% if is_admin %}<link rel="stylesheet" href="/static/bundle/watch-admin.css?v={{ static_v }}">{% endif %}

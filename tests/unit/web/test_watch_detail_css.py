@@ -385,3 +385,9 @@ def test_a_seasons_rows_stand_in_a_block_with_their_gap_not_in_a_flex_column() -
     # hundred rows in twice the time.
     assert "display:" not in _of(".ttl .watch-episodes")
     assert "margin-top: 4px" in _of(".ttl .watch-eprow + .watch-eprow")
+
+
+def test_the_rating_note_starts_at_the_content_edge_at_every_width() -> None:
+    declared = [body for sel, body in _rules() if ".ttl__main > .rate > .rate__line" in sel]
+    assert declared
+    assert any(re.search(r"padding-left:\s*0\b", body) for body in declared)

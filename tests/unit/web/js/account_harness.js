@@ -425,7 +425,7 @@ const scenarios = {
     }
     return {
       play: [await hub([signIn('amy', -1), event('marlowe', -2, { action: 'play', finished: true, action_label: 'finished' })], null),
-        'marlowe finished Interstellar · ' + clock(at(-2))],
+        'marlowe finished Interstellar ·\u00a0' + clock(at(-2))],
       down: await hub([], [['plex', 'err'], ['openai', 'err'], ['sonarr', 'warn'], ['radarr', 'off']]),
       oneDown: await hub([signIn('amy', -1)], [['plex', 'ok'], ['sonarr', 'err'], ['sonarr', 'err']]),
       refused: await hub([], [['plex', 'err'], ['sonarr', 'err is-refused'], ['openai', 'err is-refused'], ['radarr', 'ok']]),
@@ -437,7 +437,7 @@ const scenarios = {
       noVerb: await hub([event('mediaman', -2, { action: 'delete_failed', action_label: 'delete failed', line_title: 'Big Hero 6' })], null, 'viewer'),
       own: [await hub([signIn('amy', -1), signIn('rosa', -3)], null, 'viewer'), clock(at(-1))],
       someone: await hub([signIn('rosa', -3)], null, 'viewer'),
-      day: new Date(at(-30)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
+      day: new Date(at(-30)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(' ', '\u00a0'),
     };
   },
   // Save waits for what the rules ask; pressed before, it says what is missing

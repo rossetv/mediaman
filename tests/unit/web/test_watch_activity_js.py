@@ -123,8 +123,12 @@ def test_a_line_starts_at_its_first_reading_and_says_beside_it_from_when():
 
 def test_a_24_hour_tooltip_says_the_day_of_a_point_that_is_not_today():
     out = _run("day")
-    assert out["before"] == "Fri 27 Nov, 12:43"  # reading 3, in en-GB and UTC
+    assert out["before"] == "Fri 27\u00a0Nov, 12:43"  # reading 3, in en-GB and UTC
     assert out["today"] == "12:00"
+
+
+def test_a_24_hour_tooltip_keeps_the_locales_own_order_and_commas_for_the_day():
+    assert _run("dayUs")["before"].startswith("Fri, Nov\u00a027, 12:43")
 
 
 def test_with_the_servers_size_set_memory_is_in_gb_and_free_and_the_rest_add_up():
@@ -347,6 +351,11 @@ def test_a_reading_with_none_beside_it_is_drawn_as_a_dot_you_can_see():
 
 def test_a_period_s_first_graph_is_drawn_at_its_own_scale_with_one_fade_and_no_stretch():
     assert _run("firstDraw") == {"stretches": 0, "fades": 3}
+
+
+def test_a_day_mark_under_the_month_graph_keeps_its_day_and_month_together():
+    marks = _run("dayMarks")
+    assert marks and all(re.fullmatch(r"\d{1,2}\u00a0[A-Za-z]{3}", m) for m in marks)
 
 
 def test_the_window_slides_on_without_a_jump_when_the_paths_are_laid_out_again():

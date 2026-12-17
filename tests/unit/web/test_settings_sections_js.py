@@ -72,12 +72,12 @@ def test_the_overview_shows_the_saved_weekly_email_day_and_its_next_date() -> No
     out = _run("overview")
     # the schedule the server has, not what the browser put back over it; several days name no date
     assert out["loaded"]["scan"] == "Mon, Thu 09:00 Timezone: Asia/Kolkata"
-    assert out["saved"]["scan"] == "Tuesday 15 Dec, 10:00 Timezone: Europe/London"
+    assert out["saved"]["scan"] == "Tuesday 15\u00a0Dec, 10:00 Timezone: Europe/London"
     # on Saturday 12 December at 10:00 the Saturday email at 10:00 is a week away, at 10:01 it is today
-    assert out["sameDay"]["scan"].startswith("Saturday 19 Dec, 10:00")
-    assert out["laterToday"]["scan"].startswith("Saturday 12 Dec, 10:01")
+    assert out["sameDay"]["scan"].startswith("Saturday 19\u00a0Dec, 10:00")
+    assert out["laterToday"]["scan"].startswith("Saturday 12\u00a0Dec, 10:01")
     # what the save sent, not what was chosen since
-    assert out["during"]["scan"].startswith("Sunday 13 Dec, 10:00")
+    assert out["during"]["scan"].startswith("Sunday 13\u00a0Dec, 10:00")
     # a blank day is no schedule: no weekday, time or timezone
     assert out["unscheduled"]["scan"].strip() == "Not scheduled"
     # nor the line on how often it runs, until a day is set again

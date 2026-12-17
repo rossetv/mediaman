@@ -94,7 +94,7 @@ function page(opts) {
   layout(doc, ctx);
   doc.body.appendChild(build(doc, ['a', { class: 'brand', href: '/' }]));
   doc.body.appendChild(build(doc, ['div', { id: 'watch-browse' },
-    ['section', { class: 'wn', id: 'watch-next', 'data-wn-who': opts.who || 'ann' },
+    ['section', { class: 'wn wn--wait', id: 'watch-next', 'data-wn-who': opts.who || 'ann' },
       ['div', { class: 'watch-group-label wn__label' },
         ['h2', { id: 'watch-next-title' }, 'Watch next'],
         ['div', { class: 'wn__filter' },
@@ -451,6 +451,26 @@ const scenarios = {
       edge: firstTop > -10 * VIEW_H - PITCH && firstTop < -10 * VIEW_H + PITCH, backAll: back.length === all,
       inOrder: back.every((r, i) => r === 'tmdb-movie-' + i), room: p.grid.style['--wn-shed'],
     };
+  },
+
+  // The section stands collapsed until a first page has titles; a recalled grid or a failure to
+  // retry shows it at once; a first page with nothing leaves it collapsed.
+  async revealsOnFirstTitles() {
+    const waits = (p) => p.sec.classList.contains('wn--wait');
+    const p = page();
+    const before = waits(p);
+    near(p);
+    const asking = waits(p);
+    await p.answer(pageOf(0, 6));
+    const q = page();
+    near(q);
+    await q.answer({ items: [], cursor: 'c', personal: true, tmdb_configured: true });
+    const f = page();
+    near(f);
+    await f.answer({ items: [], cursor: 'c0', personal: true, tmdb_configured: true, failed: true });
+    const kept = { id: 'e1', who: 'ann', filter: 'all', cursor: 'c3', items: titles(0, 3), room: 0, opened: '', tmdb: true, fresh: false };
+    const r = page({ entry: 'e1', who: 'ann', stored: { 'mm:watch:next': JSON.stringify(kept) } });
+    return { before, asking, filled: waits(p), empty: waits(q), failed: waits(f), recalled: waits(r) };
   },
 
   // Two screens into the section a button goes back to the top and to the wordmark.

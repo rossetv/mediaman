@@ -15,6 +15,7 @@ const classes = new Set();
 const props = {};
 const ready = [];
 const timers = [];
+let fades = 0;
 const html = {
   classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
   style: { setProperty: (k, v) => { props[k] = v; } },
@@ -25,20 +26,19 @@ const window = {
     removeItem: (k) => { delete store[k]; },
   },
   setTimeout: (fn, ms) => timers.push({ fn, ms }),
+  // What fade-in.js leaves for a page to ask with: it opts the page in to the fade, and lets it go.
+  mmFadeIn: () => { fades += 1; },
 };
-// A sheet made in script, as the browser would take it: what it holds is kept to be read back.
-class CSSStyleSheet { replaceSync(text) { this.text = text; } }
 const document = {
-  adoptedStyleSheets: [],
   documentElement: html,
   addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready.push(fn); },
 };
-const ctx = vm.createContext({ window, document, Date: { now: () => NOW }, JSON, Array, CSSStyleSheet });
+const ctx = vm.createContext({ window, document, Date: { now: () => NOW }, JSON, Array });
 vm.runInContext(fs.readFileSync(path.join(JS, 'watch/arrive.js'), 'utf8'), ctx);
 
 const out = {
   painted: [...classes], props: { ...props }, left: Object.keys(store),
-  sheets: document.adoptedStyleSheets.map((sheet) => sheet.text),
+  fades,
 };
 ready.forEach((fn) => fn());
 out.playedMs = timers.map((t) => t.ms);

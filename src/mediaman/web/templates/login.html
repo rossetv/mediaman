@@ -5,7 +5,11 @@
 
 {% block title %}Sign in · mediaman{% endblock %}
 
-{% block head %}<link rel="stylesheet" href="/static/css/_password.css?v={{ static_v }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/css/_password.css?v={{ static_v }}">
+{#- A refusal is the answer to a sign-in, which faded away. Not deferred: the fade in must be asked for before the first paint. #}
+{%- if error %}
+<script src="/static/js/fade-in.js?v={{ static_v }}"></script>
+{%- endif %}{% endblock %}
 
 {% block content %}
 {# is-entering: the card settles as the page opens; after a refusal it stands where it was and login.js makes room for the line. #}

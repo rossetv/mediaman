@@ -1,7 +1,7 @@
 {# Watch next: the endless grid under the last row of Watch. Its titles come from
    /api/watch/next once the person scrolls near the end of the rows: watch/watchnext.js. #}
 {% from "_components.html" import icon %}
-<section class="wn" id="watch-next" aria-labelledby="watch-next-title" data-wn-who="{{ username }}">
+<section class="wn wn--wait" id="watch-next" aria-labelledby="watch-next-title" data-wn-who="{{ username }}">
   <div class="watch-group-label wn__label">
     <h2 id="watch-next-title">Watch next</h2>
     <div class="wn__filter" role="group" aria-label="Show">

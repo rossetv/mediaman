@@ -233,8 +233,7 @@
       card.problem = null;
       paintCards();
       if (!path) return;
-      MM.api.get('/api/settings/disk-usage?path=' + encodeURIComponent(path) +
-        files.map(function (f) { return '&files=' + encodeURIComponent(f); }).join(''))
+      usageOf(path, files)
         .then(function (data) { if (card.asked === asked) { card.reading = data; paintCards(); } },
           function (err) { if (card.asked === asked) { card.reading = null; card.problem = problemOf(err); paintCards(); } });
     }
@@ -248,6 +247,19 @@
     read();
 
     return card;
+  }
+
+  // Libraries on one folder share one question while it is out.
+  var inFlight = {};
+  function usageOf(path, files) {
+    var url = '/api/settings/disk-usage?path=' + encodeURIComponent(path) +
+      files.map(function (f) { return '&files=' + encodeURIComponent(f); }).join('');
+    if (!inFlight[url]) {
+      var done = function () { delete inFlight[url]; };
+      inFlight[url] = MM.api.get(url);
+      inFlight[url].then(done, done);
+    }
+    return inFlight[url];
   }
 
   function isObject(value) { return !!value && typeof value === 'object' && !Array.isArray(value); }
