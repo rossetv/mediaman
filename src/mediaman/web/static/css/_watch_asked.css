@@ -128,10 +128,9 @@
   .asked-row > .watch-row__head { display: contents; }
   .asked-row > .watch-row__head > .watch-row__title { position: relative; z-index: 1; padding: 0 var(--pad); margin: 0 0 2px; }
   .asked-row > .watch-row__head > .asked-way { order: 1; }
-  .asked-row > .asked-line { margin-bottom: 0; }
   .asked-row > .watch-row__viewport { order: 2; }
   .asked-row > .sr-only { order: 3; }
-  .asked-way { align-items: baseline; margin: 0 0 10px; padding: 2px var(--pad); white-space: normal; }
+  .asked-way { align-items: baseline; margin: -8px 0 10px; padding: 2px var(--pad); white-space: normal; }
   .asked-way__dot { align-self: flex-start; margin-top: 5px; }
   .asked-way__words { overflow: visible; }
 }
