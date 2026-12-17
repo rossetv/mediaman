@@ -69,6 +69,8 @@
 .ck-step[data-choice="-1"] .ck-art > .ck-pp { opacity: .45; filter: saturate(.3) brightness(.8); }
 
 .ck-words { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+/* As wide as the card, not as its widest line: the examples scroll in a row of their own. */
+.ck-step.is-plain > .ck-words { width: 100%; }
 .ck-kick { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); }
 .ck-title { margin: 8px 0 0; font-size: clamp(24px, 2.6vw, 34px); font-weight: 700; letter-spacing: -.02em; line-height: 1.14; text-wrap: balance; overflow-wrap: anywhere; }
 .ck-text { max-width: 58ch; margin: 10px 0 0; font-size: 16px; line-height: 1.5; color: var(--t2); text-wrap: pretty; overflow-wrap: anywhere; }

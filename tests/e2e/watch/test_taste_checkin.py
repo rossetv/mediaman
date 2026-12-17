@@ -274,3 +274,20 @@ def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
         assert marked == [{"made_at": made_at}]
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_on_a_phone_the_card_to_write_on_fits_the_screen(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=5000)
+        _to(page, "Anything else mediaman should know?")
+        width = capture.VIEWPORTS["390"][0]
+        for part in ("#ck-title", ".ck-tell__box"):
+            box = dialog.locator(part).bounding_box()
+            assert box["x"] >= 0 and box["x"] + box["width"] <= width, part
+    finally:
+        capture.close(page)
