@@ -24,6 +24,7 @@ from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services.ai.budget import resumes
 from mediaman.services.ai.call import key_state
+from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations.history_digest import NOTE_MAX_LEN
 from mediaman.services.openai.recommendations.pick_outcomes import record_open
@@ -47,6 +48,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     Offer,
     Stored,
     ask_update,
+    fill_anchors,
     make_portrait,
     mark_seen,
     person_styles,
@@ -68,6 +70,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _STYLE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
+
+# The people whose portrait's anchors are being looked up now.
+_FILLING: set[str] = set()
+_FILLING_LOCK = threading.Lock()
 
 
 def _has_history(conn: sqlite3.Connection, username: str, has_portrait: bool) -> bool:
@@ -181,7 +187,42 @@ def taste_context(conn: sqlite3.Connection, username: str, now: datetime) -> dic
     }
 
 
+def _fill(db_path: str, secret_key: str, username: str) -> None:
+    conn = open_thread_connection(db_path)
+    try:
+        fill_anchors(conn, username, secret_key)
+    except Exception:  # rationale: background job; the portrait stays as it was
+        logger.exception("Finding the anchors of a person's taste portrait failed")
+    finally:
+        conn.close()
+        with _FILLING_LOCK:
+            _FILLING.discard(username)
+
+
+def _fill_owed(request: Request, conn: sqlite3.Connection, username: str) -> None:
+    """Have the anchors of *username*'s portrait looked up when it was kept before they were,
+    away from the request so the page does not wait on TMDB; the next read has their
+    posters."""
+    portrait = read_portrait(conn, username).portrait
+    if portrait is None or portrait.looked_up:
+        return
+    secret_key = request.app.state.config.secret_key
+    if TmdbClient.from_db(conn, secret_key) is None:
+        return
+    with _FILLING_LOCK:
+        if username in _FILLING:
+            return
+        _FILLING.add(username)
+    threading.Thread(
+        target=_fill,
+        args=(request.app.state.db_path, secret_key, username),
+        name="taste-anchors",
+        daemon=True,
+    ).start()
+
+
 def _render(request: Request, username: str) -> Response:
+    _fill_owed(request, get_db(), username)
     templates = cast(Jinja2Templates, request.app.state.templates)
     response = templates.TemplateResponse(
         request, "panes/_taste.html", {"taste": taste_context(get_db(), username, now_utc())}
@@ -205,6 +246,7 @@ def api_taste_portrait(request: Request, username: str = Depends(get_current_use
     user_id = user_id_of(conn, username)
     if user_id is None:
         return not_found()
+    _fill_owed(request, conn, username)
     now = now_utc()
     key_ok = key_state(conn, request.app.state.config.secret_key) == "ok"
     response = respond_ok(
@@ -305,9 +347,10 @@ async def api_taste_note(
 
 
 @router.get("/api/account/taste/styles")
-def api_taste_styles(username: str = Depends(get_current_user)) -> JSONResponse:
+def api_taste_styles(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """The person's styles, each with the More of or Less of they chose for it."""
     conn = get_db()
+    _fill_owed(request, conn, username)
     stored = read_portrait(conn, username)
     return respond_ok(
         {

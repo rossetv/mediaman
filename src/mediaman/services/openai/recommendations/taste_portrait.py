@@ -189,6 +189,8 @@ class TastePortrait:
     offers: tuple[Offer, ...] = ()
     #: Anchor titles, case-folded, that TMDB had no match for, so they are not searched again.
     missed: tuple[str, ...] = ()
+    #: False for one kept before its styles' anchors were looked up, whose posters are owed.
+    looked_up: bool = True
 
     def as_json(self) -> dict[str, object]:
         return {
@@ -316,6 +318,11 @@ def parse_portrait(raw: Mapping[str, object]) -> TastePortrait | None:
         summary=summary,
         offers=tuple(offers[:_OFFERS_MOST]),
         missed=tuple(m for m in _items(raw.get("missed")) if isinstance(m, str))[:_MISSED_MOST],
+        looked_up=all(
+            "found" in item
+            for item in (*_items(raw.get("lanes")), *_items(raw.get("offers")))
+            if isinstance(item, Mapping)
+        ),
     )
 
 
@@ -679,6 +686,24 @@ def _with_anchors(
         offers=offers,
         missed=tuple(sorted(missed & named))[:_MISSED_MOST],
     )
+
+
+def fill_anchors(conn: sqlite3.Connection, username: str, secret_key: str) -> bool:
+    """Look up the anchors of *username*'s portrait when it was kept before they were, as
+    ``_with_anchors`` does, and keep them in it, once: no model is asked, and a portrait made
+    meanwhile is left as it is. Whether they were kept."""
+    stored = read_portrait(conn, username)
+    portrait = stored.portrait
+    if portrait is None or portrait.looked_up or TmdbClient.from_db(conn, secret_key) is None:
+        return False
+    filled = _with_anchors(conn, username, portrait, portrait, secret_key)
+    with conn:
+        cursor = conn.execute(
+            "UPDATE taste_portraits SET portrait = ? WHERE made_at = ?"
+            " AND user_id = (SELECT id FROM admin_users WHERE username = ?)",
+            (json.dumps(filled.as_json()), stored.made_at, username),
+        )
+    return cursor.rowcount == 1
 
 
 def refresh_portraits(

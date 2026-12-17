@@ -3,6 +3,7 @@ only when that history changed, and told to the AI only as they allow."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -797,3 +798,65 @@ def test_only_the_twelve_latest_chosen_styles_of_a_direction_go_in_the_prompt_bl
 
     assert "Style number 14" in block and "Style number 3" in block
     assert "Style number 2" not in block and block.count("Style number") == 12
+
+
+def _keep_old_portrait(conn, name, *anchors):
+    """*name*'s portrait as kept before anchors were looked up: its lanes hold only a name, a
+    share, the anchors' titles and what they love."""
+    raw = _portrait(anchors=list(anchors))
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint)"
+        " VALUES (?, ?, ?, ?, 'f')",
+        (_uid(conn, name), json.dumps(raw), raw["summary"], _ago(days=2)),
+    )
+    conn.commit()
+
+
+def test_a_portrait_kept_before_anchors_were_looked_up_has_them_found_once_and_kept(
+    conn, tmdb, monkeypatch
+):
+    held = tmdb.search_multi_paged
+    monkeypatch.setattr(
+        tmdb, "search_multi_paged", lambda q, page=1: held(q) or [_held("Something else", 77)]
+    )
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Nowhere Known")
+
+    assert tp.fill_anchors(conn, "amy", "k") is True
+
+    stored = tp.read_portrait(conn, "amy")
+    lane = stored.portrait.lanes[0]
+    assert [(a.title, a.tmdb_id, a.poster_path) for a in lane.found] == [
+        ("Brass Lantern", 31, "/p31.jpg")
+    ]
+    assert stored.portrait.missed == ("nowhere known",)
+    assert stored.made_at == _ago(days=2)
+    # Nothing is left to look up, so TMDB is not asked again.
+    assert tp.fill_anchors(conn, "amy", "k") is False
+    assert tmdb.asked == ["Brass Lantern", "Nowhere Known"]
+
+
+def test_without_a_tmdb_key_an_old_portrait_keeps_its_titles_and_nothing_fails(conn, monkeypatch):
+    monkeypatch.setattr(tp.TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+
+    assert tp.fill_anchors(conn, "amy", "k") is False
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert portrait.lanes[0].anchors == ("Brass Lantern",) and portrait.lanes[0].found == ()
+    # Still owed, so a key added later finds them.
+    assert portrait.looked_up is False
+
+
+def test_a_portrait_made_while_anchors_were_looked_up_is_not_overwritten(conn, tmdb, monkeypatch):
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+    looked_up = tp._with_anchors
+
+    def remade_meanwhile(*args, **kwargs):
+        conn.execute("UPDATE taste_portraits SET summary = 'new', made_at = ?", (_ago(hours=1),))
+        conn.commit()
+        return looked_up(*args, **kwargs)
+
+    monkeypatch.setattr(tp, "_with_anchors", remade_meanwhile)
+
+    assert tp.fill_anchors(conn, "amy", "k") is False
+    assert tp.read_portrait(conn, "amy").portrait.lanes[0].found == ()

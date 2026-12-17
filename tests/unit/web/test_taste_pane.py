@@ -547,3 +547,22 @@ def test_a_note_or_a_choice_from_the_page_of_another_account_is_refused_and_kept
     ] * 2
     assert conn.execute("SELECT note FROM taste_portraits").fetchone()[0] in (None, "")
     assert conn.execute("SELECT COUNT(*) FROM user_style_choices").fetchone()[0] == 0
+
+
+def test_reading_a_portrait_kept_without_posters_looks_them_up_once_away_from_the_request(
+    app, authed_client, conn, monkeypatch
+):
+    started: list[str] = []
+    monkeypatch.setattr(taste_route, "_FILLING", set())
+    monkeypatch.setattr(taste_route, "_fill", lambda _db, _key, username: started.append(username))
+    monkeypatch.setattr(taste_route.TmdbClient, "from_db", classmethod(lambda *_a, **_k: object()))
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+
+    for path in ("/api/account/taste/portrait", "/api/account/taste/styles", "/api/account/taste"):
+        assert client.get(path).status_code == 200
+    for thread in threading.enumerate():
+        if thread.name == "taste-anchors":
+            thread.join(5)
+
+    assert started == ["amy"]
