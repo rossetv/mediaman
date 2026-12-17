@@ -119,6 +119,10 @@ def test_the_section_stays_collapsed_until_a_first_page_has_titles() -> None:
     }
 
 
+def test_a_card_there_for_the_person_s_taste_wears_the_what_you_like_sliders() -> None:
+    assert _run("tasteReason") == {"icon": "i-sliders", "label": "Your taste"}
+
+
 def test_a_hidden_section_asks_for_nothing() -> None:
     assert _run("hiddenAsksNothing") == 0
 

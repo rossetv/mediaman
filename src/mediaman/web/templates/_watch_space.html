@@ -8,12 +8,12 @@
 {% macro amount(n) -%}
 {%- set gb = (n or 0) / 1073741824 -%}
 {%- set tb = gb / 1024 -%}
-{%- if tb >= 1000 -%}{%- set pb = tb / 1024 -%}{%- if pb >= 99.95 -%}{{ pb|round|int }}{%- elif pb >= 9.995 -%}{{ ("%.1f"|format(pb)).rstrip("0").rstrip(".") }}{%- else -%}{{ ("%.2f"|format(pb)).rstrip("0").rstrip(".") }}{%- endif %} PB
-{%- elif gb >= 1000 and tb >= 99.95 -%}{{ tb|round|int }} TB
-{%- elif gb >= 1000 and tb >= 9.995 -%}{{ ("%.1f"|format(tb)).rstrip("0").rstrip(".") }} TB
-{%- elif gb >= 1000 -%}{{ ("%.2f"|format(tb)).rstrip("0").rstrip(".") }} TB
-{%- elif gb >= 100 -%}{{ gb|round|int }} GB
-{%- else -%}{{ ("%.1f"|format(gb)).rstrip("0").rstrip(".") }} GB
+{%- if tb >= 1000 -%}{%- set pb = tb / 1024 -%}{%- if pb >= 99.95 -%}{{ pb|round|int }}{%- elif pb >= 9.995 -%}{{ ("%.1f"|format(pb)).rstrip("0").rstrip(".") }}{%- else -%}{{ ("%.2f"|format(pb)).rstrip("0").rstrip(".") }}{%- endif %}&nbsp;PB
+{%- elif gb >= 1000 and tb >= 99.95 -%}{{ tb|round|int }}&nbsp;TB
+{%- elif gb >= 1000 and tb >= 9.995 -%}{{ ("%.1f"|format(tb)).rstrip("0").rstrip(".") }}&nbsp;TB
+{%- elif gb >= 1000 -%}{{ ("%.2f"|format(tb)).rstrip("0").rstrip(".") }}&nbsp;TB
+{%- elif gb >= 100 -%}{{ gb|round|int }}&nbsp;GB
+{%- else -%}{{ ("%.1f"|format(gb)).rstrip("0").rstrip(".") }}&nbsp;GB
 {%- endif -%}
 {%- endmacro %}
 

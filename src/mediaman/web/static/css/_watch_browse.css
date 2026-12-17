@@ -15,23 +15,19 @@
    line of the heading's type, a card's sub-line one line of its 12px text. */
 .watch-discover-skel .watch-row__title-skel { font-size: 19px; line-height: 1.1; height: 1lh; }
 .watch-discover-skel .watch-card--skel .skel--line { font-size: 12px; margin-block: calc((1lh - 10px) / 2); }
-/* Recommended's heading is as tall as its tools, over the line of what they are. */
-.watch-discover-skel .watch-row--skel-tools .watch-row__title-skel { margin-top: calc((34px - 1lh) / 2); margin-bottom: calc((34px - 1lh) / 2 + 12px + var(--rec-line-h)); }
+/* Recommended's heading stands over the line of what its picks are. */
+.watch-discover-skel .watch-row--skel-tools .watch-row__title-skel { margin-bottom: calc(12px + var(--rec-line-h)); }
 /* Picks switched off, for an admin: the row is a heading over a 44px note
    (on a phone, a line over its 44px link). A flex column, so no margins collapse. */
 .watch-row--skel-note { display: flex; flex-direction: column; align-items: flex-start; }
 .watch-row__note-skel { width: 260px; max-width: calc(100% - 2 * var(--pad)); margin: 16px var(--pad); }
-/* Below 700px the row tools are 44px tall, so the skeleton's heading is too. */
-@media (max-width: 699.98px) {
-  .watch-discover-skel .watch-row--skel-tools .watch-row__title-skel { margin-top: calc((44px - 1lh) / 2); margin-bottom: calc((44px - 1lh) / 2 + 12px + var(--rec-line-h)); }
-}
 @media (max-width: 599.98px) {
   .watch-discover-skel .watch-row__title-skel { font-size: 17px; }
   .watch-row__note-skel { margin-block: 28px 28.5px; }
-  .watch-discover-skel .watch-row--skel-tools .watch-row__title-skel { margin-bottom: calc((44px - 1lh) / 2 + 10px + var(--rec-line-h)); }
+  .watch-discover-skel .watch-row--skel-tools .watch-row__title-skel { margin-bottom: calc(10px + var(--rec-line-h)); }
 }
 
-/* A row's heading; with tools on its right for Recommended (the batch of picks). */
+/* A row's heading. */
 .watch-row__head {
   position: relative;
   z-index: 1; /* over the room above the cards, or it takes the foot of See all's 44px */
@@ -42,8 +38,6 @@
   margin-bottom: 12px;
 }
 .watch-row__head > .watch-row__title { padding: 0; margin: 0; min-width: 0; }
-.watch-row__tools { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
-.watch-row__tools:not(:empty) { min-height: 34px; }
 
 /* The way into a row's grid: its heading. See all keeps room for the chip it takes
    under the pointer, on focus, and once the row was scrolled far; until then its
@@ -85,10 +79,6 @@
   .row-open__word { opacity: 0; }
   /* They come once they are clear of the title they stood under. */
   .row-open:is(:focus-visible, .is-offered) :is(.row-open__word, .row-open__total) { transition-delay: .12s; }
-  /* Beside the row's own tools there is room for the arrow alone. */
-  .watch-row__head:has(> .watch-row__tools) .row-open { --row-near: 9px; --row-nudge: 5px; }
-  .watch-row__head:has(> .watch-row__tools) .row-open__cue { padding: 0 6px 0 3px; }
-  .watch-row__head:has(> .watch-row__tools) :is(.row-open__word, .row-open__total) { display: none; }
 }
 @media (hover: hover) and (max-width: 599.98px) {
   .row-open[href]:hover :is(.row-open__word, .row-open__total) { transition-delay: .12s; }
@@ -160,14 +150,6 @@
 .row-tool[aria-disabled="true"] { background: transparent; color: var(--t3); cursor: default; }
 /* An order a filter always comes in still reads as the order, at rest (Evicted: Most recent). */
 #watch-all-sort[aria-disabled="true"] { background: var(--rgba-overlay-sm); color: var(--t2); }
-/* The name of the batch at the row's left: each is laid over the widest of them, the old one fading out. */
-.picks-name { display: inline-grid; text-align: left; }
-.picks-name > * { grid-area: 1 / 1; }
-.picks-name__sizer { visibility: hidden; }
-.picks-name__one { opacity: 0; transition: opacity var(--dur) var(--ease-out); }
-.picks-name__one.is-on { opacity: 1; }
-.picks-name__short { display: none; }
-@media (prefers-reduced-motion: reduce) { .picks-name__one { transition: none; } }
 /* Every face of Refresh is laid over the widest one, so it never changes width. */
 .row-tool--refresh { display: inline-grid; place-items: center; }
 .row-tool__face { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 7px; }
@@ -175,7 +157,6 @@
 .row-tool.is-busy { cursor: progress; }
 .row-tool:not([aria-disabled="true"]):active { background: var(--s4); color: var(--t1); }
 @media (max-width: 699.98px) {
-  .watch-row__tools:not(:empty) { min-height: 44px; }
   .row-tool { height: 44px; min-width: 44px; }
   .row-tool::after { content: none; }
 }
@@ -183,9 +164,7 @@
   .watch-row__head { margin-bottom: 10px; }
   .row-tool__long, .row-tool--refresh::before { display: none; }
   .watch-row__head { gap: 8px; }
-  .watch-row__tools { gap: 2px; }
   .row-tool { padding: 0 10px; }
-  .picks-name__short { display: inline; }
   .row-tool--refresh[data-narrow]::before { display: block; content: attr(data-narrow); }
   .row-tool__face[data-narrow]::after { content: attr(data-narrow); }
 }
@@ -209,7 +188,7 @@
   .rec-line > .row-tool { margin-left: 0; }
   .rec-line__text { order: 1; }
 }
-/* Below 700px the tools are 44px tall: a gap keeps Refresh off the picks button over it. */
+/* Below 700px Refresh is 44px tall: a gap keeps it off the heading over it. */
 @media (max-width: 699.98px) {
   .watch-page { --rec-line-h: 60px; }
   .rec-line { padding-top: 8px; }
@@ -241,7 +220,7 @@
   .watch-card__ai { font-size: 10px; }
 }
 
-/* The menu of earlier picks: the Keep menu, with a tick on the batch shown.
+/* A menu of choices: the Keep menu, with a tick on the one chosen.
    A long list scrolls inside the room place() leaves it. */
 .rec-menu { min-width: 210px; }
 .rec-menu .watch-keep-menu__item { display: flex; align-items: center; gap: 10px; }
@@ -294,11 +273,6 @@
 .watch-row__retry[aria-busy="true"] { opacity: .55; cursor: progress; }
 .watch-row__retry:focus-visible,
 .watch-row__link:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xs); }
-
-/* Another batch of picks on its way: the row dims, but only when the wait is
-   long enough to notice. */
-.watch-row__viewport { transition: opacity var(--dur) var(--ease-out); }
-.watch-row__viewport[aria-busy="true"] { opacity: .5; transition-delay: .1s; }
 
 /* A title's download state, top right of its poster. Opaque enough that the
    dark text holds 4.5:1 over any poster. */

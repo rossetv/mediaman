@@ -104,77 +104,8 @@ def test_no_picks_says_who_the_first_are_for_and_sends_an_admin_to_make_them() -
     assert out["noKey"] == [words, None]
 
 
-def test_the_row_has_one_refresh_the_person_s_own_for_everyone_and_asks_for_no_other() -> None:
-    assert _run("tools") == [[[True], ["Refresh my picks"], []]] * 3
-
-
-def test_the_picks_button_names_the_batch_at_the_row_s_left_as_it_is_scrolled() -> None:
-    out = _run("follows")
-    assert (out["start"], out["refs"]) == ([["Latest picks · 21 Nov", "Latest"]], 15)
-    # Most of three cards from the left: 1.6 of one batch and 1.4 of the other, then the turn.
-    assert out["halfway"] == [["Latest picks · 21 Nov", "Latest"]]
-    assert out["over"] == [["Picks of 14 Nov", "14 Nov"]]
-    assert out["last"] == [["Picks of 7 Nov", "7 Nov"]]
-    assert out["checked"] == ["Picks of 7 Nov"]
-    assert out["back"] == [["Latest picks · 21 Nov", "Latest"]]
-    assert out["asked"] == 0
-    assert (out["label"], out["live"]) == ("Picks: Picks of 7 Nov. Choose another batch", False)
-
-
-def test_the_picks_button_is_as_wide_as_its_widest_name_and_fades_between_them() -> None:
-    assert _run("follows")["sizers"] == [
-        "Latest picks · 21 Nov",
-        "Picks of 14 Nov",
-        "Picks of 7 Nov",
-    ]
-    css = (STATIC / "css" / "_watch_browse.css").read_text(encoding="utf-8")
-    assert ".picks-name > * { grid-area: 1 / 1; }" in css
-    assert ".picks-name__one { opacity: 0; transition: opacity var(--dur)" in css
-    out = _run("follows")
-    assert out["still"] == out["fading"]  # nothing is drawn again for the same name
-    assert out["faded"] == 1
-
-
-def test_choosing_a_date_scrolls_the_same_row_to_it_and_back_to_the_latest() -> None:
-    out = _run("chooses")
-    assert out["before"] == 40
-    assert (out["loaded"], out["unique"]) == (120, 120)
-    assert (out["at"], out["name"], out["busy"]) == (80, [["Picks of 7 Nov", "7 Nov"]], None)
-    assert out["onTheWay"] == [["Picks of 7 Nov", "7 Nov"]]
-    assert out["theirs"] == [["Latest picks · 21 Nov", "Latest"]]
-    assert out["latest"] == [0, [["Latest picks · 21 Nov", "Latest"]], 0, True, True]
-
-
-def test_a_date_that_cannot_be_loaded_says_so_and_leaves_the_row_where_it_was() -> None:
-    for lost in _run("choosesLost"):
-        assert lost == {
-            "name": [["Latest picks · 21 Nov", "Latest"]],
-            "left": 0,
-            "busy": None,
-            "toasts": ["Couldn’t load those picks. Try again."],
-        }
-
-
-def test_a_date_whose_titles_are_all_elsewhere_goes_to_the_next_older_one() -> None:
-    assert _run("choosesEmptied") == {"name": [["Picks of 7 Nov", "7 Nov"]], "at": "rec-180"}
-
-
-def test_a_row_scrolled_while_a_chosen_date_is_on_its_way_stays_with_the_person() -> None:
-    assert _run("choosesLeft") == {
-        "busy": "true",
-        "after": None,
-        "left": 5,
-        "name": [["Latest picks · 21 Nov", "Latest"]],
-    }
-
-
-def test_a_first_batch_without_a_date_says_latest_with_no_dangling_separator() -> None:
-    out = _run("undatedFirstBatch")
-    assert out["items"] == ["Latest picks", "Picks of 14 Nov"]
-    assert out["pill"] == "Latest picks"
-    # A phone does not show the long part.
-    assert out["phone"] == "Latest"
-    assert out["label"] == "Picks: Latest picks. Choose another batch"
+def test_the_row_has_one_refresh_the_person_s_own_for_everyone_and_no_menu_of_batches() -> None:
+    assert _run("tools") == [[0, ["Refresh my picks"], []]] * 3
 
 
 def test_a_session_lost_before_the_rows_load_goes_to_login_not_an_error() -> None:
@@ -182,8 +113,8 @@ def test_a_session_lost_before_the_rows_load_goes_to_login_not_an_error() -> Non
     assert out == {"href": "/login?out=expired", "failed": 0}
 
 
-def test_a_long_picks_menu_stays_on_screen_and_scrolls_to_the_focused_batch() -> None:
-    out = _run("longPicksMenu")
+def test_a_long_menu_stays_on_screen_and_scrolls_to_the_focused_choice() -> None:
+    out = _run("longMenu")
     assert out["top"] >= 0
     assert out["bottom"] <= 500  # above the pill, the side with the room
     assert out["capped"] and float(out["capped"].removesuffix("px")) < out["full"]
@@ -193,7 +124,7 @@ def test_a_long_picks_menu_stays_on_screen_and_scrolls_to_the_focused_batch() ->
 
 
 def test_a_menu_too_tall_for_the_room_ends_halfway_down_a_row() -> None:
-    out = _run("picksMenuCutMidRow")
+    out = _run("longMenuCutMidRow")
     item = out["ITEM"]
     assert out["room"] - item < out["cut"] <= out["room"]
     assert (out["cut"] - out["border"] - out["PAD"]) % item == item / 2
@@ -554,11 +485,6 @@ def test_the_picks_go_on_to_older_batches_from_the_one_the_row_starts_at() -> No
 
 def test_a_row_whose_first_batch_is_gone_starts_at_the_older_one_it_goes_on_to() -> None:
     assert _run("goneStart") == ["rec-7", "rec-8", "rec-9", "rec-10"]
-
-
-def test_the_date_on_the_picks_button_is_in_one_box_with_its_name() -> None:
-    # Two boxes would take the button's gap between them, after the dot alone.
-    assert _run("picksPill") == ["picks-name", "ico row-tool__chev"]
 
 
 def test_a_row_whose_older_batches_are_gone_ends() -> None:

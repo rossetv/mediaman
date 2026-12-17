@@ -21,8 +21,13 @@ def _run(scenario: str) -> Any:
     return json.loads(result.stdout)
 
 
+def _plain(scenario: str) -> Any:
+    """The answer with its no-break spaces read as spaces, to check a line's words."""
+    return json.loads(json.dumps(_run(scenario)).replace("\\u00a0", " "))
+
+
 def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
-    out = _run("figures")
+    out = _plain("figures")
     assert out["meter"] == "1.17 TB available"
     assert out["big"] == "1.17 TBavailable of 1.6 TB"
     assert out["line"] == "5 GB spare, plus 1.16 TB reclaimable."
@@ -71,7 +76,7 @@ def test_the_foot_states_the_rule_and_the_last_eviction_is_named():
 
 
 def test_eviction_off_counts_nothing_reclaimable_and_says_what_would_be():
-    out = _run("idle")
+    out = _plain("idle")
     assert out["label"].endswith("45 GB free and 0 GB reclaimable")
     assert out["line"] == "Only what is free now: with automatic eviction off, nothing is evicted."
     assert out["movies"] == "604 GB488 GB would be reclaimable"
@@ -172,6 +177,34 @@ def test_nothing_is_next_to_go_on_a_disk_that_is_not_trusted_or_where_eviction_s
     assert out["limit"] == {"movies": 1, "tv": 1}
 
 
+def test_the_notice_never_breaks_a_line_on_its_dots_or_between_a_size_and_its_unit():
+    raw = _run("line")["mid"]["rawNotice"][0]
+    assert "11\u00a0GB freed\u00a0\u00b7\u00a0" in raw
+    assert " \u00b7 " not in raw
+    assert not re.search(r"\d GB", raw)
+
+
+def test_every_line_joined_by_dots_keeps_each_dot_and_each_size_on_one_line():
+    out = _run("dotLines")
+    for part, lines in out.items():
+        assert lines, part
+        for line in lines:
+            assert " \u00b7" not in line and "\u00b7 " not in line, (part, line)
+            assert not re.search(r"\d (GB|TB|PB)\b", line), (part, line)
+    # Each kind of line is there with a dot in it, so none passes for having none.
+    for part in (
+        "kinds",
+        "disks",
+        "kindLine",
+        "diskLines",
+        "rows",
+        "evictedHead",
+        "evictedRows",
+        "groupHeads",
+    ):
+        assert any("\u00a0\u00b7\u00a0" in line for line in out[part]), (part, out[part])
+
+
 def test_making_room_moves_its_progress_rows_leave_and_the_evicted_count_rises():
     out = _run("line")
     assert out["mid"]["line"] == ["Dockside · Season 1"]
@@ -252,7 +285,7 @@ def test_a_figure_that_a_count_wrote_is_rolled_over_even_to_what_it_said_before(
 
 
 def test_a_kind_chosen_while_figures_roll_takes_the_going_one_away_so_two_never_go_at_once():
-    out = _run("closeFigures")
+    out = _plain("closeFigures")
     whole = "1.17 TBavailable of 1.6 TB"
     for (coming, going), shown in zip(
         [
@@ -303,7 +336,7 @@ def test_a_delete_with_no_password_prompt_on_the_page_is_posted_plainly():
 
 
 def test_a_title_that_is_playing_is_deleted_only_after_a_second_yes_and_then_says_so():
-    out = _run("deleteAsksAgainWhenPlaying")
+    out = _plain("deleteAsksAgainWhenPlaying")
     assert out["asked"] == [_ASKS, _PLAYING_CONFIRM]
     assert [c[2] for c in out["posts"]] == [None, {"even_if_playing": True}]
     assert out["toasts"] == ["Deleted Sundial."]
@@ -378,7 +411,7 @@ def test_nothing_reclaimable_anywhere_is_said_in_words_not_as_0_gb():
 
 
 def test_a_kind_only_on_an_unreadable_disk_is_not_in_the_total():
-    out = _run("unreadDisk")
+    out = _plain("unreadDisk")
     assert out["flags"] == {"unread": True, "empty": False, "tvUnread": False}
     assert out["words"].endswith("not in the total")
     assert out["stays"] == "Stays—not in the total"

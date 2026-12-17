@@ -39,8 +39,8 @@ const DISCOVER = {
 };
 
 const BATCHES = [
-  { id: '2026-11-21', label: 'Latest picks', date_label: '21 Nov' },
-  { id: '2026-11-14', label: 'Last week', date_label: '14 Nov' },
+  { id: '2026-11-21' },
+  { id: '2026-11-14' },
 ];
 
 function recommended(opts = {}) {
@@ -241,30 +241,26 @@ function lineOf(p) {
   return { text: text(line.querySelector('.rec-line__text')), button: text(button), off: button && button.getAttribute('aria-disabled') === 'true' };
 }
 
-/* The picks in three batches of five cards (*far*: forty), the older two loaded as the row goes on. */
-async function threeBatches(opts = {}) {
-  layout();
-  Object.defineProperty(Node.prototype, 'offsetWidth', { configurable: true, get: () => CARD_PX - 10 });
-  const batches = [...BATCHES, { id: '2026-11-07', label: 'Two weeks ago', date_label: '7 Nov' }];
-  const n = opts.far ? 40 : 5;
-  const items = (from) => range(from, from + n).map((i) => card('rec-' + (100 + i)));
-  const older = (batch) => 'GET /api/watch/recommended?batch=' + batch + '&start=2026-11-21';
-  const lost = () => Promise.reject(apiError(opts.lost, {}));
-  const answer = (batch, from, next) => Promise.resolve({ ...recommended({ batches, batch, items: items(from) }), next_batch: next });
-  const second = () => (opts.slow ? opts.slow() : Promise.resolve()).then(() => answer('2026-11-14', n, '2026-11-07'));
-  const p = load({ batches, routes: {
-    'GET /api/watch/discover': () => Promise.resolve({ rows: [] }),
-    'GET /api/watch/recommended': () => answer('2026-11-21', 0, opts.emptied ? '2026-11-07' : '2026-11-14'),
-    [older('2026-11-14')]: opts.lost ? lost : second,
-    [older('2026-11-07')]: () => answer('2026-11-07', 2 * n, null),
-  } });
+/* A menu of *n* choices on the shared menu, opened by a trigger low on a 390x844 phone. */
+async function longMenuOf(n) {
+  const p = load({ innerHeight: 844, innerWidth: 390 });
   await settle();
-  const button = () => rec(p.doc).querySelector('[data-picks-menu]');
-  const open = () => { click(p.doc, button()); return p.doc.getElementById('watch-picks-menu').querySelectorAll('.watch-keep-menu__item'); };
-  return { p,
-    pill: () => { const on = button().querySelectorAll('.is-on'); return on.map((o) => [text(o.querySelector('.row-tool__long')), text(o.querySelector('.picks-name__short'))]); },
-    menu: () => open().filter((i) => i.getAttribute('aria-checked') === 'true').map(text),
-    choose: async (i) => { click(p.doc, open()[i]); await settle(); await settle(); } };
+  const pill = build(p.doc, ['button', { 'data-long-menu': '', 'aria-haspopup': 'menu' }, 'Choose']);
+  p.doc.body.appendChild(pill);
+  pill.getBoundingClientRect = () => ({ top: 500, bottom: 534, left: 20, right: 120, width: 100, height: 34 });
+  const menu = build(p.doc, ['div', { class: 'watch-keep-menu', role: 'menu', hidden: '' }]);
+  p.doc.body.appendChild(menu);
+  p.ctx.MMWatch.keep.menu(menu, {
+    trigger: '[data-long-menu]',
+    fill() {
+      menu.textContent = '';
+      for (let i = 0; i < n; i++) {
+        menu.appendChild(build(p.doc, ['button', { class: 'watch-keep-menu__item', role: 'menuitemradio', tabindex: '-1' }, 'Choice ' + i]));
+      }
+    },
+    choose() {},
+  });
+  return { p, pill, menu };
 }
 
 const scenarios = {
@@ -396,7 +392,7 @@ const scenarios = {
   async olderPicks() {
     layout();
     const older = (batch, start) => 'GET /api/watch/recommended?batch=' + batch + '&start=' + start;
-    const batches = [...BATCHES, { id: '2026-11-07', label: 'Two weeks ago', date_label: '7 Nov' }, { id: '2026-10-31', label: 'Three weeks ago', date_label: '31 Oct' }];
+    const batches = [...BATCHES, { id: '2026-11-07' }, { id: '2026-10-31' }];
     const p = load({ batches, routes: {
       'GET /api/watch/discover': () => Promise.resolve({ rows: [] }),
       'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ batches }), next_batch: '2026-11-14' }),
@@ -422,12 +418,6 @@ const scenarios = {
     await settle();
     await scroll(scrollerOf(p, 'recommended'), 0);
     return refsOf(scrollerOf(p, 'recommended'));
-  },
-
-  async picksPill() {
-    const p = load({ batches: BATCHES });
-    await settle();
-    return rec(p.doc).querySelector('[data-picks-menu]').children.map((n) => n.className);
   },
 
   // Every batch the row goes on to is gone, and the last is one the menu does not know.
@@ -687,104 +677,11 @@ const scenarios = {
     const at = async (opts) => {
       const p = load({ mine: MINE.ready, ...opts });
       await settle();
-      return [rec(p.doc).querySelector('.watch-row__tools').children.map((b) => b.hasAttribute('data-picks-menu')), rec(p.doc).querySelectorAll('.row-tool--refresh').map(text),
+      return [rec(p.doc).querySelectorAll('[aria-haspopup]').length, rec(p.doc).querySelectorAll('.row-tool--refresh').map(text),
         p.calls.filter((c) => /recommended\/refresh/.test(c))];
     };
     const running = { available: false, next_available_at: null, running: true };
     return [await at({}), await at({ admin: true }), await at({ admin: true, refresh: running })];
-  },
-
-  // A row of three batches, the last two loaded as it is scrolled; what the button says and the calls made.
-  async follows() {
-    const { p, pill, menu } = await threeBatches();
-    const s = scrollerOf(p, 'recommended');
-    const out = { start: pill(), sizers: rec(p.doc).querySelectorAll('.picks-name__sizer .row-tool__long').map((n) => n.textContent) };
-    const at = async (left) => { await scroll(s, left); return pill(); };
-    await at(0);
-    const calls = p.calls.length;
-    out.refs = refsOf(s).length;
-    out.halfway = await at(3.4 * CARD_PX);
-    out.over = await at(3.6 * CARD_PX);
-    out.fading = rec(p.doc).querySelectorAll('.picks-name__one').length;
-    await at(3.7 * CARD_PX);
-    out.still = rec(p.doc).querySelectorAll('.picks-name__one').length;
-    p.timers.splice(0).filter((t) => t.ms < 1000).forEach((t) => t.fn());
-    out.faded = rec(p.doc).querySelectorAll('.picks-name__one').length;
-    out.last = await at(13 * CARD_PX);
-    out.label = rec(p.doc).querySelector('[data-picks-menu]').getAttribute('aria-label');
-    out.live = rec(p.doc).querySelector('[data-picks-menu]').closest('[aria-live], [role="status"]') !== null;
-    out.checked = menu();
-    out.back = await at(0);
-    out.asked = p.calls.length - calls;
-    return out;
-  },
-
-  // Choosing a date scrolls the same row to it, loading on when it is not there yet; the scroll it
-  // makes does not choose again, and the person's own does.
-  async chooses() {
-    const { p, pill, choose } = await threeBatches({ far: true });
-    const section = rec(p.doc);
-    const s = scrollerOf(p, 'recommended');
-    const out = { before: refsOf(s).length };
-    await choose(2);
-    out.loaded = refsOf(s).length;
-    out.unique = new Set(refsOf(s)).size;
-    out.at = s.scrollLeft / CARD_PX;
-    out.name = pill();
-    await scroll(s, 4 * CARD_PX); // on the way there
-    out.onTheWay = pill();
-    out.busy = s.parentNode.getAttribute('aria-busy');
-    s.parentNode.listeners.wheel.forEach((fn) => fn());
-    await scroll(s, 6 * CARD_PX);
-    out.theirs = pill();
-    const calls = p.calls.length;
-    await choose(0);
-    out.latest = [s.scrollLeft, pill(), p.calls.length - calls, scrollerOf(p, 'recommended') === s, rec(p.doc) === section];
-    return out;
-  },
-
-  // The date chosen cannot be loaded: the row stays, says so, and its name is still true.
-  async choosesLost() {
-    const at = async (status) => {
-      const { p, pill, choose } = await threeBatches({ far: true, lost: status });
-      const s = scrollerOf(p, 'recommended');
-      await choose(2);
-      return { name: pill(), left: s.scrollLeft, busy: s.parentNode.getAttribute('aria-busy'), toasts: p.toasts.map((t) => t.message) };
-    };
-    return [await at(502), await at(429)];
-  },
-
-  // A date with nothing left in the row: to the next older one with some.
-  async choosesEmptied() {
-    const { p, pill, choose } = await threeBatches({ far: true, emptied: true });
-    await choose(1);
-    const s = scrollerOf(p, 'recommended');
-    return { name: pill(), at: refsOf(s)[s.scrollLeft / CARD_PX] };
-  },
-
-  // The person scrolls on their own while the date they chose is on its way: the row is theirs.
-  async choosesLeft() {
-    let answer;
-    const { p, pill, choose } = await threeBatches({ far: true, slow: () => new Promise((resolve) => { answer = resolve; }) });
-    const s = scrollerOf(p, 'recommended');
-    await choose(2);
-    const busy = s.parentNode.getAttribute('aria-busy');
-    s.parentNode.listeners.wheel.forEach((fn) => fn());
-    s.scrollLeft = 5;
-    answer();
-    await settle();
-    return { busy, after: s.parentNode.getAttribute('aria-busy'), left: s.scrollLeft, name: pill() };
-  },
-
-  // A first batch of picks from two days has no date: the pill and menu say Latest alone.
-  async undatedFirstBatch() {
-    const p = load({ batches: [{ id: '2026-11-21', label: 'Latest picks', date_label: '' }, ...BATCHES.slice(1)] });
-    await settle();
-    const button = rec(p.doc).querySelector('[data-picks-menu]');
-    click(p.doc, button);
-    const on = button.querySelector('.is-on');
-    const out = { pill: text(on.querySelector('.row-tool__long')), phone: text(on.querySelector('.picks-name__short')) };
-    return { ...out, label: button.getAttribute('aria-label'), items: p.doc.getElementById('watch-picks-menu').querySelectorAll('.watch-keep-menu__item').map(text) };
   },
 
   // A person's own picks, one of them in the library, before a shared one; then an older batch
@@ -1077,7 +974,7 @@ const scenarios = {
   // It made none, and meanwhile a newer batch of only shared picks is there.
   async ownFailedNewerBatch() {
     let done = false;
-    const batches = [{ id: '2026-11-22', label: 'Latest picks', date_label: '22 Nov' }, ...BATCHES];
+    const batches = [{ id: '2026-11-22' }, ...BATCHES];
     const at = async (shared) => {
       done = false;
       const p = load({ routes: {
@@ -1162,18 +1059,13 @@ const scenarios = {
     return { href: p.ctx.location.href, failed: p.doc.querySelectorAll('.watch-row__note--failed').length };
   },
 
-  // Seventeen batches on a 390x844 phone, the pill low on the screen: the menu stays on the
-  // screen, scrolls inside, and End brings the last batch into view.
-  async longPicksMenu() {
+  // Seventeen choices on a 390x844 phone, the trigger low on the screen: the menu stays on the
+  // screen, scrolls inside, and End brings the last choice into view.
+  async longMenu() {
     const ITEM = 46;
     const PAD = 7;
-    const batches = Array.from({ length: 17 }, (_, i) => ({ id: 'b' + i, label: 'Picks', date_label: (i + 1) + ' Oct' }));
-    const p = load({ batches, innerHeight: 844, innerWidth: 390 });
-    await settle();
-    const pill = rec(p.doc).querySelector('[data-picks-menu]');
-    pill.getBoundingClientRect = () => ({ top: 500, bottom: 534, left: 20, right: 120, width: 100, height: 34 });
-    const menu = p.doc.getElementById('watch-picks-menu');
-    const full = batches.length * ITEM + 2 * PAD;
+    const { p, pill, menu } = await longMenuOf(17);
+    const full = 17 * ITEM + 2 * PAD;
     menu.scrollTop = 0;
     Object.defineProperty(menu, 'offsetHeight', { get: () => (menu.style.maxHeight ? parseFloat(menu.style.maxHeight) : full) });
     const box = () => {
@@ -1206,16 +1098,11 @@ const scenarios = {
   },
 
   // The same menu cut short: it ends halfway down a row, so that it plainly goes on.
-  async picksMenuCutMidRow() {
+  async longMenuCutMidRow() {
     const ITEM = 46;
     const PAD = 7;
-    const batches = Array.from({ length: 17 }, (_, i) => ({ id: 'b' + i, label: 'Picks', date_label: (i + 1) + ' Oct' }));
-    const p = load({ batches, innerHeight: 844, innerWidth: 390 });
-    await settle();
-    const pill = rec(p.doc).querySelector('[data-picks-menu]');
-    pill.getBoundingClientRect = () => ({ top: 500, bottom: 534, left: 20, right: 120, width: 100, height: 34 });
-    const menu = p.doc.getElementById('watch-picks-menu');
-    const full = batches.length * ITEM + 2 * PAD;
+    const { p, pill, menu } = await longMenuOf(17);
+    const full = 17 * ITEM + 2 * PAD;
     Object.defineProperty(menu, 'offsetHeight', { get: () => (menu.style.maxHeight ? parseFloat(menu.style.maxHeight) : full) });
     menu.getBoundingClientRect = () => ({ top: parseFloat(menu.style.top), bottom: parseFloat(menu.style.top) + menu.offsetHeight, left: 0, right: 200, width: 200, height: menu.offsetHeight });
     // Without its rows measured, the menu takes all the room there is.

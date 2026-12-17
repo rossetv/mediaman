@@ -587,18 +587,22 @@ def test_banner_episodes_opens_the_title_overlay_at_its_episodes() -> None:
     assert 'data-title-at="episodes"' in link.group(0)
 
 
-def test_the_picks_batch_and_refresh_tools_are_44px_tall_below_700px() -> None:
+def test_the_refresh_tool_is_44px_tall_below_700px() -> None:
     rules = _phone_rules("_watch_browse.css")
     assert any(
         head == ".row-tool" and re.search(r"(?<![\w-])height:\s*44px", body) for head, body in rules
     )
-    # The skeleton's Recommended heading matches the 44px tools, so nothing moves when they load.
-    skel = [
-        body
-        for head, body in rules
-        if head.endswith(".watch-row--skel-tools .watch-row__title-skel")
-    ]
-    assert skel and "44px" in skel[0]
+
+
+def test_the_skeleton_s_recommended_heading_is_a_plain_title_over_its_line() -> None:
+    # The heading has no tools beside it, so its skeleton is as tall as any row's title, with the
+    # line under it: no room held for a tool, which would move the row when it loads.
+    css = re.sub(
+        r"/\*.*?\*/", "", (CSS / "_watch_browse.css").read_text(encoding="utf-8"), flags=re.S
+    )
+    skel = re.findall(r"\.watch-row--skel-tools \.watch-row__title-skel \{([^}]*)\}", css)
+    assert skel and all("var(--rec-line-h)" in body for body in skel)
+    assert not any(re.search(r"\b(34|44)px\b|margin-top", body) for body in skel)
 
 
 def test_the_icon_only_row_tool_is_44px_wide_below_700px() -> None:

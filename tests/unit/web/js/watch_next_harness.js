@@ -361,6 +361,18 @@ const scenarios = {
   },
 
   // Cards come in a step later for each column and row; on a fast flick they are simply there.
+  // A card there for the person's taste says so with the sliders What you like is tuned with.
+  async tasteReason() {
+    const p = page();
+    near(p);
+    await p.answer({
+      items: [{ ref: 'tmdb-movie-1', title: 'A', reason: { kind: 'taste', text: 'For your taste', short: 'Your taste', why: 'Fits what you like.' } }],
+      cursor: 'c', personal: true, tmdb_configured: true,
+    });
+    const a = p.grid.querySelector('.watch-card');
+    return { icon: a.querySelector('.wn-why .ico').getAttribute('data-icon'), label: a.querySelector('.watch-card__link').getAttribute('data-why-label') };
+  },
+
   async arrival() {
     const p = page();
     near(p);
