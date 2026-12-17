@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 
 from mediaman.services.mail.newsletter.render import week_preheader, week_subject
 from tests.unit.services.mail.test_mail_templates import _week
@@ -54,3 +55,12 @@ def test_a_title_with_line_breaks_or_control_characters_still_gives_a_sendable_s
 
     assert subject == "New episode: Glass water II"
     validate_header_value(fold_subject(subject), "subject")
+
+
+def test_picks_alone_say_this_week_unless_the_mail_covers_longer():
+    week = _week(up_next=(), asked=(), library=())
+
+    assert week_subject(week) == "New picks for you this week"
+    assert (
+        week_subject(replace(week, since=date(2026, 12, 7))) == "New picks for you since 7 December"
+    )

@@ -64,7 +64,7 @@ def _url(base_url: str, path: str) -> str:
 
 def knows_taste(conn: sqlite3.Connection, person: Person) -> bool:
     """Whether mediaman knows anything of *person*'s taste: they played or marked anything, here
-    or in Plex's own apps, rated a title, answered the check-in or had picks made."""
+    or in Plex's own apps, rated a title, answered the check-in or left a note, or had picks made."""
     return (
         conn.execute(
             "SELECT 1 FROM watch_progress WHERE username = :name"
@@ -73,6 +73,8 @@ def knows_taste(conn: sqlite3.Connection, person: Person) -> bool:
             " UNION ALL SELECT 1 FROM user_ratings WHERE user_id = :id"
             " UNION ALL SELECT 1 FROM user_style_choices WHERE user_id = :id"
             " UNION ALL SELECT 1 FROM user_taste_chat WHERE user_id = :id AND role = 'person'"
+            " UNION ALL SELECT 1 FROM taste_portraits"
+            " WHERE user_id = :id AND COALESCE(note, '') != ''"
             " UNION ALL SELECT 1 FROM user_picks WHERE username = :name LIMIT 1",
             {"name": person.username, "id": person.user_id},
         ).fetchone()

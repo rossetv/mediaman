@@ -202,6 +202,14 @@ def _talked(conn) -> None:
         )
 
 
+def _noted(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO taste_portraits (user_id, note) VALUES (?, 'more slow films please')",
+            (_ana_id(conn),),
+        )
+
+
 def _old_pick(conn) -> None:
     from tests.helpers.factories import insert_user_pick
 
@@ -209,7 +217,9 @@ def _old_pick(conn) -> None:
 
 
 @pytest.mark.parametrize(
-    "told", [_rated, _checked_in, _talked, _old_pick], ids=["rated", "checked_in", "chat", "pick"]
+    "told",
+    [_rated, _checked_in, _talked, _noted, _old_pick],
+    ids=["rated", "checked_in", "chat", "note", "pick"],
 )
 def test_someone_who_told_mediaman_their_taste_is_not_asked_to_the_check_in(conn, told):
     _ai_on(conn)

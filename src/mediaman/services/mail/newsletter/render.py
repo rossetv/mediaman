@@ -228,7 +228,7 @@ def week_subject(week: Week) -> str:
     if week.picks and asked:
         return f"New picks for you, and {_number(asked)} {noun} you asked for"
     if week.picks:
-        return "New picks for you this week"
+        return f"New picks for you {_window(week)}".replace("\xa0", " ")
     if asked:
         return f"{_number(asked).capitalize()} {noun} you asked for arrived"
     if week.library:
