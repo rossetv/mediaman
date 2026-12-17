@@ -162,6 +162,15 @@ def test_the_card_offers_no_shared_picks_and_no_web_search() -> None:
         assert gone not in ai
 
 
+def test_the_ai_switch_and_its_numbers_speak_only_of_each_persons_own_picks() -> None:
+    general = _ENV.get_template("settings/_sec_general.html").render(
+        settings={}, timezones=[], ai_people=2, ai_picks_people=2
+    )
+    for gone in ("for everyone", "New and popular", "new and popular", "both kinds"):
+        assert gone not in general
+    assert "each person their own picks" in general
+
+
 def test_with_no_key_the_card_asks_for_one_and_names_no_provider_in_use() -> None:
     out = _run("none", {})
     assert out["provider"] == "openai" and out["chip"] == ""
