@@ -147,6 +147,8 @@ function load(opts = {}) {
   };
   ctx.window = ctx;
   ctx.MM.downloading = { importing, label, left };
+  const went = [];
+  ctx.MM.you = { go: (to) => went.push(to) };
   // The sign-in address as the real api.js builds it from the page's place.
   const pageApi = { location: ctx.location, URL, addEventListener() {} };
   pageApi.window = pageApi;
@@ -155,7 +157,7 @@ function load(opts = {}) {
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/making.js', 'watch/spotlight.js', 'watch/browse.js', 'watch-rows.js']
     .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
-  return { ctx, doc, toasts, timers, beats, calls, asked, routes, replaced, pushed, scrolls };
+  return { ctx, doc, toasts, timers, beats, calls, asked, routes, replaced, pushed, scrolls, went };
 }
 
 /* Run the timers due now (the poll), in order, once each. */
@@ -801,6 +803,26 @@ const scenarios = {
     return { refs: refsOf(scroller), picks: scroller.querySelectorAll('.watch-card__link').map((a) => a.getAttribute('data-pick-ref')),
       marked: scroller.querySelectorAll('.watch-card__ai').map(text), line: lineOf(p), chip: text(rec(p.doc).querySelector('.ai-label')),
       updated: (p.doc.listeners['mm:title-changed'].forEach((fn) => fn({ detail: { ref: 'x', title: 'Title pick-2', kind: 'movie', year: 2024, download_state: 'queued' } })), badgeOf(p.doc, 'pick-2')) };
+  },
+
+  // The way to What you like promises picks of one's own only where they can be made now.
+  async tasteWords() {
+    const at = async (mine, opts = {}) => {
+      const p = load({ mine, ...opts });
+      await settle();
+      const taste = rec(p.doc).querySelector('.rec-line__taste');
+      click(p.doc, taste);
+      return { words: text(taste), went: p.went };
+    };
+    return {
+      ready: await at(MINE.ready),
+      wait: await at(MINE.wait),
+      own: await at(MINE.ready, { items: OWN_ITEMS }),
+      few: await at(MINE.few),
+      noKey: await at(MINE.noKey),
+      off: await at({ ...MINE.noKey, reason: 'off' }),
+      paused: await at({ ...MINE.noKey, reason: 'paused' }),
+    };
   },
 
   // What the line under the heading says, and whether there is a Refresh, in each state.

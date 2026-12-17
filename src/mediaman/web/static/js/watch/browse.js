@@ -902,12 +902,13 @@
     return line;
   }
 
-  /* One with picks for everyone is told this is where their own start. */
-  function drawTaste(line) {
+  /* One shown picks for everyone, who could have their own made now, is told this is where those start. */
+  function drawTaste(line, state) {
     var taste = line.querySelector('.rec-line__taste');
     if (!taste) return;
     var items = rec.payload.items || [];
-    taste.querySelector('.rec-line__taste-word').textContent = items.length && !ownOf(rec.payload) ? 'Make them yours' : 'What you like';
+    var could = state !== 'none' && !ownOff;
+    taste.querySelector('.rec-line__taste-word').textContent = could && items.length && !ownOf(rec.payload) ? 'Make them yours' : 'What you like';
   }
 
   /* While picks are made the line's words are for a screen reader alone, and others change beside
@@ -952,7 +953,7 @@
       said.textContent = says;
     }
     drawMaking(line, said, state === 'busy');
-    drawTaste(line);
+    drawTaste(line, state);
     if (state === 'none') {
       var focused = button && document.activeElement === button;
       if (button) button.remove();

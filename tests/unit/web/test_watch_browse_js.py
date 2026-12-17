@@ -239,6 +239,20 @@ def test_the_line_says_why_there_are_no_new_picks_to_be_had() -> None:
     assert out["off"] is False
 
 
+def test_the_way_to_what_you_like_promises_own_picks_only_where_they_can_be_made() -> None:
+    out = _run("tasteWords")
+    assert {k: v["words"] for k, v in out.items()} == {
+        "ready": "Make them yours",
+        "wait": "Make them yours",
+        "own": "What you like",
+        "few": "What you like",
+        "noKey": "What you like",
+        "off": "What you like",
+        "paused": "What you like",
+    }
+    assert {tuple(v["went"]) for v in out.values()} == {("profile/taste",)}
+
+
 def test_a_person_has_their_own_picks_made_and_they_come_in_place() -> None:
     out = _run("ownRefreshDone")
     assert out["before"]["button"] == "Refresh my picks"
