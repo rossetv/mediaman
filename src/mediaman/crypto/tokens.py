@@ -58,10 +58,11 @@ class KeepTokenPayload(TypedDict):
 
 
 class DownloadTokenPayload(TypedDict):
-    email: str | None
-    """Recipient email address, or ``None`` when the issuing admin has no
-    notification email set — the redeemer then skips the notification row
-    rather than storing an undeliverable address."""
+    uid: NotRequired[int]
+    """``admin_users`` id of the recipient, whose address the redeemer looks up."""
+    email: NotRequired[str | None]
+    """Recipient address, on links minted before they carried ``uid`` and on links
+    minted for no one (``None``): the redeemer then skips the notification row."""
     act: str
     """Action identifier: ``"download"`` or ``"redownload"``."""
     title: str
@@ -459,7 +460,8 @@ def validate_keep_token(token: str, secret_key: str) -> KeepTokenPayload | None:
 
 def generate_download_token(
     *,
-    email: str | None,
+    user_id: int | None = None,
+    email: str | None = None,
     action: str,
     title: str,
     media_type: str,
@@ -468,39 +470,24 @@ def generate_download_token(
     secret_key: str,
     ttl_days: int = 14,
 ) -> str:
-    """Issue a download-token for *email* with the standard 14-day TTL.
+    """Issue a download token, valid *ttl_days*, for the account *user_id*.
 
-    *email* may be ``None`` when the issuing admin has no notification
-    email set; the token still authorises the download, and the redeemer
-    skips the download-notification row instead of storing an
-    undeliverable address.
-
-    .. warning::
-
-       The generated token's payload includes the recipient's *email*
-       in plain JSON, base64-encoded into the URL. Anyone with a copy
-       of the token (e.g. a forwarded email, a server log, a referer
-       header leak) can read the email address back out — base64 is
-       a reversible encoding, not a confidentiality boundary.
-
-       This is acceptable for the current threat model because the
-       email is already known to the holder of the URL (they received
-       it). It is **not** suitable for cases where leaking the email
-       to a third party that observes the URL is unacceptable — for
-       those, switch to a server-side opaque ID that maps to the email
-       in a DB-side lookup. Changing the token shape now would
-       invalidate every issued in-flight email link, so this stays as
-       documented behaviour rather than a silent fix.
+    The payload is only base64, so whoever holds the link can read it: it names the
+    account by id and the redeemer looks its address up. *email* mints the older form,
+    which carries the address itself; with neither, the link is for no one and the
+    redeemer records no download notification.
     """
-    exp = int(time.time()) + ttl_days * 86400
+    if user_id is not None and email is not None:
+        raise ValueError("a download token names its recipient by user_id or by email, not both")
+    recipient: dict[str, object] = {"uid": user_id} if user_id is not None else {"email": email}
     payload = {
-        "email": email,
+        **recipient,
         "act": action,
         "title": title,
         "mt": media_type,
         "tmdb": tmdb_id,
         "sid": recommendation_id,
-        "exp": exp,
+        "exp": int(time.time()) + ttl_days * 86400,
     }
     return _encode_signed(payload, secret_key, _TOKEN_PURPOSE_DOWNLOAD)
 

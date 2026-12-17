@@ -538,6 +538,18 @@ def _still_evicted(conn: sqlite3.Connection, payload: DownloadTokenPayload) -> b
     )
 
 
+def token_email(conn: sqlite3.Connection, payload: DownloadTokenPayload) -> str | None:
+    """The address a download link was sent to: the current one of the account it names, or
+    the one an older link carries; None for a link minted for no one or an account gone."""
+    uid = payload.get("uid")
+    if uid is None:
+        return payload.get("email") or None
+    if not isinstance(uid, int) or isinstance(uid, bool):
+        return None
+    row = conn.execute("SELECT email FROM admin_users WHERE id = ?", (uid,)).fetchone()
+    return (row[0] or None) if row is not None else None
+
+
 def _build_dl_payload(
     conn: sqlite3.Connection,
     token: str,
@@ -551,9 +563,7 @@ def _build_dl_payload(
     title = payload.get("title", "")
     media_type = payload.get("mt", "")
     tmdb_id = payload.get("tmdb")
-    # ``email`` may be absent, empty, or explicitly None (token minted by an
-    # admin with no notification email) — normalise all three to None.
-    email = payload.get("email") or None
+    email = token_email(conn, payload)
     action = payload.get("act", "download")
     is_redownload = action == "redownload"
     audit_action = "re_downloaded" if is_redownload else "downloaded"
