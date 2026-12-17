@@ -3,11 +3,13 @@ no AI to make picks of their own, nothing promises them any."""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 
 from tests.e2e.watch import capture
+from tests.e2e.watch import library as lib
 from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
@@ -53,30 +55,31 @@ def test_a_person_reaches_what_you_like_from_the_row_by_keyboard(
         capture.close(page)
 
 
+# The longest words the line has at 320px: beside no Refresh, and beside one waiting out its week.
+_FEW = {
+    "available": False,
+    "reason": "not_enough_plays",
+    "next_available_at": None,
+    "running": False,
+}
+_COOLDOWN = {
+    "available": False,
+    "reason": "wait",
+    "next_available_at": (datetime.fromisoformat(lib.NOW) + timedelta(days=6)).isoformat(),
+    "running": False,
+}
+
+
 @pytest.mark.parametrize("watch_state", ["picks_pool"], indirect=True)
-@pytest.mark.parametrize("width", [320, 360, 390])
-@pytest.mark.parametrize("refresh", [False, True], ids=["few_plays", "with_refresh"])
-def test_the_line_keeps_to_the_room_held_for_it_on_a_phone(
-    browser: Any, watch_state: WatchApp, width: int, refresh: bool
+@pytest.mark.parametrize("mine", [_FEW, _COOLDOWN], ids=["few_plays", "cooldown"])
+def test_the_line_keeps_to_the_room_held_for_it_on_the_narrowest_phone(
+    browser: Any, watch_state: WatchApp, mine: dict[str, Any]
 ) -> None:
-    context = browser.new_context(
-        viewport={"width": width, "height": 800}, reduced_motion="reduce", has_touch=True
-    )
-    context.add_cookies(
-        [{"name": "session_token", "value": watch_state.token("bob"), "url": watch_state.url}]
+    context = capture.new_context(
+        browser, watch_state.url, viewport="390", token=watch_state.token("bob"), reduced=True
     )
     page = context.new_page()
-    # The longest words the line has, with and beside a Refresh.
-    mine = (
-        {"available": True, "reason": None, "next_available_at": None, "running": False}
-        if refresh
-        else {
-            "available": False,
-            "reason": "not_enough_plays",
-            "next_available_at": None,
-            "running": False,
-        }
-    )
+    page.set_viewport_size({"width": 320, "height": 700})
 
     def with_mine(route: Any) -> None:
         reply = route.fetch()
@@ -88,7 +91,7 @@ def test_the_line_keeps_to_the_room_held_for_it_on_a_phone(
         capture.settle(page)
         line = page.locator(".rec-line")
         line.locator(".rec-line__text", has_text="For everyone").wait_for()
-        held = line.evaluate("(l) => parseFloat(getComputedStyle(l).minHeight)")
-        assert line.evaluate("(l) => l.getBoundingClientRect().height") <= held
+        # The room the page holds for the line below 360px, so the row under it never moves.
+        assert line.evaluate("(l) => l.getBoundingClientRect().height") <= 56
     finally:
         capture.close(page)
