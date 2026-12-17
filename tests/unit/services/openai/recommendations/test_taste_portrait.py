@@ -343,19 +343,19 @@ def test_an_update_asked_for_shows_as_being_made_from_the_ask_until_its_run_ends
 
     run_id = tp.ask_update(conn, "amy", NOW, "k")
 
-    assert tp.being_made(conn, "amy", NOW) is True
-    assert tp.being_made(conn, "bob", NOW) is False
+    assert tp.updating_by(conn, "amy", NOW) == "person"
+    assert tp.updating_by(conn, "bob", NOW) is None
     tp.make_portrait(conn, "amy", NOW, secret_key="k", run_id=run_id)
-    assert tp.being_made(conn, "amy", NOW) is False
+    assert tp.updating_by(conn, "amy", NOW) is None
 
 
 def test_a_run_left_unfinished_is_taken_as_dead_after_a_quarter_of_an_hour(conn, monkeypatch):
     monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
     tp.ask_update(conn, "amy", NOW, "k")
 
-    assert tp.being_made(conn, "amy", NOW + timedelta(minutes=14)) is True
+    assert tp.updating_by(conn, "amy", NOW + timedelta(minutes=14)) == "person"
     assert tp.update_held(conn, "amy", NOW + timedelta(minutes=14)) == tp.Held("busy")
-    assert tp.being_made(conn, "amy", NOW + timedelta(minutes=16)) is False
+    assert tp.updating_by(conn, "amy", NOW + timedelta(minutes=16)) is None
     assert tp.update_held(conn, "amy", NOW + timedelta(minutes=16)).reason == "wait"
 
 
@@ -364,7 +364,7 @@ def test_an_update_with_nothing_to_make_it_from_ends_and_is_not_counted(conn, mo
 
     assert tp.make_portrait(conn, "amy", NOW, secret_key="k", run_id=run_id) is False
 
-    assert tp.being_made(conn, "amy", NOW) is False
+    assert tp.updating_by(conn, "amy", NOW) is None
     assert conn.execute("SELECT COUNT(*) FROM taste_portrait_runs").fetchone()[0] == 0
 
 
@@ -380,7 +380,7 @@ def test_an_update_whose_model_gave_no_answer_ends_its_run_as_failed(conn, model
     with pytest.raises(OpenAIUnavailable):
         tp.make_portrait(conn, "amy", NOW, secret_key="k", run_id=run_id)
 
-    assert tp.being_made(conn, "amy", NOW) is False
+    assert tp.updating_by(conn, "amy", NOW) is None
     assert conn.execute("SELECT status FROM taste_portrait_runs").fetchone()[0] == "failed"
 
 
@@ -430,6 +430,20 @@ def test_a_new_portrait_keeps_the_shares_of_the_one_it_replaced(conn, model):
 
     assert first.prev_shares is None
     assert tp.read_portrait(conn, "amy").prev_shares == {"quiet-sea-stories": 60}
+
+
+def test_a_portrait_and_the_run_making_it_say_whether_a_scan_or_the_person_asked(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    by_scan = tp.read_portrait(conn, "amy").made_by
+
+    run_id = tp.ask_update(conn, "amy", NOW, "k")
+    during = tp.updating_by(conn, "amy", NOW)
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", run_id=run_id, force=True)
+
+    assert (by_scan, during) == ("scan", "person")
+    assert tp.read_portrait(conn, "amy").made_by == "person"
+    assert tp.updating_by(conn, "amy", NOW) is None
 
 
 def test_a_portrait_is_marked_seen_only_by_its_own_person_and_only_as_it_is_now(conn, model):

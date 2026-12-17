@@ -125,6 +125,7 @@ def test_saving_a_note_keeps_it_and_starts_an_update(app, authed_client, conn, m
         "ok": True,
         "note": "I have gone off horror",
         "updating": True,
+        "updating_by": "person",
         "held": None,
     }
     assert started == [("amy", 7)]
@@ -141,7 +142,7 @@ def test_saving_the_same_note_again_starts_no_update(app, authed_client, conn, m
 
     resp = client.put("/api/account/taste/note", json={"note": "More comedy"})
 
-    assert resp.json()["updating"] is False
+    assert (resp.json()["updating"], resp.json()["updating_by"]) == (False, None)
     assert asked == ["ask"]
 
 
@@ -204,19 +205,24 @@ def test_an_update_shows_as_on_its_way_while_it_is_made_and_no_longer(
     assert _portrait_json(client)["updating"] is False
 
 
-@pytest.mark.parametrize(("minutes_ago", "updating"), [(2, True), (16, False)])
-def test_a_run_begun_by_another_worker_shows_as_updating_until_taken_for_dead(
-    app, authed_client, conn, minutes_ago, updating
+@pytest.mark.parametrize(
+    ("minutes_ago", "by", "updating", "updating_by"),
+    [(2, "person", True, "person"), (2, "scan", True, "scan"), (16, "scan", False, None)],
+)
+def test_a_run_begun_by_another_worker_shows_as_updating_by_whoever_began_it_until_taken_for_dead(
+    app, authed_client, conn, minutes_ago, by, updating, updating_by
 ):
     client = authed_client(app, conn, username="amy")
     conn.execute(
         "INSERT INTO taste_portrait_runs (user_id, requested_by, started_at)"
-        " SELECT id, 'person', ? FROM admin_users WHERE username = 'amy'",
-        ((now_utc() - timedelta(minutes=minutes_ago)).isoformat(),),
+        " SELECT id, ?, ? FROM admin_users WHERE username = 'amy'",
+        (by, (now_utc() - timedelta(minutes=minutes_ago)).isoformat()),
     )
     conn.commit()
 
-    assert _portrait_json(client)["updating"] is updating
+    body = _portrait_json(client)
+
+    assert (body["updating"], body["updating_by"]) == (updating, updating_by)
 
 
 def _play(conn, username):
@@ -286,6 +292,7 @@ def test_a_persons_portrait_comes_as_data_with_what_moved_since_the_last(
         "available": True,
         "has_history": True,
         "updating": False,
+        "updating_by": None,
         "held": None,
         "seen_made_at": "2026-11-20T10:00:00+00:00",
         "note": "More documentaries",
@@ -293,6 +300,8 @@ def test_a_persons_portrait_comes_as_data_with_what_moved_since_the_last(
     }
     assert body["left"] > 0
     assert portrait["made_at"] == "2026-12-03T10:00:00+00:00"
+    # Kept from before who made a portrait was recorded: taken as a scan's.
+    assert portrait["made_by"] == "scan"
     assert portrait["made"].startswith("3 December")
     assert portrait["summary"] == _SUMMARY
     sea, crime = portrait["lanes"]
@@ -313,6 +322,16 @@ def test_a_persons_portrait_comes_as_data_with_what_moved_since_the_last(
     ]
     assert portrait["avoid"] == ["Jump scares"]
     assert portrait["stretch"] == {"note": "Something set on land.", "appetite": "high"}
+
+
+@pytest.mark.parametrize("by", ["scan", "person"])
+def test_a_portrait_says_whether_a_scan_or_the_person_had_it_made(app, authed_client, conn, by):
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    conn.execute("UPDATE taste_portraits SET made_by = ?", (by,))
+    conn.commit()
+
+    assert _portrait_json(client)["portrait"]["made_by"] == by
 
 
 def test_a_first_portrait_marks_no_lane_new(app, authed_client, conn):

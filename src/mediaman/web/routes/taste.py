@@ -47,13 +47,13 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     Offer,
     Stored,
     ask_update,
-    being_made,
     make_portrait,
     mark_seen,
     person_styles,
     read_portrait,
     save_note,
     update_held,
+    updating_by,
 )
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
@@ -89,16 +89,25 @@ def _note_waits(stored: Stored) -> bool:
 
 def _update_state(
     conn: sqlite3.Connection, username: str, stored: Stored, now: datetime, key_ok: bool
-) -> tuple[bool, Held | None]:
-    """Whether a new portrait of *username* is being made; when none is and their note waits
-    for one, why it waits and until when."""
-    if being_made(conn, username, now):
-        return True, None
+) -> tuple[str | None, Held | None]:
+    """Who began the new portrait of *username* being made, "scan" or "person"; when none is
+    and their note waits for one, why it waits and until when."""
+    if (by := updating_by(conn, username, now)) is not None:
+        return by, None
     if not _note_waits(stored):
-        return False, None
+        return None, None
     if not key_ok:
-        return False, Held("off")
-    return False, update_held(conn, username, now)
+        return None, Held("off")
+    return None, update_held(conn, username, now)
+
+
+def _updating(by: str | None, held: Held | None) -> dict[str, object]:
+    """Whether a new portrait is being made and who began it, and why one waits, as sent."""
+    return {
+        "updating": by is not None,
+        "updating_by": by,
+        "held": held.shown() if held else None,
+    }
 
 
 def _style(
@@ -129,7 +138,7 @@ def taste_view(
     AI key works, else an update waiting is held as off."""
     stored = read_portrait(conn, username)
     portrait = stored.portrait
-    updating, held = _update_state(conn, username, stored, now, key_ok)
+    by, held = _update_state(conn, username, stored, now, key_ok)
     shown = None
     if portrait is not None and stored.made_at:
         user_id = user_id_of(conn, username)
@@ -139,6 +148,7 @@ def taste_view(
         made = parse_iso_strict_utc(stored.made_at)
         shown = {
             "made_at": stored.made_at,
+            "made_by": stored.made_by,
             "made": format_day_month(made, long_month=True) if made else "",
             "summary": portrait.summary,
             "lanes": [_style(lane, choices, stored.prev_shares) for lane in portrait.lanes],
@@ -149,8 +159,7 @@ def taste_view(
     return {
         "has_history": _has_history(conn, username, portrait is not None),
         "portrait": shown,
-        "updating": updating,
-        "held": held.shown() if held else None,
+        **_updating(by, held),
         "seen_made_at": stored.seen_made_at,
         "note": stored.note,
     }
@@ -167,7 +176,7 @@ def taste_context(conn: sqlite3.Connection, username: str, now: datetime) -> dic
         "made_at": stored.made_at,
         "made": format_day_month(made, long_month=True) if made else "",
         "note": stored.note,
-        **{k: view[k] for k in ("updating", "has_history", "held", "seen_made_at")},
+        **{k: view[k] for k in ("updating", "updating_by", "has_history", "held", "seen_made_at")},
         "view": view,
     }
 
@@ -246,27 +255,28 @@ def _run(db_path: str, secret_key: str, username: str, run_id: int) -> None:
 
 def keep_note(
     request: Request, conn: sqlite3.Connection, username: str, note: str
-) -> tuple[str, bool, Held | None]:
+) -> tuple[str, str | None, Held | None]:
     """Keep *note* as the person's own, and have their portrait made again from it when that
-    may be done now; else at the next scan. The note as kept, whether a new portrait is being
-    made, and if none is while the note waits for one, why and until when."""
+    may be done now; else at the next scan. The note as kept, who began the new portrait
+    being made ("scan" or "person", None when none is), and if none is while the note waits
+    for one, why and until when."""
     now = now_utc()
     kept, changed = save_note(conn, username, note, now)
     secret_key = request.app.state.config.secret_key
     if not changed:
         key_ok = key_state(conn, secret_key) == "ok"
-        updating, held = _update_state(conn, username, read_portrait(conn, username), now, key_ok)
-        return kept, updating, held
+        by, held = _update_state(conn, username, read_portrait(conn, username), now, key_ok)
+        return kept, by, held
     run_id = ask_update(conn, username, now, secret_key)
     if isinstance(run_id, Held):
-        return kept, False, run_id
+        return kept, None, run_id
     threading.Thread(
         target=_run,
         args=(request.app.state.db_path, secret_key, username, run_id),
         name="taste-portrait",
         daemon=True,
     ).start()
-    return kept, True, None
+    return kept, "person", None
 
 
 @router.put("/api/account/taste/note")
@@ -287,8 +297,8 @@ async def api_taste_note(
     refused = None if user_id is None else of_another(request, user_id, username)
     if refused is not None:
         return refused
-    kept, updating, held = keep_note(request, conn, username, note)
-    return respond_ok({"note": kept, "updating": updating, "held": held.shown() if held else None})
+    kept, by, held = keep_note(request, conn, username, note)
+    return respond_ok({"note": kept, **_updating(by, held)})
 
 
 # --- Styles ----------------------------------------------------------------------
@@ -434,7 +444,7 @@ def api_taste_chat_send(
     add_exchange(conn, user_id, message, answer.reply, now)
     for style, choice in answer.choices:
         set_choice(conn, user_id, style.key, style.name, style.anchors, choice, now)
-    note, updating, held = keep_note(request, conn, username, answer.note)
+    note, by, held = keep_note(request, conn, username, answer.note)
     return respond_ok(
         {
             "status": "done",
@@ -445,7 +455,6 @@ def api_taste_chat_send(
                 for style, choice in answer.choices
             ],
             "left": left,
-            "updating": updating,
-            "held": held.shown() if held else None,
+            **_updating(by, held),
         }
     )

@@ -234,6 +234,8 @@ class Stored:
     prev_shares: dict[str, int] | None = None
     #: The made_at of the portrait the person last looked over.
     seen_made_at: str | None = None
+    #: Who had the portrait made: "scan" or "person".
+    made_by: str = "scan"
 
 
 def _text(raw: object, max_len: int, field: str) -> str | None:
@@ -347,6 +349,7 @@ def read_portrait(conn: sqlite3.Connection, username: str) -> Stored:
         asked_at=row["asked_at"],
         prev_shares=_shares(row["prev_shares"]),
         seen_made_at=row["seen_made_at"],
+        made_by=row["made_by"] or "scan",
     )
 
 
@@ -400,16 +403,18 @@ def _store(
     fingerprint: str,
     with_history: bool,
     now: datetime,
+    made_by: str,
 ) -> None:
     shares = json.dumps({lane.key: lane.share for lane in last.lanes}) if last else None
     with conn:
         conn.execute(
             "INSERT INTO taste_portraits"
-            " (user_id, portrait, summary, made_at, fingerprint, with_history, prev_shares)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET"
+            " (user_id, portrait, summary, made_at, fingerprint, with_history, prev_shares,"
+            " made_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET"
             " portrait = excluded.portrait, summary = excluded.summary,"
             " made_at = excluded.made_at, fingerprint = excluded.fingerprint,"
-            " with_history = excluded.with_history, prev_shares = excluded.prev_shares",
+            " with_history = excluded.with_history, prev_shares = excluded.prev_shares,"
+            " made_by = excluded.made_by",
             (
                 user_id,
                 json.dumps(portrait.as_json()),
@@ -418,6 +423,7 @@ def _store(
                 fingerprint,
                 int(with_history),
                 shares,
+                made_by,
             ),
         )
 
@@ -456,21 +462,21 @@ class Held:
         }
 
 
-def _running(conn: sqlite3.Connection, user_id: int, now: datetime) -> bool:
-    """Whether a portrait of *user_id* is being made: a run not finished, nor taken for dead."""
-    return bool(
-        conn.execute(
-            "SELECT 1 FROM taste_portrait_runs WHERE user_id = ? AND finished_at IS NULL"
-            " AND started_at > ?",
-            (user_id, (now - _RUN_STALE).isoformat()),
-        ).fetchone()
-    )
+def _running(conn: sqlite3.Connection, user_id: int, now: datetime) -> str | None:
+    """Who began the portrait of *user_id* being made now, "scan" or "person": a run not
+    finished, nor taken for dead; None when none is."""
+    row = conn.execute(
+        "SELECT requested_by FROM taste_portrait_runs WHERE user_id = ? AND finished_at IS NULL"
+        " AND started_at > ? ORDER BY started_at DESC LIMIT 1",
+        (user_id, (now - _RUN_STALE).isoformat()),
+    ).fetchone()
+    return row["requested_by"] if row else None
 
 
-def being_made(conn: sqlite3.Connection, username: str, now: datetime) -> bool:
-    """Whether *username*'s portrait is being made now, by a scan or at their asking."""
+def updating_by(conn: sqlite3.Connection, username: str, now: datetime) -> str | None:
+    """Who began *username*'s portrait being made now, "scan" or "person"; None when none is."""
     user_id = _user_id(conn, username)
-    return user_id is not None and _running(conn, user_id, now)
+    return None if user_id is None else _running(conn, user_id, now)
 
 
 def _held(
@@ -577,6 +583,7 @@ def make_portrait(
     this ends however it goes; without one it is a scan's, and begins its own. Their last
     stays when the model's answer is not one. Raises AIUnavailable when no answer came."""
     status: str | None = None
+    made_by = "scan" if run_id is None else "person"
     try:
         user_id = _user_id(conn, username)
         if user_id is None:
@@ -620,6 +627,7 @@ def make_portrait(
             digest.fingerprint,
             digest.with_history,
             read_at,
+            made_by,
         )
         return True
     finally:

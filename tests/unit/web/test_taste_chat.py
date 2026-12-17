@@ -102,6 +102,7 @@ def test_a_message_is_answered_and_kept_in_the_note_the_styles_and_the_chat(
         "left": left - 1,
         # The note changed, but a portrait was being made, so no update began from it.
         "updating": False,
+        "updating_by": None,
         "held": {"reason": "busy", "next_at": None},
     }
     [prompt] = model.sent
@@ -131,7 +132,12 @@ def test_a_changed_note_asks_for_a_new_portrait_as_saving_it_does(
 
     note_at = conn.execute("SELECT note_at FROM taste_portraits").fetchone()[0]
     assert asked == ["amy"] and note_at is not None
-    assert (body["updating"], body["held"], started) == (True, None, [9])
+    assert (body["updating"], body["updating_by"], body["held"], started) == (
+        True,
+        "person",
+        None,
+        [9],
+    )
 
 
 def test_the_earlier_messages_are_sent_with_the_new_one(app, authed_client, conn, model):
