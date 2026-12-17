@@ -13,7 +13,7 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from datetime import time as day_start
 from typing import cast
@@ -74,6 +74,12 @@ _SUMMARY_MAX = 700
 _SCAN_MOST_SECONDS = 600.0
 # Seconds a rebuild spends looking up anchors, and the most titles it remembers as not found.
 _ANCHOR_LOOKUP_SECONDS = 20.0
+#: Anchors still to be found are looked up again no sooner than this after the last try, a
+#: little longer after each, up to _LOOKUP_WAIT_MOST.
+LOOKUP_WAIT = timedelta(minutes=5)
+_LOOKUP_WAIT_MOST = timedelta(hours=1)
+# A title TMDB answered this many times with nothing at all is taken as not there.
+_EMPTY_MOST = 3
 _MISSED_MOST = 100
 # The styles chosen more or less of that a prompt names, the latest chosen.
 _CHOSEN_MOST = 12
@@ -189,6 +195,15 @@ class TastePortrait:
     offers: tuple[Offer, ...] = ()
     #: Anchor titles, case-folded, that TMDB had no match for, so they are not searched again.
     missed: tuple[str, ...] = ()
+    #: False while an anchor of its styles is neither found nor missed: one kept before anchors
+    #: were looked up, or whose lookup ran out of time, had no TMDB to ask or found TMDB failing.
+    looked_up: bool = True
+    #: When its anchors were last looked up, and how many times, so each lookup begins at
+    #: another style and one slow title cannot keep the others from ever being reached.
+    lookup_at: str | None = None
+    lookup_tries: int = 0
+    #: How many times TMDB answered with nothing at all, by case-folded title.
+    lookup_empty: Mapping[str, int] = field(default_factory=dict)
 
     def as_json(self) -> dict[str, object]:
         return {
@@ -216,6 +231,10 @@ class TastePortrait:
             "stretch": {"appetite": self.appetite, "note": self.stretch},
             "summary": self.summary,
             "missed": list(self.missed),
+            "looked_up": self.looked_up,
+            "lookup_at": self.lookup_at,
+            "lookup_tries": self.lookup_tries,
+            "lookup_empty": dict(self.lookup_empty),
         }
 
 
@@ -253,6 +272,14 @@ def _items(value: object) -> list[object]:
 def _anchor_titles(raw: object, most: int) -> tuple[str, ...]:
     titles = [_text(a, _TITLE_MAX, "portrait.anchor") for a in _items(raw)]
     return tuple(a for a in titles if a)[:most]
+
+
+def _counts(raw: object) -> dict[str, int]:
+    return (
+        {k: n for k, n in raw.items() if isinstance(k, str) and isinstance(n, int)}
+        if isinstance(raw, dict)
+        else {}
+    )
 
 
 def _key(raw: object, name: str) -> str:
@@ -316,6 +343,15 @@ def parse_portrait(raw: Mapping[str, object]) -> TastePortrait | None:
         summary=summary,
         offers=tuple(offers[:_OFFERS_MOST]),
         missed=tuple(m for m in _items(raw.get("missed")) if isinstance(m, str))[:_MISSED_MOST],
+        looked_up=raw.get("looked_up") is not False
+        and all(
+            "found" in item
+            for item in (*_items(raw.get("lanes")), *_items(raw.get("offers")))
+            if isinstance(item, Mapping)
+        ),
+        lookup_at=lookup_at if isinstance(lookup_at := raw.get("lookup_at"), str) else None,
+        lookup_tries=tries if isinstance(tries := raw.get("lookup_tries"), int) else 0,
+        lookup_empty=_counts(raw.get("lookup_empty")),
     )
 
 
@@ -645,7 +681,9 @@ def _with_anchors(
 ) -> TastePortrait:
     """*portrait* with the anchors of each style found in TMDB, once, so a list of the styles
     draws their posters without asking TMDB. One found for *last*, or not found then, is not
-    looked up again, and no new one for longer than _ANCHOR_LOOKUP_SECONDS."""
+    looked up again, and no new one for longer than _ANCHOR_LOOKUP_SECONDS. The styles are
+    walked from a different one at each try of the same portrait. A title TMDB answers with
+    nothing _EMPTY_MOST times is not looked up again either."""
     styles: tuple[Lane | Offer, ...] = (*last.lanes, *last.offers) if last else ()
     earlier = {a.title.casefold(): a for style in styles for a in style.found}
     known = {
@@ -654,31 +692,94 @@ def _with_anchors(
         if p.tmdb_id is not None
     }
     client = TmdbClient.from_db(conn, secret_key)
+    answered_empty: set[str] = set()
 
     missed = set(last.missed) if last else set()
     stop = clock() + _ANCHOR_LOOKUP_SECONDS
-
-    def found(titles: tuple[str, ...]) -> tuple[Anchor, ...]:
-        return resolve_anchors(
+    given: tuple[Lane | Offer, ...] = (*portrait.lanes, *portrait.offers)
+    start = portrait.lookup_tries % len(given) if given else 0
+    found: dict[int, tuple[Anchor, ...]] = {}
+    for i in (*range(start, len(given)), *range(start)):
+        found[i] = resolve_anchors(
             client,
-            titles,
+            given[i].anchors,
             known=known,
             earlier=earlier,
             missed=missed,
             expired=lambda: clock() >= stop,
+            empty=answered_empty,
         )
-
-    lanes = tuple(replace(lane, found=found(lane.anchors)) for lane in portrait.lanes)
-    offers = tuple(replace(offer, found=found(offer.anchors)) for offer in portrait.offers)
+    every = tuple(replace(style, found=found[i]) for i, style in enumerate(given))
     # Only titles this portrait still names stay in what is remembered.
-    every: tuple[Lane | Offer, ...] = (*lanes, *offers)
     named = {t.casefold() for style in every for t in style.anchors}
+    empty = {k: n for k, n in (last.lookup_empty if last else {}).items() if k in named}
+    for fold in answered_empty:
+        empty[fold] = empty.get(fold, 0) + 1
+        if empty[fold] >= _EMPTY_MOST:
+            missed.add(fold)
+            del empty[fold]
+    owed = any(
+        t.casefold() not in missed and t.casefold() not in {a.title.casefold() for a in s.found}
+        for s in every
+        for t in s.anchors
+    )
     return replace(
         portrait,
-        lanes=lanes,
-        offers=offers,
+        lanes=cast(tuple[Lane, ...], every[: len(portrait.lanes)]),
+        offers=cast(tuple[Offer, ...], every[len(portrait.lanes) :]),
         missed=tuple(sorted(missed & named))[:_MISSED_MOST],
+        looked_up=client is not None and not owed,
+        lookup_at=now_utc().isoformat(),
+        lookup_tries=portrait.lookup_tries + 1,
+        lookup_empty=empty,
     )
+
+
+def lookup_due(portrait: TastePortrait, now: datetime) -> bool:
+    """Whether *portrait* has anchors still to be looked up, and the wait since they last were
+    has passed: LOOKUP_WAIT for each try so far, an hour at most."""
+    if portrait.looked_up:
+        return False
+    last = parse_iso_strict_utc(portrait.lookup_at) if portrait.lookup_at else None
+    wait = min(LOOKUP_WAIT * max(portrait.lookup_tries, 1), _LOOKUP_WAIT_MOST)
+    return last is None or now - last >= wait
+
+
+def fill_anchors(
+    conn: sqlite3.Connection,
+    username: str,
+    secret_key: str,
+    clock: Callable[[], float] = time.monotonic,
+) -> bool:
+    """Look up the anchors of *username*'s portrait still to be looked up, as ``_with_anchors``
+    does, and keep them in it and in the person's choices of its styles; what is left is for
+    the next. No model is asked, and a portrait made meanwhile is left as it is. Whether they
+    were kept."""
+    stored = read_portrait(conn, username)
+    portrait = stored.portrait
+    if portrait is None or portrait.looked_up or TmdbClient.from_db(conn, secret_key) is None:
+        return False
+    filled = _with_anchors(conn, username, portrait, portrait, secret_key, clock)
+    styles: tuple[Lane | Offer, ...] = (*filled.lanes, *filled.offers)
+    with conn:
+        cursor = conn.execute(
+            "UPDATE taste_portraits SET portrait = ? WHERE made_at = ?"
+            " AND user_id = (SELECT id FROM admin_users WHERE username = ?)",
+            (json.dumps(filled.as_json()), stored.made_at, username),
+        )
+        if cursor.rowcount != 1:
+            return False
+        # A style chosen before its anchors were found keeps them, after a rewrite drops it.
+        conn.executemany(
+            "UPDATE user_style_choices SET anchors = ? WHERE key = ?"
+            " AND user_id = (SELECT id FROM admin_users WHERE username = ?)",
+            [
+                (json.dumps([a.as_json() for a in style.found]), style.key, username)
+                for style in styles
+                if style.found
+            ],
+        )
+    return True
 
 
 def refresh_portraits(

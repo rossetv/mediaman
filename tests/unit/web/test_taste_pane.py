@@ -14,6 +14,7 @@ from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.core.time import now_utc
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import taste_portrait as tp
+from mediaman.services.openai.recommendations.styles import Anchor, read_choices, set_choice
 from mediaman.web.routes import taste as taste_route
 from mediaman.web.routes.account import router as account_router
 from tests.helpers.factories import insert_user_pick
@@ -290,6 +291,7 @@ def test_a_persons_portrait_comes_as_data_with_what_moved_since_the_last(
     assert body == {
         "ok": True,
         "available": True,
+        "filling": False,
         "has_history": True,
         "updating": False,
         "updating_by": None,
@@ -547,3 +549,101 @@ def test_a_note_or_a_choice_from_the_page_of_another_account_is_refused_and_kept
     ] * 2
     assert conn.execute("SELECT note FROM taste_portraits").fetchone()[0] in (None, "")
     assert conn.execute("SELECT COUNT(*) FROM user_style_choices").fetchone()[0] == 0
+
+
+def test_reading_a_portrait_kept_without_posters_looks_them_up_once_away_from_the_request(
+    app, authed_client, conn, monkeypatch
+):
+    started: list[str] = []
+    monkeypatch.setattr(taste_route, "_FILLING", set())
+    monkeypatch.setattr(taste_route, "_fill", lambda _db, _key, username: started.append(username))
+    monkeypatch.setattr(taste_route.TmdbClient, "from_db", classmethod(lambda *_a, **_k: object()))
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+
+    for path in ("/api/account/taste/portrait", "/api/account/taste/styles", "/api/account/taste"):
+        assert client.get(path).status_code == 200
+    for thread in threading.enumerate():
+        if thread.name == "taste-anchors":
+            thread.join(5)
+
+    assert started == ["amy"]
+
+
+def _old_portrait_tried(conn, minutes_ago):
+    """amy's portrait kept without posters, whose anchors were last looked up *minutes_ago*."""
+    _give_portrait(conn, "amy")
+    row = conn.execute("SELECT portrait FROM taste_portraits").fetchone()
+    raw = json.loads(row["portrait"])
+    raw["lookup_at"] = (now_utc() - timedelta(minutes=minutes_ago)).isoformat()
+    conn.execute("UPDATE taste_portraits SET portrait = ?", (json.dumps(raw),))
+    conn.commit()
+
+
+@pytest.mark.parametrize(("minutes_ago", "looked_up"), [(1, False), (10, True)])
+def test_anchors_are_looked_up_again_only_minutes_after_the_last_try(
+    app, authed_client, conn, monkeypatch, minutes_ago, looked_up
+):
+    started: list[str] = []
+    monkeypatch.setattr(taste_route, "_FILLING", set())
+    monkeypatch.setattr(taste_route, "_fill", lambda _db, _key, username: started.append(username))
+    monkeypatch.setattr(taste_route.TmdbClient, "from_db", classmethod(lambda *_a, **_k: object()))
+    client = authed_client(app, conn, username="amy")
+    _old_portrait_tried(conn, minutes_ago)
+
+    body = client.get("/api/account/taste/portrait").json()
+
+    assert body["filling"] is looked_up
+    for thread in threading.enumerate():
+        if thread.name == "taste-anchors":
+            thread.join(5)
+    assert started == (["amy"] if looked_up else [])
+
+
+def test_a_lookup_that_cannot_open_the_database_lets_the_next_read_try(monkeypatch):
+    monkeypatch.setattr(taste_route, "_FILLING", {"amy"})
+
+    def cannot_open(_path):
+        raise OSError("no database")
+
+    monkeypatch.setattr(taste_route, "open_thread_connection", cannot_open)
+
+    taste_route._fill("x.db", "k", "amy")
+
+    assert not taste_route._FILLING
+
+
+def test_a_lookup_that_cannot_start_lets_the_read_answer_and_the_next_try(
+    app, authed_client, conn, monkeypatch
+):
+    class NoThread:
+        def __init__(self, **_kw):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(taste_route, "_FILLING", set())
+    monkeypatch.setattr(taste_route.threading, "Thread", NoThread)
+    monkeypatch.setattr(taste_route.TmdbClient, "from_db", classmethod(lambda *_a, **_k: object()))
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+
+    resp = client.get("/api/account/taste/portrait")
+
+    assert resp.status_code == 200 and resp.json()["filling"] is False
+    assert not taste_route._FILLING
+
+
+def test_a_choice_saved_with_no_posters_keeps_the_ones_already_kept(app, authed_client, conn):
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    uid = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()["id"]
+    kept = (Anchor("Salt Harbour", 11, "movie", "/p11.jpg"),)
+    set_choice(conn, uid, "quiet-sea-stories", "Quiet sea stories", kept, 1, now_utc())
+
+    resp = client.put("/api/account/taste/styles/quiet-sea-stories", json={"choice": -1})
+
+    assert resp.status_code == 200
+    (choice,) = read_choices(conn, uid)
+    assert (choice.choice, choice.anchors) == (-1, kept)

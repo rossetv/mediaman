@@ -3,9 +3,11 @@ only when that history changed, and told to the AI only as they allow."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import requests
 
 from mediaman.db import init_db
 from mediaman.services.last_active import mark_active
@@ -593,7 +595,7 @@ class _Tmdb:
         self.asked = []
         self.fetched = []
 
-    def search_multi_paged(self, query, page=1):
+    def search_multi_paged_or_raise(self, query, page=1):
         self.asked.append(query)
         return [dict(r) for r in self.held if r["title"] == query]
 
@@ -745,7 +747,9 @@ def test_a_title_tmdb_had_no_match_for_is_not_searched_again_at_the_next_rebuild
     _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
     model.answer = _portrait(anchors=["Salt Harbour", "Brass Lantern"])
     monkeypatch.setattr(
-        tmdb, "search_multi_paged", lambda q, page=1: tmdb.asked.append(q) or [_held("Other", 77)]
+        tmdb,
+        "search_multi_paged_or_raise",
+        lambda q, page=1: tmdb.asked.append(q) or [_held("Other", 77)],
     )
     tp.make_portrait(conn, "amy", NOW, secret_key="k")
 
@@ -797,3 +801,174 @@ def test_only_the_twelve_latest_chosen_styles_of_a_direction_go_in_the_prompt_bl
 
     assert "Style number 14" in block and "Style number 3" in block
     assert "Style number 2" not in block and block.count("Style number") == 12
+
+
+def _keep_old_portrait(conn, name, *anchors):
+    """*name*'s portrait as kept before anchors were looked up: its lanes hold only a name, a
+    share, the anchors' titles and what they love."""
+    raw = _portrait(anchors=list(anchors))
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint)"
+        " VALUES (?, ?, ?, ?, 'f')",
+        (_uid(conn, name), json.dumps(raw), raw["summary"], _ago(days=2)),
+    )
+    conn.commit()
+
+
+def test_a_portrait_kept_before_anchors_were_looked_up_has_them_found_once_and_kept(
+    conn, tmdb, monkeypatch
+):
+    held = tmdb.search_multi_paged_or_raise
+    monkeypatch.setattr(
+        tmdb,
+        "search_multi_paged_or_raise",
+        lambda q, page=1: held(q) or [_held("Something else", 77)],
+    )
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Nowhere Known")
+
+    assert tp.fill_anchors(conn, "amy", "k") is True
+
+    stored = tp.read_portrait(conn, "amy")
+    lane = stored.portrait.lanes[0]
+    assert [(a.title, a.tmdb_id, a.poster_path) for a in lane.found] == [
+        ("Brass Lantern", 31, "/p31.jpg")
+    ]
+    assert stored.portrait.missed == ("nowhere known",)
+    assert stored.made_at == _ago(days=2)
+    # Nothing is left to look up, so TMDB is not asked again.
+    assert tp.fill_anchors(conn, "amy", "k") is False
+    assert tmdb.asked == ["Brass Lantern", "Nowhere Known"]
+
+
+def test_without_a_tmdb_key_an_old_portrait_keeps_its_titles_and_nothing_fails(conn, monkeypatch):
+    monkeypatch.setattr(tp.TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+
+    assert tp.fill_anchors(conn, "amy", "k") is False
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert portrait.lanes[0].anchors == ("Brass Lantern",) and portrait.lanes[0].found == ()
+    # Still owed, so a key added later finds them.
+    assert portrait.looked_up is False
+
+
+def test_a_portrait_made_while_anchors_were_looked_up_is_not_overwritten(conn, tmdb, monkeypatch):
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+    looked_up = tp._with_anchors
+
+    def remade_meanwhile(*args, **kwargs):
+        conn.execute("UPDATE taste_portraits SET summary = 'new', made_at = ?", (_ago(hours=1),))
+        conn.commit()
+        return looked_up(*args, **kwargs)
+
+    monkeypatch.setattr(tp, "_with_anchors", remade_meanwhile)
+
+    assert tp.fill_anchors(conn, "amy", "k") is False
+    assert tp.read_portrait(conn, "amy").portrait.lanes[0].found == ()
+
+
+def test_anchors_left_when_the_lookup_ran_out_of_time_are_found_by_the_next(conn, tmdb):
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Copper Kettle")
+    ticks = iter([0.0, 1.0, 25.0])
+
+    tp.fill_anchors(conn, "amy", "k", clock=lambda: next(ticks, 25.0))
+
+    first = tp.read_portrait(conn, "amy").portrait
+    assert [a.title for a in first.lanes[0].found] == ["Brass Lantern"]
+    assert first.looked_up is False
+
+    assert tp.fill_anchors(conn, "amy", "k", clock=lambda: 0.0) is True
+
+    done = tp.read_portrait(conn, "amy").portrait
+    assert [a.title for a in done.lanes[0].found] == ["Brass Lantern", "Copper Kettle"]
+    assert done.looked_up is True
+    assert tmdb.asked == ["Brass Lantern", "Copper Kettle"]
+
+
+def test_an_anchor_tmdb_failed_on_is_still_owed_and_found_by_the_next_lookup(
+    conn, tmdb, monkeypatch
+):
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Copper Kettle")
+    held = tmdb.search_multi_paged_or_raise
+    down = {"Copper Kettle"}
+
+    def search(query, page=1):
+        if query in down:
+            raise requests.ConnectionError("TMDB is down")
+        return held(query)
+
+    monkeypatch.setattr(tmdb, "search_multi_paged_or_raise", search)
+    # More failures than an empty answer may have before it is given up on.
+    for _ in range(4):
+        tp.fill_anchors(conn, "amy", "k")
+    assert tp.read_portrait(conn, "amy").portrait.looked_up is False
+
+    down.clear()
+    tp.fill_anchors(conn, "amy", "k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert [a.title for a in portrait.lanes[0].found] == ["Brass Lantern", "Copper Kettle"]
+    assert portrait.looked_up is True
+
+
+def test_each_lookup_begins_at_another_style_so_a_slow_title_cannot_hold_back_the_rest(conn, tmdb):
+    raw = _portrait(anchors=["Nowhere Known"])
+    raw["lanes"].append({**raw["lanes"][0], "name": "Lamplit things", "anchors": ["Brass Lantern"]})
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint)"
+        " VALUES (?, ?, ?, ?, 'f')",
+        (_uid(conn, "amy"), json.dumps(raw), raw["summary"], _ago(days=2)),
+    )
+    conn.commit()
+
+    # Each lookup has time for one title only.
+    for _ in range(2):
+        ticks = iter([0.0, 1.0])
+        tp.fill_anchors(conn, "amy", "k", clock=lambda ticks=ticks: next(ticks, 25.0))
+
+    assert tmdb.asked == ["Nowhere Known", "Brass Lantern"]
+    lamplit = tp.read_portrait(conn, "amy").portrait.lanes[1]
+    assert [a.title for a in lamplit.found] == ["Brass Lantern"]
+
+
+def test_a_style_chosen_before_its_anchors_were_found_has_them_in_the_choice(conn, tmdb):
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+    _choose(conn, "amy", "quiet-sea-stories", "Quiet sea stories", 1)
+    _choose(conn, "bob", "quiet-sea-stories", "Quiet sea stories", 1)
+
+    tp.fill_anchors(conn, "amy", "k")
+
+    (amys,) = styles.read_choices(conn, _uid(conn, "amy"))
+    assert [a.poster_path for a in amys.anchors] == ["/p31.jpg"]
+    (bobs,) = styles.read_choices(conn, _uid(conn, "bob"))
+    assert bobs.anchors == ()
+
+
+def test_a_title_tmdb_has_nothing_for_three_times_is_not_looked_up_again(conn, tmdb):
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Nowhere Known")
+
+    for _ in range(4):
+        tp.fill_anchors(conn, "amy", "k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert tmdb.asked == ["Brass Lantern", *["Nowhere Known"] * 3]
+    assert portrait.missed == ("nowhere known",) and portrait.looked_up is True
+
+
+def test_a_choice_saved_with_no_anchors_keeps_the_ones_kept_before(conn):
+    kept = (styles.Anchor("Salt Harbour", 11, "movie", "/p11.jpg"),)
+    styles.set_choice(conn, _uid(conn, "amy"), "sea", "Quiet sea stories", kept, 1, NOW)
+
+    styles.set_choice(conn, _uid(conn, "amy"), "sea", "Quiet sea stories", (), -1, NOW)
+
+    (choice,) = styles.read_choices(conn, _uid(conn, "amy"))
+    assert (choice.choice, choice.anchors) == (-1, kept)
+
+
+@pytest.mark.parametrize(
+    ("tries", "minutes_ago", "due"), [(1, 6, True), (3, 12, False), (3, 16, True), (40, 61, True)]
+)
+def test_each_lookup_of_the_same_portrait_waits_longer_up_to_an_hour(tries, minutes_ago, due):
+    raw = {**_portrait(), "lookup_tries": tries, "lookup_at": _ago(minutes=minutes_ago)}
+
+    assert tp.lookup_due(tp.parse_portrait(raw), NOW) is due

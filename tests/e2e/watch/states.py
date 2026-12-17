@@ -54,9 +54,10 @@ STATES = (
     "taste_updating",  # ... and a new one of amy's being made from a note she just wrote
     "taste_held",  # ... and a note of amy's that waits for its update until the hour is up
     "taste_moved",  # ... made an hour ago over one with other shares, which she last looked over
+    "taste_old",  # ... kept before styles had their anchors found, so it has no posters yet
 )
 #: The states with amy's taste portrait.
-TASTE = ("taste", "taste_updating", "taste_held", "taste_moved")
+TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
 #: The states of an install with no account: set only at start, as nobody exists to sign in.
 FRESH = ("fresh", "fresh_closed", "fresh_spent")
 #: The setup code the stand-in prints at the start of a fresh state.
@@ -1446,6 +1447,18 @@ def _taste_moved(conn: sqlite3.Connection, world: World) -> None:
     )
 
 
+def _taste_old(conn: sqlite3.Connection, world: World) -> None:
+    """As taste, with amy's portrait as one kept before styles had keys, offers or their
+    anchors found: each lane only a name, a share, its anchors' titles and what it loves."""
+    _taste(conn, world)
+    raw = json.loads(conn.execute("SELECT portrait FROM taste_portraits").fetchone()[0])
+    raw["lanes"] = [
+        {k: lane[k] for k in ("name", "share", "anchors", "loves")} for lane in raw["lanes"]
+    ]
+    del raw["offers"]
+    conn.execute("UPDATE taste_portraits SET portrait = ?", (json.dumps(raw),))
+
+
 _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "usual": lambda conn, world: None,
     "making_room": _making_room,
@@ -1473,6 +1486,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "taste_updating": _taste_updating,
     "taste_held": _taste_held,
     "taste_moved": _taste_moved,
+    "taste_old": _taste_old,
 }
 
 

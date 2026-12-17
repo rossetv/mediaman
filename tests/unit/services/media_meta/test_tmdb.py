@@ -499,3 +499,17 @@ class TestShapeDetail:
     def test_missing_trailer_yields_none(self):
         out = TmdbClient.shape_detail({"id": 1}, media_type="movie")
         assert out["trailer_key"] is None
+
+
+def test_a_raising_multi_search_tells_no_match_from_a_failure(fake_http, fake_response):
+    client = TmdbClient("token")
+    fake_http.queue("GET", fake_response(json_data={"results": []}))
+    assert client.search_multi_paged_or_raise("Nowhere") == []
+
+    fake_http.queue("GET", fake_response(status=500))
+    with pytest.raises(SafeHTTPError):
+        client.search_multi_paged_or_raise("Nowhere")
+    fake_http.raise_on("GET", requests.ConnectionError("down"))
+    with pytest.raises(SafeHTTPError):
+        client.search_multi_paged_or_raise("Nowhere")
+    assert client.search_multi_paged("Nowhere") == []

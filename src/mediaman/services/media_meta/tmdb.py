@@ -253,12 +253,25 @@ class TmdbClient:
         """Return one page of /search/multi results; [] on error. Unlike search_multi it
         returns the full page.
         """
-        return self._get_results(
-            "/search/multi",
-            # requests would send a bool as "False".
-            params={"query": query, "include_adult": "false", "page": page},
-            label=f"search/multi paged({query!r}, page={page})",
-        )
+        try:
+            return self.search_multi_paged_or_raise(query, page)
+        except (SafeHTTPError, requests.RequestException, ValueError) as exc:
+            self._log_request_failure(f"search/multi paged({query!r}, page={page})", exc)
+            return []
+
+    def search_multi_paged_or_raise(self, query: str, page: int = 1) -> list[dict[str, object]]:
+        """One page of /search/multi results, without adult titles. A failed request
+        or an answer that is not a list of results raises (SafeHTTPError,
+        requests.RequestException or ValueError), so a caller can tell a no-match from an
+        outage.
+        """
+        # requests would send a bool as "False".
+        params = {"query": query, "include_adult": "false", "page": page}
+        payload = self._get("/search/multi", params)
+        results = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(results, list):
+            raise ValueError("TMDB's search answer held no list of results")
+        return [r for r in results if isinstance(r, dict) and not r.get("adult")]
 
     def trending(self, page: int = 1) -> list[dict[str, object]]:
         """Return one page of /trending/all/week results; [] on error. TMDB recomputes this
