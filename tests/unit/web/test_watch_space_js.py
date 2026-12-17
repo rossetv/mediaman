@@ -184,6 +184,27 @@ def test_the_notice_never_breaks_a_line_on_its_dots_or_between_a_size_and_its_un
     assert not re.search(r"\d GB", raw)
 
 
+def test_every_line_joined_by_dots_keeps_each_dot_and_each_size_on_one_line():
+    out = _run("dotLines")
+    for part, lines in out.items():
+        assert lines, part
+        for line in lines:
+            assert " \u00b7" not in line and "\u00b7 " not in line, (part, line)
+            assert not re.search(r"\d (GB|TB|PB)\b", line), (part, line)
+    # Each kind of line is there with a dot in it, so none passes for having none.
+    for part in (
+        "kinds",
+        "disks",
+        "kindLine",
+        "diskLines",
+        "rows",
+        "evictedHead",
+        "evictedRows",
+        "groupHeads",
+    ):
+        assert any("\u00a0\u00b7\u00a0" in line for line in out[part]), (part, out[part])
+
+
 def test_making_room_moves_its_progress_rows_leave_and_the_evicted_count_rises():
     out = _run("line")
     assert out["mid"]["line"] == ["Dockside · Season 1"]
