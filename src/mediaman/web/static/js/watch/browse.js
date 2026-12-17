@@ -23,6 +23,8 @@
   var LIBRARY_URL = '/api/watch/library/';
   var OWN_URL = '/api/watch/picks/refresh';
   var INVITE_URL = '/api/account/taste/invite';
+  var SEEN_URL = '/api/account/taste/seen';
+  var PORTRAIT_URL = '/api/account/taste/portrait';
   var SETTINGS_HREF = '/settings#setg-general';
   var NO_KEY = 'New ones need an OpenAI key, set in Settings.';
   var NO_CLAUDE_KEY = 'New ones need a Claude key, set in Settings.';
@@ -458,6 +460,14 @@
       link.setAttribute('href', SETTINGS_HREF);
       return note('Recommendations are switched off.', link);
     }
+    if (payload.my_refresh && payload.my_refresh.reason === 'not_enough_plays') {
+      if (!window.MMTaste) return note('No picks yet. Play a few titles and your own start here.');
+      // Answers to the check-in make picks too.
+      var go = el('button', 'watch-row__retry', 'Get to know you');
+      go.type = 'button';
+      go.setAttribute('data-taste-checkin', '');
+      return note('No picks yet. Tell mediaman what you like, and your own start here.', go);
+    }
     return note('No picks yet. Play a few titles, or tell mediaman what you like.');
   }
 
@@ -544,7 +554,7 @@
         } } };
     }
     if (at.row && rec && rec.payload.batch && at.sort !== 'az') {
-      var top = spotlit(rec.payload);
+      var top = bestFits(rec.payload);
       var most = PICKS_MOST;
       var total = (rec.payload.items || []).length;
       var cards = number(at.cards().slice(0, most));
@@ -556,9 +566,9 @@
           return listed(p).filter(function (c) { return !had.has(titleOf(c)); }).slice(0, Math.max(0, most - cards.length));
         });
       };
-      if (at.sort !== 'best') return make(rest, cards, 'rest', top.length ? lead(top, total) : null);
+      if (at.sort !== 'best') return make(rest, cards, 'rest', top.length ? lead(top, total, rec.payload) : null);
       // By rank the rest cannot follow the row's picks: it comes in among them, in one go.
-      return Object.assign(make(rest, ordered(cards, 'best'), null, top.length ? lead(top, total) : null), {
+      return Object.assign(make(rest, ordered(cards, 'best'), null, top.length ? lead(top, total, rec.payload) : null), {
         waiting: true,
         later: function () {
           return page(rest).then(function (fresh) {
@@ -576,9 +586,9 @@
       return visit().then(function (payload) {
         return payload.batch ? every() : payload;
       }).then(function (payload) {
-        var top = payload.batch ? spotlit(payload) : [];
+        var top = payload.batch ? bestFits(payload) : [];
         var all = payload.batch ? listed(payload).slice(0, PICKS_MOST) : [];
-        fillLead(room, top, all.length);
+        fillLead(room, top, all.length, payload);
         return all;
       }, function (err) {
         fillLead(room, []);
@@ -597,13 +607,13 @@
 
   var TOP_MOST = 10; // the most the top row is given; it shows as many as fit
 
-  /* The best of the picks, to stand large over the grid: by the rank the server gives each, the
-     spotlight first, those with no rank after in the order they come. */
-  function spotlit(payload) {
+  /* The best of the picks, to stand large over the grid: by the rank of fit the server gives each,
+     those with no rank after in the order they come. Never the visit's spotlight first, which
+     changes at each visit: the row's order holds from one to the next. */
+  function bestFits(payload) {
     var items = (payload.items || []).filter(function (i) { return PICK_RE.test(i.pick_ref || ''); });
-    var first = payload.spotlight;
     return items.map(function (item, i) {
-      var fit = item.pick_ref === first ? 0 : Number.isInteger(item.fit) && item.fit > 0 ? item.fit : Infinity;
+      var fit = Number.isInteger(item.fit) && item.fit > 0 ? item.fit : Infinity;
       return { item: item, fit: fit, i: i };
     }).sort(function (a, b) { return (a.fit === b.fit ? 0 : a.fit - b.fit) || a.i - b.i; })
       .slice(0, TOP_MOST).map(function (x) { return x.item; });
@@ -611,16 +621,79 @@
 
   /* Where the top picks stand over the grid: drawn at once when they are known, else their room
      is held until they are, and given back when there are none. *total*: how many picks there are. */
-  function lead(top, total) {
+  function lead(top, total, payload) {
     var room = el('div', 'rec-top-room');
     if (!watch.topPicks) return room;
-    if (top.length) fillLead(room, top, total);
-    else room.classList.add('is-waiting', 'skel');
+    room.appendChild(intro());
+    if (top.length) {
+      fillLead(room, top, total, payload);
+    } else {
+      room.classList.add('is-waiting');
+      room.appendChild(el('div', 'rec-top-held skel'));
+      hold(room);
+    }
     return room;
   }
 
-  function fillLead(room, top, total) {
-    room.classList.remove('is-waiting', 'skel');
+  var TOP_GAP = 16; // the top row's gap, as _watch_browse.css sets it
+
+  /* The waiting room held as tall as the row will be: its cards, as many as fit at --top-w, share
+     the width, so are taller than --top-w says. */
+  function hold(room) {
+    if (!window.ResizeObserver) return;
+    var probe = room.appendChild(el('div', 'rec-top-probe'));
+    probe.setAttribute('aria-hidden', 'true');
+    var watching = new window.ResizeObserver(function () {
+      if (!room.classList.contains('is-waiting')) {
+        watching.disconnect();
+        probe.remove();
+        return;
+      }
+      var width = room.clientWidth;
+      var base = probe.getBoundingClientRect().width;
+      if (!(width > 0 && base > 0)) return;
+      var fit = Math.max(1, Math.floor((width + TOP_GAP + 0.5) / (base + TOP_GAP)));
+      room.style.setProperty('--top-card-w', Math.min((width + TOP_GAP) / fit - TOP_GAP, base * 1.5) + 'px');
+    });
+    watching.observe(room);
+  }
+
+  /* Over the top picks: that they are the person's alone, how many are new, and the way to What
+     you like, which shapes them. */
+  function intro() {
+    var line = el('p', 'rec-intro');
+    line.appendChild(core.aiLabel('Only you see these'));
+    line.appendChild(el('span', 'rec-intro__text'));
+    var you = window.MM.you;
+    if (window.MMTaste || (you && you.go)) {
+      var taste = line.appendChild(el('button', 'rec-intro__taste'));
+      taste.type = 'button';
+      taste.appendChild(el('span', null, 'What you like'));
+      taste.appendChild(icon('i-chevron-right'));
+      taste.addEventListener('click', function () {
+        if (window.MMTaste) window.MMTaste.openCheckin({ from: 'link' });
+        else you.go('profile/taste');
+      });
+    }
+    return line;
+  }
+
+  /* The intro's words, once the picks are known: how many came since the person's last visit. */
+  function drawIntro(line, payload) {
+    var text = line && line.querySelector('.rec-intro__text');
+    if (!text) return;
+    var fresh = ((payload && payload.items) || []).filter(function (i) { return i.new === true; }).length;
+    text.textContent = '';
+    if (!fresh) { text.textContent = 'Ranked by how well each fits you'; return; }
+    text.appendChild(el('b', null, fresh + ' new'));
+    text.appendChild(document.createTextNode(' since your last visit'));
+  }
+
+  function fillLead(room, top, total, payload) {
+    room.classList.remove('is-waiting');
+    room.style.removeProperty('--top-card-w');
+    var held = room.querySelector('.rec-top-held');
+    if (held) held.remove();
     var refs = [];
     // The grid keeps every pick, as how many the row holds changes with the width: its cards of
     // those the row shows are hidden, again as the grid fills and is sorted.
@@ -641,6 +714,7 @@
       }
     }) : null;
     if (!spot) { room.remove(); return; }
+    drawIntro(room.querySelector('.rec-intro'), payload);
     room.appendChild(spot);
     var watching = window.MutationObserver ? new window.MutationObserver(function () {
       if (!room.isConnected) { watching.disconnect(); return; }
@@ -676,7 +750,8 @@
     var mine = payload.my_refresh;
     if (state === 'busy') return 'Making your picks. It can take a minute or two.';
     if (mine.reason === 'daily_limit' && state === 'cooldown') return 'That’s all the refreshes for now.';
-    if (mine.reason === 'not_enough_plays') return (payload.items || []).length ? 'From what you told mediaman.' : 'Play five titles and these become yours.';
+    // With none, the row says how they come.
+    if (mine.reason === 'not_enough_plays') return (payload.items || []).length ? 'From what you told mediaman.' : '';
     if (mine.reason === 'not_configured' && isAdmin) return tmdbOff ? NO_TMDB : mine.provider === 'Claude' ? NO_CLAUDE_KEY : NO_KEY;
     if (mine.reason === 'unavailable') return OFF;
     if (mine.reason === 'paused') return 'New picks are paused until ' + (mine.resumes || 'next month') + '.';
@@ -845,6 +920,8 @@
     section.setAttribute('data-discover-row', 'recommended');
     section.setAttribute('data-row-id', 'recommended');
     section.setAttribute('aria-labelledby', 'rec-ci-title');
+    var head = section.appendChild(el('div', 'watch-row__head'));
+    head.appendChild(el('h2', 'watch-row__title', REC_TITLE));
     var box = section.appendChild(el('div', 'rec-ci__box'));
     var pics = box.appendChild(el('div', 'rec-ci__fan'));
     pics.setAttribute('aria-hidden', 'true');
@@ -858,18 +935,13 @@
     });
     var body = box.appendChild(el('div', 'rec-ci__body'));
     var kick = body.appendChild(el('p', 'rec-ci__kick'));
-    kick.appendChild(core.aiLabel(REC_TITLE));
-    var time = kick.appendChild(el('span', 'rec-ci__time'));
-    time.appendChild(icon('i-clock-regular'));
-    time.appendChild(el('span', null, 'About a minute'));
-    var title = body.appendChild(el('h2', 'rec-ci__title', 'Tell mediaman what you like, and your own picks start here'));
+    kick.appendChild(core.aiLabel('AI picks'));
+    var title = body.appendChild(el('h3', 'rec-ci__title', 'Let mediaman get to know you'));
     title.id = 'rec-ci-title';
-    body.appendChild(el('p', 'rec-ci__text', 'A few titles, one at a time: say whether you’ve seen each and how you found it. Only you see your answers and your picks.'));
-    var start = el('button', 'btn btn--lg watch-btn--play rec-ci__start');
+    body.appendChild(el('p', 'rec-ci__text', 'Four quick cards, about a minute. Your own picks start here, from what you say.'));
+    var start = el('button', 'btn btn--lg watch-btn--play rec-ci__start', 'Get started');
     start.type = 'button';
     start.setAttribute('data-taste-checkin', '');
-    start.appendChild(icon('i-play'));
-    start.appendChild(el('span', null, 'Start the check-in'));
     var acts = body.appendChild(el('div', 'rec-ci__acts'));
     acts.appendChild(start);
     var later = acts.appendChild(el('button', 'btn btn--lg watch-btn--grey', 'Not now'));
@@ -906,42 +978,89 @@
     });
   }
 
-  /* For someone whose picks are here but whom mediaman does not know yet: a card at the row's end. */
-  function inviteCard() {
-    var b = el('button', 'rec-ci-card');
+  /* A strip under the row's line: *title* and *text*, a button that opens the check-in, and an X
+     that puts the strip aside. */
+  function tasteStrip(kind, title, text, go) {
+    var strip = el('div', 'rec-strip');
+    strip.setAttribute('data-strip', kind);
+    var orb = strip.appendChild(el('span', 'ask__orb rec-strip__orb'));
+    orb.setAttribute('aria-hidden', 'true');
+    orb.appendChild(icon('i-sparkles'));
+    var words = strip.appendChild(el('p', 'rec-strip__words'));
+    words.appendChild(el('b', null, title));
+    words.appendChild(document.createTextNode(' '));
+    words.appendChild(el('span', 'rec-strip__text', text));
+    var b = strip.appendChild(el('button', 'btn watch-btn--play rec-strip__go', go));
     b.type = 'button';
     b.setAttribute('data-taste-checkin', '');
-    b.appendChild(core.aiLabel('Sharper picks'));
-    b.appendChild(el('b', null, 'Tell mediaman what you like'));
-    b.appendChild(el('span', null, 'A one-minute check-in makes these picks yours, not just your history’s.'));
-    var go = b.appendChild(el('em', null, 'Start'));
-    go.appendChild(icon('i-chevron-right'));
-    return b;
+    var x = strip.appendChild(el('button', 'rec-strip__x'));
+    x.type = 'button';
+    x.setAttribute('aria-label', 'Not now');
+    x.setAttribute('data-strip-x', '');
+    x.appendChild(icon('i-xmark'));
+    return strip;
   }
 
-  /* For someone whose taste mediaman sees otherwise now: a quiet strip under the row's line. */
+  var MOVED_PLAIN = 'See how mediaman sees you now.';
+  var movedAt = null; // the made_at of the portrait the moved strip tells of, once read
+
+  function upper(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
+
+  /* What moved in *portrait* since the one before, in a sentence or two: the style that grew the
+     most, and one that is new; the one that shrank the most where none grew. */
+  function whatMoved(portrait) {
+    var lanes = (portrait && portrait.lanes) || [];
+    var shift = function (l) { return typeof l.share === 'number' && typeof l.was_share === 'number' ? l.share - l.was_share : 0; };
+    var grew = lanes.filter(function (l) { return !l.new && shift(l) > 0; }).sort(function (a, b) { return shift(b) - shift(a); })[0];
+    var shrank = lanes.filter(function (l) { return !l.new && shift(l) < 0; }).sort(function (a, b) { return shift(a) - shift(b); })[0];
+    var fresh = lanes.filter(function (l) { return l.new; })[0];
+    var said = [];
+    if (grew) said.push(upper(grew.name) + ' is up to ' + grew.share + '%.');
+    if (fresh) said.push(upper(fresh.name) + ' is new.');
+    if (!grew && shrank) said.push(upper(shrank.name) + ' is down to ' + shrank.share + '%.');
+    return said.length ? said.join(' ') : MOVED_PLAIN;
+  }
+
   function movedStrip() {
-    var strip = el('p', 'rec-moved');
-    strip.appendChild(el('span', 'rec-moved__dot'));
-    strip.appendChild(el('span', 'rec-moved__say', 'mediaman’s picture of what you like has moved.'));
-    var b = el('button', 'rec-moved__go');
-    b.type = 'button';
-    b.setAttribute('data-taste-checkin', '');
-    b.appendChild(el('span', null, 'See what changed'));
-    b.appendChild(icon('i-chevron-right'));
-    strip.appendChild(b);
+    var strip = tasteStrip('moved', 'Your taste moved this week.', MOVED_PLAIN, 'Check in');
+    MM.api.get(PORTRAIT_URL).then(function (data) {
+      var portrait = data && data.portrait;
+      if (!portrait) return;
+      movedAt = portrait.made_at || null;
+      strip.querySelector('.rec-strip__text').textContent = whatMoved(portrait);
+    }, function () { /* it says the portrait moved, and no more */ });
     return strip;
   }
 
   function dressInvite(section, payload) {
     if (!section || !payload.enabled || !invite || !window.MMTaste) return;
-    if (invite.state === 'moved') {
-      var line = section.querySelector('.rec-line');
-      if (line) line.after(movedStrip());
-    } else if (invite.state === 'unknown') {
-      var scroller = section.querySelector('.watch-row__scroll');
-      if (scroller) scroller.appendChild(inviteCard());
+    var line = section.querySelector('.rec-line');
+    if (!line) return;
+    if (invite.state === 'moved') line.after(movedStrip());
+    else if (invite.state === 'unknown') {
+      line.after(tasteStrip('learning', 'mediaman is still getting to know you.',
+        'Four quick cards, about a minute, and your picks fit better.', 'Get to know you'));
     }
+  }
+
+  /* The X: the moved portrait is kept as seen, so the strip and the profile's dot stay away; the
+     invitation to get to know them is put aside for a while. It goes either way. */
+  function putStripAside(x) {
+    var strip = x.closest('.rec-strip');
+    if (!strip) return;
+    var focused = strip.contains(document.activeElement);
+    var moved = strip.getAttribute('data-strip') === 'moved';
+    strip.remove();
+    if (focused) {
+      var row = document.querySelector('[data-discover-row="recommended"] .watch-row__scroll');
+      if (row) core.focusSoftly(row);
+    }
+    invite = null;
+    if (moved && !movedAt) return;
+    var done = moved ? MM.api.put(SEEN_URL, { made_at: movedAt }) : MM.api.put(INVITE_URL, { did: 'later' });
+    done.then(function () {
+      if (moved) document.dispatchEvent(new CustomEvent('mm:taste-seen', { detail: { state: null } }));
+    }, function () { /* it comes back at the next visit */ });
   }
 
   /* The posters of the trending row, to fan behind the invitation. */
@@ -1160,12 +1279,14 @@
     if (target.closest('[data-taste-checkin]')) checkIn();
     var later = target.closest('[data-taste-later]');
     if (later) putAside(later);
+    var x = target.closest('[data-strip-x]');
+    if (x) putStripAside(x);
   });
 
   /* The check-in is over: what asked for it goes. */
   document.addEventListener('mm:taste-seen', function () {
     invite = null;
-    toArray(document.querySelectorAll('.rec-moved, .rec-ci-card')).forEach(function (n) { n.remove(); });
+    toArray(document.querySelectorAll('.rec-strip')).forEach(function (n) { n.remove(); });
   });
 
   /* Answers were saved: picks may follow, so Recommended is read again, now and once more later. */
@@ -1182,10 +1303,66 @@
       startRows(section);
     }, function () { /* it stays as it was */ });
   }
+
+  /* In the invitation's place while the person's first picks are made from their answers. */
+  function makingRow() {
+    var section = el('section', 'watch-row rec-making');
+    section.setAttribute('data-discover-row', 'recommended');
+    section.setAttribute('data-row-id', 'recommended');
+    var head = section.appendChild(el('div', 'watch-row__head'));
+    head.appendChild(el('h2', 'watch-row__title', REC_TITLE));
+    var line = section.appendChild(el('p', 'rec-making__line'));
+    line.setAttribute('role', 'status');
+    var orb = line.appendChild(el('span', 'ask__orb rec-strip__orb'));
+    orb.setAttribute('aria-hidden', 'true');
+    orb.appendChild(icon('i-sparkles'));
+    line.appendChild(el('span', null, 'Making your picks. It can take a minute or two.'));
+    var viewport = section.appendChild(el('div', 'watch-row__viewport'));
+    viewport.setAttribute('aria-hidden', 'true');
+    var row = viewport.appendChild(el('div', 'watch-row__scroll'));
+    for (var i = 0; i < 10; i++) {
+      var skel = row.appendChild(el('div', 'watch-card--skel'));
+      skel.appendChild(el('span', 'skel skel--poster'));
+      skel.appendChild(el('span', 'skel skel--line'));
+    }
+    return section;
+  }
+
+  // Soon, then less often: picks take a minute or two to make, and the last ask is ~6 minutes on.
+  var MAKING_WAITS = [4000, 8000, 15000, 30000, 60000, 60000, 60000, 60000, 60000];
+
+  /* Ask for the picks being made until they come, at MAKING_WAITS; at the last, the row as it is. */
+  function awaitPicks(at) {
+    setTimeout(MM.api.poll(function () {
+      var row = document.querySelector('.rec-making');
+      if (!row) return;
+      var last = at + 1 >= MAKING_WAITS.length;
+      fetchRec(null).then(function (payload) {
+        if (!(payload.items || []).length && !last) { awaitPicks(at + 1); return; }
+        var section = recSection(payload);
+        if (!row.isConnected) return;
+        if (!section) { row.remove(); return; }
+        core.swap(row, section);
+        startRows(section);
+      }, function (err) {
+        if (loggedOut(err)) return;
+        if (!last) awaitPicks(at + 1);
+      });
+    }), MAKING_WAITS[at]);
+  }
+
   document.addEventListener('mm:taste-changed', function (e) {
     if (invite && invite.state === 'unknown') invite = { state: null };
+    var picks = !!(e.detail && e.detail.picks);
+    var ci = document.querySelector('.rec-ci');
+    if (picks && ci) {
+      core.swap(ci, makingRow());
+      awaitPicks(0);
+      return;
+    }
+    if (document.querySelector('.rec-making')) return;
     freshRec();
-    if (e.detail && e.detail.picks) setTimeout(freshRec, AFTER_ANSWERS_MS);
+    if (picks) setTimeout(freshRec, AFTER_ANSWERS_MS);
   });
 
   watch.browse = { card: card };

@@ -118,7 +118,9 @@ const scenarios = {
     const row = t.row();
     return { lines: t.lines(), states: t.states(), news: t.has('.asked-new'), leaves: t.doc.querySelectorAll('.asked-leaf').map((l) => l.textContent),
       skeleton: !!t.q('.asked-skel'), before: row.nextElementSibling.id, title: row.querySelector('.watch-row__head').children[0].textContent, line: t.q('.asked-line').textContent,
-      way: t.q('.asked-way').getAttribute('aria-label'), wayTo: t.q('.asked-way').getAttribute('href'), split: t.q('.asked-split') && t.q('.asked-split').nextElementSibling.getAttribute('data-asked') };
+      way: t.q('.asked-way').getAttribute('aria-label'), wayTo: t.q('.asked-way').getAttribute('href'),
+      // The parts of the line the row's flex gap falls between.
+      wayParts: t.q('.asked-way').children.map((c) => c.textContent), split: t.q('.asked-split') && t.q('.asked-split').nextElementSibling.getAttribute('data-asked') };
   },
   async late_evening() {
     // Came at 23:30 yesterday, by the person's own clock; it is 9 in the morning.

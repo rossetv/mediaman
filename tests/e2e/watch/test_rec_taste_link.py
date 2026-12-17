@@ -79,7 +79,7 @@ _COOLDOWN = {
 @pytest.mark.parametrize(
     ("mine", "drawn"),
     [
-        (_FEW, '.rec-line__text:text-is("Play five titles and these become yours.")'),
+        (_FEW, '.rec-line__text:text-is("From what you told mediaman.")'),
         (_COOLDOWN, "[data-own-refresh][aria-disabled=true]"),
     ],
     ids=["few_plays", "cooldown"],
@@ -88,7 +88,7 @@ def test_the_line_keeps_to_the_room_held_for_it_on_the_narrowest_phone(
     browser: Any, watch_state: WatchApp, mine: dict[str, Any], drawn: str
 ) -> None:
     context = capture.new_context(
-        browser, watch_state.url, viewport="390", token=watch_state.token("bob"), reduced=True
+        browser, watch_state.url, viewport="390", token=watch_state.token("amy"), reduced=True
     )
     page = context.new_page()
     page.set_viewport_size({"width": 320, "height": 700})

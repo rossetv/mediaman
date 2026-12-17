@@ -43,6 +43,16 @@ _ROW = """() => {
     tops: cards.map((c) => Math.round(c.getBoundingClientRect().top)),
     rights: cards.map((c) => c.getBoundingClientRect().right),
     edge: scroller.getBoundingClientRect().right,
+    lefts: cards.map((c) => c.getBoundingClientRect().left),
+    ...(() => {
+      // The box the grid lays its cards out in.
+      const grid = [...document.querySelectorAll('.watch-grid > .watch-card')]
+        .find((c) => c.getClientRects().length).parentNode;
+      const box = grid.getBoundingClientRect();
+      const style = getComputedStyle(grid);
+      return { gridLeft: box.left + parseFloat(style.paddingLeft),
+        gridRight: box.right - parseFloat(style.paddingRight) };
+    })(),
     refs: cards.map((c) => c.querySelector('[data-pick-ref]').getAttribute('data-pick-ref')),
     scrolls: scroller.scrollWidth > scroller.clientWidth,
     wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
@@ -63,17 +73,26 @@ def _open(browser: Any, app: WatchApp, viewport: str) -> Any:
 
 
 @pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
-@pytest.mark.parametrize("viewport", ["390", "1280", "1920"])
+@pytest.mark.parametrize("width", [390, 1024, 1280, 1440, 1920])
 def test_the_top_row_holds_as_many_as_fit_on_one_line_and_the_grid_the_rest(
-    browser: Any, watch_state: WatchApp, viewport: str
+    browser: Any, watch_state: WatchApp, width: int
 ) -> None:
-    page = _open(browser, watch_state, viewport)
+    page = _open(
+        browser, watch_state, "390" if width < 600 else "1920" if width == 1920 else "1280"
+    )
     try:
+        if width not in (390, 1280, 1920):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_function("(w) => document.documentElement.clientWidth <= w", arg=width)
+            capture.settle(page)
         row = page.evaluate(_ROW)
 
         assert len(row["refs"]) >= 2
         assert len(set(row["tops"])) == 1, row["tops"]
         assert max(row["rights"]) <= row["edge"] + 0.5
+        # The cards share the width: the row starts and ends where the grid under it does.
+        assert abs(min(row["lefts"]) - row["gridLeft"]) <= 1, row
+        assert abs(max(row["rights"]) - row["gridRight"]) <= 1, row
         assert not row["scrolls"] and not row["wide"]
         # Each pick once: in the row or in the grid under it.
         assert not set(row["refs"]) & set(row["grid"])
@@ -122,6 +141,31 @@ def test_a_card_pointed_at_grows_into_its_preview_with_why_and_what_can_be_done(
 
         page.mouse.move(5, 5)
         page.wait_for_function("() => !document.querySelector('.rec-peek.is-open')")
+    finally:
+        capture.close(page)
+
+
+# Every preview open on the page: the row's own, and the one any card on Watch grows into.
+_PREVIEWS = """() => document.querySelectorAll('.rec-peek.is-open, .pv.is-open').length"""
+
+
+@pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
+def test_a_card_of_the_row_rested_on_opens_its_own_preview_and_no_other(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    try:
+        poster = page.locator(".rec-top__card").nth(1).locator(".watch-card__poster")
+        box = poster.bounding_box()
+        # A mouse that moves on the picture and comes to rest, as a person's does.
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.move(box["x"] + box["width"] / 2 + 6, box["y"] + box["height"] / 2 + 4)
+        page.wait_for_selector(".rec-peek.is-open")
+        # Past the time the other preview takes to open under a resting mouse.
+        page.wait_for_timeout(1500)
+
+        assert page.evaluate(_PREVIEWS) == 1
+        assert page.locator(".rec-peek.is-open").count() == 1
     finally:
         capture.close(page)
 
@@ -191,15 +235,8 @@ def test_a_new_pick_now_downloaded_shows_its_download_badge_clear_of_new(
         capture.close(page)
 
 
-# The room held for the row while it is on its way, against the row that came.
-_ROOM = """() => {
-  const room = document.querySelector('.rec-top-room');
-  const held = room.parentNode.insertBefore(document.createElement('div'), room);
-  held.className = 'rec-top-room is-waiting';
-  const out = { held: held.getBoundingClientRect().height, came: room.getBoundingClientRect().height };
-  held.remove();
-  return out;
-}"""
+# The height of the room for the top row: held while the picks are on their way, or taken.
+_ROOM = "() => document.querySelector('.rec-top-room').getBoundingClientRect().height"
 
 
 @pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
@@ -207,11 +244,36 @@ _ROOM = """() => {
 def test_the_room_held_for_the_top_row_is_the_room_it_takes(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
-    page = _open(browser, watch_state, viewport)
+    context = capture.new_context(
+        browser, watch_state.url, viewport=viewport, token=watch_state.token("amy")
+    )
+    page = context.new_page()
+    waiting: list[Any] = []
+    let_go: list[bool] = []
+
+    def hold(route: Any) -> None:
+        if let_go:
+            route.continue_()
+        else:
+            waiting.append(route)
+
+    page.route("**/api/watch/recommended*", hold)
     try:
-        room = page.evaluate(_ROOM)
+        page.goto(f"{watch_state.url}{_PICKS}")
+        page.wait_for_selector(".rec-top-room.is-waiting")
+        page.wait_for_function(
+            "() => document.querySelector('.rec-top-room').style.getPropertyValue('--top-card-w')"
+        )
+        held = page.evaluate(_ROOM)
+        let_go.append(True)
+        for route in waiting:
+            route.continue_()
+        # The visit's answer asks for every pick, which now goes straight through.
+        page.wait_for_selector(".rec-top .rec-top__card")
+        capture.settle(page)
+        came = page.evaluate(_ROOM)
 
         # The grid under it does not jump as it comes.
-        assert abs(room["held"] - room["came"]) <= 4, room
+        assert abs(held - came) <= 4, (held, came)
     finally:
         capture.close(page)

@@ -28,7 +28,7 @@ function load(opts = {}) {
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent, Math,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
-    getComputedStyle: () => ({ getPropertyValue: () => '', paddingLeft: '0', paddingRight: '0', columnGap: GAP + 'px', display: 'block' }),
+    getComputedStyle: () => ({ getPropertyValue: () => '', paddingLeft: '0', paddingRight: '0', columnGap: GAP + 'px', flexBasis: CARD_W + 'px', display: 'block' }),
     matchMedia: (q) => ({ matches: /hover: hover/.test(q) ? !opts.touch : false, addEventListener() {}, removeEventListener() {} }),
     requestAnimationFrame: (fn) => fn(),
     MutationObserver: class { observe() {} disconnect() {} },
@@ -48,7 +48,9 @@ function load(opts = {}) {
     const card = build(doc, ['article', { class: 'watch-card' },
       ['a', { class: 'watch-card__link', href: '/#title=' + item.pick_ref, 'data-title-ref': item.pick_ref, 'data-pick-ref': item.pick_ref },
         ['div', { class: 'watch-card__poster' }, ['img', { src: item.poster_url, loading: 'lazy' }]]]]);
-    card.getBoundingClientRect = () => ({ top: 100, bottom: 400, left: 0, right: CARD_W, width: CARD_W, height: 300 });
+    // Shown, a card grows from its basis to share what the row has left over.
+    const w = opts.grown || CARD_W;
+    card.getBoundingClientRect = () => ({ top: 100, bottom: 400, left: 0, right: w, width: w, height: 300 });
     return card;
   } };
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/top-picks.js'), 'utf8'), ctx);
@@ -101,6 +103,15 @@ const scenarios = {
     return { wide, narrow, widest, shown: p.shown, timersSet,
       ranks: p.box.querySelectorAll('.rec-rank').map((r) => r.textContent), top: p.box.querySelectorAll('.rec-rank--top').length,
       lazy: p.box.querySelectorAll('img[loading]').length, more: p.box.querySelector('.rec-top__more-title').textContent };
+  },
+
+  // Cards grown wider than their basis to fill the row: how many fit is still told by the basis,
+  // so the row does not lose one each time it is laid out again.
+  async grown() {
+    const p = open({ grown: 290 });
+    const first = (p.width(1000), refsOf(p));
+    p.box.relayout();
+    return { first, again: refsOf(p) };
   },
 
   // Pointed at, after a breath, a card grows into its preview; leaving it closes it.

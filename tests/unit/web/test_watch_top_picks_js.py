@@ -27,6 +27,13 @@ def test_the_row_holds_as_many_as_fit_its_width_and_recounts_as_it_changes() -> 
     assert out["more"] == "More picks"
 
 
+def test_cards_grown_to_fill_the_row_are_counted_by_their_basis_and_keep_their_number() -> None:
+    out = _run("grown")
+    # 200 wide at their basis: four fit in 1000, though each is drawn 290 wide.
+    assert out["first"] == ["pick-1", "pick-2", "pick-3", "pick-4"]
+    assert out["again"] == out["first"]
+
+
 def test_nothing_in_the_row_moves_by_itself() -> None:
     assert _run("fits")["timersSet"] == 0
 

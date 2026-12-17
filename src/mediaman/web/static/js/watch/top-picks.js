@@ -117,11 +117,12 @@
 
   /* ── The row ── */
 
-  /* How many of *count* cards as wide as *card* fit *scroller*'s width. */
+  /* How many of *count* cards like *card* fit *scroller*'s width. A card is counted at its basis:
+     those shown grow past it to fill the row between them. */
   function fitting(scroller, card, count) {
     var style = getComputedStyle(scroller);
     var inner = scroller.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    var width = card.getBoundingClientRect().width;
+    var width = parseFloat(getComputedStyle(card).flexBasis) || card.getBoundingClientRect().width;
     var gap = parseFloat(style.columnGap) || 0;
     if (!(width > 0)) return count;
     return Math.max(1, Math.min(count, Math.floor((inner + gap + 0.5) / (width + gap))));

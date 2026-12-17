@@ -538,7 +538,9 @@
 /* In the grid's page, whose own edges are already kept. */
 .rec-top-room > .rec-top { --pad: 0px; }
 /* The row's height: its heading, a poster at 2:3, its caption and the heading after it. */
-.rec-top-room.is-waiting { min-height: calc(var(--top-w) * 1.5 + 142px); border-radius: var(--r-lg); }
+/* --top-card-w: the width the cards will share, set by watch/browse.js while the row is on its way. */
+.rec-top-held { min-height: calc(var(--top-card-w, var(--top-w)) * 1.5 + 142px); border-radius: var(--r-lg); }
+.rec-top-probe { width: var(--top-w); height: 0; visibility: hidden; }
 .rec-top-room { --top-w: clamp(150px, 41vw, 180px); }
 @media (min-width: 600px) { .rec-top-room { --top-w: clamp(178px, 17vw, 236px); } }
 @media (min-width: 1800px) { .rec-top-room { --top-w: 250px; } }
@@ -550,8 +552,14 @@
 @media (hover: none), (pointer: coarse) { .rec-top__hint--hover { display: none; } .rec-top__hint--touch { display: block; } }
 /* One row that never scrolls: the cards that do not fit are not in it. */
 .rec-top__row .watch-row__scroll { --top-gap: 16px; column-gap: var(--top-gap); gap: var(--top-gap); overflow: hidden; padding-top: 4px; scroll-snap-type: none; -webkit-mask-image: none; mask-image: none; }
-.rec-top__row .watch-row__scroll > .watch-card { flex: 0 0 var(--top-w); width: var(--top-w); }
+/* Each card at least --top-w: as many as that fits are shown, and they share the width left over,
+   so the row ends where the grid under it does. A short list grows them only so far. */
+.rec-top__row .watch-row__scroll > .watch-card { flex: 1 1 var(--top-w); width: auto; min-width: 0; max-width: calc(var(--top-w) * 1.5); }
 .rec-top__row .watch-row__arrow { display: none; }
+/* The last card reaches the row's edge, which clips: its tools, and a finger's room round them,
+   keep inside it. */
+.rec-top__row .watch-card > .card-tools { right: 0; }
+@media not ((hover: hover) and (pointer: fine)) { .rec-top__row .watch-card > .card-tools { right: 6px; } }
 .rec-top__row .watch-card__title { font-size: 15px; }
 .rec-top__card .watch-card__poster { transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .rec-top__card:hover .watch-card__poster { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card); } }
@@ -633,49 +641,51 @@
 .rec-ci__fan > span:nth-child(3) { transform: translate(12%, -47%) rotate(9deg); }
 .rec-ci__body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .rec-ci__kick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 12px; color: var(--t2); }
-.rec-ci__time { display: inline-flex; align-items: center; gap: 5px; color: var(--t3); }
-.rec-ci__time .ico { width: 12px; height: 12px; }
 .rec-ci__title { margin: 0; font-size: clamp(22px, 2.4vw, 30px); font-weight: 700; letter-spacing: -.02em; line-height: 1.12; text-wrap: balance; }
 .rec-ci__text { margin: 0; max-width: 52ch; font-size: 15px; line-height: 1.45; color: var(--t2); text-wrap: pretty; }
 .rec-ci__acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
 /* On a phone the two buttons stack, each the width of the box. */
 @media (max-width: 759.98px) { .rec-ci__acts > .btn { flex: 1 1 100%; } }
 
-/* At the end of a row of picks, for someone mediaman does not know yet. */
-.watch-row__scroll > .rec-ci-card {
-  flex: 0 0 var(--watch-card-w);
-  align-self: flex-start;
-  height: calc(var(--watch-card-w) * 1.5);
-  scroll-snap-align: start;
-}
-.rec-ci-card {
+/* Under the line of picks: mediaman is still getting to know the person, or their taste moved.
+   Pressed, the check-in opens; the X puts the strip aside. */
+.rec-strip {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px;
-  border: 0;
-  border-radius: var(--r-md);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  background: radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--purple) 22%, transparent), transparent 65%), var(--s1);
-  box-shadow: inset 0 0 0 1px var(--hair-strong);
-  transition: background-color var(--dur-fast) var(--ease-out);
+  align-items: center;
+  gap: 12px;
+  margin: -2px var(--pad) 14px;
+  padding: 10px 8px 10px 12px;
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--purple) 10%, var(--s1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent);
+  animation: watch-ask-rise var(--dur) var(--ease-out) backwards;
 }
-.rec-ci-card > .ai-label { align-self: flex-start; }
-.rec-ci-card > b { font-size: 14px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
-.rec-ci-card > span:not(.ai-label) { font-size: 12px; line-height: 1.4; color: var(--t2); overflow: hidden; }
-.rec-ci-card > em { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-style: normal; font-weight: 600; color: var(--accent-text); }
-.rec-ci-card > em .ico { width: 10px; height: 10px; }
-@media (hover: hover) { .rec-ci-card:hover { background-color: var(--s2); } }
-.rec-ci-card:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+.ask__orb.rec-strip__orb { width: 26px; height: 26px; margin: 0; border-radius: 8px; font-size: 12px; }
+.rec-strip__words { flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 1.4; color: var(--t2); text-wrap: pretty; }
+.rec-strip__words > b { color: var(--t1); font-weight: 600; }
+.btn.rec-strip__go { flex: none; min-height: 36px; padding: 0 16px; font-size: 14px; }
+.rec-strip__x { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--t3); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.rec-strip__x .ico { width: 14px; height: 14px; }
+@media (hover: hover) { .rec-strip__x:hover { background: var(--s3); color: var(--t1); } }
+.rec-strip__x:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+@media (max-width: 699.98px) {
+  .rec-strip { flex-wrap: wrap; }
+  .rec-strip__words { flex-basis: calc(100% - 80px); }
+  .btn.rec-strip__go { margin-left: 38px; }
+}
+@media (prefers-reduced-motion: reduce) { .rec-strip { animation: none; } }
 
-/* Under the line of picks, when mediaman's picture of the person's taste has moved. */
-.rec-moved { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: -4px var(--pad) 12px; font-size: 13px; color: var(--t2); }
-.rec-moved__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--purple); box-shadow: 0 0 8px color-mix(in srgb, var(--purple) 70%, transparent); }
-.rec-moved__go { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--accent-text); font: 500 13px var(--font-text); cursor: pointer; }
-.rec-moved__go .ico { width: 10px; height: 10px; }
-@media (hover: hover) { .rec-moved__go:hover { text-decoration: underline; text-underline-offset: 3px; } }
-.rec-moved__go:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
+/* The person's first picks being made from their answers, in the invitation's place. */
+.rec-making__line { display: flex; align-items: center; gap: 10px; min-height: var(--rec-line-h); padding: 0 var(--pad); margin: 0 0 12px; font-size: 14px; color: var(--t2); }
+.rec-making .watch-row__scroll { overflow: hidden; }
+
+/* Over Recommended's top picks: whose they are, how many are new, and the way to What you like.
+   Always as tall, words or none yet, so the room held for the row does not change with them. */
+.rec-intro { display: flex; align-items: center; gap: 8px 12px; margin: 0 0 18px; font-size: 13.5px; line-height: 20px; color: var(--t3); }
+.rec-intro__text { flex: 0 1 auto; min-width: 0; min-height: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rec-intro__text > b { color: var(--t2); font-weight: 500; }
+@media (max-width: 599.98px) { .rec-intro { flex-wrap: wrap; } .rec-intro__text { order: 3; flex-basis: 100%; } .rec-intro__taste { margin-left: auto; } }
+.rec-intro__taste { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--accent-text); font: 500 13px/1.35 var(--font-text); cursor: pointer; }
+.rec-intro__taste .ico { width: 10px; height: 10px; }
+@media (hover: hover) { .rec-intro__taste:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.rec-intro__taste:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }

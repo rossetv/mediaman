@@ -199,8 +199,10 @@
     if (coming.length) {
       way.appendChild(el('span', 'asked-way__dot'));
       var said = coming.length + ' on ' + (coming.length === 1 ? 'its' : 'their') + ' way';
-      way.appendChild(el('span', 'asked-way__count', said));
-      way.appendChild(el('span', 'asked-way__names', ': ' + coming.slice(0, 3).map(function (item) { return item.title; }).join(', ') + (coming.length > 3 ? ' and more' : '')));
+      // One part of the line, so the gap between its parts never falls before the colon.
+      var words = way.appendChild(el('span', 'asked-way__words'));
+      words.appendChild(el('span', 'asked-way__count', said));
+      words.appendChild(el('span', 'asked-way__names', ': ' + coming.slice(0, 3).map(function (item) { return item.title; }).join(', ') + (coming.length > 3 ? ' and more' : '')));
       var stuck = coming.filter(function (item) { return item.download_state === 'needs_attention'; }).length;
       var warn = stuck ? stuck + (stuck === 1 ? ' needs' : ' need') + ' attention' : '';
       if (warn) way.appendChild(el('span', 'asked-way__warn', warn));

@@ -574,6 +574,17 @@ const scenarios = {
     await h.pass(1500);
     return { open: h.title(), aborted: h.aborted };
   },
+  // A card of Recommended's top row grows into a preview of its own: this one stays shut, under
+  // a mouse at rest and a finger held alike, and nothing is asked for it.
+  async topPick() {
+    const h = load();
+    h.doc.querySelector('#ownPick').classList.add('rec-top__card');
+    await h.rest('ownPick', 2000);
+    const poster = h.link('ownPick').querySelector('.watch-card__poster');
+    h.fire(h.doc, 'pointerdown capture', { target: poster, pointerType: 'touch', isPrimary: true, pointerId: 3, clientX: 9, clientY: 9 });
+    await h.pass(2000);
+    return { gets: h.gets, open: h.title() };
+  },
   async touch() {
     const h = load();
     h.over(h.link('film'), { pointerType: 'touch' });
@@ -1538,8 +1549,7 @@ const scenarios = {
     for (let i = 0; i < 7; i++) { h.wheel(1); await h.pass(100); }
     return { ...out, byItself: h.steps.includes('open') };
   },
-  /* The cards of what is downloading, in the row (watch/downloading.js), open and scroll open as a
-     poster does. */
+  /* A card drawn as a download's (.dw__link) opens and scrolls open as a poster does. */
   async downloadingCards() {
     const dw = (id, cls, ref) => ['article', { class: cls, id },
       ['a', { class: 'dw__link', href: ref ? '/#title=' + ref : '/?dl=1', ...(ref ? { 'data-title-ref': ref, 'data-kind': 'movie' } : { 'data-dl-open': '' }) },

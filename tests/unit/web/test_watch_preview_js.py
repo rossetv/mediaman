@@ -87,6 +87,10 @@ def test_a_press_on_the_card_is_never_overtaken_by_a_preview() -> None:
     assert _run("pressed") == {"open": None, "aborted": ["movie-1"]}
 
 
+def test_a_card_of_the_top_picks_row_never_opens_this_preview_over_its_own() -> None:
+    assert _run("topPick") == {"gets": [], "open": None}
+
+
 def test_a_touch_or_a_touch_screen_never_opens_one() -> None:
     assert _run("touch") == [[], []]
 

@@ -672,9 +672,13 @@ const scenarios = {
       await settle();
       const note = rec(p.doc).querySelector('.watch-row__note');
       const link = note.querySelector('a');
-      return [text(note.children[0]), link && link.getAttribute('href')];
+      const go = note.querySelector('button');
+      if (go) click(p.doc, go);
+      return [text(note.children[0]), link && link.getAttribute('href'), text(rec(p.doc).querySelector('.rec-line__text')),
+        go && text(go), p.checkins];
     };
-    return { viewer: await at({}), admin: await at({ admin: true }), noKey: await at({ admin: true, mine: MINE.noKey }) };
+    return { viewer: await at({}), admin: await at({ admin: true }), noKey: await at({ admin: true, mine: MINE.noKey }),
+      checkin: await at({ checkin: true }) };
   },
 
   // Someone mediaman does not know yet: the invitation stands in the empty slot, or as the last
@@ -685,13 +689,18 @@ const scenarios = {
     await settle();
     const ci = rec(empty.doc);
     const button = ci.querySelector('[data-taste-checkin]');
+    const words = [text(ci.querySelector('.watch-row__title')), text(ci.querySelector('.rec-ci__title')), text(ci.querySelector('.rec-ci__text')),
+      text(button), text(ci.querySelector('[data-taste-later]'))];
     click(empty.doc, button);
     const withPicks = load({ invite: { state: 'unknown' }, checkin: true });
     await settle();
     const card = rec(withPicks.doc).querySelectorAll('.rec-ci-card').length;
+    const learning = rec(withPicks.doc).querySelector('.rec-strip');
+    const learningSays = learning && [text(learning.querySelector('.rec-strip__words')), text(learning.querySelector('.rec-strip__go')),
+      learning.querySelector('.rec-strip__x').getAttribute('aria-label'), learning.previousElementSibling.className];
     const moved = load({ invite: { state: 'moved' }, checkin: true });
     await settle();
-    const strip = rec(moved.doc).querySelectorAll('.rec-moved').length;
+    const strip = rec(moved.doc).querySelectorAll('.rec-strip').length;
     send(moved.doc, 'mm:taste-seen', { state: null });
     const noTaste = load({ items: [], batches: [], invite: { state: 'unknown' } });
     await settle();
@@ -700,8 +709,8 @@ const scenarios = {
     return {
       invitation: ci.classList.contains('rec-ci'),
       opened: empty.checkins,
-      card, strip,
-      stripAfterSeen: rec(moved.doc).querySelectorAll('.rec-moved').length,
+      words, card, strip, learningSays,
+      stripAfterSeen: rec(moved.doc).querySelectorAll('.rec-strip').length,
       withoutTaste: rec(noTaste.doc).classList.contains('rec-ci'),
       withoutInvite: rec(nothing.doc).classList.contains('rec-ci'),
     };
@@ -730,6 +739,68 @@ const scenarios = {
       };
     };
     return { ok: await at(() => Promise.resolve({ state: null, auto_open: false })), refused: await at(() => Promise.reject(apiError(500, {}))) };
+  },
+
+  // The strip under the row says what moved in the person's portrait, and its X puts it aside on the
+  // server: the moved portrait as seen, the invitation to get to know them for a while.
+  async strips() {
+    const lanes = [
+      { key: 'a', name: 'Slow-burn crime', share: 30, was_share: 34, new: false },
+      { key: 'b', name: 'Grounded space science fiction', share: 22, was_share: 12, new: false },
+      { key: 'c', name: 'Broad silly comedy', share: 9, was_share: null, new: true },
+      { key: 'd', name: 'Period drama', share: 8, was_share: 8, new: false },
+    ];
+    const portrait = (over) => () => Promise.resolve({ portrait: { made_at: '2026-11-20T03:00:00+00:00', lanes, ...over } });
+    const at = async (state, routes) => {
+      const p = load({ invite: { state }, checkin: true, routes: {
+        'PUT /api/account/taste/seen': () => Promise.resolve({}), 'PUT /api/account/taste/invite': () => Promise.resolve({}), ...routes } });
+      await settle();
+      const strip = rec(p.doc).querySelector('.rec-strip');
+      const says = [text(strip.querySelector('.rec-strip__words')), text(strip.querySelector('.rec-strip__go'))];
+      click(p.doc, strip.querySelector('.rec-strip__go'));
+      const x = strip.querySelector('.rec-strip__x');
+      click(p.doc, x);
+      await settle();
+      return { says, opened: p.checkins, put: p.calls.filter((c) => c.startsWith('PUT')), bodies: p.bodies,
+        gone: !rec(p.doc).querySelector('.rec-strip') };
+    };
+    return {
+      moved: await at('moved', { 'GET /api/account/taste/portrait': portrait() }),
+      still: await at('moved', { 'GET /api/account/taste/portrait': portrait({ lanes: [lanes[3]] }) }),
+      unread: await at('moved', { 'GET /api/account/taste/portrait': () => Promise.reject(apiError(500, {})) }),
+      learning: await at('unknown', {}),
+    };
+  },
+
+  // Answers that make picks, given from the invitation: it gives way at once to the picks being
+  // made, which are asked for again, less often each time, until they come or it is time to stop.
+  async making() {
+    const send = (doc, name, detail) => (doc.listeners[name] || []).forEach((fn) => fn({ detail }));
+    const at = async (comes) => {
+      let asks = 0;
+      const p = load({ items: [], batches: [], invite: { state: 'unknown' }, checkin: true, routes: {
+        'GET /api/watch/recommended': () => {
+          asks += 1;
+          return Promise.resolve(asks > comes ? recommended({ items: [pick('pick-1'), pick('pick-2')] }) : recommended({ items: [], batches: [] }));
+        } } });
+      await settle();
+      const before = asks;
+      send(p.doc, 'mm:taste-changed', { answered: true, picks: true });
+      await settle();
+      const making = rec(p.doc);
+      const out = { invitation: p.doc.querySelectorAll('.rec-ci').length, making: making.classList.contains('rec-making'),
+        says: text(making.querySelector('.rec-making__line')), skeletons: making.querySelectorAll('.watch-card--skel').length, waits: [] };
+      for (let i = 0; i < 40 && p.timers.length; i += 1) {
+        const due = p.timers.splice(0);
+        due.forEach((t) => out.waits.push(t.ms));
+        due.forEach((t) => t.fn());
+        await settle();
+      }
+      out.asked = asks - before;
+      out.after = rec(p.doc).classList.contains('rec-making') ? 'making' : rec(p.doc).querySelectorAll('.watch-card').length + ' cards';
+      return out;
+    };
+    return { comes: await at(3), never: await at(Infinity) };
   },
 
   // The tools of the row and every Refresh in it.
@@ -1267,7 +1338,7 @@ const scenarios = {
       pick('pick-3', { fit: 1 }),
       pick('pick-4'),
     ];
-    const p = load({ grids: { recommended: 'Recommended for you' },
+    const p = load({ grids: { recommended: 'Recommended for you' }, checkin: true,
       routes: { 'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ items }), spotlight: 'pick-2' }) } });
     await settle();
     const row = refsOf(scrollerOf(p, 'recommended'));
@@ -1278,7 +1349,12 @@ const scenarios = {
     click(p.doc, p.doc.querySelector('[data-row-open="recommended"][href]'));
     await settle();
     const top = made.lead.querySelector('.rec-top');
+    const intro = made.lead.querySelector('.rec-intro');
+    const taste = intro && intro.querySelector('button');
+    if (taste) click(p.doc, taste);
     return {
+      intro: intro && [text(intro.querySelector('.ai-label')), text(intro.querySelector('.rec-intro__text')), text(taste)],
+      introOpens: p.checkins,
       visits: p.asked.filter((c) => /recommended\?visit=1$/.test(c)).length,
       row, fresh,
       grid: made.cards.filter((c) => c.querySelector).map((c) => c.querySelector('[data-pick-ref]')).filter(Boolean).map((l) => l.getAttribute('data-pick-ref')),

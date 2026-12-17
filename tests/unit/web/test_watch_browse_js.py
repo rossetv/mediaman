@@ -97,17 +97,38 @@ def test_recommendations_off_hide_the_row_from_viewers_and_point_admins_to_setti
     assert out["adminTools"] == 0
 
 
-def test_no_picks_says_how_to_get_some_and_offers_nobody_picks_made_for_everyone() -> None:
+def test_no_picks_is_said_once_and_points_to_the_check_in_that_makes_them() -> None:
     out = _run("noPicks")
-    words = "No picks yet. Play a few titles, or tell mediaman what you like."
-    assert out == {"viewer": [words, None], "admin": [words, None], "noKey": [words, None]}
+    plays = "No picks yet. Play a few titles and your own start here."
+    # Said in the row alone: the line over it says nothing more.
+    assert out["viewer"] == [plays, None, "", None, []]
+    assert out["admin"] == [plays, None, "", None, []]
+    told = "No picks yet. Tell mediaman what you like, and your own start here."
+    assert out["checkin"] == [told, None, "", "Get to know you", [{"from": "invite"}]]
+    # Where picks cannot be made, no check-in is offered for them.
+    assert out["noKey"][0] == "No picks yet. Play a few titles, or tell mediaman what you like."
+    assert out["noKey"][3] is None
 
 
 def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_seen() -> None:
     out = _run("invite")
     assert out["invitation"] is True
+    assert out["words"] == [
+        "Recommended for you",
+        "Let mediaman get to know you",
+        "Four quick cards, about a minute. Your own picks start here, from what you say.",
+        "Get started",
+        "Not now",
+    ]
     assert out["opened"] == [{"from": "invite"}]
-    assert (out["card"], out["strip"], out["stripAfterSeen"]) == (1, 1, 0)
+    # With picks of their own already, a strip under the row's line, not a card in it.
+    assert (out["card"], out["strip"], out["stripAfterSeen"]) == (0, 1, 0)
+    assert out["learningSays"] == [
+        "mediaman is still getting to know you. Four quick cards, about a minute, and your picks fit better.",
+        "Get to know you",
+        "Not now",
+        "rec-line",
+    ]
     # Never without the check-in to open, nor without the server's word.
     assert (out["withoutTaste"], out["withoutInvite"]) == (False, False)
 
@@ -120,6 +141,51 @@ def test_not_now_puts_the_invitation_aside_on_the_server_and_moves_on_to_the_nex
     assert (ok["invitation"], ok["focus"], ok["opened"]) == (0, "trending", 0)
     refused = out["refused"]
     assert (refused["invitation"], refused["toasts"]) == (1, ["error"])
+
+
+def test_the_strip_says_what_moved_and_its_x_puts_it_aside_on_the_server() -> None:
+    out = _run("strips")
+    moved = out["moved"]
+    assert moved["says"] == [
+        "Your taste moved this week. Grounded space science fiction is up to 22%."
+        " Broad silly comedy is new.",
+        "Check in",
+    ]
+    assert moved["opened"] == [{"from": "invite"}]
+    # Put aside: the portrait as it is now is seen, so neither the strip nor the dot comes back.
+    assert (moved["put"], moved["bodies"]) == (
+        ["PUT /api/account/taste/seen"],
+        [{"made_at": "2026-11-20T03:00:00+00:00"}],
+    )
+    assert moved["gone"] is True
+    # Nothing of note moved, or the portrait did not load: the strip still says it moved.
+    assert out["still"]["says"][0] == "Your taste moved this week. See how mediaman sees you now."
+    assert out["unread"]["says"][0] == out["still"]["says"][0]
+    assert (out["unread"]["put"], out["unread"]["gone"]) == ([], True)
+    learning = out["learning"]
+    assert (learning["put"], learning["bodies"], learning["gone"]) == (
+        ["PUT /api/account/taste/invite"],
+        [{"did": "later"}],
+        True,
+    )
+
+
+def test_answers_from_the_invitation_show_picks_being_made_until_they_come() -> None:
+    out = _run("making")
+    comes = out["comes"]
+    assert (comes["invitation"], comes["making"]) == (0, True)
+    assert comes["says"] == "Making your picks. It can take a minute or two."
+    assert comes["skeletons"] > 0
+    assert comes["after"] == "2 cards"
+    assert comes["asked"] == 3
+    # Asked again soon, then less often: never a tight loop, and not for ever.
+    never = out["never"]
+    waits = never["waits"]
+    assert waits[0] <= 5000
+    assert waits == sorted(waits)
+    assert sum(waits) <= 10 * 60 * 1000
+    assert never["asked"] == len(waits)
+    assert never["after"] != "making"
 
 
 def test_the_row_has_one_refresh_the_person_s_own_for_everyone_and_no_menu_of_batches() -> None:
@@ -642,17 +708,25 @@ def test_new_picks_on_request_turned_off_is_told_and_offers_no_refresh() -> None
     assert out["own"]["button"] in ("", None)
 
 
-def test_the_top_picks_lead_with_the_spotlight_then_by_fit_and_the_grid_keeps_every_pick() -> None:
+def test_the_top_picks_go_by_fit_alone_so_a_visit_never_reorders_them() -> None:
     out = _run("spotlight")
     # The page's first ask is the visit, and the row and the grid share it.
     assert out["visits"] == 1
     assert out["row"] == ["pick-1", "pick-2", "pick-3", "pick-4"]
-    assert out["top"] == ["pick-2", "pick-3", "pick-1", "pick-4"]
+    # The visit's spotlight (pick-2) takes no place of its own: the best fit leads.
+    assert out["top"] == ["pick-3", "pick-2", "pick-1", "pick-4"]
     assert (out["ranks"], out["first"]) == (["Number 1", "Number 2", "Number 3", "Number 4"], 1)
     # The grid holds them all: how many the top row shows changes with the width.
     assert sorted(out["grid"]) == ["pick-1", "pick-2", "pick-3", "pick-4"]
     assert out["more"] == "More picks"
     assert out["turns"] == 0
+    # Over the row: who sees these, how many are new, and the way to what shapes them.
+    assert out["intro"] == [
+        "Only you see these",
+        "2 new since your last visit",
+        "What you like",
+    ]
+    assert out["introOpens"] == [{"from": "link"}]
 
 
 def test_a_pick_made_since_the_last_visit_says_new_on_its_poster() -> None:

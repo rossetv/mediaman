@@ -131,10 +131,12 @@
 
 /* What is still on its way: one line at the row's head, which opens Downloading. */
 .asked-row > .watch-row__head { gap: 12px; }
+/* The heading keeps to one line; the line beside it gives way, its names cut short first. */
+.asked-row > .watch-row__head > :not(.asked-way) { flex: none; }
 .asked-way { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; padding: 2px 0; border-radius: var(--r-xs); font-size: 12.5px; color: var(--t3); text-decoration: none; white-space: nowrap; }
 .asked-way[hidden] { display: none; }
 .asked-way__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); box-shadow: var(--glow-warning); }
-.asked-way__names { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.asked-way__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .asked-way__warn { flex: none; color: var(--warning); font-weight: 600; }
 .asked-way__warn::before { content: "·"; margin-right: 6px; color: var(--t3); font-weight: 400; }
 .asked-way.is-stuck .asked-way__dot { background: var(--danger); box-shadow: none; }
@@ -143,7 +145,6 @@
   .asked-way:hover .asked-way__count { text-decoration: underline; text-underline-offset: 3px; }
 }
 .asked-way:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-@media (max-width: 759.98px) { .asked-way__names { display: none; } }
 .asked-line > b { color: var(--t2); font-weight: 500; }
 /* Nothing has come yet: the heading and its line alone. */
 .asked-row.is-only-coming > .watch-row__viewport { display: none; }
