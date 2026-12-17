@@ -346,3 +346,26 @@ def test_a_new_portrait_is_toasted_only_where_its_strip_cannot_be_seen(
         expect(toast).to_have_count(0 if strip == "on screen" else 1)
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280", "1920"])
+def test_a_style_with_few_posters_keeps_them_to_the_edge_its_row_reads_from(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _page(browser, watch_state, viewport, "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        posters = view.locator(".tp-lane__posters").first
+        # One poster left of the style's titles.
+        posters.evaluate("n => { while (n.children.length > 1) n.lastElementChild.remove(); }")
+        strip = posters.bounding_box()
+        one = posters.locator(".tp-pp").bounding_box()
+        if viewport == "390":
+            # Below the words, the row scrolls from its start.
+            assert one["x"] < strip["x"] + strip["width"] / 2
+        else:
+            # Beside them, it closes on the page's right edge, as every fuller row does.
+            assert abs(one["x"] + one["width"] - (strip["x"] + strip["width"])) < 1
+    finally:
+        capture.close(page)

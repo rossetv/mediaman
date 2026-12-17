@@ -129,7 +129,8 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 .tp-lane__fixed { display: flex; align-items: flex-start; gap: 8px; margin-top: 14px; font-size: 13px; line-height: 1.45; color: var(--t3); }
 .tp-lane__fixed[hidden] { display: none; }
 .tp-lane__fixed > .ico { flex: none; margin-top: 3px; font-size: 12px; }
-.tp-lane__posters { display: flex; gap: 10px; width: 478px; transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out); }
+/* A style with few titles keeps them to the right, so every row closes on the same edge. */
+.tp-lane__posters { display: flex; justify-content: flex-end; gap: 10px; width: 478px; transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out); }
 .tp-lane__posters > .tp-pp { width: 112px; }
 [data-choice="-1"] > :is(.tp-lane__posters, .tp-offer__fan) { opacity: .4; filter: saturate(.3); }
 .tp-lane[data-choice="-1"] > .tp-lane__share { color: var(--t3); }
@@ -330,7 +331,7 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
   .tp-lane__was { margin: 0 0 0 4px; }
   .tp-lane__text { display: contents; }
   .tp-lane__name { font-size: 20px; }
-  .tp-lane__posters { order: 3; width: auto; margin: 14px -20px 0; padding: 0 20px; overflow-x: auto; scrollbar-width: none; }
+  .tp-lane__posters { order: 3; justify-content: flex-start; width: auto; margin: 14px -20px 0; padding: 0 20px; overflow-x: auto; scrollbar-width: none; }
   .tp-lane__posters::-webkit-scrollbar { display: none; }
   .tp-lane__posters > .tp-pp { width: 104px; }
   .tp-lane .tp-steer, .tp-lane .tp-lane__fixed { order: 4; }
