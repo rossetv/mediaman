@@ -533,6 +533,31 @@ def test_with_less_motion_mediaman_answering_shows_and_stands_still(
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_with_less_motion_the_view_and_the_line_show_whole_at_once(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, _ = _open(browser, watch_state, "1280", reduced=True)
+    try:
+        # Shown again, nothing inside the view or the open line is left hidden for a frame.
+        running = page.evaluate(
+            """() => {
+              const view = document.querySelector('.you-view[data-view="profile/taste"]');
+              const dock = document.querySelector('#taste-dock');
+              const sheet = dock.querySelector('.tp-dock__sheet');
+              view.classList.remove('is-on');
+              getComputedStyle(view).visibility;
+              view.classList.add('is-on');
+              dock.classList.add('is-open');
+              getComputedStyle(sheet).visibility;
+              return view.getAnimations({ subtree: true }).map(a => a.transitionProperty || a.animationName);
+            }"""
+        )
+        assert "visibility" not in running
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_with_ai_off_the_note_has_its_own_form_ready_to_save(
     browser: Any, watch_state: WatchApp
 ) -> None:
