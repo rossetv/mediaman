@@ -65,57 +65,6 @@ class TestMintRequiresTmdbId:
         assert resp.status_code != 422
 
 
-class TestNewsletterSkipsMintWithoutTmdb:
-    """Newsletter must skip redownload mint when no tmdb_id.
-
-    The previous code hardcoded ``tmdb_id=None`` for evicted items, producing
-    a public token whose submit fell back to ``lookup_by_term(title)``.  The
-    fix is to omit the redownload URL entirely when the deleted item carries
-    no stable identifier.  The template hides the button via
-    ``{% if item.redownload_url %}``.
-    """
-
-    def test_evicted_item_without_tmdb_has_empty_redownload_url(self):
-        from mediaman.services.mail.newsletter.recipients import _send_to_recipients
-
-        captured: dict = {}
-
-        class _FakeTemplate:
-            def render(self, **kwargs):
-                captured.update(kwargs)
-                return "<html></html>"
-
-        mailgun_stub = MagicMock()
-        mailgun_stub.send_message.return_value = True
-
-        deleted_no_tmdb = [{"title": "Ambiguous Title", "media_type": "movie"}]
-        deleted_with_tmdb = [{"title": "Specific Film", "media_type": "movie", "tmdb_id": 12345}]
-
-        _send_to_recipients(
-            recipient_emails=["dest@example.com"],
-            new_items=[],
-            more_new=0,
-            coming_items=[],
-            evicted_items=deleted_no_tmdb + deleted_with_tmdb,
-            this_week_items=[],
-            storage=None,
-            subject="x",
-            preheader="",
-            base_url="https://mm.example.com",
-            secret_key=_SECRET,
-            template=_FakeTemplate(),
-            mailer=mailgun_stub,
-            report_date="2026-05-01",
-        )
-
-        rendered_deleted = captured["evicted_items"]
-        assert len(rendered_deleted) == 2
-        # No tmdb_id → no redownload link, regardless of base_url.
-        assert rendered_deleted[0]["redownload_url"] == ""
-        # With tmdb_id → token-bearing URL.
-        assert rendered_deleted[1]["redownload_url"].startswith("https://mm.example.com/download/")
-
-
 class TestDownloadRecommendationAdminEmail:
     """``api_download_recommendation`` must resolve the admin's email before
     recording a download notification; with none set the notification is still

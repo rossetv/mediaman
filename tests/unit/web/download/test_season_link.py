@@ -1,11 +1,11 @@
-"""A newsletter's Re-Download link for a deleted season fetches that season and no other."""
+"""A Re-Download link for a deleted season, as a weekly mail carried it, fetches that season and
+no other."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,8 +23,6 @@ from mediaman.services.arr.spec import SONARR_SPEC
 from mediaman.services.downloads.notifications import record_download_notification
 from mediaman.services.eviction.config import read_eviction_config
 from mediaman.services.infra import SafeHTTPError
-from mediaman.services.mail.newsletter.recipients import _mint_evicted_tokens
-from mediaman.services.mail.newsletter.weekly import load_evicted_items
 from mediaman.services.media_meta._plex_types import _season_to_item
 from mediaman.web.repository.library_api import snapshot_media_for_delete
 from mediaman.web.routes.dashboard._lists import evicted_list
@@ -110,11 +108,28 @@ def _scan_and_delete_season(conn, guids):
 
 
 def _cards(conn, secret_key):
-    cards = load_evicted_items(conn, secret_key, "http://mediaman.local", now_utc())
-    _mint_evicted_tokens(
-        cards, email="a@example.com", base_url="http://mediaman.local", secret_key=secret_key
-    )
-    return {c["season_number"]: urlsplit(c["redownload_url"]).path for c in cards}
+    """Each deleted season's Re-Download link, by season, as a weekly mail already sent holds it:
+    the season's deletion named, so only that season is fetched."""
+    rows = conn.execute("SELECT audit_id, season_number, tmdb_id, title FROM deleted_media")
+    return {
+        r["season_number"]: "/download/"
+        + generate_download_token(
+            email="a@example.com",
+            action="redownload",
+            title=r["title"],
+            media_type="tv",
+            tmdb_id=r["tmdb_id"],
+            recommendation_id=r["audit_id"],
+            secret_key=secret_key,
+        )
+        for r in rows
+    }
+
+
+def _seasons_listed(conn, secret_key):
+    """The deleted seasons the app's evicted list still offers to download again."""
+    panel = evicted_list(conn, secret_key, read_eviction_config(conn), "alex")
+    return [i["redownload"]["season_number"] for g in panel["groups"] for i in g["items"]]
 
 
 def _series(season_two, **extra):
@@ -261,7 +276,7 @@ class TestSubmit:
         sonarr.add_series_with_seasons.assert_called_once_with(_TVDB, "Fargo", [2])
         sonarr.add_series.assert_not_called()
 
-    def test_the_email_waits_for_the_season_and_only_its_card_leaves_the_next_newsletter(
+    def test_the_email_waits_for_the_season_and_only_it_leaves_the_evicted_list(
         self, client, link, secret_key
     ):
         _post(client, link, _sonarr(_series(UNMONITORED)))
@@ -269,7 +284,7 @@ class TestSubmit:
         conn = client.app.state.db
         note = conn.execute("SELECT tvdb_id, season_number FROM download_notifications").fetchone()
         assert tuple(note) == (_TVDB, 2)
-        assert set(_cards(conn, secret_key)) == {1}
+        assert _seasons_listed(conn, secret_key) == [1]
 
     @pytest.mark.parametrize("season_two", [UNMONITORED, MONITORED])
     def test_a_failed_search_frees_the_link_and_takes_back_nothing_asked_for_since(
@@ -334,12 +349,6 @@ class TestSubmit:
 class TestScannedSeason:
     """A season carries no TMDB id of its own; the link needs its show's."""
 
-    def _tmdb(self, **find):
-        return patch(
-            "mediaman.services.media_meta.tmdb.TmdbClient.from_db",
-            return_value=MagicMock(find_by_tvdb=MagicMock(**find)),
-        )
-
     def test_the_link_of_a_scanned_season_fetches_that_season(self, client, secret_key):
         conn = client.app.state.db
         _scan_and_delete_season(conn, [f"tmdb://{_TMDB}", f"tvdb://{_TVDB}"])
@@ -348,7 +357,7 @@ class TestScannedSeason:
         assert _post(client, _cards(conn, secret_key)[2], sonarr).status_code == 200
         sonarr.remonitor_season.assert_called_once_with(3, 2)
 
-    def test_the_card_of_a_show_known_by_its_tmdb_id_alone_leaves_once_re_downloaded(
+    def test_a_show_known_by_its_tmdb_id_alone_leaves_the_evicted_list_once_re_downloaded(
         self, client, secret_key
     ):
         conn = client.app.state.db
@@ -360,35 +369,7 @@ class TestScannedSeason:
 
         assert _post(client, link, sonarr).status_code == 200
 
-        assert set(_cards(conn, secret_key)) == {1}
-        panel = evicted_list(conn, secret_key, read_eviction_config(conn), "alex")
-        left = [i["redownload"] for g in panel["groups"] for i in g["items"]]
-        assert [r["season_number"] for r in left] == [1]
-
-    def test_a_season_recorded_without_one_gets_it_from_its_tvdb_id(self, client, secret_key):
-        conn = client.app.state.db
-        _scan_and_delete_season(conn, [f"tvdb://{_TVDB}"])
-        sonarr = _sonarr(_series(UNMONITORED))
-
-        with self._tmdb(return_value=_TMDB) as from_db:
-            link = _cards(conn, secret_key)[2]
-            _cards(conn, secret_key)
-
-        from_db.return_value.find_by_tvdb.assert_called_once_with(_TVDB)
-        assert _post(client, link, sonarr).status_code == 200
-        sonarr.remonitor_season.assert_called_once_with(3, 2)
-
-    @pytest.mark.parametrize(
-        "find", [{"return_value": None}, {"side_effect": SafeHTTPError(0, "timeout", "tmdb/find")}]
-    )
-    def test_a_season_tmdb_cannot_name_has_no_link_and_the_newsletter_still_goes(
-        self, client, secret_key, find
-    ):
-        conn = client.app.state.db
-        _scan_and_delete_season(conn, [f"tvdb://{_TVDB}"])
-
-        with self._tmdb(**find):
-            assert _cards(conn, secret_key) == {2: ""}
+        assert _seasons_listed(conn, secret_key) == [1]
 
 
 class TestPage:

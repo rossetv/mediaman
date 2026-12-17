@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 SENT_KEY = "newsletter_sent"
 MAILED_PICKS_KEY = "newsletter_picks_sent"
+INVITED_KEY = "newsletter_invited"
 _KEPT_PICKS = 60
 WEEK = timedelta(days=7)
 #: A mail that has not gone for weeks covers no more than this.
@@ -126,3 +127,26 @@ def this_week(conn: sqlite3.Connection, now: datetime) -> Sent:
     if prior.at >= last_slot(conn, now):
         return prior
     return Sent(max(prior.at, now - _LONGEST), now, frozenset())
+
+
+def read_invited(conn: sqlite3.Connection) -> frozenset[str]:
+    """The lowercase addresses that have had the mail asking them to the check-in."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (INVITED_KEY,)).fetchone()
+    if row is None:
+        return frozenset()
+    try:
+        return frozenset(str(e) for e in json.loads(row["value"]))
+    except (ValueError, TypeError):
+        logger.warning("newsletter.invited_unreadable")
+        return frozenset()
+
+
+def write_invited(conn: sqlite3.Connection, emails: Iterable[str]) -> None:
+    held = read_invited(conn) | {e.lower() for e in emails}
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+            " updated_at = excluded.updated_at",
+            (INVITED_KEY, json.dumps(sorted(held)), now_iso()),
+        )

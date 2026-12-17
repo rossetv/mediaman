@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -53,49 +54,46 @@ def _setup_limiter():
 class TestUnsubscribeUrlFormat:
     """Verify that minted unsubscribe URLs contain only token=, not email=."""
 
-    def test_unsub_url_contains_token_not_email(self, secret_key):
-        from unittest.mock import MagicMock as _MM
+    def test_unsub_url_contains_token_not_email(self, conn, secret_key):
+        from datetime import UTC, datetime
 
-        from mediaman.services.mail.newsletter.recipients import _send_to_recipients
+        from mediaman.services.mail.newsletter._types import Trending
+        from mediaman.services.mail.newsletter.personal import Library
+        from mediaman.services.mail.newsletter.recipients import Shared, _send_to_recipients
+        from mediaman.services.mail.newsletter.render import _get_jinja_env
 
-        captured_urls = []
-
-        def fake_send(**kwargs):
-            captured_urls.append(kwargs.get("html", ""))
-
-        mailgun = _MM()
-        header_urls = []
-        mailgun.send.side_effect = lambda to, subject, html, unsubscribe_url=None: (
-            captured_urls.append(html),
-            header_urls.append(unsubscribe_url),
+        now = datetime(2026, 12, 21, 9, tzinfo=UTC)
+        mailer = MagicMock()
+        shared = Shared(
+            conn=conn,
+            now=now,
+            since=now,
+            library=Library([], now, frozenset()),
+            library_new=[],
+            trending=[Trending("Loud", 2026, "tv", "https://example.com/show/loud", "")],
+            calendar={},
+            picks={},
+            can_invite=False,
+            invited=frozenset(),
+            base_url="https://example.com",
+            secret_key=secret_key,
         )
-        template = _MM()
-        template.render.side_effect = lambda **kw: kw.get("unsubscribe_url", "")
 
         _send_to_recipients(
             recipient_emails=["user@example.com"],
-            new_items=[{"title": "Fresh", "media_type": "movie"}],
-            more_new=0,
-            coming_items=[],
-            evicted_items=[],
-            this_week_items=[],
-            storage=None,
-            subject="Test",
-            preheader="",
-            base_url="https://example.com",
-            secret_key=secret_key,
-            template=template,
-            mailer=mailgun,
-            report_date="2026-01-01",
+            shared=shared,
+            persons={},
+            template=_get_jinja_env().get_template("newsletter.html"),
+            mailer=mailer,
+            weekly=False,
         )
 
-        assert len(captured_urls) == 1
-        url = captured_urls[0]
-        assert "token=" in url
-        assert "email=" not in url, f"URL must not contain email= query param, got: {url}"
-        assert len(header_urls) == 1
-        assert "token=" in header_urls[0]
-        assert "email=" not in header_urls[0]
+        mailer.send.assert_called_once()
+        sent = mailer.send.call_args.kwargs
+        (url,) = re.findall(r'href="([^"]*/unsubscribe[^"]*)"', sent["html"])
+        for link in (url, sent["unsubscribe_url"]):
+            assert link.startswith("https://example.com/unsubscribe?token=")
+            assert "email=" not in link and "user@example.com" not in link
 
 
 class TestUnsubscribeRoute:

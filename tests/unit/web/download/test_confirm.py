@@ -111,6 +111,29 @@ class TestDownloadPageConfirm:
         assert ctx["state"] == "confirm"
         assert ctx["item"]["title"] == "Dune"
 
+    def test_a_link_naming_an_account_promises_the_email_to_it(
+        self, app_factory, conn, secret_key, templates_stub
+    ):
+        uid = conn.execute(
+            "INSERT INTO admin_users (username, password_hash, role, created_at, email)"
+            " VALUES ('viewer', 'x', 'viewer', '2026-01-01', 'viewer@example.com')"
+        ).lastrowid
+        conn.commit()
+        app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
+        token = generate_download_token(
+            user_id=uid,
+            action="download",
+            title="Dune",
+            media_type="movie",
+            tmdb_id=42,
+            recommendation_id=None,
+            secret_key=secret_key,
+        )
+
+        ctx = TestClient(app).get(f"/download/{token}").json()
+
+        assert ctx["item"]["notify_by_email"] is True
+
     def test_unverifiable_token_renders_invalid_state(self, app_factory, conn, templates_stub):
         app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app)

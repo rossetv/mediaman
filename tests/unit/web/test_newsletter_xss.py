@@ -174,3 +174,37 @@ class TestNewsletterRecipientHeaderInjection:
         """The shared validator never accepts a CRLF-laden address."""
         assert not _validate_email("ok@ok.com\r\nBcc: x@y.com")
         assert not _validate_email("ok@ok.com\nX-Header: y")
+
+
+class TestWeeklyMailEscaping:
+    """Titles and reasons come from Plex, TMDB and the AI: none of them may write markup."""
+
+    def _html(self) -> str:
+        from dataclasses import replace
+
+        from tests.unit.services.mail.test_mail_templates import _render, _week
+
+        bad = '<script>alert(1)</script>" onmouseover="x'
+        week = _week()
+        return _render(
+            replace(
+                week,
+                up_next=(replace(week.up_next[0], title=bad, episode_title=bad),),
+                picks=(replace(week.picks[2], title=bad, reason="<img src=x onerror=alert(1)>"),),
+                asked=(replace(week.asked[0], title=bad),),
+                trending=(replace(week.trending[0], title=bad),),
+            )
+        )
+
+    def test_no_title_or_reason_becomes_markup(self):
+        html = self._html()
+
+        assert "<script" not in html and "<img src=x" not in html
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+        assert "&lt;img src=x onerror=alert(1)&gt;" in html
+
+    def test_a_quote_in_a_title_cannot_leave_its_attribute(self):
+        html = self._html()
+
+        assert ' onmouseover="x' not in html
+        assert 'alt="&lt;script&gt;alert(1)&lt;/script&gt;&#34; onmouseover=&#34;x"' in html

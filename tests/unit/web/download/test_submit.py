@@ -522,3 +522,100 @@ def test_the_log_of_an_add_masks_the_address_it_is_for(
     assert "Download token: added" in said
     assert "viewer@example.com" not in said
     assert "v***@example.com" in said
+
+
+class TestDownloadSubmitRecipient:
+    @pytest.fixture(autouse=True)
+    def _clear_state(self):
+        _clear_used_tokens()
+        _DOWNLOAD_LIMITER_POST.reset()
+
+    def _redeem(self, app_factory, conn, token):
+        client = TestClient(_app(app_factory, conn), raise_server_exceptions=True)
+        radarr = MagicMock()
+        radarr.get_movie_by_tmdb.return_value = None
+        with patch("mediaman.web.routes.download.submit.build_radarr_from_db", return_value=radarr):
+            resp = client.post(f"/download/{token}")
+        assert resp.status_code == 200
+        radarr.add_movie.assert_called_once_with(42, "Dune")
+        return [r["email"] for r in conn.execute("SELECT email FROM download_notifications")]
+
+    def test_a_link_for_an_account_notifies_that_accounts_address(
+        self, app_factory, conn, secret_key
+    ):
+        uid = conn.execute(
+            "INSERT INTO admin_users (username, password_hash, role, created_at, email)"
+            " VALUES ('viewer', 'x', 'viewer', '2026-01-01', 'viewer@example.com')"
+        ).lastrowid
+        conn.commit()
+        token = generate_download_token(
+            user_id=uid,
+            action="download",
+            title="Dune",
+            media_type="movie",
+            tmdb_id=42,
+            recommendation_id=None,
+            secret_key=secret_key,
+        )
+        assert self._redeem(app_factory, conn, token) == ["viewer@example.com"]
+
+    def test_a_link_for_one_of_two_accounts_sharing_an_address_is_noted_as_that_one_s(
+        self, app_factory, conn, secret_key
+    ):
+        for name in ("ana", "bea"):
+            conn.execute(
+                "INSERT INTO admin_users (username, password_hash, role, created_at, email)"
+                " VALUES (?, 'x', 'viewer', '2026-01-01', 'home@example.com')",
+                (name,),
+            )
+        conn.commit()
+        bea = conn.execute("SELECT id FROM admin_users WHERE username = 'bea'").fetchone()[0]
+        token = generate_download_token(
+            user_id=bea,
+            action="download",
+            title="Dune",
+            media_type="movie",
+            tmdb_id=42,
+            recommendation_id=None,
+            secret_key=secret_key,
+        )
+
+        assert self._redeem(app_factory, conn, token) == ["home@example.com"]
+        assert [r[0] for r in conn.execute("SELECT username FROM download_notifications")] == [
+            "bea"
+        ]
+        assert [r[0] for r in conn.execute("SELECT user_id FROM user_download_requests")] == [bea]
+
+    def test_a_link_for_an_account_since_removed_downloads_and_notifies_no_one(
+        self, app_factory, conn, secret_key
+    ):
+        token = generate_download_token(
+            user_id=999,
+            action="download",
+            title="Dune",
+            media_type="movie",
+            tmdb_id=42,
+            recommendation_id=None,
+            secret_key=secret_key,
+        )
+        assert self._redeem(app_factory, conn, token) == []
+
+    def test_a_link_emailed_with_the_address_inside_still_works(
+        self, app_factory, conn, secret_key
+    ):
+        """Links already sent carry the address itself and stay good for their 14 days."""
+        import time
+
+        from mediaman.crypto.tokens import _TOKEN_PURPOSE_DOWNLOAD, _encode_signed
+
+        payload = {
+            "email": "viewer@example.com",
+            "act": "download",
+            "title": "Dune",
+            "mt": "movie",
+            "tmdb": 42,
+            "sid": None,
+            "exp": int(time.time()) + 14 * 86400,
+        }
+        token = _encode_signed(payload, secret_key, _TOKEN_PURPOSE_DOWNLOAD)
+        assert self._redeem(app_factory, conn, token) == ["viewer@example.com"]
