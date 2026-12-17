@@ -133,8 +133,9 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 .tp-lane__posters > .tp-pp { width: 112px; }
 [data-choice="-1"] > :is(.tp-lane__posters, .tp-offer__fan) { opacity: .4; filter: saturate(.3); }
 .tp-lane[data-choice="-1"] > .tp-lane__share { color: var(--t3); }
-.tp-lane.is-flash, .tp-offer.is-flash, .tp-toldi.is-flash { animation: tp-flash 1.2s var(--ease-out); }
-@keyframes tp-flash { 0%, 55% { background-color: var(--rgba-overlay-md); box-shadow: 0 0 0 10px var(--rgba-overlay-md); } }
+/* Lit at once, held while the eye finds it, then let go. */
+.tp-lane.is-flash, .tp-offer.is-flash, .tp-toldi.is-flash { animation: tp-flash var(--dur-slow) var(--ease-out) var(--dur-draw) backwards; }
+@keyframes tp-flash { from { background-color: var(--rgba-overlay-md); box-shadow: 0 0 0 10px var(--rgba-overlay-md); } }
 
 /* More and Less: two presses, lit while they hold. */
 .tp-steer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
