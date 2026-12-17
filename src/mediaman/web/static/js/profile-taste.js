@@ -143,6 +143,13 @@
     ], { type: 'button', 'data-show-style': c.key });
   }
 
+  /* Where the focus was left for the strip that says what landed: the Tell button, or the page when
+     the strip that held it was drawn again. Forgotten once the person puts it anywhere else. */
+  var focusLeftAt = null;
+  document.addEventListener('focusin', function (e) {
+    if (focusLeftAt && e.target !== focusLeftAt) focusLeftAt = null;
+  });
+
   function drawStrip() {
     var slot = view.querySelector('#tp-status-slot');
     if (!slot) return;
@@ -150,6 +157,7 @@
     // With no portrait the banner says what is being written; the strip speaks only for the rest.
     if (!w || (strip.state === 'updating' && !(portraitJson && portraitJson.portrait) && root().classList.contains('is-bare'))) {
       slot.replaceChildren();
+      focusLeftAt = null;
       return;
     }
     var old = slot.querySelector('.tp-status');
@@ -166,7 +174,20 @@
       old.replaceChildren.apply(old, Array.prototype.slice.call(box.childNodes));
       old.setAttribute('data-said', w.title + w.sub);
     } else {
+      var held = old && old.contains(document.activeElement);
       slot.replaceChildren(box);
+      if (held) focusLeftAt = document.body;
+    }
+    // The strip that says what landed takes the focus a portrait swap or its own redraw left without a home.
+    var shownStrip = slot.querySelector('.tp-status');
+    if (focusLeftAt && shownStrip && strip.state === 'landed') {
+      var left = focusLeftAt;
+      var at = document.activeElement;
+      focusLeftAt = null;
+      if (!at || at === document.body || at === left) {
+        shownStrip.tabIndex = -1;
+        shownStrip.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -332,7 +353,9 @@
       var fresh = document.importNode(got, true);
       var focus = document.activeElement && old.contains(document.activeElement) ? document.activeElement : null;
       var nth = focus ? all(FOCUSABLE, old).indexOf(focus) : -1;
-      var hold = focus && (focus.getAttribute('data-steer') ? '[data-steer="' + focus.getAttribute('data-steer') + '"][data-want="' + focus.getAttribute('data-want') + '"]' : focus.id ? '#' + focus.id : null);
+      var hold = focus && (focus.getAttribute('data-steer') ? '[data-steer="' + focus.getAttribute('data-steer') + '"][data-want="' + focus.getAttribute('data-want') + '"]'
+        : focus.id ? '#' + focus.id
+        : focus.getAttribute('data-mix') ? 'button[data-mix="' + CSS.escape(focus.getAttribute('data-mix')) + '"]' : null);
       var words = old.querySelector('.tp-words');
       var newWords = fresh.querySelector('.tp-words');
       if (words && newWords) newWords.replaceWith(words);
@@ -343,8 +366,15 @@
       drawWas();
       drawStrip();
       if (focus) {
-        var back = (hold && fresh.querySelector(hold)) || all(FOCUSABLE, fresh)[nth];
-        (back || view.querySelector('#tp-status') || fresh).focus({ preventScroll: true });
+        // A control the new portrait lacks leaves the focus on the strip (or, with no strip, the Tell
+        // button), never on whatever sits in its place and never on the page.
+        var back = hold ? fresh.querySelector(hold) : all(FOCUSABLE, fresh)[nth];
+        if (!back) {
+          back = view.querySelector('#tp-status');
+          if (back) back.tabIndex = -1;
+          else { back = view.querySelector('[data-tell]'); focusLeftAt = back; }
+        }
+        (back || fresh).focus({ preventScroll: true });
       }
     });
   }
@@ -642,9 +672,7 @@
     var status = view.querySelector('#tp-status');
     if (!folding) { scrollTo(status, 'start'); return; }
     // Safari drops a smooth scroll begun while the line is still folding shut.
-    var go = function (e) { if (e && e.target !== dock) return; dock.removeEventListener('transitionend', go); clearTimeout(late); scrollTo(status, 'start'); };
-    var late = setTimeout(go, 400);
-    dock.addEventListener('transitionend', go);
+    setTimeout(function () { scrollTo(status, 'start'); }, 400);
   }
 
   /* How far up the screen the line reaches, so a toast stands above it rather than over it. */

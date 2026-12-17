@@ -20,6 +20,11 @@ def _run(scenario: str):
     return json.loads(result.stdout)
 
 
+def _plain(scenario: str):
+    """The answer with its no-break spaces read as spaces, to check a line's words."""
+    return json.loads(json.dumps(_run(scenario)).replace("\\u00a0", " "))
+
+
 def test_the_tab_asks_every_two_seconds_while_on_show_and_stops_when_left():
     out = _run("polls")
     assert (out["before"], out["opened"], out["ticked"]) == (0, 1, 2)
@@ -133,7 +138,7 @@ def test_a_24_hour_tooltip_keeps_the_locales_own_order_and_commas_for_the_day():
 
 def test_with_the_servers_size_set_memory_is_in_gb_and_free_and_the_rest_add_up():
     out = _run("sized")
-    assert out["note"] == "Server · 10 cores · 16 GB"
+    assert out["note"] == "Server\u00a0·\u00a010 cores\u00a0·\u00a016\u00a0GB"
     assert out["tile"] == "of 16 GB"
     assert dict(out["keys"]) == {
         "Plex": "1.0 GB",  # 6.25% of 16 GB
@@ -161,6 +166,12 @@ def test_a_cpu_figure_plex_left_out_reads_as_a_dash_and_plex_is_not_said_to_be_d
     assert (out["tile"], out["fig"]) == ("—", "—")
     assert dict(out["keys"])["Plex"] == "—"
     assert out["nan"] is False
+
+
+def test_a_download_line_never_breaks_on_its_dots():
+    sub = _run("unpacking")["sub"]
+    assert "\u00a0\u00b7\u00a0Sonarr imports it next" in sub
+    assert " \u00b7 " not in sub
 
 
 def test_a_download_being_unpacked_says_which_app_takes_it_and_is_not_drawn_as_busy():
@@ -290,7 +301,7 @@ def test_the_arrow_keys_move_a_graph_s_crosshair_from_reading_to_reading():
 def test_a_period_on_its_way_or_failed_says_so_over_the_graph():
     out = _run("waits")
     assert out["loading"] == "Loading the last hour…"
-    assert out["failed"] == "Can’t load the last hour · trying again"
+    assert out["failed"] == "Can’t load the last hour\u00a0·\u00a0trying again"
 
 
 def test_another_period_fades_in_once_and_nothing_is_eased_from_the_old_graph():
@@ -391,7 +402,8 @@ def test_a_paint_that_throws_shows_the_graphs_broken_logs_once_and_the_asking_go
     assert out["asked"] == 3  # both broken answers, then the one that mends it
     assert out["logged"] == 1
     assert all(
-        c == {"broken": True, "note": "Can’t show this graph · trying again"} for c in out["broken"]
+        c == {"broken": True, "note": "Can’t show this graph\u00a0·\u00a0trying again"}
+        for c in out["broken"]
     )
     assert all(c == {"broken": False, "note": None} for c in out["mended"])
     assert out["down"] == "300 MB/s"
@@ -403,7 +415,7 @@ def test_a_paint_that_throws_shows_the_graphs_broken_logs_once_and_the_asking_go
 def test_a_401_handed_back_stops_the_asking_and_says_signed_out_not_unreachable():
     out = _run("signedOut")
     assert (out["asked"], out["waiting"]) == (0, 0)
-    assert out["foot"] == "Signed out · sign in again to see it live"
+    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again to see it live"
     assert out["graph"] is True  # what was drawn stays; no failure screen over it
 
 
@@ -411,11 +423,11 @@ def test_a_401_before_anything_has_come_takes_the_skeleton_down_and_says_signed_
     out = _run("signedOutFirst")
     assert out["skeleton"] is False
     assert out["say"].startswith("Signed out")
-    assert out["foot"] == "Signed out · sign in again to see it live"
+    assert out["foot"] == "Signed out\u00a0·\u00a0sign in again to see it live"
 
 
 def test_the_asking_goes_on_after_a_fetch_that_fails_before_the_first_answer_and_after():
-    out = _run("askingGoesOn")
+    out = _plain("askingGoesOn")
     assert out["before"] == {"asked": 2, "say": "Couldn’t load activity"}
     assert out["drawn"] is True
     assert out["after"] == 3  # the answer that mends it, then two more that fail

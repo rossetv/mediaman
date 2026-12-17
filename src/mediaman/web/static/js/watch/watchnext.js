@@ -58,7 +58,7 @@
     watched: ['i-clock-rotate-left', 'Because you watched'],
     search: ['i-magnifying-glass', 'Your search'],
     trending: ['i-trend', 'Trending'],
-    taste: ['i-thumb-up', 'Your taste'],
+    taste: ['i-sliders', 'Your taste'],
     popular: ['i-users', 'Popular']
   };
 

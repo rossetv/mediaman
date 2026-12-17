@@ -1058,22 +1058,22 @@
       fillSubs(dl.subs, []);
     } else {
       var q = d.downloads;
-      setText(dl.sub, q.count ? 'NZBGet · ' + q.count + ' in the queue · ' + bytesWhole(q.left) + ' to go' : 'NZBGet · Queue empty');
+      setText(dl.sub, q.count ? 'NZBGet\u00a0·\u00a0' + q.count + ' in the queue\u00a0·\u00a0' + bytesWhole(q.left) + ' to go' : 'NZBGet\u00a0·\u00a0Queue empty');
       count(dl.val, q.rate, rate);
       fillSubs(dl.subs, q.items.map(function (it) {
         var o = { key: 'dl' + it.title, name: it.title };
         var share = it.size > 0 ? it.done / it.size : 0;
         if (it.state === 'downloading') {
-          o.sub = bytes(it.done) + ' of ' + bytes(it.size) + (minutesLeft(it.size - it.done, q.rate) ? ' · ' + minutesLeft(it.size - it.done, q.rate) : '');
+          o.sub = bytes(it.done) + ' of ' + bytes(it.size) + (minutesLeft(it.size - it.done, q.rate) ? '\u00a0·\u00a0' + minutesLeft(it.size - it.done, q.rate) : '');
           o.num = share * 100;
           o.fmt = function (v) { return Math.round(v) + '%'; };
           o.valCls = 'is-num';
           o.bar = share;
         } else if (it.state === 'queued' || it.state === 'paused') {
-          o.sub = (it.state === 'paused' ? 'Paused' : 'Next in the queue') + ' · ' + bytes(it.size);
+          o.sub = (it.state === 'paused' ? 'Paused' : 'Next in the queue') + '\u00a0·\u00a0' + bytes(it.size);
           o.val = STATE_WORD[it.state];
         } else {
-          o.sub = bytes(it.size) + ' · ' + (IMPORTER[it.by] ? IMPORTER[it.by] + ' imports it next' : 'imported once it’s done');
+          o.sub = bytes(it.size) + '\u00a0·\u00a0' + (IMPORTER[it.by] ? IMPORTER[it.by] + ' imports it next' : 'imported once it’s done');
           o.val = STATE_WORD[it.state];
         }
         return o;
@@ -1100,10 +1100,10 @@
         return {
           key: 'w' + st.user + st.device + i,
           icon: KIND_ICON[st.kind] || 'i-tv',
-          name: st.own ? 'mediaman player' : st.user + ' · ' + st.device,
+          name: st.own ? 'mediaman player' : st.user + '\u00a0·\u00a0' + st.device,
           tag: st.local ? 'Home' : 'Away',
           away: !st.local,
-          sub: st.own ? st.title : st.title + ' · ' + (st.transcode ? 'Transcoding' : 'Direct play') + ' · ' + mbps(st.rate),
+          sub: st.own ? st.title : st.title + '\u00a0·\u00a0' + (st.transcode ? 'Transcoding' : 'Direct play') + '\u00a0·\u00a0' + mbps(st.rate),
           num: st.own ? undefined : st.rate,
           fmt: rate
         };
@@ -1182,7 +1182,7 @@
     var parts = [];
     if (known(d.cores)) parts.push(plural(d.cores, 'core'));
     if (memTotal()) parts.push(Math.round(memTotal() / GIB) + ' GB');
-    return parts.length ? ['Server'].concat(parts).join(' · ') : '';
+    return parts.length ? ['Server'].concat(parts).join('\u00a0·\u00a0') : '';
   }
 
   function paintRes(d) {
@@ -1265,7 +1265,7 @@
     var q = d.downloads;
     var going = q && q.items.filter(function (x) { return x.state === 'downloading'; })[0];
     if (going) {
-      list.push({ key: 'dl', icon: 'i-download', name: going.title, sub: 'Downloading · NZBGet · ' + rate(q.rate),
+      list.push({ key: 'dl', icon: 'i-download', name: going.title, sub: 'Downloading\u00a0·\u00a0NZBGet\u00a0·\u00a0' + rate(q.rate),
         state: Math.round(going.done / Math.max(1, going.size) * 100) + '%', stateCls: 'is-num', bar: going.done / Math.max(1, going.size) });
     }
     if (d.sources.nzbget === 'down') {
@@ -1291,7 +1291,7 @@
     var found = searching.reduce(function (s, k) { return s + wk.searching[k]; }, 0);
     if (found) {
       list.push({ key: 'search', icon: 'i-magnifying-glass', name: 'Searching for ' + plural(found, 'title'),
-        sub: searching.map(function (k) { return k.charAt(0).toUpperCase() + k.slice(1) + ' ' + wk.searching[k]; }).join(' · '), state: 'Searching', stateCls: 'is-busy' });
+        sub: searching.map(function (k) { return k.charAt(0).toUpperCase() + k.slice(1) + ' ' + wk.searching[k]; }).join('\u00a0·\u00a0'), state: 'Searching', stateCls: 'is-busy' });
     }
     if (wk.scanning) list.push({ key: 'scan', icon: 'i-rotate-right', name: 'Scanning the library', sub: 'Reading what is on the disks', state: 'Scanning', stateCls: 'is-busy' });
     if (!list.length) list.push({ key: 'calm', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing to do right now', sub: 'Downloads, fixes and searches show here as they start' });
@@ -1342,7 +1342,7 @@
   function waiting() {
     if (period.id === 'live') return data.live.length ? null : 'Nothing recorded yet';
     var h = hist[period.id];
-    if (!h) return histFailed[period.id] ? 'Can’t load ' + period.note + ' · trying again' : 'Loading ' + period.note + '…';
+    if (!h) return histFailed[period.id] ? 'Can’t load ' + period.note + '\u00a0·\u00a0trying again' : 'Loading ' + period.note + '…';
     return h.points.some(function (p) { return !p.partial; }) ? null : 'Nothing recorded yet';
   }
 
@@ -1397,7 +1397,7 @@
     if (!foot) return;
     var sayNode = foot.querySelector('.act-foot__say');
     foot.classList.toggle('is-stale', failed);
-    setText(sayNode, signedOff ? 'Signed out · sign in again to see it live' : failed ? 'Can’t reach mediaman · trying again' : 'Updated live · every 2 s');
+    setText(sayNode, signedOff ? 'Signed out\u00a0·\u00a0sign in again to see it live' : failed ? 'Can’t reach mediaman\u00a0·\u00a0trying again' : 'Updated live\u00a0·\u00a0every 2 s');
   }
 
   /* A paint that throws leaves the graphs saying so, once in the console, and the asking going on. */
@@ -1415,7 +1415,7 @@
       broken = true;
       allCharts().forEach(function (ch) {
         ch.box.classList.add('is-broken');
-        ch.note('Can’t show this graph · trying again');
+        ch.note('Can’t show this graph\u00a0·\u00a0trying again');
         // What a screen reader hears is put right by the next paint that works.
         var named = ch.box.closest('.act-grow') || ch.box;
         named.setAttribute('aria-label', named._label + ', ' + period.note + '. Can’t show this graph. Trying again.' + (named === ch.box ? '' : ' Show larger'));
@@ -1651,7 +1651,7 @@
         chart.draw(m);
         var c = collecting();
         var wait = waiting();
-        setText(note, period.note + (c ? ' · ' + lower(c) : ''));
+        setText(note, period.note + (c ? '\u00a0·\u00a0' + lower(c) : ''));
         chart.note(wait || c, !wait && !!c);
         chart.box.setAttribute('aria-label', spec.title + ', ' + period.note + '. ' + (wait ? wait.replace(/…$/, '') + '.' : summary(m)) + ' Use the arrow keys to read it.');
         var fmt = name === 'net' ? rate : name === 'cpu' ? pct : memFmt();

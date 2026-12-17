@@ -1,9 +1,9 @@
 /* Watch page: the Discover rows (Recommended for you, Trending this week,
  * Popular movies, Popular TV) that load after the page in place of their
- * skeleton, the badges on their posters, the menu of earlier picks, which
- * follows the row, and each person's Refresh of their own picks; the rest of the library rows as they are scrolled;
+ * skeleton, the badges on their posters, and each person's Refresh of their own picks;
+ * the rest of the library rows as they are scrolled;
  * and what each of these rows holds when it is opened as a grid.
- * Needs watch/core.js, watch/address.js, watch/keep.js, watch/search.js, watch/rows-load.js, watch/making.js and watch/expand.js.
+ * Needs watch/core.js, watch/address.js, watch/search.js, watch/rows-load.js, watch/making.js and watch/expand.js.
  */
 (function () {
   'use strict';
@@ -41,8 +41,6 @@
   var POLL_MS = 3000;
   var POLL_MAX_MS = 30000;
   var MAX_FAILURES = 8;
-  var LEFT_CARDS = 3; // at the row's left, whose batch is the one named
-  var FADE_MS = 220; // past --dur
   var SWAP_FALLBACK_MS = 400; // past the slowest motion token, for an animation that never runs
 
   /* False, and the page stays, while it holds edits that leaving would lose. */
@@ -364,13 +362,8 @@
 
   var isAdmin = false;
   var tmdbOff = false;
-  var rec = null; // { section, tools, body, payload }
-  var shown = null; // the batch the picks button names
-  var held = false; // it was chosen, and stays until the person moves the row
-  var sought = null; // the batch chosen, while the row loads on to it
+  var rec = null; // { section, body, payload }
   var recLoader = null;
-  var picksMenu = null;
-  var picksMenuNode = null;
   var timer = null; // of the Refresh that counts down
   var ownBusy = false;
   var ownFailed = false; // the last refresh of the person's own picks made none
@@ -386,179 +379,6 @@
     if (ms >= 2 * DAY_MS) return Math.ceil(ms / DAY_MS) + '\u00a0days';
     if (ms >= 3600000) return Math.ceil(ms / 3600000) + '\u00a0h';
     return Math.max(1, Math.ceil(ms / 60000)) + '\u00a0min';
-  }
-
-  function batchLabel(batch, first) {
-    if (!batch.date_label) return first ? 'Latest picks' : batch.label;
-    return first ? 'Latest picks · ' + batch.date_label : 'Picks of ' + batch.date_label;
-  }
-
-  /* A batch's name, and the fewer words of it a phone has room for. */
-  function batchWords(batch, first) {
-    var words = el('span');
-    words.appendChild(el('span', 'row-tool__long', batchLabel(batch, first)));
-    words.appendChild(el('span', 'picks-name__short', first ? 'Latest' : batch.date_label || batch.label));
-    return words;
-  }
-
-  function placeOf(id) {
-    return rec.payload.batches.map(function (b) { return b.id; }).indexOf(id);
-  }
-
-  function picksButton(payload) {
-    var button = el('button', 'row-tool');
-    button.type = 'button';
-    button.setAttribute('data-picks-menu', '');
-    button.setAttribute('aria-haspopup', 'menu');
-    button.setAttribute('aria-expanded', 'false');
-    button.setAttribute('aria-controls', 'watch-picks-menu');
-    var name = el('span', 'picks-name');
-    // As wide as the widest name, so what is beside it stays put.
-    payload.batches.forEach(function (b, i) {
-      var sizer = batchWords(b, i === 0);
-      sizer.className = 'picks-name__sizer';
-      name.appendChild(sizer);
-    });
-    button.appendChild(name);
-    button.appendChild(icon('i-chevron-down', 'row-tool__chev'));
-    return button;
-  }
-
-  /* Name batch *id* on the picks button, the old name fading out under the new. */
-  function showBatch(id) {
-    var at = placeOf(id);
-    var button = rec.tools.querySelector('[data-picks-menu]');
-    if (at < 0 || !button) return;
-    var name = button.querySelector('.picks-name');
-    var old = toArray(name.children).filter(function (n) { return n.classList.contains('is-on'); });
-    if (id === shown && old.length) return;
-    shown = id;
-    var batch = rec.payload.batches[at];
-    button.setAttribute('aria-label', 'Picks: ' + batchLabel(batch, at === 0) + '. Choose another batch');
-    var fresh = batchWords(batch, at === 0);
-    fresh.className = 'picks-name__one';
-    name.appendChild(fresh);
-    if (old.length) void fresh.offsetWidth; // start the fade from nothing
-    old.forEach(function (n) {
-      n.classList.remove('is-on');
-      if (core.reduceMotion()) n.remove();
-      else setTimeout(function () { n.remove(); }, FADE_MS);
-    });
-    fresh.classList.add('is-on');
-  }
-
-  /* ── The picks button follows the row ── */
-
-  function rowCards(scroller) {
-    return toArray(scroller.children).filter(function (n) { return n.classList.contains('watch-card'); });
-  }
-
-  /* The batch that holds most of the row's first cards from the left, or null with no layout. */
-  function leftBatch(scroller) {
-    var cards = rowCards(scroller);
-    if (!cards.length) return null;
-    if (cards.length === 1) return cards[0].getAttribute('data-batch');
-    var step = cards[1].offsetLeft - cards[0].offsetLeft;
-    if (!(step > 0)) return null;
-    var left = Math.max(0, scroller.scrollLeft);
-    var right = left + LEFT_CARDS * step;
-    var from = Math.floor(left / step);
-    var widths = new Map();
-    cards.slice(from, from + LEFT_CARDS + 1).forEach(function (card, i) {
-      var start = (from + i) * step;
-      var width = Math.min(right, start + card.offsetWidth) - Math.max(left, start);
-      var id = card.getAttribute('data-batch');
-      if (width > 0) widths.set(id, (widths.get(id) || 0) + width);
-    });
-    var most = null;
-    widths.forEach(function (width, id) { if (most === null || width > widths.get(most)) most = id; });
-    return most;
-  }
-
-  function followRow(viewport) {
-    var scroller = viewport.querySelector('.watch-row__scroll');
-    var queued = false;
-    scroller.addEventListener('scroll', function () {
-      if (queued) return;
-      queued = true;
-      window.requestAnimationFrame(function () {
-        queued = false;
-        if (held || !rec || rec.body !== viewport) return;
-        var id = leftBatch(scroller);
-        if (id !== null) showBatch(id);
-      });
-    }, { passive: true });
-    ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach(function (type) {
-      viewport.addEventListener(type, function () {
-        held = false;
-        stopSeeking();
-      }, { passive: true, capture: true });
-    });
-  }
-
-  function stopSeeking() {
-    sought = null;
-    if (rec) rec.body.removeAttribute('aria-busy');
-  }
-
-  /* Scroll the row to batch *id*, loading on to it. Its titles may all stand
-     earlier in the row: then to the next older batch that has some. */
-  function seek() {
-    if (sought === null) return;
-    var scroller = rec.body.querySelector('.watch-row__scroll');
-    var cards = rowCards(scroller);
-    var at = placeOf(sought);
-    var card = cards.filter(function (c) { return placeOf(c.getAttribute('data-batch')) >= at; })[0];
-    if (!card && recLoader.next() !== null) {
-      if (!recLoader.more()) seekFailed(false);
-      return;
-    }
-    if (!card) {
-      var last = cards[cards.length - 1].getAttribute('data-batch');
-      card = cards.filter(function (c) { return c.getAttribute('data-batch') === last; })[0];
-    }
-    stopSeeking();
-    held = true;
-    showBatch(card.getAttribute('data-batch'));
-    scroller.scrollTo({ left: card.offsetLeft - cards[0].offsetLeft, behavior: core.reduceMotion() ? 'auto' : 'smooth' });
-  }
-
-  function seekFailed(told) {
-    if (sought === null) return;
-    stopSeeking();
-    if (!told) core.toast('Couldn’t load those picks. Try again.', { variant: 'error' });
-  }
-
-  /* The one menu of batches, the Keep menu's component and look. */
-  function startPicksMenu() {
-    if (picksMenu) return;
-    picksMenuNode = el('div', 'watch-keep-menu rec-menu');
-    picksMenuNode.setAttribute('id', 'watch-picks-menu');
-    picksMenuNode.setAttribute('role', 'menu');
-    picksMenuNode.setAttribute('aria-label', 'Batches of picks');
-    picksMenuNode.hidden = true;
-    (byId('watch-page') || document.body).appendChild(picksMenuNode);
-    picksMenu = watch.keep.menu(picksMenuNode, {
-      trigger: '[data-picks-menu]',
-      fill: fillPicksMenu,
-      choose: function (trigger, item) { chooseBatch(item.getAttribute('data-batch')); },
-      spare: core.spareFocus
-    });
-  }
-
-  function fillPicksMenu() {
-    picksMenuNode.textContent = '';
-    rec.payload.batches.forEach(function (b, i) {
-      var item = el('button', 'watch-keep-menu__item');
-      item.type = 'button';
-      item.setAttribute('role', 'menuitemradio');
-      item.setAttribute('tabindex', '-1');
-      item.setAttribute('data-batch', b.id);
-      item.setAttribute('aria-checked', b.id === shown ? 'true' : 'false');
-      item.appendChild(icon('i-check'));
-      item.appendChild(document.createTextNode(batchLabel(b, i === 0)));
-      picksMenuNode.appendChild(item);
-    });
   }
 
   /* Ready, busy (a turning reel) or cooling down ("Refresh in 6 days"). It is as wide as
@@ -598,25 +418,12 @@
     if (state === 'cooldown') timer = setTimeout(drawOwn, 60000);
   }
 
-  /* A batch's cards, each with the batch it is of and its place in it. */
-  function pickCards(payload) {
-    return tagged(cardsOf(payload.items), payload.batch);
-  }
-
-  function tagged(cards, batch) {
-    cards.forEach(function (c, i) {
-      c.setAttribute('data-batch', batch);
-      c.setAttribute('data-place', i);
-    });
-    return cards;
-  }
-
   /* The batches older than the one the row of *payload* starts at. */
   function olderPicks(payload) {
     var ids = payload.batches.map(function (b) { return b.id; });
     var start = payload.batch;
     function gone(err) { if (!err || err.status !== 404) throw err; }
-    function page(older) { return { cards: pickCards(older), next: older.next_batch }; }
+    function page(older) { return { cards: cardsOf(older.items), next: older.next_batch }; }
     function skip(batch) {
       var after = ids.indexOf(batch) + 1;
       return after && after < ids.length ? load(ids[after]) : { cards: [], next: null };
@@ -642,15 +449,9 @@
   function recBody(payload) {
     if (recLoader) recLoader.stop();
     recLoader = null;
-    held = false;
-    sought = null;
     var body = payload.enabled ? strip(REC_TITLE, payload.items) : null;
     if (body) {
-      tagged(toArray(body.querySelectorAll('.watch-card')), payload.batch);
-      recLoader = watch.rowsLoad.start(body, {
-        title: REC_TITLE, next: payload.next_batch, fetchPage: olderPicks(payload), took: seek, lost: seekFailed
-      });
-      followRow(body);
+      recLoader = watch.rowsLoad.start(body, { title: REC_TITLE, next: payload.next_batch, fetchPage: olderPicks(payload) });
       return body;
     }
     if (!payload.enabled) {
@@ -835,15 +636,6 @@
   }
 
   watch.expand.source('recommended', recGrid);
-
-  function fillTools() {
-    rec.tools.textContent = '';
-    shown = null;
-    if (!rec.payload.batches.length) return;
-    rec.tools.appendChild(picksButton(rec.payload));
-    startPicksMenu();
-    showBatch(rec.payload.batch);
-  }
 
   /* ── A person's own picks ── */
 
@@ -1032,14 +824,11 @@
   function recSection(payload) {
     if (!payload.enabled && !payload.refresh) return null;
     var section = rowSection('recommended', REC_TITLE);
-    var tools = el('div', 'watch-row__tools');
-    section.querySelector('.watch-row__head').appendChild(tools);
     if (payload.enabled) section.appendChild(ownLine());
     var body = recBody(payload);
     section.appendChild(body);
-    rec = { section: section, tools: tools, body: body, payload: payload };
+    rec = { section: section, body: body, payload: payload };
     if (!payload.enabled) return section;
-    fillTools();
     ownRefs = ownOf(payload);
     drawOwn();
     return section;
@@ -1076,29 +865,13 @@
 
   /* Put a newer answer into the row that is there, without moving it. */
   function updateRec(payload) {
-    if (picksMenu) picksMenu.close(false);
-    var refocus = rec.tools.contains(document.activeElement) && document.activeElement.hasAttribute('data-picks-menu');
     rec.payload = payload;
     ownRefs = ownOf(payload);
-    fillTools();
     drawOwn();
-    if (refocus) {
-      var pill = rec.tools.querySelector('[data-picks-menu]');
-      if (pill) pill.focus({ preventScroll: true });
-    }
     var body = recBody(payload);
     var old = rec.body;
     rec.body = body;
-    old.removeAttribute('aria-busy');
     return swapBody(old, body);
-  }
-
-  function chooseBatch(id) {
-    if (!recLoader || !id) return;
-    stopSeeking();
-    sought = id;
-    rec.body.setAttribute('aria-busy', 'true');
-    seek();
   }
 
   function retryRec(button) {
@@ -1112,7 +885,7 @@
       var focused = document.activeElement === button;
       core.swap(old, section);
       startRows(section);
-      var focus = section.querySelector('.watch-row__scroll, [data-picks-menu]');
+      var focus = section.querySelector('.watch-row__scroll');
       if (focus && focused) core.focusSoftly(focus);
     }, function (err) {
       if (loggedOut(err)) return;

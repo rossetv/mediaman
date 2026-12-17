@@ -62,7 +62,7 @@ const GRIDS = { library: 'All titles', 'continue': 'Continue watching', later: '
 
 const tmdb = (n, kind = 'movie') => ({ ref: 'tmdb-' + (kind === 'movie' ? 'movie' : 'tv') + '-' + n, kind, title: 'T' + n, year: 2026 });
 const pick = (n) => ({ ref: 'pick-' + n, pick_ref: 'pick-' + n, kind: 'movie', title: 'P' + n, year: 2026, ai_pick: true, own: true });
-const BATCHES = [{ id: 'b3', label: 'Latest picks', date_label: '23 Nov' }, { id: 'b2', label: 'Earlier', date_label: '9 Nov' }, { id: 'b1', label: 'Earlier', date_label: '26 Oct' }];
+const BATCHES = [{ id: 'b3' }, { id: 'b2' }, { id: 'b1' }];
 const recommended = (batch, items, next) => ({ ok: true, enabled: true, batch, batches: BATCHES, items, next_batch: next,
   my_refresh: { available: false, reason: 'not_enough_plays', next_available_at: null, running: false } });
 const film = (n, title) => ({ kind: 'movie', title: title || 'Film ' + n, subtitle: 'Movie', href: '/watch/movie/' + n, mark_kind: 'movie', mark_key: String(n) });

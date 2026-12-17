@@ -322,6 +322,24 @@ const scenarios = {
     return m.childNodes.map(shape).concat([[m.className, m.getAttribute('aria-label'), m.hasAttribute('aria-busy')]]);
   },
 
+  // The lines that join their parts with a dot, as they are drawn: no-break spaces left in.
+  async dotLines() {
+    const p = await page();
+    await p.open();
+    const raw = (sel) => p.all(sel).filter((n) => !n.inert).map((n) => n.textContent);
+    const out = { kinds: raw('.space-cat > span > small'), disks: raw('.space-disk__free') };
+    await p.click(p.$('.space-cat[data-k="movie"]'));
+    out.kindLine = raw('.space-fig__one.is-on .space-fig__line');
+    await p.open('reclaimable');
+    out.diskLines = raw('#space-reclaimable [data-dline]');
+    out.rows = raw('#space-reclaimable .space-item__when, #space-reclaimable .space-item__text > small');
+    await p.open('evicted');
+    out.evictedHead = raw('#space-evicted [data-evicted-head]');
+    out.evictedRows = raw('#space-evicted .space-item__when');
+    out.groupHeads = raw('#space-evicted .space-group');
+    return out;
+  },
+
   async figures() {
     const p = await page();
     await p.open();
@@ -513,7 +531,7 @@ const scenarios = {
     s.evicted.groups.unshift({ day: '2026-12-12', at: '2026-12-12T12:13:00+00:00', for_title: 'Brightwater · Season 2', keep_free_disk: null, size_bytes: 11 * GB, count: 1,
       items: [evictedRow(30, 'Dockside · Season 2', 11, '2026-12-12T12:13:00+00:00', { kind: 'tv', redownload: { title: 'Dockside · Season 2', tvdb_id: 7, season_number: 2 } })] });
     await p.refresh();
-    const mid = { line: p.line('/media/tv'), notice: p.notices('reclaimable'), count: p.text('#space-tab-evicted .space-tab__count') };
+    const mid = { line: p.line('/media/tv'), notice: p.notices('reclaimable'), rawNotice: p.all('#space-reclaimable .space-notice').filter((n) => !n.inert).map((n) => n.textContent), count: p.text('#space-tab-evicted .space-tab__count') };
     s.stats.notices = [];
     await p.refresh();
     const done = p.notices('reclaimable');

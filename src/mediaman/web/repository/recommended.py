@@ -5,7 +5,7 @@ import sqlite3
 import statistics
 from collections import OrderedDict
 from collections.abc import Container, Mapping
-from datetime import date, datetime
+from datetime import date
 
 from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.user_picks import (
@@ -89,36 +89,6 @@ def _pool(
     return pool_of(rows, next(iter(groups), ""), oldest, levels, seen)
 
 
-def _relative_label(batch_date: date | None, index: int, today: date) -> str:
-    if index == 0:
-        return "Latest picks"
-    if batch_date is None:
-        return "Earlier picks"
-    days = (today - batch_date).days
-    if days <= 0:
-        return "Earlier today"
-    if days == 1:
-        return "Yesterday"
-    if days < 7:
-        return f"{days} days ago"
-    if days < 14:
-        return "Last week"
-    weeks = days // 7
-    if weeks < 5:
-        return f"{weeks} weeks ago"
-    months = max(1, days // 30)
-    return "A month ago" if months == 1 else f"{months} months ago"
-
-
-def _date_label(batch_id: str) -> str:
-    if not batch_id:
-        return ""
-    try:
-        return datetime.strptime(batch_id, "%Y-%m-%d").strftime("%-d %b")
-    except ValueError:
-        return batch_id
-
-
 def group_into_batches(
     recommendations: list[dict[str, object]],
     today: date,
@@ -127,18 +97,17 @@ def group_into_batches(
 ) -> list[dict[str, object]]:
     """Group recommendations by batch, newest first, every batch kept.
 
-    A batch is ``{"id", "label", "date_label", "items"}``; its items are the
+    A batch is ``{"id", "items"}``; its items are the
     person's own picks followed by the shared ones. The first holds the pool of picks for
     the person: up to POOL of the newest not yet rated or marked watched, from its own batch
     and any within PICKS_LAST, each title once; and the latest shared ones, unless old, also
     where those are from an earlier batch. The earlier batches keep their picks too.
-    The first batch's date is that of its picks, or empty when its own and shared picks
-    are from different days. A row without a ``batch_id`` falls back to the date of its ``created_at``.
+    A row without a ``batch_id`` falls back to the date of its ``created_at``.
 
     *levels* are the person's ratings, and *seen* the titles they marked watched. The grouping
     of the earlier batches does not depend on them, so that a row read in parts stays whole when
-    a title is rated or marked in between: a batch may be left with no items, and the first with
-    some is named as the latest.
+    a title is rated or marked in between: a batch may be left with no items, and the row starts
+    at the first with some.
     """
     groups: OrderedDict[str, dict[str, list[dict[str, object]]]] = OrderedDict()
     for row in recommendations:
@@ -153,26 +122,10 @@ def group_into_batches(
             )
         latest["personal"] = _pool(groups, oldest, levels or {}, seen)
 
-    batches: list[dict[str, object]] = []
-    place = 0
-    for index, (bid, group) in enumerate(groups.items()):
-        try:
-            batch_date: date | None = datetime.strptime(bid, "%Y-%m-%d").date()
-        except ValueError:
-            batch_date = None
-        items = suggestible(group["personal"] + group["trending"], levels or {}, seen)
-        # The first batch may hold picks of two dates: then it names none.
-        dates = {_batch_of(row) for row in items} if index == 0 else {bid}
-        batches.append(
-            {
-                "id": bid,
-                "label": _relative_label(batch_date, place, today),
-                "date_label": _date_label(next(iter(dates)) if len(dates) == 1 else ""),
-                "items": items,
-            }
-        )
-        place += bool(items)
-    return batches
+    return [
+        {"id": bid, "items": suggestible(group["personal"] + group["trending"], levels or {}, seen)}
+        for bid, group in groups.items()
+    ]
 
 
 def rated_titles(conn: sqlite3.Connection, username: str) -> dict[str, int]:

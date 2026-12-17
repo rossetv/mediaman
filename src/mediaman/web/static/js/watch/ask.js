@@ -1260,7 +1260,7 @@
       var you = window.MM.you;
       if (!you || !you.go) return null;
       var b = button('fpill ask__taste', '');
-      b.appendChild(MM.dom.icon('i-sparkles'));
+      b.appendChild(MM.dom.icon('i-sliders'));
       b.appendChild(el('span', '', 'What you like'));
       b.addEventListener('click', function () {
         tasteFromAnswer = true;

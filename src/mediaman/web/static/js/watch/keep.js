@@ -139,8 +139,8 @@
   function noop() {}
 
   /* ── Menus ──
-     The one small menu of the page: Keep for N days, and the batch of picks
-     on Recommended. Fixed under its trigger, so a scrolling row never clips
+     The small menu every one of the page's shares: Keep for N days, a grid's
+     order, a title's More and the others. Fixed under its trigger, so a scrolling row never clips
      it; arrow keys, Home, End, Esc and Tab; it follows its trigger through
      any scroll and closes once the trigger is out of sight. */
 
