@@ -21,7 +21,6 @@ from mediaman.services.mail.sending import MailTransportError, describe_refusal
 
 from ._types import (
     Arrived,
-    EvictedNewsletterItem,
     Links,
     NewsletterRecItem,
     Pick,
@@ -64,37 +63,6 @@ def _load_recipients(conn: sqlite3.Connection, recipients: list[str] | None) -> 
         logger.debug("newsletter.skipped", extra={"reason": "no_recipients"})
         return None
     return addresses
-
-
-def _mint_evicted_tokens(
-    items: list[EvictedNewsletterItem],
-    *,
-    email: str,
-    base_url: str,
-    secret_key: str,
-) -> None:
-    """Stamp redownload_url on each evicted item in place, only when tmdb_id is present.
-    The title-only fallback could enqueue the wrong title, so the template hides the
-    button otherwise.
-    """
-    for del_item in items:
-        item_tmdb = del_item.get("tmdb_id")
-        if base_url and item_tmdb:
-            token = generate_download_token(
-                email=email,
-                action="redownload",
-                title=del_item["title"],
-                media_type=del_item.get("media_type", "movie"),
-                tmdb_id=item_tmdb,
-                # A season's link names its deletion here, so only that season is fetched.
-                recommendation_id=(
-                    del_item.get("audit_id") if del_item.get("season_number") is not None else None
-                ),
-                secret_key=secret_key,
-            )
-            del_item["redownload_url"] = f"{base_url}/download/{token}"
-        else:
-            del_item["redownload_url"] = ""
 
 
 @dataclass(frozen=True, slots=True)

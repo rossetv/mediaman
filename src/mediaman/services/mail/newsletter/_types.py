@@ -7,21 +7,6 @@ from datetime import date
 from typing import NotRequired, TypedDict
 
 
-class EvictedNewsletterItem(TypedDict):
-    """A title evicted in the last week; tmdb_id is None when the eviction recorded none."""
-
-    title: str
-    kind: str
-    poster_url: str
-    evicted_on: str
-    media_type: str
-    tmdb_id: int | None
-    audit_id: int
-    season_number: int | None
-    # Added by the per-recipient render loop
-    redownload_url: NotRequired[str]
-
-
 class NewsletterRecItem(TypedDict):
     """A recommendation card; download_state is injected later by
     _annotate_rec_download_states. id is None on a person's own pick, which no link may name.

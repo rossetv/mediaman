@@ -1,4 +1,4 @@
-"""The shared suggestions and a person's own picks, as cards for the mail."""
+"""A person's own picks, as cards for the mail."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 from mediaman.crypto import mail_tmdb_image_url
 from mediaman.services.ai.options import option
 from mediaman.services.openai.recommendations.reasons import names_any
-from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.taste import disliked_titles
 from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, pool_picks
 
@@ -18,45 +17,6 @@ from ._types import NewsletterRecItem
 
 #: The most own picks one email shows: a longer run of cards is clipped by mail clients.
 MAIL_PICKS_MOST = 20
-
-
-def _load_recommendations(
-    conn: sqlite3.Connection,
-    *,
-    check_enabled: bool = True,
-    base_url: str = "",
-    secret_key: str = "",
-) -> list[NewsletterRecItem]:
-    """Load the most recent batch of the shared suggestions if the feature is enabled, else [].
-    One with no TMDB id is left out: nothing vouches for what it is.
-
-    Builds explicit dicts to avoid leaking internal columns via **dict(row).
-    check_enabled=False skips the suggestions_enabled query when the caller already
-    checked it.
-    """
-    if check_enabled:
-        rec_enabled_row = conn.execute(
-            "SELECT value FROM settings WHERE key='suggestions_enabled'"
-        ).fetchone()
-        if rec_enabled_row and rec_enabled_row["value"] == "false":
-            return []
-
-    batch_row = conn.execute(
-        "SELECT DISTINCT batch_id FROM suggestions "
-        f"WHERE batch_id IS NOT NULL AND {SHARED_ONLY} "
-        "ORDER BY batch_id DESC LIMIT 1"
-    ).fetchone()
-    if not batch_row:
-        return []
-
-    rows = conn.execute(
-        "SELECT id, title, media_type, category, description, reason, "
-        "poster_url, tmdb_id, rating, imdb_rating, rt_rating "
-        f"FROM suggestions WHERE batch_id = ? AND {SHARED_ONLY}"
-        " AND tmdb_id IS NOT NULL ORDER BY id",
-        (batch_row["batch_id"],),
-    ).fetchall()
-    return [_rec_item(r, r["id"], base_url, secret_key) for r in rows]
 
 
 def load_own_picks(
