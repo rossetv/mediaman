@@ -2,7 +2,7 @@
 // ask that a stale poll must not undo, each way asking the AI fails, and a failed film database.
 // Usage: node --expose-internals tv_search_edges_harness.js <scenario> [argument]
 'use strict';
-const { tv, ready, SCREENS, OK, BACK } = require('./tv_harness');
+const { tv, ready, film, SCREENS, OK, BACK } = require('./tv_harness');
 const UP = 38;
 
 const aCard = (title) => ({ ref: 'r-' + title, rating_key: null, title, year: 2024, kind: 'movie', poster: '/img/' + title, progress: null, state: null });
@@ -285,6 +285,20 @@ const scenarios = {
     hit(8, 'Backspace');
     await t.step(400);
     return { afterTyping, prevented, afterBackspace, ctrlTyped: kept !== 'dune ', ctrlPrevented: Boolean(ctrl.prevented), arrow: kept, onScreen, left: t.win.TV.screen.top(), errors: t.errors };
+  },
+  // A film sent from a phone while Search is open: the player has the keyboard, so Space and Backspace are not taken.
+  async playerUp() {
+    const t = await onSearch();
+    await t.input('dune');
+    t.now = film();
+    t.answers.poll = () => ready({ play: t.now });
+    await t.step(2500);
+    const body = { tagName: 'BODY' };
+    t.press(32, { key: ' ', target: body });
+    const afterSpace = t.field().value;
+    t.press(8, { key: 'Backspace', target: body });
+    t.press(8, { key: 'Backspace', target: body });
+    return { top: t.win.TV.screen.top(), shown: t.win.MMTV.mode(), afterSpace, field: t.field().value, errors: t.errors };
   },
   // The film database failing is not "nothing found".
   async filmsDown(how) {

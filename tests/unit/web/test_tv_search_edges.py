@@ -175,3 +175,10 @@ def test_keys_of_a_physical_keyboard_type_into_search_and_back_still_leaves() ->
     assert out["ctrlTyped"] is False and out["ctrlPrevented"] is False
     assert out["arrow"] == "dune " and out["onScreen"] == "dune q"
     assert out["left"] != "search" and out["errors"] == []
+
+
+def test_a_film_playing_over_search_keeps_the_keyboards_space_and_backspace() -> None:
+    out = _run("playerUp")
+    assert out["top"] == "search" and out["shown"] != "idle"
+    assert out["afterSpace"] == "dune" and out["field"] == "dune"
+    assert out["errors"] == []
