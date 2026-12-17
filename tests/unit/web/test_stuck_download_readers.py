@@ -6,12 +6,13 @@ import needs attention, as the Watch pages do, not that it is downloading."""
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 from mediaman.services.arr import build
 from mediaman.services.arr.state import annotate_download_states
 from mediaman.services.mail.newsletter import enrich
-from tests.unit.services.mail.test_mail_templates import _ENV, _pick
+from tests.unit.services.mail.test_mail_templates import _render, _week
 from tests.unit.web.test_search_api import (  # noqa: F401 - fixtures
     _reset_search_limiter,
     _tmdb_movie_payload,
@@ -70,13 +71,14 @@ def test_a_newsletter_pick_whose_download_will_not_import_says_it_needs_attentio
     enrich._annotate_rec_download_states(items, MagicMock(), "k")
 
     assert items[0]["download_state"] == "needs_attention"
-    card = _pick("Mine", "personal") | items[0]
-    html = _ENV.get_template("newsletter.html").render(this_week_items=[card])
+    week = _week()
+    pick = replace(
+        week.picks[0], download_url="https://example/d/x", download_state=items[0]["download_state"]
+    )
+    html = _render(replace(week, picks=(pick,)))
     dot = r"background:(#[0-9a-f]{6})[^>]*></span>"
     colour = set(re.findall(dot + "Needs attention<", html))
-    on_its_way = _ENV.get_template("newsletter.html").render(
-        this_week_items=[card | {"download_state": "queued"}]
-    )
-    queued = set(re.findall(dot + "On its way<", on_its_way))
-    assert colour != queued
+    on_its_way = replace(week, picks=(replace(pick, download_state="queued"),))
+    queued = set(re.findall(dot + "Queued<", _render(on_its_way)))
+    assert colour and queued and colour != queued
     assert 'href="https://example/d/x"' not in html

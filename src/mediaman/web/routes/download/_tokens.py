@@ -17,6 +17,7 @@ import threading
 import time
 
 from mediaman.core.time import now_iso as _now_iso
+from mediaman.crypto.tokens import DownloadTokenPayload
 from mediaman.web.repository.download import (
     claim_download_token,
     download_token_claimed,
@@ -187,3 +188,18 @@ def note_unanswered_add(conn: sqlite3.Connection, token: str, exp: int) -> None:
 def add_went_unanswered(conn: sqlite3.Connection, token: str) -> bool:
     """Whether an earlier add of this link got no answer."""
     return download_token_claimed(conn, _unanswered_digest(token))
+
+
+def token_account(
+    conn: sqlite3.Connection, payload: DownloadTokenPayload
+) -> tuple[str | None, str | None]:
+    """The address a download link was sent to and the account it names: the account's current
+    address and its name, or the address an older link carries and no name; (None, None) for a
+    link minted for no one or an account gone."""
+    uid = payload.get("uid")
+    if uid is None:
+        return payload.get("email") or None, None
+    if not isinstance(uid, int) or isinstance(uid, bool):
+        return None, None
+    row = conn.execute("SELECT email, username FROM admin_users WHERE id = ?", (uid,)).fetchone()
+    return ((row[0] or None), row[1]) if row is not None else (None, None)

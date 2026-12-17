@@ -53,7 +53,11 @@ from mediaman.web.repository.download import (
 )
 from mediaman.web.routes.download._cache_keys import _key_fingerprint
 from mediaman.web.routes.download._season import deleted_season, sonarr_media_id
-from mediaman.web.routes.download._tokens import add_went_unanswered, is_token_used
+from mediaman.web.routes.download._tokens import (
+    add_went_unanswered,
+    is_token_used,
+    token_account,
+)
 from mediaman.web.routes.downloads_strip import library_of, library_title
 
 # YouTube video IDs are exactly 11 URL-safe base64 characters.
@@ -533,6 +537,7 @@ def download_page(request: Request, token: str) -> HTMLResponse:
         return _dead_link()
 
     item = _build_item_from_payload(payload, conn, config.secret_key)
+    item["email"] = token_account(conn, payload)[0] or ""
     _enrich_item_fields(item)
     item["description"] = tidy_summary(cast("str | None", item["description"]))
     fill_backdrop(item, conn, config.secret_key)

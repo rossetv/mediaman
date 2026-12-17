@@ -1,4 +1,4 @@
-"""The shared suggestions and a person's own picks, as cards for the mail."""
+"""A person's own picks, as cards for the mail."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 from mediaman.crypto import mail_tmdb_image_url
 from mediaman.services.ai.options import option
 from mediaman.services.openai.recommendations.reasons import names_any
-from mediaman.services.openai.recommendations.repository import SHARED_ONLY
 from mediaman.services.openai.recommendations.taste import disliked_titles
 from mediaman.services.openai.recommendations.user_picks import PICKS_LAST, pool_picks
 
@@ -18,45 +17,6 @@ from ._types import NewsletterRecItem
 
 #: The most own picks one email shows: a longer run of cards is clipped by mail clients.
 MAIL_PICKS_MOST = 20
-
-
-def _load_recommendations(
-    conn: sqlite3.Connection,
-    *,
-    check_enabled: bool = True,
-    base_url: str = "",
-    secret_key: str = "",
-) -> list[NewsletterRecItem]:
-    """Load the most recent batch of the shared suggestions if the feature is enabled, else [].
-    One with no TMDB id is left out: nothing vouches for what it is.
-
-    Builds explicit dicts to avoid leaking internal columns via **dict(row).
-    check_enabled=False skips the suggestions_enabled query when the caller already
-    checked it.
-    """
-    if check_enabled:
-        rec_enabled_row = conn.execute(
-            "SELECT value FROM settings WHERE key='suggestions_enabled'"
-        ).fetchone()
-        if rec_enabled_row and rec_enabled_row["value"] == "false":
-            return []
-
-    batch_row = conn.execute(
-        "SELECT DISTINCT batch_id FROM suggestions "
-        f"WHERE batch_id IS NOT NULL AND {SHARED_ONLY} "
-        "ORDER BY batch_id DESC LIMIT 1"
-    ).fetchone()
-    if not batch_row:
-        return []
-
-    rows = conn.execute(
-        "SELECT id, title, media_type, category, description, reason, "
-        "poster_url, tmdb_id, rating, imdb_rating, rt_rating "
-        f"FROM suggestions WHERE batch_id = ? AND {SHARED_ONLY}"
-        " AND tmdb_id IS NOT NULL ORDER BY id",
-        (batch_row["batch_id"],),
-    ).fetchall()
-    return [_rec_item(r, r["id"], base_url, secret_key) for r in rows]
 
 
 def load_own_picks(
@@ -72,10 +32,10 @@ def load_own_picks(
     exactly one person's, by address.
 
     They come from the person's pool, as Recommended shows it, less any title the library
-    holds: none they rated or marked watched. As many as the admin's "Picks for each person"
-    are drawn, never more than MAIL_PICKS_MOST, those not yet in a mail to that address (*mailed*, by lowercase address) first,
-    each group newest first. A reason that names a title they rated down is left out, since it would give
-    that as why.
+    holds: none they rated or marked watched, and none already in a mail to that address
+    (*mailed*, by lowercase address). As many as the admin's "Picks for each person" are
+    drawn, never more than MAIL_PICKS_MOST, newest first. A reason that names a title they
+    rated down is left out, since it would give that as why.
     An address of nobody, or of more than one person, has none. A card holds neither the
     pick's id nor the titles that led to it: the email and its links can be passed on.
     """
@@ -93,35 +53,12 @@ def load_own_picks(
                 if p["tmdb_id"] and str(p["batch_id"]) >= oldest
             ]
             had = set((mailed or {}).get(email.lower(), ()))
-            pool.sort(key=lambda p: (p["media_type"], p["tmdb_id"]) in had)
+            pool = [p for p in pool if (p["media_type"], p["tmdb_id"]) not in had]
             disliked = disliked_titles(conn, people[0]["username"])
             found[email] = [_rec_item(p, None, base_url, secret_key) for p in pool[:shown]]
             for item in found[email]:
                 if item["reason"] and names_any(item["reason"], disliked):
                     item["reason"] = None
-    return found
-
-
-def load_own_intros(conn: sqlite3.Connection, emails: Iterable[str]) -> dict[str, str]:
-    """The intro line of the latest finished run of each address that is exactly one person's,
-    by address; none for one without. The column may not exist yet, then there are none."""
-    found: dict[str, str] = {}
-    for email in emails:
-        people = conn.execute(
-            "SELECT username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
-        ).fetchall()
-        if len(people) != 1:
-            continue
-        try:
-            row = conn.execute(
-                "SELECT intro FROM user_pick_runs WHERE username = ? AND status = 'done'"
-                " ORDER BY started_at DESC, id DESC LIMIT 1",
-                (people[0]["username"],),
-            ).fetchone()
-        except sqlite3.OperationalError:
-            return {}
-        if row and row["intro"] and row["intro"].strip():
-            found[email] = row["intro"].strip()
     return found
 
 
@@ -147,6 +84,7 @@ def _rec_item(
         # From this site where it can be, so TMDB never learns who opens the mail.
         "poster_url": mail_tmdb_image_url(row["poster_url"], "w342", secret_key, base_url) or "",
         "tmdb_id": row["tmdb_id"],
+        "year": dict(row).get("year"),
         "rating": _star(row),
         "rt_rating": row["rt_rating"],
     }

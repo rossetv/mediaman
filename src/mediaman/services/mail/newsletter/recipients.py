@@ -1,30 +1,44 @@
-"""Who the weekly email goes to, and the loop that renders and sends each copy."""
+"""Who the weekly email goes to, what each copy holds, and the loop that sends them."""
 
 from __future__ import annotations
 
 import logging
 import sqlite3
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, cast
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING
 from urllib.parse import quote as _url_quote
 
 from requests.exceptions import RequestException
 
 from mediaman.core.format import mask_email
+from mediaman.core.title_path import title_path
 from mediaman.crypto import generate_download_token, generate_unsubscribe_token
 from mediaman.services.infra import SafeHTTPError
 from mediaman.services.mail.choices import weekly_recipients
 from mediaman.services.mail.sending import MailTransportError, describe_refusal
-from mediaman.services.watch_catalog import SeenTitles
 
 from ._types import (
-    ComingItem,
-    EvictedNewsletterItem,
+    Arrived,
+    Links,
     NewsletterRecItem,
-    NewTitleItem,
-    StorageLine,
+    Pick,
+    Trending,
+    UpNext,
+    Week,
 )
-from .render import render_to_fit
+from .personal import (
+    LIBRARY_MOST,
+    Asked,
+    Calendar,
+    Library,
+    Person,
+    asked,
+    knows_taste,
+    up_next,
+)
+from .render import render_week, week_subject
 
 if TYPE_CHECKING:
     from jinja2 import Template as _JinjaTemplate
@@ -51,199 +65,162 @@ def _load_recipients(conn: sqlite3.Connection, recipients: list[str] | None) -> 
     return addresses
 
 
-def _account_addresses(conn: sqlite3.Connection) -> dict[str, bool]:
-    """The addresses, lowercased, that belong to an account, each with whether it is an admin's.
+@dataclass(frozen=True, slots=True)
+class Shared:
+    """What every copy of this week's mail is built from."""
 
-    An account's copy links to its settings; only an admin's shows the storage line.
-    """
-    rows = conn.execute(
-        "SELECT email, role FROM admin_users WHERE email IS NOT NULL AND email != '' ORDER BY id"
+    conn: sqlite3.Connection
+    now: datetime
+    since: datetime
+    library: Library
+    library_new: list[Arrived]
+    trending: list[Trending]
+    calendar: Calendar
+    picks: Mapping[str, list[NewsletterRecItem]]
+    #: Whether picks can be made, so that the check-in leads to some.
+    can_invite: bool
+    #: The addresses that have had the one mail asking them to the check-in.
+    invited: frozenset[str]
+    base_url: str
+    secret_key: str
+
+
+def _pick(item: NewsletterRecItem, person: Person | None, base_url: str, secret_key: str) -> Pick:
+    kind = "movie" if item["media_type"] == "movie" else "tv"
+    tmdb_id, year = item.get("tmdb_id"), item.get("year")
+    download_url = ""
+    if base_url and tmdb_id:
+        token = generate_download_token(
+            user_id=person.user_id if person else None,
+            action="download",
+            title=item["title"],
+            media_type=item["media_type"],
+            tmdb_id=tmdb_id,
+            recommendation_id=None,
+            secret_key=secret_key,
+        )
+        download_url = f"{base_url}/download/{token}"
+    page = title_path(f"tmdb-{kind}-{tmdb_id}", item["title"], year=year) if tmdb_id else ""
+    return Pick(
+        title=item["title"],
+        year=year,
+        media_type=kind,
+        url=f"{base_url}{page}" if base_url and page else "",
+        poster_url=item["poster_url"] or "",
+        reason=item["reason"],
+        download_url=download_url,
+        download_state=item.get("download_state"),
     )
-    accounts: dict[str, bool] = {}
-    for row in rows:
-        key = row["email"].lower()
-        accounts[key] = accounts.get(key, False) or row["role"] == "admin"
-    return accounts
 
 
-def _mint_evicted_tokens(
-    items: list[EvictedNewsletterItem],
-    *,
-    email: str,
-    base_url: str,
-    secret_key: str,
-) -> None:
-    """Stamp redownload_url on each evicted item in place, only when tmdb_id is present.
-    The title-only fallback could enqueue the wrong title, so the template hides the
-    button otherwise.
-    """
-    for del_item in items:
-        item_tmdb = del_item.get("tmdb_id")
-        if base_url and item_tmdb:
-            token = generate_download_token(
-                email=email,
-                action="redownload",
-                title=del_item["title"],
-                media_type=del_item.get("media_type", "movie"),
-                tmdb_id=item_tmdb,
-                # A season's link names its deletion here, so only that season is fetched.
-                recommendation_id=(
-                    del_item.get("audit_id") if del_item.get("season_number") is not None else None
-                ),
-                secret_key=secret_key,
-            )
-            del_item["redownload_url"] = f"{base_url}/download/{token}"
-        else:
-            del_item["redownload_url"] = ""
-
-
-def _mint_rec_tokens(
-    items: list[NewsletterRecItem],
-    *,
-    email: str,
-    base_url: str,
-    secret_key: str,
-) -> None:
-    for rec_item in items:
-        if base_url:
-            token = generate_download_token(
-                email=email,
-                action="download",
-                title=rec_item["title"],
-                media_type=rec_item["media_type"],
-                tmdb_id=rec_item.get("tmdb_id"),
-                recommendation_id=rec_item.get("id"),
-                secret_key=secret_key,
-            )
-            rec_item["download_url"] = f"{base_url}/download/{token}"
-        else:
-            rec_item["download_url"] = ""
-
-
-def _render_for_recipient(
-    *,
-    email: str,
-    evicted_items: list[EvictedNewsletterItem],
-    this_week_items: list[NewsletterRecItem],
-    new_items: list[NewTitleItem],
-    coming_items: list[ComingItem],
-    more_new: int,
-    storage: StorageLine | None,
-    preheader: str,
-    report_date: str,
-    base_url: str,
-    secret_key: str,
-    template: _JinjaTemplate,
-    admin: bool = False,
-    picks_intro: str = "",
-) -> tuple[str, str]:
-    """Mint per-recipient tokens on shallow copies of the items (so URLs do not bleed
-    between recipients) and render the HTML. Returns the HTML and the unsubscribe URL
-    in it ("" without a base URL). The storage line goes only to an *admin*, as in the app.
-    No side effects, no DB access.
-    """
+def _links(email: str, person: Person | None, base_url: str, secret_key: str) -> Links:
     unsub_token = generate_unsubscribe_token(email=email, secret_key=secret_key)
-    # The email is encoded inside the signed token — no need to expose it
-    # as a query parameter, which would leak PII into server logs.
-    unsub_url = (
-        f"{base_url}/unsubscribe?token={_url_quote(unsub_token, safe='')}" if base_url else ""
-    )
     logger.debug("newsletter.unsub_url_minted", extra={"recipient": mask_email(email)})
+    if not base_url:
+        return Links("", "", "", "", "", "")
 
-    # Build per-recipient shallow copies so token URLs don't bleed between recipients.
-    # Without this, recipient N's tokens overwrite recipient N-1's in the shared dicts.
-    own_evicted: list[EvictedNewsletterItem] = [
-        cast(EvictedNewsletterItem, dict(item)) for item in evicted_items
-    ]
-    own_this_week: list[NewsletterRecItem] = [
-        cast(NewsletterRecItem, dict(item)) for item in this_week_items
-    ]
+    def signed_in(pane: str) -> str:
+        return f"{base_url}/login?next={_url_quote('/?you=profile/' + pane, safe='')}"
 
-    _mint_evicted_tokens(own_evicted, email=email, base_url=base_url, secret_key=secret_key)
-    _mint_rec_tokens(own_this_week, email=email, base_url=base_url, secret_key=secret_key)
-
-    html = render_to_fit(
-        template,
-        report_date=report_date,
-        preheader=preheader,
-        storage=storage if admin else None,
-        new_items=new_items,
-        more_new=more_new,
-        coming_items=coming_items,
-        evicted_items=own_evicted,
-        this_week_items=own_this_week,
-        dashboard_url=base_url,
-        base_url=base_url,
-        unsubscribe_url=unsub_url,
-        picks_intro=picks_intro,
+    return Links(
+        home=f"{base_url}/",
+        picks=f"{base_url}/recommended",
+        asked=f"{base_url}/",
+        taste=signed_in("taste") if person else "",
+        settings=signed_in("notifications") if person else "",
+        # The email is inside the signed token, never a query parameter in server logs.
+        unsubscribe=f"{base_url}/unsubscribe?token={_url_quote(unsub_token, safe='')}",
     )
-    return html, unsub_url
+
+
+def week_for(email: str, person: Person | None, shared: Shared) -> Week:
+    """The mail *email* gets this week; *person* is its account, None for an address of none."""
+    base_url, secret_key = shared.base_url, shared.secret_key
+    picks = [_pick(i, person, base_url, secret_key) for i in shared.picks.get(email, [])]
+    up: list[UpNext] = []
+    mine = Asked([], 0, None)
+    invite = False
+    if person is not None:
+        up = up_next(
+            shared.conn,
+            person.username,
+            shared.now,
+            shared.since,
+            shared.calendar,
+            base_url=base_url,
+            secret_key=secret_key,
+        )
+        mine = asked(shared.conn, person, shared.library, base_url=base_url, secret_key=secret_key)
+        invite = (
+            shared.can_invite
+            and email.lower() not in shared.invited
+            and not knows_taste(shared.conn, person)
+        )
+    theirs = {(a.media_type, a.url) for a in mine.new}
+    return Week(
+        sent_on=shared.now.date(),
+        since=shared.since.date(),
+        invite=invite,
+        up_next=tuple(up),
+        picks=tuple(picks),
+        asked=tuple(mine.new),
+        asked_earlier=mine.earlier,
+        asked_since=mine.earlier_since,
+        library=tuple(a for a in shared.library_new if (a.media_type, a.url) not in theirs)[
+            :LIBRARY_MOST
+        ],
+        trending=tuple(shared.trending),
+        links=_links(email, person, base_url, secret_key),
+    )
+
+
+def worth_sending(week: Week, *, weekly: bool) -> bool:
+    """Whether the mail goes. One asking them to the check-in always goes. Otherwise the weekly
+    one goes when something is new for them: a new episode of a show they watch, a new pick,
+    something they asked for or anything new in the library; one an admin sends goes unless it
+    would be empty."""
+    if week.invite:
+        return True
+    if not weekly:
+        return bool(
+            week.up_next
+            or week.picks
+            or week.asked
+            or week.asked_earlier
+            or week.library
+            or week.trending
+        )
+    return bool(week.picks or week.asked or week.library or any(u.new_on for u in week.up_next))
 
 
 def _send_to_recipients(
     *,
     recipient_emails: list[str],
-    new_items: list[NewTitleItem],
-    more_new: int,
-    coming_items: list[ComingItem],
-    evicted_items: list[EvictedNewsletterItem],
-    this_week_items: list[NewsletterRecItem],
-    storage: StorageLine | None,
-    subject: str,
-    preheader: str,
-    base_url: str,
-    secret_key: str,
+    shared: Shared,
+    persons: Mapping[str, Person],
     template: _JinjaTemplate,
     mailer: MailSender,
-    report_date: str,
-    own_picks: Mapping[str, list[NewsletterRecItem]] | None = None,
-    members: Mapping[str, bool] | None = None,
-    own_intros: Mapping[str, str] | None = None,
-) -> list[str]:
-    """Render and send to each recipient, returning the addresses that succeeded.
-
-    *members* maps each lowercased address that belongs to an account to whether it is an
-    admin's.
-
-    A recipient's copy holds their own picks (*own_picks*, by address) beside the shared
-    ones, and is skipped when that leaves nothing to report.
-    """
-    accounts = members or {}
-    successfully_sent: list[str] = []
+    weekly: bool,
+) -> tuple[list[str], list[str], int]:
+    """Build, render and send each recipient's mail. Returns the addresses that got it, of
+    those the ones it asked to the check-in, and how many it tried to mail."""
+    sent: list[str] = []
+    invited: list[str] = []
+    attempted = 0
     for email in recipient_emails:
-        own = (own_picks or {}).get(email, [])
-        seen = SeenTitles()
-        for i in own:
-            seen.add(i["media_type"], i["tmdb_id"], i["title"], None)
-        recs = [
-            *(
-                i
-                for i in this_week_items
-                if seen.add(i["media_type"], i["tmdb_id"], i["title"], None)
-            ),
-            *own,
-        ]
-        if not (new_items or coming_items or evicted_items or recs):
-            continue  # only others have picks: nothing is worth an email
-        html, unsub_url = _render_for_recipient(
-            email=email,
-            evicted_items=evicted_items,
-            this_week_items=recs,
-            new_items=new_items,
-            coming_items=coming_items,
-            more_new=more_new,
-            storage=storage,
-            preheader=preheader,
-            report_date=report_date,
-            base_url=base_url,
-            secret_key=secret_key,
-            template=template,
-            admin=accounts.get(email.lower(), False),
-            picks_intro=(own_intros or {}).get(email, "") if own else "",
-        )
+        person = persons.get(email)
+        week = week_for(email, person, shared)
+        if not worth_sending(week, weekly=weekly):
+            continue
+        attempted += 1
+        html = render_week(template, week, site=shared.base_url)
         try:
-            mailer.send(to=email, subject=subject, html=html, unsubscribe_url=unsub_url or None)
-            successfully_sent.append(email)
+            mailer.send(
+                to=email,
+                subject=week_subject(week),
+                html=html,
+                unsubscribe_url=week.links.unsubscribe or None,
+            )
         except (MailTransportError, SafeHTTPError) as exc:
             # No traceback: the provider's reply and smtplib's errors name addresses.
             logger.warning(
@@ -252,6 +229,11 @@ def _send_to_recipients(
                 describe_refusal(exc),
                 extra={"recipient": mask_email(email)},
             )
+            continue
         except (RequestException, ValueError):
             logger.exception("newsletter.send_failed", extra={"recipient": mask_email(email)})
-    return successfully_sent
+            continue
+        sent.append(email)
+        if week.invite:
+            invited.append(email)
+    return sent, invited, attempted

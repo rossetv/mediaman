@@ -126,9 +126,11 @@ def record_notification_on_its_way(
     tmdb_id: int,
     tvdb_id: int | None = None,
     season_number: int | None = None,
+    username: str | None = None,
 ) -> bool:
     """Ask for the email of a title somebody finds on its way, *held* being its entry there,
-    and say whether one is to come. Does not commit.
+    and say whether one is to come; *username* is the account asking, when known. Does not
+    commit.
 
     None is asked for while what there is of the title would have it sent at once, nor a
     second one for a wait that was mailed about already.
@@ -163,6 +165,7 @@ def record_notification_on_its_way(
             tmdb_id=tmdb_id,
             tvdb_id=tvdb_id,
             season_number=season_number,
+            username=username,
         )
     return has_unsent_notification(
         conn,

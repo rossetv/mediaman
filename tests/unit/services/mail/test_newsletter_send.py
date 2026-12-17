@@ -37,10 +37,16 @@ def _configure_mailgun(conn) -> None:
 
 
 def _add_reader(conn, email: str) -> None:
-    """A user named after *email*, who gets the weekly email."""
+    """A user named after *email*, who gets the weekly email and has played something."""
+    username = email.split("@")[0]
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, created_at, email) VALUES (?, 'h', ?, ?)",
-        (email.split("@")[0], datetime.now(UTC).isoformat(), email),
+        (username, datetime.now(UTC).isoformat(), email),
+    )
+    conn.execute(
+        "INSERT INTO played_titles (username, media_type, title, played_at)"
+        " VALUES (?, 'movie', 'Earlier', '2026-01-01T00:00:00+00:00')",
+        (username,),
     )
     conn.commit()
 
@@ -359,60 +365,29 @@ class TestSendNewsletterRecipientOverride:
         assert mock_mailgun_instance.send.call_args.kwargs["to"] == "override@example.com"
 
 
-class TestNewsletterSuggestionContext:
-    """Suggestion rows must be passed to the template as explicit dicts, not raw DB rows."""
-
+class TestOnlyTheirOwnPicks:
     @pytest.fixture(autouse=True)
     def _patch_boundaries(self):
-        with (
-            patch(_PATCH_STORAGE, return_value=_fake_disk()),
-            patch(_PATCH_RADARR, return_value=None),
-            patch(_PATCH_SONARR, return_value=None),
-        ):
+        with patch(_PATCH_RADARR, return_value=None), patch(_PATCH_SONARR, return_value=None):
             yield
 
-    def test_suggestion_context_contains_only_known_fields(self, db_path):
-        """Suggestion items in the template context must only contain the declared fields."""
+    def test_a_shared_suggestion_never_reaches_the_mail_and_their_own_pick_does(self, db_path):
         import jinja2
+
+        from tests.helpers.factories import insert_user_pick
 
         conn = init_db(str(db_path))
         _configure_mailgun(conn)
         _add_reader(conn, "alice@example.com")
-
-        now = datetime.now(UTC).isoformat()
-        # Insert a suggestion row with extra DB columns that must NOT leak into the template.
+        today = datetime.now(UTC).strftime("%Y-%m-%d")
         insert_suggestion(
-            conn,
-            title="Test Film",
-            year=2024,
-            media_type="movie",
-            category="trending",
-            tmdb_id=12345,
-            imdb_id="tt0000001",
-            description="A test film.",
-            reason="Great reason",
-            poster_url="https://example/poster.jpg",
-            trailer_url="https://youtube.com/watch?v=xyz",
-            rating=8.5,
-            rt_rating=90,
-            tagline="A tagline",
-            runtime=120,
-            genres='["Action"]',
-            cast_json='["Actor One"]',
-            director="Director One",
-            trailer_key="abckey",
-            imdb_rating=7.8,
-            metascore=85,
-            batch_id=now[:10],
-            created_at=now,
+            conn, title="Shared Film", media_type="movie", tmdb_id=12345, batch_id=today
         )
-
-        captured_context: dict = {}
+        insert_user_pick(conn, "alice", title="Own Film", tmdb_id=777, batch_id=today)
+        rendered: list = []
 
         def capturing_render(self_or_ctx=None, **kwargs):
-            # jinja2.Template.render is called as an instance method; the first
-            # positional arg is ``self`` when used as an unbound patch.
-            captured_context.update(kwargs)
+            rendered.append(kwargs["week"])
             return "<html></html>"
 
         with (
@@ -421,28 +396,7 @@ class TestNewsletterSuggestionContext:
         ):
             send_newsletter(conn, _SECRET_KEY)
 
-        assert "this_week_items" in captured_context
-        items = captured_context["this_week_items"]
-        assert len(items) == 1
-        item = items[0]
-
-        # These are the only fields the template should receive.
-        allowed_keys = {
-            "id",
-            "title",
-            "media_type",
-            "category",
-            "description",
-            "reason",
-            "poster_url",
-            "tmdb_id",
-            "rating",
-            "rt_rating",
-            "download_url",
-            "download_state",
-        }
-        extra_keys = set(item.keys()) - allowed_keys
-        assert not extra_keys, f"Unexpected keys leaked into template context: {extra_keys}"
+        assert [p.title for p in rendered[0].picks] == ["Own Film"]
 
 
 class TestEmptyRecipientsNotFallthrough:
@@ -533,14 +487,12 @@ class TestTheWeeklyMailGoesOncePerWeek:
         assert "Ronin" in second["alice@example.com"]
 
 
-@pytest.mark.parametrize("mode", ["trial", "off"])
-def test_last_week_s_evictions_are_mailed_whatever_the_mode_is_now(db_path, mode):
+def test_a_week_whose_only_news_is_an_eviction_sends_nothing(db_path):
     from tests.helpers.factories import insert_audit_log
 
     conn = init_db(str(db_path))
     _configure_mailgun(conn)
     _add_reader(conn, "alice@example.com")
-    _insert_setting(conn, "eviction_mode", mode)
     insert_media_item(
         conn,
         id="mi9",
@@ -560,13 +512,12 @@ def test_last_week_s_evictions_are_mailed_whatever_the_mode_is_now(db_path, mode
     mailgun = MagicMock()
     with (
         patch(_PATCH_MAILGUN, return_value=mailgun),
-        patch(_PATCH_STORAGE, return_value=_fake_disk()),
         patch(_PATCH_RADARR, return_value=None),
         patch(_PATCH_SONARR, return_value=None),
     ):
         send_newsletter(conn, _SECRET_KEY)
 
-    assert "Evicted this week" in mailgun.send.call_args.kwargs["html"]
+    mailgun.send.assert_not_called()
 
 
 _PATCH_SES = "mediaman.services.mail.ses.SesClient"

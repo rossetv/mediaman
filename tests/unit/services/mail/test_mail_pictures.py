@@ -22,7 +22,7 @@ from mediaman.services.downloads._notification_email import (
     build_email_payload,
     get_notification_template,
 )
-from mediaman.services.mail.newsletter.summary import _load_recommendations, load_own_picks
+from mediaman.services.mail.newsletter.summary import load_own_picks
 from tests.helpers.factories import (
     insert_admin_user,
     insert_download_notification,
@@ -79,7 +79,7 @@ def _ready_mail(
 
 
 def _pictures(html: str) -> set[str]:
-    return set(re.findall(r'<img class="pic" src="([^"]*)"', html))
+    return set(re.findall(r'<img class="pic[^"]*" src="([^"]*)"', html))
 
 
 def _lasts_days(url: str, secret_key: str) -> float:
@@ -129,39 +129,36 @@ def test_a_poster_radarr_names_on_another_host_is_not_put_in_the_mail(secret_key
     assert "mediacover.radarr.video" not in html
 
 
-@pytest.fixture
-def shared_pick(conn):
-    insert_suggestion(conn, title="Dune", tmdb_id=42, poster_url=POSTER, batch_id="2026-11-20")
+def _own_pick(conn, poster_url: str = POSTER) -> None:
+    insert_admin_user(conn, username="amy", role="viewer")
+    with conn:
+        conn.execute("UPDATE admin_users SET email = 'amy@example.com' WHERE username = 'amy'")
+    insert_user_pick(conn, "amy", title="Dune", tmdb_id=42, poster_url=poster_url)
 
 
-def test_a_shared_pick_s_poster_comes_from_this_site(conn, secret_key, shared_pick):
-    (pick,) = _load_recommendations(conn, base_url=SITE, secret_key=secret_key)
-
-    assert pick["poster_url"]
-    assert pick["poster_url"].startswith(f"{SITE}/api/img/tmdb/w342/p.jpg?sig=")
-    assert 180 <= _lasts_days(pick["poster_url"], secret_key) <= 181
+def _own_picks(conn, secret_key, site: str) -> list:
+    now = datetime.now(UTC)
+    return load_own_picks(conn, ["amy@example.com"], now, base_url=site, secret_key=secret_key)[
+        "amy@example.com"
+    ]
 
 
 @pytest.mark.parametrize("site", ["", "javascript:alert(1)", "media.example"])
-def test_with_no_usable_site_address_a_pick_s_poster_is_the_stored_one(
-    conn, secret_key, shared_pick, site
-):
-    (pick,) = _load_recommendations(conn, base_url=site, secret_key=secret_key)
+def test_with_no_usable_site_address_a_pick_s_poster_is_the_stored_one(conn, secret_key, site):
+    _own_pick(conn)
+
+    (pick,) = _own_picks(conn, secret_key, site)
 
     assert pick["poster_url"] == POSTER
 
 
 def test_an_own_pick_s_poster_comes_from_this_site(conn, secret_key):
-    insert_admin_user(conn, username="amy", role="viewer")
-    with conn:
-        conn.execute("UPDATE admin_users SET email = 'amy@example.com' WHERE username = 'amy'")
-    insert_user_pick(conn, "amy", title="Dune", tmdb_id=42, poster_url=POSTER)
-    now = datetime.now(UTC)
+    _own_pick(conn)
 
-    picks = load_own_picks(conn, ["amy@example.com"], now, base_url=SITE, secret_key=secret_key)
+    (pick,) = _own_picks(conn, secret_key, SITE)
 
-    (pick,) = picks["amy@example.com"]
     assert (pick["poster_url"] or "").startswith(f"{SITE}/api/img/tmdb/w342/p.jpg?sig=")
+    assert 180 <= _lasts_days(pick["poster_url"], secret_key) <= 181
 
 
 def _mail_settings(conn, **extra):
@@ -207,28 +204,10 @@ def test_the_newsletter_sent_has_this_site_s_pick_posters(conn, secret_key):
     from mediaman.services.mail.newsletter import send_newsletter
 
     _mail_settings(conn, base_url=SITE)
-    insert_admin_user(conn, username="amy", role="viewer")
-    with conn:
-        conn.execute("UPDATE admin_users SET email = 'amy@example.com' WHERE username = 'amy'")
-    insert_suggestion(
-        conn,
-        title="Dune",
-        tmdb_id=42,
-        poster_url=POSTER,
-        batch_id=datetime.now(UTC).strftime("%Y-%m-%d"),
-    )
-    insert_user_pick(
-        conn,
-        "amy",
-        title="Arrival",
-        tmdb_id=43,
-        poster_url="https://image.tmdb.org/t/p/w300/own.jpg",
-    )
+    _own_pick(conn, "https://image.tmdb.org/t/p/w300/own.jpg")
     mailgun = MagicMock()
-    disk = {"total_bytes": 10 << 40, "used_bytes": 5 << 40, "free_bytes": 5 << 40}
     with (
         patch("mediaman.services.mail.mailgun.MailgunClient", return_value=mailgun),
-        patch("mediaman.services.infra.get_aggregate_disk_usage", return_value=disk),
         patch("mediaman.services.arr.build.build_radarr_from_db", return_value=None),
         patch("mediaman.services.arr.build.build_sonarr_from_db", return_value=None),
     ):
@@ -236,21 +215,15 @@ def test_the_newsletter_sent_has_this_site_s_pick_posters(conn, secret_key):
 
     html = mailgun.send.call_args.kwargs["html"]
     posters = {p.split("?")[0] for p in _pictures(html)}
-    assert {f"{SITE}/api/img/tmdb/w342/p.jpg", f"{SITE}/api/img/tmdb/w342/own.jpg"} <= posters
+    assert f"{SITE}/api/img/tmdb/w342/own.jpg" in posters
     assert "image.tmdb.org" not in html
 
 
 def test_a_pick_s_poster_on_another_host_is_not_put_in_the_newsletter(conn, secret_key):
-    insert_suggestion(
-        conn,
-        title="Dune",
-        tmdb_id=42,
-        poster_url="https://artworks.thetvdb.com/p.jpg",
-        batch_id="2026-11-20",
-    )
+    _own_pick(conn, "https://artworks.thetvdb.com/p.jpg")
 
     for site in (SITE, ""):
-        (pick,) = _load_recommendations(conn, base_url=site, secret_key=secret_key)
+        (pick,) = _own_picks(conn, secret_key, site)
         assert pick["poster_url"] == ""
 
 
