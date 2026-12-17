@@ -237,7 +237,10 @@
 @keyframes ck-dot { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
 /* Still: nothing fades, slides or grows; the cards change in place. */
 @media (prefers-reduced-motion: reduce) {
-  .ck, .ck__card, .ck__bg > img, .ck__prog > i, .ck-art > .ck-pp, .ck-row__pics, .ck-pick > button, .ck-rb, .ck-chip, .ck-tell__ex, .ck-tell__box, .ck-tell__go, .ck__x { transition: none; }
+  .ck, .ck__card, .ck__bg > img, .ck__prog > i, .ck-art > .ck-pp, .ck-row__pics, .ck-pick > button, .ck-rb, .ck-chip, .ck-tell__ex, .ck-tell__box, .ck-tell__go, .ck__x, .ck__foot > .btn { transition: none; }
+  /* An icon takes its colour and weight from its button: left to the app's hundredth of a
+     millisecond, it would still change by degrees. */
+  .ck .ico, .ck .ico * { transition: none; }
   .ck__card { transform: none; }
   .ck-step, .ck-step.is-back, .ck-said__x { animation: none; }
   .ck-pick > button:active, .ck-rb:active, .ck-chip:active, .ck-tell__go:active:not(:disabled) { transform: none; }

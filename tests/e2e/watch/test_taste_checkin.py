@@ -363,6 +363,37 @@ def test_the_check_in_moves_only_when_motion_is_welcome(
 
 
 @pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+@pytest.mark.parametrize("reduced", [False, True])
+def test_with_less_motion_nothing_in_the_check_in_changes_by_degrees_and_a_weight_never_does(
+    browser: Any, watch_state: WatchApp, reduced: bool
+) -> None:
+    page = _open(browser, watch_state, "1280", reduced=reduced)
+    try:
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=5000)
+        page.evaluate(
+            """() => { window.__moves = [];
+            document.addEventListener('transitionrun', e => {
+              if (e.target.closest && e.target.closest('dialog.ck'))
+                window.__moves.push(e.target.tagName + ' ' + e.propertyName);
+            }, true); }"""
+        )
+        dialog.get_by_role("button", name="Start").click()
+        next_ = dialog.get_by_role("button", name="Next")
+        next_.hover()
+        dialog.get_by_role("radio", name="More").click()
+        expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
+        page.wait_for_timeout(200)
+        moves = page.evaluate("() => window.__moves")
+        # A weight never changes by degrees, with motion or without.
+        if not reduced:
+            moves = [m for m in moves if m.endswith("font-weight")]
+        assert moves == [], sorted(set(moves))
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
 def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
     browser: Any, watch_state: WatchApp
 ) -> None:
