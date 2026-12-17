@@ -166,3 +166,12 @@ def test_the_librarys_nothing_with_the_whole_answer_still_to_come_keeps_the_dimm
     assert out["near"] == {"text": "Nothing found for “zzz”.", "stale": True}
     assert out["ghosts"] == 0
     assert out["answered"] == {"text": "Nothing found for “zzzz”.", "stale": False}
+
+
+def test_keys_of_a_physical_keyboard_type_into_search_and_back_still_leaves() -> None:
+    out = _run("physicalKeys")
+    assert out["afterTyping"] == "dune &" and all(out["prevented"])
+    assert out["afterBackspace"] == "dune "
+    assert out["ctrlTyped"] is False and out["ctrlPrevented"] is False
+    assert out["arrow"] == "dune " and out["onScreen"] == "dune q"
+    assert out["left"] != "search" and out["errors"] == []

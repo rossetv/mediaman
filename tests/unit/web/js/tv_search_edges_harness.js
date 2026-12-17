@@ -263,6 +263,29 @@ const scenarios = {
     await t.step(300);
     return { going, after: t.appDoc.querySelectorAll('.tv-sr').length, gone: old.parentNode === null, errors: t.errors };
   },
+  // Keys of a keyboard plugged into the TV type where the on-screen ones do; arrows and Back keep their meanings.
+  async physicalKeys() {
+    const t = await onSearch({ 'app/search?q=dune%20%26&only=library': { library: [], elsewhere: [] } });
+    const body = { tagName: 'BODY' };
+    const hit = (keyCode, key, more = {}) => t.press(keyCode, { key, target: body, ...more });
+    const typed = [hit(68, 'd'), hit(85, 'u'), hit(78, 'n'), hit(69, 'e'), hit(32, ' '), hit(55, '&', { shiftKey: true })];
+    const afterTyping = t.field().value;
+    const prevented = typed.map((e) => Boolean(e.prevented));
+    hit(8, 'Backspace');
+    const afterBackspace = t.field().value;
+    const ctrl = hit(67, 'c', { ctrlKey: true });
+    const arrow = hit(39, 'ArrowRight');
+    const kept = t.field().value;
+    // An on-screen key still types, once.
+    [...t.appDoc.querySelectorAll('.tv-k')].filter((k) => k.textContent === 'Q')[0].click();
+    const onScreen = t.field().value;
+    // Backspace with nothing to delete is Back.
+    t.field().value = '';
+    t.field().listeners.input.forEach((fn) => fn({}));
+    hit(8, 'Backspace');
+    await t.step(400);
+    return { afterTyping, prevented, afterBackspace, ctrlTyped: kept !== 'dune ', ctrlPrevented: Boolean(ctrl.prevented), arrow: kept, onScreen, left: t.win.TV.screen.top(), errors: t.errors };
+  },
   // The film database failing is not "nothing found".
   async filmsDown(how) {
     const library = how === 'library' ? [aCard('Zed')] : [];
