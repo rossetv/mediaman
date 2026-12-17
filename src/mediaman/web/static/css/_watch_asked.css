@@ -46,25 +46,6 @@
   pointer-events: none;
 }
 
-/* Not out yet: its poster waits in the dark, under a leaf of the calendar. */
-.watch-card--asked[data-asked-state="coming"] .watch-card__poster > img { filter: saturate(.55) brightness(.7); }
-.asked-leaf {
-  position: absolute;
-  z-index: 2;
-  top: 8px;
-  left: 8px;
-  display: flex;
-  flex-direction: column;
-  min-width: 38px;
-  overflow: hidden;
-  border-radius: var(--r-sm);
-  text-align: center;
-  background: color-mix(in srgb, var(--t1) 94%, var(--scrim));
-  box-shadow: var(--shadow-card);
-}
-.asked-leaf__month { padding: 2px 6px; font-size: 10px; font-weight: 700; line-height: 1.2; letter-spacing: .04em; text-transform: uppercase; color: var(--t1); background: var(--danger-solid); }
-.asked-leaf__day { padding: 2px 6px 3px; font-size: 18px; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; color: var(--s1); }
-
 /* A title that comes while the page is open: light goes once over its poster. */
 .asked-arriving .watch-card__poster { animation: asked-arrive 1000ms var(--ease-out); }
 .asked-sweep {
@@ -110,8 +91,6 @@
 @media (max-width: 599.98px) {
   .asked-line { margin-bottom: 10px; font-size: 12px; }
   .asked-new { left: 6px; }
-  .asked-leaf { top: 6px; left: 6px; min-width: 34px; }
-  .asked-leaf__day { font-size: 16px; }
   .asked-skel .watch-row__title-skel { font-size: 17px; margin-bottom: 28px; }
 }
 
@@ -121,11 +100,7 @@
   .asked-sweep { animation: none; }
 }
 @media (forced-colors: active) {
-  .asked-new,
-  .asked-leaf { background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
-  .asked-leaf__month,
-  .asked-leaf__day,
-  .asked-new { color: CanvasText; background: Canvas; }
+  .asked-new { color: CanvasText; background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
   .watch-card--asked[data-asked-state="new"] .watch-card__poster::before { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 

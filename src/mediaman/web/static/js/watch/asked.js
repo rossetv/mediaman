@@ -28,7 +28,6 @@
   var AGAIN_MS = 5000; // at least, from one asking to the next
   var SWEEP_MS = 1400; // past the arrival's animations
   var SETTLE_MS = 900; // a card just marked shows its mark before it goes
-  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
   var anchor = core.byId('watch-asked');
 
@@ -62,32 +61,11 @@
     return days < NEW_DAYS ? days : null;
   }
 
-  /* { day, month, year } of "2027-03-14", or null. */
-  function dateOf(item) {
-    var found = /^(\d{4})-(\d{2})-(\d{2})$/.exec(item.release_date || '');
-    var month = found && MONTHS[Number(found[2]) - 1];
-    return month ? { day: Number(found[3]), month: month, year: Number(found[1]) } : null;
-  }
-
-  function comingText(item) {
-    var date = dateOf(item);
-    if (!date) return 'Not out yet';
-    // Short enough for the narrowest card; a later year's day is on the poster's calendar leaf.
-    if (date.year === new Date(Date.now()).getFullYear()) return 'Coming ' + date.day + ' ' + date.month.slice(0, 3);
-    return 'Coming ' + date.month.slice(0, 3) + ' ' + date.year;
-  }
-
   /* [what it says, its icon or null for a dot] */
   function says(item) {
     var days = daysHere(item);
     if (days !== null) return ['Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), null];
-    if (item.state === 'ready') return [item.started ? 'Started' : 'Ready to watch', 'i-play'];
-    if (item.state === 'arriving') return ['Almost ready', 'i-clock-regular'];
-    if (item.state === 'downloading' && item.download_state === 'needs_attention') return [window.MM.downloading.label.needs_attention, 'i-triangle-exclamation'];
-    if (item.state === 'downloading' && window.MM.downloading.importing(item.download_state, item.download_pct)) return ['Importing', 'i-arrow-down'];
-    if (item.state === 'downloading') return ['Downloading', 'i-arrow-down'];
-    if (item.state === 'queued') return ['Looking for it', 'i-magnifying-glass'];
-    return [comingText(item), 'i-clock-regular'];
+    return [item.started ? 'Started' : 'Ready to watch', 'i-play'];
   }
 
   function stateLine(item) {
@@ -97,15 +75,6 @@
     else line.appendChild(el('span', 'asked-state__dot'));
     line.appendChild(el('span', 'asked-state__text', said[0]));
     return line;
-  }
-
-  /* The date a title comes out, as a leaf of a calendar; the line under it says it. */
-  function leaf(date) {
-    var node = el('span', 'asked-leaf');
-    node.setAttribute('aria-hidden', 'true');
-    node.appendChild(el('span', 'asked-leaf__month', date.month.slice(0, 3)));
-    node.appendChild(el('span', 'asked-leaf__day', String(date.day)));
-    return node;
   }
 
   function card(item) {
@@ -118,8 +87,6 @@
     node.classList.add('watch-card--asked');
     node.setAttribute('data-asked', item.key);
     node.setAttribute('data-asked-state', days === null ? item.state : 'new');
-    var date = item.state === 'coming' ? dateOf(item) : null;
-    if (date) poster.appendChild(leaf(date));
     if (days !== null) {
       var mark = el('span', 'watch-badge asked-new', 'New');
       mark.setAttribute('aria-hidden', 'true');
