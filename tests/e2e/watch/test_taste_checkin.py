@@ -806,3 +806,74 @@ def test_a_taste_a_scan_moved_puts_a_dot_on_the_avatar_and_never_opens_by_itself
         expect(dot).to_have_count(0)
     finally:
         capture.close(page)
+
+
+def _unknown_without_picks(app: WatchApp) -> None:
+    """amy as someone mediaman does not know yet, with no picks, the check-in already offered."""
+    taste_data.forget(app, "amy")
+    with taste_data.db(app) as conn:
+        conn.execute("DELETE FROM user_picks WHERE username = 'amy'")
+        conn.execute(
+            "UPDATE admin_users SET taste_invite_seen_at = '2026-01-01' WHERE username = 'amy'"
+        )
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_answers_sent_to_the_server_are_kept_and_make_the_first_picks(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    _unknown_without_picks(watch_state)
+    page = context(browser, watch_state, "1440").new_page()
+    try:
+        page.goto(f"{watch_state.url}/profile/taste")
+        dialog = page.locator(_DIALOG)
+        expect(dialog.locator("#ck-title")).to_have_text("What do you like to watch?", timeout=8000)
+        dialog.get_by_role("button", name="Start").click()
+        dialog.get_by_role("group", name="What you put on").get_by_role(
+            "button", name="Comedy"
+        ).click()
+        while not dialog.get_by_role("textbox", name="In your words").is_visible():
+            dialog.get_by_role("button", name="Next").click()
+        dialog.get_by_role("textbox", name="In your words").fill("Anything set at sea.")
+        dialog.get_by_role("button", name="Finish").click()
+        expect(dialog.locator(".ck-upd")).to_contain_text("Making your first picks.")
+        made = []
+        for _ in range(50):
+            with taste_data.db(watch_state) as conn:
+                made = conn.execute(
+                    "SELECT reason FROM user_picks WHERE username = 'amy'"
+                ).fetchall()
+            if made:
+                break
+            page.wait_for_timeout(100)
+        assert [r[0] for r in made] == ["Because you put Comedy on."]
+        assert "Anything set at sea." in json.dumps(_portrait(watch_state))
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("size", ["402", "1440"])
+def test_not_now_on_the_home_invitation_puts_it_away_and_it_stays_away(
+    browser: Any, watch_state: WatchApp, size: str
+) -> None:
+    _unknown_without_picks(watch_state)
+    page = context(browser, watch_state, size).new_page()
+    try:
+        _watch(page, watch_state)
+        invitation = page.locator(".rec-ci")
+        expect(invitation).to_be_visible(timeout=8000)
+        later = invitation.get_by_role("button", name="Not now")
+        later.focus()
+        later.press("Enter")
+        expect(invitation).to_have_count(0)
+        # The focus goes on to the next row, never back to the top of the page.
+        assert page.evaluate("() => document.activeElement !== document.body")
+        assert _invite(watch_state)[1] is not None
+        expect(page.locator(_DIALOG)).to_have_count(0)
+
+        _watch(page, watch_state)
+        expect(page.locator('[data-discover-row="recommended"]')).to_be_attached(timeout=8000)
+        expect(page.locator(".rec-ci")).to_have_count(0)
+    finally:
+        capture.close(page)

@@ -28,6 +28,9 @@ Seams, all in this process and none in the app:
   (or Less of, when it says "less") each listed style it names. Nothing else is asked of it.
   A state is put in only once a portrait still being made is kept, so it cannot be written
   over the new state.
+- own picks: the check-in's answers of someone who has played too little are answered by one
+  own pick, a film of the made-up TMDB the library lacks, said to come from the first kind they
+  put on, without the model (``_install_own_picks_answer``).
 - search: a question asked of the AI in search is answered at once with made-up titles in
   rows, and the person's own phrases are made-up ones, without the model
   (``_install_search_answer``).
@@ -118,6 +121,43 @@ def _install_chat_answer() -> None:
         ]
 
     taste_chat.ask = ask  # type: ignore[assignment]
+
+
+def _install_own_picks_answer() -> None:
+    from mediaman.services.openai.recommendations import personal
+    from mediaman.services.openai.recommendations.styles import read_choices
+
+    def made(conn: sqlite3.Connection, user_id: int, **_kwargs: object) -> bool:
+        row = conn.execute("SELECT username FROM admin_users WHERE id = ?", (user_id,)).fetchone()
+        liked = [c.name for c in read_choices(conn, user_id) if c.choice > 0]
+        if row is None or not liked:
+            return False
+        held = {m.title for m in lib.MOVIES}
+        tmdb_id, title = next(
+            (t.tmdb_id, t.title)
+            for (kind, _), t in tmdb._titles().items()
+            if kind == "movie" and t.title not in held
+        )
+        day = world.now().date().isoformat()
+        with conn:
+            conn.execute(
+                "INSERT INTO user_picks (username, title, year, media_type, tmdb_id, description,"
+                " reason, poster_url, batch_id, created_at) VALUES (?, ?, 2019, 'movie', ?, ?, ?,"
+                " ?, ?, ?)",
+                (
+                    row[0],
+                    title,
+                    tmdb_id,
+                    f"{title}: a story worth your evening.",
+                    f"Because you put {liked[0]} on.",
+                    f"/poster-movie-{tmdb_id}.jpg",
+                    day,
+                    world.now().isoformat(),
+                ),
+            )
+        return True
+
+    personal.own_picks_from_answers = made  # type: ignore[assignment]
 
 
 def _install_search_answer() -> None:
@@ -844,6 +884,7 @@ def main() -> None:
     _install_smtp()
     _install_portrait_answer()
     _install_chat_answer()
+    _install_own_picks_answer()
     _install_key_checks()
     _install_search_answer()
 
