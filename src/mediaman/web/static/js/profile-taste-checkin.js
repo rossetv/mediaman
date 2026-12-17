@@ -485,8 +485,11 @@
       });
     }
 
-    Array.prototype.forEach.call(dlg.querySelectorAll('.ck__prog > i'), function (i, k) { i.className = k < at ? 'is-done' : k === at ? 'is-on' : ''; });
-    dlg.querySelector('.ck__prog').setAttribute('aria-valuenow', at + 1);
+    // The bar counts the cards between the cover and Done, as the hint does: none lit on the
+    // cover, all on Done.
+    var cards = steps.length - 2;
+    Array.prototype.forEach.call(dlg.querySelectorAll('.ck__prog > i'), function (i, k) { i.className = k + 1 < at ? 'is-done' : k + 1 === at ? 'is-on' : ''; });
+    dlg.querySelector('.ck__prog').setAttribute('aria-valuenow', Math.min(at, cards));
 
     var tell = stage.querySelector('.ck-tell');
     if (tell) {
@@ -510,7 +513,7 @@
     next.textContent = s.kind === 'cover' ? 'Start' : s.kind === 'done' ? 'Done' : s.kind === 'say' ? 'Finish' : 'Next';
     next.className = 'btn btn--lg ' + (s.kind === 'lane' ? 'watch-btn--grey' : 'watch-btn--play');
     var lanes = steps.filter(function (x) { return x.kind === 'lane'; }).length;
-    hint.textContent = s.kind === 'lane' ? 'Card ' + at + ' of ' + (steps.length - 2) : '';
+    hint.textContent = s.kind === 'lane' ? 'Card ' + at + ' of ' + cards : '';
 
     long();
     step.addEventListener('scroll', long, { passive: true });
@@ -537,7 +540,7 @@
     dlg.className = 'ck';
     dlg.setAttribute('aria-label', 'Check-in: go through your portrait');
     dlg.innerHTML = '<div class="ck__veil" data-ck-close></div><div class="ck__card"><div class="ck__bg" aria-hidden="true"></div>' +
-      '<header class="ck__top"><div class="ck__prog" role="progressbar" aria-label="Check-in progress" aria-valuemin="1" aria-valuemax="' + steps.length + '">' + steps.map(function () { return '<i></i>'; }).join('') + '</div>' +
+      '<header class="ck__top"><div class="ck__prog" role="progressbar" aria-label="Check-in progress" aria-valuemin="0" aria-valuemax="' + (steps.length - 2) + '">' + steps.slice(2).map(function () { return '<i></i>'; }).join('') + '</div>' +
       '<button type="button" class="ck__x" data-ck-close aria-label="Close the check-in">' + ico('i-xmark') + '</button></header><div class="ck__stage"></div>' +
       '<footer class="ck__foot"><button type="button" class="btn btn--lg btn--ghost" data-ck-back>Back</button><span class="ck__hint"></span><span class="ck__gap"></span>' +
       '<button type="button" class="btn btn--lg watch-btn--grey" data-ck-alt></button><button type="button" class="btn btn--lg watch-btn--play" data-ck-next></button></footer>' +

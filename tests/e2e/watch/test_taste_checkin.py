@@ -394,6 +394,29 @@ def test_with_less_motion_nothing_in_the_check_in_changes_by_degrees_and_a_weigh
 
 
 @pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_the_progress_bar_counts_the_cards_the_hint_counts(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    try:
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=5000)
+        bar = dialog.locator(".ck__prog")
+        dialog.get_by_role("button", name="Start").click()
+        for card in (1, 2):
+            hint = dialog.locator(".ck__hint").inner_text()
+            assert hint.startswith(f"Card {card} of ")
+            of = int(hint.rsplit(" ", 1)[1])
+            assert bar.locator("> i").count() == of
+            assert bar.locator("> i.is-done, > i.is-on").count() == card
+            assert bar.get_attribute("aria-valuemax") == str(of)
+            assert bar.get_attribute("aria-valuenow") == str(card)
+            dialog.get_by_role("button", name="Next").click()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
 def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
     browser: Any, watch_state: WatchApp
 ) -> None:
