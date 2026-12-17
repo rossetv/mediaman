@@ -98,3 +98,66 @@ def test_leaving_watch_while_it_still_fades_in_after_signing_in_logs_no_error(
 
     assert logged == []
     context.close()
+
+
+_OPTED_IN = "() => document.adoptedStyleSheets.some((s) => [...s.cssRules].some((r) => r.cssText.includes('view-transition')))"
+
+
+def test_a_move_off_watch_begun_as_it_fades_in_keeps_the_opt_in_until_the_page_stays(
+    browser, watch_app: WatchApp
+):
+    context, page, logged = open_logged(browser)
+    # A move that never comes: the answer is a 204, so the page stays.
+    context.route("**/nowhere", lambda route: route.fulfill(status=204))
+    # The fade is held a frame in while Watch loads (a move begun before then stops it loading),
+    # the move begins, and once the page has seen it begin the fade plays to its end at once: so
+    # the move is under way as the fade ends, however slow the machine.
+    context.add_init_script(
+        f"""
+        if (location.pathname === '/') {{
+            const loaded = new Promise((r) => window.addEventListener('load', r, {{ once: true }}));
+            window.addEventListener('pagereveal', (e) => {{
+                const t = e.viewTransition;
+                let fade = [];
+                window.mmOptedInAtEnd = t.ready
+                    .then(() => new Promise((r) => requestAnimationFrame(r)))
+                    .then(() => {{
+                        fade = document.getAnimations().filter((a) =>
+                            String(a.effect && a.effect.pseudoElement).startsWith('::view-transition'));
+                        window.mmFadeParts = fade.length;
+                        fade.forEach((a) => a.pause());
+                        return loaded;
+                    }})
+                    .then(() => {{
+                        const begun = new Promise((r) =>
+                            window.addEventListener('beforeunload', r, {{ once: true }}));
+                        location.href = '/nowhere';
+                        return begun;
+                    }})
+                    .then(() => {{
+                        fade.forEach((a) => a.finish());
+                        return t.finished;
+                    }})
+                    .then(() => new Promise((r) => setTimeout(r)))
+                    .then({_OPTED_IN});
+            }}, {{ once: true }});
+        }}"""
+    )
+
+    _sign_in_and_go(context, page, watch_app)
+    page.wait_for_url(watch_app.url + "/")
+    came = arrival(page, "body:has(.watch-search)")
+    # Dropped as the fade ends, the opt-in could go just as Chromium readies the move's own fade.
+    opted_in_at_end = page.evaluate("window.mmOptedInAtEnd")
+    fade_parts = page.evaluate("window.mmFadeParts")
+    page.wait_for_function(f"() => !({_OPTED_IN})()", timeout=10000)
+    page.evaluate("() => { setTimeout(() => { location.href = '/history'; }); }")
+    page.wait_for_url(watch_app.url + "/history")
+    page.wait_for_function("() => document.title.startsWith('History')")
+    arrival(page, "body")
+
+    assert fade_parts > 0
+    assert came["how"] == "faded"
+    assert opted_in_at_end is True
+    assert logged == []
+    context.close()
