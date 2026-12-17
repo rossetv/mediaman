@@ -1,5 +1,5 @@
 # ruff: noqa: F811
-"""How the Watch home talks to Plex: the episodes of Continue watching are read together, and a
+"""How the Watch home talks to Plex: the episodes of Up next are read together, and a
 Plex that is down is remembered for a few seconds so the next loads do not wait for it."""
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def _hrefs(row):
     return [c["href"].split("?")[0] for c in row]
 
 
-class TestContinueWatchingReadsPlexTogether:
+class TestUpNextReadsPlexTogether:
     def test_the_episodes_are_read_at_the_same_time(self, get, four_resumes, monkeypatch):
         # Every read waits for the other three: read one after another, the wait runs out.
         gate = threading.Barrier(len(RESUMES), timeout=3)
@@ -75,12 +75,12 @@ class TestContinueWatchingReadsPlexTogether:
 
         monkeypatch.setattr(four_resumes, "get_item", get_item)
 
-        row = _rows(get("/").json())["Continue watching"]
+        row = _rows(get("/").json())["Up next"]
 
         assert len(row) == len(RESUMES)
 
     def test_the_cards_keep_their_order_and_labels(self, get, four_resumes):
-        row = _rows(get("/").json())["Continue watching"]
+        row = _rows(get("/").json())["Up next"]
 
         assert _hrefs(row) == [f"/watch/play/{episode}" for _, _, episode, _ in RESUMES]
         assert [c["subtitle"][:7] for c in row] == [label for _, _, _, label in RESUMES]
@@ -88,7 +88,7 @@ class TestContinueWatchingReadsPlexTogether:
     def test_an_episode_gone_from_plex_is_left_out_the_rest_stay(self, get, four_resumes):
         del four_resumes.items["611"]
 
-        row = _rows(get("/").json())["Continue watching"]
+        row = _rows(get("/").json())["Up next"]
 
         assert _hrefs(row) == ["/watch/play/512", "/watch/play/80012", "/watch/play/81011"]
 
@@ -107,8 +107,8 @@ class TestContinueWatchingReadsPlexTogether:
             finished.set()
             return read(key)
 
-        def then_fails(*args):
-            built(*args)
+        def then_fails(*args, **kwargs):
+            built(*args, **kwargs)
             started.wait(5)
             raise RuntimeError("the row broke")
 
@@ -136,8 +136,8 @@ class TestContinueWatchingReadsPlexTogether:
             finished.set()
             return read(key)
 
-        def once_reading(*args):
-            result = built(*args)
+        def once_reading(*args, **kwargs):
+            result = built(*args, **kwargs)
             started.wait(5)
             return result
 
@@ -145,7 +145,7 @@ class TestContinueWatchingReadsPlexTogether:
         monkeypatch.setattr(pages, "_continue_watching", once_reading)
 
         try:
-            row = _rows(get("/").json())["Continue watching"]
+            row = _rows(get("/").json())["Up next"]
             answered_first = not finished.is_set()
         finally:
             release.set()
