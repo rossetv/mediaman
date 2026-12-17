@@ -340,7 +340,9 @@
     live.push({ node: box, off: off });
     box.relayout = function () { shown = 0; lay(); };
     box.setMore = function (left) {
-      if (more) more.querySelector('.rec-top__more-count').textContent = left > 0 ? left + ' more, best first' : '';
+      if (!more) return;
+      more.hidden = !(left > 0);
+      more.querySelector('.rec-top__more-count').textContent = left > 0 ? left + ' more, best first' : '';
     };
     // Laid out once it stands on the page, whose width it needs: the observer is told then.
     if (!watching) setTimeout(lay);

@@ -72,3 +72,11 @@ def test_on_a_touch_screen_a_tap_opens_the_title_and_nothing_grows() -> None:
 
 def test_only_picks_are_taken_and_none_is_no_row() -> None:
     assert _run("refs") == {"kept": ["pick-1", "pick-4"], "none": None}
+
+
+def test_more_picks_is_headed_only_while_some_follow_the_row() -> None:
+    assert _run("more") == {
+        "some": {"hidden": False, "count": "3 more, best first"},
+        "none": {"hidden": True, "count": ""},
+        "again": {"hidden": False, "count": "2 more, best first"},
+    }

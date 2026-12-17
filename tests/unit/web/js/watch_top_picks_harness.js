@@ -174,6 +174,14 @@ const scenarios = {
     return { open: isOpen(p), opened };
   },
 
+  // The heading of what follows the row stands only while something follows it.
+  async more() {
+    const p = open();
+    const more = p.box.querySelector('.rec-top__more');
+    const seen = (left) => { p.box.setMore(left); return { hidden: !!more.hidden, count: more.querySelector('.rec-top__more-count').textContent }; };
+    return { some: seen(3), none: seen(0), again: seen(2) };
+  },
+
   // Only picks are taken; with none there is no row.
   async refs() {
     const some = open({ items: [pick(1), pick(2, { pick_ref: 'movie-9' }), pick(3, { pick_ref: 'pick-x' }), pick(4)] });
