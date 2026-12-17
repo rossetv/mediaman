@@ -330,9 +330,7 @@ def api_watch_recommended(
     places = {b["id"]: place for place, b in enumerate(batches)}
     if any(b is not None and b not in places for b in (batch, start)):
         return respond_err("not_found", status=404)
-    payload["batches"] = [
-        {k: b[k] for k in ("id", "label", "date_label")} for b in batches if b["items"]
-    ]
+    payload["batches"] = [{"id": b["id"]} for b in batches if b["items"]]
     # A batch with every title rated a strong no or marked watched gives way to the next older one.
     chosen = next(
         (

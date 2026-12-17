@@ -92,10 +92,8 @@ class TestBatches:
         assert body["enabled"] is True
         assert body["batch"] == "2099-01-02"
         assert [i["title"] for i in body["items"]] == ["Mine", "Trend"]
-        assert (body["batches"][0]["id"], body["batches"][0]["label"]) == (
-            "2099-01-02",
-            "Latest picks",
-        )
+        # A batch is named by its id alone: the row shows the picks as one list.
+        assert body["batches"][0] == {"id": "2099-01-02"}
 
     def test_every_batch_is_listed_and_reachable_not_just_the_newest_four(self, viewer, conn):
         for day in range(1, 8):
@@ -107,7 +105,7 @@ class TestBatches:
         assert len(body["batches"]) == 7
         assert body["batch"] == "2099-01-01"
         assert [i["title"] for i in body["items"]] == ["Pick 1"]
-        assert body["batches"][-1]["date_label"] == "1 Jan"
+        assert body["batches"][-1]["id"] == "2099-01-01"
 
     def test_an_unknown_batch_is_a_404(self, viewer, conn):
         insert_suggestion(conn, batch_id="2099-01-01")

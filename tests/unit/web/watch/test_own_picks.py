@@ -174,7 +174,6 @@ class TestRow:
         first = group_into_batches(rows, date(2026, 5, 20), levels, {("movie", 5)})[0]
 
         assert [i["title"] for i in first["items"]] == ["New", "Week old", "Shared"]
-        assert first["date_label"] == ""
 
     def test_the_first_batch_holds_at_most_the_pools_newest_picks(self):
         rows = [
@@ -190,29 +189,6 @@ class TestRow:
         first = group_into_batches(rows, date(2026, 5, 20))[0]
 
         assert [i["title"] for i in first["items"]] == [f"T{n}" for n in range(POOL)]
-
-    def test_the_first_batch_names_no_date_when_its_own_and_shared_picks_differ_in_day(self):
-        rows = [
-            {"title": "Shared", "category": "trending", "batch_id": "2026-05-20"},
-            {"title": "Amys", "category": "personal", "batch_id": "2026-05-10"},
-        ]
-        first, second = group_into_batches(rows, date(2026, 5, 20))
-
-        assert first["date_label"] == ""
-        assert second["date_label"] == "10 May"
-
-    def test_the_first_batch_says_the_day_of_picks_borrowed_from_one_earlier_batch(self):
-        rows = [{"title": "Amys", "category": "personal", "batch_id": "2026-05-10"}]
-
-        assert group_into_batches(rows, date(2026, 5, 20))[0]["date_label"] == "10 May"
-
-    def test_the_first_batch_says_its_own_date_when_the_own_picks_are_of_it(self):
-        rows = [
-            {"title": "Shared", "category": "trending", "batch_id": "2026-05-20"},
-            {"title": "Amys", "category": "personal", "batch_id": "2026-05-20"},
-        ]
-
-        assert group_into_batches(rows, date(2026, 5, 20))[0]["date_label"] == "20 May"
 
     def test_the_card_says_it_is_an_ai_pick_and_where_its_detail_is(self, people, conn):
         insert_media_item(conn, id="9", plex_rating_key="9", title="Held")
@@ -297,11 +273,7 @@ class TestRatedRow:
     def test_a_batch_left_empty_is_not_listed_and_the_next_is_the_latest(self, people, picks):
         picks(-2, 3, 30)
         body = _row(people["amy"])
-        assert next((b["id"], b["label"], b["date_label"]) for b in body["batches"]) == (
-            "2099-01-02",
-            "Latest picks",
-            "2 Jan",
-        )
+        assert body["batches"][0]["id"] == "2099-01-02"
         assert len(body["batches"]) == 2
         assert (body["batch"], body["next_batch"]) == ("2099-01-02", "2099-01-01")
 
@@ -327,15 +299,6 @@ class TestRatedRow:
         assert _titles(people["amy"], batch="2099-01-02", start="2099-01-03") == ["S2"]
         picks(-2, 30)
         assert _titles(people["amy"]) == ["A2", "S3"]
-
-    def test_the_first_batch_says_the_day_of_what_is_left_in_it(self, people, picks, conn):
-        insert_user_pick(
-            conn, "amy", title="A4", tmdb_id=40, media_type="movie", batch_id="2099-01-04"
-        )
-        conn.commit()
-        assert _row(people["amy"])["batches"][0]["date_label"] == ""
-        picks(-2, 40)
-        assert _row(people["amy"])["batches"][0]["date_label"] == "3 Jan"
 
     def test_with_every_title_rated_away_the_row_is_empty(self, people, picks):
         picks(-2, 1, 2, 3, 4, 30)
