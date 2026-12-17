@@ -5,7 +5,9 @@ that never crowds a card's download badge."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -198,10 +200,15 @@ def test_on_a_phone_a_tap_opens_the_title_and_no_preview_grows(
 ) -> None:
     page = _open(browser, watch_state, "390")
     try:
-        page.locator(".rec-top__card").first.tap()
+        card = page.locator(".rec-top__card").first
+        title = card.locator(".watch-card__title").inner_text()
+        card.tap()
         page.wait_for_selector(".ttl", state="visible")
 
         assert page.locator(".rec-peek.is-open").count() == 0
+        # The address names the title, not what a screen reader is told of the card.
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        assert re.match(rf"/(movie|show)/{slug}-pick\d+$", urlsplit(page.url).path), page.url
     finally:
         capture.close(page)
 

@@ -154,6 +154,8 @@
       card.classList.add('rec-top__card');
       var link = card.querySelector('.watch-card__link');
       link.setAttribute('aria-label', item.title + ', number ' + (i + 1) + ' of your top picks');
+      // The title it opens is named by this, not by the label above.
+      link.setAttribute('data-title', item.title);
       link.setAttribute('aria-describedby', ids + 'keys');
       card.querySelector('.watch-card__poster').appendChild(rankChip(i + 1));
       var img = card.querySelector('.watch-card__poster > img');
