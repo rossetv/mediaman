@@ -209,7 +209,7 @@ def test_a_new_portrait_is_put_in_whole_with_the_focus_where_it_was(
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_a_new_portrait_without_the_focused_style_does_not_hand_the_focus_to_another_control(
+def test_a_new_portrait_without_the_focused_style_puts_the_focus_on_the_status_strip(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page = _page(browser, watch_state, "1920", "amy", checkin=False)
@@ -229,10 +229,10 @@ def test_a_new_portrait_without_the_focused_style_does_not_hand_the_focus_to_ano
         gone.focus()
         expect(view.locator(".tp-lead")).to_have_text(states.NEW_PORTRAIT["summary"], timeout=15000)
         assert view.locator('[data-steer="clever-heists"]').count() == 0
-        on_a_control = page.evaluate(
-            "() => !!document.activeElement.closest('#taste-portrait button, #taste-portrait a')"
-        )
-        assert not on_a_control
+        # The strip that says what landed takes the focus, so a keyboard user stays where the news is.
+        focused = page.evaluate("() => document.activeElement.id")
+        assert focused == "tp-status"
+        assert page.evaluate("() => document.activeElement.getAttribute('tabindex')") == "-1"
     finally:
         capture.close(page)
 

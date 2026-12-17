@@ -143,6 +143,8 @@
     ], { type: 'button', 'data-show-style': c.key });
   }
 
+  var stripWantsFocus = false;
+
   function drawStrip() {
     var slot = view.querySelector('#tp-status-slot');
     if (!slot) return;
@@ -166,7 +168,16 @@
       old.replaceChildren.apply(old, Array.prototype.slice.call(box.childNodes));
       old.setAttribute('data-said', w.title + w.sub);
     } else {
+      var held = old && old.contains(document.activeElement);
       slot.replaceChildren(box);
+      if (held) stripWantsFocus = true;
+    }
+    // The strip that says what landed takes the focus a portrait swap or its own redraw left without a home.
+    var shownStrip = slot.querySelector('.tp-status');
+    if (stripWantsFocus && shownStrip && strip.state === 'landed') {
+      stripWantsFocus = false;
+      shownStrip.tabIndex = -1;
+      shownStrip.focus({ preventScroll: true });
     }
   }
 
@@ -343,9 +354,15 @@
       drawWas();
       drawStrip();
       if (focus) {
-        // A control the new portrait lacks leaves the focus on the strip, not on whatever sits in its place.
+        // A control the new portrait lacks leaves the focus on the strip (or, with no strip, the Tell
+        // button), never on whatever sits in its place and never on the page.
         var back = hold ? fresh.querySelector(hold) : all(FOCUSABLE, fresh)[nth];
-        (back || view.querySelector('#tp-status') || fresh).focus({ preventScroll: true });
+        if (!back) {
+          back = view.querySelector('#tp-status');
+          if (back) back.tabIndex = -1;
+          else { back = view.querySelector('[data-tell]'); stripWantsFocus = true; }
+        }
+        (back || fresh).focus({ preventScroll: true });
       }
     });
   }
