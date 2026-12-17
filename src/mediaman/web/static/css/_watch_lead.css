@@ -84,8 +84,8 @@
 .watch-lead__go:focus-visible .watch-lead__pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--g-focus); }
 /* A new picture in the lead comes over the old one. */
 .watch-lead > img.is-leaving { opacity: 0; transition: opacity calc(var(--dur) * 1.8) var(--ease-out); }
+@media (hover: hover) and (prefers-reduced-motion: reduce) { .watch-lead__go:hover .watch-lead__pic { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .watch-lead__go:hover .watch-lead__pic { transform: none; }
   .watch-lead > .watch-banner__body,
   .watch-lead > img.is-leaving { transition: none; }
 }
@@ -124,10 +124,10 @@
   box-shadow: inset 0 0 0 1px var(--hair);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
-.watch-door:hover { background: var(--s2); }
+@media (hover: hover) { .watch-door:hover { background: var(--s2); } }
 .watch-door:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .watch-door__pics { position: absolute; right: 12px; top: 50%; display: flex; transform: translateY(-50%); }
-.watch-door__pics > span { width: 58px; aspect-ratio: 2 / 3; margin-left: -22px; border-radius: var(--r-sm); overflow: hidden; background: var(--s3); box-shadow: 0 0 0 1px var(--hair-strong), 0 6px 16px rgb(0 0 0 / .5); }
+.watch-door__pics > span { width: 58px; aspect-ratio: 2 / 3; margin-left: -22px; border-radius: var(--r-sm); overflow: hidden; background: var(--s3); box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card); }
 .watch-door__pics > span:nth-child(1) { transform: rotate(-6deg); }
 .watch-door__pics > span:nth-child(3) { transform: rotate(6deg); }
 .watch-door__pics img { width: 100%; height: 100%; object-fit: cover; display: block; }

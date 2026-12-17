@@ -555,7 +555,8 @@
 .rec-top__row .watch-card__title { font-size: 15px; }
 .rec-top__card .watch-card__poster { transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .rec-top__card:hover .watch-card__poster { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--hair-strong), var(--shadow-card); } }
-@media (prefers-reduced-motion: reduce) { .rec-top__card .watch-card__poster { transition: none; } .rec-top__card:hover .watch-card__poster { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .rec-top__card .watch-card__poster { transition: none; } }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) { .rec-top__card:hover .watch-card__poster { transform: none; } }
 .rec-top__more { display: flex; align-items: baseline; gap: 12px; padding: 0 var(--pad); margin: 32px 0 12px; }
 .rec-top__more-title { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
 .rec-top__more-count { margin: 0; font-size: 13px; color: var(--t3); }
@@ -563,7 +564,7 @@
 .watch-grid > .watch-card.is-in-top { display: none; }
 
 /* The rank, in the app's chip language: a small dark pill, never a numeral artwork. */
-.rec-rank { position: absolute; z-index: 2; top: 10px; left: 10px; display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: var(--r-pill); background: var(--g-tip); color: var(--t1); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1px var(--hair-strong), 0 2px 8px rgb(0 0 0 / .4); }
+.rec-rank { position: absolute; z-index: 2; top: 10px; left: 10px; display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: var(--r-pill); background: var(--g-tip); color: var(--t1); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1px var(--hair-strong); }
 .rec-rank--top { background: color-mix(in srgb, var(--purple) 34%, var(--g-tip)); color: var(--ai-pill-text); }
 .rec-top__card .watch-badge.rec-new { display: none; }
 
@@ -575,7 +576,7 @@
   overflow: hidden;
   border-radius: var(--r-lg);
   background: var(--g-solid);
-  box-shadow: 0 0 0 1px var(--g-edge), var(--g-inset), 0 30px 80px -20px rgb(0 0 0 / .8), 0 10px 30px -10px rgb(0 0 0 / .6);
+  box-shadow: 0 0 0 1px var(--g-edge), var(--g-inset), var(--shadow-card);
   opacity: 0;
   transform: scale(.82);
   transform-origin: var(--peek-ox, 50%) var(--peek-oy, 20%);
@@ -668,7 +669,7 @@
 .rec-ci-card > span:not(.ai-label) { font-size: 12px; line-height: 1.4; color: var(--t2); overflow: hidden; }
 .rec-ci-card > em { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-style: normal; font-weight: 600; color: var(--accent-text); }
 .rec-ci-card > em .ico { width: 10px; height: 10px; }
-.rec-ci-card:hover { background-color: var(--s2); }
+@media (hover: hover) { .rec-ci-card:hover { background-color: var(--s2); } }
 .rec-ci-card:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 
 /* Under the line of picks, when mediaman's picture of the person's taste has moved. */
@@ -676,5 +677,5 @@
 .rec-moved__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--purple); box-shadow: 0 0 8px color-mix(in srgb, var(--purple) 70%, transparent); }
 .rec-moved__go { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--accent-text); font: 500 13px var(--font-text); cursor: pointer; }
 .rec-moved__go .ico { width: 10px; height: 10px; }
-.rec-moved__go:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .rec-moved__go:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .rec-moved__go:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }

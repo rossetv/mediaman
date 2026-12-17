@@ -222,7 +222,7 @@
 .ck-tile:active:not(:disabled) { transform: scale(.985); }
 .ck-tile:disabled { cursor: default; opacity: .7; }
 .ck-tile__pics { position: relative; flex: none; width: 74px; height: 66px; }
-.ck-tile__pics > .ck-pp { position: absolute; top: 0; left: 0; width: 44px; box-shadow: 0 0 0 2px var(--s2), 0 4px 12px rgb(0 0 0 / .35); }
+.ck-tile__pics > .ck-pp { position: absolute; top: 0; left: 0; width: 44px; box-shadow: 0 0 0 2px var(--s2), var(--shadow-card); }
 .ck-tile__pics > .ck-pp:nth-child(1) { z-index: 3; }
 .ck-tile__pics > .ck-pp:nth-child(2) { z-index: 2; top: 3px; left: 17px; width: 40px; filter: brightness(.7); }
 .ck-tile__pics > .ck-pp:nth-child(3) { z-index: 1; top: 6px; left: 34px; width: 36px; filter: brightness(.5); }

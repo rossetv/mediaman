@@ -138,8 +138,10 @@
 .asked-way__warn { flex: none; color: var(--warning); font-weight: 600; }
 .asked-way__warn::before { content: "·"; margin-right: 6px; color: var(--t3); font-weight: 400; }
 .asked-way.is-stuck .asked-way__dot { background: var(--danger); box-shadow: none; }
-.asked-way:hover { color: var(--t2); }
-.asked-way:hover .asked-way__count { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) {
+  .asked-way:hover { color: var(--t2); }
+  .asked-way:hover .asked-way__count { text-decoration: underline; text-underline-offset: 3px; }
+}
 .asked-way:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 @media (max-width: 759.98px) { .asked-way__names { display: none; } }
 .asked-line > b { color: var(--t2); font-weight: 500; }
