@@ -623,6 +623,8 @@ const scenarios = {
       narrow: !!r.querySelector('[data-title]'),
     }));
   },
+  // A deletion's size is the whole of its sub-line; the unit must never wrap away from the number.
+  freedLine: () => open({ items: [item(1, { action: 'deleted', action_label: 'deleted', space_impact: '20.5 GB', summary: '20.5 GB' })] }).root.querySelectorAll('.hx-l2').map((l) => l.textContent),
   ownLine: () => open({ admin: false, items: [item(1), item(2, { action: 'sec:login.success', is_security: true, summary: '' })] }).root.querySelectorAll('.hx-l1').map((l) => l.textContent),
   marks: () => {
     const h = open({ search: '?q=FILM', filters: { q: 'FILM' }, items: [item(1, { line_title: '<b>a Film</b> & film' })] });

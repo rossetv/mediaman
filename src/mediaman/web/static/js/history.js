@@ -401,7 +401,7 @@
       } else if (act) {
         out.verb = act[0];
         out.kind = act[1];
-        if (item.space_impact && out.sub === item.space_impact) out.sub += ' freed';
+        if (item.space_impact && out.sub === item.space_impact) out.sub = out.sub.replace(' ', '\u00a0') + ' freed';
         out.icon = act[2];
         out.after = typeof act[3] === 'function' ? act[3](item) : act[3];
         if (item.action.indexOf('delete_root') === 0) out.object = 'delete folder';

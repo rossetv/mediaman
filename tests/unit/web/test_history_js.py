@@ -558,6 +558,10 @@ def test_each_photo_is_asked_for_at_the_size_it_is_drawn_at_three_times_over() -
     }
 
 
+def test_a_deletions_size_never_wraps_between_number_and_unit() -> None:
+    assert _run("freedLine") == ["20.5\u00a0GB freed"]
+
+
 def test_each_eviction_line_reads_as_the_approved_words_with_its_mark() -> None:
     rows = _run("evictionLines")
     assert [(r["line"], r["sub"], r["mark"], r["narrow"]) for r in rows] == [
