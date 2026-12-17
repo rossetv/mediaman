@@ -19,9 +19,12 @@ _ROW = '[data-discover-row="recommended"]'
 _TITLES = """() => [...document.querySelectorAll('[data-discover-row="recommended"] .watch-card__title')]
   .map((t) => t.textContent)"""
 
+# A sideways wheel takes the row as a person's scroll does: else, just after the page has drawn,
+# the row is still held at its start, and a jump to its end is put back before the loader sees it.
 _TO_END = """() => {
   const s = document.querySelector('[data-discover-row="recommended"] .watch-row__scroll');
   s.scrollIntoView({ block: 'center' });
+  s.dispatchEvent(new WheelEvent('wheel', { deltaX: 1, bubbles: true }));
   s.scrollLeft = s.scrollWidth;
 }"""
 

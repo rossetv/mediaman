@@ -53,6 +53,8 @@
   var IDLE_MS = 1500; // where the browser cannot say when it is idle
   var TASTE = 'profile/taste'; // What you like: the check-in, not a view of the pane
   var SETTLE_MS = 1800; // the page has drawn its rows before the check-in comes by itself
+  var HANDS_OFF_MS = 2000; // and the person has not typed, pointed or scrolled for this long
+  var RECHECK_MS = 500; // how often a check-in kept waiting looks again
 
   var admin = root.hasAttribute('data-admin');
   var panel = root.querySelector('.you__panel');
@@ -854,7 +856,9 @@
     return url + (v ? '?v=' + v[1] : '');
   }
 
+  var checkedIn = false; // once the check-in has been opened, by anyone, it is no longer due by itself
   function openCheckin(opts) {
+    checkedIn = true;
     return Promise.all([style(versioned('/static/css/_taste_checkin.css')), script(versioned('/static/js/profile-taste-checkin.js'))]).then(function () {
       return window.MMTasteCheckin ? window.MMTasteCheckin.open(opts || {}) : false;
     }, function () {
@@ -884,9 +888,19 @@
   }
 
   /* Nothing else is on show or under way: Watch as it opens, with no title, panel or dialog over it. */
+  var lastTouch = -Infinity;
+  ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart', 'touchmove', 'scroll'].forEach(function (type) {
+    window.addEventListener(type, function () { lastTouch = Date.now(); }, { passive: true, capture: true });
+  });
+
+  function typing() {
+    var el = document.activeElement;
+    return !!el && (/^(input|textarea|select)$/i.test(el.tagName) || el.isContentEditable);
+  }
+
   function quiet() {
     var here = address.location();
-    return !openNow && document.visibilityState === 'visible' && !document.querySelector('dialog[open]') &&
+    return !openNow && !typing() && Date.now() - lastTouch >= HANDS_OFF_MS && document.visibilityState === 'visible' && !document.querySelector('dialog[open]') &&
       here.pathname === '/' && !here.search && !here.hash;
   }
 
@@ -896,7 +910,14 @@
     if (taste.state === 'moved') tasteDot(true);
     document.addEventListener('mm:taste-seen', function () { tasteDot(false); });
     if (!taste.auto_open) return;
-    function later() { setTimeout(function () { if (quiet()) openCheckin({ from: 'auto' }); }, SETTLE_MS); }
+    function look() {
+      if (checkedIn) return;
+      if (document.visibilityState !== 'visible') {
+        document.addEventListener('visibilitychange', look, { once: true });
+      } else if (quiet()) openCheckin({ from: 'auto' });
+      else setTimeout(look, RECHECK_MS);
+    }
+    function later() { setTimeout(look, SETTLE_MS); }
     if (document.readyState === 'complete') later();
     else window.addEventListener('load', later, { once: true });
   })();
