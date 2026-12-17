@@ -221,7 +221,7 @@
     h += lineHTML();
     var off = data.updating ? ' disabled' : '';
     if (lanes.length) {
-      h += '<section class="ck-ov__styles" aria-labelledby="ck-ov-styles"><div class="ck-ov__head"><h3 class="ck-ov__h" id="ck-ov-styles">Your styles</h3><p class="ck-ov__sub">' + (data.updating ? 'Your taste is being updated. You can check in on a style once it is done.' : 'Press one to check in on it.') + '</p></div>' +
+      h += '<section class="ck-ov__styles" aria-labelledby="ck-ov-styles"><div class="ck-ov__head"><h3 class="ck-ov__h" id="ck-ov-styles">Your styles</h3><p class="ck-ov__sub">' + (data.updating ? 'Styles open for a check-in once the new portrait is here.' : 'Press one to check in on it.') + '</p></div>' +
         '<div class="ck-ov__bar" aria-hidden="true">' + lanes.map(function (l, i) {
           return '<span style="flex: ' + Math.max(1, l.share || 1) + ' 1 0; opacity: ' + (SHADES[i] || 20) / 100 + '"></span>';
         }).join('') + '</div><ul class="ck-ov__grid">' + lanes.map(function (l, i) {
@@ -923,7 +923,7 @@
         back.focus({ preventScroll: true });
         // A focus the page is not showing is no focus: bring it in, gently.
         var r = back.getBoundingClientRect();
-        if (r.top < 0 || r.bottom > window.innerHeight) back.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
+        if (r.top < 0 || r.bottom > window.innerHeight) back.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
       }
       if (then) then();
     }, calm.matches ? 0 : OUT_MS);
