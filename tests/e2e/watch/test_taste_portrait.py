@@ -275,3 +275,32 @@ def test_a_style_whose_name_wraps_in_the_mix_keeps_its_swatch_on_its_first_line(
         assert abs(swatch["y"] + swatch["height"] / 2 - middle) < 2
     finally:
         capture.close(page)
+
+
+# Whether the focused press, outside the line held at the foot of the view, sits under it.
+_UNDER_DOCK = """() => {
+  const a = document.activeElement, dock = document.querySelector('.tp-dock:not([hidden])');
+  if (!dock || dock.contains(a)) return null;
+  const r = a.getBoundingClientRect(), d = dock.querySelector('.tp-tell__box').getBoundingClientRect();
+  return r.bottom > d.top && r.top < d.bottom && r.right > d.left && r.left < d.right
+    ? (a.getAttribute('aria-label') || a.textContent).trim() : null;
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_press_reached_by_the_keyboard_is_never_left_under_the_line_to_tell_mediaman(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1280", "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        expect(view.locator(".tp-dock")).to_be_visible()
+        hidden = []
+        for _ in range(30):
+            page.keyboard.press("Tab")
+            if page.evaluate("() => document.activeElement.matches('.tp-tell__in')"):
+                break
+            hidden.append(page.evaluate(_UNDER_DOCK))
+        assert [h for h in hidden if h] == []
+    finally:
+        capture.close(page)

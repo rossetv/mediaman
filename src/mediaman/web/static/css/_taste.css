@@ -237,6 +237,8 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 .tp-ghost.is-writing .tp-ghost__lane:nth-of-type(3) .skel::after { animation-delay: .36s; }
 
 /* The line to talk back on, held at the foot of the view: shut, one field; open, the exchanges over it. */
+/* What the keyboard or a scroll brings into view stops above the line, not under it. */
+.you-view[data-view="profile/taste"] { scroll-padding-bottom: 96px; }
 .tp-dock { position: sticky; z-index: 5; bottom: 14px; width: min(720px, 100%); margin: auto auto 0; padding-top: 12px; }
 .tp-dock[hidden] { display: none; }
 .tp-dock__glass {
