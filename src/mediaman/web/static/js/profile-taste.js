@@ -902,7 +902,7 @@
     sync();
   })();
 
-  /* ── A change made elsewhere: the check-in, or another tab's ── */
+  /* ── A change made elsewhere: the check-in's ── */
 
   /* Read again whole: where each style stands, the note, the chat and the answers left, and a
      rewrite started there followed as this page's own. */
