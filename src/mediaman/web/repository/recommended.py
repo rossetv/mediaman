@@ -106,8 +106,8 @@ def group_into_batches(
 
     *levels* are the person's ratings, and *seen* the titles they marked watched. The grouping
     of the earlier batches does not depend on them, so that a row read in parts stays whole when
-    a title is rated or marked in between: a batch may be left with no items, and the first with
-    some is named as the latest.
+    a title is rated or marked in between: a batch may be left with no items, and the row starts
+    at the first with some.
     """
     groups: OrderedDict[str, dict[str, list[dict[str, object]]]] = OrderedDict()
     for row in recommendations:
