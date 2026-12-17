@@ -617,12 +617,18 @@
     if (typeof text === 'string') box.setSelectionRange(box.value.length, box.value.length);
   }
 
-  function closeDock() {
+  /* Shut, the keyboard goes to the button that opens it again (or to opts.to), never to the box,
+     whose focus would open it at once. opts.mine: shut by its own button, which Safari leaves
+     unfocused when pressed. opts.keepBox: words being typed keep their place. */
+  function closeDock(opts) {
     if (!dock || !dock.classList.contains('is-open')) return;
-    var inside = dock.contains(document.activeElement);
+    opts = opts || {};
+    var at = document.activeElement;
     dock.classList.remove('is-open');
-    if (inside) box.focus({ preventScroll: true });
-    if (inside) box.blur();
+    if (!opts.mine && (!at || !dock.contains(at) || (opts.keepBox && at === box))) return;
+    var to = opts.to || view.querySelector('.tp-hero [data-tell]') || view.querySelector('#tp-words [data-tell]');
+    if (to) to.focus({ preventScroll: true });
+    else if (at && dock.contains(at)) at.blur();
   }
 
   /* The AI cannot talk: the line goes, the note can be written by hand instead. */
@@ -769,7 +775,7 @@
     all('.tp-tell__eg', dock).forEach(function (b) {
       b.addEventListener('click', function () { setBox(b.textContent); box.focus({ preventScroll: true }); });
     });
-    dock.querySelector('.tp-dock__x').addEventListener('click', closeDock);
+    dock.querySelector('.tp-dock__x').addEventListener('click', function () { closeDock({ mine: true }); });
     // Escape shuts the line first; the pane's own Escape waits for a key nothing took.
     dock.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && dock.classList.contains('is-open')) { e.preventDefault(); closeDock(); }
@@ -840,7 +846,12 @@
     var tell = t.closest('[data-tell]');
     if (tell) { openDock(tell.getAttribute('data-tell') || undefined); return; }
     var show = t.closest('[data-show-style]');
-    if (show) { if (view.clientWidth < 820) closeDock(); flash(show.getAttribute('data-show-style')); return; }
+    if (show) {
+      var key = show.getAttribute('data-show-style');
+      if (view.clientWidth < 820) closeDock({ to: view.querySelector('[data-style="' + key + '"] [data-steer]') });
+      flash(key);
+      return;
+    }
     var mix = t.closest('[data-mix]');
     if (mix) { flash(mix.getAttribute('data-mix')); return; }
     if (t.closest('[data-status-x]')) { setStrip(null); return; }

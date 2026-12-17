@@ -406,6 +406,35 @@ def test_a_message_sent_with_enter_is_answered_with_what_it_changed(
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("by", ["mouse", "keyboard"])
+def test_the_line_s_close_button_shuts_it_and_gives_the_keyboard_to_the_banner_s_tell(
+    browser: Any, watch_state: WatchApp, by: str
+) -> None:
+    page, _stub = _open(browser, watch_state, "1280")
+    try:
+        dock = page.locator("#taste-dock")
+        page.click("#taste-tell-in")
+        expect(dock).to_have_class("tp-dock is-open")
+        close = dock.get_by_role("button", name="Close the conversation")
+        expect(close).to_be_visible()
+        if by == "mouse":
+            close.click()
+        else:
+            # Back past the examples to the close button, as a keyboard reaches it.
+            for _ in range(8):
+                page.keyboard.press("Shift+Tab")
+                if page.evaluate("() => document.activeElement.classList.contains('tp-dock__x')"):
+                    break
+            expect(close).to_be_focused()
+            page.keyboard.press("Enter")
+        page.wait_for_timeout(300)
+        expect(dock).to_have_class("tp-dock")
+        expect(page.locator(f"{_VIEW} .tp-hero [data-tell]")).to_be_focused()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_a_message_whose_rewrite_is_put_off_says_why_and_when_the_next_can_run(
     browser: Any, watch_state: WatchApp
 ) -> None:
