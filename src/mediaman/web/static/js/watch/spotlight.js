@@ -30,8 +30,12 @@
   var MOST = 5;
   var SWIPE_PX = 48;
   var IMG_SIZE_RE = /^(\/api\/watch\/img\/tmdb\/)w[0-9]+\//;
-  // The strip's pictures are drawn about 105 px wide: w185 is ample at twice the density.
+  // The strip's pictures are drawn 72 px wide on a desktop, which w185 serves at twice the density;
+  // on a phone and a tablet they follow the screen's width (the calc()s are fitted to the CSS's
+  // grid and padding), and from about 700 px at twice the density it takes w342.
   var THUMB_SIZE = 'w185';
+  var THUMB_SIZE_LARGE = 'w342';
+  var THUMB_SIZES = '(max-width: 599.98px) calc(20vw - 23px), (max-width: 1199.98px) calc(18.5vw - 38px), 72px';
   var PHONE = '(max-width: 599.98px)';
   // How much of it must be in view for it to turn by itself.
   var IN_VIEW = 0.35;
@@ -337,9 +341,17 @@
       img.setAttribute('alt', '');
       img.setAttribute('decoding', 'async');
       img.setAttribute('data-broken-on-error', '');
-      var small = tall && sized(tall, THUMB_SIZE);
-      if (phone) phone.setAttribute('srcset', small);
-      img.setAttribute('src', wide ? sized(wide, THUMB_SIZE) : small);
+      var set = function (src) {
+        return sized(src, THUMB_SIZE) + ' 185w, ' + sized(src, THUMB_SIZE_LARGE) + ' 342w';
+      };
+      if (phone) {
+        phone.setAttribute('srcset', set(tall));
+        phone.setAttribute('sizes', THUMB_SIZES);
+      }
+      var main = wide || tall;
+      img.setAttribute('srcset', set(main));
+      img.setAttribute('sizes', THUMB_SIZES);
+      img.setAttribute('src', sized(main, THUMB_SIZE));
     }
     var words = t.appendChild(el('span', 'rec-spot__words'));
     words.appendChild(el('span', 'rec-spot__name', item.title));
