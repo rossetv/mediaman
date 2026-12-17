@@ -306,6 +306,10 @@ def test_while_a_rewrite_runs_the_overview_says_so_and_refresh_waits_for_it(
         expect(dialog.locator("[data-ck-line]")).to_contain_text("Rewriting your portrait")
         expect(dialog.get_by_role("button", name="Refresh taste")).to_be_disabled()
         expect(dialog.locator(".ck-tile").first).to_be_disabled()
+        # Every style is shut, so the line over them does not ask for a press.
+        sub = dialog.locator(".ck-ov__sub")
+        expect(sub).to_contain_text("being updated")
+        expect(sub).not_to_contain_text("Press one")
     finally:
         capture.close(page)
 
@@ -788,6 +792,37 @@ def test_one_opened_by_hand_and_closed_does_not_come_by_itself_afterwards(
         capture.close(page)
 
 
+def _on_screen(page: Any, selector: str) -> bool:
+    """Whether *selector* lies wholly in the viewport once its scroll has settled."""
+    page.wait_for_timeout(100)
+    return page.evaluate(
+        """(s) => { const r = document.querySelector(s).getBoundingClientRect();
+        return r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1; }""",
+        selector,
+    )
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("size", ["402", "1440"])
+def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_focus_on_screen(
+    browser: Any, watch_state: WatchApp, size: str
+) -> None:
+    taste_data.forget(watch_state, "amy")
+    with taste_data.db(watch_state) as conn:
+        conn.execute("DELETE FROM user_picks WHERE username = 'amy'")
+    page = context(browser, watch_state, size).new_page()
+    _knowing(page)
+    try:
+        _watch(page, watch_state)
+        expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        expect(page.locator(".rec-ci__start")).to_be_focused()
+        assert _on_screen(page, ".rec-ci__start")
+    finally:
+        capture.close(page)
+
+
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_waiting(
     browser: Any, watch_state: WatchApp
@@ -807,6 +842,7 @@ def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_wai
         expect(page.locator(".rec-ci")).to_be_visible()
         # The keyboard is left where it waits, not at the top of the page.
         expect(page.locator(".rec-ci__start")).to_be_focused()
+        assert _on_screen(page, ".rec-ci__start")
         assert _invite(watch_state) == (_invite(watch_state)[0], None)
         assert _invite(watch_state)[0] is not None
 

@@ -989,7 +989,7 @@
     kick.appendChild(core.aiLabel('AI picks'));
     var title = body.appendChild(el('h3', 'rec-ci__title', 'Let mediaman get to know you'));
     title.id = 'rec-ci-title';
-    body.appendChild(el('p', 'rec-ci__text', 'Four quick cards, about a minute. Your own picks start here, from what you say.'));
+    body.appendChild(el('p', 'rec-ci__text', 'A few quick cards, about a minute. Your own picks start here, from what you say.'));
     var start = el('button', 'btn btn--lg watch-btn--play rec-ci__start', 'Get started');
     start.type = 'button';
     start.setAttribute('data-taste-checkin', '');
@@ -1090,7 +1090,7 @@
     if (invite.state === 'moved') line.after(movedStrip());
     else if (invite.state === 'unknown') {
       line.after(tasteStrip('learning', 'mediaman is still getting to know you.',
-        'Four quick cards, about a minute, and your picks fit better.', 'Get to know you'));
+        'A few quick cards, about a minute, and your picks fit better.', 'Get to know you'));
     }
   }
 
