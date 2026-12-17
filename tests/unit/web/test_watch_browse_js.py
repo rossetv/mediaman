@@ -235,6 +235,19 @@ def test_answers_whose_picks_were_held_say_where_they_stand_in_the_invitation_s_
     ]
 
 
+def test_answers_owed_picks_have_them_made_on_the_row_without_being_asked_again() -> None:
+    out = _run("owedPicks")
+    made = out["made"]
+    assert made["posts"] == ["POST /api/account/taste/picks"]
+    assert (made["making"], made["invitation"], made["offers"]) == (True, 0, 0)
+    assert made["after"] == 1
+    held = out["held"]
+    assert (held["making"], held["invitation"], held["offers"]) == (False, 0, 0)
+    assert held["says"] == (
+        "No picks yet. Your answers are kept. New picks can’t be made for you just now."
+    )
+
+
 def test_the_row_has_one_refresh_the_person_s_own_for_everyone_and_no_menu_of_batches() -> None:
     assert _run("tools") == [[0, ["Refresh my picks"], []]] * 3
 

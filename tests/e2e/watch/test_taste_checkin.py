@@ -1018,6 +1018,36 @@ def test_answered_from_the_invitation_the_focus_goes_to_recommended_where_it_sto
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_answers_given_while_picks_were_held_make_them_once_the_hold_has_passed(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    _unknown_without_picks(watch_state)
+    with taste_data.db(watch_state) as conn:
+        conn.execute(
+            "INSERT INTO user_style_choices (user_id, key, name, anchors, choice, chosen_at)"
+            " SELECT id, 'comedy', 'Comedy', '[]', 1, ? FROM admin_users WHERE username = 'amy'",
+            (lib.NOW,),
+        )
+    page = context(browser, watch_state, "1440").new_page()
+    try:
+        _watch(page, watch_state)
+        expect(page.locator(".rec-making")).to_be_visible(timeout=8000)
+        expect(page.locator(".rec-ci, .rec-strip")).to_have_count(0)
+        made = []
+        for _ in range(50):
+            with taste_data.db(watch_state) as conn:
+                made = conn.execute(
+                    "SELECT reason FROM user_picks WHERE username = 'amy'"
+                ).fetchall()
+            if made:
+                break
+            page.wait_for_timeout(100)
+        assert [r[0] for r in made] == ["Because you put Comedy on."]
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_closed_from_the_moved_strip_the_focus_goes_to_recommended_s_what_you_like(
     browser: Any, watch_state: WatchApp
 ) -> None:

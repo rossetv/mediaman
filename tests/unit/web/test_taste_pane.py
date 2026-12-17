@@ -758,6 +758,7 @@ def test_someone_who_answered_the_cards_is_not_invited_again(
 ):
     authed_client(app, conn, username="amy")
     uid = _uid(conn, "amy")
+    insert_user_pick(conn, "amy", title="Salt Harbour", tmdb_id=11)
     if portrait:
         _give_portrait(conn, "amy")
     _plays(conn, "amy", 2)
@@ -1045,3 +1046,48 @@ def test_answers_while_a_run_for_the_person_goes_start_no_second_one_and_picks_s
     _wait_for_picks()
 
     assert (resp.json()["picks"], made) == (True, [])
+
+
+def test_answers_whose_hold_has_passed_with_no_picks_yet_are_owed_picks(app, authed_client, conn):
+    authed_client(app, conn, username="amy")
+    uid = _uid(conn, "amy")
+    _plays(conn, "amy", 2)
+    set_choice(conn, uid, "comedy", "Comedy", (), 1, now_utc())
+
+    assert taste_route.taste_invite(conn, uid) == {"state": "owed", "auto_open": False}
+
+
+def test_picks_owed_from_earlier_answers_are_made_by_the_answers_rules(
+    app, authed_client, conn, made
+):
+    client = authed_client(app, conn, username="amy")
+    uid = _uid(conn, "amy")
+
+    refused = client.post("/api/account/taste/picks")
+    assert (refused.status_code, made) == (409, [])
+
+    set_choice(conn, uid, "comedy", "Comedy", (), 1, now_utc())
+    resp = client.post("/api/account/taste/picks")
+    _wait_for_picks()
+
+    assert resp.json() == {"ok": True, "picks": True, "held": None}
+    assert made == [uid]
+
+
+def test_picks_owed_while_a_hold_stands_again_start_nothing_and_say_until_when(
+    app, authed_client, conn, made
+):
+    client = authed_client(app, conn, username="amy")
+    set_choice(conn, _uid(conn, "amy"), "comedy", "Comedy", (), 1, now_utc())
+    at = (now_utc() - timedelta(hours=1)).isoformat()
+    conn.execute(
+        "INSERT INTO user_pick_runs (username, requested_by, started_at, finished_at, status)"
+        " VALUES ('amy', 'person', ?, ?, 'done')",
+        (at, at),
+    )
+    conn.commit()
+
+    body = client.post("/api/account/taste/picks").json()
+    _wait_for_picks()
+
+    assert (body["picks"], body["held"]["reason"], made) == (False, "wait", [])

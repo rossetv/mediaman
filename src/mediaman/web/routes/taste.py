@@ -27,7 +27,7 @@ from mediaman.services.ai.call import key_state
 from mediaman.services.infra import get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.client import OpenAIUnavailable
-from mediaman.services.openai.recommendations import personal
+from mediaman.services.openai.recommendations import personal, user_picks
 from mediaman.services.openai.recommendations.history_digest import NOTE_MAX_LEN
 from mediaman.services.openai.recommendations.pick_outcomes import record_open
 from mediaman.services.openai.recommendations.plays import marked_titles, person_plays
@@ -535,7 +535,8 @@ def taste_invite(
     """What Watch says to the person of their taste. ``state`` "unknown": mediaman has no
     portrait of them, or fewer than five titles they played, and they have not answered the
     cards; "held": they answered them, but picks may not be made for them yet, which ``held``
-    says ({reason, until}); "moved": a scan rewrote their portrait since they last looked it
+    says ({reason, until}); "owed": they answered them and have no picks of their own, which
+    may be made from the answers now (POST /api/account/taste/picks); "moved": a scan rewrote their portrait since they last looked it
     over; else None, as when the AI is switched off, has no key that works (checked when
     *secret_key* is given) or its month's spending is used, or they put the invitation aside
     lately. ``auto_open``: the check-in opens by itself for someone with no portrait and too
@@ -555,7 +556,8 @@ def taste_invite(
         if _answered_cards(conn, user_id, stored):
             state = _picks_held(conn, username, now)
             if state.reason in (None, "running"):
-                return {"state": None, "auto_open": False}
+                owed = not user_picks.fetch_picks(conn, username, latest_only=True)
+                return {"state": "owed" if owed else None, "auto_open": False}
             held = {"reason": state.reason, "until": state.next_available_at}
             return {"state": "held", "auto_open": False, "held": held}
         later = row["taste_invite_later_until"]
@@ -719,19 +721,46 @@ def api_taste_answers(
     if note:
         keep_note(request, conn, username, note)
     answered = bool(kinds or nope or loved or note)
-    picks, held = False, None
-    if answered and not personal.has_enough_plays(conn, username) and not _ai_off(request, conn):
-        state = _picks_held(conn, username, now)
-        if state.reason in (None, "running"):
-            picks = True
-        else:
-            held = {"reason": state.reason, "until": state.next_available_at}
-        # A run already going for them is not started twice.
-        if state.reason is None:
-            threading.Thread(
-                target=_make_own_picks,
-                args=(request.app.state.db_path, request.app.state.config.secret_key, user_id),
-                name="taste-own-picks",
-                daemon=True,
-            ).start()
+    picks, held = (
+        _picks_from_answers(request, conn, username, user_id) if answered else (False, None)
+    )
     return respond_ok({"answered": answered, "picks": picks, "held": held})
+
+
+def _picks_from_answers(
+    request: Request, conn: sqlite3.Connection, username: str, user_id: int
+) -> tuple[bool, dict[str, object] | None]:
+    """Start making the picks of someone who played too little for them from what they
+    answered, away from the request: whether picks are on their way, and when none may be made
+    yet, why and until when. Nothing starts when the AI is off or they play enough already."""
+    if personal.has_enough_plays(conn, username) or _ai_off(request, conn):
+        return False, None
+    state = _picks_held(conn, username, now_utc())
+    if state.reason not in (None, "running"):
+        return False, {"reason": state.reason, "until": state.next_available_at}
+    # A run already going for them is not started twice.
+    if state.reason is None:
+        threading.Thread(
+            target=_make_own_picks,
+            args=(request.app.state.db_path, request.app.state.config.secret_key, user_id),
+            name="taste-own-picks",
+            daemon=True,
+        ).start()
+    return True, None
+
+
+@router.post("/api/account/taste/picks")
+def api_taste_picks(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
+    """Make the person's picks from the answers they gave earlier, once a hold on them has
+    passed, by the answers' own rules; ``picks`` False, with ``held``, when none may be made."""
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    if user_id is None:
+        return not_found()
+    refused = of_another(request, user_id, username)
+    if refused is not None:
+        return refused
+    if not _answered_cards(conn, user_id, read_portrait(conn, username)):
+        return respond_err("not_answered", status=409)
+    picks, held = _picks_from_answers(request, conn, username, user_id)
+    return respond_ok({"picks": picks, "held": held})

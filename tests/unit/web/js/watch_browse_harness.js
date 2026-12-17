@@ -830,6 +830,33 @@ const scenarios = {
     return out;
   },
 
+  // Answers whose hold has passed with no picks made yet: the row makes them from those answers,
+  // showing them being made, and asks for no new answers; held again, it says until when.
+  async owedPicks() {
+    const at = async (answer) => {
+      let asks = 0;
+      const p = load({ items: [], batches: [], invite: { state: 'owed' }, checkin: true, routes: {
+        'POST /api/account/taste/picks': answer,
+        'GET /api/watch/recommended': () => {
+          asks += 1;
+          return Promise.resolve(asks > 1 ? recommended({ items: [pick('pick-1')] }) : recommended({ items: [], batches: [] }));
+        } } });
+      await settle();
+      const row = rec(p.doc);
+      const out = { posts: p.calls.filter((c) => c.startsWith('POST')), making: row.classList.contains('rec-making'),
+        invitation: p.doc.querySelectorAll('.rec-ci, .rec-strip').length, offers: row.querySelectorAll('[data-taste-checkin]').length,
+        says: text(row.querySelector('.watch-row__note')) };
+      p.timers.splice(0).forEach((t) => t.fn());
+      await settle();
+      out.after = rec(p.doc).querySelectorAll('.watch-card').length;
+      return out;
+    };
+    return {
+      made: await at(() => Promise.resolve({ picks: true, held: null })),
+      held: await at(() => Promise.resolve({ picks: false, held: { reason: 'off', until: null } })),
+    };
+  },
+
   // The tools of the row and every Refresh in it.
   async tools() {
     const at = async (opts) => {

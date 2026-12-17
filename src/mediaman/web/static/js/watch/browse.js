@@ -25,6 +25,7 @@
   var INVITE_URL = '/api/account/taste/invite';
   var SEEN_URL = '/api/account/taste/seen';
   var PORTRAIT_URL = '/api/account/taste/portrait';
+  var OWED_URL = '/api/account/taste/picks';
   var SETTINGS_HREF = '/settings#setg-general';
   var NO_KEY = 'New ones need an OpenAI key, set in Settings.';
   var NO_CLAUDE_KEY = 'New ones need a Claude key, set in Settings.';
@@ -958,7 +959,7 @@
 
   /* ── The check-in, in Recommended's place ── */
 
-  var invite = null; // page_data.taste_invite: { state: 'unknown' | 'held' | 'moved' | null, held }
+  var invite = null; // page_data.taste_invite: { state: 'unknown' | 'held' | 'owed' | 'moved' | null, held }
   var WHAT_YOU_LIKE = 'What you like';
 
   function checkIn(from) { if (window.MMTaste) window.MMTaste.openCheckin({ from: from || 'invite' }); }
@@ -1128,6 +1129,11 @@
   /* The Recommended row for *payload*; null when a viewer has it switched off. */
   function recSection(payload, fan) {
     if (!payload.enabled && !isAdmin) return null;
+    if (payload.enabled && !(payload.items || []).length && invite && invite.state === 'owed') {
+      invite = null;
+      rec = null;
+      return owedPicks(payload);
+    }
     if (payload.enabled && !(payload.items || []).length && invite && invite.state === 'unknown' && window.MMTaste) {
       rec = null;
       return invitation(fan || fanOf(toArray(document.querySelectorAll('[data-discover-row="trending"]'))));
@@ -1379,6 +1385,27 @@
       skel.appendChild(el('span', 'skel skel--line'));
     }
     return section;
+  }
+
+  /* Picks owed from answers given while a hold stood, which has passed: made now from those
+     answers, the row showing them being made; held again, the row says until when. */
+  function owedPicks(payload) {
+    var row = makingRow();
+    function back() {
+      var section = recSection(payload);
+      if (!row.isConnected) return;
+      if (!section) { row.remove(); return; }
+      core.swap(row, section);
+      startRows(section);
+    }
+    MM.api.post(OWED_URL, {}).then(function (r) {
+      if (r && r.picks) { awaitPicks(0); return; }
+      if (r && r.held) invite = { state: 'held', held: r.held };
+      back();
+    }, function (err) {
+      if (!loggedOut(err)) back();
+    });
+    return row;
   }
 
   // Soon, then less often: picks take a minute or two to make, and the last ask is ~6 minutes on.
