@@ -182,7 +182,10 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 {% call row("28px 24px 44px") -%}
 <div style="border-top:1px solid {{ hair }};padding-top:28px">{{ pill(week.links.home,"Open mediaman",grey,"#ffffff") }}</div>
 <div style="padding-top:22px;{{ ts(12,18,t3) }}">You get this because the weekly email is on for your account.</div>
-<div style="{{ ts(12,18,t3) }}"><a href="{{ week.links.settings }}" target="_blank" style="display:inline-block;padding:12px 0;color:{{ link }};text-decoration:none">Notification settings</a><span aria-hidden="true"> &nbsp;·&nbsp; </span><a href="{{ week.links.unsubscribe }}" target="_blank" style="display:inline-block;padding:12px 0;color:{{ link }};text-decoration:none">Unsubscribe</a></div>
+<div style="{{ ts(12,18,t3) }}">
+{%- if week.links.settings %}<a href="{{ week.links.settings }}" target="_blank" style="display:inline-block;padding:12px 0;color:{{ link }};text-decoration:none">Notification settings</a>{% endif %}
+{%- if week.links.settings and week.links.unsubscribe %}<span aria-hidden="true"> &nbsp;·&nbsp; </span>{% endif %}
+{%- if week.links.unsubscribe %}<a href="{{ week.links.unsubscribe }}" target="_blank" style="display:inline-block;padding:12px 0;color:{{ link }};text-decoration:none">Unsubscribe</a>{% endif %}</div>
 {%- endcall %}
 </table>
 <!--[if mso]></td></tr></table><![endif]-->

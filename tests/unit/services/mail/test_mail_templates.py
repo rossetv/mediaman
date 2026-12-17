@@ -394,3 +394,12 @@ def test_the_weekly_mail_lists_nothing_evicted_and_no_storage() -> None:
     text = re.sub(r"<[^>]+>", " ", _newsletter()).lower()
 
     assert "evicted" not in text and "storage" not in text
+
+
+def test_an_address_with_no_account_gets_no_settings_link_and_no_empty_link() -> None:
+    week = _week()
+    html = _render(replace(week, links=replace(week.links, settings="", taste="")))
+
+    assert 'href=""' not in html
+    assert "Notification settings" not in html
+    assert 'href="https://example/unsubscribe?token=t"' in html
