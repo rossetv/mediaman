@@ -90,7 +90,7 @@ def test_storage_the_meter_opens_the_panel_on_what_is_available(
     page = _open(browser, watch_state, viewport, reduced)
     try:
         assert page.get_attribute(".space-meter", "aria-label") == (
-            "Storage: 1.17 TB available of 1.6 TB: 45 GB free and 1.16 TB reclaimable"
+            "Storage: 1.17\u00a0TB available of 1.6\u00a0TB: 45\u00a0GB free and 1.16\u00a0TB reclaimable"
         )
         taken = capture.step_frames(
             page,
@@ -458,7 +458,7 @@ def test_storage_figures_roll_one_above_the_other_as_a_kind_opens_changes_and_cl
         assert any(f["free"] for f in rec) == (way != "kind"), "the Free tile rolls with the others"
         capture.settle(page)
         free = page.inner_text(".space-stat[data-part='free'] .space-count")
-        assert free == ("—" if way != "back" else "45 GB")
+        assert free == ("—" if way != "back" else "45\u00a0GB")
     finally:
         capture.close(page)
 

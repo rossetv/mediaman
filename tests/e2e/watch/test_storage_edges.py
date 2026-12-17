@@ -354,12 +354,12 @@ def test_storage_hundreds_of_tb_keep_three_figures_and_the_phone_s_meter_keeps_i
     page = _open(browser, watch_state, "390", stats=_huge)
     try:
         figure = page.locator(".wbar .space-meter .space-count")
-        assert figure.is_visible() and figure.inner_text() == "175 TB"
+        assert figure.is_visible() and figure.inner_text() == "175\u00a0TB"
         _panel(page)
         fig = " ".join(page.inner_text(".space-fig__one.is-on .space-fig__n").split())
         assert fig == "175 TB available of 240 TB", fig
         sizes = page.locator(".space-cat__size > .space-count").all_inner_texts()
-        assert sizes[:2] == ["88.5 TB", "105 TB"], sizes
+        assert sizes[:2] == ["88.5\u00a0TB", "105\u00a0TB"], sizes
     finally:
         capture.close(page)
 
@@ -376,7 +376,9 @@ def test_storage_a_disk_that_cannot_be_read_is_left_out_of_the_bar_as_of_the_tot
         )
         # TV and Anime lie on the disk that cannot be read, which the total of 700 GB leaves out.
         assert parts == ["movie", "other", "free"], parts
-        assert page.inner_text(".space-cat[data-k='free'] small") == "Each disk keeps 20 GB free"
+        assert (
+            page.inner_text(".space-cat[data-k='free'] small") == "Each disk keeps 20\u00a0GB free"
+        )
     finally:
         capture.close(page)
 
