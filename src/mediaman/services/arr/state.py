@@ -308,19 +308,24 @@ def download_state(
     media_type: str, tmdb_id: int, caches: ArrCaches
 ) -> tuple[str | None, int | None]:
     """(download state, percent done) of an item, as every page and the newsletter say it: the
-    percent only while queued or downloading, and one in the queue that Radarr or Sonarr will not
-    bring in without a person needs attention, not downloading."""
+    percent only while queued or downloading, one in the queue that Radarr or Sonarr will not
+    bring in without a person needs attention, and one whose queue entries all wait their turn
+    is queued, as the Downloads page says, not downloading."""
     state = compute_download_state(media_type, tmdb_id, caches)
     if state not in (ACTION_QUEUED, ACTION_DOWNLOADING):
         return state, None
     if media_type == "movie":
         progress = caches.get("radarr_queue_progress", {})
         held = caches.get("radarr_queue_attention", set())
+        waiting = caches.get("radarr_queue_waiting", set())
     else:
         progress = caches.get("sonarr_queue_progress", {})
         held = caches.get("sonarr_queue_attention", set())
+        waiting = caches.get("sonarr_queue_waiting", set())
     if state == ACTION_DOWNLOADING and tmdb_id in held:
         return ACTION_NEEDS_ATTENTION, None
+    if state == ACTION_DOWNLOADING and tmdb_id in waiting:
+        state = ACTION_QUEUED
     return state, progress.get(tmdb_id, 0)
 
 

@@ -205,9 +205,6 @@ def _step_of(e: lib.Evicted, arr: ArrView | None) -> tuple[AgainStep, int | None
         return again_step(e.asked, None, None)
     if e.season_number is None:
         state, pct = arr.state("movie", e.tmdb_id) if e.tmdb_id else (None, None)
-        # Radarr counts as downloading what waits its turn; Downloads says it is queued.
-        if state == "downloading" and e.tmdb_id in arr.caches.get("radarr_queue_waiting", ()):
-            state = "queued"
         return again_step(e.asked, state, pct)
     seasons = arr.show_seasons(e.tmdb_id, e.tvdb_id, {})
     held = seasons.states.get(e.season_number) if seasons else None

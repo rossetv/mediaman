@@ -1217,15 +1217,6 @@ def _title_of_fields(
         )
     if library_ref is None and can_download(conn, secret)["movie" if kind == "movie" else "show"]:
         state, pct = arr.state(kind, tmdb_id)
-        # Radarr and Sonarr count as downloading what waits its turn. Any title whose queue
-        # entries all wait reads queued, as the Downloads page says, with or without an eviction.
-        waiting: set[int] = (
-            arr.caches.get("radarr_queue_waiting", set())
-            if kind == "movie"
-            else arr.caches.get("sonarr_queue_waiting", set())
-        )
-        if state == "downloading" and tmdb_id in waiting:
-            state = "queued"
         if (out["evicted"] or out["evicted_seasons"]) and state in (
             ACTION_IN_LIBRARY,
             ACTION_PARTIAL,

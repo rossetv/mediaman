@@ -11,6 +11,7 @@ from mediaman.services.arr.state import (
     ExistingMovieError,
     add_or_remonitor_movie,
     compute_download_state,
+    download_state,
 )
 from mediaman.services.infra import SafeHTTPError
 
@@ -418,6 +419,18 @@ def test_a_movie_whose_only_download_brings_nothing_is_not_downloading():
     states = [compute_download_state("movie", n, caches) for n in (1, 2, 3, 4)]
     assert states == ["queued", "queued", "queued", "downloading"]
     assert caches["radarr_queue_progress"] == {4: 40}
+
+
+def test_a_download_still_waiting_its_turn_reads_queued_not_downloading_at_nought():
+    radarr = MagicMock()
+    radarr.get_movies.return_value = [{"tmdbId": n, "monitored": True} for n in (1, 2)]
+    radarr.get_queue.return_value = [
+        {"movie": {"tmdbId": 1}, "size": 100, "sizeleft": 100, "status": "queued"},
+        {"movie": {"tmdbId": 2}, "size": 100, "sizeleft": 60, "status": "downloading"},
+    ]
+    caches = {**build_radarr_cache(radarr), **build_sonarr_cache(None)}
+    assert download_state("movie", 1, caches) == ("queued", 0)
+    assert download_state("movie", 2, caches) == ("downloading", 40)
 
 
 def test_a_finished_download_that_reports_no_size_is_downloading():
