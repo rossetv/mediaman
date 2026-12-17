@@ -115,19 +115,23 @@ def test_it_is_named_a_carousel_and_each_pick_its_place_among_them() -> None:
     assert out["kicker"] == "Top pick1 of 3"
 
 
-def test_the_first_picture_comes_alone_then_small_ones_and_each_other_as_its_turn_nears() -> None:
+def test_the_first_picture_comes_with_the_small_ones_and_each_other_as_its_turn_nears() -> None:
     out = _run("pictures")
 
     big = [f"/api/watch/img/tmdb/w1280/w{n}.jpg" for n in (1, 2, 3, 4)]
     assert out["before"]["bg"] == [big[0], None, None, None]
-    assert out["before"]["thumbs"] == [None] * 4
+    # The strip's small pictures do not wait for the big one.
+    assert out["before"]["thumbs"] == [f"/api/watch/img/tmdb/w185/w{n}.jpg" for n in (1, 2, 3, 4)]
+    assert out["before"]["phone"] == [
+        ["(max-width: 599.98px)", f"/api/watch/img/tmdb/w185/p{n}.jpg"] for n in (1, 2, 3, 4)
+    ]
     assert out["before"]["posters"] == ["/api/watch/img/tmdb/w342/p1.jpg", None, None, None]
-    # Once it has come: the strip's pictures, small, and the next pick's.
+    # Once it has come: the next pick's.
     assert out["loaded"]["bg"] == [big[0], big[1], None, None]
-    assert out["loaded"]["thumbs"] == [f"/api/watch/img/tmdb/w342/w{n}.jpg" for n in (1, 2, 3, 4)]
+    assert out["loaded"]["thumbs"] == out["before"]["thumbs"]
     # On a phone the strip shows each title's poster, which carries its name.
     assert out["loaded"]["phone"] == [
-        ["(max-width: 599.98px)", f"/api/watch/img/tmdb/w342/p{n}.jpg"] for n in (1, 2, 3, 4)
+        ["(max-width: 599.98px)", f"/api/watch/img/tmdb/w185/p{n}.jpg"] for n in (1, 2, 3, 4)
     ]
     assert out["loaded"]["posters"][2:] == [None, None]
     assert out["turned"] == [big[0], big[1], big[2], None]

@@ -30,7 +30,8 @@
   var MOST = 5;
   var SWIPE_PX = 48;
   var IMG_SIZE_RE = /^(\/api\/watch\/img\/tmdb\/)w[0-9]+\//;
-  var THUMB_SIZE = 'w342';
+  // The strip's pictures are drawn about 105 px wide: w185 is ample at twice the density.
+  var THUMB_SIZE = 'w185';
   var PHONE = '(max-width: 599.98px)';
   // How much of it must be in view for it to turn by itself.
   var IN_VIEW = 0.35;
@@ -315,8 +316,8 @@
 
   /* A pick in the strip: its picture, small, or on a phone its poster, which carries its name
      where there is no room for the words; its name, and a line that fills while it stands. Its
-     pictures are asked for through *later*. */
-  function tab(item, ids, place, later) {
+     pictures are asked for as it is made, not after the big picture, which they are far smaller than. */
+  function tab(item, ids, place) {
     var t = el('button', 'rec-spot__tab');
     t.type = 'button';
     t.id = ids + 'tab-' + place;
@@ -336,10 +337,9 @@
       img.setAttribute('alt', '');
       img.setAttribute('decoding', 'async');
       img.setAttribute('data-broken-on-error', '');
-      later(function () {
-        if (phone) phone.setAttribute('srcset', tall);
-        img.setAttribute('src', wide ? sized(wide, THUMB_SIZE) : tall);
-      });
+      var small = tall && sized(tall, THUMB_SIZE);
+      if (phone) phone.setAttribute('srcset', small);
+      img.setAttribute('src', wide ? sized(wide, THUMB_SIZE) : small);
     }
     var words = t.appendChild(el('span', 'rec-spot__words'));
     words.appendChild(el('span', 'rec-spot__name', item.title));
@@ -453,7 +453,7 @@
       s.setAttribute('aria-roledescription', 'slide');
       s.setAttribute('aria-label', (i + 1) + ' of ' + count);
       s.classList.add('rec-spot__slide');
-      p.tab = tab(p.item, ids, i, later);
+      p.tab = tab(p.item, ids, i);
       tabs.appendChild(p.tab.node);
       p.tab.fill.addEventListener('animationiteration', function () { if (i === at && running) step(); });
       p.tab.node.addEventListener('click', function () { choose(i, false); });
