@@ -343,7 +343,10 @@ def test_what_you_like_is_a_button_that_opens_the_taste_pane(
 ) -> None:
     page, _ = open_page(browser, watch_state, [answer()])
     try:
-        taste = page.get_by_role("button", name="What you like")
+        # The answer's own pill: the Recommended row under it has a What you like of its own.
+        taste = page.get_by_role("region", name="AI answer").get_by_role(
+            "button", name="What you like"
+        )
         assert taste.evaluate("b => b.tagName") == "BUTTON"
         assert taste.locator("svg use").get_attribute("href") == "#i-sliders"
         taste.click()
