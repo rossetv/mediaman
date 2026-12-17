@@ -149,7 +149,8 @@ if (scenario === 'submit') {
   out.bad = doc.querySelector('.login-box').classList.contains('is-bad');
 }
 if (scenario === 'typing') {
-  (doc.getElementById('password').listeners.input || []).forEach((fn) => fn({ target: doc.getElementById('password') }));
+  const typed = doc.getElementById(opts.field || 'password');
+  (typed.listeners.input || []).forEach((fn) => fn({ target: typed }));
   out.aria = aria();
 }
 process.stdout.write(JSON.stringify(out));

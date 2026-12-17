@@ -258,3 +258,9 @@ def test_a_rate_limited_sign_in_marks_no_field_invalid(client):
         client.post("/login", data={"username": name, "password": "wrong"})
     limited = client.post("/login", data={"username": "admin", "password": "wrong"}).text
     assert "aria-invalid" not in limited
+
+
+def test_typing_in_the_username_clears_its_invalid_mark_and_leaves_the_password_marked():
+    out = _run("typing", refused=_REFUSED, field="username")["aria"]
+    assert out["username"] == {"invalid": None, "describedby": "login-refused"}
+    assert out["password"] == _REFUSAL

@@ -75,6 +75,7 @@
   }
 
   if (pass && pbox) pass.addEventListener('input', function () { pbox.classList.remove('is-bad'); pass.removeAttribute('aria-invalid'); });
+  if (user) user.addEventListener('input', function () { user.removeAttribute('aria-invalid'); });
 
   // Only Watch, at the landing page, plays the arrival.
   function toWatch() {
