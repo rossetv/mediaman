@@ -260,3 +260,19 @@ def test_on_a_phone_every_press_of_the_portrait_takes_a_whole_finger(
         assert page.evaluate(_MISSED) == []
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_style_whose_name_wraps_in_the_mix_keeps_its_swatch_on_its_first_line(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "390", "amy", "/profile/taste", checkin=False)
+    try:
+        key = _shown(page).locator(".tp-mix__key button").first
+        key.locator("span").evaluate("n => { n.textContent += ' and a great deal more besides'; }")
+        swatch, share = key.locator("i").bounding_box(), key.locator("b").bounding_box()
+        assert key.locator("span").bounding_box()["height"] > 1.5 * share["height"]
+        middle = share["y"] + share["height"] / 2
+        assert abs(swatch["y"] + swatch["height"] / 2 - middle) < 2
+    finally:
+        capture.close(page)

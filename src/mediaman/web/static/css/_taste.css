@@ -100,7 +100,7 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 .tp-mix__key { display: flex; flex-wrap: wrap; gap: 2px 20px; margin: 10px 0 0; padding: 0; list-style: none; }
 .tp-mix__key > li { display: flex; min-width: 0; }
 .tp-mix__key button { position: relative; display: inline-flex; align-items: baseline; gap: 8px; max-width: 100%; padding: 5px 0; border-radius: var(--r-xs); font-size: 13px; line-height: 1.35; text-align: left; color: var(--t2); transition: color var(--dur-fast) var(--ease-out); }
-.tp-mix__key i { flex: none; align-self: center; width: 9px; height: 9px; border-radius: 3px; background: color-mix(in srgb, var(--t1) var(--o), var(--s2)); }
+.tp-mix__key i { flex: none; align-self: flex-start; width: 9px; height: 9px; margin-top: calc((1lh - 9px) / 2); border-radius: 3px; background: color-mix(in srgb, var(--t1) var(--o), var(--s2)); }
 .tp-mix__key b { flex: none; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
 .tp-mix__key button.is-lit { color: var(--t1); }
 /* A finger's height each, so the key's lines stand a little apart on a touch screen; the bar's
