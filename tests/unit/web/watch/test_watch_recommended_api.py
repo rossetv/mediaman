@@ -513,7 +513,9 @@ class TestCards:
         items = _get(viewer)["items"]
 
         assert sorted(reads) == ["radarr", "sonarr"]
-        assert [i["download_state"] for i in items] == ["queued", None]
+        # The picks come in the order of the day's draw, so each is found by its title.
+        states = sorted((i["title"], i["download_state"]) for i in items)
+        assert states == [("Arrival", "queued"), ("Show", None)]
 
     def test_a_pick_sent_for_download_that_radarr_no_longer_tracks_loses_the_mark(
         self, viewer, conn, arr
