@@ -392,7 +392,7 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 
 /* While the line to tell mediaman stands at the foot of the screen, a toast stands above it: the
    line's reach up the screen is kept in --tp-line. */
-html.has-you:has(.you-view.is-on #taste-dock:not([hidden])) body .ui-toast-host {
+html.has-you.tp-line-up body .ui-toast-host {
   top: auto; bottom: calc(var(--tp-line, 80px) + 12px); translate: none; justify-content: flex-end;
   max-height: calc(100dvh - var(--tp-line, 80px) - 24px - env(safe-area-inset-top, 0px));
 }

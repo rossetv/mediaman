@@ -843,6 +843,15 @@
     });
     dock.querySelector('.tp-dock__x').addEventListener('click', function () { closeDock({ mine: true }); });
     if (window.ResizeObserver) new ResizeObserver(lineReach).observe(dock);
+    // The page's CSS lifts toasts while the line stands: a class on the page, kept true to the dock's
+    // `hidden` and the pane's `is-on` wherever they change.
+    var lift = function () {
+      document.documentElement.classList.toggle('tp-line-up', !dock.hidden && view.classList.contains('is-on'));
+    };
+    var watch = new MutationObserver(lift);
+    watch.observe(dock, { attributes: true, attributeFilter: ['hidden'] });
+    watch.observe(view, { attributes: true, attributeFilter: ['class'] });
+    lift();
     window.addEventListener('resize', lineReach);
     // Escape shuts the line first; the pane's own Escape waits for a key nothing took.
     dock.addEventListener('keydown', function (e) {

@@ -5,6 +5,7 @@ check-in is given to open on."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -573,5 +574,25 @@ def test_a_portrait_landing_leaves_the_keyboard_on_the_banner_button_it_was_on(
         expect(view.locator('#tp-status[data-state="landed"]')).to_be_attached(timeout=15000)
         page.wait_for_timeout(300)
         expect(tell).to_be_focused()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_toasts_are_lifted_only_while_the_line_to_tell_mediaman_stands(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1280", "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        page.wait_for_selector("#taste-dock:not([hidden])")
+        html = page.locator("html")
+        expect(html).to_have_class(re.compile(r"\btp-line-up\b"))
+        page.evaluate("document.querySelector('#taste-dock').hidden = true")
+        expect(html).not_to_have_class(re.compile(r"\btp-line-up\b"))
+        page.evaluate("document.querySelector('#taste-dock').hidden = false")
+        expect(html).to_have_class(re.compile(r"\btp-line-up\b"))
+        view.evaluate("v => v.classList.remove('is-on')")
+        expect(html).not_to_have_class(re.compile(r"\btp-line-up\b"))
     finally:
         capture.close(page)
