@@ -440,7 +440,7 @@ def test_a_mail_that_covers_two_weeks_does_not_call_them_this_week() -> None:
 
 def test_each_poster_caption_keeps_to_one_line_and_each_title_to_two() -> None:
     html = _newsletter()
-    captions = re.findall(r'<div style="(width:100%;[^"]*)">(?:Arrived |Movie|TV)', html)
+    captions = re.findall(r'<div style="(width:100%;[^"]*)">(?:Arrived |Trending ·|Movie|TV)', html)
 
     assert captions
     for style in captions:
@@ -471,5 +471,5 @@ def test_a_section_s_line_never_leaves_its_last_word_alone() -> None:
 def test_a_trending_library_poster_leads_its_caption_with_the_mark() -> None:
     html = _newsletter()
 
-    assert re.search(r">Trending · arrived [^<]+</div>", html)
-    assert "· trending</div>" not in html
+    assert re.search(r">Trending · (?:today|yesterday|[A-Z][a-z]{2}|\d+ [A-Z][a-z]{2})</div>", html)
+    assert "· trending</div>" not in html and "Trending · arrived" not in html

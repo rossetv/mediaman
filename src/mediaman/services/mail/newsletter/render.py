@@ -128,6 +128,16 @@ def _day(d: date, sent_on: date) -> str:
     return _date(d)
 
 
+def _short_day(d: date, sent_on: date) -> str:
+    """The day for a caption with little room: a weekday or a month cut to three letters."""
+    gap = (sent_on - d).days
+    if 1 < gap < 7:
+        return _WEEKDAYS[d.weekday()][:3]
+    if gap > 1:
+        return f"{d.day} {_MONTHS[d.month - 1][:3]}"
+    return _day(d, sent_on)
+
+
 def _window(week: Week) -> str:
     """When what the mail calls new came: "this week", unless its window is longer."""
     if (week.sent_on - week.since).days <= 7:
@@ -206,6 +216,7 @@ def render_week(template: Template, week: Week, *, site: str) -> str:
             trending=week.trending[:trending],
             window=_window(week),
             day=lambda d: _day(d, sent_on),
+            short_day=lambda d: _short_day(d, sent_on),
             on_day=lambda d: _on_day(d, sent_on),
             number=_number,
             date=_date,
