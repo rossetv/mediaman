@@ -120,6 +120,7 @@ a.su-link { text-decoration: none; }
 .su-stop .su-lede { margin-bottom: 16px; }
 .su-code { position: relative; margin-bottom: 14px; }
 .su-code pre { margin: 0; padding: 12px 84px 12px 14px; background: rgb(0 0 0 / .35); border: 1px solid var(--hair); border-radius: var(--r-sm); font: 12.5px/1.6 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--t1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.su-code pre code { font: inherit; }
 .su-code .su-copy { position: absolute; top: 8px; right: 8px; min-height: 30px; }
 
 /* ── Inline checks ── */
@@ -150,6 +151,7 @@ a.su-link { text-decoration: none; }
 .su-plex-btn:active { transform: scale(.97); }
 @media (hover: hover) { .su-plex-btn:hover { filter: brightness(1.08); } }
 .su-plex-note { margin-top: 10px; text-align: center; }
+.su-wait:focus { outline: none; }
 .su-wait, .su-found { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--s2); }
 .su-plex[hidden], .su-wait[hidden], .su-found[hidden], .su-or[hidden], .su-manual[hidden], .su-plex-btn[hidden], .su-plex-note[hidden] { display: none; }
 .su-wait-ring { flex: none; width: 22px; height: 22px; margin: 6px; border-radius: 50%; border: 2px solid var(--s4); border-top-color: var(--brand-plex); animation: spin .9s linear infinite; }

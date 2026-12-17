@@ -692,6 +692,7 @@
     stopSignIn();
     var tab = openTab();
     plexView('wait');
+    $('#plex-wait').focus({ preventScroll: true });
     $('#plex-wait-h').textContent = 'Opening Plex…';
     $('#plex-wait-s').textContent = 'Plex’s page opens in a new tab.';
     var mine = signIn = { timer: 0, onShow: null };
@@ -743,6 +744,9 @@
         $('#plex-manual').hidden = true;
         refreshNext('plex');
         say('Connected to ' + (S.server || 'Plex'));
+        /* The waiting status is gone; unless the person went elsewhere, Continue is next. */
+        var at = document.activeElement;
+        if (!at || at === document.body || $('#plex-wait').contains(at)) $('.su-next', stepEl('plex')).focus({ preventScroll: true });
         return;
       }
       if (r.state === 'failed') { stopSignIn(); plexFail(PLEX_FAILED[r.reason] || PLEX_FAILED.expired); return; }
