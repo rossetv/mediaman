@@ -296,6 +296,9 @@
 
     /* --- a row --- */
 
+    /* A stored title's dot is held by no-break spaces, so a wrapped line never starts or ends on it. */
+    function glued(s) { return s.replace(/ \u00b7 /g, '\u00a0\u00b7\u00a0'); }
+
     /* Text with what is searched for marked in it. */
     function marked(tag, text) {
       var out = document.createElement(tag);
@@ -305,12 +308,12 @@
       /* A letter whose small form is longer would put every mark after it out of place. */
       if (find && low.length === text.length) {
         for (var i = low.indexOf(find); i >= 0; i = low.indexOf(find, at)) {
-          if (i > at) out.appendChild(document.createTextNode(text.slice(at, i)));
+          if (i > at) out.appendChild(document.createTextNode(glued(text.slice(at, i))));
           out.appendChild(el('mark', '', text.slice(i, i + find.length)));
           at = i + find.length;
         }
       }
-      if (at < text.length || !text) out.appendChild(document.createTextNode(text.slice(at)));
+      if (at < text.length || !text) out.appendChild(document.createTextNode(glued(text.slice(at))));
       return out;
     }
 

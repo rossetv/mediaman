@@ -566,7 +566,7 @@ def test_each_eviction_line_reads_as_the_approved_words_with_its_mark() -> None:
     rows = _run("evictionLines")
     assert [(r["line"], r["sub"], r["mark"], r["narrow"]) for r in rows] == [
         (
-            "mediaman evicted Dockside · Season 2",
+            "mediaman evicted Dockside\u00a0·\u00a0Season 2",
             "To make room for Brightwater\u00a0·\u00a011\u00a0GB freed",
             "evict",
             True,
@@ -620,5 +620,5 @@ def test_each_eviction_line_reads_as_the_approved_words_with_its_mark() -> None:
             "keep",
             False,
         ),
-        ("ana downloaded Copper Lane again", "It was evicted on 9 December", "download", True),
+        ("ana downloaded Copper Lane again", "It was evicted on 9\u00a0December", "download", True),
     ]
