@@ -343,7 +343,8 @@
       drawWas();
       drawStrip();
       if (focus) {
-        var back = (hold && fresh.querySelector(hold)) || all(FOCUSABLE, fresh)[nth];
+        // A control the new portrait lacks leaves the focus on the strip, not on whatever sits in its place.
+        var back = hold ? fresh.querySelector(hold) : all(FOCUSABLE, fresh)[nth];
         (back || view.querySelector('#tp-status') || fresh).focus({ preventScroll: true });
       }
     });
@@ -642,9 +643,7 @@
     var status = view.querySelector('#tp-status');
     if (!folding) { scrollTo(status, 'start'); return; }
     // Safari drops a smooth scroll begun while the line is still folding shut.
-    var go = function (e) { if (e && e.target !== dock) return; dock.removeEventListener('transitionend', go); clearTimeout(late); scrollTo(status, 'start'); };
-    var late = setTimeout(go, 400);
-    dock.addEventListener('transitionend', go);
+    setTimeout(function () { scrollTo(status, 'start'); }, 400);
   }
 
   /* How far up the screen the line reaches, so a toast stands above it rather than over it. */

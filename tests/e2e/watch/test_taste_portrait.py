@@ -209,6 +209,35 @@ def test_a_new_portrait_is_put_in_whole_with_the_focus_where_it_was(
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_new_portrait_without_the_focused_style_does_not_hand_the_focus_to_another_control(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1920", "amy", checkin=False)
+    try:
+        page.route(
+            "**/api/account/taste/chat",
+            lambda route: route.fulfill(json={"messages": [], "left": 0, "available": False}),
+        )
+        page.goto(f"{watch_state.url}/profile/taste")
+        view = _shown(page)
+        page.fill("#taste-note", "I have gone off horror, and I love anything set at sea.")
+        page.focus("#taste-note-save")
+        page.keyboard.press("Enter")
+        expect(view.locator('#tp-status[data-state="updating"]')).to_be_visible()
+        # "Clever heists" is in the portrait now and not in the one that comes in.
+        gone = view.locator('[data-steer="clever-heists"][data-want="1"]')
+        gone.focus()
+        expect(view.locator(".tp-lead")).to_have_text(states.NEW_PORTRAIT["summary"], timeout=15000)
+        assert view.locator('[data-steer="clever-heists"]').count() == 0
+        on_a_control = page.evaluate(
+            "() => !!document.activeElement.closest('#taste-portrait button, #taste-portrait a')"
+        )
+        assert not on_a_control
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_the_check_in_is_given_the_portrait_and_opened_from_its_button(
     browser: Any, watch_state: WatchApp
 ) -> None:
