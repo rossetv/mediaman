@@ -126,6 +126,26 @@ def test_only_a_sign_in_that_lands_on_watch_fades_the_page_out(href, fades):
     assert [bool(_FADE.fullmatch(s.strip())) for s in sheets] == ([True] if fades else [])
 
 
+@pytest.mark.parametrize(
+    ("opts", "fades"),
+    [
+        ({"refused": "Invalid username or password."}, True),
+        ({}, False),
+        ({"out": True}, False),
+    ],
+)
+def test_only_a_page_that_refused_a_sign_in_takes_the_fade_from_the_page_that_sent_it(opts, fades):
+    # The page that posted opted in to fade away; one that is not opted in too would abort it
+    # with an error in the console, and cut in.
+    sheets = _run("load", **opts)["sheets"]
+    assert [bool(_FADE.fullmatch(s.strip())) for s in sheets] == ([True] if fades else [])
+
+
+def test_a_second_refusal_does_not_add_the_fade_again():
+    sheets = _run("submit", refused="Invalid username or password.")["sheets"]
+    assert len(sheets) == 1
+
+
 def test_a_sign_in_that_is_not_sent_does_not_fade_the_page_out():
     assert _run("empty", username="")["sheets"] == []
     assert _run("submit", offline=True)["sheets"] == []

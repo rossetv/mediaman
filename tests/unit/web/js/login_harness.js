@@ -99,6 +99,7 @@ if (scenario === 'load') {
   out.out = said && [said.textContent];
   frame();
   if (said) out.out.push(said.textContent);
+  out.sheets = doc.adoptedStyleSheets.map((sheet) => sheet.text);
 }
 if (scenario === 'offlineTwice') {
   submit();
