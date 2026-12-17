@@ -5,6 +5,9 @@
    its scroll itself, or Chromium would follow what it holds down as each page lands. */
 .wn { position: relative; padding-top: 30px; overflow-anchor: none; }
 .wn[hidden] { display: none; }
+/* Collapsed, but still laid out, so the end of the rows is found; it opens with its first titles. */
+.wn--wait { height: 0; padding: 0; overflow: hidden; visibility: hidden; }
+.wn.is-revealed { animation: wn-fade var(--dur) var(--ease-out) both; }
 .wn__label { margin-bottom: 0; }
 .wn__label > h2 { margin: 0; font: inherit; letter-spacing: inherit; color: inherit; }
 .wn__filter { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; text-transform: none; letter-spacing: 0; }
@@ -65,6 +68,7 @@
 @media (prefers-reduced-motion: reduce) {
   /* A fade alone, held to its length against the page's rule that cuts animations short. */
   .wn .watch-card.is-in { animation: wn-fade .24s linear both; animation-duration: .24s !important; }
+  .wn.is-revealed { animation: none; }
 }
 
 /* What stands after the cards: the line a failure leaves. */
