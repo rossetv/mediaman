@@ -435,4 +435,29 @@ def test_a_mail_that_covers_two_weeks_does_not_call_them_this_week() -> None:
 
     assert "this week" not in re.sub(r"Trending this week|New this week", "", html)
     assert "One arrived since 7\xa0December." in html
-    assert "Arrived since 7\xa0December, for everyone at home." in html
+    assert "Arrived since 7\xa0December, for everyone at\xa0home." in html
+
+
+def test_each_poster_caption_keeps_to_one_line_and_each_title_to_two() -> None:
+    html = _newsletter()
+    captions = re.findall(r'<div style="(width:124px;[^"]*)">(?:Arrived |Movie|TV)', html)
+
+    assert captions
+    for style in captions:
+        for rule in ("white-space:nowrap", "overflow:hidden", "text-overflow:ellipsis", "width:"):
+            assert rule in style
+    titles = re.findall(
+        r'<div style="([^"]*)"><a href="[^"]*" target="_blank" style="[^"]*">', html
+    )
+    strip_titles = [s for s in titles if "font-size:14px;line-height:19px" in s and "height:" in s]
+    assert strip_titles
+    assert all("height:38px" in s and "overflow:hidden" in s for s in strip_titles)
+
+
+def test_a_section_s_line_never_leaves_its_last_word_alone() -> None:
+    html = _newsletter()
+
+    assert "the best first" in html
+    assert "yet. " not in html
+    assert re.search(r"watched \w+\.</div>", html) or "haven’t watched" in html
+    assert "from TMDB." in html
