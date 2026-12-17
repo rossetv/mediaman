@@ -17,6 +17,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+import requests
+
+from mediaman.services.infra import SafeHTTPError
 from mediaman.services.openai.recommendations.enrich import _exact_result
 from mediaman.services.watch_catalog import tmdb_image_url
 
@@ -93,13 +96,15 @@ def resolve_anchors(
     earlier: Mapping[str, Anchor],
     missed: set[str],
     expired: Callable[[], bool] = lambda: False,
+    empty: set[str] | None = None,
 ) -> tuple[Anchor, ...]:
     """Each of *titles* as TMDB knows it; one TMDB does not know is left out. *known* gives,
     by case-folded title, the kind and id of a title the person played, which is fetched by
     its id and not searched for; *earlier* the anchors found before, which are not looked up
     again. *missed* holds the case-folded titles a search found no match for: those in it are
     not searched for, and each new one is added. Once *expired* says so, no more are looked
-    up, and the ones left are not noted as missed."""
+    up, and the ones left are not noted as missed. *empty*, when given, gets the case-folded
+    titles TMDB answered with no film or show at all; a search that failed is in neither."""
     found: list[Anchor] = []
     for title in titles:
         fold = title.casefold()
@@ -111,14 +116,19 @@ def resolve_anchors(
         hint = known.get(fold)
         anchor = _by_id(client, title, hint) if hint else None
         if anchor is None:
-            results = [r for r in client.search_multi_paged(title) if r.get("media_type") in _KINDS]
+            try:
+                answer = client.search_multi_paged_or_raise(title)
+            except (SafeHTTPError, requests.RequestException, ValueError):
+                continue  # TMDB failing says nothing of the title: it is looked up again
+            results = [r for r in answer if r.get("media_type") in _KINDS]
+            if not results and empty is not None:
+                empty.add(fold)
             best = next(
                 (r for r in results if hint and (r.get("media_type"), r.get("id")) == hint), None
             ) or _exact_result(results, title, None)  # type: ignore[arg-type]
             tmdb_id = best.get("id") if best else None
             if best is None or not isinstance(tmdb_id, int):
-                # An empty answer may be TMDB failing, so only a search that found other
-                # titles is a miss to remember.
+                # Only a search that found other titles is a miss to remember at once.
                 if results:
                     missed.add(fold)
                 continue
@@ -183,7 +193,8 @@ def set_choice(
     choice: int,
     now: datetime,
 ) -> None:
-    """Keep the person's *choice* of the style *key*; 0 clears it."""
+    """Keep the person's *choice* of the style *key*; 0 clears it. No *anchors* leaves those
+    kept before, as ones found since the style was read may be."""
     with conn:
         if choice == 0:
             conn.execute(
@@ -193,7 +204,8 @@ def set_choice(
         conn.execute(
             "INSERT INTO user_style_choices (user_id, key, name, anchors, choice, chosen_at)"
             " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, key) DO UPDATE SET"
-            " name = excluded.name, anchors = excluded.anchors, choice = excluded.choice,"
+            " name = excluded.name, anchors = CASE WHEN excluded.anchors = '[]'"
+            " THEN user_style_choices.anchors ELSE excluded.anchors END, choice = excluded.choice,"
             " chosen_at = excluded.chosen_at",
             (
                 user_id,

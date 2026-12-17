@@ -683,7 +683,7 @@ def _with_anchors(
     draws their posters without asking TMDB. One found for *last*, or not found then, is not
     looked up again, and no new one for longer than _ANCHOR_LOOKUP_SECONDS. The styles are
     walked from a different one at each try of the same portrait. A title TMDB answers with
-    nothing _EMPTY_MOST times, while it answers others, is not looked up again either."""
+    nothing _EMPTY_MOST times is not looked up again either."""
     styles: tuple[Lane | Offer, ...] = (*last.lanes, *last.offers) if last else ()
     earlier = {a.title.casefold(): a for style in styles for a in style.found}
     known = {
@@ -691,8 +691,8 @@ def _with_anchors(
         for p in person_plays(conn, username)
         if p.tmdb_id is not None
     }
-    tmdb = TmdbClient.from_db(conn, secret_key)
-    client = _Watched(tmdb) if tmdb else None
+    client = TmdbClient.from_db(conn, secret_key)
+    answered_empty: set[str] = set()
 
     missed = set(last.missed) if last else set()
     stop = clock() + _ANCHOR_LOOKUP_SECONDS
@@ -701,25 +701,23 @@ def _with_anchors(
     found: dict[int, tuple[Anchor, ...]] = {}
     for i in (*range(start, len(given)), *range(start)):
         found[i] = resolve_anchors(
-            cast(TmdbClient | None, client),
+            client,
             given[i].anchors,
             known=known,
             earlier=earlier,
             missed=missed,
             expired=lambda: clock() >= stop,
+            empty=answered_empty,
         )
     every = tuple(replace(style, found=found[i]) for i, style in enumerate(given))
     # Only titles this portrait still names stay in what is remembered.
     named = {t.casefold() for style in every for t in style.anchors}
     empty = {k: n for k, n in (last.lookup_empty if last else {}).items() if k in named}
-    # A failing TMDB answers every search with nothing: an empty answer counts only when
-    # TMDB answered something else, or is there when asked.
-    if client is not None and client.empty and (client.answered or client.reachable()):
-        for fold in client.empty:
-            empty[fold] = empty.get(fold, 0) + 1
-            if empty[fold] >= _EMPTY_MOST:
-                missed.add(fold)
-                del empty[fold]
+    for fold in answered_empty:
+        empty[fold] = empty.get(fold, 0) + 1
+        if empty[fold] >= _EMPTY_MOST:
+            missed.add(fold)
+            del empty[fold]
     owed = any(
         t.casefold() not in missed and t.casefold() not in {a.title.casefold() for a in s.found}
         for s in every
@@ -735,32 +733,6 @@ def _with_anchors(
         lookup_tries=portrait.lookup_tries + 1,
         lookup_empty=empty,
     )
-
-
-class _Watched:
-    """*client*, noting the titles a search had nothing at all for, and whether TMDB answered
-    any search or fetch with something."""
-
-    def __init__(self, client: TmdbClient) -> None:
-        self._client = client
-        self.empty: set[str] = set()
-        self.answered = False
-
-    def search_multi_paged(self, query: str, page: int = 1) -> list[dict[str, object]]:
-        results = self._client.search_multi_paged(query, page)
-        if results:
-            self.answered = True
-        else:
-            self.empty.add(query.casefold())
-        return results
-
-    def reachable(self) -> bool:
-        return self._client.is_reachable()
-
-    def details(self, media_type: str, tmdb_id: int) -> object:
-        details = self._client.details(media_type, tmdb_id)
-        self.answered = self.answered or details is not None
-        return details
 
 
 def lookup_due(portrait: TastePortrait, now: datetime) -> bool:

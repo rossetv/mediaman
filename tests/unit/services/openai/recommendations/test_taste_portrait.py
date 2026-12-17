@@ -7,6 +7,7 @@ import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import requests
 
 from mediaman.db import init_db
 from mediaman.services.last_active import mark_active
@@ -593,12 +594,8 @@ class _Tmdb:
         self.held = held
         self.asked = []
         self.fetched = []
-        self.up = True
 
-    def is_reachable(self):
-        return self.up
-
-    def search_multi_paged(self, query, page=1):
+    def search_multi_paged_or_raise(self, query, page=1):
         self.asked.append(query)
         return [dict(r) for r in self.held if r["title"] == query]
 
@@ -750,7 +747,9 @@ def test_a_title_tmdb_had_no_match_for_is_not_searched_again_at_the_next_rebuild
     _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
     model.answer = _portrait(anchors=["Salt Harbour", "Brass Lantern"])
     monkeypatch.setattr(
-        tmdb, "search_multi_paged", lambda q, page=1: tmdb.asked.append(q) or [_held("Other", 77)]
+        tmdb,
+        "search_multi_paged_or_raise",
+        lambda q, page=1: tmdb.asked.append(q) or [_held("Other", 77)],
     )
     tp.make_portrait(conn, "amy", NOW, secret_key="k")
 
@@ -819,9 +818,11 @@ def _keep_old_portrait(conn, name, *anchors):
 def test_a_portrait_kept_before_anchors_were_looked_up_has_them_found_once_and_kept(
     conn, tmdb, monkeypatch
 ):
-    held = tmdb.search_multi_paged
+    held = tmdb.search_multi_paged_or_raise
     monkeypatch.setattr(
-        tmdb, "search_multi_paged", lambda q, page=1: held(q) or [_held("Something else", 77)]
+        tmdb,
+        "search_multi_paged_or_raise",
+        lambda q, page=1: held(q) or [_held("Something else", 77)],
     )
     _keep_old_portrait(conn, "amy", "Brass Lantern", "Nowhere Known")
 
@@ -888,10 +889,18 @@ def test_an_anchor_tmdb_failed_on_is_still_owed_and_found_by_the_next_lookup(
     conn, tmdb, monkeypatch
 ):
     _keep_old_portrait(conn, "amy", "Brass Lantern", "Copper Kettle")
-    held = tmdb.search_multi_paged
+    held = tmdb.search_multi_paged_or_raise
     down = {"Copper Kettle"}
-    monkeypatch.setattr(tmdb, "search_multi_paged", lambda q, page=1: [] if q in down else held(q))
-    tp.fill_anchors(conn, "amy", "k")
+
+    def search(query, page=1):
+        if query in down:
+            raise requests.ConnectionError("TMDB is down")
+        return held(query)
+
+    monkeypatch.setattr(tmdb, "search_multi_paged_or_raise", search)
+    # More failures than an empty answer may have before it is given up on.
+    for _ in range(4):
+        tp.fill_anchors(conn, "amy", "k")
     assert tp.read_portrait(conn, "amy").portrait.looked_up is False
 
     down.clear()
@@ -946,16 +955,14 @@ def test_a_title_tmdb_has_nothing_for_three_times_is_not_looked_up_again(conn, t
     assert portrait.missed == ("nowhere known",) and portrait.looked_up is True
 
 
-def test_while_tmdb_answers_nothing_at_all_no_title_is_given_up_on(conn, tmdb, monkeypatch):
-    monkeypatch.setattr(tmdb, "search_multi_paged", lambda q, page=1: tmdb.asked.append(q) or [])
-    tmdb.up = False
-    _keep_old_portrait(conn, "amy", "Brass Lantern")
+def test_a_choice_saved_with_no_anchors_keeps_the_ones_kept_before(conn):
+    kept = (styles.Anchor("Salt Harbour", 11, "movie", "/p11.jpg"),)
+    styles.set_choice(conn, _uid(conn, "amy"), "sea", "Quiet sea stories", kept, 1, NOW)
 
-    for _ in range(4):
-        tp.fill_anchors(conn, "amy", "k")
+    styles.set_choice(conn, _uid(conn, "amy"), "sea", "Quiet sea stories", (), -1, NOW)
 
-    portrait = tp.read_portrait(conn, "amy").portrait
-    assert portrait.missed == () and portrait.looked_up is False
+    (choice,) = styles.read_choices(conn, _uid(conn, "amy"))
+    assert (choice.choice, choice.anchors) == (-1, kept)
 
 
 @pytest.mark.parametrize(
