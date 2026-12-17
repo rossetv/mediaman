@@ -143,7 +143,12 @@
     ], { type: 'button', 'data-show-style': c.key });
   }
 
-  var stripWantsFocus = false;
+  /* Where the focus was left for the strip that says what landed: the Tell button, or the page when
+     the strip that held it was drawn again. Forgotten once the person puts it anywhere else. */
+  var focusLeftAt = null;
+  document.addEventListener('focusin', function (e) {
+    if (focusLeftAt && e.target !== focusLeftAt) focusLeftAt = null;
+  });
 
   function drawStrip() {
     var slot = view.querySelector('#tp-status-slot');
@@ -152,6 +157,7 @@
     // With no portrait the banner says what is being written; the strip speaks only for the rest.
     if (!w || (strip.state === 'updating' && !(portraitJson && portraitJson.portrait) && root().classList.contains('is-bare'))) {
       slot.replaceChildren();
+      focusLeftAt = null;
       return;
     }
     var old = slot.querySelector('.tp-status');
@@ -170,14 +176,18 @@
     } else {
       var held = old && old.contains(document.activeElement);
       slot.replaceChildren(box);
-      if (held) stripWantsFocus = true;
+      if (held) focusLeftAt = document.body;
     }
     // The strip that says what landed takes the focus a portrait swap or its own redraw left without a home.
     var shownStrip = slot.querySelector('.tp-status');
-    if (stripWantsFocus && shownStrip && strip.state === 'landed') {
-      stripWantsFocus = false;
-      shownStrip.tabIndex = -1;
-      shownStrip.focus({ preventScroll: true });
+    if (focusLeftAt && shownStrip && strip.state === 'landed') {
+      var left = focusLeftAt;
+      var at = document.activeElement;
+      focusLeftAt = null;
+      if (!at || at === document.body || at === left) {
+        shownStrip.tabIndex = -1;
+        shownStrip.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -362,7 +372,7 @@
         if (!back) {
           back = view.querySelector('#tp-status');
           if (back) back.tabIndex = -1;
-          else { back = view.querySelector('[data-tell]'); stripWantsFocus = true; }
+          else { back = view.querySelector('[data-tell]'); focusLeftAt = back; }
         }
         (back || fresh).focus({ preventScroll: true });
       }
