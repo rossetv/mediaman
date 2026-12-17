@@ -234,7 +234,8 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 .tp-dock[hidden] { display: none; }
 .tp-dock__glass {
   position: absolute; z-index: -1; inset: 0 -12px -12px; border: 1px solid var(--g-edge); border-top-color: var(--g-lit); border-radius: 30px;
-  background: linear-gradient(color-mix(in srgb, var(--g-opaque) 92%, transparent) 0 0), var(--g-regular); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); box-shadow: var(--g-inset), var(--g-shadow);
+  /* Solid: a second blur inside the pane's glass may go undrawn, and the page would read through. */
+  background: var(--g-opaque); box-shadow: var(--g-inset), var(--g-shadow);
   opacity: 0; pointer-events: none; transition: opacity var(--dur) var(--ease-out);
 }
 .tp-dock.is-open > .tp-dock__glass { opacity: 1; pointer-events: auto; }
@@ -250,7 +251,7 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 .tp-dock__scroll { max-height: min(44dvh, 400px); margin-bottom: 12px; padding: 12px 6px 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--s5) transparent; border-top: 1px solid var(--hair); }
 .tp-dock__scroll:focus { outline: none; }
 .tp-dock:not(.is-open) :is(.tp-tell__ex, .tp-tell__line) { display: none; }
-.tp-dock:not(.is-open) .tp-tell__box { border-color: var(--g-edge); border-top-color: var(--g-lit); background: rgb(var(--g-tint) / .94); -webkit-backdrop-filter: var(--g-filter); backdrop-filter: var(--g-filter); box-shadow: var(--g-inset), var(--g-shadow); }
+.tp-dock:not(.is-open) .tp-tell__box { border-color: var(--g-edge); border-top-color: var(--g-lit); background: var(--g-opaque); box-shadow: var(--g-inset), var(--g-shadow); }
 .tp-dock:not(.is-open) .tp-tell.is-busy .tp-tell__box { border-color: color-mix(in srgb, var(--purple) 70%, var(--pink)); }
 
 /* What has been said: each exchange, and what it changed. A record of corrections, not bubbles. */
