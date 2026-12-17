@@ -972,3 +972,63 @@ def test_each_lookup_of_the_same_portrait_waits_longer_up_to_an_hour(tries, minu
     raw = {**_portrait(), "lookup_tries": tries, "lookup_at": _ago(minutes=minutes_ago)}
 
     assert tp.lookup_due(tp.parse_portrait(raw), NOW) is due
+
+
+def _refused(status):
+    from mediaman.services.infra import SafeHTTPError
+
+    return SafeHTTPError(status, "", "api.themoviedb.org/3/search/multi")
+
+
+def test_a_title_tmdb_always_refuses_is_given_up_on_and_each_refusal_is_logged(
+    conn, tmdb, monkeypatch, caplog
+):
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Refused Title")
+    held = tmdb.search_multi_paged_or_raise
+
+    def search(query, page=1):
+        if query == "Refused Title":
+            tmdb.asked.append(query)
+            raise _refused(404)
+        return held(query)
+
+    monkeypatch.setattr(tmdb, "search_multi_paged_or_raise", search)
+    with caplog.at_level("WARNING"):
+        for _ in range(5):
+            tp.fill_anchors(conn, "amy", "k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert tmdb.asked.count("Refused Title") == 3
+    assert portrait.looked_up is True and portrait.missed == ("refused title",)
+    assert sum("404" in r.getMessage() for r in caplog.records) == 3
+    # The person's titles stay out of the log.
+    assert not any("Refused Title" in r.getMessage() for r in caplog.records)
+
+
+def test_tmdb_saying_slow_down_is_not_counted_against_a_title(conn, tmdb, monkeypatch):
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+
+    def search(query, page=1):
+        raise _refused(429)
+
+    monkeypatch.setattr(tmdb, "search_multi_paged_or_raise", search)
+    for _ in range(4):
+        tp.fill_anchors(conn, "amy", "k")
+
+    assert tp.read_portrait(conn, "amy").portrait.looked_up is False
+
+
+def test_a_lookup_that_fails_outright_still_moves_the_next_one_back(conn, tmdb, monkeypatch):
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+
+    def broken(*_a, **_k):
+        raise RuntimeError("lookup broke")
+
+    monkeypatch.setattr(tp, "_with_anchors", broken)
+
+    with pytest.raises(RuntimeError):
+        tp.fill_anchors(conn, "amy", "k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert portrait.lookup_tries == 1 and portrait.lookup_at is not None
+    assert tp.lookup_due(portrait, tp.parse_iso_strict_utc(portrait.lookup_at)) is False
