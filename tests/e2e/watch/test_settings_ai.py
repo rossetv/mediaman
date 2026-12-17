@@ -227,22 +227,22 @@ def test_the_month_s_calls_and_each_job_s_estimate_are_shown_and_follow_the_effo
     try:
         assert _text(page, "#ai2-usage") == ("This month · 14 calls (Claude $0.96, OpenAI $0.12)")
         assert _text(page, "#ai2-budget p") == "$1.08 of $200 this month"
-        # Opus writes more for its picks than the others, as measured: a run after each weekly
-        # email for everyone, one each day for the one person they are made for, and those they ask for. Search as
-        # people usually use it, and at its daily limits.
-        assert _row(page, "picks")[1] == "about $23 a month"
+        # Opus writes more for its picks than the others, as measured: a run each day for the one
+        # person they are made for, and those they ask for. Search as people usually use it, and at
+        # its daily limits.
+        assert _row(page, "picks")[1] == "about $21 a month"
         assert _row(page, "search")[1] == "about $0.12 a month, at most $0.85"
         page.click(".ai2-row[data-job=picks]")
         page.wait_for_selector(DIALOG)
         opus = ".ai2-model[data-id=claude-opus-5-5]"
-        assert _text(page, f"{opus} .ai2-model-c") == "~$23 / mo"
+        assert _text(page, f"{opus} .ai2-model-c") == "~$21 / mo"
         assert _text(page, f"{opus} .ai2-model-p") == "$4 in · $20 out"
         page.click(".ai2-seg-btn[data-effort=high]")
-        assert _text(page, f"{opus} .ai2-model-c") == "~$35 / mo"
-        assert "About $35 a month." in _text(page, ".ai2-say")
+        assert _text(page, f"{opus} .ai2-model-c") == "~$31 / mo"
+        assert "About $31 a month." in _text(page, ".ai2-say")
         page.click(f"{DIALOG} [data-done]")
         page.wait_for_selector(DIALOG, state="detached")
-        assert _row(page, "picks")[1] == "about $35 a month"
+        assert _row(page, "picks")[1] == "about $31 a month"
     finally:
         page.context.close()
 
@@ -369,7 +369,7 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
     page = _open(browser, watch_state)
     try:
         picks_row = ".ai2-row[data-job=picks] [data-m]"
-        assert page.text_content(picks_row) == "about $23 a month"
+        assert page.text_content(picks_row) == "about $21 a month"
         page.goto(f"{watch_state.url}/?you=settings/general")
         page.wait_for_selector("#aio-cost:not(:empty)")
         # Every number waits in More settings, shut while each is its default; the keys open it.
@@ -386,8 +386,8 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
         assert page.is_disabled(more)
         assert _text(page, "[data-aio-reset=ai_picks_per_person]") == "Reset to 14"
         # Forty kept of sixty asked: the picks cost more, on this card and on the AI card.
-        assert page.text_content(picks_row) == "about $38 a month"
-        assert "$38 for picks" in _text(page, "#aio-cost")
+        assert page.text_content(picks_row) == "about $33 a month"
+        assert "$33 for picks" in _text(page, "#aio-cost")
         page.fill("#ai_phrases", "0")
         page.press("#ai_phrases", "Tab")
         assert _text(page, "#ai_phrases-unit") == "Off"
@@ -395,7 +395,7 @@ def test_the_ai_options_step_save_and_move_the_estimate_on_both_cards(
         page.click("[data-aio-every='3']")
         assert page.get_attribute("[data-aio-every='3']", "aria-checked") == "true"
         assert _text(page, "#aio-when").startswith("New picks are made every 3 days")
-        assert page.text_content(picks_row) == "about $17 a month"
+        assert page.text_content(picks_row) == "about $13 a month"
         _save(page, watch_state)
         saved = watch_state.get_json("/api/settings", who="amy")
         assert (saved["ai_picks_per_person"], saved["ai_phrases"]) == (40, 0)

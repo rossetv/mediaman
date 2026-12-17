@@ -58,15 +58,17 @@ def test_closing_a_title_opened_from_its_address_leaves_the_focus_on_the_screen(
         context.close()
 
 
-# The ref of the page's first card none of whose title's cards is on the screen, and how far
-# above the screen it is.
+# The ref of the page's first shown card none of whose title's cards is on the screen, and how
+# far off the screen it is: above it, or past the side of a row scrolled sideways.
 _AWAY = """() => {
   const seen = (n) => { const r = n.getBoundingClientRect();
     return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
   const ref = (n) => n.getAttribute('data-title-ref');
   const away = [...document.querySelectorAll('.watch-card__link[data-title-ref]')].find((a) =>
-    ![...document.querySelectorAll('[data-title-ref="' + ref(a) + '"]')].some(seen));
-  return away && { ref: ref(away), above: -away.getBoundingClientRect().bottom };
+    a.getBoundingClientRect().width > 0
+    && ![...document.querySelectorAll('[data-title-ref="' + ref(a) + '"]')].some(seen));
+  const r = away && away.getBoundingClientRect();
+  return away && { ref: ref(away), off: Math.max(-r.bottom, r.top - innerHeight, -r.right, r.left - innerWidth) };
 }"""
 
 
@@ -86,7 +88,7 @@ def test_closing_a_title_whose_card_is_scrolled_away_leaves_the_focus_on_a_card_
         capture.settle(page)
         page.evaluate("() => scrollTo(0, document.documentElement.scrollHeight)")
         at = page.evaluate(_AWAY)
-        assert at["above"] > 0, at  # else this would not test a card off the screen
+        assert at["off"] >= 0, at  # else this would not test a card off the screen
 
         page.evaluate("(ref) => { location.hash = 'title=' + ref; }", at["ref"])
         page.wait_for_function(

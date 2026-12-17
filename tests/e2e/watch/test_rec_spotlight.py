@@ -208,9 +208,11 @@ def test_on_a_phone_a_tap_opens_the_title_and_no_preview_grows(
         page.wait_for_selector(".ttl", state="visible")
 
         assert page.locator(".rec-peek.is-open").count() == 0
-        # The address names the title, not what a screen reader is told of the card.
+        # The address names the title, not what a screen reader is told of the card;
+        # a film's address carries its year after the name.
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
-        assert re.match(rf"/(movie|show)/{slug}-pick\d+$", urlsplit(page.url).path), page.url
+        path = urlsplit(page.url).path
+        assert re.match(rf"/(show/{slug}|movie/{slug}(-\d{{4}})?)-pick\d+$", path), page.url
     finally:
         capture.close(page)
 
