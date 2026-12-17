@@ -437,6 +437,20 @@ class TestSendNewsletterOutcome:
         mailgun.send.assert_not_called()
         assert not self._audit_rows(conn)
 
+    def test_a_reader_with_no_plays_is_sent_the_check_in_invitation(self, authed_client, app):
+        conn = app.state.db
+        self._configure(conn, with_content=False)
+        _add_reader(conn, "a@example.com")
+        mailgun = MagicMock()
+
+        resp = self._send(authed_client, ["a@example.com"], mailgun)
+
+        assert resp.status_code == 202
+        assert resp.json()["sent_to"] == 1
+        mailgun.send.assert_called_once()
+        assert mailgun.send.call_args.kwargs["to"] == "a@example.com"
+        assert len(self._audit_rows(conn)) == 1
+
 
 class TestSendNewsletterInBackground:
     """A send runs after the answer, so the request is never held for as long as the mail takes."""
