@@ -345,7 +345,7 @@ def test_what_you_like_is_a_button_that_opens_the_taste_pane(
     try:
         taste = page.get_by_role("button", name="What you like")
         assert taste.evaluate("b => b.tagName") == "BUTTON"
-        assert taste.locator("svg use").get_attribute("href") == "#i-sparkles"
+        assert taste.locator("svg use").get_attribute("href") == "#i-sliders"
         taste.click()
         page.wait_for_selector('.you-view[data-view="profile/taste"].is-on')
         assert page.evaluate("location.pathname") == "/profile/taste"
