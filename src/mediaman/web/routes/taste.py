@@ -402,7 +402,12 @@ def api_taste_style_choice(
     style = next((s for s in person_styles(conn, username) if s.key == key), None)
     if user_id is None or style is None:
         return not_found()
-    set_choice(conn, user_id, key, style.name, style.anchors, body.choice, now_utc())
+    anchors = style.anchors
+    if not anchors:
+        # Posters looked up since the style was read are not put back to none.
+        kept = next((c for c in read_choices(conn, user_id) if c.key == key), None)
+        anchors = kept.anchors if kept else ()
+    set_choice(conn, user_id, key, style.name, anchors, body.choice, now_utc())
     return respond_ok({"key": key, "choice": body.choice})
 
 

@@ -51,8 +51,8 @@
   var moved = null; // lanes a rewrite moved, while the page shows it
   var polls = 0;
   var timer = null;
-  var FILL_POLLS = 8;
-  var fillPolls = 0;
+  var FILL_MS = 60000; // a lookup's twenty seconds, and a slow TMDB's last answer after them
+  var fillSince = 0;
   var fillTimer = null;
 
   function root() { return view.querySelector('#taste-portrait'); }
@@ -284,11 +284,13 @@
     return Promise.resolve();
   }
 
-  /* Posters looked up behind the page, put on the tiles that showed only a title. A tile keeps
-     its size, so nothing moves as they arrive. */
+  /* Posters looked up behind the page, put on the tiles that showed only a title, and on the wall
+     behind the summary. A tile keeps its size and the wall lies behind the words, so nothing moves
+     as they arrive. */
   function wear(p) {
     var r = root();
     if (!p || !r) return;
+    wall(r, p);
     [p.lanes, p.offers].forEach(function (list) {
       (Array.isArray(list) ? list : []).forEach(function (st) {
         (st && Array.isArray(st.anchors) ? st.anchors : []).forEach(function (a) {
@@ -305,17 +307,39 @@
     });
   }
 
-  /* While the server looks the posters up, read again now and then; the lookup gives up within
-     half a minute, so a few reads are enough. Once done, the styles too, for what was told. */
+  /* The wall as the server draws it: the first three posters of each lane, twelve times round. */
+  function wall(r, p) {
+    var arts = r.querySelector('.tp-hero:not(.is-bare) > .tp-hero__arts');
+    if (!arts) return;
+    var srcs = [];
+    (Array.isArray(p.lanes) ? p.lanes : []).forEach(function (lane) {
+      (lane && Array.isArray(lane.anchors) ? lane.anchors.slice(0, 3) : []).forEach(function (a) {
+        if (a && own(a.poster)) srcs.push(a.poster.replace('/w185/', '/w342/'));
+      });
+    });
+    if (!srcs.length) return;
+    var want = [];
+    for (var i = 0; i < 12; i += 1) want.push(srcs[i % srcs.length]);
+    var box = arts.querySelector('.tp-hero__wall');
+    var has = box ? all('img', box).map(function (img) { return img.getAttribute('src'); }) : [];
+    if (has.join(' ') === want.join(' ')) return;
+    var fresh = el('div', 'tp-hero__wall', want.map(function (src) {
+      return el('img', null, null, { src: src, alt: '', decoding: 'async', 'data-broken-on-error': '' });
+    }));
+    if (box) box.replaceWith(fresh); else arts.prepend(fresh);
+  }
+
+  /* While the server looks the posters up, read again now and then, for as long as a lookup can
+     take. Once done, the styles too, for what was told. */
   function followFill(data) {
     clearTimeout(fillTimer);
     fillTimer = null;
     if (!data.filling) {
-      if (fillPolls) { fillPolls = 0; loadStyles(); }
+      if (fillSince) { fillSince = 0; loadStyles(); }
       return;
     }
-    if (fillPolls >= FILL_POLLS) return;
-    fillPolls += 1;
+    if (!fillSince) fillSince = Date.now();
+    if (Date.now() - fillSince >= FILL_MS) return;
     fillTimer = setTimeout(function () { if (!timer) read().catch(function () {}); }, POLL_MS);
   }
 

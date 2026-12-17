@@ -14,6 +14,7 @@ from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.core.time import now_utc
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import taste_portrait as tp
+from mediaman.services.openai.recommendations.styles import Anchor, read_choices, set_choice
 from mediaman.web.routes import taste as taste_route
 from mediaman.web.routes.account import router as account_router
 from tests.helpers.factories import insert_user_pick
@@ -632,3 +633,17 @@ def test_a_lookup_that_cannot_start_lets_the_read_answer_and_the_next_try(
 
     assert resp.status_code == 200 and resp.json()["filling"] is False
     assert not taste_route._FILLING
+
+
+def test_a_choice_saved_with_no_posters_keeps_the_ones_already_kept(app, authed_client, conn):
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    uid = conn.execute("SELECT id FROM admin_users WHERE username = 'amy'").fetchone()["id"]
+    kept = (Anchor("Salt Harbour", 11, "movie", "/p11.jpg"),)
+    set_choice(conn, uid, "quiet-sea-stories", "Quiet sea stories", kept, 1, now_utc())
+
+    resp = client.put("/api/account/taste/styles/quiet-sea-stories", json={"choice": -1})
+
+    assert resp.status_code == 200
+    (choice,) = read_choices(conn, uid)
+    assert (choice.choice, choice.anchors) == (-1, kept)

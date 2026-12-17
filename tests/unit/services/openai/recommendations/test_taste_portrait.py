@@ -593,6 +593,10 @@ class _Tmdb:
         self.held = held
         self.asked = []
         self.fetched = []
+        self.up = True
+
+    def is_reachable(self):
+        return self.up
 
     def search_multi_paged(self, query, page=1):
         self.asked.append(query)
@@ -929,3 +933,35 @@ def test_a_style_chosen_before_its_anchors_were_found_has_them_in_the_choice(con
     assert [a.poster_path for a in amys.anchors] == ["/p31.jpg"]
     (bobs,) = styles.read_choices(conn, _uid(conn, "bob"))
     assert bobs.anchors == ()
+
+
+def test_a_title_tmdb_has_nothing_for_three_times_is_not_looked_up_again(conn, tmdb):
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Nowhere Known")
+
+    for _ in range(4):
+        tp.fill_anchors(conn, "amy", "k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert tmdb.asked == ["Brass Lantern", *["Nowhere Known"] * 3]
+    assert portrait.missed == ("nowhere known",) and portrait.looked_up is True
+
+
+def test_while_tmdb_answers_nothing_at_all_no_title_is_given_up_on(conn, tmdb, monkeypatch):
+    monkeypatch.setattr(tmdb, "search_multi_paged", lambda q, page=1: tmdb.asked.append(q) or [])
+    tmdb.up = False
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+
+    for _ in range(4):
+        tp.fill_anchors(conn, "amy", "k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert portrait.missed == () and portrait.looked_up is False
+
+
+@pytest.mark.parametrize(
+    ("tries", "minutes_ago", "due"), [(1, 6, True), (3, 12, False), (3, 16, True), (40, 61, True)]
+)
+def test_each_lookup_of_the_same_portrait_waits_longer_up_to_an_hour(tries, minutes_ago, due):
+    raw = {**_portrait(), "lookup_tries": tries, "lookup_at": _ago(minutes=minutes_ago)}
+
+    assert tp.lookup_due(tp.parse_portrait(raw), NOW) is due
