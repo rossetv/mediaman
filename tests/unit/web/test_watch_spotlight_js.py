@@ -133,19 +133,14 @@ def test_the_first_picture_comes_with_the_small_ones_and_each_other_as_its_turn_
         ]
         for n in (1, 2, 3, 4)
     ]
+    # On a phone the strip shows each title's poster, the one its slide shows, which carries its name.
     assert out["before"]["phone"] == [
-        [
-            "(max-width: 599.98px)",
-            f"/api/watch/img/tmdb/w185/p{n}.jpg 185w, /api/watch/img/tmdb/w342/p{n}.jpg 342w",
-            sizes,
-        ]
-        for n in (1, 2, 3, 4)
+        ["(max-width: 599.98px)", f"/api/watch/img/tmdb/w342/p{n}.jpg", None] for n in (1, 2, 3, 4)
     ]
     assert out["before"]["posters"] == ["/api/watch/img/tmdb/w342/p1.jpg", None, None, None]
     # Once it has come: the next pick's.
     assert out["loaded"]["bg"] == [big[0], big[1], None, None]
     assert out["loaded"]["thumbs"] == out["before"]["thumbs"]
-    # On a phone the strip shows each title's poster, which carries its name.
     assert out["loaded"]["phone"] == out["before"]["phone"]
     assert out["loaded"]["sets"] == out["before"]["sets"]
     assert out["loaded"]["posters"][2:] == [None, None]

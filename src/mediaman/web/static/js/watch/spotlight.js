@@ -344,10 +344,8 @@
       var set = function (src) {
         return sized(src, THUMB_SIZE) + ' 185w, ' + sized(src, THUMB_SIZE_LARGE) + ' 342w';
       };
-      if (phone) {
-        phone.setAttribute('srcset', set(tall));
-        phone.setAttribute('sizes', THUMB_SIZES);
-      }
+      // The poster the pick's slide shows, so a phone draws it from what it already has.
+      if (phone) phone.setAttribute('srcset', tall);
       var main = wide || tall;
       img.setAttribute('srcset', set(main));
       img.setAttribute('sizes', THUMB_SIZES);
