@@ -28,7 +28,7 @@
    It runs to the panel's edges and fades into it at its foot. */
 .tp-hero {
   position: relative; isolation: isolate; display: flex; align-items: flex-end;
-  min-height: 420px; margin: -4px -20px 0; padding: 48px 32px 30px;
+  min-height: 420px; margin: -4px -20px 0; padding: 48px 20px 30px;
 }
 .tp-hero__arts {
   position: absolute; z-index: -1; inset: 0; overflow: hidden;

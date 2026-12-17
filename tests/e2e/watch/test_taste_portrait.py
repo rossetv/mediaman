@@ -304,3 +304,18 @@ def test_a_press_reached_by_the_keyboard_is_never_left_under_the_line_to_tell_me
         assert [h for h in hidden if h] == []
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "768", "1280"])
+def test_the_banner_s_words_start_on_the_same_line_as_the_page_s(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _page(browser, watch_state, viewport, "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        lead = view.locator(".tp-lead").bounding_box()
+        mix = view.locator("#tp-mix-h").bounding_box()
+        assert abs(lead["x"] - mix["x"]) < 1
+    finally:
+        capture.close(page)
