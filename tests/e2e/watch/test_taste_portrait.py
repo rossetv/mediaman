@@ -319,3 +319,30 @@ def test_the_banner_s_words_start_on_the_same_line_as_the_page_s(
         assert abs(lead["x"] - mix["x"]) < 1
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+@pytest.mark.parametrize("strip", ["on screen", "scrolled away"])
+def test_a_new_portrait_is_toasted_only_where_its_strip_cannot_be_seen(
+    browser: Any, watch_state: WatchApp, viewport: str, strip: str
+) -> None:
+    page = _page(browser, watch_state, viewport, "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        page.wait_for_selector("#taste-dock:not([hidden])")
+        box = page.locator("#taste-tell-in")
+        box.fill("Less horror, please.")
+        box.press("Enter")
+        status = view.locator('#tp-status[data-state="updating"]')
+        expect(status).to_be_visible()
+        if strip == "on screen":
+            status.evaluate("n => n.scrollIntoView({ block: 'center' })")
+        else:
+            view.evaluate("n => { n.scrollTop = n.scrollHeight; }")
+        expect(view.locator('#tp-status[data-state="landed"]')).to_be_visible(timeout=15000)
+        page.wait_for_timeout(300)
+        toast = page.locator(".ui-toast", has_text="Your portrait was updated")
+        expect(toast).to_have_count(0 if strip == "on screen" else 1)
+    finally:
+        capture.close(page)

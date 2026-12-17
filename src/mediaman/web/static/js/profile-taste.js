@@ -176,6 +176,16 @@
     drawStrip();
   }
 
+  /* Whole on the screen, clear of the line to tell mediaman. */
+  function inSight(node) {
+    if (!node) return false;
+    var r = node.getBoundingClientRect();
+    var v = view.getBoundingClientRect();
+    var bottom = Math.min(v.bottom, window.innerHeight);
+    if (form && dock && !dock.hidden) bottom = Math.min(bottom, form.getBoundingClientRect().top);
+    return r.height > 0 && r.top >= Math.max(v.top, 0) && r.bottom <= bottom;
+  }
+
   /* ── The lanes a rewrite moved: "from 20%" on each, while it is new to the person ── */
 
   function movedOf(p) {
@@ -232,7 +242,7 @@
             data.seen_made_at = made;
             write('put', '/seen', { made_at: made }).catch(function () {});
           }
-          if (window.UIFeedback) {
+          if (window.UIFeedback && !inSight(view.querySelector('#tp-status'))) {
             UIFeedback.toast(shown ? 'Your portrait was updated from what you wrote.' : 'Your portrait is ready.', {
               variant: 'success',
               action: { label: 'See', onClick: function () { closeDock(); scrollTo(view.querySelector('#tp-status'), 'start'); } }
