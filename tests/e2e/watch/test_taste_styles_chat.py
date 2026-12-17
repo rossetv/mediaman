@@ -1,10 +1,10 @@
-"""Profile › What you like, in real browsers: a lane of the portrait made more or less of with a
-press and cleared with another, each lane listed once with its own minus and plus, the styles
-beyond the person's own folded away, and a word with mediaman that it
-answers, that changes the styles, and that says so when no answers are left or the AI is off.
+"""Profile › What you like, in real browsers: each style made more or less of with a press and
+cleared with another, the styles offered to try and those chosen before, a lane that cannot be
+steered saying so, and the line at the foot of the view: a message answered with what it changed,
+and what it says when no answers are left, the AI is off or a message could not be sent.
 
 The server's styles and chat are stood in for by routes, with made-up styles and titles; the lanes
-are those of the stand-in's own portrait, by their keys."""
+and offers are those of the stand-in's own portrait, by their keys."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ STYLES: list[dict[str, Any]] = [
         "name": "Slow-burn coastal drama",
         "source": "lane",
         "choice": 0,
-        "anchors": _anchors("Salt Harbour", "Low Tide Letters", "The Lamp Keepers"),
+        "anchors": _anchors("Salt Harbour", "Low Tide Letters"),
     },
     {
         "key": "gentle-period-comedy",
@@ -49,21 +49,21 @@ STYLES: list[dict[str, Any]] = [
         "name": "Clever heists",
         "source": "lane",
         "choice": 1,
-        "anchors": _anchors("The Vault at Nine", "Glass Key", "Paper Ledger"),
+        "anchors": _anchors("The Vault at Nine"),
     },
     {
-        "key": "orbit-survival",
-        "name": "Survival in orbit",
+        "key": "lantern-lit-mysteries",
+        "name": "Lantern-lit mysteries",
         "source": "offer",
         "choice": 0,
-        "anchors": _anchors("Tessera Station", "Long Orbit"),
+        "anchors": _anchors("Echoes of Aldermoor"),
     },
     {
-        "key": "village-mysteries",
-        "name": "Village mysteries",
+        "key": "night-crossings",
+        "name": "Night crossings",
         "source": "offer",
         "choice": 0,
-        "anchors": _anchors("Hollow Lane", "The Mill Pond"),
+        "anchors": _anchors("Quarter Past Midnight"),
     },
     {
         "key": "loud-action",
@@ -129,10 +129,10 @@ class _Server:
 
     def _chat(self, route: Any) -> None:
         if route.request.method == "GET":
-            if self.chat == "off":
-                route.fulfill(json={"messages": [], "left": self.left, "available": False})
-            else:
-                route.fulfill(json={"messages": self.history, "left": self.left})
+            available = self.chat != "off"
+            route.fulfill(
+                json={"messages": self.history, "left": self.left, "available": available}
+            )
             return
         self.posts.append(json.loads(route.request.post_data or "{}"))
         if self.hold:
@@ -142,7 +142,16 @@ class _Server:
 
     def answer(self, route: Any, body: dict[str, Any] | None = None) -> None:
         route.fulfill(
-            json=body or {"reply": "Got it.", "note": "", "choices": [], "left": self.left}
+            json=body
+            or {
+                "status": "done",
+                "reply": "Got it.",
+                "note": "Less horror, please.",
+                "choices": [],
+                "left": self.left,
+                "updating": False,
+                "held": None,
+            }
         )
 
     def _poster(self, route: Any) -> None:
@@ -160,18 +169,17 @@ def _open(
     page = context.new_page()
     stub = _Server(page, **server)
     page.goto(f"{app.url}/profile/taste")
-    page.wait_for_selector(f"{_VIEW}.is-on #taste-styles:not([hidden])")
-    page.wait_for_selector("#taste-chat:not([hidden])")
+    page.wait_for_selector(f"{_VIEW}.is-on")
+    if server.get("chat") == "off":
+        page.wait_for_selector("#taste-note-form:not([hidden])")
+    else:
+        page.wait_for_selector("#taste-dock:not([hidden])")
     return page, stub
 
 
-def _row(page: Any, name: str) -> Any:
-    """A style's row by its name: a lane of the portrait, or one listed below it."""
-    return (
-        page.locator(_VIEW)
-        .locator(".tp-lane[data-key], .tp-style")
-        .filter(has=page.locator(".tp-lane__name, .tp-style__name", has_text=name))
-    )
+def _style(page: Any, key: str) -> Any:
+    """A style on the page by its key: a lane, an offer, or one chosen before."""
+    return page.locator(f'{_VIEW} [data-style="{key}"]')
 
 
 def _round_trip(page: Any) -> None:
@@ -183,6 +191,11 @@ def _changed(page: Any) -> int:
     return int(page.evaluate("() => window.__changed"))
 
 
+def _tell(page: Any, text: str) -> None:
+    page.fill("#taste-tell-in", text)
+    page.press("#taste-tell-in", "Enter")
+
+
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_a_style_is_more_or_less_at_a_press_and_cleared_by_another(
@@ -190,35 +203,31 @@ def test_a_style_is_more_or_less_at_a_press_and_cleared_by_another(
 ) -> None:
     page, stub = _open(browser, watch_state, viewport)
     try:
-        row = _row(page, "Gentle period comedy")
-        more = row.get_by_role("button", name="More of this")
-        less = row.get_by_role("button", name="Less of this")
+        lane = _style(page, "gentle-period-comedy")
+        more = lane.get_by_role("button", name="More")
+        less = lane.get_by_role("button", name="Less")
         assert more.get_attribute("aria-pressed") == "false"
-        assert (
-            _row(page, "Clever heists")
-            .get_by_role("button", name="More of this")
-            .get_attribute("aria-pressed")
-            == "true"
+        expect(_style(page, "clever-heists").get_by_role("button", name="More")).to_have_attribute(
+            "aria-pressed", "true"
         )
 
         more.click()
         assert more.get_attribute("aria-pressed") == "true"
         assert less.get_attribute("aria-pressed") == "false"
-        page.locator('.tp-lane.is-saved[data-key="gentle-period-comedy"]').wait_for()
+        expect(lane.locator(".tp-steer__said")).to_contain_text("Saved")
         page.wait_for_function("() => window.__changed === 1")
-        key, body = stub.puts[-1]
-        assert key == "gentle-period-comedy"
-        assert body == {"choice": 1}
+        assert stub.puts[-1] == ("gentle-period-comedy", {"choice": 1})
 
         more.click()
         page.wait_for_function("() => window.__changed === 2")
         assert more.get_attribute("aria-pressed") == "false"
-        assert stub.puts[-1] == ("gentle-period-comedy", {**body, "choice": 0})
+        assert stub.puts[-1] == ("gentle-period-comedy", {"choice": 0})
 
         less.click()
         page.wait_for_function("() => window.__changed === 3")
         assert less.get_attribute("aria-pressed") == "true"
         assert more.get_attribute("aria-pressed") == "false"
+        assert lane.get_attribute("data-choice") == "-1"
         assert stub.puts[-1][1]["choice"] == -1
     finally:
         capture.close(page)
@@ -226,62 +235,52 @@ def test_a_style_is_more_or_less_at_a_press_and_cleared_by_another(
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_each_lane_is_listed_once_with_its_words_posters_and_minus_and_plus(
+def test_each_lane_is_listed_once_with_its_words_posters_and_more_and_less(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     page, _ = _open(browser, watch_state, viewport)
     try:
         view = page.locator(_VIEW)
-        assert view.locator("#taste-portrait .tp-lanes > .tp-lane").count() == 3
-        for name in ("Slow-burn coastal drama", "Gentle period comedy", "Clever heists"):
-            # Once on the page, and that once is the lane under What you watch most.
-            assert view.get_by_text(name, exact=True).count() == 1
-            row = _row(page, name)
-            assert row.evaluate("li => li.matches('.tp-lanes > .tp-lane.has-say')")
-            # Drawn while the view slides in, a lane may take a frame to show.
-            expect(row.get_by_role("group", name=name)).to_be_visible(timeout=2000)
-            assert row.locator(".tp-style__pic img").count() >= 2
-            expect(row.locator(".tp-lane__loves")).to_be_visible(timeout=2000)
-        # Below them only the styles beyond the lanes, folded away: none of the lanes again.
-        assert view.locator("#taste-styles-list > li").count() == 0
-        expect(view.locator("#taste-styles-list")).to_be_hidden(timeout=2000)
-        expect(view.locator("#taste-styles-more-toggle")).to_be_visible(timeout=2000)
-        # The words and the share keep clear of the minus and plus: on the name's line where
-        # there is room, under the words on a phone.
-        heists = _row(page, "Clever heists")
-        say = heists.locator(".tp-style__say").bounding_box()
-        for part in (".tp-lane__name", ".tp-lane__share", ".tp-lane__loves", ".tp-lane__anchors"):
-            box = heists.locator(part).bounding_box()
-            apart = (
-                box["x"] + box["width"] + 8 <= say["x"]
-                or box["y"] + box["height"] <= say["y"]
-                or say["y"] + say["height"] <= box["y"]
-            )
-            assert apart, part
-        if viewport == "390":
-            words = heists.locator(".tp-lane__anchors").bounding_box()
-            assert say["y"] >= words["y"] + words["height"]
-        else:
-            name = heists.locator(".tp-lane__name").bounding_box()
-            assert say["y"] < name["y"] + name["height"] and say["y"] + say["height"] > name["y"]
-        # Tab order: a lane's minus, then its plus, then the next lane's.
-        order = view.locator("#taste-portrait .tp-style__btn").evaluate_all(
-            "bs => bs.map(b => b.closest('[data-key]').dataset.key + ':' + b.dataset.choice)"
+        assert view.locator(".tp-lanes > .tp-lane").count() == 3
+        for key in ("slow-burn-coastal-drama", "gentle-period-comedy", "clever-heists"):
+            lane = _style(page, key)
+            assert lane.count() == 1
+            name = lane.locator(".tp-lane__name").text_content() or ""
+            expect(view.get_by_role("heading", name=name, exact=True)).to_have_count(1)
+            expect(lane.get_by_role("group", name=name)).to_be_visible(timeout=2000)
+            assert lane.locator(".tp-lane__posters .tp-pp").count() >= 1
+            expect(lane.locator(".tp-lane__loves")).to_be_visible(timeout=2000)
+            assert lane.locator(".tp-lane__fixed").is_hidden()
+        # Its More and Less keep clear of its words: beside them where there is room, under them
+        # on a phone, and never over the posters.
+        heists = _style(page, "clever-heists")
+        steer = heists.locator(".tp-steer").bounding_box()
+        words = heists.locator(".tp-lane__loves").bounding_box()
+        posters = heists.locator(".tp-lane__posters").bounding_box()
+        assert steer["y"] >= words["y"] + words["height"]
+        apart = (
+            steer["x"] + steer["width"] <= posters["x"]
+            or steer["y"] >= posters["y"] + posters["height"]
+        )
+        assert apart
+        # Tab order: a lane's More, then its Less, then the next lane's.
+        order = view.locator(".tp-lanes [data-steer]").evaluate_all(
+            "bs => bs.map(b => b.dataset.steer + ':' + b.dataset.want)"
         )
         assert order == [
-            "slow-burn-coastal-drama:-1",
             "slow-burn-coastal-drama:1",
-            "gentle-period-comedy:-1",
+            "slow-burn-coastal-drama:-1",
             "gentle-period-comedy:1",
-            "clever-heists:-1",
+            "gentle-period-comedy:-1",
             "clever-heists:1",
+            "clever-heists:-1",
         ]
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_a_press_on_a_lane_the_server_refuses_is_put_back(
+def test_a_press_the_server_refuses_is_put_back_and_said_so(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page, _ = _open(browser, watch_state, "1280")
@@ -290,153 +289,222 @@ def test_a_press_on_a_lane_the_server_refuses_is_put_back(
             "**/api/account/taste/styles/*",
             lambda route: route.fulfill(status=500, json={"ok": False, "error": "oops"}),
         )
-        more = _row(page, "Slow-burn coastal drama").get_by_role("button", name="More of this")
+        lane = _style(page, "slow-burn-coastal-drama")
+        more = lane.get_by_role("button", name="More")
         more.click()
         page.locator(".ui-toast--error").first.wait_for()
         assert more.get_attribute("aria-pressed") == "false"
-        assert _row(page, "Slow-burn coastal drama").get_attribute("data-said") == ""
+        assert lane.get_attribute("data-choice") == "0"
+        expect(lane.locator(".tp-steer__said")).to_have_text("Not saved.")
         assert _changed(page) == 0
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_a_lane_without_a_style_of_its_own_stays_a_card_of_words(
+def test_a_lane_without_a_style_of_its_own_says_why_it_has_no_more_or_less(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page, _ = _open(
         browser, watch_state, "1280", styles=[s for s in STYLES if s["key"] != "clever-heists"]
     )
     try:
-        heists = page.locator(f'{_VIEW} .tp-lane[data-key="clever-heists"]')
-        expect(heists.get_by_text("Clever heists")).to_be_visible(timeout=2000)
-        assert heists.locator(".tp-style__say, .tp-style__pics").count() == 0
-        assert "has-say" not in (heists.get_attribute("class") or "")
-        assert _row(page, "Gentle period comedy").locator(".tp-style__btn").count() == 2
-    finally:
-        capture.close(page)
-
-
-@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_more_styles_folds_out_the_offers_and_you_asked_for_lists_the_rest(
-    browser: Any, watch_state: WatchApp
-) -> None:
-    page, _ = _open(browser, watch_state, "1280")
-    try:
-        view = page.locator(_VIEW)
-        expect(_row(page, "Slow-burn coastal drama")).to_be_visible(timeout=2000)
-        expect(_row(page, "Survival in orbit")).not_to_be_visible(timeout=2000)
-        view.get_by_text("More styles").click()
-        _row(page, "Survival in orbit").wait_for()
-        expect(_row(page, "Village mysteries")).to_be_visible(timeout=2000)
-        assert "Tessera Station, Long Orbit" in _row(page, "Survival in orbit").inner_text()
-
-        asked = view.locator("#taste-styles-asked")
-        expect(asked.get_by_role("heading", name="You asked for")).to_be_visible(timeout=2000)
-        loud = _row(page, "Loud action films")
-        assert asked.locator(".tp-style").count() == 1
-        expect(loud).to_be_visible(timeout=2000)
-        assert (
-            loud.get_by_role("button", name="Less of this").get_attribute("aria-pressed") == "true"
-        )
+        heists = _style(page, "clever-heists")
+        expect(heists.locator(".tp-steer")).to_be_hidden(timeout=2000)
+        fixed = heists.locator(".tp-lane__fixed")
+        expect(fixed).to_be_visible()
+        fixed.get_by_role("button", name="Tell mediaman instead").click()
+        expect(page.locator("#taste-dock.is-open")).to_be_visible()
+        assert page.input_value("#taste-tell-in").startswith("About Clever heists")
+        assert _style(page, "gentle-period-comedy").locator("[data-steer]").count() == 2
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("viewport", ["390", "1280"])
-def test_a_message_sent_with_enter_is_answered_and_its_changes_show_in_the_styles(
+def test_the_offers_can_be_tried_and_a_style_chosen_before_is_listed_with_its_choice(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page, stub = _open(browser, watch_state, viewport)
+    try:
+        view = page.locator(_VIEW)
+        offer = _style(page, "night-crossings")
+        offer.scroll_into_view_if_needed()
+        expect(offer).to_be_visible()
+        assert "Quarter Past Midnight" in offer.locator(".tp-offer__titles").inner_text()
+        offer.get_by_role("button", name="I’d try it").click()
+        page.wait_for_function("() => window.__changed === 1")
+        assert stub.puts[-1] == ("night-crossings", {"choice": 1})
+        expect(offer.locator(".tp-steer__said")).to_contain_text("Saved")
+
+        told = view.locator("#tp-told")
+        expect(told.get_by_role("heading", name="You also told mediaman")).to_be_visible()
+        loud = _style(page, "loud-action")
+        assert told.locator(".tp-toldi").count() == 1
+        assert "You told mediaman" in loud.inner_text()
+        expect(loud.get_by_role("button", name="Less")).to_have_attribute("aria-pressed", "true")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_a_message_sent_with_enter_is_answered_with_what_it_changed(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
     page, stub = _open(browser, watch_state, viewport, reduced=False, hold=True)
     try:
-        log = page.locator("#taste-chat-log")
-        assert log.locator(".tp-msg--me").first.inner_text().endswith("I liked the sea ones best.")
-        assert log.locator(".tp-msg--mm .tp-chat__mark").count() == 1
-        assert page.locator("#taste-chat-state").inner_text() == "5 left today"
+        log = page.locator("#taste-said-log")
+        line = page.locator("#taste-tell-line")
+        page.click("#taste-tell-in")
+        expect(page.locator("#taste-dock.is-open")).to_be_visible()
+        expect(log.locator(".tp-said__you").first).to_contain_text("I liked the sea ones best.")
+        expect(line).to_have_text("5 answers left today, shared with AI search")
 
-        page.fill("#taste-chat-inp", "Fewer period comedies, please.")
-        page.press("#taste-chat-inp", "Enter")
-        page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
-        mine = log.locator(".tp-msg--me").last
-        assert mine.inner_text().endswith("Fewer period comedies, please.")
-        box, field = mine.bounding_box(), log.bounding_box()
-        assert box["x"] + box["width"] > field["x"] + field["width"] - 20  # it sits right
-        dots = page.locator(".tp-msg--typing .tp-dots > i").first
-        expect(dots).to_be_visible(timeout=2000)
-        assert (
-            page.evaluate("() => document.querySelector('.tp-dots > i').getAnimations().length") > 0
+        _tell(page, "Fewer period comedies, please.")
+        answering = log.locator(".tp-said__mm.is-answering")
+        expect(answering).to_be_visible()
+        assert page.evaluate(
+            "() => document.querySelector('.tp-said__dots > i').getAnimations().length"
         )
         assert stub.posts == [{"message": "Fewer period comedies, please."}]
-        assert page.input_value("#taste-chat-inp") == ""
+        assert page.input_value("#taste-tell-in") == ""
+        assert page.locator("#taste-tell-go").get_attribute("aria-disabled") == "true"
         assert _changed(page) == 0
 
         stub.answer(
             stub.held.pop(),
             {
+                "status": "done",
                 "reply": "Fewer period comedies from now on.",
                 "note": "Fewer period comedies.",
                 "choices": [
                     {"key": "gentle-period-comedy", "name": "Gentle period comedy", "choice": -1}
                 ],
                 "left": 4,
+                "updating": True,
+                "held": None,
             },
         )
         log.get_by_text("Fewer period comedies from now on.").wait_for()
-        assert page.locator(".tp-msg--typing").count() == 0
-        theirs = log.locator(".tp-msg--mm").last
-        assert theirs.locator(".tp-chat__mark").count() == 1
-        assert theirs.bounding_box()["x"] < field["x"] + 30  # it sits left
-        less = _row(page, "Gentle period comedy").get_by_role("button", name="Less of this")
+        assert answering.count() == 0
+        chips = log.locator(".tp-said__x").last.locator(".tp-got")
+        expect(chips.first).to_contain_text("Less")
+        expect(chips.first).to_contain_text("Gentle period comedy")
+        expect(chips.last).to_have_text("Kept in your words")
+        less = _style(page, "gentle-period-comedy").get_by_role("button", name="Less")
         assert less.get_attribute("aria-pressed") == "true"
-        assert page.locator("#taste-chat-state").inner_text() == "4 left today"
+        expect(line).to_have_text("4 answers left today, shared with AI search")
+        expect(page.locator("#tp-note")).to_have_text("Fewer period comedies.")
         assert _changed(page) == 1
-        assert page.evaluate("() => document.activeElement.id") == "taste-chat-inp"
+        assert page.evaluate("() => document.activeElement.id") == "taste-tell-in"
+        # The rewrite it started is said under the banner.
+        expect(page.locator('#tp-status[data-state="updating"]')).to_contain_text("Rewriting")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("by", ["mouse", "keyboard"])
+def test_the_line_s_close_button_shuts_it_and_gives_the_keyboard_to_the_banner_s_tell(
+    browser: Any, watch_state: WatchApp, by: str
+) -> None:
+    page, _stub = _open(browser, watch_state, "1280")
+    try:
+        dock = page.locator("#taste-dock")
+        page.click("#taste-tell-in")
+        expect(dock).to_have_class("tp-dock is-open")
+        close = dock.get_by_role("button", name="Close the conversation")
+        expect(close).to_be_visible()
+        if by == "mouse":
+            close.click()
+        else:
+            # Back past the examples to the close button, as a keyboard reaches it.
+            for _ in range(8):
+                page.keyboard.press("Shift+Tab")
+                if page.evaluate("() => document.activeElement.classList.contains('tp-dock__x')"):
+                    break
+            expect(close).to_be_focused()
+            page.keyboard.press("Enter")
+        page.wait_for_timeout(300)
+        expect(dock).to_have_class("tp-dock")
+        expect(page.locator(f"{_VIEW} .tp-hero [data-tell]")).to_be_focused()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_message_whose_rewrite_is_put_off_says_why_and_when_the_next_can_run(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, stub = _open(browser, watch_state, "1280", hold=True)
+    try:
+        _tell(page, "More heists.")
+        stub.answer(
+            stub.held.pop(),
+            {
+                "status": "done",
+                "reply": "More heists it is.",
+                "note": "More heists.",
+                "choices": [],
+                "left": 4,
+                "updating": False,
+                "held": {"reason": "wait", "next_at": "2026-12-12T15:20:00+00:00"},
+            },
+        )
+        status = page.locator('#tp-status[data-state="refused"]')
+        expect(status).to_contain_text("at most once an hour")
+        expect(status).to_contain_text(
+            page.evaluate(
+                "() => new Date('2026-12-12T15:20:00+00:00')"
+                ".toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'})"
+            )
+        )
+        status.get_by_role("button", name="Dismiss").click()
+        expect(page.locator("#tp-status")).to_have_count(0)
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("status", ["limit", "off"])
-def test_no_answers_left_shuts_the_chat_with_the_words_kept_and_ai_off_leaves_the_note(
+def test_no_answers_left_keeps_the_words_and_ai_off_leaves_the_note(
     browser: Any, watch_state: WatchApp, status: str
 ) -> None:
     page, stub = _open(browser, watch_state, "390", hold=True)
     try:
-        page.fill("#taste-chat-inp", "More heists.")
-        page.locator("#taste-chat-send").click()
+        _tell(page, "More heists.")
         shut = {"status": "limit", "left": 0} if status == "limit" else {"status": "off"}
         stub.answer(stub.held.pop(), shut)
-        state = page.locator("#taste-chat-state")
-        state.get_by_text(
-            "No AI answers left today" if status == "limit" else "AI is off"
-        ).wait_for()
-        assert page.locator("#taste-chat-send").get_attribute("aria-disabled") == "true"
-        page.press("#taste-chat-inp", "Enter")
-        _round_trip(page)
-        assert len(stub.posts) == 1
-        assert _changed(page) == 0
         if status == "limit":
-            expect(page.locator("#taste-chat-inp")).to_be_visible(timeout=2000)
-            assert page.input_value("#taste-chat-inp") == "More heists."
-            assert page.locator("#taste-chat-log .tp-msg--me").count() == 1  # the one from before
-            expect(page.locator("#taste-note-form")).not_to_be_visible(timeout=2000)
+            line = page.locator("#taste-tell-line")
+            expect(line).to_contain_text("No AI answers left today")
+            assert page.locator("#taste-tell-go").get_attribute("aria-disabled") == "true"
+            assert page.input_value("#taste-tell-in") == "More heists."
+            page.press("#taste-tell-in", "Enter")
+            _round_trip(page)
+            assert len(stub.posts) == 1
+            assert page.locator("#taste-said-log .tp-said__x").count() == 1  # the one from before
         else:
-            expect(page.locator(".tp-chat__card")).not_to_be_visible(timeout=2000)
-            expect(page.locator("#taste-note-form")).to_be_visible(timeout=2000)
+            expect(page.locator("#taste-dock")).to_be_hidden()
+            expect(page.locator("#taste-note-form")).to_be_visible()
+            expect(page.locator("#tp-words-off")).to_be_visible()
+        assert _changed(page) == 0
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_with_none_left_today_the_chat_opens_shut(browser: Any, watch_state: WatchApp) -> None:
+def test_with_none_left_today_the_line_opens_shut(browser: Any, watch_state: WatchApp) -> None:
     page, stub = _open(browser, watch_state, "1280", left=0, history=[])
     try:
-        assert "No AI answers left today" in page.locator("#taste-chat-state").inner_text()
-        expect(page.locator("#taste-chat-log .is-intro")).to_be_visible(timeout=2000)
-        assert page.locator("#taste-chat-inp").get_attribute("aria-disabled") == "true"
-        assert not page.locator("#taste-chat-inp").is_editable()
-        page.locator("#taste-chat-send").click(force=True)
+        page.click("#taste-tell-in")
+        expect(page.locator("#taste-tell-line")).to_contain_text("No AI answers left today")
+        expect(page.locator("#taste-said-log .tp-said__none")).to_be_visible()
+        page.fill("#taste-tell-in", "More heists.")
+        assert page.locator("#taste-tell-go").get_attribute("aria-disabled") == "true"
+        page.locator("#taste-tell-go").click(force=True)
         _round_trip(page)
         assert stub.posts == []
     finally:
@@ -444,21 +512,17 @@ def test_with_none_left_today_the_chat_opens_shut(browser: Any, watch_state: Wat
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_with_less_motion_mediaman_writing_shows_and_stands_still(
+def test_with_less_motion_mediaman_answering_shows_and_stands_still(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page, stub = _open(browser, watch_state, "390", reduced=True, hold=True)
     try:
-        page.fill("#taste-chat-inp", "More heists.")
-        page.press("#taste-chat-inp", "Enter")
-        dots = page.locator(".tp-msg--typing .tp-dots > i")
-        dots.first.wait_for()
-        assert dots.count() == 3
-        for i in range(3):
-            expect(dots.nth(i)).to_be_visible(timeout=2000)
+        _tell(page, "More heists.")
+        answering = page.locator(".tp-said__mm.is-answering")
+        expect(answering).to_contain_text("mediaman is reading that")
         assert (
             page.evaluate(
-                "() => [...document.querySelectorAll('.tp-msg--typing *')]"
+                "() => [...document.querySelectorAll('.tp-said__mm.is-answering, .tp-said__mm.is-answering *')]"
                 ".reduce((n, e) => n + e.getAnimations().length, 0)"
             )
             == 0
@@ -469,14 +533,47 @@ def test_with_less_motion_mediaman_writing_shows_and_stands_still(
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_with_ai_off_the_chat_opens_shut_and_the_note_has_its_own_form(
+def test_with_less_motion_the_view_and_the_line_show_whole_at_once(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, _ = _open(browser, watch_state, "1280", reduced=True)
+    try:
+        # Shown again, nothing inside the view or the open line is left hidden for a frame.
+        running = page.evaluate(
+            """() => {
+              const view = document.querySelector('.you-view[data-view="profile/taste"]');
+              const dock = document.querySelector('#taste-dock');
+              const sheet = dock.querySelector('.tp-dock__sheet');
+              view.classList.remove('is-on');
+              getComputedStyle(view).visibility;
+              view.classList.add('is-on');
+              dock.classList.add('is-open');
+              getComputedStyle(sheet).visibility;
+              return view.getAnimations({ subtree: true }).map(a => a.transitionProperty || a.animationName);
+            }"""
+        )
+        assert "visibility" not in running
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_with_ai_off_the_note_has_its_own_form_ready_to_save(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page, stub = _open(browser, watch_state, "1280", chat="off")
     try:
-        assert "AI is off" in page.locator("#taste-chat-state").inner_text()
-        expect(page.locator("#taste-note-form")).to_be_visible(timeout=2000)
-        expect(page.locator(".tp-chat__card")).not_to_be_visible(timeout=2000)
+        expect(page.locator("#tp-words-off")).to_contain_text("The AI is off")
+        expect(page.locator("#taste-dock")).to_be_hidden()
+        save = page.locator("#taste-note-save")
+        # Never disabled, so it keeps the focus when pressed; it says it has nothing to save.
+        assert not save.evaluate("b => b.disabled")
+        assert save.get_attribute("aria-disabled") == "true"
+        page.fill("#taste-note", "Less horror, please. More sea.")
+        assert save.get_attribute("aria-disabled") == "false"
+        # Tell mediaman takes the person to the note instead.
+        page.locator(".tp-hero [data-tell]").click()
+        expect(page.locator("#taste-note")).to_be_focused()
         assert stub.posts == []
     finally:
         capture.close(page)
@@ -488,14 +585,13 @@ def test_a_message_sent_while_a_search_is_answered_keeps_its_words_and_says_why(
 ) -> None:
     page, stub = _open(browser, watch_state, "1280", hold=True)
     try:
-        page.fill("#taste-chat-inp", "More heists.")
-        page.press("#taste-chat-inp", "Enter")
-        page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
+        _tell(page, "More heists.")
+        page.locator(".tp-said__mm.is-answering").wait_for()
         stub.held.pop().fulfill(status=409, json={"ok": False, "error": "running", "run_id": 3})
-        page.locator("#taste-chat-state").get_by_text("search is still being answered").wait_for()
-        assert page.input_value("#taste-chat-inp") == "More heists."
-        assert page.locator(".tp-msg--typing").count() == 0
-        assert page.locator("#taste-chat-send").get_attribute("aria-disabled") == "false"
+        expect(page.locator("#taste-tell-line")).to_contain_text("search is still being answered")
+        assert page.input_value("#taste-tell-in") == "More heists."
+        assert page.locator(".tp-said__mm.is-answering").count() == 0
+        assert page.locator("#taste-tell-go").get_attribute("aria-disabled") == "false"
     finally:
         capture.close(page)
 
@@ -506,16 +602,15 @@ def test_a_failed_send_puts_its_words_back_ahead_of_what_was_typed_meanwhile(
 ) -> None:
     page, stub = _open(browser, watch_state, "1280", hold=True)
     try:
-        page.fill("#taste-chat-inp", "hello")
-        page.press("#taste-chat-inp", "Enter")
-        page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
-        page.fill("#taste-chat-inp", "second")
-        assert page.locator("#taste-chat-send").get_attribute("aria-disabled") == "true"
-        page.press("#taste-chat-inp", "Enter")
+        _tell(page, "hello")
+        page.locator(".tp-said__mm.is-answering").wait_for()
+        page.locator("#taste-tell-in").press_sequentially("second")
+        assert page.locator("#taste-tell-go").get_attribute("aria-disabled") == "true"
+        page.press("#taste-tell-in", "Enter")
         assert len(stub.posts) == 1
         stub.held.pop().fulfill(status=429, json={"ok": False, "error": "chatting"})
-        page.wait_for_function("() => !document.querySelector('.tp-msg--typing')")
-        assert page.input_value("#taste-chat-inp") == "hello\nsecond"
+        page.wait_for_function("() => !document.querySelector('.tp-said__mm.is-answering')")
+        assert page.input_value("#taste-tell-in") == "hello\nsecond"
     finally:
         capture.close(page)
 
@@ -527,14 +622,32 @@ def test_a_failed_send_never_puts_back_more_than_the_box_may_hold(
     page, stub = _open(browser, watch_state, "1280", hold=True)
     try:
         failed = "a" * 450
-        page.fill("#taste-chat-inp", failed)
-        page.press("#taste-chat-inp", "Enter")
-        page.wait_for_function("() => document.querySelector('.tp-msg--typing')")
-        page.fill("#taste-chat-inp", "b" * 100)
-        stub.held.pop().fulfill(status=429, json={"ok": False, "error": "chatting"})
-        page.wait_for_function("() => !document.querySelector('.tp-msg--typing')")
-        value = page.input_value("#taste-chat-inp")
+        _tell(page, failed)
+        page.locator(".tp-said__mm.is-answering").wait_for()
+        page.evaluate("() => { document.querySelector('#taste-tell-in').value = 'b'.repeat(100); }")
+        stub.held.pop().fulfill(status=502, json={"ok": False, "error": "no_answer", "left": 4})
+        page.wait_for_function("() => !document.querySelector('.tp-said__mm.is-answering')")
+        value = page.input_value("#taste-tell-in")
         assert len(value) == 500
         assert value.startswith(failed + "\n")
+        expect(page.locator("#taste-tell-line")).to_contain_text("didn’t reach mediaman")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_write_refused_as_another_accounts_reloads_the_page_without_search_loaded(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page, _ = _open(browser, watch_state, "1280")
+    try:
+        page.route(
+            "**/api/account/taste/styles/*",
+            lambda route: route.fulfill(status=409, json={"ok": False, "error": "other_account"}),
+        )
+        page.evaluate("() => { delete window.MMWatch.ask; window.__kept = true; }")
+        with page.expect_navigation():
+            _style(page, "gentle-period-comedy").get_by_role("button", name="More").click()
+        assert page.evaluate("() => window.__kept") is None
     finally:
         capture.close(page)

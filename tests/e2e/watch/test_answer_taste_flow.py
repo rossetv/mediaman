@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from playwright.sync_api import expect
 
 from tests.e2e.watch import capture, states
 from tests.e2e.watch.app import WatchApp
@@ -19,12 +20,19 @@ _QUESTION = "quiet films to watch tonight that I would love"
 
 
 def _style(page: Any, name: str) -> Any:
-    """A style's row by its name: a lane of the portrait, or one listed below it."""
-    return (
-        page.locator(_VIEW)
-        .locator(".tp-lane[data-key], .tp-style")
-        .filter(has=page.locator(".tp-lane__name, .tp-style__name", has_text=name))
-    )
+    """A style's More and Less by its name: a lane of the portrait, or one listed below it."""
+    return page.locator(_VIEW).get_by_role("group", name=name, exact=True)
+
+
+def _saved(page: Any, key: str) -> None:
+    """Wait until a press on the style *key* is said to be saved."""
+    expect(page.locator(f'{_VIEW} [data-said="{key}"]').first).to_contain_text("Saved.")
+
+
+def _shown(page: Any) -> None:
+    """What you like open, with its styles and the line to tell mediaman ready."""
+    page.wait_for_selector(f"{_VIEW}.is-on #tp-lanes")
+    page.wait_for_selector("#taste-dock:not([hidden])")
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
@@ -70,41 +78,46 @@ def test_an_answer_leads_to_what_you_like_and_a_change_there_offers_new_picks(
         ]
 
         page.get_by_role("button", name="What you like").click()
-        page.wait_for_selector(f"{_VIEW}.is-on #taste-styles:not([hidden])")
-        page.wait_for_selector("#taste-chat:not([hidden])")
-        more = _style(page, "Slow-burn coastal drama").get_by_role("button", name="More of this")
+        _shown(page)
+        more = _style(page, "Slow-burn coastal drama").get_by_role("button", name="More")
         more.click()
-        page.locator('.tp-lane.is-saved[data-key="slow-burn-coastal-drama"]').wait_for()
-        less = _style(page, "Gentle period comedy").get_by_role("button", name="Less of this")
+        _saved(page, "slow-burn-coastal-drama")
+        less = _style(page, "Gentle period comedy").get_by_role("button", name="Less")
         less.click()
-        page.locator('.tp-lane.is-saved[data-key="gentle-period-comedy"]').wait_for()
+        _saved(page, "gentle-period-comedy")
 
-        page.fill("#taste-chat-inp", "More Clever heists, please.")
-        page.press("#taste-chat-inp", "Enter")
-        page.locator("#taste-chat-log").get_by_text("I will keep that in mind").wait_for()
-        heists = _style(page, "Clever heists").get_by_role("button", name="More of this")
+        page.fill("#taste-tell-in", "More Clever heists, please.")
+        page.press("#taste-tell-in", "Enter")
+        page.locator("#taste-said-log").get_by_text("I will keep that in mind").wait_for()
+        heists = _style(page, "Clever heists").get_by_role("button", name="More")
         assert heists.get_attribute("aria-pressed") == "true"
         # What was said is in the note, and the portrait is made again from it.
-        page.wait_for_function(
-            "s => document.querySelector('#taste-portrait .tp-summary')?.textContent.trim() === s",
-            arg=states.NEW_PORTRAIT["summary"],
-            timeout=15000,
+        expect(page.locator(f"{_VIEW} .tp-lead")).to_have_text(
+            states.NEW_PORTRAIT["summary"], timeout=15000
         )
         # Reloaded, the server kept all three past the new portrait, by the styles' keys: the two
-        # lanes it kept as lanes, the one it dropped under You asked for.
+        # lanes it kept as lanes, the one it dropped under You also told mediaman.
         page.reload()
-        page.wait_for_selector(f"{_VIEW}.is-on #taste-styles:not([hidden])")
-        for row, key, said in (
-            (".tp-lane", "slow-burn-coastal-drama", "more"),
-            (".tp-lane", "gentle-period-comedy", "less"),
-            ("#taste-styles-chosen .tp-style", "clever-heists", "more"),
+        _shown(page)
+        page.wait_for_selector('#tp-told-list [data-style="clever-heists"]')
+        for row, key, choice in (
+            (".tp-lane", "slow-burn-coastal-drama", "1"),
+            (".tp-lane", "gentle-period-comedy", "-1"),
+            ("#tp-told-list .tp-toldi", "clever-heists", "1"),
         ):
             assert (
-                page.locator(f'{_VIEW} {row}[data-key="{key}"]').get_attribute("data-said") == said
+                page.locator(f'{_VIEW} {row}[data-style="{key}"]').get_attribute("data-choice")
+                == choice
             )
         # Each change said whose page it was sent from, as search knows it.
         account = page.evaluate("() => window.MMWatch.ask.state().account")
-        assert account and len(writes) == 3
+        changes = [r for r in writes if "/styles/" in r.url or r.url.endswith("/chat")]
+        assert account and len(changes) == 3
+        # Nothing else is written but the one mark that the new portrait was seen.
+        others = [
+            (r.method, r.url.split("/api/account/taste")[1]) for r in writes if r not in changes
+        ]
+        assert others == [("PUT", "/seen")]
         assert {r.header_value("X-Assist-Account") for r in writes} == {account}
     finally:
         capture.close(page)
@@ -130,9 +143,9 @@ def test_closing_what_you_like_after_a_change_offers_update_picks_which_asks_onc
         page.press("#watch-search", "Enter")
         page.wait_for_selector(".ask .ask__line:has-text('titles')")
         page.get_by_role("button", name="What you like").click()
-        page.wait_for_selector(f"{_VIEW}.is-on #taste-styles:not([hidden])")
-        _style(page, "Clever heists").get_by_role("button", name="Less of this").click()
-        page.locator('.tp-lane.is-saved[data-key="clever-heists"]').wait_for()
+        _shown(page)
+        _style(page, "Clever heists").get_by_role("button", name="Less").click()
+        _saved(page, "clever-heists")
 
         page.keyboard.press("Escape")
         bar = page.locator(".ask .ask__news")
@@ -180,10 +193,10 @@ def _ask(page: Any, url: str) -> None:
 
 
 def _lanes_top(page: Any) -> float:
-    """How far the lanes' heading sits below the top of the view, which scrolls."""
+    """How far the styles sit below the top of the view, which scrolls."""
     return float(
         page.locator(_VIEW).evaluate(
-            "v => document.querySelector('#taste-lanes-head').getBoundingClientRect().top"
+            "v => document.querySelector('#tp-lanes').getBoundingClientRect().top"
             " - v.getBoundingClientRect().top"
         )
     )
@@ -231,10 +244,10 @@ def test_a_portrait_still_being_made_when_the_state_is_reset_does_not_overwrite_
     page = context.new_page()
     try:
         page.goto(f"{watch_state.url}/profile/taste")
-        page.wait_for_selector("#taste-chat:not([hidden])")
-        page.fill("#taste-chat-inp", "More Clever heists, please.")
-        page.press("#taste-chat-inp", "Enter")
-        page.locator("#taste-chat-log").get_by_text("I will keep that in mind").wait_for()
+        page.wait_for_selector("#taste-dock:not([hidden])")
+        page.fill("#taste-tell-in", "More Clever heists, please.")
+        page.press("#taste-tell-in", "Enter")
+        page.locator("#taste-said-log").get_by_text("I will keep that in mind").wait_for()
         # The portrait is being made from the note now, and the next test starts afresh.
         watch_state.state("taste")
         made = page.wait_for_function(

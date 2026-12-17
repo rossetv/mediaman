@@ -4,7 +4,7 @@
 {% macro row(view, icon, tone, label, id, value="") -%}
 <button type="button" class="yo-row" data-you-go="{{ view }}" id="{{ id }}"><span class="yo-row__ico yo-ico--{{ tone }}">{{ c.icon(icon) }}</span><span class="yo-row__label">{{ label }}</span><span class="yo-row__value" data-row-value>{{ value }}</span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
 {%- endmacro %}
-<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ static_v }}" data-scripts="/static/js/core/reauth.js?v={{ static_v }} /static/js/password-form.js?v={{ static_v }} /static/js/settings/rows.js?v={{ static_v }} /static/js/account.js?v={{ static_v }} /static/js/profile-picture.js?v={{ static_v }} /static/js/profile-plex.js?v={{ static_v }} /static/js/profile-playback.js?v={{ static_v }} /static/js/profile-taste.js?v={{ static_v }}">
+<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ static_v }} /static/css/_taste.css?v={{ static_v }} /static/css/_taste_checkin.css?v={{ static_v }}" data-scripts="/static/js/core/reauth.js?v={{ static_v }} /static/js/password-form.js?v={{ static_v }} /static/js/settings/rows.js?v={{ static_v }} /static/js/account.js?v={{ static_v }} /static/js/profile-picture.js?v={{ static_v }} /static/js/profile-plex.js?v={{ static_v }} /static/js/profile-playback.js?v={{ static_v }} /static/js/profile-taste.js?v={{ static_v }} /static/js/profile-taste-checkin.js?v={{ static_v }}">
   <div class="you-view" data-view="profile" data-title="Profile">
     <div class="yo-head">
       <button type="button" class="yo-pic" id="pic-open" data-you-from="profile/picture" aria-label="Change your picture">
@@ -240,47 +240,32 @@
   </div>
 
   {% if taste is defined %}
-  <div class="you-view" data-view="profile/taste" data-title="What you like">
+  <div class="you-view" data-view="profile/taste" data-title="What you like" data-wider>
     {% include "panes/_taste.html" %}
-    {# Drawn by profile-taste.js from GET /api/account/taste/styles, and shown once it has styles. #}
-    <section class="tp-steer" id="taste-styles" aria-labelledby="taste-styles-head" hidden>
-      <h2 class="yo-group__head" id="taste-styles-head">More of this, less of that</h2>
-      <div class="yo-group tp-steer__card">
-        <ul class="tp-steer__list" id="taste-styles-list" role="list" aria-labelledby="taste-styles-head"></ul>
-        <details class="fold-more yo-fold tp-steer__fold" id="taste-styles-more" hidden>
-          <summary id="taste-styles-more-toggle">More styles {{ c.icon("i-chevron-down") }}</summary>
-          <ul class="tp-steer__list" id="taste-styles-offers" role="list" aria-label="More styles"></ul>
-        </details>
-      </div>
-      <div id="taste-styles-asked" hidden>
-        <h2 class="yo-group__head" id="taste-styles-asked-head">You asked for</h2>
-        <ul class="yo-group tp-steer__list" id="taste-styles-chosen" role="list" aria-labelledby="taste-styles-asked-head"></ul>
-      </div>
-      <p class="yo-note tp-steer__sub">One press each. Search and your picks follow it straight away.</p>
-      <span class="sr-only" id="taste-styles-said" role="status"></span>
-    </section>
-    {# A word with mediaman, from GET /api/account/taste/chat; the note below stands in while it cannot answer. #}
-    <section class="tp-chat" id="taste-chat" aria-labelledby="taste-chat-head" hidden>
-      <h2 class="yo-group__head" id="taste-chat-head">Anything to add or correct?</h2>
-      <div class="tp-chat__card">
-        <ol class="tp-chat__log" id="taste-chat-log" role="log" aria-labelledby="taste-chat-head" tabindex="-1"></ol>
-        <form class="tp-chat__form" id="taste-chat-form" method="post" novalidate>
-          <label class="sr-only" for="taste-chat-inp">Tell mediaman what to change</label>
-          <textarea class="tp-chat__inp" id="taste-chat-inp" rows="1" maxlength="500" placeholder="Tell mediaman what to change" enterkeyhint="send" aria-describedby="taste-chat-state"></textarea>
-          <button class="tp-chat__send" type="submit" id="taste-chat-send" aria-label="Send" aria-disabled="true">{{ c.icon("i-arrow-up") }}</button>
-        </form>
-      </div>
-      <p class="yo-note tp-chat__state" id="taste-chat-state" role="status"></p>
-    </section>
-    <form class="yo-form tp-note" id="taste-note-form" method="post" novalidate hidden>
-      <div class="yo-field">
-        <label class="yo-field__label" for="taste-note">Anything to add or correct?</label>
-        <textarea class="inp tp-note__inp" id="taste-note" rows="3" maxlength="600" placeholder="For example: I’ve gone off horror, and I love anything set at sea." aria-describedby="taste-note-sub taste-note-result">{{ taste.note }}</textarea>
-        <span class="me-msg" id="taste-note-result" role="status"></span>
-      </div>
-      <p class="yo-note tp-note__sub" id="taste-note-sub">What you write here counts above everything else.</p>
-      <div class="yo-foot"><button class="btn btn--primary" type="submit" id="taste-note-save" disabled>Save</button></div>
-    </form>
+    {# The line to tell mediaman on, at the foot of the view: shut, one field; open, what was said
+       over it. Shown by profile-taste.js once the chat is in and can answer. #}
+    <div class="tp-dock" id="taste-dock" hidden>
+      <div class="tp-dock__glass"></div>
+      <div class="tp-dock__sheet"><div class="tp-dock__in">
+        <div class="tp-dock__head">
+          <div><b id="taste-dock-h">Tell mediaman</b><span>It answers in a line or two, and changes your styles and your words to match.</span></div>
+          <button type="button" class="tp-dock__x" aria-label="Close the conversation">{{ c.icon("i-xmark") }}</button>
+        </div>
+        <div class="tp-dock__scroll" tabindex="-1"><ol class="tp-said" id="taste-said-log" role="log" aria-labelledby="taste-dock-h"></ol></div>
+      </div></div>
+      <form class="tp-tell" id="taste-tell" method="post" novalidate>
+        <div class="tp-tell__ex" role="group" aria-label="For example">
+          {% for example in ["More stories set at sea", "I’ve gone off sitcoms lately", "Less superhero stuff, more heists", "Nothing over two and a half hours"] %}<button type="button" class="chip tp-tell__eg">{{ example }}</button>{% endfor %}
+        </div>
+        <div class="tp-tell__box">
+          <span class="tp-tell__spark">{{ c.icon("i-sparkles") }}</span>
+          <textarea class="tp-tell__in" id="taste-tell-in" rows="1" maxlength="500" enterkeyhint="send" aria-label="Tell mediaman about your taste" aria-describedby="taste-tell-line" placeholder="{{ 'Tell mediaman what it got wrong' if taste.portrait else 'Tell mediaman what you like' }}"></textarea>
+          <button type="submit" class="tp-tell__go" id="taste-tell-go" aria-label="Send" aria-disabled="true">{{ c.icon("i-arrow-up") }}</button>
+        </div>
+        <p class="tp-tell__line" id="taste-tell-line" aria-live="polite"></p>
+      </form>
+    </div>
+    <p class="sr-only" id="taste-said" role="status"></p>
   </div>
   {% endif %}
 

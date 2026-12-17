@@ -47,6 +47,9 @@ def _pane_classes(client: TestClient, path: str) -> set[str]:
         ("/?you=settings/integrations/openai", {"is-wider"}),
         ("/history", {"is-wide"}),
         ("/?you=history&h=q%3Ddune", {"is-wide"}),
+        ("/profile/taste", {"is-wider"}),
+        ("/?you=profile/taste", {"is-wider"}),
+        ("/profile/devices", set()),
         ("/account", set()),
         ("/", set()),
     ],
@@ -67,3 +70,4 @@ def test_a_viewer_left_on_watch_at_a_settings_address_gets_no_wide_pane(app, vie
     client = viewer_client(app, conn)
     assert _pane_classes(client, "/?you=settings") == {"you"}
     assert _pane_classes(client, "/history") == {"you", "is-wide"}
+    assert _pane_classes(client, "/profile/taste") == {"you", "is-wider"}

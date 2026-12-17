@@ -51,7 +51,12 @@ STATES = (
     "picks",  # amy's own picks, some made since her last visit, and an older shared batch
     "picks_pool",  # ... and older ones, 44 in all over four batches: the row shows the newest 40
     "taste",  # Claude keyed as in ai_anthropic; amy has a taste portrait and a note, bob none
+    "taste_updating",  # ... and a new one of amy's being made from a note she just wrote
+    "taste_held",  # ... and a note of amy's that waits for its update until the hour is up
+    "taste_moved",  # ... made an hour ago over one with other shares, which she last looked over
 )
+#: The states with amy's taste portrait.
+TASTE = ("taste", "taste_updating", "taste_held", "taste_moved")
 #: The states of an install with no account: set only at start, as nobody exists to sign in.
 FRESH = ("fresh", "fresh_closed", "fresh_spent")
 #: The setup code the stand-in prints at the start of a fresh state.
@@ -1368,11 +1373,14 @@ def _taste(conn: sqlite3.Connection, world: World) -> None:
         ),
     }
     made = (_at(lib.NOW) - timedelta(days=2)).isoformat()
+    # She has looked it over, so the check-in on a new portrait does not open by itself. The
+    # weekly scan made it.
     conn.execute(
         "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint,"
-        " with_history, note, note_at) SELECT id, ?, ?, ?, 'e2e', 1, ?, ? FROM admin_users"
-        " WHERE username = 'amy'",
-        (json.dumps(portrait), portrait["summary"], made, "Less horror, please.", made),
+        " with_history, note, note_at, seen_made_at, made_by)"
+        " SELECT id, ?, ?, ?, 'e2e', 1, ?, ?, ?, 'scan'"
+        " FROM admin_users WHERE username = 'amy'",
+        (json.dumps(portrait), portrait["summary"], made, "Less horror, please.", made, made),
     )
     conn.executemany(
         "INSERT INTO played_titles (username, media_type, title, played_at) VALUES (?, ?, ?, ?)",
@@ -1381,6 +1389,60 @@ def _taste(conn: sqlite3.Connection, world: World) -> None:
             ("amy", "movie", "Bramble & Finch", made),
             ("bob", "movie", "Brass Sparrow", made),
         ],
+    )
+
+
+def _amy_noted(conn: sqlite3.Connection, minutes_ago: int) -> str:
+    """amy wrote a new note *minutes_ago*, which asked for an update then; when that was."""
+    at = (_at(lib.NOW) - timedelta(minutes=minutes_ago)).isoformat()
+    conn.execute(
+        "UPDATE taste_portraits SET note = 'Less horror, and anything set at sea.', note_at = ?,"
+        " asked_at = ?",
+        (at, at),
+    )
+    return at
+
+
+def _taste_updating(conn: sqlite3.Connection, world: World) -> None:
+    """As taste, with amy's portrait being made again from the note she wrote a moment ago:
+    the run is never finished, so it reads as being made for a quarter of an hour."""
+    _taste(conn, world)
+    at = _amy_noted(conn, 0)
+    conn.execute(
+        "INSERT INTO taste_portrait_runs (user_id, requested_by, started_at)"
+        " SELECT id, 'person', ? FROM admin_users WHERE username = 'amy'",
+        (at,),
+    )
+
+
+def _taste_held(conn: sqlite3.Connection, world: World) -> None:
+    """As taste, with a note amy wrote twenty minutes ago whose update failed, so the next
+    waits until the hour since she asked is up."""
+    _taste(conn, world)
+    at = _amy_noted(conn, 20)
+    conn.execute(
+        "INSERT INTO taste_portrait_runs (user_id, requested_by, status, started_at,"
+        " finished_at) SELECT id, 'person', 'failed', ?, ? FROM admin_users"
+        " WHERE username = 'amy'",
+        (at, at),
+    )
+
+
+def _taste_moved(conn: sqlite3.Connection, world: World) -> None:
+    """As taste, with amy's portrait made an hour ago at her asking, over one she last looked
+    over: coastal drama was 52% and gentle comedy 20%, heists are new, and quiet thrillers have
+    gone."""
+    _taste(conn, world)
+    conn.execute(
+        "UPDATE taste_portraits SET made_by = 'person', made_at = ?, seen_made_at = ?,"
+        " prev_shares = ?",
+        (
+            (_at(lib.NOW) - timedelta(hours=1)).isoformat(),
+            (_at(lib.NOW) - timedelta(days=9)).isoformat(),
+            json.dumps(
+                {"slow-burn-coastal-drama": 52, "gentle-period-comedy": 20, "quiet-thrillers": 28}
+            ),
+        ),
     )
 
 
@@ -1408,6 +1470,9 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "picks": _picks,
     "picks_pool": _picks_pool,
     "taste": _taste,
+    "taste_updating": _taste_updating,
+    "taste_held": _taste_held,
+    "taste_moved": _taste_moved,
 }
 
 
@@ -1445,7 +1510,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
     _seed_library(conn, world)
     _ADDS[name](conn, world)
-    if name in ("ai_anthropic", "taste"):
+    if name in ("ai_anthropic", *TASTE):
         _ai_anthropic(conn, secret_key)
     conn.commit()
 

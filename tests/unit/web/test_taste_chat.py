@@ -11,6 +11,7 @@ import pytest
 from mediaman.core.time import now_utc
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import taste_chat
+from mediaman.services.openai.recommendations import taste_portrait as tp
 from mediaman.web.repository import search_assist as assist
 from mediaman.web.routes import taste as taste_route
 from tests.helpers.factories import insert_settings
@@ -65,7 +66,7 @@ def model(monkeypatch):
 
     monkeypatch.setattr(taste_chat, "ask", ask)
     monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
-    monkeypatch.setattr(taste_route, "ask_update", lambda *_a: False)
+    monkeypatch.setattr(taste_route, "ask_update", lambda *_a: tp.Held("busy"))
     return fake
 
 
@@ -99,6 +100,10 @@ def test_a_message_is_answered_and_kept_in_the_note_the_styles_and_the_chat(
         "note": "Less horror. More space opera.",
         "choices": [{"key": "space-opera", "name": "Space opera", "choice": 1}],
         "left": left - 1,
+        # The note changed, but a portrait was being made, so no update began from it.
+        "updating": False,
+        "updating_by": None,
+        "held": {"reason": "busy", "next_at": None},
     }
     [prompt] = model.sent
     assert "Quiet sea stories" in prompt and "space-opera: Space opera" in prompt
@@ -117,14 +122,22 @@ def test_a_changed_note_asks_for_a_new_portrait_as_saving_it_does(
     app, authed_client, conn, model, monkeypatch
 ):
     asked: list[str] = []
-    monkeypatch.setattr(taste_route, "ask_update", lambda _c, name, *_a: asked.append(name))
+    started: list[int] = []
+    monkeypatch.setattr(taste_route, "ask_update", lambda _c, name, *_a: asked.append(name) or 9)
+    monkeypatch.setattr(taste_route, "_run", lambda *a: started.append(a[-1]))
     client = authed_client(app, conn, username="amy")
     _give_portrait(conn, "amy")
 
-    _send(client)
+    body = _send(client).json()
 
     note_at = conn.execute("SELECT note_at FROM taste_portraits").fetchone()[0]
     assert asked == ["amy"] and note_at is not None
+    assert (body["updating"], body["updating_by"], body["held"], started) == (
+        True,
+        "person",
+        None,
+        [9],
+    )
 
 
 def test_the_earlier_messages_are_sent_with_the_new_one(app, authed_client, conn, model):

@@ -28,7 +28,12 @@ from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations.history_digest import NOTE_MAX_LEN
 from mediaman.services.openai.recommendations.pick_outcomes import record_open
 from mediaman.services.openai.recommendations.plays import marked_titles, person_plays
-from mediaman.services.openai.recommendations.styles import KEY_MAX, KEY_PATTERN, set_choice
+from mediaman.services.openai.recommendations.styles import (
+    KEY_MAX,
+    KEY_PATTERN,
+    read_choices,
+    set_choice,
+)
 from mediaman.services.openai.recommendations.taste_chat import (
     MESSAGE_MAX,
     add_exchange,
@@ -37,11 +42,18 @@ from mediaman.services.openai.recommendations.taste_chat import (
     tidy_message,
 )
 from mediaman.services.openai.recommendations.taste_portrait import (
+    Held,
+    Lane,
+    Offer,
+    Stored,
     ask_update,
     make_portrait,
+    mark_seen,
     person_styles,
     read_portrait,
     save_note,
+    update_held,
+    updating_by,
 )
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.web.auth.middleware import get_current_user
@@ -55,10 +67,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Who has their portrait being made now, at their asking.
-_making: set[str] = set()
-_making_lock = threading.Lock()
-
 _STYLE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 
@@ -69,20 +77,107 @@ def _has_history(conn: sqlite3.Connection, username: str, has_portrait: bool) ->
     return bool(marked_titles(conn, username, []))
 
 
+def _note_waits(stored: Stored) -> bool:
+    """Whether the person's note is newer than their portrait, so an update of it is owed."""
+    if not stored.note_at:
+        return False
+    if not stored.made_at:
+        return True
+    noted, made = parse_iso_strict_utc(stored.note_at), parse_iso_strict_utc(stored.made_at)
+    return noted is not None and made is not None and noted > made
+
+
+def _update_state(
+    conn: sqlite3.Connection, username: str, stored: Stored, now: datetime, key_ok: bool
+) -> tuple[str | None, Held | None]:
+    """Who began the new portrait of *username* being made, "scan" or "person"; when none is
+    and their note waits for one, why it waits and until when."""
+    if (by := updating_by(conn, username, now)) is not None:
+        return by, None
+    if not _note_waits(stored):
+        return None, None
+    if not key_ok:
+        return None, Held("off")
+    return None, update_held(conn, username, now)
+
+
+def _updating(by: str | None, held: Held | None) -> dict[str, object]:
+    """Whether a new portrait is being made and who began it, and why one waits, as sent."""
+    return {
+        "updating": by is not None,
+        "updating_by": by,
+        "held": held.shown() if held else None,
+    }
+
+
+def _style(
+    style: Lane | Offer, choices: dict[str, int], shares: dict[str, int] | None
+) -> dict[str, object]:
+    found = {a.title.casefold(): a for a in style.found}
+    shown: dict[str, object] = {"key": style.key, "name": style.name}
+    if isinstance(style, Lane):
+        shown |= {
+            "share": style.share,
+            "loves": style.loves,
+            "was_share": shares.get(style.key) if shares else None,
+            # Only a lane that a portrait before this one did not have.
+            "new": shares is not None and style.key not in shares,
+        }
+    shown["choice"] = choices.get(style.key, 0)
+    shown["anchors"] = [
+        found[t.casefold()].shown() if t.casefold() in found else {"title": t, "poster": None}
+        for t in style.anchors
+    ]
+    return shown
+
+
+def taste_view(
+    conn: sqlite3.Connection, username: str, now: datetime, *, key_ok: bool = True
+) -> dict[str, object]:
+    """*username*'s portrait as data, and where its next update stands. *key_ok*: whether the
+    AI key works, else an update waiting is held as off."""
+    stored = read_portrait(conn, username)
+    portrait = stored.portrait
+    by, held = _update_state(conn, username, stored, now, key_ok)
+    shown = None
+    if portrait is not None and stored.made_at:
+        user_id = user_id_of(conn, username)
+        choices = (
+            {c.key: c.choice for c in read_choices(conn, user_id)} if user_id is not None else {}
+        )
+        made = parse_iso_strict_utc(stored.made_at)
+        shown = {
+            "made_at": stored.made_at,
+            "made_by": stored.made_by,
+            "made": format_day_month(made, long_month=True) if made else "",
+            "summary": portrait.summary,
+            "lanes": [_style(lane, choices, stored.prev_shares) for lane in portrait.lanes],
+            "offers": [_style(offer, choices, None) for offer in portrait.offers],
+            "avoid": list(portrait.avoid),
+            "stretch": {"note": portrait.stretch, "appetite": portrait.appetite},
+        }
+    return {
+        "has_history": _has_history(conn, username, portrait is not None),
+        "portrait": shown,
+        **_updating(by, held),
+        "seen_made_at": stored.seen_made_at,
+        "note": stored.note,
+    }
+
+
 def taste_context(conn: sqlite3.Connection, username: str, now: datetime) -> dict[str, object]:
-    """What the Profile view of *username*'s portrait shows."""
+    """What the Profile view of *username*'s portrait shows; ``view`` is it as
+    ``/api/account/taste/portrait`` gives it, but for what needs the AI key."""
     stored = read_portrait(conn, username)
     made = parse_iso_strict_utc(stored.made_at) if stored.made_at else None
-    with _making_lock:
-        updating = username in _making
-    has_history = _has_history(conn, username, stored.portrait is not None)
+    view = taste_view(conn, username, now)
     return {
         "portrait": stored.portrait,
         "made_at": stored.made_at,
         "made": format_day_month(made, long_month=True) if made else "",
         "note": stored.note,
-        "updating": updating,
-        "has_history": has_history,
+        **{k: view[k] for k in ("updating", "updating_by", "has_history", "held", "seen_made_at")},
+        "view": view,
     }
 
 
@@ -101,39 +196,87 @@ def api_taste(request: Request, username: str = Depends(get_current_user)) -> Re
     return _render(request, username)
 
 
-def _run(db_path: str, secret_key: str, username: str) -> None:
+@router.get("/api/account/taste/portrait")
+def api_taste_portrait(request: Request, username: str = Depends(get_current_user)) -> Response:
+    """The signed-in person's portrait as data: what moved since the last, whether a new one
+    is being made or why the next waits, the last they looked over, and their AI answers
+    left today."""
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    if user_id is None:
+        return not_found()
+    now = now_utc()
+    key_ok = key_state(conn, request.app.state.config.secret_key) == "ok"
+    response = respond_ok(
+        {
+            "available": not _ai_off(request, conn),
+            **taste_view(conn, username, now, key_ok=key_ok),
+            "left": assist.questions_left(conn, user_id, now),
+        }
+    )
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
+
+
+class _SeenBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    made_at: Annotated[str, Field(min_length=1, max_length=64)]
+
+
+@router.put("/api/account/taste/seen")
+def api_taste_seen(
+    body: _SeenBody, request: Request, username: str = Depends(get_current_user)
+) -> JSONResponse:
+    """Keep that the person has looked over their portrait as it is now; one made since is
+    refused, as they have not seen it."""
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    if user_id is None:
+        return not_found()
+    refused = of_another(request, user_id, username)
+    if refused is not None:
+        return refused
+    if not mark_seen(conn, username, body.made_at):
+        return respond_err("not_current", status=409)
+    return respond_ok({"seen_made_at": body.made_at})
+
+
+def _run(db_path: str, secret_key: str, username: str, run_id: int) -> None:
     conn = open_thread_connection(db_path)
     try:
-        make_portrait(conn, username, now_utc(), secret_key=secret_key, requested_by="person")
+        make_portrait(conn, username, now_utc(), secret_key=secret_key, run_id=run_id)
     except OpenAIUnavailable:
         pass  # the client has said why in one line
     except Exception:  # rationale: background job; their last portrait stays
         logger.exception("Making a person's taste portrait failed")
     finally:
         conn.close()
-        with _making_lock:
-            _making.discard(username)
 
 
 def keep_note(
     request: Request, conn: sqlite3.Connection, username: str, note: str
-) -> tuple[str, bool]:
+) -> tuple[str, str | None, Held | None]:
     """Keep *note* as the person's own, and have their portrait made again from it when that
-    may be done now; else at the next scan. The note as kept, and whether an update began."""
+    may be done now; else at the next scan. The note as kept, who began the new portrait
+    being made ("scan" or "person", None when none is), and if none is while the note waits
+    for one, why and until when."""
     now = now_utc()
     kept, changed = save_note(conn, username, note, now)
     secret_key = request.app.state.config.secret_key
-    updating = changed and ask_update(conn, username, now, secret_key)
-    if updating:
-        with _making_lock:
-            _making.add(username)
-        threading.Thread(
-            target=_run,
-            args=(request.app.state.db_path, secret_key, username),
-            name="taste-portrait",
-            daemon=True,
-        ).start()
-    return kept, updating
+    if not changed:
+        key_ok = key_state(conn, secret_key) == "ok"
+        by, held = _update_state(conn, username, read_portrait(conn, username), now, key_ok)
+        return kept, by, held
+    run_id = ask_update(conn, username, now, secret_key)
+    if isinstance(run_id, Held):
+        return kept, None, run_id
+    threading.Thread(
+        target=_run,
+        args=(request.app.state.db_path, secret_key, username, run_id),
+        name="taste-portrait",
+        daemon=True,
+    ).start()
+    return kept, "person", None
 
 
 @router.put("/api/account/taste/note")
@@ -154,8 +297,8 @@ async def api_taste_note(
     refused = None if user_id is None else of_another(request, user_id, username)
     if refused is not None:
         return refused
-    kept, updating = keep_note(request, conn, username, note)
-    return respond_ok({"note": kept, "updating": updating})
+    kept, by, held = keep_note(request, conn, username, note)
+    return respond_ok({"note": kept, **_updating(by, held)})
 
 
 # --- Styles ----------------------------------------------------------------------
@@ -301,7 +444,7 @@ def api_taste_chat_send(
     add_exchange(conn, user_id, message, answer.reply, now)
     for style, choice in answer.choices:
         set_choice(conn, user_id, style.key, style.name, style.anchors, choice, now)
-    note, _updating = keep_note(request, conn, username, answer.note)
+    note, by, held = keep_note(request, conn, username, answer.note)
     return respond_ok(
         {
             "status": "done",
@@ -312,5 +455,6 @@ def api_taste_chat_send(
                 for style, choice in answer.choices
             ],
             "left": left,
+            **_updating(by, held),
         }
     )

@@ -14,9 +14,12 @@ import sqlite3
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from datetime import time as day_start
+from typing import cast
 
 from mediaman.core.time import now_utc, parse_iso_strict_utc
+from mediaman.services.ai.budget import paused_until
 from mediaman.services.ai.call import ask, key_state
 from mediaman.services.ai.options import option
 from mediaman.services.last_active import active_people
@@ -227,6 +230,12 @@ class Stored:
     note: str = ""
     note_at: str | None = None
     asked_at: str | None = None
+    #: Each lane's share in the portrait this one replaced, by key; None for a first portrait.
+    prev_shares: dict[str, int] | None = None
+    #: The made_at of the portrait the person last looked over.
+    seen_made_at: str | None = None
+    #: Who had the portrait made: "scan" or "person".
+    made_by: str = "scan"
 
 
 def _text(raw: object, max_len: int, field: str) -> str | None:
@@ -338,7 +347,33 @@ def read_portrait(conn: sqlite3.Connection, username: str) -> Stored:
         note=row["note"] or "",
         note_at=row["note_at"],
         asked_at=row["asked_at"],
+        prev_shares=_shares(row["prev_shares"]),
+        seen_made_at=row["seen_made_at"],
+        made_by=row["made_by"] or "scan",
     )
+
+
+def _shares(raw: str | None) -> dict[str, int] | None:
+    try:
+        shares = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    if not isinstance(shares, dict):
+        return None
+    return {k: v for k, v in shares.items() if isinstance(k, str) and isinstance(v, int)}
+
+
+def mark_seen(conn: sqlite3.Connection, username: str, made_at: str) -> bool:
+    """Keep that *username* has looked over their portrait made at *made_at*; whether it was
+    kept, which it is only when that is the portrait they have now."""
+    with conn:
+        cursor = conn.execute(
+            "UPDATE taste_portraits SET seen_made_at = made_at WHERE made_at = ?"
+            " AND portrait IS NOT NULL"
+            " AND user_id = (SELECT id FROM admin_users WHERE username = ?)",
+            (made_at, username),
+        )
+    return cursor.rowcount == 1
 
 
 def save_note(
@@ -364,18 +399,22 @@ def _store(
     conn: sqlite3.Connection,
     user_id: int,
     portrait: TastePortrait,
+    last: TastePortrait | None,
     fingerprint: str,
     with_history: bool,
     now: datetime,
+    made_by: str,
 ) -> None:
+    shares = json.dumps({lane.key: lane.share for lane in last.lanes}) if last else None
     with conn:
         conn.execute(
             "INSERT INTO taste_portraits"
-            " (user_id, portrait, summary, made_at, fingerprint, with_history)"
-            " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET"
+            " (user_id, portrait, summary, made_at, fingerprint, with_history, prev_shares,"
+            " made_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET"
             " portrait = excluded.portrait, summary = excluded.summary,"
             " made_at = excluded.made_at, fingerprint = excluded.fingerprint,"
-            " with_history = excluded.with_history",
+            " with_history = excluded.with_history, prev_shares = excluded.prev_shares,"
+            " made_by = excluded.made_by",
             (
                 user_id,
                 json.dumps(portrait.as_json()),
@@ -383,6 +422,8 @@ def _store(
                 now.isoformat(),
                 fingerprint,
                 int(with_history),
+                shares,
+                made_by,
             ),
         )
 
@@ -404,61 +445,128 @@ def needs_portrait(stored: Stored, fingerprint: str, now: datetime) -> bool:
     return (made is None or now - made >= REMAKE_AFTER) and fingerprint != stored.fingerprint
 
 
-def _blocked(conn: sqlite3.Connection, user_id: int, requested_by: str, now: datetime) -> bool:
-    """Whether no run for *user_id* may start now: one is under way; for a scan, the last
-    failed within a day; for a note, the person or everyone has had their day's runs."""
-    running = conn.execute(
-        "SELECT 1 FROM taste_portrait_runs WHERE user_id = ? AND finished_at IS NULL"
-        " AND started_at > ?",
+@dataclass(frozen=True, slots=True)
+class Held:
+    """Why no update of a person's portrait may begin at their asking now: "wait" (within an
+    hour of the last they asked for), "busy" (one is being made), "daily" (they have had the
+    day's), "site_daily" (everyone has), or "off" (no AI may be asked); and when one next may,
+    None when that is not known."""
+
+    reason: str
+    next_at: datetime | None = None
+
+    def shown(self) -> dict[str, object]:
+        return {
+            "reason": self.reason,
+            "next_at": self.next_at.isoformat() if self.next_at else None,
+        }
+
+
+def _running(conn: sqlite3.Connection, user_id: int, now: datetime) -> str | None:
+    """Who began the portrait of *user_id* being made now, "scan" or "person": a run not
+    finished, nor taken for dead; None when none is."""
+    row = conn.execute(
+        "SELECT requested_by FROM taste_portrait_runs WHERE user_id = ? AND finished_at IS NULL"
+        " AND started_at > ? ORDER BY started_at DESC LIMIT 1",
         (user_id, (now - _RUN_STALE).isoformat()),
     ).fetchone()
-    if running:
+    return row["requested_by"] if row else None
+
+
+def updating_by(conn: sqlite3.Connection, username: str, now: datetime) -> str | None:
+    """Who began *username*'s portrait being made now, "scan" or "person"; None when none is."""
+    user_id = _user_id(conn, username)
+    return None if user_id is None else _running(conn, user_id, now)
+
+
+def _held(
+    conn: sqlite3.Connection, user_id: int, asked_at: str | None, now: datetime
+) -> Held | None:
+    if (day := paused_until(conn, now)) is not None:
+        return Held("off", datetime.combine(day, day_start(), tzinfo=UTC))
+    if _running(conn, user_id, now):
+        return Held("busy")
+    holds: list[Held] = []
+    asked = parse_iso_strict_utc(asked_at) if asked_at else None
+    if asked is not None and now - asked < NOTE_WAIT:
+        holds.append(Held("wait", asked + NOTE_WAIT))
+    day_ago = now - timedelta(days=1)
+    starts = conn.execute(
+        "SELECT user_id, started_at FROM taste_portrait_runs"
+        " WHERE requested_by = 'person' AND started_at > ? ORDER BY started_at",
+        (day_ago.isoformat(),),
+    ).fetchall()
+    for reason, mine, most in (
+        ("daily", True, PERSON_RUNS_PER_DAY),
+        ("site_daily", False, option(conn, "ai_refreshes_per_day")),
+    ):
+        counted = [r["started_at"] for r in starts if not mine or r["user_id"] == user_id]
+        if len(counted) >= most:
+            # Another may begin once enough of these are a day old.
+            first = parse_iso_strict_utc(counted[len(counted) - most]) if most > 0 else None
+            holds.append(Held(reason, first + timedelta(days=1) if first else None))
+    # The one that ends last says when the next may begin; one with no end, never.
+    return max(holds, key=lambda h: (h.next_at is None, h.next_at), default=None)
+
+
+def update_held(conn: sqlite3.Connection, username: str, now: datetime) -> Held | None:
+    """Why no update of *username*'s portrait may begin now at their asking, and when one
+    may; None when one may. That the AI key works is the caller's to know."""
+    user_id = _user_id(conn, username)
+    if user_id is None:
+        return Held("off")
+    return _held(conn, user_id, read_portrait(conn, username).asked_at, now)
+
+
+def _blocked(conn: sqlite3.Connection, user_id: int, now: datetime) -> bool:
+    """Whether no scan's run for *user_id* may start now: one is under way, or the last failed
+    within a day."""
+    if _running(conn, user_id, now):
         return True
-    if requested_by == "scan":
-        last = conn.execute(
-            "SELECT status, finished_at FROM taste_portrait_runs"
-            " WHERE user_id = ? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1",
-            (user_id,),
-        ).fetchone()
-        return (
-            last is not None
-            and last["status"] == "failed"
-            and last["finished_at"] > (now - RETRY_AFTER_FAILURE).isoformat()
-        )
-    mine, everyone = conn.execute(
-        "SELECT COALESCE(SUM(user_id = ?), 0), COUNT(*) FROM taste_portrait_runs"
-        " WHERE requested_by = 'person' AND started_at > ?",
-        (user_id, (now - timedelta(days=1)).isoformat()),
+    last = conn.execute(
+        "SELECT status, finished_at FROM taste_portrait_runs"
+        " WHERE user_id = ? AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1",
+        (user_id,),
     ).fetchone()
-    return bool(mine >= PERSON_RUNS_PER_DAY or everyone >= option(conn, "ai_refreshes_per_day"))
+    return (
+        last is not None
+        and last["status"] == "failed"
+        and last["finished_at"] > (now - RETRY_AFTER_FAILURE).isoformat()
+    )
 
 
-def _start_run(
-    conn: sqlite3.Connection, user_id: int, requested_by: str, now: datetime
-) -> int | None:
-    """Record a run and return its id; None when none may start. Checked and recorded under
-    the write lock, so a scan and a note at once start one."""
+def _record_run(conn: sqlite3.Connection, user_id: int, requested_by: str, now: datetime) -> int:
+    conn.execute(
+        "DELETE FROM taste_portrait_runs WHERE started_at < ?",
+        ((now - _RUNS_KEPT).isoformat(),),
+    )
+    cursor = conn.execute(
+        "INSERT INTO taste_portrait_runs (user_id, requested_by, started_at) VALUES (?, ?, ?)",
+        (user_id, requested_by, now.isoformat()),
+    )
+    return cast(int, cursor.lastrowid)
+
+
+def _start_run(conn: sqlite3.Connection, user_id: int, now: datetime) -> int | None:
+    """Record a scan's run and return its id; None when none may start. Checked and recorded
+    under the write lock, so a scan and a note at once start one."""
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        if _blocked(conn, user_id, requested_by, now):
+        if _blocked(conn, user_id, now):
             return None
-        conn.execute(
-            "DELETE FROM taste_portrait_runs WHERE started_at < ?",
-            ((now - _RUNS_KEPT).isoformat(),),
-        )
-        cursor = conn.execute(
-            "INSERT INTO taste_portrait_runs (user_id, requested_by, started_at) VALUES (?, ?, ?)",
-            (user_id, requested_by, now.isoformat()),
-        )
-    return cursor.lastrowid
+        return _record_run(conn, user_id, "scan", now)
 
 
-def _finish_run(conn: sqlite3.Connection, run_id: int, status: str) -> None:
+def _finish_run(conn: sqlite3.Connection, run_id: int, status: str | None) -> None:
+    """End a run as *status*; with None, as though it never was, as it made no call."""
     with conn:
-        conn.execute(
-            "UPDATE taste_portrait_runs SET status = ?, finished_at = ? WHERE id = ?",
-            (status, now_utc().isoformat(), run_id),
-        )
+        if status is None:
+            conn.execute("DELETE FROM taste_portrait_runs WHERE id = ?", (run_id,))
+        else:
+            conn.execute(
+                "UPDATE taste_portrait_runs SET status = ?, finished_at = ? WHERE id = ?",
+                (status, now_utc().isoformat(), run_id),
+            )
 
 
 def make_portrait(
@@ -468,32 +576,35 @@ def make_portrait(
     *,
     secret_key: str,
     force: bool = False,
-    requested_by: str = "scan",
+    run_id: int | None = None,
 ) -> bool:
     """Make *username*'s portrait when one is due (or *force*) and no other is being made,
-    and keep it; whether one was made. *requested_by* is "scan" or "person", for whose caps
-    it counts against. Their last stays when the model's answer is not one. Raises
-    AIUnavailable when no answer came."""
-    user_id = _user_id(conn, username)
-    if user_id is None:
-        return False
-    # Made as of now: what changes while the model thinks is newer, and asks for the next.
-    read_at = now_utc()
-    stored = read_portrait(conn, username)
-    previous = stored.portrait.as_json() if stored.portrait else None
-    if previous is not None:
-        previous["with_history"] = stored.with_history
-    choices = [(c.name, c.choice) for c in read_choices(conn, user_id)]
-    digest = build_digest(conn, username, now, previous=previous, note=stored.note, choices=choices)
-    if digest.empty:
-        return False
-    if not force and not needs_portrait(stored, digest.fingerprint, now):
-        return False
-    run_id = _start_run(conn, user_id, requested_by, now)
-    if run_id is None:
-        return False
-    status = "failed"
+    and keep it; whether one was made. *run_id* is the run ``ask_update`` began for it, which
+    this ends however it goes; without one it is a scan's, and begins its own. Their last
+    stays when the model's answer is not one. Raises AIUnavailable when no answer came."""
+    status: str | None = None
+    made_by = "scan" if run_id is None else "person"
     try:
+        user_id = _user_id(conn, username)
+        if user_id is None:
+            return False
+        # Made as of now: what changes while the model thinks is newer, and asks for the next.
+        read_at = now_utc()
+        stored = read_portrait(conn, username)
+        previous = stored.portrait.as_json() if stored.portrait else None
+        if previous is not None:
+            previous["with_history"] = stored.with_history
+        choices = [(c.name, c.choice) for c in read_choices(conn, user_id)]
+        digest = build_digest(
+            conn, username, now, previous=previous, note=stored.note, choices=choices
+        )
+        if digest.empty or (not force and not needs_portrait(stored, digest.fingerprint, now)):
+            return False
+        if run_id is None:
+            run_id = _start_run(conn, user_id, now)
+            if run_id is None:
+                return False
+        status = "failed"
         items = ask(
             "portrait", INSTRUCTIONS, digest.text, conn, secret_key=secret_key, schema=SCHEMA
         )
@@ -508,10 +619,20 @@ def make_portrait(
         # Read again: they may have been removed while the model was thinking.
         if _user_id(conn, username) != user_id:
             return False
-        _store(conn, user_id, portrait, digest.fingerprint, digest.with_history, read_at)
+        _store(
+            conn,
+            user_id,
+            portrait,
+            stored.portrait,
+            digest.fingerprint,
+            digest.with_history,
+            read_at,
+            made_by,
+        )
         return True
     finally:
-        _finish_run(conn, run_id, status)
+        if run_id is not None:
+            _finish_run(conn, run_id, status)
 
 
 def _with_anchors(
@@ -587,26 +708,27 @@ def refresh_portraits(
     return made
 
 
-def ask_update(conn: sqlite3.Connection, username: str, now: datetime, secret_key: str) -> bool:
-    """Whether *username*'s portrait may be made now, at their asking; if so the ask is noted.
-    Not while one is being made; at most once an hour and PERSON_RUNS_PER_DAY times a day for
-    each person, and no more times a day in all than the admin lets picks be made again."""
+def ask_update(
+    conn: sqlite3.Connection, username: str, now: datetime, secret_key: str
+) -> int | Held:
+    """Begin a run to make *username*'s portrait again at their asking, noting the ask, and
+    return its id for ``make_portrait``; or why none may begin now (see ``Held``). Not while
+    one is being made; at most once an hour and PERSON_RUNS_PER_DAY times a day for each
+    person, and no more times a day in all than the admin lets picks be made again."""
     user_id = _user_id(conn, username)
     if user_id is None or key_state(conn, secret_key) != "ok":
-        return False
-    stored = read_portrait(conn, username)
-    asked = parse_iso_strict_utc(stored.asked_at) if stored.asked_at else None
-    if asked is not None and now - asked < NOTE_WAIT:
-        return False
-    if _blocked(conn, user_id, "person", now):
-        return False
+        return Held("off")
     with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        held = _held(conn, user_id, read_portrait(conn, username).asked_at, now)
+        if held is not None:
+            return held
         conn.execute(
             "INSERT INTO taste_portraits (user_id, asked_at) VALUES (?, ?)"
             " ON CONFLICT (user_id) DO UPDATE SET asked_at = excluded.asked_at",
             (user_id, now.isoformat()),
         )
-    return True
+        return _record_run(conn, user_id, "person", now)
 
 
 def portrait_prompt_block(conn: sqlite3.Connection, username: str) -> str:

@@ -1,0 +1,254 @@
+/* Profile › What you like: the check-in (profile-taste-checkin.js). A new portrait, one card at a
+   time: how mediaman sees the person, each style (Less, About right, More), what to try, what
+   misses, a word of their own, and what the visit changed. A glass sheet over the page; on a
+   phone it fills the screen, the picture above the words and the answers at the foot. */
+
+.ck {
+  position: fixed; inset: 0; z-index: var(--z-modal);
+  width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 24px;
+  border: 0; background: transparent; color: var(--t1); overflow: hidden; overscroll-behavior: contain;
+  opacity: 0; transition: opacity var(--dur) var(--ease-out);
+}
+.ck[open] { display: grid; place-items: center; }
+.ck::backdrop { background: transparent; }
+.ck.is-open { opacity: 1; }
+.ck__veil { position: absolute; inset: 0; background: var(--g-dim); -webkit-backdrop-filter: var(--g-dim-blur); backdrop-filter: var(--g-dim-blur); }
+.ck__card {
+  --s2: var(--g-s2); --s3: var(--g-s3); --s4: var(--g-s4); --s5: var(--g-s5); --t2: var(--g-t2); --t3: var(--g-t3);
+  --field-edge: var(--g-field-edge); --accent-text: var(--g-accent-text); --danger-text: var(--g-danger-text);
+  position: relative; isolation: isolate; display: flex; flex-direction: column; width: min(980px, 100%); height: min(728px, 100%); overflow: hidden;
+  border: 1px solid var(--g-edge); border-top-color: var(--g-lit); border-radius: 24px; background: var(--g-opaque); box-shadow: var(--g-inset), var(--g-shadow); outline: 0;
+  transform: translateY(16px) scale(.985); transition: transform var(--dur-slow) var(--ease-push);
+}
+.ck.is-open > .ck__card { transform: none; }
+
+/* Behind every card, the picture of what it is about, blurred past telling. */
+.ck__bg { position: absolute; z-index: -1; inset: 0; overflow: hidden; }
+.ck__bg > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(48px) brightness(.42) saturate(1.3); transform: scale(1.3); opacity: 0; transition: opacity var(--dur-slow) var(--ease-out); }
+.ck__bg > img.is-on { opacity: 1; }
+.ck__bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgb(var(--g-tint) / .35), rgb(var(--g-tint) / .82)); }
+
+.ck__top { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 10px 0 20px; }
+/* How far along: a line for each card, as the picks' strip on Watch. */
+.ck__prog { flex: 1; display: flex; gap: 4px; }
+.ck__prog > i { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--t1) 18%, transparent); transition: background-color var(--dur) var(--ease-out); }
+.ck__prog > i.is-done, .ck__prog > i.is-on { background: var(--t1); }
+.ck__x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--t2); font-size: 16px; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+@media (hover: hover) { .ck__x:hover { background: var(--s3); color: var(--t1); } }
+
+.ck__stage { position: relative; flex: 1; min-height: 0; }
+.ck-step {
+  position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); align-items: center; gap: 12px 40px;
+  padding: 16px 40px 20px; overflow-y: auto; scrollbar-width: none; animation: ck-in var(--dur-slow) var(--ease-push) backwards;
+}
+.ck-step::-webkit-scrollbar { display: none; }
+.ck-step:focus { outline: none; }
+.ck-step.is-back { animation-name: ck-in-back; }
+.ck-step.is-plain { grid-template-columns: minmax(0, 1fr); align-content: safe center; justify-items: start; padding-inline: clamp(24px, 9%, 110px); }
+/* A card longer than its sheet scrolls, and its last line fades out at the foot to say so. */
+.ck-step.is-long:not(.is-end) { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+@keyframes ck-in { from { opacity: 0; transform: translateX(28px); } }
+@keyframes ck-in-back { from { opacity: 0; transform: translateX(-28px); } }
+
+/* Posters, or mediaman's own tinted stand-in with the title's name. */
+.ck-pp { position: relative; display: block; flex: none; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--r-sm); background: linear-gradient(160deg, var(--s4), var(--s1)); box-shadow: 0 0 0 1px var(--hair); }
+.ck-pp > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ck-pp__name {
+  position: absolute; inset: auto 0 0; display: -webkit-box; padding: 0 7px 7px; overflow: hidden;
+  font-size: 11px; font-weight: 700; line-height: 1.15; color: var(--t1); overflow-wrap: anywhere;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3;
+}
+
+.ck-art { display: flex; align-items: center; justify-content: center; min-width: 0; }
+.ck-art > .ck-pp { width: 40%; border-radius: var(--r-lg); box-shadow: var(--shadow-card), 0 0 0 1px var(--hair-strong); transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out); }
+.ck-art > .ck-pp:nth-child(1) { z-index: 2; order: 2; width: 46%; }
+.ck-art > .ck-pp:nth-child(2) { order: 1; margin-right: -9%; transform: scale(.9) rotate(-3deg); filter: brightness(.8); }
+.ck-art > .ck-pp:nth-child(3) { order: 3; margin-left: -9%; transform: scale(.9) rotate(3deg); filter: brightness(.8); }
+.ck-art > .ck-pp:nth-child(n + 4) { display: none; }
+.ck-art .ck-pp__name { font-size: 14px; padding: 0 10px 10px; }
+.ck-step[data-choice="-1"] .ck-art > .ck-pp { opacity: .45; filter: saturate(.3) brightness(.8); }
+
+.ck-words { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+/* As wide as the card, not as its widest line: the examples scroll in a row of their own. */
+.ck-step.is-plain > .ck-words { width: 100%; }
+.ck-kick { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); }
+.ck-title { margin: 8px 0 0; font-size: clamp(24px, 2.6vw, 34px); font-weight: 700; letter-spacing: -.02em; line-height: 1.14; text-wrap: balance; overflow-wrap: anywhere; }
+.ck-text { max-width: 58ch; margin: 10px 0 0; font-size: 16px; line-height: 1.5; color: var(--t2); text-wrap: pretty; overflow-wrap: anywhere; }
+.ck-ask { margin: 22px 0 0; font-size: 14px; font-weight: 600; color: var(--t1); }
+
+/* The answer: three presses the size of a thumb. One is always lit. */
+.ck-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 460px; margin-top: 10px; }
+.ck-pick > button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 64px; padding: 8px 6px;
+  border-radius: 16px; background: var(--s3); color: var(--t1); font-size: 14px; font-weight: 500; line-height: 1.2;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.ck-pick > button > .ico { font-size: 14px; color: var(--t2); }
+@media (hover: hover) { .ck-pick > button:hover { background: var(--s4); } }
+.ck-pick > button:active { transform: scale(.97); }
+.ck-pick > button[aria-checked="true"] { background: var(--t1); color: var(--bg); font-weight: 600; }
+.ck-pick > button[aria-checked="true"] > .ico { color: inherit; }
+
+/* The styles to try: a row each, with its own minus and plus. */
+.ck-list { width: 100%; max-width: 640px; margin: 16px 0 0; padding: 0; overflow: hidden; list-style: none; border-radius: 14px; background: var(--s2); }
+.ck-row { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 7px 10px 7px 14px; }
+.ck-row + .ck-row::before { content: ""; position: absolute; top: 0; right: 0; left: 14px; border-top: 1px solid var(--hair); }
+.ck-row__pics { display: flex; width: 58px; transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out); }
+.ck-row__pics > .ck-pp { width: 36px; border-radius: 5px; box-shadow: 0 0 0 2px rgb(var(--g-tint)); }
+.ck-row__pics > .ck-pp + .ck-pp { margin-left: -14px; }
+.ck-row__pics .ck-pp__name { display: none; }
+.ck-row[data-choice="-1"] > .ck-row__pics { opacity: .4; filter: saturate(.3); }
+.ck-row__text { display: block; min-width: 0; padding: 4px 0; }
+.ck-row__text > b { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.ck-row__text > small { display: block; margin-top: 1px; font-size: 13px; line-height: 1.35; color: var(--t3); }
+.ck-row__text > small > i { font-style: normal; color: var(--t1); }
+.ck-row__steer { display: flex; gap: 6px; }
+.ck-rb {
+  position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--s4); color: var(--t1); font-size: 13px;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.ck-rb::after { content: ""; position: absolute; inset: -2px; }
+@media (hover: hover) { .ck-rb:hover { background: var(--s5); } }
+.ck-rb:active { transform: scale(.94); }
+.ck-rb[aria-pressed="true"] { background: var(--t1); color: var(--bg); }
+
+/* What misses: a chip each, struck through once pressed as wrong. */
+.ck-chips { display: flex; flex-wrap: wrap; gap: 8px; max-width: 640px; margin-top: 16px; }
+.ck-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid transparent; border-radius: 22px;
+  background: var(--s3); color: var(--t2); font-size: 14px; text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) { .ck-chip:hover { background: var(--s4); color: var(--t1); } }
+.ck-chip:active { transform: scale(.97); }
+.ck-chip[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--rgba-accent-bg); color: var(--t1); }
+.ck-chip > s { text-decoration: none; }
+.ck-chip[aria-pressed="true"] > s { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+
+/* In your words: the last thing said and what it changed, then the line to write on. */
+.ck-say { width: 100%; max-width: 640px; margin-top: 16px; }
+.ck-said { margin: 0 0 16px; padding: 0; list-style: none; }
+.ck-said__x { animation: fade-in var(--dur) var(--ease-out) backwards; }
+.ck-said__you { display: flex; flex-direction: column-reverse; gap: 3px; margin: 0; font: 600 16px/1.35 var(--font-display); letter-spacing: -.01em; color: var(--t1); overflow-wrap: anywhere; }
+.ck-said__you > time { font: 500 12px/1.3 var(--font-text); letter-spacing: 0; color: var(--t3); }
+.ck-said__you > time::before { content: "You · "; }
+.ck-said__mm { display: flex; gap: 8px; margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
+.ck-said__mm > .ico { flex: none; margin-top: 4px; font-size: 13px; color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
+.ck-said__got { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0 0 24px; }
+.ck-said__dots { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: 2px; }
+.ck-said__dots > i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: .35; }
+
+.ck-got {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 11px 0 8px;
+  border-radius: var(--r-pill); background: var(--s3); color: var(--t2); font-size: 12.5px; line-height: 1.2; text-align: left;
+}
+.ck-got > .ico { flex: none; font-size: 10px; color: var(--t3); }
+.ck-got > b { flex: none; font-weight: 600; color: var(--t1); }
+.ck-got > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-got--more > .ico { color: var(--accent-text); }
+.ck-got--note > .ico { color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
+
+.ck-tell { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ck-tell__ex { display: flex; gap: 8px; margin: 0 -4px; padding: 0 36px 0 4px; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); transition: opacity var(--dur-fast) var(--ease-out); }
+.ck-tell__ex::-webkit-scrollbar { display: none; }
+.ck-tell__ex[hidden] { display: none; }
+.ck-tell__ex.is-off { opacity: .45; pointer-events: none; }
+.ck-tell__eg { flex: none; min-height: 36px; padding: 0 14px; border-color: var(--hair-strong); background: transparent; font-size: 13.5px; white-space: nowrap; }
+@media (pointer: coarse) { .ck-tell__eg { min-height: 44px; } }
+.ck-tell__box {
+  display: flex; align-items: flex-end; gap: 6px; min-height: 52px; padding: 6px 6px 6px 14px;
+  border: 1px solid var(--field-edge); border-radius: 26px; background: var(--s3);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+.ck-tell__box:focus-within { border-color: color-mix(in srgb, var(--purple) 70%, var(--pink)); box-shadow: var(--glow-ai); }
+.ck-tell__spark { flex: none; display: grid; place-items: center; width: 22px; height: 38px; font-size: 15px; color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
+.ck-tell__in {
+  flex: 1; min-width: 0; max-height: 114px; padding: 8px 0; border: 0; outline: 0; resize: none; background: transparent;
+  color: var(--t1); font: inherit; font-size: 16px; line-height: 22px; letter-spacing: -.01em;
+}
+.ck-tell__in::placeholder { color: var(--t3); opacity: 1; }
+.ck-tell.is-busy .ck-tell__in { color: var(--t3); }
+.ck-tell__go {
+  position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--t1); color: var(--bg); font-size: 14px;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.ck-tell__go::after { content: ""; position: absolute; inset: -3px; }
+.ck-tell__go:active:not(:disabled) { transform: scale(.94); }
+.ck-tell__go:disabled { background: var(--s4); color: var(--t3); cursor: default; }
+.ck-tell__line { min-height: 1lh; margin: 0; padding: 0 14px; font-size: 12.5px; line-height: 1.4; color: var(--t3); }
+.ck-tell__line[data-tone="bad"] { color: var(--danger-text); }
+.ck-tell__line[data-tone="wait"] { color: var(--g-warning-text); }
+
+/* With the AI off: the note itself, to write by hand. */
+.ck-note { display: flex; flex-direction: column; gap: 8px; }
+.ck-note__label { font-size: 13px; font-weight: 600; color: var(--t3); }
+.ck-note__in { width: 100%; min-height: 116px; padding: 12px 14px; border-radius: var(--r-lg); resize: vertical; font-size: 16px; line-height: 1.45; }
+.ck-note__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ck-note__count { font-size: 12.5px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.ck-note__said { margin: 0; font-size: 13px; line-height: 1.45; color: var(--t2); }
+.ck-note__said:empty { display: none; }
+
+/* Done: what this visit asked for, and what the rewrite is doing. */
+.ck-sum-wrap { display: contents; }
+.ck-sum { display: flex; flex-wrap: wrap; gap: 6px; max-width: 640px; margin-top: 14px; }
+.ck-sum > .ck-got { min-height: 32px; font-size: 13.5px; }
+.ck-sum__none { font-size: 15px; }
+.ck-upd { display: flex; align-items: center; gap: 10px; max-width: 58ch; margin: 16px 0 0; font-size: 14px; line-height: 1.4; color: var(--t2); }
+.ck-upd > span:last-child > b { color: var(--t1); font-weight: 600; }
+.ck-orb {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; font-size: 13px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--purple) 38%, var(--s1)), color-mix(in srgb, var(--pink) 30%, var(--s1)));
+  box-shadow: inset 0 0 0 1px var(--hair-strong); color: var(--t1);
+}
+.ck-upd.is-held > .ck-orb { background: var(--s3); box-shadow: none; color: var(--t2); }
+
+.ck__foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 20px calc(18px + env(safe-area-inset-bottom, 0px)); }
+.ck__foot > .ck__gap { flex: 1; }
+.ck__foot > .btn { min-height: 44px; }
+.ck__foot > .btn[hidden] { display: none; }
+.ck__hint { font-size: 13px; color: var(--t3); }
+
+/* Narrow: the check-in fills the screen, the picture above the words, the answers at the foot. */
+@media (max-width: 759.98px) {
+  .ck { padding: 0; }
+  .ck__card { width: 100%; height: 100%; border: 0; border-radius: 0; }
+  .ck__top { padding: calc(10px + env(safe-area-inset-top, 0px)) 6px 0 16px; }
+  .ck-step, .ck-step.is-plain { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; padding: 14px 20px 28px; }
+  .ck-art { padding: 6px 8% 0; }
+  .ck-step:not(.is-plain) { display: flex; flex-direction: column; }
+  .ck-step:not(.is-plain) > .ck-art { flex: none; width: 100%; }
+  .ck-step:not(.is-plain) .ck-words { flex: 1; width: 100%; }
+  .ck-step:not(.is-plain) .ck-ask { margin-top: auto; padding-top: 22px; }
+  .ck-title { font-size: 25px; }
+  .ck-text { font-size: 15px; }
+  .ck-pick { max-width: none; margin-top: 12px; }
+  .ck-pick > button { min-height: 68px; }
+  .ck__hint { display: none; }
+  .ck__foot { padding-inline: 16px; }
+  .ck__foot > .btn { padding-inline: 18px; }
+}
+@media (max-height: 760px) and (max-width: 759.98px) { .ck-art { padding-inline: 16%; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ck-said__dots > i { animation: ck-dot 1.2s ease-in-out infinite; }
+  .ck-said__dots > i:nth-child(2) { animation-delay: .15s; }
+  .ck-said__dots > i:nth-child(3) { animation-delay: .3s; }
+}
+@keyframes ck-dot { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
+/* Still: nothing fades, slides or grows; the cards change in place. */
+@media (prefers-reduced-motion: reduce) {
+  .ck, .ck__card, .ck-step, .ck__bg > img, .ck__prog > i, .ck-art > .ck-pp, .ck-row__pics, .ck-pick > button, .ck-rb, .ck-chip, .ck-tell__ex, .ck-tell__box, .ck-tell__go, .ck__x, .ck__foot > .btn { transition: none; }
+  /* An icon takes its colour and weight from its button: left to the app's hundredth of a
+     millisecond, it would still change by degrees. */
+  .ck .ico, .ck .ico * { transition: none; }
+  .ck__card { transform: none; }
+  .ck-step, .ck-step.is-back, .ck-said__x { animation: none; }
+  .ck-pick > button:active, .ck-rb:active, .ck-chip:active, .ck-tell__go:active:not(:disabled) { transform: none; }
+  .ck-said__dots { display: none; }
+}
+@media (forced-colors: active) {
+  .ck-pick > button, .ck-rb { border: 1px solid ButtonText; }
+  .ck-pick > button[aria-checked="true"], .ck-rb[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .ck__prog > i { background: GrayText; }
+  .ck__prog > i.is-done, .ck__prog > i.is-on { background: Highlight; }
+}

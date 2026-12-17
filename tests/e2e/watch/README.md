@@ -39,6 +39,9 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `picks` | amy has 13 picks of 12 Dec, four made since her last visit (New), over an older shared batch: open `/?all=recommended` for the top picks |
 | `picks_pool` | As `picks`, with 31 more of amy's own picks from three earlier batches: 44 in all, so Recommended shows its most, the newest 40 |
 | `taste` | Claude keyed, as in `ai_anthropic`. amy has a taste portrait, made two days before from the two titles she played, and a note of her own; bob has played one film and has none yet. A portrait asked of the model is answered after a second and a half, with `states.NEW_PORTRAIT` |
+| `taste_updating` | As `taste`, with a new portrait of amy's being made from the note she has just written. Nothing finishes it, so it reads as being made for a quarter of an hour |
+| `taste_held` | As `taste`, with a note amy wrote twenty minutes ago whose update failed: the next waits until an hour after she asked (`held` is `wait`) |
+| `taste_moved` | As `taste`, with amy's portrait made an hour ago over one with other shares (coastal drama 52%, gentle comedy 20%, quiet thrillers 28%, now gone; heists are new), and she last looked over the one before, so the check-in on it is due |
 
 In every other state mail is not set up and nobody has an address.
 
