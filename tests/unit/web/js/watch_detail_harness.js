@@ -94,6 +94,9 @@ const REC_DL = base({
   ref: 'rec-5', ai_pick: true, reason: 'You watched two slow mysteries.',
   download: { state: null, service: 'radarr', tmdb_id: 78, request: { url: '/api/recommended/5/download' } },
 });
+// A person's own pick, downloaded at its own address.
+const PICK_DL = Object.assign({}, REC_DL, { ref: 'pick-5',
+  download: Object.assign({}, REC_DL.download, { request: { url: '/api/watch/picks/5/download' } }) });
 
 const OWN_PICK = base({
   ref: 'pick-9', ai_pick: true, reason: 'A slow mystery by the sea.', because_of: ['Salt', '<b>Harbour</b>'],
@@ -883,7 +886,7 @@ const scenarios = {
     return Object.assign(out, { posts: p.posts.map((x) => x.url), under: p.text('[data-ttl-part="under"]') });
   },
 
-  // Why a pick suits the person, as the server says it: their own pick's, and a shared one's.
+  // Why a pick suits the person, as the server says it.
   async pickWhy() {
     const open = async (ref, data) => {
       const p = load({ hash: '#title=' + ref, routes: { ['/api/watch/title/' + ref]: data } });
@@ -893,7 +896,6 @@ const scenarios = {
     };
     return {
       own: await open('pick-9', Object.assign({}, OWN_PICK, { why: 'You loved Salt, and this is the same slow sea.' })),
-      shared: await open('rec-5', Object.assign({}, REC_DL, { why: 'Chosen for everyone here, not from your own viewing.' })),
     };
   },
 
@@ -965,10 +967,11 @@ const scenarios = {
   },
 
   async oldRecommendationLink() {
-    const p = load({ hash: '#recommendation-5', routes: { '/api/watch/title/rec-5': REC_DL } });
+    const plain = Object.assign({}, MOVIE_DL, { ref: 'rec-5' });
+    const p = load({ admin: true, hash: '#recommendation-5', routes: { '/api/watch/title/rec-5': plain } });
     p.run();
     await settle();
-    return { history: p.history.slice(), gets: p.gets.slice(), reason: p.text('.ttl__reason') };
+    return { history: p.history.slice(), gets: p.gets.slice(), why: !!p.q('.ttl__reason'), share: !!p.q('[data-ttl-act="share"]') };
   },
 
   // A pick's ref says nothing of its kind: the card that opens it does, and a cold link knows none.
@@ -1913,38 +1916,6 @@ const scenarios = {
     return { credit: p.text('.ttl__credit') };
   },
 
-  // A poll that redraws the actions mid-share keeps Sharing… and lets no second request go.
-  async shareDuringPoll() {
-    let release = null;
-    let pct = 10;
-    const p = load({ admin: true,
-      routes: {
-        '/api/watch/title/rec-5': Object.assign({}, REC_DL, { download: Object.assign({}, REC_DL.download, { state: 'downloading', pct: 10, answered: true }) }),
-        '/api/download/status?service=radarr&tmdb_id=78': () => Promise.resolve({ state: 'downloading', progress: pct }),
-      },
-      posted: { '/api/recommended/5/share-token': () => new Promise((resolve) => { release = resolve; }) } });
-    p.run();
-    p.ctx.MMWatch.detail.open('rec-5', {});
-    await settle();
-    click(p.doc, p.q('[data-ttl-act="share"]'));
-    pct = 20;
-    p.tick();
-    await settle();
-    const during = { label: p.text('[data-ttl-act="share"]'), busy: p.q('[data-ttl-act="share"]').getAttribute('aria-disabled'),
-      primary: primary(p).text };
-    click(p.doc, p.q('[data-ttl-act="share"]'));
-    const shares = p.posts.filter((x) => x.url === '/api/recommended/5/share-token').length;
-    release({ ok: true, share_url: 'https://example.test/download/tok' });
-    await settle();
-    await settle();
-    const copied = p.text('[data-ttl-act="share"]');
-    pct = 30;
-    p.timers.forEach((t) => { if (t.ms === 2000) t.fn = null; });
-    p.tick();
-    await settle();
-    return { during, shares, copied, copiedAfterPoll: p.text('[data-ttl-act="share"]'), primary: primary(p).text };
-  },
-
   async downloadFails() {
     const p = load({
       routes: { '/api/watch/title/tmdb-movie-77': MOVIE_DL },
@@ -2243,12 +2214,12 @@ const scenarios = {
   },
 
   async recDownload() {
-    const emailed = Object.assign({}, REC_DL, { download: Object.assign({}, REC_DL.download, { state: 'queued', mail: 'on' }) });
+    const emailed = Object.assign({}, PICK_DL, { download: Object.assign({}, PICK_DL.download, { state: 'queued', mail: 'on' }) });
     let asked = 0;
-    const p = load({ routes: { '/api/watch/title/rec-5': () => Promise.resolve(asked++ ? emailed : REC_DL) } });
+    const p = load({ admin: true, routes: { '/api/watch/title/pick-5': () => Promise.resolve(asked++ ? emailed : PICK_DL) } });
     p.run();
     p.popstate(); // nothing open, no hash: nothing happens
-    p.ctx.MMWatch.detail.open('rec-5', { title: 'Meridian' });
+    p.ctx.MMWatch.detail.open('pick-5', { title: 'Meridian' });
     await settle();
     click(p.doc, p.q('[data-ttl-act="primary"]'));
     await settle();
@@ -2260,13 +2231,13 @@ const scenarios = {
   // the reply, nor at all when it says no.
   async recEmail() {
     const run = async (kind, accepted) => {
-      const rec = (state, pct, notify) => Object.assign({}, REC_DL, { kind, download: Object.assign({}, REC_DL.download, {
+      const rec = (state, pct, notify) => Object.assign({}, PICK_DL, { kind, download: Object.assign({}, PICK_DL.download, {
         state, pct, mail: notify === true ? 'on' : notify || undefined, answered: true, service: kind === 'movie' ? 'radarr' : 'sonarr' }) });
       let reply = () => Promise.resolve(rec(null, null, false));
       let refuse = true;
       const p = load({
-        routes: { '/api/watch/title/rec-5': () => reply(), '/api/watch/title/show-300': LIB_SHOW },
-        posted: { '/api/recommended/5/download': () => (refuse
+        routes: { '/api/watch/title/pick-5': () => reply(), '/api/watch/title/show-300': LIB_SHOW },
+        posted: { '/api/watch/picks/5/download': () => (refuse
           ? Promise.reject(new APIError(409, 'conflict', "'Meridian' is already there")) : Promise.resolve({ ok: true })) },
       });
       p.run();
@@ -2275,7 +2246,7 @@ const scenarios = {
         reply = () => Promise.resolve(data);
         p.ctx.MMWatch.detail.open('show-300', {});
         await settle();
-        p.ctx.MMWatch.detail.open('rec-5', {});
+        p.ctx.MMWatch.detail.open('pick-5', {});
         await settle();
         return shown();
       };
@@ -3653,79 +3624,6 @@ const scenarios = {
     return { facts: !!p.q('.ttl-facts'), foot: !!p.q('.ttl-facts__foot'), keep: !!p.q('[data-watch-keep="120"]') };
   },
 
-  async share() {
-    const p = load({ admin: true, routes: { '/api/watch/title/rec-5': REC_DL }, posted: { '/api/recommended/5/share-token': { ok: true, share_url: 'https://example.test/download/tok' } } });
-    p.run();
-    p.ctx.MMWatch.detail.open('rec-5', {});
-    await settle();
-    click(p.doc, p.q('[data-ttl-act="share"]'));
-    await settle();
-    const copied = p.text('[data-ttl-act="share"]');
-    const timersSet = p.timers.filter((t) => t.fn && t.ms === 2000).length;
-    click(p.doc, p.q('[data-ttl-act="share"]'));
-    await settle();
-    const timersAfterSecond = p.timers.filter((t) => t.fn && t.ms === 2000).length;
-    p.tick();
-    return { copied, timersSet, timersAfterSecond, after: p.text('[data-ttl-act="share"]') };
-  },
-
-  // Share, Sharing… and Copied: what each state shows, and what holds the button's width.
-  // What the overlay's status line says of a share, in turn.
-  async shareSaid() {
-    const run = async (opts) => {
-      const p = load(Object.assign({ admin: true, routes: { '/api/watch/title/rec-5': REC_DL } }, opts));
-      p.run();
-      p.ctx.MMWatch.detail.open('rec-5', {});
-      await settle();
-      const line = p.q('[role="status"].sr-only');
-      const before = line.textContent;
-      click(p.doc, p.q('[data-ttl-act="share"]'));
-      await settle();
-      await settle();
-      const said = line.textContent;
-      click(p.doc, p.q('[data-ttl-act="share"]'));
-      return { before, said, again: line.textContent };
-    };
-    const url = '/api/recommended/5/share-token';
-    return { copied: await run({ posted: { [url]: { ok: true, share_url: 'https://example.test/download/tok' } } }),
-      refused: await run({ posted: { [url]: new APIError(503, 'x') } }) };
-  },
-
-  async shareWidth() {
-    let release = null;
-    const p = load({ admin: true, routes: { '/api/watch/title/rec-5': REC_DL },
-      posted: { '/api/recommended/5/share-token': () => new Promise((resolve) => { release = resolve; }) } });
-    p.run();
-    p.ctx.MMWatch.detail.open('rec-5', {});
-    await settle();
-    const label = () => {
-      const b = p.q('[data-ttl-act="share"]');
-      const n = p.q('[data-ttl-act="share"] .ttl__share-label');
-      return { text: n.textContent, widest: b.getAttribute('data-widest'), group: n.parentNode.className,
-        icon: n.parentNode.children[0].querySelector('use').getAttribute('href'), inButton: n.parentNode.parentNode === b, groups: b.children.length };
-    };
-    const states = [label()];
-    click(p.doc, p.q('[data-ttl-act="share"]'));
-    states.push(label());
-    release({ ok: true, share_url: 'https://example.test/download/tok' });
-    await settle();
-    await settle();
-    states.push(label());
-    return states;
-  },
-
-  async shareClipboardFails() {
-    const p = load({ admin: true, clipboardFails: true, routes: { '/api/watch/title/rec-5': REC_DL }, posted: { '/api/recommended/5/share-token': { ok: true, share_url: 'https://example.test/download/tok' } } });
-    p.run();
-    p.ctx.MMWatch.detail.open('rec-5', {});
-    await settle();
-    click(p.doc, p.q('[data-ttl-act="share"]'));
-    await settle();
-    await settle();
-    const field = p.q('.ttl-share__input');
-    return { value: field && field.value, readOnly: field && field.readOnly, focused: p.doc.activeElement === field, label: p.text('[data-ttl-act="share"]') };
-  },
-
   async pictureOnAPhone() {
     const p = load({ narrow: true, pictures: 'pending', routes: { '/api/watch/title/movie-120': LIB_MOVIE } });
     p.run();
@@ -3804,37 +3702,6 @@ const scenarios = {
       out[name] = hero(p);
     }
     return out;
-  },
-
-  async shareRefused() {
-    const p = load({ admin: true, routes: { '/api/watch/title/rec-5': REC_DL }, posted: { '/api/recommended/5/share-token': new APIError(503, 'x', 'Base URL not configured') } });
-    p.run();
-    p.ctx.MMWatch.detail.open('rec-5', {});
-    await settle();
-    click(p.doc, p.q('[data-ttl-act="share"]'));
-    await settle();
-    return { note: p.ttl().querySelectorAll('.ttl__note').map((n) => n.textContent), label: p.text('[data-ttl-act="share"]') };
-  },
-
-  // Share pressed again after one that was refused, then one whose link was shown to copy.
-  async shareAgain() {
-    const run = async (first, opts) => {
-      let refused = first;
-      const p = load(Object.assign({ admin: true, routes: { '/api/watch/title/rec-5': REC_DL },
-        posted: { '/api/recommended/5/share-token': () => (refused ? Promise.reject(refused) : Promise.resolve({ ok: true, share_url: 'https://example.test/download/tok' })) } }, opts));
-      p.run();
-      p.ctx.MMWatch.detail.open('rec-5', {});
-      await settle();
-      const press = async () => { p.q('[data-ttl-act="share"]').focus(); click(p.doc, p.q('[data-ttl-act="share"]')); await settle(); await settle(); };
-      await press();
-      const stale = p.ttl().querySelectorAll('.ttl__note, .ttl-share').length;
-      refused = null;
-      p.ctx.navigator.clipboard = { writeText: () => Promise.resolve() };
-      await press();
-      return { stale, label: p.text('[data-ttl-act="share"]'), left: p.ttl().querySelectorAll('.ttl__note, .ttl-share').length,
-        focus: p.doc.activeElement === p.q('[data-ttl-act="share"]') };
-    };
-    return { refused: await run(new APIError(503, 'x')), shown: await run(null, { clipboardFails: true }) };
   },
 
   // Scrolled until the title's text is about to go under Close's bar, then past it, and back.
@@ -4571,28 +4438,6 @@ scenarios.backToATrailerLeft = async () => {
   p.ctx.history.back();
   await settle();
   return { playing, title: p.text('#ttl-title'), trailer: p.ttl().classList.contains('is-trailer'), frame: !!p.q('.ttl__player iframe'), hash: p.loc.hash };
-};
-
-// Two picks shared one after the other: each one's "Copied" goes back to Share in its own time.
-scenarios.shareEachItsOwn = async () => {
-  const rec6 = Object.assign({}, REC_DL, { ref: 'rec-6', title: 'Second', download: Object.assign({}, REC_DL.download, { request: { url: '/api/recommended/6/download' } }) });
-  const p = load({ admin: true, routes: { '/api/watch/title/rec-5': REC_DL, '/api/watch/title/rec-6': rec6 },
-    posted: { '/api/recommended/5/share-token': { ok: true, share_url: 'https://example.test/a' }, '/api/recommended/6/share-token': { ok: true, share_url: 'https://example.test/b' } } });
-  p.run();
-  p.ctx.MMWatch.detail.open('rec-5');
-  await settle();
-  click(p.doc, p.q('[data-ttl-act="share"]'));
-  await settle();
-  p.ctx.MMWatch.detail.open('rec-6');
-  await settle();
-  click(p.doc, p.q('[data-ttl-act="share"]'));
-  await settle();
-  p.timers.forEach((t) => { if (t.ms !== 2000) t.fn = null; });
-  p.tick();
-  await settle();
-  p.ctx.history.back();
-  await settle();
-  return { first: p.text('[data-ttl-act="share"]'), title: p.text('#ttl-title') };
 };
 
 // An answer asked for before a mark was pressed comes after the mark's own: the mark stays as pressed.

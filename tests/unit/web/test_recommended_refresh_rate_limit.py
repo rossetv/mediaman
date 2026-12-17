@@ -119,14 +119,8 @@ class TestDownloadActionRateLimit:
         assert resp.status_code in (302, 303, 401, 403)
 
 
-class TestOnDemandShareToken:
-    """Share tokens must be minted on demand, not pre-embedded in the page."""
-
-    @pytest.fixture(autouse=True)
-    def _reset_limiter(self):
-        _rec_api._SHARE_TOKEN_LIMITER.reset()
-        yield
-        _rec_api._SHARE_TOKEN_LIMITER.reset()
+class TestNoShareLinks:
+    """No page or answer carries a download link to pass on."""
 
     def _insert_suggestion(self, conn) -> int:
         conn.execute(
@@ -145,45 +139,8 @@ class TestOnDemandShareToken:
             created_at="2026-01-01T00:00:00",
         )
 
-    def test_share_token_endpoint_returns_share_url(self, authed_client, app):
-        conn = app.state.db
-        rec_id = self._insert_suggestion(conn)
-
-        resp = authed_client.post(f"/api/recommended/{rec_id}/share-token")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert "share_url" in body
-        assert "/download/" in body["share_url"]
-        assert "token" in body
-        assert "expires_at" in body
-
-    def test_share_token_endpoint_404_for_missing_rec(self, authed_client, app):
-        resp = authed_client.post("/api/recommended/99999/share-token")
-        assert resp.status_code == 404
-
-    def test_share_token_endpoint_unauthenticated_rejects(self, app):
-        client = TestClient(app)
-        resp = client.post("/api/recommended/1/share-token", follow_redirects=False)
-        assert resp.status_code in (302, 303, 401, 403)
-
-    def test_share_token_rate_limited(self, authed_client, app):
-        """Hammering share-token endpoint past 30/min returns 429."""
-        conn = app.state.db
-        rec_id = self._insert_suggestion(conn)
-
-        max_in_window = _rec_api._SHARE_TOKEN_LIMITER._max_attempts
-        for _ in range(max_in_window):
-            r = authed_client.post(f"/api/recommended/{rec_id}/share-token")
-            assert r.status_code != 429
-
-        r = authed_client.post(f"/api/recommended/{rec_id}/share-token")
-        assert r.status_code == 429
-
     def test_page_does_not_embed_share_urls(self, authed_client, app):
-        """Neither the Watch page nor its recommendations JSON carries a pre-minted share
-        link; one exists only once an admin asks for it through the share-token route."""
+        """Neither the Watch page nor its recommendations JSON carries a share link."""
         conn = app.state.db
         self._insert_suggestion(conn)
         insert_user_pick(

@@ -26,7 +26,6 @@ from mediaman.services.openai.recommendations import (
     prompts,
     user_picks,
 )
-from mediaman.services.openai.recommendations.reasons import SHARED_WHY
 from mediaman.services.watch_catalog import _arr, _discover, _library
 from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -363,21 +362,14 @@ class TestDetail:
             ["Alpha"],
         )
 
-    @pytest.mark.parametrize(
-        ("reason", "why"),
-        [
-            ("Its heist plays out in real time.", "Its heist plays out in real time."),
-            # Written as if for one person, though everyone sees it.
-            ("You loved Alpha, and this is as sharp.", SHARED_WHY),
-            (None, SHARED_WHY),
-        ],
-    )
-    def test_a_shared_pick_gives_its_reason_or_says_it_was_made_for_everyone(
-        self, people, conn, reason, why
-    ):
+    @pytest.mark.parametrize("reason", ["Its heist plays out in real time.", "", None])
+    def test_an_old_address_of_a_shared_pick_opens_the_plain_title(self, people, conn, reason):
         rec = insert_suggestion(conn, tmdb_id=12, reason=reason)
-        body = people["amy"].get(f"/api/watch/title/rec-{rec}").json()
-        assert body["why"] == why
+        body = people["admin"].get(f"/api/watch/title/rec-{rec}").json()
+        plain = people["admin"].get("/api/watch/title/tmdb-movie-12").json()
+        said = ("reason", "why", "ai_pick", "because_of")
+        assert [body[k] for k in said] == [plain[k] for k in said] == [None, None, False, []]
+        assert body["download"] == plain["download"]
 
     @pytest.mark.parametrize("other", ["bob", "admin"])
     def test_anyone_else_gets_the_answer_of_a_pick_that_does_not_exist(
@@ -392,10 +384,7 @@ class TestDetail:
             assert theirs.json() == missing.json()
         assert arr.movies == []
 
-    def test_a_shared_pick_names_no_titles_and_a_library_title_is_no_ai_pick(self, people, conn):
-        rec = insert_suggestion(conn, tmdb_id=12, reason="")
-        body = people["amy"].get(f"/api/watch/title/rec-{rec}").json()
-        assert (body["ai_pick"], body["reason"], body["because_of"]) == (True, None, [])
+    def test_a_library_title_is_no_ai_pick(self, people, conn):
         assert people["amy"].get("/api/watch/title/tmdb-movie-12").json()["ai_pick"] is False
 
 
@@ -444,8 +433,6 @@ class TestOldHouseholdPicks:
         assert client.get("/api/recommended").status_code == 404
         assert client.get(f"/api/watch/title/rec-{old}").status_code == 404
         assert client.post(f"/api/recommended/{old}/download").status_code == 404
-        if who == "admin":
-            assert client.post(f"/api/recommended/{old}/share-token").status_code == 404
 
 
 class TestRefresh:

@@ -40,6 +40,7 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
     insert_suggestion,
+    insert_user_pick,
 )
 from tests.unit.web.watch.test_watch_pages import FakePlex
 
@@ -1529,13 +1530,25 @@ class TestTmdbTitle:
 
         assert viewer.get("/api/watch/title/tmdb-movie-12").status_code == 502
 
-    def test_a_recommendation_downloads_through_its_own_route(self, viewer, library, tmdb, arr):
+    def test_an_own_pick_downloads_through_its_own_route(self, viewer, library, tmdb, arr):
+        pick = insert_user_pick(
+            library, "viewer", title="Glass Onion", tmdb_id=12, reason="Because."
+        )
+
+        body = viewer.get(f"/api/watch/title/pick-{pick}").json()
+
+        assert (body["reason"], body["ai_pick"]) == ("Because.", True)
+        assert body["download"]["request"] == {"url": f"/api/watch/picks/{pick}/download"}
+
+    def test_an_old_address_of_a_shared_pick_downloads_as_the_plain_title(
+        self, viewer, library, tmdb, arr
+    ):
         rec_id = insert_suggestion(library, title="Glass Onion", tmdb_id=12, reason="Because.")
 
         body = viewer.get(f"/api/watch/title/rec-{rec_id}").json()
 
-        assert body["reason"] == "Because."
-        assert body["download"]["request"] == {"url": f"/api/recommended/{rec_id}/download"}
+        assert (body["reason"], body["why"], body["ai_pick"]) == (None, None, False)
+        assert body["download"]["request"]["url"] == "/api/search/download"
 
     def test_a_pick_without_a_tmdb_id_answers_its_own_text_as_it_was_stored(
         self, viewer, library, tmdb, arr
@@ -1711,11 +1724,12 @@ class TestTmdbTitle:
         assert viewer.get("/api/watch/title/tmdb-movie-12/ratings").status_code == 401
 
     @pytest.mark.parametrize("tmdb_is", ["down", "busy", "not set up"])
-    def test_a_recommendation_shows_what_was_stored_while_tmdb_gives_no_answer(
+    def test_a_pick_shows_what_was_stored_while_tmdb_gives_no_answer(
         self, viewer, library, tmdb, arr, monkeypatch, tmdb_is
     ):
-        rec_id = insert_suggestion(
+        pick = insert_user_pick(
             library,
+            "viewer",
             title="Glass Onion",
             tmdb_id=12,
             year=2022,
@@ -1732,7 +1746,7 @@ class TestTmdbTitle:
             )
             monkeypatch.setattr(tmdb, "details_or_raise", MagicMock(side_effect=error))
 
-        resp = viewer.get(f"/api/watch/title/rec-{rec_id}")
+        resp = viewer.get(f"/api/watch/title/pick-{pick}")
 
         assert resp.status_code == 200
         body = resp.json()
@@ -1743,7 +1757,7 @@ class TestTmdbTitle:
             "Because.",
         )
         assert (body["ratings"]["tmdb"], body["ratings"]["rt"]) == (7.4, "92%")
-        assert body["download"]["request"] == {"url": f"/api/recommended/{rec_id}/download"}
+        assert body["download"]["request"] == {"url": f"/api/watch/picks/{pick}/download"}
         assert body["ratings_pending"] is False
 
     def test_a_stored_recommendation_the_library_holds_says_so(self, viewer, library, tmdb, arr):
@@ -2072,17 +2086,17 @@ class TestSeasonStatus:
         assert body["seasons_pending"] is True
 
     def test_a_queued_show_still_lists_its_seasons(self, viewer, conn, tmdb, arr):
-        rec = insert_suggestion(conn, title="Far Shore", tmdb_id=77, media_type="tv")
+        rec = insert_user_pick(conn, "viewer", title="Far Shore", tmdb_id=77, media_type="tv")
         self._series(arr, self._season(1, monitored=True), self._season(2), tvdb_id=5501)
 
-        body = viewer.get(f"/api/watch/title/rec-{rec}").json()
+        body = viewer.get(f"/api/watch/title/pick-{rec}").json()
 
         assert body["download"]["state"] == "queued"
         assert [(s["status"], s["asked"], s["askable"]) for s in body["seasons"]] == [
             ("asked", True, False),
             ("not_asked", False, True),
         ]
-        assert body["seasons_request"] == {"url": f"/api/recommended/{rec}/download", "body": {}}
+        assert body["seasons_request"] == {"url": f"/api/watch/picks/{rec}/download", "body": {}}
 
     def test_a_movie_has_nothing_that_asks_for_seasons(self, viewer, tmdb, arr):
         assert viewer.get("/api/watch/title/tmdb-movie-12").json()["seasons_request"] is None

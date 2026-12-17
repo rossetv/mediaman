@@ -4,7 +4,8 @@ viewers alike, and a library title's size, dates and keeps for admins only.
 
 A title is named by a ref: ``movie-<key>`` and ``show-<key>`` for the library,
 ``tmdb-movie-<id>`` and ``tmdb-tv-<id>`` for TMDB, ``rec-<id>`` for a shared
-recommendation and ``pick-<id>`` for one of the person's own, which no one else has.
+recommendation of an old address, opened as the plain title, and ``pick-<id>`` for one of
+the person's own, which no one else has.
 A malformed ref, or a library ref outside the scanned libraries, is a 404. TMDB not set
 up is never an error for the library; Radarr or Sonarr out of reach only leaves out the
 download state.
@@ -1482,12 +1483,10 @@ def _recommended_title(
     rec: SuggestionDetail,
 ) -> dict[str, Any]:
     """A recommendation (*kind* "pick" or "rec"): TMDB's title, or what was stored of it when
-    TMDB has no id for it or gives no answer. Raises TitleNotFound."""
-    download_url = (
-        f"/api/watch/picks/{rec.id}/download"
-        if kind == "pick"
-        else f"/api/recommended/{rec.id}/download"
-    )
+    TMDB has no id for it or gives no answer. A shared one ("rec", from an old address) is
+    the plain title: no reason, no AI mark, downloaded as any title is. Raises TitleNotFound."""
+    own = kind == "pick"
+    download_url = f"/api/watch/picks/{rec.id}/download" if own else None
     out: dict[str, Any] | None = None
     if rec.tmdb_id and client is not None:
         try:
@@ -1500,11 +1499,13 @@ def _recommended_title(
             pass  # What was stored is better than none.
     if out is None:
         out = _stored_title(request, conn, username, client, ref, rec, download_url)
-    disliked = disliked_titles(conn, username) if kind == "pick" else []
+    if not own:
+        return out
+    disliked = disliked_titles(conn, username)
     down = {title.casefold() for title in disliked}
     out.update(
         reason=rec.reason or None,
-        why=pick_why(rec.reason, rec.because_of, own=kind == "pick", disliked=disliked),
+        why=pick_why(rec.reason, rec.because_of, own=True, disliked=disliked),
         ai_pick=True,
         because_of=[title for title in rec.because_of if title.casefold() not in down],
     )
@@ -1518,7 +1519,7 @@ def _stored_title(
     client: TmdbClient | None,
     ref: str,
     rec: SuggestionDetail,
-    download_url: str,
+    download_url: str | None,
 ) -> dict[str, Any]:
     fields = {
         **catalog.tmdb_fields({}, rec.media_type),

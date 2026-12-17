@@ -28,14 +28,6 @@ _FILM = {"media_type": "movie", "tmdb_id": 1, "title": "Salt"}
         (delete, "_DELETE_LIMITER", "actor", "POST", "/api/media/m1/delete", {}),
         (
             recommended,
-            "_SHARE_TOKEN_LIMITER",
-            "actor",
-            "POST",
-            "/api/recommended/1/share-token",
-            {},
-        ),
-        (
-            recommended,
             "_DOWNLOAD_ACTION_LIMITER",
             "actor",
             "POST",

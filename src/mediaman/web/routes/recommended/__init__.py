@@ -1,6 +1,6 @@
 """Recommended-For-You routes package.
 
-A thin aggregator over .pages (GET /recommended), .api (download trigger, share-token mint)
+A thin aggregator over .pages (GET /recommended), .api (download trigger)
 and .own (each person's refresh of their own picks). The picks SELECT lives in
 mediaman.web.repository.recommended.fetch_recommendations. Import router from this package;
 tests patch the submodule that owns anything else.

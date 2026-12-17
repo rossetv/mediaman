@@ -20,7 +20,7 @@
   var safePath = core.safePath;
 
   var REF_RE = /^(movie|show)-[0-9]{1,18}$|^tmdb-(movie|tv)-[0-9]{1,10}$|^(rec|pick)-[0-9]{1,10}$/;
-  var PICK_RE = /^(rec|pick)-[0-9]{1,10}$/;
+  var PICK_RE = /^pick-[0-9]{1,10}$/;
   var TRAILER_ORIGIN = 'https://www.youtube-nocookie.com';
   var YOUTUBE_KEY_RE = /^[A-Za-z0-9_-]{11}$/;
   var POLL_MS = 5000;
@@ -41,7 +41,6 @@
   var PLAY_MS = 1300;     // Ready stands this long before the button becomes Play, as on a card
   var LATER_MS = 5000;    // till what another request is said to ask for is looked for again
   var CHECK_MS = 600;     // how long a check that was asked for shows at least
-  var COPIED_MS = 2000;
   var KEPT_MOST = 50; // titles left that Back brings back as they were left
   /* How long a title waits for its picture, which settles the hero's height, for why it is a pick and for whether it can be rated. */
   var PICTURE_WAIT_MS = 400;
@@ -540,7 +539,6 @@
       atEpisodes: !!opts.atEpisodes,
       withTrailer: opts.trailer || '', // the YouTube key of the trailer that starts once the title is in
       opensOn: opts.season,
-      recId: /^rec-/.test(ref) ? ref.slice(4) : null,
       picks: null,         // the seasons ticked, for what *picksFor* says
       picksFor: null,
       ask: null,           // seasons asked for: { busy, text, bad, failed }
@@ -556,10 +554,6 @@
       opened: {},           // the texts opened by More, by what they are of
       seasonLoading: null,  // the season being loaded: { number }
       room: 0,              // what is left above the seasons, for them to stay where they were
-      shareUrl: null,
-      shareMsg: null,
-      shareState: null,  // null, 'busy' or 'copied'
-      shareTimer: null,  // till 'copied' goes back to null
       justAdded: false,
       addedNow: false,
       movedAt: 0,
@@ -1095,7 +1089,7 @@
       if (c.onPick) c.onPick();
       var box = c.data && body.querySelector('.ttl__reason');
       if (!box) return;
-      var fresh = pickBox(c.pick, c.pickRef);
+      var fresh = pickBox(c.pick);
       if (fresh.textContent === box.textContent) return;
       var slide = core.flip(followers(box));
       box.replaceWith(fresh);
@@ -1120,9 +1114,8 @@
     c.onPick = go;
   }
 
-  /* The AI label, the reason and the titles behind it; *pick* null: not known yet. A
-     person's own pick (*pickRef* "pick-…") says why they will like it. */
-  function pickBox(pick, pickRef) {
+  /* The AI label, the reason and the titles behind it; *pick* null: not known yet. */
+  function pickBox(pick) {
     var box = el('section', 'ttl__reason');
     box.setAttribute('aria-label', 'Why it’s here');
     var head = el('p', 'ttl__reason-head');
@@ -1134,7 +1127,7 @@
       box.appendChild(skel('skel--line', '62%'));
       return box;
     }
-    if (pick.reason || pick.because.length) head.appendChild(el('span', '', /^pick-/.test(pickRef || '') ? 'Why you’ll like it' : 'Why it’s here'));
+    if (pick.reason || pick.because.length) head.appendChild(el('span', '', 'Why you’ll like it'));
     if (pick.reason) box.appendChild(el('p', '', pick.reason));
     var named = pick.because.some(function (title) { return pick.reason.indexOf(title) >= 0; });
     if (pick.because.length && !named) {
@@ -1965,7 +1958,7 @@
     var ratings = ratingsRow(d);
     if (ratings) main.appendChild(ratings);
     askRatings(cur);
-    if (cur.pickRef || cur.pick) main.appendChild(pickBox(cur.pick, cur.pickRef));
+    if (cur.pickRef || cur.pick) main.appendChild(pickBox(cur.pick));
     var words = cur.said || d.overview;
     if (words) main.appendChild(el('p', 'ttl__overview', words));
     if (d.draft && d.kind === 'movie') main.appendChild(el('p', 'ttl__credit')).appendChild(skel('skel--line', '200px'));
@@ -2424,15 +2417,11 @@
     if (like) actions.appendChild(like);
     var trailer = trailerButton(d);
     if (trailer) actions.appendChild(trailer);
-    var share = shareButton();
-    if (share) actions.appendChild(share);
     // Round, beside the first button after Play, as Play on a TV is beside Play.
     var mark = titleMark(d);
-    var beside = like || trailer || share;
+    var beside = like || trailer;
     if (mark && beside) beside.after(mark);
     else if (mark) actions.appendChild(mark);
-    if (cur.shareMsg) under.appendChild(note(cur.shareMsg));
-    if (cur.shareUrl) under.appendChild(shareField(cur.shareUrl));
   }
 
   /* How far it was watched. */
@@ -4375,92 +4364,6 @@
       : m.event === 'infoDelivery' && m.info ? m.info.playerState : null;
     if (state === 0) leaveTrailer();
   });
-
-  /* ── Share (admins, Recommended picks) ── */
-
-  /* The button is drawn from cur.shareState, so a redraw mid-share (a poll)
-     keeps it as it was. */
-  function shareButton() {
-    if (!isAdmin || !cur.recId) return null;
-    var st = cur.shareState;
-    var b = button('btn btn--lg watch-btn--grey ttl__share');
-    b.setAttribute('data-ttl-act', 'share');
-    // The longest label, laid out unseen beside the icon, holds the button's width in
-    // every state; the icon and the label sit centred together inside it.
-    b.setAttribute('data-widest', 'Sharing…');
-    var group = el('span', 'ttl__share-group');
-    group.appendChild(icon(st === 'copied' ? 'i-check' : 'i-share-nodes'));
-    group.appendChild(el('span', 'ttl__share-label', st === 'busy' ? 'Sharing…' : st === 'copied' ? 'Copied' : 'Share'));
-    b.appendChild(group);
-    if (st === 'busy') b.setAttribute('aria-disabled', 'true');
-    b.addEventListener('click', share);
-    return b;
-  }
-
-  function setShare(c, st) {
-    c.shareState = st;
-    if (c !== cur || !isOpen) return;
-    if (st) statusEl.textContent = st === 'copied' ? 'Link copied.' : '';
-    var b = root.querySelector('[data-ttl-act="share"]');
-    var fresh = shareButton();
-    if (b && fresh) {
-      var focused = document.activeElement === b;
-      b.replaceWith(fresh);
-      if (focused) fresh.focus({ preventScroll: true });
-    }
-  }
-
-  function share() {
-    var c = cur;
-    if (!c || c.shareState === 'busy') return;
-    clearTimeout(c.shareTimer);
-    var stale = c.shareMsg || c.shareUrl;
-    c.shareMsg = null;
-    c.shareUrl = null;
-    setShare(c, 'busy');
-    if (stale) redrawActions(c.ref);
-    MM.api.post('/api/recommended/' + encodeURIComponent(c.recId) + '/share-token').then(function (data) {
-      var url = data && data.share_url;
-      if (!url) throw new Error('no link');
-      var copy = navigator.clipboard && navigator.clipboard.writeText
-        ? navigator.clipboard.writeText(url) : Promise.reject(new Error('no clipboard'));
-      return copy.then(function () {
-        setShare(c, 'copied');
-        c.shareTimer = setTimeout(function () { setShare(c, null); }, COPIED_MS);
-      }, function () {
-        c.shareUrl = url;
-        setShare(c, null);
-        redrawActions(c.ref);
-        if (c !== cur) return;
-        var field = root.querySelector('.ttl-share__input');
-        if (field) { field.focus({ preventScroll: true }); field.select(); }
-      });
-    }).catch(function (err) {
-      var status = err && err.status;
-      c.shareMsg = status === 422 ? "This pick can’t be shared: it has no TMDB id."
-        : status === 503 ? 'Set the public address in Settings before sharing links.'
-        : "Couldn’t make a share link. Try again.";
-      setShare(c, null);
-      redrawActions(c.ref);
-      if (c === cur && isOpen) statusEl.textContent = c.shareMsg;
-    });
-  }
-
-  function shareField(url) {
-    var wrap = el('div', 'ttl-share');
-    var label = el('label', 'ttl-share__label', 'Copy this link');
-    label.setAttribute('for', 'ttl-share-url');
-    var input = el('input', 'inp ttl-share__input');
-    input.id = 'ttl-share-url';
-    input.type = 'text';
-    input.readOnly = true;
-    input.value = url;
-    input.setAttribute('data-ttl-act', 'share-field');
-    input.addEventListener('focus', function () { input.select(); });
-    wrap.appendChild(label);
-    wrap.appendChild(input);
-    return wrap;
-  }
 
   /* ── Seasons and episodes (library shows) ── */
 
