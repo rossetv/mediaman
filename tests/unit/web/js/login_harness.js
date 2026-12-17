@@ -11,8 +11,10 @@ const scenario = process.argv[2];
 const opts = JSON.parse(process.argv[3] || '{}');
 
 const doc = makeDocument();
+// As login.html draws the two fields after a refusal.
+const flagged = opts.refused ? { 'aria-invalid': 'true', 'aria-describedby': 'login-refused' } : {};
 const msg = opts.refused
-  ? [['div', { class: 'login-msg', role: 'alert' }, ['span', {}, opts.refused]]]
+  ? [['div', { class: 'login-msg', id: 'login-refused', role: 'alert' }, ['span', {}, opts.refused]]]
   : [];
 doc.body.appendChild(build(doc, ['main', {},
   ['div', { class: 'login-page login-page--signin' },
@@ -25,9 +27,9 @@ doc.body.appendChild(build(doc, ['main', {},
         ['div', { class: 'login-msg is-wait', id: 'login-down', role: 'alert', hidden: '' }, ['svg', {}], ['span', {}, 'Could not reach mediaman.']],
         ['div', { class: 'login-msg is-wait', id: 'login-empty', role: 'alert', hidden: '' }, ['svg', {}], ['span', {}, 'Enter your username and password.']],
         ['form', { class: 'login-form', method: 'post', 'data-submit-guard': '' },
-          ['div', { class: 'login-field' }, ['div', { class: 'login-box' }, ['input', { id: 'username', type: 'text' }]]],
+          ['div', { class: 'login-field' }, ['div', { class: 'login-box' }, ['input', { id: 'username', type: 'text', ...flagged }]]],
           ['div', { class: 'login-field' }, ['div', { class: opts.refused ? 'login-box is-bad' : 'login-box' },
-            ['div', { class: 'pwd-box' }, ['input', { id: 'password', type: 'password' }]]]],
+            ['div', { class: 'pwd-box' }, ['input', { id: 'password', type: 'password', ...flagged }]]]],
           ['button', { class: 'login-btn', type: 'submit' }, ['span', { class: 'btn-label' }, 'Sign in'],
             ['span', { class: 'btn-busy', 'aria-hidden': 'true' }, 'Signing in…'],
             ['span', { class: 'btn-hold', 'aria-hidden': 'true' }, 'Opening your library…']],
@@ -89,12 +91,18 @@ function submit() {
   return { posted: !e.defaultPrevented, busy: form.hasAttribute('data-busy') };
 }
 
+// What a screen reader is told about each field.
+const aria = () => Object.fromEntries(['username', 'password'].map((id) => {
+  const el = doc.getElementById(id);
+  return [id, { invalid: el.getAttribute('aria-invalid'), describedby: el.getAttribute('aria-describedby') }];
+}));
 const page = doc.querySelector('.login-page');
 const room = () => ({ on: page.classList.contains('is-room'), dc: page.style['--dc'], df: page.style['--df'] });
 const out = { stored: Object.fromEntries(store), replaced, room: room() };
 const form = doc.querySelector('.login-form');
 const holding = () => ({ hold: form.hasAttribute('data-hold'), said: doc.getElementById('login-said').textContent });
 if (scenario === 'load') {
+  out.aria = aria();
   const said = doc.querySelector('.sub-out');
   out.out = said && [said.textContent];
   frame();
@@ -118,6 +126,7 @@ if (scenario === 'empty') {
   out.sent = submit();
   out.line = !doc.getElementById('login-empty').hidden;
   out.focused = doc.activeElement && doc.activeElement.id;
+  out.aria = aria();
   out.busy = form.hasAttribute('data-busy');
   out.flag = store.has('mm.arrive');
   out.sheets = doc.adoptedStyleSheets.map((sheet) => sheet.text);
@@ -131,11 +140,16 @@ if (scenario === 'hold') {
 }
 if (scenario === 'submit') {
   out.sent = submit();
+  out.aria = aria();
   out.flag = store.has('mm.arrive') ? JSON.parse(store.get('mm.arrive')) : null;
   out.sheets = doc.adoptedStyleSheets.map((sheet) => sheet.text);
   out.room = room();
   out.down = doc.getElementById('login-down').hidden;
   out.refusedShown = refused ? !refused.hidden : null;
   out.bad = doc.querySelector('.login-box').classList.contains('is-bad');
+}
+if (scenario === 'typing') {
+  (doc.getElementById('password').listeners.input || []).forEach((fn) => fn({ target: doc.getElementById('password') }));
+  out.aria = aria();
 }
 process.stdout.write(JSON.stringify(out));
