@@ -12,7 +12,7 @@ import logging
 import sqlite3
 import threading
 from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
@@ -500,11 +500,12 @@ _LOVED_KEY = "loved-"
 
 
 def _invite_row(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
-    return conn.execute(
+    row: sqlite3.Row | None = conn.execute(
         "SELECT username, taste_invite_seen_at, taste_invite_later_until FROM admin_users"
         " WHERE id = ?",
         (user_id,),
     ).fetchone()
+    return row
 
 
 def taste_invite(
@@ -671,7 +672,12 @@ def api_taste_answers(
     for kind, choice in [*((k, 1) for k in kinds), *((k, -1) for k in nope)]:
         set_choice(conn, user_id, slug(kind), kind, (), choice, now)
     for t in loved:
-        anchor = Anchor(str(t["title"]), int(t["tmdb_id"]), str(t["media_type"]), t["poster_path"])  # type: ignore[arg-type]
+        anchor = Anchor(
+            str(t["title"]),
+            cast(int, t["tmdb_id"]),
+            str(t["media_type"]),
+            cast("str | None", t["poster_path"]),
+        )
         key = slug(f"{_LOVED_KEY}{t['media_type']}-{t['tmdb_id']}")
         set_choice(conn, user_id, key, f"Like {t['title']}", (anchor,), 1, now)
     note = body.note.strip()
