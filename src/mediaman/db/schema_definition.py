@@ -658,6 +658,8 @@ CREATE TABLE IF NOT EXISTS user_pick_opens (
 -- (JSON); summary: its words to them; fingerprint: of what it was made from; with_history: 1
 -- when their ratings, searches and how their plays went were among that. note: what the person
 -- added or corrected, which counts above the rest. asked_at: the last update a note asked for.
+-- prev_shares: each lane's share in the portrait this one replaced (JSON, by key), so what
+-- moved can be shown. seen_made_at: the made_at of the portrait the person last looked over.
 CREATE TABLE IF NOT EXISTS taste_portraits (
     user_id INTEGER PRIMARY KEY REFERENCES admin_users(id) ON DELETE CASCADE,
     portrait TEXT,
@@ -667,7 +669,9 @@ CREATE TABLE IF NOT EXISTS taste_portraits (
     with_history INTEGER NOT NULL DEFAULT 0,
     note TEXT,
     note_at TEXT,
-    asked_at TEXT
+    asked_at TEXT,
+    prev_shares TEXT,
+    seen_made_at TEXT
 );
 
 -- Each call to make one person's taste portrait, by "scan" or "person": one at a time for each,

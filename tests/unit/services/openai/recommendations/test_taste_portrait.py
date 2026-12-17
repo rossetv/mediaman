@@ -3,12 +3,13 @@ only when that history changed, and told to the AI only as they allow."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
 from mediaman.db import init_db
 from mediaman.services.last_active import mark_active
+from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import styles
 from mediaman.services.openai.recommendations import taste_portrait as tp
 from mediaman.services.openai.recommendations.history_digest import (
@@ -253,9 +254,11 @@ def test_a_lane_that_may_not_be_shown_is_left_out(name):
 def test_a_note_asks_for_an_update_at_most_once_an_hour(conn, monkeypatch):
     monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
 
-    assert tp.ask_update(conn, "amy", NOW, "k") is True
-    assert tp.ask_update(conn, "amy", NOW + timedelta(minutes=30), "k") is False
-    assert tp.ask_update(conn, "amy", NOW + timedelta(minutes=61), "k") is True
+    assert isinstance(tp.ask_update(conn, "amy", NOW, "k"), int)
+    assert tp.ask_update(conn, "amy", NOW + timedelta(minutes=30), "k") == tp.Held(
+        "wait", NOW + tp.NOTE_WAIT
+    )
+    assert isinstance(tp.ask_update(conn, "amy", NOW + timedelta(minutes=61), "k"), int)
 
 
 def test_notes_ask_for_no_more_updates_a_day_than_the_admin_allows(conn, model):
@@ -266,26 +269,28 @@ def test_notes_ask_for_no_more_updates_a_day_than_the_admin_allows(conn, model):
     conn.commit()
 
     _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
-    assert tp.ask_update(conn, "amy", NOW, "k") is True
-    tp.make_portrait(conn, "amy", NOW, secret_key="k", requested_by="person")
+    run_id = tp.ask_update(conn, "amy", NOW, "k")
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", run_id=run_id)
 
-    assert tp.ask_update(conn, "bob", NOW, "k") is False
+    assert tp.ask_update(conn, "bob", NOW, "k") == tp.Held("site_daily", NOW + timedelta(days=1))
 
 
 def test_a_person_starts_no_more_than_three_updates_a_day_however_often_they_write(
     conn, model, freezer
 ):
     _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
-    allowed = []
+    asked = []
     for n in range(4):
         at = NOW + timedelta(minutes=61 * n)
         freezer.move_to(at)
         tp.save_note(conn, "amy", f"Note number {n}", at)
-        allowed.append(tp.ask_update(conn, "amy", at, "k"))
-        if allowed[-1]:
-            tp.make_portrait(conn, "amy", at, secret_key="k", requested_by="person")
+        asked.append(tp.ask_update(conn, "amy", at, "k"))
+        if isinstance(asked[-1], int):
+            tp.make_portrait(conn, "amy", at, secret_key="k", run_id=asked[-1])
 
-    assert allowed == [True, True, True, False]
+    assert [isinstance(a, int) for a in asked] == [True, True, True, False]
+    # The next may start once the first of the day's three is a day old.
+    assert asked[-1] == tp.Held("daily", NOW + timedelta(days=1))
     assert len(model.sent) == 3
 
 
@@ -329,8 +334,114 @@ def test_no_second_update_starts_while_one_is_being_made(conn, model, monkeypatc
     monkeypatch.setattr(tp, "ask", ask)
     assert tp.make_portrait(conn, "amy", NOW, secret_key="k") is True
 
-    assert during == [False, False]
+    assert during == [tp.Held("busy"), False]
     assert len(model.sent) == 1
+
+
+def test_an_update_asked_for_shows_as_being_made_from_the_ask_until_its_run_ends(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+
+    run_id = tp.ask_update(conn, "amy", NOW, "k")
+
+    assert tp.being_made(conn, "amy", NOW) is True
+    assert tp.being_made(conn, "bob", NOW) is False
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", run_id=run_id)
+    assert tp.being_made(conn, "amy", NOW) is False
+
+
+def test_a_run_left_unfinished_is_taken_as_dead_after_a_quarter_of_an_hour(conn, monkeypatch):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    tp.ask_update(conn, "amy", NOW, "k")
+
+    assert tp.being_made(conn, "amy", NOW + timedelta(minutes=14)) is True
+    assert tp.update_held(conn, "amy", NOW + timedelta(minutes=14)) == tp.Held("busy")
+    assert tp.being_made(conn, "amy", NOW + timedelta(minutes=16)) is False
+    assert tp.update_held(conn, "amy", NOW + timedelta(minutes=16)).reason == "wait"
+
+
+def test_an_update_with_nothing_to_make_it_from_ends_and_is_not_counted(conn, model):
+    run_id = tp.ask_update(conn, "amy", NOW, "k")
+
+    assert tp.make_portrait(conn, "amy", NOW, secret_key="k", run_id=run_id) is False
+
+    assert tp.being_made(conn, "amy", NOW) is False
+    assert conn.execute("SELECT COUNT(*) FROM taste_portrait_runs").fetchone()[0] == 0
+
+
+def test_an_update_whose_model_gave_no_answer_ends_its_run_as_failed(conn, model, monkeypatch):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+
+    def no_answer(*_a, **_k):
+        raise OpenAIUnavailable
+
+    monkeypatch.setattr(tp, "ask", no_answer)
+    run_id = tp.ask_update(conn, "amy", NOW, "k")
+
+    with pytest.raises(OpenAIUnavailable):
+        tp.make_portrait(conn, "amy", NOW, secret_key="k", run_id=run_id)
+
+    assert tp.being_made(conn, "amy", NOW) is False
+    assert conn.execute("SELECT status FROM taste_portrait_runs").fetchone()[0] == "failed"
+
+
+def test_with_no_ai_to_ask_an_update_is_held_as_off_and_no_run_starts(conn, monkeypatch):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "no_key")
+
+    assert tp.ask_update(conn, "amy", NOW, "k") == tp.Held("off")
+    assert conn.execute("SELECT COUNT(*) FROM taste_portrait_runs").fetchone()[0] == 0
+
+
+def test_once_the_months_ai_spending_is_used_an_update_waits_for_the_next_month(conn, monkeypatch):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(tp, "paused_until", lambda *_a: date(2026, 6, 1))
+
+    assert tp.ask_update(conn, "amy", NOW, "k") == tp.Held("off", datetime(2026, 6, 1, tzinfo=UTC))
+
+
+def test_when_several_holds_apply_the_one_that_ends_last_is_given(conn, monkeypatch):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    user_id = _uid(conn, "amy")
+    for hours in (3, 2, 0.2):
+        conn.execute(
+            "INSERT INTO taste_portrait_runs"
+            " (user_id, requested_by, status, started_at, finished_at)"
+            " VALUES (?, 'person', 'done', ?, ?)",
+            (user_id, _ago(hours=hours), _ago(hours=hours)),
+        )
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, asked_at) VALUES (?, ?)",
+        (user_id, _ago(minutes=12)),
+    )
+    conn.commit()
+
+    # Asked twelve minutes ago, but the day's three are used until the first is a day old.
+    assert tp.ask_update(conn, "amy", NOW, "k") == tp.Held(
+        "daily", NOW - timedelta(hours=3) + timedelta(days=1)
+    )
+
+
+def test_a_new_portrait_keeps_the_shares_of_the_one_it_replaced(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    first = tp.read_portrait(conn, "amy")
+    model.answer = _portrait(key="quiet-sea", share=40)
+
+    tp.make_portrait(conn, "amy", NOW, secret_key="k", force=True)
+
+    assert first.prev_shares is None
+    assert tp.read_portrait(conn, "amy").prev_shares == {"quiet-sea-stories": 60}
+
+
+def test_a_portrait_is_marked_seen_only_by_its_own_person_and_only_as_it_is_now(conn, model):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    made_at = tp.read_portrait(conn, "amy").made_at
+
+    assert tp.mark_seen(conn, "bob", made_at) is False
+    assert tp.mark_seen(conn, "amy", _ago(days=1)) is False
+    assert tp.read_portrait(conn, "amy").seen_made_at is None
+    assert tp.mark_seen(conn, "amy", made_at) is True
+    assert tp.read_portrait(conn, "amy").seen_made_at == made_at
 
 
 def test_a_scan_waits_a_day_after_an_answer_that_could_not_be_kept(conn, model, freezer):

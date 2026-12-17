@@ -193,6 +193,8 @@ _ADDED_COLUMNS = (
     ("user_picks", "fit_score", "INTEGER"),
     ("user_picks", "fit_parts", "TEXT"),
     ("user_picks", "fit_at", "TEXT"),
+    ("taste_portraits", "prev_shares", "TEXT"),
+    ("taste_portraits", "seen_made_at", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.
