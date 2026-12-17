@@ -52,7 +52,7 @@ def _batches(conn, days_ago_and_titles):
             insert_user_pick(conn, "amy", title=t, tmdb_id=n, batch_id=day, reason=f"why {t}")
 
 
-def test_the_mail_draws_picks_not_yet_mailed_first_from_older_batches_too(db_path):
+def test_the_mail_draws_only_picks_not_yet_mailed_from_older_batches_too(db_path):
     from mediaman.services.mail.newsletter.summary import load_own_picks
     from tests.helpers.factories import insert_settings
 
@@ -65,7 +65,7 @@ def test_the_mail_draws_picks_not_yet_mailed_first_from_older_batches_too(db_pat
     assert [p["title"] for p in picks] == ["New1", "New2", "Old1", "Old2", "Old3", "Old4"]
     mailed = {"amy@example.com": [("movie", 6), ("movie", 7)]}
     picks = load_own_picks(conn, ["amy@example.com"], _NOW, mailed=mailed)["amy@example.com"]
-    assert [p["title"] for p in picks] == ["Old1", "Old2", "Old3", "Old4", "Old5", "New1"]
+    assert [p["title"] for p in picks] == ["Old1", "Old2", "Old3", "Old4", "Old5"]
 
 
 def test_a_pick_older_than_the_window_is_never_drawn(db_path):
@@ -74,7 +74,7 @@ def test_a_pick_older_than_the_window_is_never_drawn(db_path):
     conn = init_db(str(db_path))
     _amy(conn)
     _batches(conn, [(40, ["Stale"]), (0, ["Fresh"])])
-    mailed = {"amy@example.com": [("movie", 2)]}
+    mailed = {"amy@example.com": [("movie", 99)]}
     picks = load_own_picks(conn, ["amy@example.com"], _NOW, mailed=mailed)["amy@example.com"]
     assert [p["title"] for p in picks] == ["Fresh"]
 
@@ -104,60 +104,6 @@ def test_a_pick_shows_one_star_imdb_s_score_or_tmdb_s_when_imdb_has_none(db_path
     picks = load_own_picks(conn, ["amy@example.com"], _NOW)["amy@example.com"]
 
     assert {p["title"]: p["rating"] for p in picks} == {"Both": 6.6, "Tmdb": 7.1}
-
-
-def test_the_intro_is_the_latest_done_run_s_and_missing_without_one(db_path):
-    from mediaman.services.mail.newsletter.summary import load_own_intros
-
-    conn = init_db(str(db_path))
-    _amy(conn)
-    if "intro" not in {r["name"] for r in conn.execute("PRAGMA table_info(user_pick_runs)")}:
-        conn.execute("ALTER TABLE user_pick_runs ADD COLUMN intro TEXT")
-    assert load_own_intros(conn, ["amy@example.com"]) == {}
-    rows = [
-        ("done", "2026-05-01T00:00:00Z", "Older line"),
-        ("done", "2026-05-10T00:00:00Z", "  Newest line "),
-        ("failed", "2026-05-12T00:00:00Z", "Never from a failed run"),
-    ]
-    with conn:
-        for status, at, intro in rows:
-            conn.execute(
-                "INSERT INTO user_pick_runs (username, requested_by, status, started_at, intro)"
-                " VALUES ('amy', 'amy', ?, ?, ?)",
-                (status, at, intro),
-            )
-    assert load_own_intros(conn, ["amy@example.com"]) == {"amy@example.com": "Newest line"}
-
-
-def test_the_intro_reads_as_none_when_the_column_does_not_exist(db_path):
-    from mediaman.services.mail.newsletter.summary import load_own_intros
-
-    conn = init_db(str(db_path))
-    _amy(conn)
-    if "intro" in {r["name"] for r in conn.execute("PRAGMA table_info(user_pick_runs)")}:
-        conn.execute("ALTER TABLE user_pick_runs DROP COLUMN intro")
-    assert load_own_intros(conn, ["amy@example.com"]) == {}
-
-
-def test_the_intro_is_escaped_in_the_mail(db_path):
-    from mediaman.services.mail.newsletter.render import _get_jinja_env
-
-    env = _get_jinja_env()
-    assert env is not None
-    pick = {
-        "id": None, "title": "T", "media_type": "movie", "category": "personal",
-        "description": None, "reason": "<b>why</b>", "poster_url": "", "tmdb_id": 1,
-        "rating": None, "rt_rating": None,
-    }  # fmt: skip
-    html = env.get_template("newsletter.html").render(
-        report_date="1 May", preheader="", storage=None, new_items=[], more_new=0,
-        coming_items=[], evicted_items=[], this_week_items=[pick], unlisted_picks=0,
-        evicted_unlisted=0, dashboard_url="", base_url="", unsubscribe_url="",
-        picks_intro="<script>x</script> Hi",
-    )  # fmt: skip
-    assert "<script>x</script>" not in html
-    assert "&lt;script&gt;x&lt;/script&gt; Hi" in html
-    assert "<b>why</b>" not in html
 
 
 def test_the_mail_leaves_out_picks_rated_marked_watched_or_in_the_library(db_path):

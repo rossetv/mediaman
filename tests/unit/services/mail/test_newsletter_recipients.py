@@ -8,10 +8,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mediaman.db import init_db
-from mediaman.services.eviction.line import Storage
 from mediaman.services.mail.choices import set_choices
 from mediaman.services.mail.newsletter import send_newsletter
-from mediaman.services.mail.newsletter.weekly import build_storage_line
 from mediaman.web.auth.password_hash import create_user, set_user_email
 from tests.helpers.factories import insert_media_item
 
@@ -89,7 +87,7 @@ def test_a_user_s_copy_links_to_notification_settings_and_unsubscribe(conn):
     mail = _send(conn)["ana@example.com"]
 
     assert _SETTINGS_LINK in mail["html"]
-    assert "because you get the weekly email" in mail["html"]
+    assert "weekly email is on" in mail["html"]
     assert ">Unsubscribe</a>" in mail["html"]
     assert "/unsubscribe?token=" in mail["unsubscribe_url"]
 
@@ -105,28 +103,215 @@ def test_an_address_mailed_is_not_mailed_again_that_week_written_another_way(con
     assert later == {}
 
 
-def test_storage_goes_to_admins_but_not_to_other_users(conn):
+def _plays(conn, username: str) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO played_titles (username, media_type, title, played_at)"
+            " VALUES (?, 'movie', 'Heat', ?)",
+            (username, (_MONDAY - timedelta(days=30)).isoformat()),
+        )
+
+
+def _ai_on(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('openai_api_key', 'sk-test', 0, ?)",
+            (_MONDAY.isoformat(),),
+        )
+
+
+_INVITE = "Start the check-in"
+
+
+def test_someone_mediaman_knows_nothing_of_is_asked_to_the_check_in_once_then_mailed_as_usual(
+    conn,
+):
+    _ai_on(conn)
     _user(conn, "ana", "ana@example.com")
-    create_user(conn, "boss", "TestPass!12345", enforce_policy=False, role="admin")
-    set_user_email(conn, "boss", "boss@example.com")
-    line = build_storage_line(
-        Storage(
-            disks=(),
-            total_bytes=1000 << 30,
-            free_bytes=100 << 30,
-            keep_free_bytes=0,
-            reclaimable_bytes=200 << 30,
-            available_bytes=300 << 30,
-            stays_bytes=700 << 30,
-            other_bytes=0,
-            would_be=False,
-            by_kind={},
-        ),
-        evicted=0,
+
+    first = _send(conn)
+    insert_media_item(
+        conn,
+        id="mi2",
+        title="Ronin",
+        plex_rating_key="rk2",
+        file_path="/media/ronin.mkv",
+        file_size_bytes=1,
+        added_at=(_MONDAY + timedelta(days=6)).isoformat(),
     )
+    later = _send(conn, _MONDAY + timedelta(days=7))
 
-    with patch("mediaman.services.mail.newsletter.load_storage_line", return_value=line):
-        sent = _send(conn)
+    assert _INVITE in first["ana@example.com"]["html"]
+    assert _INVITE not in later["ana@example.com"]["html"]
+    assert "Ronin" in later["ana@example.com"]["html"]
 
-    assert "Storage:" not in sent["ana@example.com"]["html"]
-    assert "Storage:" in sent["boss@example.com"]["html"]
+
+def _no_key(conn) -> None:
+    pass
+
+
+def _picks_off(conn) -> None:
+    _ai_on(conn)
+    with conn:
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('suggestions_enabled', 'false', 0, ?)",
+            (_MONDAY.isoformat(),),
+        )
+
+
+@pytest.mark.parametrize("setup", [_no_key, _picks_off], ids=["no_ai_key", "picks_off"])
+def test_no_one_is_asked_to_the_check_in_while_picks_cannot_be_made(conn, setup):
+    setup(conn)
+    _user(conn, "ana", "ana@example.com")
+
+    html = _send(conn)["ana@example.com"]["html"]
+
+    assert _INVITE not in html
+    assert "Heat" in html
+
+
+def _ana_id(conn) -> int:
+    return conn.execute("SELECT id FROM admin_users WHERE username = 'ana'").fetchone()[0]
+
+
+def _rated(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO user_ratings (user_id, media_type, tmdb_id, level, updated_at)"
+            " VALUES (?, 'movie', 1, 2, ?)",
+            (_ana_id(conn), _MONDAY.isoformat()),
+        )
+
+
+def _checked_in(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO user_style_choices (user_id, key, name, choice, chosen_at)"
+            " VALUES (?, 'slow-burn', 'Slow burn', 1, ?)",
+            (_ana_id(conn), _MONDAY.isoformat()),
+        )
+
+
+def _talked(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO user_taste_chat (user_id, role, text, at) VALUES (?, 'person', 'hi', ?)",
+            (_ana_id(conn), _MONDAY.isoformat()),
+        )
+
+
+def _noted(conn) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO taste_portraits (user_id, note) VALUES (?, 'more slow films please')",
+            (_ana_id(conn),),
+        )
+
+
+def _old_pick(conn) -> None:
+    from tests.helpers.factories import insert_user_pick
+
+    insert_user_pick(conn, "ana", title="Ronin", tmdb_id=8195, batch_id="2025-01-01")
+
+
+@pytest.mark.parametrize(
+    "told",
+    [_rated, _checked_in, _talked, _noted, _old_pick],
+    ids=["rated", "checked_in", "chat", "note", "pick"],
+)
+def test_someone_who_told_mediaman_their_taste_is_not_asked_to_the_check_in(conn, told):
+    _ai_on(conn)
+    _user(conn, "ana", "ana@example.com")
+    told(conn)
+
+    html = _send(conn)["ana@example.com"]["html"]
+
+    assert _INVITE not in html
+    assert "Heat" in html
+
+
+def test_an_invitation_an_admin_sent_is_not_sent_again_by_the_weekly_mail(conn):
+    _ai_on(conn)
+    _user(conn, "ana", "ana@example.com")
+    mailgun = MagicMock()
+    with (
+        patch("mediaman.services.mail.mailgun.MailgunClient", return_value=mailgun),
+        patch("mediaman.services.mail.newsletter.now_utc", return_value=_MONDAY),
+    ):
+        send_newsletter(conn, _SECRET_KEY, recipients=["ana@example.com"], mark_notified=False)
+
+    weekly = _send(conn, _MONDAY + timedelta(hours=1))
+
+    assert _INVITE in mailgun.send.call_args.kwargs["html"]
+    assert _INVITE not in weekly["ana@example.com"]["html"]
+
+
+def test_an_address_two_accounts_share_gets_no_one_s_own_sections(conn):
+    from tests.helpers.factories import insert_user_pick
+
+    _ai_on(conn)
+    _user(conn, "ana", "home@example.com")
+    _user(conn, "bea", "bea@example.com")
+    with conn:  # accounts made before addresses had to differ
+        conn.execute("UPDATE admin_users SET email = 'home@example.com' WHERE username = 'bea'")
+    insert_user_pick(
+        conn, "ana", title="Ronin", tmdb_id=8195, batch_id=_MONDAY.strftime("%Y-%m-%d")
+    )
+    with conn:
+        conn.execute(
+            "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at)"
+            " VALUES (?, 'movie', 949, ?)",
+            (_ana_id(conn), (_MONDAY - timedelta(days=3)).isoformat()),
+        )
+        conn.execute("UPDATE media_items SET tmdb_id = 949 WHERE id = 'mi1'")
+
+    with patch("mediaman.services.mail.newsletter.summary.disliked_titles", return_value=set()):
+        html = _send(conn)["home@example.com"]["html"]
+
+    assert "Ronin" not in html and "You asked for these" not in html
+    assert _INVITE not in html and "Notification settings" not in html
+    assert "Heat" in html
+
+
+def test_a_week_with_nothing_new_for_them_sends_nothing(conn):
+    _user(conn, "ana", "ana@example.com")
+    _plays(conn, "ana")
+    first = _send(conn)
+
+    later = _send(conn, _MONDAY + timedelta(days=7))
+
+    assert "profile%2Ftaste" not in first["ana@example.com"]["html"]
+    assert later == {}
+
+
+def test_a_pick_s_download_link_names_the_account_and_not_the_address(conn):
+    from mediaman.crypto import validate_download_token
+    from tests.helpers.factories import insert_user_pick
+
+    _user(conn, "ana", "ana@example.com")
+    insert_user_pick(
+        conn, "ana", title="Ronin", tmdb_id=8195, batch_id=_MONDAY.strftime("%Y-%m-%d")
+    )
+    ana_id = conn.execute("SELECT id FROM admin_users WHERE username = 'ana'").fetchone()[0]
+    week = {}
+    real = __import__(
+        "mediaman.services.mail.newsletter.recipients", fromlist=["week_for"]
+    ).week_for
+
+    def keep(email, person, shared):
+        week[email] = real(email, person, shared)
+        return week[email]
+
+    with (
+        patch("mediaman.services.mail.newsletter.recipients.week_for", side_effect=keep),
+        patch("mediaman.services.mail.newsletter.summary.disliked_titles", return_value=set()),
+    ):
+        _send(conn)
+
+    (pick,) = week["ana@example.com"].picks
+    token = pick.download_url.rsplit("/", 1)[1]
+    payload = validate_download_token(token, _SECRET_KEY)
+    assert payload["uid"] == ana_id
+    assert "email" not in payload

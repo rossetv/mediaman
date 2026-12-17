@@ -425,6 +425,12 @@ class TestSendNewsletterOutcome:
         conn = app.state.db
         self._configure(conn, with_content=False)
         _add_reader(conn, "a@example.com")
+        conn.execute(
+            "INSERT INTO played_titles (username, media_type, title, played_at)"
+            " VALUES ('a', 'movie', 'Heat', ?)",
+            (now_utc().isoformat(),),
+        )
+        conn.commit()
         mailgun = MagicMock()
 
         resp = self._send(authed_client, ["a@example.com"], mailgun)
@@ -436,6 +442,26 @@ class TestSendNewsletterOutcome:
         assert "nothing to send" in body["message"].lower()
         mailgun.send.assert_not_called()
         assert not self._audit_rows(conn)
+
+    def test_a_reader_with_no_plays_is_sent_the_check_in_invitation(self, authed_client, app):
+        conn = app.state.db
+        self._configure(conn, with_content=False)
+        with conn:  # picks can be made, so the check-in leads to some
+            conn.execute(
+                "INSERT INTO settings (key, value, encrypted, updated_at)"
+                " VALUES ('openai_api_key', 'sk-test', 0, 'x')"
+            )
+        _add_reader(conn, "a@example.com")
+        mailgun = MagicMock()
+
+        resp = self._send(authed_client, ["a@example.com"], mailgun)
+
+        assert resp.status_code == 202
+        assert resp.json()["sent_to"] == 1
+        mailgun.send.assert_called_once()
+        assert mailgun.send.call_args.kwargs["to"] == "a@example.com"
+        assert "Start the check-in" in mailgun.send.call_args.kwargs["html"]
+        assert len(self._audit_rows(conn)) == 1
 
 
 class TestSendNewsletterInBackground:
