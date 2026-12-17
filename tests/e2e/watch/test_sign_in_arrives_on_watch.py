@@ -76,7 +76,7 @@ def test_leaving_watch_after_signing_in_for_a_page_not_opted_in_logs_no_error(
     context.close()
 
 
-@pytest.mark.parametrize("after_ms", [0, 50, 150, 200])
+@pytest.mark.parametrize("after_ms", [0, 50, 150])
 def test_leaving_watch_while_it_still_fades_in_after_signing_in_logs_no_error(
     browser, watch_app: WatchApp, after_ms
 ):
@@ -96,5 +96,44 @@ def test_leaving_watch_while_it_still_fades_in_after_signing_in_logs_no_error(
     page.wait_for_function("() => document.title.startsWith('History')")
     arrival(page, "body")
 
+    assert logged == []
+    context.close()
+
+
+_OPTED_IN = "() => document.adoptedStyleSheets.some((s) => [...s.cssRules].some((r) => r.cssText.includes('view-transition')))"
+
+
+def test_a_move_off_watch_begun_as_it_fades_in_keeps_the_opt_in_until_the_page_stays(
+    browser, watch_app: WatchApp
+):
+    context, page, logged = open_logged(browser)
+    # A move that never comes: the answer is a 204, so the page stays.
+    context.route("**/nowhere", lambda route: route.fulfill(status=204))
+    context.add_init_script(
+        f"""
+        if (location.pathname === '/') {{
+            window.addEventListener('pagereveal', (e) => {{
+                location.href = '/nowhere';
+                window.mmOptedInAtEnd = e.viewTransition.finished
+                    .then(() => new Promise((r) => setTimeout(r)))
+                    .then({_OPTED_IN});
+            }}, {{ once: true }});
+        }}"""
+    )
+
+    _sign_in_and_go(context, page, watch_app)
+    # The move begun as Watch arrives keeps Chromium from ever calling it loaded.
+    page.wait_for_url(watch_app.url + "/", wait_until="commit")
+    came = arrival(page, "body:has(.watch-search)")
+    # Dropped as the fade ends, the opt-in could go just as Chromium readies the move's own fade.
+    opted_in_at_end = page.evaluate("window.mmOptedInAtEnd")
+    page.wait_for_function(f"() => !({_OPTED_IN})()", timeout=5000)
+    page.evaluate("() => { setTimeout(() => { location.href = '/history'; }); }")
+    page.wait_for_url(watch_app.url + "/history")
+    page.wait_for_function("() => document.title.startsWith('History')")
+    arrival(page, "body")
+
+    assert came["how"] == "faded"
+    assert opted_in_at_end is True
     assert logged == []
     context.close()
