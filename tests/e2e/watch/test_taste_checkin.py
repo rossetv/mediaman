@@ -394,6 +394,31 @@ def test_with_less_motion_nothing_in_the_check_in_changes_by_degrees_and_a_weigh
 
 
 @pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_with_ai_off_the_note_s_save_is_quieter_than_finish(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+
+    def off(route: Any) -> None:
+        route.fulfill(json={**route.fetch().json(), "available": False})
+
+    page.route("**/api/account/taste/portrait", off)
+    try:
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=5000)
+        _to(page, "Anything else mediaman should know?")
+        save = dialog.locator(".ck-note").get_by_role("button", name="Save")
+        expect(save).to_be_visible()
+        # One lead press on the card, Finish; Save beside it is a grey one.
+        expect(save).to_have_class("btn btn--secondary")
+        expect(dialog.get_by_role("button", name="Finish")).to_have_class(
+            "btn btn--lg watch-btn--play"
+        )
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
 def test_the_progress_bar_counts_the_cards_the_hint_counts(
     browser: Any, watch_state: WatchApp
 ) -> None:

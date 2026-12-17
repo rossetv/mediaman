@@ -223,7 +223,7 @@
   function noteHTML() {
     return '<form class="ck-note" novalidate><label class="ck-note__label" for="ck-note-in">Your note</label>' +
       '<textarea class="ck-note__in inp" id="ck-note-in" rows="4" maxlength="' + NOTE_MAX + '" placeholder="For example: I’ve gone off horror, and I love anything set at sea."></textarea>' +
-      '<div class="ck-note__foot"><span class="ck-note__count"></span><button type="submit" class="btn btn--primary">Save</button></div>' +
+      '<div class="ck-note__foot"><span class="ck-note__count"></span><button type="submit" class="btn btn--secondary">Save</button></div>' +
       '<p class="ck-note__said" role="status"></p></form>';
   }
 
