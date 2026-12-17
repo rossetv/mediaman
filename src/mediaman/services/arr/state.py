@@ -304,6 +304,14 @@ def compute_download_state(media_type: str, tmdb_id: int, caches: ArrCaches) -> 
     return _compute_series_state(series, tmdb_id, caches)
 
 
+def waits_its_turn(media_type: str, tmdb_id: int, caches: ArrCaches) -> bool:
+    """Whether every queue entry of an item waits its turn, which Radarr and Sonarr count as
+    downloading."""
+    if media_type == "movie":
+        return tmdb_id in caches.get("radarr_queue_waiting", set())
+    return tmdb_id in caches.get("sonarr_queue_waiting", set())
+
+
 def download_state(
     media_type: str, tmdb_id: int, caches: ArrCaches
 ) -> tuple[str | None, int | None]:
@@ -317,14 +325,12 @@ def download_state(
     if media_type == "movie":
         progress = caches.get("radarr_queue_progress", {})
         held = caches.get("radarr_queue_attention", set())
-        waiting = caches.get("radarr_queue_waiting", set())
     else:
         progress = caches.get("sonarr_queue_progress", {})
         held = caches.get("sonarr_queue_attention", set())
-        waiting = caches.get("sonarr_queue_waiting", set())
     if state == ACTION_DOWNLOADING and tmdb_id in held:
         return ACTION_NEEDS_ATTENTION, None
-    if state == ACTION_DOWNLOADING and tmdb_id in waiting:
+    if state == ACTION_DOWNLOADING and waits_its_turn(media_type, tmdb_id, caches):
         state = ACTION_QUEUED
     return state, progress.get(tmdb_id, 0)
 

@@ -787,6 +787,19 @@ def test_a_title_already_downloading_is_told_so(tv, home, monkeypatch):
     assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
 
 
+def test_a_film_waiting_its_turn_to_download_is_already_downloading(tv, home, monkeypatch):
+    _arr_answers(monkeypatch, "already_tracked")
+
+    class Waiting:
+        caches = {"radarr_queue_waiting": {438631}}
+
+        def state(self, kind, tmdb_id):
+            return ("queued", 0) if (kind, tmdb_id) == ("movie", 438631) else (None, None)
+
+    monkeypatch.setattr(tv_app.catalog, "arr_view", lambda conn, key: Waiting())
+    assert tv.post("app/request", _DUNE).json()["outcome"] == "already_downloading"
+
+
 @pytest.mark.parametrize(
     ("results", "status", "outcome"),
     [

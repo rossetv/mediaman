@@ -28,6 +28,7 @@ from mediaman.services.arr.state import (
     ACTION_QUEUED,
     season_on_disk,
     series_still_to_air,
+    waits_its_turn,
 )
 from mediaman.services.downloads.download_format import extract_poster_url, next_movie_release
 from mediaman.services.media_meta.tmdb import TmdbClient
@@ -221,6 +222,9 @@ class _Row:
         kind = "movie" if request.kind == "movie" else "tv"
         entry = self._entry(kind, tmdb_id)
         state, _pct = self.arr.state(kind, tmdb_id)
+        # One waiting its turn is on its way: its card says Queued, but it is no longer to come.
+        if state == ACTION_QUEUED and waits_its_turn(kind, tmdb_id, self.arr.caches):
+            state = ACTION_DOWNLOADING
         if kind == "tv" and request.season is not None:
             state = self._season_state(entry, request.season, state)
         if state in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
