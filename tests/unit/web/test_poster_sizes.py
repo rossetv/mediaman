@@ -187,11 +187,22 @@ class TestWidths:
         _get(client)
         assert _cache_file(tmp_path, "12345").exists()
 
-    @pytest.mark.parametrize(("asked", "width"), [("&w=600", "1280"), ("&w=1300", "1920")])
-    def test_a_backdrop_is_asked_of_plex_at_1280_or_1920(self, client, plex, asked, width):
+    @pytest.mark.parametrize(
+        ("asked", "width"),
+        [("&w=300", "640"), ("&w=640", "640"), ("&w=641", "1280"), ("&w=1300", "1920")],
+    )
+    def test_a_backdrop_is_asked_of_plex_at_640_1280_or_1920(self, client, plex, asked, width):
         assert _get(client, "&kind=art" + asked).status_code == 200
         assert plex.asked()["width"] == width
         assert plex.asked()["height"] == str(int(width) * 9 // 16)
+
+    def test_the_thumbnail_backdrop_is_cached_apart_from_the_wider_ones(self, client, plex):
+        plex.body = b"thumb"
+        _get(client, "&kind=art&w=640")
+        plex.body = b"full"
+        assert _get(client, "&kind=art").content == b"full"
+        assert _get(client, "&kind=art&w=1280").content == b"full"
+        assert _get(client, "&kind=art&w=640").content == b"thumb"
 
     def test_a_backdrop_without_a_width_is_the_full_screen_one(self, client, plex, tmp_path):
         _get(client, "&kind=art")

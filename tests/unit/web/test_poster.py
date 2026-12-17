@@ -1429,6 +1429,20 @@ class TestPosterTmdbBackdrop:
         assert r.headers["cache-control"] == "private, max-age=300"
         assert asked == [("movie", 42)]
 
+    def test_a_thumbnail_backdrop_is_sent_to_tmdb_s_smaller_size(self, ask):
+        self._item(ask, id="700", tmdb_id=42)
+
+        r, _asked = ask("700", details={"backdrop_url": self._IMAGE}, query="&w=640")
+
+        assert (r.status_code, r.headers["location"]) == (302, "/api/watch/img/tmdb/w780/back.jpg")
+
+    def test_a_full_width_backdrop_is_sent_to_tmdb_s_full_size(self, ask):
+        self._item(ask, id="700", tmdb_id=42)
+
+        r, _asked = ask("700", details={"backdrop_url": self._IMAGE}, query="&w=1280")
+
+        assert (r.status_code, r.headers["location"]) == (302, self._IMAGE)
+
     def test_a_show_with_only_a_tvdb_id_finds_its_tmdb_backdrop(self, ask):
         self._item(
             ask,

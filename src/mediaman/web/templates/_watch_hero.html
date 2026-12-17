@@ -59,7 +59,7 @@
 <article class="watch-card watch-lead__th">
   <a class="watch-lead__go" href="{{ item.href }}" data-lead="{{ i }}" data-title-ref="{{ item.ref }}" data-title="{{ item.title }}"{% if item.kind %} data-kind="{{ item.kind }}"{% endif %}{% if current %} aria-current="true"{% endif %} aria-label="{{ item.title }}{% if item.dock_line %}, {{ item.dock_line }}{% endif %}{{ ', in the lead' if current else ', show it in the lead' }}">
     <span class="watch-lead__pic" data-tint="{{ tint(item.title) }}">
-      {% if item.backdrop_url %}<img src="{{ item.backdrop_url }}{{ '&' if '?' in item.backdrop_url else '?' }}w=1280" alt=""{% if i > 3 %} loading="lazy"{% endif %} decoding="async" data-broken-on-error>{% endif %}
+      {% if item.backdrop_url %}{% set at = item.backdrop_url ~ ('&' if '?' in item.backdrop_url else '?') %}<img src="{{ at }}w=640" srcset="{{ at }}w=640 640w, {{ at }}w=1280 1280w" sizes="(max-width: 599.98px) 64vw, 280px" alt=""{% if i > 3 %} loading="lazy"{% endif %} decoding="async" data-broken-on-error>{% endif %}
       {% if item.progress_pct %}<progress class="watch-bar" max="100" value="{{ item.progress_pct }}" aria-hidden="true"></progress>{% endif %}
     </span>
     <span class="watch-lead__text"><b>{{ item.title }}</b>{% if item.dock_line %}<span>{{ item.dock_line }}</span>{% endif %}</span>

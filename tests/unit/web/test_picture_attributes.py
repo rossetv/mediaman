@@ -178,3 +178,21 @@ def test_a_hero_backdrop_that_is_not_ours_is_left_as_one_address() -> None:
         {"backdrop_url": "/api/watch/img/tmdb/w1280/a.jpg"}
     )
     assert "srcset" not in html
+
+
+def test_an_up_next_thumbnail_asks_the_640_backdrop_and_the_1280_only_for_dense_screens() -> None:
+    env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
+    env.globals["tint"] = lambda _title: "0"
+    item = {"title": "Dune", "href": "/watch/movie/1", "ref": "movie-1"}
+    html = str(
+        env.get_template("_watch_hero.html").module.dock_item(
+            {**item, "backdrop_url": "/api/poster/1?kind=art"}, 0, False
+        )
+    )
+    pic = html.split("<img", 1)[1].split(">", 1)[0]
+    assert 'src="/api/poster/1?kind=art&amp;w=640"' in pic
+    assert (
+        'srcset="/api/poster/1?kind=art&amp;w=640 640w, /api/poster/1?kind=art&amp;w=1280 1280w"'
+        in pic
+    )
+    assert 'sizes="(max-width: 599.98px) 64vw, 280px"' in pic
