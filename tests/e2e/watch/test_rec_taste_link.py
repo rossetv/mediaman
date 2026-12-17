@@ -51,3 +51,44 @@ def test_a_person_reaches_what_you_like_from_the_row_by_keyboard(
         page.wait_for_selector(_VIEW)
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["picks_pool"], indirect=True)
+@pytest.mark.parametrize("width", [320, 360, 390])
+@pytest.mark.parametrize("refresh", [False, True], ids=["few_plays", "with_refresh"])
+def test_the_line_keeps_to_the_room_held_for_it_on_a_phone(
+    browser: Any, watch_state: WatchApp, width: int, refresh: bool
+) -> None:
+    context = browser.new_context(
+        viewport={"width": width, "height": 800}, reduced_motion="reduce", has_touch=True
+    )
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("bob"), "url": watch_state.url}]
+    )
+    page = context.new_page()
+    # The longest words the line has, with and beside a Refresh.
+    mine = (
+        {"available": True, "reason": None, "next_available_at": None, "running": False}
+        if refresh
+        else {
+            "available": False,
+            "reason": "not_enough_plays",
+            "next_available_at": None,
+            "running": False,
+        }
+    )
+
+    def with_mine(route: Any) -> None:
+        reply = route.fetch()
+        route.fulfill(response=reply, json={**reply.json(), "my_refresh": mine})
+
+    page.route("**/api/watch/recommended*", with_mine)
+    try:
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        line = page.locator(".rec-line")
+        line.locator(".rec-line__text", has_text="For everyone").wait_for()
+        held = line.evaluate("(l) => parseFloat(getComputedStyle(l).minHeight)")
+        assert line.evaluate("(l) => l.getBoundingClientRect().height") <= held
+    finally:
+        capture.close(page)
