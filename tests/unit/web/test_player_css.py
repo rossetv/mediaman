@@ -423,3 +423,22 @@ def test_a_swelled_pills_glass_goes_with_the_controls_as_they_hide() -> None:
     # standing, a pill the pointer rests on would stay over the picture once the controls hide.
     assert style(".player.is-idle .player-chrome .swell > *", "_player.css")["opacity"] == "0"
     assert "opacity" in style(".player-chrome .swell > *", "_player.css")["transition"]
+
+
+def test_a_control_drawn_narrower_than_44px_keeps_a_44px_wide_tap_area() -> None:
+    sheet = "_player.css"
+    narrow = [
+        (where, sel, int(decls["min-width"].removesuffix("px")))
+        for where, sels, decls in rules(sheet)
+        for sel in sels
+        if ".player-btn" in sel
+        and not sel.endswith("::after")
+        and decls.get("min-width", "").endswith("px")
+        and int(decls["min-width"].removesuffix("px")) < 44
+    ]
+    assert narrow
+    for where, sel, width in narrow:
+        reach = style(f"{sel}::after", sheet, where)
+        sides = reach["inset"].split()[-1]
+        assert reach.get("content") and reach.get("position") == "absolute", sel
+        assert width + 2 * -int(sides.removesuffix("px")) >= 44, sel

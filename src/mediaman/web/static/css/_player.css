@@ -1146,7 +1146,9 @@
   .player-controls { gap: 0; }
 }
 @media (max-width: 350px) and (pointer: fine) {
-  .player-controls .player-btn:not([data-fullscreen]) { min-width: 38px; }
+  .player-controls .player-btn:not([data-fullscreen]) { position: relative; min-width: 38px; }
+  /* The tap area stays 44 wide: the button is drawn narrower to fit the row. */
+  .player-controls .player-btn:not([data-fullscreen])::after { content: ''; position: absolute; inset: 0 -3px; }
 }
 /* What player.js sets, step by step, while the row has no room for every control. */
 .player:not(.is-away) .player-controls.is-snug .player-volume { display: none; }
@@ -1519,7 +1521,10 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 }
 /* One control more in the row. */
 @media (max-width: 600px) and (pointer: fine) {
-  .player:not(.is-away):has(.player-controls .player-play-on:not([hidden])) .player-btn { min-width: 38px; }
+  .player:not(.is-away):has(.player-controls .player-play-on:not([hidden])) .player-btn { position: relative; min-width: 38px; }
+  .player:not(.is-away):has(.player-controls .player-play-on:not([hidden])) .player-btn::after { content: ''; position: absolute; inset: 0 -3px; }
+  /* The last one is at the row's edge: its area grows inward, so the row does not scroll. */
+  .player:not(.is-away):has(.player-controls .player-play-on:not([hidden])) .player-btn[data-fullscreen]::after { inset: 0 0 0 -6px; }
   .player:not(.is-away):has(.player-controls .player-play-on:not([hidden])) .player-pill { padding: 0 8px; }
   .player:not(.is-away):has(.player-controls .player-play-on:not([hidden])) .player-controls { gap: 0; }
 }
