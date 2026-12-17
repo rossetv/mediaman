@@ -316,6 +316,8 @@
     polls = 0;
   }
 
+  var FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]';
+
   /* A new portrait put in place whole, drawn as it will stay: its styles' choices and what moved
      set before it is shown, the person's own words kept as they stand, the focus and the place
      on the page kept. */
@@ -329,6 +331,7 @@
       if (!got || !old) return;
       var fresh = document.importNode(got, true);
       var focus = document.activeElement && old.contains(document.activeElement) ? document.activeElement : null;
+      var nth = focus ? all(FOCUSABLE, old).indexOf(focus) : -1;
       var hold = focus && (focus.getAttribute('data-steer') ? '[data-steer="' + focus.getAttribute('data-steer') + '"][data-want="' + focus.getAttribute('data-want') + '"]' : focus.id ? '#' + focus.id : null);
       var words = old.querySelector('.tp-words');
       var newWords = fresh.querySelector('.tp-words');
@@ -340,7 +343,7 @@
       drawWas();
       drawStrip();
       if (focus) {
-        var back = hold && fresh.querySelector(hold);
+        var back = (hold && fresh.querySelector(hold)) || all(FOCUSABLE, fresh)[nth];
         (back || view.querySelector('#tp-status') || fresh).focus({ preventScroll: true });
       }
     });
@@ -634,8 +637,14 @@
   }
 
   function seeStatus() {
+    var folding = dock && dock.classList.contains('is-open') && !calm.matches;
     closeDock();
-    scrollTo(view.querySelector('#tp-status'), 'start');
+    var status = view.querySelector('#tp-status');
+    if (!folding) { scrollTo(status, 'start'); return; }
+    // Safari drops a smooth scroll begun while the line is still folding shut.
+    var go = function (e) { if (e && e.target !== dock) return; dock.removeEventListener('transitionend', go); clearTimeout(late); scrollTo(status, 'start'); };
+    var late = setTimeout(go, 400);
+    dock.addEventListener('transitionend', go);
   }
 
   /* How far up the screen the line reaches, so a toast stands above it rather than over it. */

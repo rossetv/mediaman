@@ -517,3 +517,61 @@ def test_a_portrait_landing_is_never_toasted_over_the_line_to_tell_mediaman(
             expect(page.locator(".ui-toast", has_text="Your portrait")).to_have_count(1)
     finally:
         capture.close(page)
+
+
+def _tell(page: Any, view: Any) -> Any:
+    """A word sent to mediaman from the banner; returns the line's log."""
+    page.wait_for_selector("#taste-dock:not([hidden])")
+    view.locator(".tp-hero [data-tell]").click()
+    box = page.locator("#taste-tell-in")
+    box.fill("more gentle period comedy please")
+    box.press("Enter")
+    return view.locator("#taste-said-log")
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_see_it_scrolls_to_the_strip_on_a_phone_with_motion_welcome(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    context = browser.new_context(
+        viewport={"width": 402, "height": 874},
+        is_mobile=True,
+        has_touch=True,
+        device_scale_factor=3,
+    )
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    page = context.new_page()
+    page.route(_NO_CHECKIN, lambda route: route.fulfill(body="", content_type="text/javascript"))
+    page.goto(f"{watch_state.url}/profile/taste")
+    try:
+        view = _shown(page)
+        log = _tell(page, view)
+        # Gone down the page while it was made, so the strip is out of sight.
+        view.evaluate("v => { v.scrollTop = v.scrollHeight; }")
+        expect(log).to_contain_text("Portrait updated", timeout=15000)
+        log.get_by_role("button", name="See it").click()
+        expect(view.locator("#tp-status")).to_be_in_viewport(timeout=3000)
+        expect(view.locator(".tp-hero [data-tell]")).to_be_focused()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_a_portrait_landing_leaves_the_keyboard_on_the_banner_button_it_was_on(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _page(browser, watch_state, viewport, "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        _tell(page, view)
+        page.keyboard.press("Escape")
+        tell = view.locator(".tp-hero [data-tell]")
+        expect(tell).to_be_focused()
+        expect(view.locator('#tp-status[data-state="landed"]')).to_be_attached(timeout=15000)
+        page.wait_for_timeout(300)
+        expect(tell).to_be_focused()
+    finally:
+        capture.close(page)

@@ -113,6 +113,11 @@ def test_an_answer_leads_to_what_you_like_and_a_change_there_offers_new_picks(
         account = page.evaluate("() => window.MMWatch.ask.state().account")
         changes = [r for r in writes if "/styles/" in r.url or r.url.endswith("/chat")]
         assert account and len(changes) == 3
+        # Nothing else is written but the one mark that the new portrait was seen.
+        others = [
+            (r.method, r.url.split("/api/account/taste")[1]) for r in writes if r not in changes
+        ]
+        assert others == [("PUT", "/seen")]
         assert {r.header_value("X-Assist-Account") for r in writes} == {account}
     finally:
         capture.close(page)
