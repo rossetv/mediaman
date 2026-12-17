@@ -738,6 +738,36 @@ def test_it_opens_by_itself_once_for_someone_mediaman_does_not_know_and_never_ag
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_it_does_not_open_over_someone_typing_and_opens_once_they_stop(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    taste_data.forget(watch_state, "amy")
+    page = context(browser, watch_state, "1440").new_page()
+    _knowing(page)
+    try:
+        page.goto(f"{watch_state.url}/")
+        page.locator(".profile-btn").wait_for()
+        box = page.locator("#watch-search")
+        box.focus()
+        typed = "slow typing across the open time"
+        for letter in typed:
+            page.keyboard.type(letter)
+            page.clock.run_for(250)
+        page.clock.run_for(3000)
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        expect(box).to_have_value(typed)
+
+        # A search puts its words in the address, which keeps Watch from being plain; clearing them
+        # and leaving the box is what stopping looks like.
+        box.fill("")
+        box.blur()
+        page.clock.run_for(3000)
+        expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_waiting(
     browser: Any, watch_state: WatchApp
 ) -> None:
