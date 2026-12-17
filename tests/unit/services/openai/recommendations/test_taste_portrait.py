@@ -860,3 +860,21 @@ def test_a_portrait_made_while_anchors_were_looked_up_is_not_overwritten(conn, t
 
     assert tp.fill_anchors(conn, "amy", "k") is False
     assert tp.read_portrait(conn, "amy").portrait.lanes[0].found == ()
+
+
+def test_anchors_left_when_the_lookup_ran_out_of_time_are_found_by_the_next(conn, tmdb):
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Copper Kettle")
+    ticks = iter([0.0, 1.0, 25.0])
+
+    tp.fill_anchors(conn, "amy", "k", clock=lambda: next(ticks, 25.0))
+
+    first = tp.read_portrait(conn, "amy").portrait
+    assert [a.title for a in first.lanes[0].found] == ["Brass Lantern"]
+    assert first.looked_up is False
+
+    assert tp.fill_anchors(conn, "amy", "k", clock=lambda: 0.0) is True
+
+    done = tp.read_portrait(conn, "amy").portrait
+    assert [a.title for a in done.lanes[0].found] == ["Brass Lantern", "Copper Kettle"]
+    assert done.looked_up is True
+    assert tmdb.asked == ["Brass Lantern", "Copper Kettle"]

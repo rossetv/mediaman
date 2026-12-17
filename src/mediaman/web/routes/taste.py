@@ -200,7 +200,7 @@ def _fill(db_path: str, secret_key: str, username: str) -> None:
 
 
 def _fill_owed(request: Request, conn: sqlite3.Connection, username: str) -> None:
-    """Have the anchors of *username*'s portrait looked up when it was kept before they were,
+    """Have the anchors of *username*'s portrait looked up while some are still to be,
     away from the request so the page does not wait on TMDB; the next read has their
     posters."""
     portrait = read_portrait(conn, username).portrait

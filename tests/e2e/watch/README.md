@@ -42,6 +42,7 @@ download along. `--play` lets the timed steps land by themselves, two seconds ap
 | `taste_updating` | As `taste`, with a new portrait of amy's being made from the note she has just written. Nothing finishes it, so it reads as being made for a quarter of an hour |
 | `taste_held` | As `taste`, with a note amy wrote twenty minutes ago whose update failed: the next waits until an hour after she asked (`held` is `wait`) |
 | `taste_moved` | As `taste`, with amy's portrait made an hour ago over one with other shares (coastal drama 52%, gentle comedy 20%, quiet thrillers 28%, now gone; heists are new), and she last looked over the one before, so the check-in on it is due |
+| `taste_old` | As `taste`, with amy's portrait kept before styles had keys, offers or posters: each lane only a name, a share, its anchors' titles and what it loves. The first read has the posters looked up behind the page |
 
 In every other state mail is not set up and nobody has an address.
 

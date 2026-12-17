@@ -189,7 +189,8 @@ class TastePortrait:
     offers: tuple[Offer, ...] = ()
     #: Anchor titles, case-folded, that TMDB had no match for, so they are not searched again.
     missed: tuple[str, ...] = ()
-    #: False for one kept before its styles' anchors were looked up, whose posters are owed.
+    #: False while some of its styles' anchors are still to be looked up, as in one kept before
+    #: anchors were, or one whose lookup ran out of time or had no TMDB to ask.
     looked_up: bool = True
 
     def as_json(self) -> dict[str, object]:
@@ -218,6 +219,7 @@ class TastePortrait:
             "stretch": {"appetite": self.appetite, "note": self.stretch},
             "summary": self.summary,
             "missed": list(self.missed),
+            "looked_up": self.looked_up,
         }
 
 
@@ -318,7 +320,8 @@ def parse_portrait(raw: Mapping[str, object]) -> TastePortrait | None:
         summary=summary,
         offers=tuple(offers[:_OFFERS_MOST]),
         missed=tuple(m for m in _items(raw.get("missed")) if isinstance(m, str))[:_MISSED_MOST],
-        looked_up=all(
+        looked_up=raw.get("looked_up") is not False
+        and all(
             "found" in item
             for item in (*_items(raw.get("lanes")), *_items(raw.get("offers")))
             if isinstance(item, Mapping)
@@ -664,6 +667,12 @@ def _with_anchors(
 
     missed = set(last.missed) if last else set()
     stop = clock() + _ANCHOR_LOOKUP_SECONDS
+    cut = False
+
+    def expired() -> bool:
+        nonlocal cut
+        cut = cut or clock() >= stop
+        return cut
 
     def found(titles: tuple[str, ...]) -> tuple[Anchor, ...]:
         return resolve_anchors(
@@ -672,7 +681,7 @@ def _with_anchors(
             known=known,
             earlier=earlier,
             missed=missed,
-            expired=lambda: clock() >= stop,
+            expired=expired,
         )
 
     lanes = tuple(replace(lane, found=found(lane.anchors)) for lane in portrait.lanes)
@@ -685,18 +694,24 @@ def _with_anchors(
         lanes=lanes,
         offers=offers,
         missed=tuple(sorted(missed & named))[:_MISSED_MOST],
+        looked_up=client is not None and not cut,
     )
 
 
-def fill_anchors(conn: sqlite3.Connection, username: str, secret_key: str) -> bool:
-    """Look up the anchors of *username*'s portrait when it was kept before they were, as
-    ``_with_anchors`` does, and keep them in it, once: no model is asked, and a portrait made
-    meanwhile is left as it is. Whether they were kept."""
+def fill_anchors(
+    conn: sqlite3.Connection,
+    username: str,
+    secret_key: str,
+    clock: Callable[[], float] = time.monotonic,
+) -> bool:
+    """Look up the anchors of *username*'s portrait still to be looked up, as ``_with_anchors``
+    does, and keep them in it; what the time left no room for is left for the next. No model
+    is asked, and a portrait made meanwhile is left as it is. Whether they were kept."""
     stored = read_portrait(conn, username)
     portrait = stored.portrait
     if portrait is None or portrait.looked_up or TmdbClient.from_db(conn, secret_key) is None:
         return False
-    filled = _with_anchors(conn, username, portrait, portrait, secret_key)
+    filled = _with_anchors(conn, username, portrait, portrait, secret_key, clock)
     with conn:
         cursor = conn.execute(
             "UPDATE taste_portraits SET portrait = ? WHERE made_at = ?"
