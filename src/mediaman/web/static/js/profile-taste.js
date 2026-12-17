@@ -343,7 +343,9 @@
       var fresh = document.importNode(got, true);
       var focus = document.activeElement && old.contains(document.activeElement) ? document.activeElement : null;
       var nth = focus ? all(FOCUSABLE, old).indexOf(focus) : -1;
-      var hold = focus && (focus.getAttribute('data-steer') ? '[data-steer="' + focus.getAttribute('data-steer') + '"][data-want="' + focus.getAttribute('data-want') + '"]' : focus.id ? '#' + focus.id : null);
+      var hold = focus && (focus.getAttribute('data-steer') ? '[data-steer="' + focus.getAttribute('data-steer') + '"][data-want="' + focus.getAttribute('data-want') + '"]'
+        : focus.id ? '#' + focus.id
+        : focus.getAttribute('data-mix') ? 'button[data-mix="' + CSS.escape(focus.getAttribute('data-mix')) + '"]' : null);
       var words = old.querySelector('.tp-words');
       var newWords = fresh.querySelector('.tp-words');
       if (words && newWords) newWords.replaceWith(words);

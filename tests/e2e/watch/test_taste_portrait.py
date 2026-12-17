@@ -238,6 +238,33 @@ def test_a_new_portrait_without_the_focused_style_puts_the_focus_on_the_status_s
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_new_portrait_without_the_focused_share_puts_the_focus_on_the_status_strip(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1920", "amy", checkin=False)
+    try:
+        page.route(
+            "**/api/account/taste/chat",
+            lambda route: route.fulfill(json={"messages": [], "left": 0, "available": False}),
+        )
+        page.goto(f"{watch_state.url}/profile/taste")
+        view = _shown(page)
+        page.fill("#taste-note", "I have gone off horror, and I love anything set at sea.")
+        page.focus("#taste-note-save")
+        page.keyboard.press("Enter")
+        expect(view.locator('#tp-status[data-state="updating"]')).to_be_visible()
+        # The mix's button for "Clever heists", a style the portrait that comes in lacks.
+        gone = view.locator('button[data-mix="clever-heists"]')
+        gone.focus()
+        expect(view.locator(".tp-lead")).to_have_text(states.NEW_PORTRAIT["summary"], timeout=15000)
+        assert view.locator('[data-mix="clever-heists"]').count() == 0
+        # Not whichever control now stands where it stood.
+        assert page.evaluate("() => document.activeElement.id") == "tp-status"
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_the_check_in_is_given_the_portrait_and_opened_from_its_button(
     browser: Any, watch_state: WatchApp
 ) -> None:
