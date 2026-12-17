@@ -20,6 +20,7 @@ from playwright.sync_api import expect
 from tests.e2e.watch import capture
 from tests.e2e.watch import library as lib
 from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.test_taste_portrait import MISSED
 
 pytestmark = pytest.mark.e2e
 
@@ -289,5 +290,21 @@ def test_on_a_phone_the_card_to_write_on_fits_the_screen(
         for part in ("#ck-title", ".ck-tell__box"):
             box = dialog.locator(part).bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= width, part
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_on_a_phone_every_press_of_the_check_in_takes_a_whole_finger(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=5000)
+        missed = []
+        for title in ("Would you try any of these?", "Anything else mediaman should know?"):
+            _to(page, title)
+            missed += page.evaluate(MISSED, ".ck-step")
+        assert missed == []
     finally:
         capture.close(page)

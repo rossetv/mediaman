@@ -107,7 +107,7 @@
   position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--s4); color: var(--t1); font-size: 13px;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.ck-rb::after { content: ""; position: absolute; inset: -4px -1px; }
+.ck-rb::after { content: ""; position: absolute; inset: -2px; }
 @media (hover: hover) { .ck-rb:hover { background: var(--s5); } }
 .ck-rb:active { transform: scale(.94); }
 .ck-rb[aria-pressed="true"] { background: var(--t1); color: var(--bg); }
@@ -154,6 +154,7 @@
 .ck-tell__ex[hidden] { display: none; }
 .ck-tell__ex.is-off { opacity: .45; pointer-events: none; }
 .ck-tell__eg { flex: none; min-height: 36px; padding: 0 14px; border-color: var(--hair-strong); background: transparent; font-size: 13.5px; white-space: nowrap; }
+@media (pointer: coarse) { .ck-tell__eg { min-height: 44px; } }
 .ck-tell__box {
   display: flex; align-items: flex-end; gap: 6px; min-height: 52px; padding: 6px 6px 6px 14px;
   border: 1px solid var(--field-edge); border-radius: 26px; background: var(--s3);
