@@ -437,7 +437,7 @@ const scenarios = {
       noVerb: await hub([event('mediaman', -2, { action: 'delete_failed', action_label: 'delete failed', line_title: 'Big Hero 6' })], null, 'viewer'),
       own: [await hub([signIn('amy', -1), signIn('rosa', -3)], null, 'viewer'), clock(at(-1))],
       someone: await hub([signIn('rosa', -3)], null, 'viewer'),
-      day: new Date(at(-30)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
+      day: new Date(at(-30)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(' ', '\u00a0'),
     };
   },
   // Save waits for what the rules ask; pressed before, it says what is missing

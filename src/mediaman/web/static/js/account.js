@@ -983,7 +983,8 @@
     if (isNaN(at)) return '';
     var today = new Date(Date.now());
     if (at.toDateString() === today.toDateString()) return at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    // Day and month stay together on a tile's line, so that a narrow tile never leaves the month alone.
+    return at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(' ', '\u00a0');
   }
 
   // The server's labels that read as a verb before a title; the others follow the title.
