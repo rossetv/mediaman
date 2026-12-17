@@ -881,14 +881,33 @@
     return state === 'cooldown' ? 'For everyone, until yours are made.' : 'For everyone.';
   }
 
-  /* The line under the heading: what these are, and the person's own Refresh. */
+  /* The line under the heading: what these are, the person's own Refresh, and the way to What you
+     like, which shapes their picks. */
   function ownLine() {
     var line = el('div', 'rec-line');
     line.appendChild(core.aiLabel('AI picks'));
     var text = el('span', 'rec-line__text');
     text.setAttribute('role', 'status');
     line.appendChild(text);
+    var you = window.MM.you;
+    if (you && you.go) {
+      var taste = el('button', 'rec-line__taste');
+      taste.type = 'button';
+      taste.appendChild(icon('i-thumb-up', 'rec-line__taste-ico'));
+      taste.appendChild(el('span', 'rec-line__taste-word'));
+      taste.appendChild(icon('i-chevron-right', 'rec-line__taste-chev'));
+      taste.addEventListener('click', function () { you.go('profile/taste'); });
+      line.appendChild(taste);
+    }
     return line;
+  }
+
+  /* One with picks for everyone is told this is where their own start. */
+  function drawTaste(line) {
+    var taste = line.querySelector('.rec-line__taste');
+    if (!taste) return;
+    var items = rec.payload.items || [];
+    taste.querySelector('.rec-line__taste-word').textContent = items.length && !ownOf(rec.payload) ? 'Make them yours' : 'What you like';
   }
 
   /* While picks are made the line's words are for a screen reader alone, and others change beside
@@ -933,6 +952,7 @@
       said.textContent = says;
     }
     drawMaking(line, said, state === 'busy');
+    drawTaste(line);
     if (state === 'none') {
       var focused = button && document.activeElement === button;
       if (button) button.remove();
@@ -940,7 +960,7 @@
       if (row) core.focusSoftly(row);
       return;
     }
-    if (!button) line.appendChild(refreshButton());
+    if (!button) line.insertBefore(refreshButton(), line.querySelector('.rec-line__taste'));
     setRefresh(state);
     if (!ownBusy && rec.payload.my_refresh.running) followOwn(false);
   }
