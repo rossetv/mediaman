@@ -446,3 +446,26 @@ def test_a_scan_s_rewrite_that_ends_without_a_portrait_speaks_of_no_words_of_the
         assert "Your words" not in stalled.inner_text()
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_a_portrait_landing_leaves_the_line_open_under_someone_still_typing(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _page(browser, watch_state, viewport, "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        page.wait_for_selector("#taste-dock:not([hidden])")
+        box = page.locator("#taste-tell-in")
+        box.fill("Less horror, please.")
+        box.press("Enter")
+        expect(view.locator("#taste-said-log")).to_contain_text("Got it.")
+        box.press_sequentially("And more")
+        expect(view.locator('#tp-status[data-state="landed"]')).to_be_attached(timeout=15000)
+        page.wait_for_timeout(300)
+        expect(page.locator("#taste-dock")).to_have_class("tp-dock is-open")
+        expect(box).to_be_focused()
+        expect(box).to_have_value("And more")
+    finally:
+        capture.close(page)

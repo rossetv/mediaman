@@ -236,9 +236,10 @@
       moved = shown ? movedOf(p) : null;
       return swapIn().then(loadStyles).then(function () {
         if (wasUpdating || before) {
-          // Landed while the person is here: the strip says so, with nothing over it.
+          // Landed while the person is here: the strip says so, with nothing over it, unless they
+          // are still writing on the line.
           setStrip({ state: 'landed', first: !shown });
-          closeDock({ keepBox: true });
+          if (!writing()) closeDock();
           // One they asked for is seen as it lands; a scan's waits for the check-in on their next visit.
           if (p && p.made_by === 'person' && made !== data.seen_made_at) {
             data.seen_made_at = made;
@@ -649,19 +650,22 @@
 
   /* Shut, the keyboard goes to the button that opens it again (or to opts.to), never to the box,
      whose focus would open it at once. opts.mine: shut by its own button, which Safari leaves
-     unfocused when pressed. opts.keepBox: words being typed keep their place. */
+     unfocused when pressed. */
   function closeDock(opts) {
     if (!dock || !dock.classList.contains('is-open')) return;
     opts = opts || {};
     var at = document.activeElement;
     dock.classList.remove('is-open');
-    if (!opts.mine && (!at || !dock.contains(at) || (opts.keepBox && at === box))) return;
+    if (!opts.mine && (!at || !dock.contains(at))) return;
     var to = opts.to || view.querySelector('.tp-hero [data-tell]') || view.querySelector('#tp-words [data-tell]');
     if (to) to.focus({ preventScroll: true });
     else if (at && dock.contains(at)) at.blur();
   }
 
-  function reopen() { if (!dock.classList.contains('is-open')) openDock(); }
+  /* The line open with someone at it: its box in use, or words in it not yet sent. */
+  function writing() {
+    return !!dock && dock.classList.contains('is-open') && (document.activeElement === box || !!box.value.trim());
+  }
 
   /* The AI cannot talk: the line goes, the note can be written by hand instead. */
   function quiet() {
@@ -803,10 +807,8 @@
       e.preventDefault();
       talk();
     });
-    box.addEventListener('input', function () { problem = null; grow(); syncTell(); reopen(); });
+    box.addEventListener('input', function () { problem = null; grow(); syncTell(); });
     box.addEventListener('focus', function () { openDock(); });
-    // Put away under words being typed, the line opens again as they go on.
-    box.addEventListener('click', reopen);
     all('.tp-tell__eg', dock).forEach(function (b) {
       b.addEventListener('click', function () { setBox(b.textContent); box.focus({ preventScroll: true }); });
     });

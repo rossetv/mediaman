@@ -296,9 +296,11 @@ def test_a_rewrite_landing_while_the_page_is_open_is_shown_there_and_not_covered
         box.press_sequentially("gore.")
         box.press("Enter")
         expect(view.locator("#taste-said-log")).to_contain_text("Got it.")
+        # Left idle: the box empty and the keyboard elsewhere on the line.
+        page.locator(".tp-tell__eg").first.focus()
         expect(view.locator('#tp-status[data-state="landed"]')).to_be_visible(timeout=15000)
         made_at = _portrait(watch_state)["portrait"]["made_at"]
-        # The strip says it; the check-in is kept for the next visit, and the line is put away.
+        # The strip says it; the check-in is kept for the next visit, and the idle line is put away.
         page.wait_for_timeout(1500)
         expect(page.locator(_DIALOG)).to_have_count(0)
         expect(page.locator("#taste-dock")).not_to_have_class("tp-dock is-open")
