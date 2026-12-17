@@ -210,7 +210,7 @@
 .setg-pg .inp--md   { max-width: 260px; }
 .setg-pg .inp--lg   { max-width: 420px; }
 .setg-pg .inp--fluid { width: 100%; max-width: none; }
-.setg-pg .inp--num  { max-width: 72px; width: 72px; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.setg-pg .inp--num  { max-width: 88px; width: 88px; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
 /* A path: its mono is a smaller size, so the line height keeps its box as tall as the others. */
 .setg-pg .inp--mono { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 20px; }
 @media (max-width: 639.98px), (pointer: coarse) {

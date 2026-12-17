@@ -46,7 +46,10 @@ def test_an_eviction_names_its_title_and_what_the_room_was_for(client, conn):
     [item] = _items(client)
 
     assert item["line_title"] == "Dockside"
-    assert item["summary"] == "To make room for Brightwater · Season 2 · 19 GB freed"
+    assert (
+        item["summary"]
+        == "To make room for Brightwater\u00a0·\u00a0Season 2\u00a0·\u00a019\u00a0GB freed"
+    )
     fields = _fields(item)
     assert (fields["Room was for"], fields["Title"]) == ("Brightwater · Season 2", "Dockside")
 
@@ -56,7 +59,9 @@ def test_an_eviction_to_keep_space_says_how_much_and_where(client, conn):
 
     [item] = _items(client)
 
-    assert item["summary"] == "To keep 20 GB free on /media/movies · 20.5 GB freed"
+    assert (
+        item["summary"] == "To keep 20\u00a0GB free on /media/movies\u00a0·\u00a020.5\u00a0GB freed"
+    )
 
 
 def test_an_eviction_says_the_room_kept_free_then_though_the_setting_changed_since(client, conn):
@@ -71,7 +76,7 @@ def test_an_eviction_says_the_room_kept_free_then_though_the_setting_changed_sin
 
     [item] = _items(client)
 
-    assert item["summary"].startswith("To keep 50 GB free on /media/movies")
+    assert item["summary"].startswith("To keep 50\u00a0GB free on /media/movies")
 
 
 def test_a_record_from_an_old_trial_run_still_says_what_would_have_been_evicted(client, conn):
@@ -80,7 +85,7 @@ def test_a_record_from_an_old_trial_run_still_says_what_would_have_been_evicted(
     [item] = _items(client)
 
     assert item["action_label"] == "would have been evicted"
-    assert item["summary"].endswith("20 GB would be freed")
+    assert item["summary"].endswith("20\u00a0GB would be freed")
 
 
 def test_the_evictions_filter_holds_every_eviction_event_and_no_deletion(client, conn):
@@ -301,10 +306,10 @@ def test_an_eviction_says_where_it_was_watched_last_and_whether_it_can_come_back
 
     [item] = _items(client)
 
-    assert item["summary"] == "To make room for Brightwater · 11 GB freed on tv"
+    assert item["summary"] == "To make room for Brightwater\u00a0·\u00a011\u00a0GB freed on tv"
     fields = _fields(item)
-    assert fields["Last watched by anyone"] == "3 Dec 2024"
-    assert fields["Can be downloaded again"] == "Yes: a copy was found on 10 Dec"
+    assert fields["Last watched by anyone"] == "3\u00a0Dec 2024"
+    assert fields["Can be downloaded again"] == "Yes: a copy was found on 10\u00a0Dec"
     assert fields["Room was for"] == "Brightwater on tv"
     assert fields["Freed"] == "11 GB"
 
@@ -350,7 +355,7 @@ def test_a_title_downloaded_again_says_when_it_was_evicted(client, conn):
 
     [again] = _items(client, "action=downloads")
 
-    assert again["summary"] == "It was evicted on 9 December"
+    assert again["summary"] == "It was evicted on 9\u00a0December"
     assert _fields(again)["Evicted"].startswith("2026-12-09 17:01:41")
 
 
@@ -471,7 +476,10 @@ def test_an_eviction_says_the_free_space_before_and_after_and_how_much_room_was_
     fields = _labels(view)
     assert fields["Freed"] == "11 GB (20 GB free before, 31 GB after)"
     assert fields["Room was for"] == "Brightwater · Season 2, 41 GB on /media/tv"
-    assert view.summary == "To make room for Brightwater · Season 2 · 11 GB freed on /media/tv"
+    assert (
+        view.summary
+        == "To make room for Brightwater\u00a0·\u00a0Season 2\u00a0·\u00a011\u00a0GB freed on /media/tv"
+    )
 
 
 def test_an_eviction_with_nothing_recorded_beside_it_leaves_those_parts_out(conn):
@@ -505,7 +513,7 @@ def test_with_no_place_of_the_viewer_s_the_last_watch_is_its_date(conn):
 
     view = _view(conn, "evicted", "m-2", "for:B", raw=raw)
 
-    assert _labels(view)["Last watched by anyone"] == "3 Dec 2024"
+    assert _labels(view)["Last watched by anyone"] == "3\u00a0Dec 2024"
 
 
 def _place(conn, username, media_id, *, minutes, at, rating_key="rk"):
@@ -569,7 +577,7 @@ def test_the_history_json_carries_the_recorded_facts_and_the_viewer_s_latest_pla
     fields = _fields(evicted)
     assert fields["Freed"] == "11 GB (20 GB free before, 31 GB after)"
     assert fields["Room was for"] == "Brightwater, 41 GB on /media/tv"
-    assert fields["Last watched by anyone"] == "20 Nov 2026, by you (41 minutes in)"
+    assert fields["Last watched by anyone"] == "20\u00a0Nov 2026, by you (41 minutes in)"
     assert _fields(waiting)["Needs"] == "38 GB on /media/movies"
 
 
@@ -580,7 +588,7 @@ def test_a_later_watch_by_someone_else_is_told_without_the_viewer_s_place(client
 
     [item] = _items(client)
 
-    assert _fields(item)["Last watched by anyone"] == "25 Nov 2026"
+    assert _fields(item)["Last watched by anyone"] == "25\u00a0Nov 2026"
 
 
 def test_a_place_older_than_the_last_watch_on_record_is_not_told(client, conn):
@@ -589,7 +597,7 @@ def test_a_place_older_than_the_last_watch_on_record_is_not_told(client, conn):
 
     [item] = _items(client)
 
-    assert _fields(item)["Last watched by anyone"] == "1 Nov 2026"
+    assert _fields(item)["Last watched by anyone"] == "1\u00a0Nov 2026"
 
 
 def test_a_stop_names_the_title_whose_eviction_freed_no_space(client, conn):
@@ -605,7 +613,10 @@ def test_a_stop_names_the_title_whose_eviction_freed_no_space(client, conn):
 
     (stopped,) = _items(client)
 
-    assert stopped["summary"] == "Free space did not rise after Dockside · Season 2 was evicted"
+    assert (
+        stopped["summary"]
+        == "Free space did not rise after Dockside\u00a0·\u00a0Season 2 was evicted"
+    )
     assert _fields(stopped)["Why"] == stopped["summary"]
 
 
@@ -641,7 +652,7 @@ def test_the_day_a_title_was_evicted_is_told_in_the_scan_time_zone(client, conn,
 
     [again] = _items(client, "action=downloads")
 
-    assert again["summary"] == "It was evicted on 9 December"
+    assert again["summary"] == "It was evicted on 9\u00a0December"
 
 
 def test_a_day_is_told_in_the_zone_it_is_given(utc_process):
@@ -651,4 +662,4 @@ def test_a_day_is_told_in_the_zone_it_is_given(utc_process):
         zone=ZoneInfo("America/New_York"),
     )
 
-    assert facts.last_watched == "1 Jun 2026"
+    assert facts.last_watched == "1\u00a0Jun 2026"

@@ -597,7 +597,7 @@ def test_an_unpaired_tv_leaves_the_list_and_the_last_takes_the_section_with_it()
 
 def test_the_hubs_rows_say_what_their_views_hold() -> None:
     out = _run("hub")
-    assert out["devices"] == "2 sign-ins ·\u00a01 TV"
+    assert out["devices"] == "2 sign-ins\u00a0·\u00a01 TV"
     assert out["saved"] == ["All on", "vic@example.com", False]
     assert out["removed"] == ["All on", "vic@example.com", False]
 
@@ -639,13 +639,13 @@ def test_the_history_tile_says_the_latest_event_before_a_sign_in_or_nothing_yet(
     play, line = out["play"]
     assert play["history"] == [line, False]
     assert out["none"]["history"] == ["Nothing yet", False]
-    assert out["fine"]["history"] == ["You downloaded Weapons ·\u00a0" + out["day"], False]
+    assert out["fine"]["history"] == ["You downloaded Weapons\u00a0·\u00a0" + out["day"], False]
     own, clock = out["own"]
     # a sign-in is said only when nothing else happened
-    assert own["history"] == ["Signed in ·\u00a0" + clock, False]
-    assert out["someone"]["history"][0].startswith("Signed in by rosa ·\u00a0")
+    assert own["history"] == ["Signed in\u00a0·\u00a0" + clock, False]
+    assert out["someone"]["history"][0].startswith("Signed in by rosa\u00a0·\u00a0")
     # a label that is no verb follows the title
-    assert out["noVerb"]["history"][0].startswith("Big Hero 6: delete failed ·\u00a0")
+    assert out["noVerb"]["history"][0].startswith("Big Hero 6: delete failed\u00a0·\u00a0")
 
 
 def test_the_settings_tile_says_how_settings_last_found_the_services_set_up() -> None:

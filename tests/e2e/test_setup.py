@@ -101,6 +101,23 @@ def test_a_fresh_install_is_set_up_from_the_code_to_the_app(fresh) -> None:
     assert page.request.get(f"{app.url}/api/setup/state").json()["progress"]["finished"] is True
 
 
+def test_a_too_short_username_is_tied_to_its_line_only_while_the_line_shows(fresh) -> None:
+    app, page = fresh
+    page.goto(f"{app.url}/setup")
+    page.fill("#su-code", CODE)
+    page.click(f'{STEP} button[type="submit"]')
+    _at(page, "account")
+    page.fill("#su-user", "ab")
+    page.click(f'{STEP} button[type="submit"]')
+    user = page.locator("#su-user")
+    assert user.get_attribute("aria-invalid") == "true"
+    assert user.get_attribute("aria-describedby") == "acct-msg"
+    assert page.locator("#acct-msg").get_attribute("role") == "alert"
+    page.fill("#su-user", "abc")
+    assert user.get_attribute("aria-invalid") is None
+    assert user.get_attribute("aria-describedby") is None
+
+
 def test_a_wrong_code_keeps_the_welcome_step_and_the_right_one_goes_on(fresh) -> None:
     app, page = fresh
     page.goto(f"{app.url}/setup")

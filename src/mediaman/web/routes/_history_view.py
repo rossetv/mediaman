@@ -91,7 +91,7 @@ def _day(moment: str, zone: tzinfo, with_year: bool = True) -> str:
     except ValueError:
         return ""
     at = (at.replace(tzinfo=UTC) if at.tzinfo is None else at).astimezone(zone)
-    return f"{at.day} {at:%b %Y}" if with_year else f"{at.day} {at:%B}"
+    return f"{at.day}\u00a0{at:%b %Y}" if with_year else f"{at.day}\u00a0{at:%B}"
 
 
 def _size(size: int) -> str:
@@ -301,11 +301,12 @@ def _eviction_summary(
 ) -> str:
     """The line under an eviction's own: what the room was for, or why a disk stopped or waits."""
     why, _ = _room_for(detail, keep_free_gb)
+    why = why.replace(" · ", _DOT).replace(" GB ", "\u00a0GB ")
     if action in EVICTED_ACTIONS:
-        size = space_impact.replace(".0 ", " ")
+        size = space_impact.replace(".0 ", " ").replace(" ", "\u00a0")
         freed = f"{size} {'freed' if action == 'evicted' else 'would be freed'}"
         on_disk = f"on {disk}" if disk and detail.startswith("for:") else ""
-        line = " · ".join(p for p in (why, freed if space_impact else "") if p)
+        line = _DOT.join(p for p in (why, freed if space_impact else "") if p)
         return f"{line} {on_disk}".strip()
     if action == "deletions_called_off":
         return "Titles are now evicted only when a disk needs the room"
@@ -315,7 +316,7 @@ def _eviction_summary(
         return "Eviction goes on there from the next pass"
     if action == "eviction_stopped":
         return {
-            "no_rise": f"Free space did not rise after {evicted_title or 'a title'} was evicted",
+            "no_rise": f"Free space did not rise after {(evicted_title or 'a title').replace(' · ', _DOT)} was evicted",
             "untrusted": "The disk could not be trusted, so nothing more is evicted from it",
         }.get(detail, "")
     waits = "waits until tomorrow, or until an admin allows more"
@@ -705,13 +706,16 @@ def own_item(item: dict[str, object], username: str) -> dict[str, object]:
     }
 
 
+_DOT = "\u00a0·\u00a0"
+
+
 def _place(part: PlayPart) -> str:
     season = f"S{part.season_number}" if part.season_number is not None else ""
     return season + (f"E{part.episode_number}" if part.episode_number is not None else "")
 
 
 def _part_label(part: PlayPart) -> str:
-    return " · ".join(p for p in (_place(part), part.title and scrub_control(part.title)) if p)
+    return _DOT.join(p for p in (_place(part), part.title and scrub_control(part.title)) if p)
 
 
 def _episode_range(parts: Sequence[PlayPart]) -> str:
@@ -814,7 +818,7 @@ def play_item(
         "line_title": title,
         "plex_rating_key": play.title_key,
         "is_security": False,
-        "summary": " · ".join(p for p in (summary, stopped_at) if p),
+        "summary": _DOT.join(p for p in (summary, stopped_at) if p),
         "actor": play.username,
         "ip": None,
         "fields": fields,

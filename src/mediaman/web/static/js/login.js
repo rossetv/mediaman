@@ -60,7 +60,22 @@
     makeRoom(function () { refused.hidden = false; });
   }
 
-  if (pass && pbox) pass.addEventListener('input', function () { pbox.classList.remove('is-bad'); });
+  // A field is invalid, and tied to the line that says why, only while that line shows.
+  function unmark() {
+    [user, pass].forEach(function (f) {
+      if (!f) return;
+      f.removeAttribute('aria-invalid');
+      f.removeAttribute('aria-describedby');
+    });
+  }
+  function mark(field, line) {
+    unmark();
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', line.id);
+  }
+
+  if (pass && pbox) pass.addEventListener('input', function () { pbox.classList.remove('is-bad'); pass.removeAttribute('aria-invalid'); });
+  if (user) user.addEventListener('input', function () { user.removeAttribute('aria-invalid'); });
 
   // Only Watch, at the landing page, plays the arrival.
   function toWatch() {
@@ -106,6 +121,7 @@
         down.hidden = true;
         blank.hidden = false;
       });
+      mark(missing, blank);
       missing.focus();
       return;
     }
@@ -120,6 +136,7 @@
         blank.hidden = true;
         down.hidden = false;
       });
+      unmark();
       if (again) {
         // The same words, put in afresh, so the alert is read out again.
         var words = down.querySelector('span');

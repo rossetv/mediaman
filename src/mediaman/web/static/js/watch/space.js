@@ -174,7 +174,7 @@
     if (sameDay(at, y)) return 'Yesterday';
     var days = Math.round((new Date(now.toDateString()) - new Date(at.toDateString())) / DAY);
     if (days < 4) return days + ' days ago';
-    return at.getDate() + ' ' + MONTHS[at.getMonth()];
+    return at.getDate() + '\u00a0' + MONTHS[at.getMonth()];
   }
 
   /* "today at 04:40", "yesterday at 21:10", "on 8 December". */
@@ -183,7 +183,7 @@
     var now = new Date();
     if (sameDay(at, now)) return 'today at ' + clock(at);
     if (sameDay(at, new Date(now.getTime() - DAY))) return 'yesterday at ' + clock(at);
-    return 'on ' + at.getDate() + ' ' + MONTHS[at.getMonth()];
+    return 'on ' + at.getDate() + '\u00a0' + MONTHS[at.getMonth()];
   }
 
   function poster(url, item) {

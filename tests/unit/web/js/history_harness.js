@@ -603,8 +603,8 @@ const scenarios = {
     let n = 20;
     const disk = (action, detail, more) => item(n++, { ...sys, action, media_item_id: '_disk:/media/tv', detail, ...more });
     const rows = [
-      item(1, { ...sys, action: 'evicted', action_label: 'evicted', line_title: 'Dockside · Season 2', detail: 'for:Brightwater', summary: 'To make room for Brightwater · 11 GB freed' }),
-      item(2, { ...sys, action: 'evicted_trial', line_title: 'Windward', detail: 'keep_free:/media/movies', summary: 'To keep 20 GB free on /media/movies · 20 GB would be freed' }),
+      item(1, { ...sys, action: 'evicted', action_label: 'evicted', line_title: 'Dockside · Season 2', detail: 'for:Brightwater', summary: 'To make room for Brightwater\u00a0\u00b7\u00a011\u00a0GB freed' }),
+      item(2, { ...sys, action: 'evicted_trial', line_title: 'Windward', detail: 'keep_free:/media/movies', summary: 'To keep 20\u00a0GB free on /media/movies\u00a0\u00b7\u00a020\u00a0GB would be freed' }),
       disk('eviction_stopped', 'no_rise', { line_title: '/media/tv', summary: 'Free space did not rise after a title was evicted' }),
       disk('eviction_waiting', 'for:Paper Lanterns', { line_title: 'Paper Lanterns', summary: 'Not enough can be evicted on /media/tv to make room for it' }),
       disk('eviction_waiting', 'keep_free:/media/tv', { line_title: '/media/tv', summary: 'Not enough can be evicted there to keep 20 GB free' }),
@@ -613,7 +613,7 @@ const scenarios = {
       disk('eviction_resumed', 'check_again', { actor: 'ana', avatar: '/a/1', line_title: '/media/tv', summary: 'Eviction goes on there from the next pass' }),
       disk('eviction_resumed', 'trusted', { line_title: '/media/tv', summary: 'Eviction goes on there from the next pass' }),
       item(8, { ...sys, action: 'deletions_called_off', media_item_id: '_upgrade', detail: '15', line_title: '15 scheduled deletions', summary: 'Titles are now evicted only when a disk needs the room' }),
-      item(9, { action: 're_downloaded', action_label: 're-downloaded', line_title: 'Copper Lane', summary: 'It was evicted on 9 December' }),
+      item(9, { action: 're_downloaded', action_label: 're-downloaded', line_title: 'Copper Lane', summary: 'It was evicted on 9\u00a0December' }),
     ];
     const h = open({ items: rows, total: rows.length });
     return h.root.querySelectorAll('.hist').map((r) => ({
@@ -623,6 +623,8 @@ const scenarios = {
       narrow: !!r.querySelector('[data-title]'),
     }));
   },
+  // A deletion's size is the whole of its sub-line; the unit must never wrap away from the number.
+  freedLine: () => open({ items: [item(1, { action: 'deleted', action_label: 'deleted', space_impact: '20.5 GB', summary: '20.5 GB' })] }).root.querySelectorAll('.hx-l2').map((l) => l.textContent),
   ownLine: () => open({ admin: false, items: [item(1), item(2, { action: 'sec:login.success', is_security: true, summary: '' })] }).root.querySelectorAll('.hx-l1').map((l) => l.textContent),
   marks: () => {
     const h = open({ search: '?q=FILM', filters: { q: 'FILM' }, items: [item(1, { line_title: '<b>a Film</b> & film' })] });

@@ -27,7 +27,7 @@
 
     <div class="login-body">
       {% if error %}
-      <div class="login-msg{% if wait %} is-wait{% endif %}" role="alert">
+      <div class="login-msg{% if wait %} is-wait{% endif %}" id="login-refused" role="alert">
         {%- if wait %}<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>
         {%- else %}<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg>{% endif -%}
         <span>{{ error }}</span></div>
@@ -50,6 +50,7 @@
           <div class="login-box">
             <input id="username" type="text" name="username"
                    autocomplete="username" autocapitalize="none" spellcheck="false"
+                   {% if error and not wait %}aria-invalid="true" aria-describedby="login-refused" {% endif %}
                    {% if username %}value="{{ username }}"{% else %}autofocus{% endif %} required>
           </div>
         </div>
@@ -58,6 +59,7 @@
           <label for="password">Password</label>
           <div class="login-box{% if error and not wait %} is-bad{% endif %}"><div class="pwd-box">
             <input class="inp pwd-inp" id="password" type="password" name="password" autocomplete="current-password"
+                   {% if error and not wait %}aria-invalid="true" aria-describedby="login-refused" {% endif %}
                    data-show-password {% if username %}autofocus{% endif %} required>
             {{ pw.eye("password", "password") }}
           </div></div>

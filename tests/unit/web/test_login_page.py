@@ -44,7 +44,7 @@ def _run(scenario: str, **opts) -> dict:
 
 def _message(html: str) -> str:
     """The class of the line that says why a sign-in was refused, the offline one aside."""
-    found = re.findall(r'<div class="(login-msg[^"]*)" role="alert">', html)
+    found = re.findall(r'<div class="(login-msg[^"]*)" id="login-refused" role="alert">', html)
     assert len(found) == 1, found
     return found[0]
 
@@ -209,3 +209,58 @@ def test_a_sign_in_unanswered_after_a_while_says_it_is_opening_the_library():
     assert out["late"] == {"hold": True, "said": "Opening your library\u2026"}
     # a post no longer under way says nothing more
     assert _run("hold", released=True)["late"] == {"hold": False, "said": ""}
+
+
+_REFUSED = "Invalid username or password."
+_NONE = {"invalid": None, "describedby": None}
+_REFUSAL = {"invalid": "true", "describedby": "login-refused"}
+
+
+def test_a_refusal_ties_its_line_to_both_fields_and_marks_them_invalid():
+    both = _run("load", refused=_REFUSED)["aria"]
+    assert both == {"username": _REFUSAL, "password": _REFUSAL}
+    assert _run("load")["aria"] == {"username": _NONE, "password": _NONE}
+
+
+def test_the_empty_line_replaces_the_refusal_on_the_field_that_is_empty():
+    out = _run("empty", refused=_REFUSED, username="rosa", password="")
+    assert out["aria"] == {
+        "username": _NONE,
+        "password": {"invalid": "true", "describedby": "login-empty"},
+    }
+    out = _run("empty", refused=_REFUSED, username="", password="secret")
+    assert out["aria"]["username"] == {"invalid": "true", "describedby": "login-empty"}
+    assert out["aria"]["password"] == _NONE
+
+
+def test_a_post_that_cannot_go_leaves_no_field_marked_from_the_refusal():
+    out = _run("submit", offline=True, refused=_REFUSED)
+    assert out["aria"] == {"username": _NONE, "password": _NONE}
+
+
+def test_typing_in_the_password_clears_its_invalid_mark_and_keeps_the_line_it_is_tied_to():
+    out = _run("typing", refused=_REFUSED)["aria"]
+    assert out["password"] == {"invalid": None, "describedby": "login-refused"}
+
+
+def test_the_server_ties_a_wrong_password_to_the_fields_and_a_first_visit_not_at_all(client):
+    wrong = client.post("/login", data={"username": "admin", "password": "wrong"}).text
+    for field in ("username", "password"):
+        tag = re.search(rf'<input[^>]*id="{field}"[^>]*>', wrong, re.S)[0]
+        assert 'aria-invalid="true"' in tag and 'aria-describedby="login-refused"' in tag
+    assert 'id="login-refused" role="alert"' in wrong
+    fresh = client.get("/login").text
+    assert "aria-invalid" not in fresh and "login-refused" not in fresh
+
+
+def test_a_rate_limited_sign_in_marks_no_field_invalid(client):
+    for name in ("a", "b", "c", "d", "e"):
+        client.post("/login", data={"username": name, "password": "wrong"})
+    limited = client.post("/login", data={"username": "admin", "password": "wrong"}).text
+    assert "aria-invalid" not in limited
+
+
+def test_typing_in_the_username_clears_its_invalid_mark_and_leaves_the_password_marked():
+    out = _run("typing", refused=_REFUSED, field="username")["aria"]
+    assert out["username"] == {"invalid": None, "describedby": "login-refused"}
+    assert out["password"] == _REFUSAL

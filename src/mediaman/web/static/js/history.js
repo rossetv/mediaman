@@ -296,6 +296,9 @@
 
     /* --- a row --- */
 
+    /* A stored title's dot is held by no-break spaces, so a wrapped line never starts or ends on it. */
+    function glued(s) { return s.replace(/ \u00b7 /g, '\u00a0\u00b7\u00a0'); }
+
     /* Text with what is searched for marked in it. */
     function marked(tag, text) {
       var out = document.createElement(tag);
@@ -305,12 +308,12 @@
       /* A letter whose small form is longer would put every mark after it out of place. */
       if (find && low.length === text.length) {
         for (var i = low.indexOf(find); i >= 0; i = low.indexOf(find, at)) {
-          if (i > at) out.appendChild(document.createTextNode(text.slice(at, i)));
+          if (i > at) out.appendChild(document.createTextNode(glued(text.slice(at, i))));
           out.appendChild(el('mark', '', text.slice(i, i + find.length)));
           at = i + find.length;
         }
       }
-      if (at < text.length || !text) out.appendChild(document.createTextNode(text.slice(at)));
+      if (at < text.length || !text) out.appendChild(document.createTextNode(glued(text.slice(at))));
       return out;
     }
 
@@ -377,7 +380,7 @@
         var facts = item.media_type === 'movie' ? ['Movie', item.year] : [];
         if (item.summary) facts.push(item.summary);
         if (item.finished && !several) facts.push(item.runtime_text);
-        out.sub = facts.filter(Boolean).join(' · ');
+        out.sub = facts.filter(Boolean).join('\u00a0\u00b7\u00a0');
         out.kind = 'play';
         out.icon = item.finished ? 'i-check' : 'i-play';
       } else if (item.is_security) {
@@ -401,7 +404,7 @@
       } else if (act) {
         out.verb = act[0];
         out.kind = act[1];
-        if (item.space_impact && out.sub === item.space_impact) out.sub += ' freed';
+        if (item.space_impact && out.sub === item.space_impact) out.sub = out.sub.replace(' ', '\u00a0') + ' freed';
         out.icon = act[2];
         out.after = typeof act[3] === 'function' ? act[3](item) : act[3];
         if (item.action.indexOf('delete_root') === 0) out.object = 'delete folder';

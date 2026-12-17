@@ -366,6 +366,7 @@
     var hint = field && field.querySelector('.su-hint');
     if (box) box.classList.remove('is-bad');
     input.removeAttribute('aria-invalid');
+    if (input.getAttribute('aria-describedby') === 'acct-msg') input.removeAttribute('aria-describedby');
     if (!hint || !hint.classList.contains('is-bad')) return;
     hint.classList.remove('is-bad');
     if (hint.hasAttribute('data-made')) hint.textContent = '';
@@ -527,6 +528,17 @@
     var msg = $('#acct-msg');
     $('span', msg).textContent = text || '';
     msg.hidden = !text;
+    var user = $('#su-user');
+    if (!text && user.getAttribute('aria-describedby') === 'acct-msg') user.removeAttribute('aria-describedby');
+  }
+
+  // The username's own refusals say why in #acct-msg, so the field is tied to it while it shows.
+  function markUser(user, text) {
+    user.closest('.login-box').classList.add('is-bad');
+    user.setAttribute('aria-invalid', 'true');
+    user.setAttribute('aria-describedby', 'acct-msg');
+    acctMsg(text);
+    user.focus();
   }
 
   function createAccount(form) {
@@ -534,10 +546,7 @@
     var name = user.value.trim();
     acctMsg('');
     if (name.length < 3) {
-      user.closest('.login-box').classList.add('is-bad');
-      user.setAttribute('aria-invalid', 'true');
-      acctMsg(name ? 'Choose a username of 3 characters or more.' : 'Choose a username.');
-      user.focus();
+      markUser(user, name ? 'Choose a username of 3 characters or more.' : 'Choose a username.');
       return;
     }
     var check = pwRules();
@@ -576,10 +585,7 @@
         return;
       }
       if (err && err.error === 'invalid_username') {
-        user.closest('.login-box').classList.add('is-bad');
-        user.setAttribute('aria-invalid', 'true');
-        acctMsg('Choose a username of 3 to 64 characters.');
-        user.focus();
+        markUser(user, 'Choose a username of 3 to 64 characters.');
         return;
       }
       var text = firstStepFailed(form, err, function (words) {
