@@ -613,7 +613,10 @@ def test_a_stop_names_the_title_whose_eviction_freed_no_space(client, conn):
 
     (stopped,) = _items(client)
 
-    assert stopped["summary"] == "Free space did not rise after Dockside · Season 2 was evicted"
+    assert (
+        stopped["summary"]
+        == "Free space did not rise after Dockside\u00a0·\u00a0Season 2 was evicted"
+    )
     assert _fields(stopped)["Why"] == stopped["summary"]
 
 
