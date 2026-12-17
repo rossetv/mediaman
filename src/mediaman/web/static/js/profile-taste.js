@@ -51,6 +51,9 @@
   var moved = null; // lanes a rewrite moved, while the page shows it
   var polls = 0;
   var timer = null;
+  var FILL_POLLS = 8;
+  var fillPolls = 0;
+  var fillTimer = null;
 
   function root() { return view.querySelector('#taste-portrait'); }
   function all(sel, from) { return Array.prototype.slice.call((from || view).querySelectorAll(sel)); }
@@ -275,8 +278,45 @@
       drawWas();
     }
     if (!data.updating) stopFollowing();
+    wear(p);
+    followFill(data);
     publish();
     return Promise.resolve();
+  }
+
+  /* Posters looked up behind the page, put on the tiles that showed only a title. A tile keeps
+     its size, so nothing moves as they arrive. */
+  function wear(p) {
+    var r = root();
+    if (!p || !r) return;
+    [p.lanes, p.offers].forEach(function (list) {
+      (Array.isArray(list) ? list : []).forEach(function (st) {
+        (st && Array.isArray(st.anchors) ? st.anchors : []).forEach(function (a) {
+          if (!a || !own(a.poster)) return;
+          all('.tp-pp', r).forEach(function (tile) {
+            if (tile.getAttribute('title') !== a.title || tile.querySelector('img')) return;
+            tile.prepend(el('img', null, null, {
+              src: a.poster, srcset: a.poster + ' 185w, ' + a.poster.replace('/w185/', '/w342/') + ' 342w',
+              sizes: '112px', alt: '', loading: 'lazy', decoding: 'async', 'data-broken-on-error': ''
+            }));
+          });
+        });
+      });
+    });
+  }
+
+  /* While the server looks the posters up, read again now and then; the lookup gives up within
+     half a minute, so a few reads are enough. Once done, the styles too, for what was told. */
+  function followFill(data) {
+    clearTimeout(fillTimer);
+    fillTimer = null;
+    if (!data.filling) {
+      if (fillPolls) { fillPolls = 0; loadStyles(); }
+      return;
+    }
+    if (fillPolls >= FILL_POLLS) return;
+    fillPolls += 1;
+    fillTimer = setTimeout(function () { if (!timer) read().catch(function () {}); }, POLL_MS);
   }
 
   /* The portrait's own styles, where each stands, as the JSON has them: known before the list of

@@ -878,3 +878,54 @@ def test_anchors_left_when_the_lookup_ran_out_of_time_are_found_by_the_next(conn
     assert [a.title for a in done.lanes[0].found] == ["Brass Lantern", "Copper Kettle"]
     assert done.looked_up is True
     assert tmdb.asked == ["Brass Lantern", "Copper Kettle"]
+
+
+def test_an_anchor_tmdb_failed_on_is_still_owed_and_found_by_the_next_lookup(
+    conn, tmdb, monkeypatch
+):
+    _keep_old_portrait(conn, "amy", "Brass Lantern", "Copper Kettle")
+    held = tmdb.search_multi_paged
+    down = {"Copper Kettle"}
+    monkeypatch.setattr(tmdb, "search_multi_paged", lambda q, page=1: [] if q in down else held(q))
+    tp.fill_anchors(conn, "amy", "k")
+    assert tp.read_portrait(conn, "amy").portrait.looked_up is False
+
+    down.clear()
+    tp.fill_anchors(conn, "amy", "k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert [a.title for a in portrait.lanes[0].found] == ["Brass Lantern", "Copper Kettle"]
+    assert portrait.looked_up is True
+
+
+def test_each_lookup_begins_at_another_style_so_a_slow_title_cannot_hold_back_the_rest(conn, tmdb):
+    raw = _portrait(anchors=["Nowhere Known"])
+    raw["lanes"].append({**raw["lanes"][0], "name": "Lamplit things", "anchors": ["Brass Lantern"]})
+    conn.execute(
+        "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint)"
+        " VALUES (?, ?, ?, ?, 'f')",
+        (_uid(conn, "amy"), json.dumps(raw), raw["summary"], _ago(days=2)),
+    )
+    conn.commit()
+
+    # Each lookup has time for one title only.
+    for _ in range(2):
+        ticks = iter([0.0, 1.0])
+        tp.fill_anchors(conn, "amy", "k", clock=lambda ticks=ticks: next(ticks, 25.0))
+
+    assert tmdb.asked == ["Nowhere Known", "Brass Lantern"]
+    lamplit = tp.read_portrait(conn, "amy").portrait.lanes[1]
+    assert [a.title for a in lamplit.found] == ["Brass Lantern"]
+
+
+def test_a_style_chosen_before_its_anchors_were_found_has_them_in_the_choice(conn, tmdb):
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+    _choose(conn, "amy", "quiet-sea-stories", "Quiet sea stories", 1)
+    _choose(conn, "bob", "quiet-sea-stories", "Quiet sea stories", 1)
+
+    tp.fill_anchors(conn, "amy", "k")
+
+    (amys,) = styles.read_choices(conn, _uid(conn, "amy"))
+    assert [a.poster_path for a in amys.anchors] == ["/p31.jpg"]
+    (bobs,) = styles.read_choices(conn, _uid(conn, "bob"))
+    assert bobs.anchors == ()
