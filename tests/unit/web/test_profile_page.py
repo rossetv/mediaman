@@ -259,6 +259,19 @@ def test_the_ai_part_is_there_for_everyone_and_hidden_until_the_ai_is_known_to_b
     assert {"account-history-lbl", "account-clear-searches"} <= _parse(html).ids
 
 
+def test_the_what_you_like_row_wears_the_sliders_the_picks_are_tuned_with(
+    app_factory, authed_client, conn
+):
+    # One icon for What you like wherever it is offered; a thumb would say it likes a title.
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    client = authed_client(app, conn)
+
+    html = client.get("/account?pane=1").text
+
+    row = re.search(r'<button[^>]*id="account-row-taste".*?</button>', html, re.S).group(0)
+    assert re.findall(r'<use href="([^"]+)"', row) == ["#i-sliders", "#i-chevron-right"]
+
+
 @pytest.mark.parametrize(("stored", "shown"), [(1, "true"), (0, "false")])
 def test_the_ask_as_i_type_switch_shows_how_the_person_left_it(
     app_factory, authed_client, conn, stored, shown
