@@ -243,7 +243,8 @@ def test_the_way_to_what_you_like_promises_own_picks_only_where_they_can_be_made
     out = _run("tasteWords")
     assert {k: v["words"] for k, v in out.items()} == {
         "ready": "Make them yours",
-        "wait": "Make them yours",
+        "wait": "What you like",
+        "busy": "What you like",
         "own": "What you like",
         "few": "What you like",
         "noKey": "What you like",

@@ -907,7 +907,7 @@
     var taste = line.querySelector('.rec-line__taste');
     if (!taste) return;
     var items = rec.payload.items || [];
-    var could = state !== 'none' && !ownOff;
+    var could = state === 'ready' && !ownOff;
     taste.querySelector('.rec-line__taste-word').textContent = could && items.length && !ownOf(rec.payload) ? 'Make them yours' : 'What you like';
   }
 

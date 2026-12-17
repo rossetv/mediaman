@@ -817,6 +817,7 @@ const scenarios = {
     return {
       ready: await at(MINE.ready),
       wait: await at(MINE.wait),
+      busy: await at(MINE.running),
       own: await at(MINE.ready, { items: OWN_ITEMS }),
       few: await at(MINE.few),
       noKey: await at(MINE.noKey),
