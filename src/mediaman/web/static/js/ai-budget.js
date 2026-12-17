@@ -14,6 +14,10 @@
     try { notice = JSON.parse(data.textContent); } catch (e) { return; }
     if (!notice || !notice.line) return;
 
+    // Settings is already open and says it itself: a toast to go there would only cover it. Nothing
+    // is told to the server, so the next page, if it is not Settings, still shows it once.
+    if (window.MM.you && window.MM.you.shown && window.MM.you.shown('settings')) return;
+
     var told = null;
     function seen() {
       told = told || window.MM.api.post('/api/settings/ai-budget/dismiss', { level: notice.level })

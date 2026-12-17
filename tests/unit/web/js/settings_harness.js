@@ -2165,6 +2165,25 @@ const scenarios = {
     return { sent, bases, unsaved, discarded: Array.from(m.diskThresholds.getSelectedLibs()) };
   },
 
+  // Two libraries on one folder ask the disk once, and a folder asked again later is asked again.
+  async diskUsageAsks() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    h.add('div', { id: 'plex-library-pills' }, page);
+    h.add('div', { id: 'disk-threshold-rows' }, page);
+    const asked = [];
+    h.ctx.MM.api = { poll: (fn) => fn, messageOf: () => 'x',
+      get: (u) => {
+        if (u.indexOf('/api/plex/libraries') === 0) return Promise.resolve({ libraries: [1, 2, 3].map((id) => ({ id, title: 'L' + id })) });
+        asked.push(u);
+        return Promise.resolve({ total_bytes: 10, free_bytes: 5 });
+      } };
+    h.load('settings/rows.js'); h.load('settings/disk_thresholds.js');
+    h.ctx.MM.settings.diskThresholds.init({ selectedLibs: ['1', '2', '3'], diskThresholds: { 1: { path: '/tv' }, 2: { path: '/tv' }, 3: { path: '/movies' } } });
+    await h.flush();
+    return { asked: asked.slice().sort() };
+  },
+
   // A library's folder outlives every redraw of the rows, and only what the person cleared is sent as cleared.
   async diskRows() {
     const libs = () => Promise.resolve({ libraries: [1, 2, 3].map((id) => ({ id, title: 'L' + id })) });

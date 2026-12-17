@@ -569,6 +569,15 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
     }
 
 
+def test_two_libraries_on_one_folder_ask_the_disk_once() -> None:
+    assert _run("diskUsageAsks") == {
+        "asked": [
+            "/api/settings/disk-usage?path=%2Fmovies",
+            "/api/settings/disk-usage?path=%2Ftv",
+        ]
+    }
+
+
 def test_a_test_says_test_and_tells_nothing_of_saved_settings_while_its_card_is_edited() -> None:
     out = _run("testWhileUnsaved")
     plain = ["Test", "Test"]
