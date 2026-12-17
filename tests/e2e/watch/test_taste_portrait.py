@@ -1,12 +1,14 @@
-"""Profile › What mediaman thinks you like, in real browsers: opened by mouse, keyboard and its own
-address; the portrait or, for someone without one, what to expect; and a note saved that keeps
-the focus and has the new portrait put in once it is made (by the stand-in's model)."""
+"""Profile › What you like, in real browsers: opened by mouse, keyboard and its own address; the
+portrait or, for someone without one, what to expect; what a rewrite moved; a rewrite followed
+for as long as it runs; a new portrait put in place whole, with the focus kept; and what the
+check-in is given to open on."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import pytest
+from playwright.sync_api import expect
 
 from tests.e2e.watch import capture, states
 from tests.e2e.watch.app import WatchApp
@@ -16,13 +18,21 @@ pytestmark = pytest.mark.e2e
 _VIEW = '.you-view[data-view="profile/taste"]'
 _ROW = '.you-view[data-view="profile"] [data-you-go="profile/taste"]'
 _SIZES = ["390", "1920"]
+# The check-in's own script is kept out where it would open over what is tested here.
+_NO_CHECKIN = "**/static/js/profile-taste-checkin.js*"
 
 
-def _page(browser: Any, app: WatchApp, viewport: str, who: str, path: str = "/") -> Any:
+def _page(
+    browser: Any, app: WatchApp, viewport: str, who: str, path: str = "/", *, checkin: bool = True
+) -> Any:
     context = capture.new_context(
         browser, app.url, viewport=viewport, token=app.token(who), reduced=True
     )
     page = context.new_page()
+    if not checkin:
+        page.route(
+            _NO_CHECKIN, lambda route: route.fulfill(body="", content_type="text/javascript")
+        )
     page.goto(f"{app.url}{path}")
     capture.settle(page)
     return page
@@ -45,13 +55,20 @@ def test_the_profile_row_opens_the_portrait_by_mouse_and_by_keyboard(
         page.click(_ROW)
         view = _shown(page)
         assert page.url.endswith("/profile/taste")
-        assert view.locator(".tp-summary").is_visible()
+        lead = view.locator(".tp-lead")
+        expect(lead).to_be_visible()
+        assert (
+            lead.inner_text()
+            == "You love stories that take their time: weathered coastlines, close families and quiet tension."
+        )
         for lane in ("Slow-burn coastal drama", "Gentle period comedy", "Clever heists"):
-            assert view.locator("#taste-portrait").get_by_text(lane).is_visible()
-        assert view.get_by_role("heading", name="Less your thing").is_visible()
-        assert view.get_by_role("heading", name="Something new").is_visible()
-        assert view.locator(".tp-when time").is_visible()
-        assert "Only you can see this" in view.locator(".tp-when").inner_text()
+            expect(view.get_by_role("heading", name=lane)).to_be_visible()
+        for head in ("Your mix", "Outside your usual", "Tends to miss with you", "In your words"):
+            assert view.get_by_role("heading", name=head).count() == 1
+        expect(view.locator(".tp-meta time")).to_be_visible()
+        expect(view.locator(".tp-private")).to_have_text("Only you can see this")
+        # The pane's bar names the page; nothing in it names it again.
+        assert view.get_by_text("What you like", exact=True).count() == 0
 
         page.click(".you__back")
         page.wait_for_selector('.you-view[data-view="profile"].is-on')
@@ -70,25 +87,67 @@ def test_its_address_opens_the_portrait_and_someone_without_one_is_told_what_to_
 ) -> None:
     page = _page(browser, watch_state, viewport, "amy", "/profile/taste")
     try:
-        assert _shown(page).locator(".tp-summary").is_visible()
+        expect(_shown(page).locator(".tp-lead")).to_be_visible()
     finally:
         capture.close(page)
     page = _page(browser, watch_state, viewport, "bob", "/profile/taste")
     try:
         view = _shown(page)
-        assert view.locator(".tp-empty").is_visible()
-        assert view.locator(".tp-summary").count() == 0
-        assert "after the next library scan" in view.locator(".tp-empty").inner_text()
+        expect(view.locator(".tp-hero.is-bare")).to_contain_text("after the next library scan")
+        assert view.locator(".tp-lanes").count() == 0
+        expect(view.locator(".tp-ghost")).to_be_visible()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_a_portrait_new_to_the_person_says_what_moved_from_the_one_before(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1920", "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        coast = view.locator('[data-style="slow-burn-coastal-drama"] .tp-lane__was')
+        expect(coast).to_have_text("from 52%")
+        expect(view.locator('[data-style="gentle-period-comedy"] .tp-lane__was')).to_have_text(
+            "from 20%"
+        )
+        expect(view.locator('[data-style="clever-heists"] .tp-lane__was')).to_have_text("New")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_updating"], indirect=True)
+def test_a_rewrite_is_followed_past_three_minutes_and_says_it_is_taking_longer(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1920", "amy", "/profile/taste", checkin=False)
+    try:
+        view = _shown(page)
+        status = view.locator('#tp-status[data-state="updating"]')
+        expect(status).to_contain_text("This takes about a minute")
+        portrait = "**/api/account/taste/portrait"
+        # Each look is set once the one before has come back, so the clock is moved a look at a time.
+        for _ in range(60):
+            if "taking longer" in status.inner_text():
+                break
+            with page.expect_response(portrait):
+                page.clock.run_for(4000)
+        expect(status).to_contain_text("taking longer than usual")
+        with page.expect_response(portrait):
+            page.clock.run_for(20000)
+        expect(status).to_be_visible()
     finally:
         capture.close(page)
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("viewport", _SIZES)
-def test_a_saved_note_keeps_the_focus_and_its_update_is_put_in_when_made(
+def test_a_new_portrait_is_put_in_whole_with_the_focus_where_it_was(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
-    page = _page(browser, watch_state, viewport, "amy")
+    # The check-in, which opens over a new portrait, is kept out: the focus is this page's.
+    page = _page(browser, watch_state, viewport, "amy", checkin=False)
     try:
         # The note has a form of its own only while mediaman cannot talk it through.
         page.route(
@@ -97,19 +156,64 @@ def test_a_saved_note_keeps_the_focus_and_its_update_is_put_in_when_made(
         )
         page.goto(f"{watch_state.url}/profile/taste")
         view = _shown(page)
+        # Every lane a new portrait brings is drawn whole as it comes in: words, posters, presses.
+        page.evaluate(
+            """() => { window.__bare = [];
+            new MutationObserver(cs => cs.forEach(c => c.addedNodes.forEach(n => {
+              if (!n.querySelectorAll) return;
+              n.querySelectorAll('.tp-lane[data-style]').forEach(l => {
+                if (!l.querySelector('.tp-lane__posters .tp-pp') || !l.querySelector('[data-steer]'))
+                  window.__bare.push(l.dataset.style);
+              });
+            }))).observe(document.body, {childList: true, subtree: true}); }"""
+        )
         page.fill("#taste-note", "I have gone off horror, and I love anything set at sea.")
         page.focus("#taste-note-save")
         page.keyboard.press("Enter")
-
         result = view.locator("#taste-note-result")
-        result.get_by_text("Updating what mediaman thinks you like").wait_for()
-        focused = page.evaluate("() => document.activeElement && document.activeElement.id")
-        assert focused in ("taste-note-save", "taste-note")
-        result.get_by_text("Updated from what you wrote.").wait_for(timeout=15000)
-        summary = view.locator(".tp-summary")
-        assert summary.inner_text() == states.NEW_PORTRAIT["summary"]
+        expect(result).to_contain_text("rewriting your portrait")
+        expect(view.locator('#tp-status[data-state="updating"]')).to_be_visible()
+        more = view.locator('[data-steer="gentle-period-comedy"][data-want="1"]')
+        more.focus()
+
+        lead = view.locator(".tp-lead")
+        expect(lead).to_have_text(states.NEW_PORTRAIT["summary"], timeout=15000)
+        expect(view.locator('#tp-status[data-state="landed"]')).to_contain_text(
+            "Updated from what you wrote"
+        )
         assert view.locator("#taste-portrait[data-updating]").count() == 0
-        focused = page.evaluate("() => document.activeElement && document.activeElement.id")
-        assert focused in ("taste-note-save", "taste-note")
+        focused = page.evaluate(
+            "() => document.activeElement.dataset.steer + ':' + document.activeElement.dataset.want"
+        )
+        assert focused == "gentle-period-comedy:1"
+        assert page.evaluate("() => window.__bare") == []
+        # What the person wrote stays as they left it.
+        assert page.input_value("#taste-note") == (
+            "I have gone off horror, and I love anything set at sea."
+        )
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_the_check_in_is_given_the_portrait_and_opened_from_its_button(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1920", "amy", checkin=False)
+    try:
+        page.add_init_script(
+            script="""window.__portraits = []; window.__opened = 0;
+            document.addEventListener('mm:taste-portrait', e => window.__portraits.push(e.detail));
+            window.MMTasteCheckin = { open: () => { window.__opened += 1; } };"""
+        )
+        page.goto(f"{watch_state.url}/profile/taste")
+        view = _shown(page)
+        page.wait_for_function("() => window.__portraits.length > 0")
+        made = page.evaluate("() => window.__portraits[0].portrait.made_at")
+        assert view.locator("#taste-portrait").get_attribute("data-made") == made
+        button = view.get_by_role("button", name="Check in")
+        expect(button).to_be_visible()
+        button.click()
+        assert page.evaluate("() => window.__opened") == 1
     finally:
         capture.close(page)

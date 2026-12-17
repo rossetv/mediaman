@@ -67,10 +67,13 @@ def test_a_person_sees_their_portrait_when_it_was_made_and_their_note(app, authe
     view = _view(client.get("/account?pane=1").text)
 
     assert _SUMMARY in view
-    assert "Quiet sea stories" in view and "About 60%" in view
+    assert "Quiet sea stories" in view and "<small>about</small>60<" in view
     assert "Like Salt Harbour, Tessera Station" in view
-    # A lane kept from before lanes had keys is bound by one made of its name, as its style is.
-    assert '<li class="tp-lane" data-key="quiet-sea-stories">' in view
+    assert "Jump scares" in view and "Something set on land, if slow." in view
+    # A lane kept from before lanes had keys is bound by one made of its name, as its style is,
+    # so it has its More and Less.
+    assert 'data-style="quiet-sea-stories"' in view
+    assert 'data-steer="quiet-sea-stories" data-want="1"' in view
     assert 'datetime="2026-12-03T10:00:00+00:00"' in view
     assert ">More documentaries</textarea>" in view
 
