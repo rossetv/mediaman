@@ -48,7 +48,10 @@ def _choices(app: WatchApp) -> dict[str, int]:
 
 
 def _answer_chat(page: Any, body: dict[str, Any]) -> list[dict[str, Any]]:
-    """mediaman's answer to whatever is sent: *body*. Returns the messages sent, as they come."""
+    """mediaman's answer to whatever is sent: *body*. Returns the messages sent, as they come.
+
+    Once an answer has said a rewrite started, the portrait read again says so too, as the
+    server's would: one saying none runs tells the page that rewrite ended."""
     sent: list[dict[str, Any]] = []
 
     def chat(route: Any) -> None:
@@ -58,7 +61,16 @@ def _answer_chat(page: Any, body: dict[str, Any]) -> list[dict[str, Any]]:
         sent.append(json.loads(route.request.post_data or "{}"))
         route.fulfill(json={"ok": True, "status": "done", **body})
 
+    def portrait(route: Any) -> None:
+        if not (sent and body.get("updating")):
+            route.fallback()
+            return
+        data = route.fetch().json()
+        data.update(updating=True, updating_by="person", held=None)
+        route.fulfill(json=data)
+
     page.route("**/api/account/taste/chat", chat)
+    page.route("**/api/account/taste/portrait", portrait)
     return sent
 
 
