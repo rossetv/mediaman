@@ -1,10 +1,10 @@
 /** Profile › What you like: the check-in. When mediaman has made the person a new portrait it
  *  walks them through it one card at a time: how it sees them, each of their styles (Less, About
  *  right or More), the styles offered beside them, what tends to miss, a word in their own words,
- *  and what this visit changed. It opens by itself on the page for a portrait the person has not
- *  been through, and from the page's button through MMTasteCheckin.open(); once closed, that
- *  portrait counts as seen, on every device. Requires: core/api.js (MM.api), core/dom.js
- *  (MM.dom); modal-a11y.js (MM.inertPage), ui-feedback.js (UIFeedback), watch/you.js (MM.you)
+ *  and what this visit changed. It opens by itself as the person arrives on the page with a
+ *  portrait they have not been through, and from the page's button through MMTasteCheckin.open();
+ *  once closed, that portrait counts as seen, on every device. Requires: core/api.js (MM.api),
+ *  core/dom.js (MM.dom); modal-a11y.js (MM.inertPage), ui-feedback.js (UIFeedback), watch/you.js (MM.you)
  *  and watch/ask.js (MMWatch.ask), where loaded.
  *
  *   mm:taste-portrait on document     detail: what GET /api/account/taste/portrait gives
@@ -560,10 +560,11 @@
     }).then(function () { opening = false; }, function () { opening = false; });
   }
 
-  /* Closed any way, the portrait it walked through counts as seen, here and on every device; one
-     that landed while it was open is still to be checked in on. */
+  /* Closed any way, the portrait it walked through counts as seen, here and on every device, and
+     so does the one its own rewrite made while it was open; any other that landed meanwhile is
+     still to be checked in on. */
   function markSeen() {
-    var p = walk;
+    var p = visit && visit.landed && data && data.portrait ? data.portrait : walk;
     if (!p || !data || data.seen_made_at === p.made_at) return;
     data.seen_made_at = p.made_at;
     write('put', '/seen', { made_at: p.made_at }).catch(function () {});
@@ -683,22 +684,21 @@
     open();
   }
 
+  /* Kept, never opened on: one that lands while the person is on the page is the page's to show,
+     and the check-in opens by itself only as they arrive. */
   document.addEventListener('mm:taste-portrait', function (e) {
     if (!e.detail) return;
     var was = data;
     data = e.detail;
     if (was && was.seen_made_at && !data.seen_made_at) data.seen_made_at = was.seen_made_at;
-    if (dlg) {
-      // The rewrite this visit started landed, or ended without a new portrait.
-      if (visit.updating && !data.updating) {
-        visit.updating = false;
-        visit.landed = !!data.portrait && data.portrait.made_at !== visit.madeAt;
-      }
-      if (typeof data.left === 'number' && !visit.busy) { visit.left = data.left; drawTell(); }
-      drawSum();
-      return;
+    if (!dlg) return;
+    // The rewrite this visit started landed, or ended without a new portrait.
+    if (visit.updating && !data.updating) {
+      visit.updating = false;
+      visit.landed = !!data.portrait && data.portrait.made_at !== visit.madeAt;
     }
-    maybeOpen();
+    if (typeof data.left === 'number' && !visit.busy) { visit.left = data.left; drawTell(); }
+    drawSum();
   });
 
   document.addEventListener('mm:you-shown', function (e) {

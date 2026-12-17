@@ -250,6 +250,91 @@ def test_what_the_check_in_changed_is_on_the_page_once_it_closes(
         capture.close(page)
 
 
+def _seen_marks(page: Any) -> list[str]:
+    """Each made_at the page marks as seen, as it marks it."""
+    marked: list[str] = []
+
+    def seen(route: Any) -> None:
+        marked.append(json.loads(route.request.post_data or "{}").get("made_at"))
+        route.fallback()
+
+    page.route("**/api/account/taste/seen", seen)
+    return marked
+
+
+def _made_by_a_scan(page: Any) -> None:
+    """The portrait, and any rewrite of it, said to be a library scan's."""
+
+    def portrait(route: Any) -> None:
+        data = route.fetch().json()
+        if data.get("portrait"):
+            data["portrait"]["made_by"] = "scan"
+        if data.get("updating"):
+            data["updating_by"] = "scan"
+        route.fulfill(json=data)
+
+    page.route("**/api/account/taste/portrait", portrait)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+@pytest.mark.parametrize("by", ["person", "scan"])
+def test_a_rewrite_landing_while_the_page_is_open_is_shown_there_and_not_covered(
+    browser: Any, watch_state: WatchApp, by: str
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    marked = _seen_marks(page)
+    if by == "scan":
+        _made_by_a_scan(page)
+    try:
+        expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=5000)
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        view = page.locator(_VIEW)
+        view.get_by_role("button", name="Not right? Say so").click()
+        box = page.locator("#taste-tell-in")
+        expect(box).to_have_value("Actually, I do like ")
+        box.press_sequentially("gore.")
+        box.press("Enter")
+        expect(view.locator("#taste-said-log")).to_contain_text("Got it.")
+        expect(view.locator('#tp-status[data-state="landed"]')).to_be_visible(timeout=15000)
+        made_at = _portrait(watch_state)["portrait"]["made_at"]
+        # The strip says it; the check-in is kept for the next visit, and the line is put away.
+        page.wait_for_timeout(1500)
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        expect(page.locator("#taste-dock")).not_to_have_class("tp-dock is-open")
+        # Seen as it lands when the person asked for it; a scan's waits for their next visit.
+        assert (made_at in marked) == (by == "person")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_a_rewrite_the_check_in_started_that_lands_in_it_counts_as_seen(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    marked = _seen_marks(page)
+    # Said to be a scan's, the page leaves it be: the check-in, whose visit asked for it, marks it.
+    _made_by_a_scan(page)
+    try:
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=5000)
+        _to(page, "Anything else mediaman should know?")
+        box = dialog.get_by_role("textbox", name="Tell mediaman about your taste")
+        box.fill("More clever heists, please.")
+        box.press("Enter")
+        expect(dialog.locator(".ck-said")).to_contain_text("Got it.")
+        dialog.get_by_role("button", name="Finish").click()
+        expect(dialog.locator("[data-ck-upd]")).to_contain_text("rewritten", timeout=15000)
+        made_at = _portrait(watch_state)["portrait"]["made_at"]
+        dialog.get_by_role("button", name="Done").click()
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        page.wait_for_timeout(300)
+        assert made_at in marked
+    finally:
+        capture.close(page)
+
+
 @pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
 @pytest.mark.parametrize("reduced", [False, True])
 def test_the_check_in_moves_only_when_motion_is_welcome(

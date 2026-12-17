@@ -224,7 +224,14 @@
       moved = shown ? movedOf(p) : null;
       return swapIn().then(loadStyles).then(function () {
         if (wasUpdating || before) {
+          // Landed while the person is here: the strip says so, with nothing over it.
           setStrip({ state: 'landed', first: !shown });
+          closeDock({ keepBox: true });
+          // One they asked for is seen as it lands; a scan's waits for the check-in on their next visit.
+          if (p && p.made_by === 'person' && made !== data.seen_made_at) {
+            data.seen_made_at = made;
+            write('put', '/seen', { made_at: made }).catch(function () {});
+          }
           if (window.UIFeedback) {
             UIFeedback.toast(shown ? 'Your portrait was updated from what you wrote.' : 'Your portrait is ready.', {
               variant: 'success',
@@ -640,6 +647,8 @@
     else if (at && dock.contains(at)) at.blur();
   }
 
+  function reopen() { if (!dock.classList.contains('is-open')) openDock(); }
+
   /* The AI cannot talk: the line goes, the note can be written by hand instead. */
   function quiet() {
     chat.available = false;
@@ -779,8 +788,10 @@
       e.preventDefault();
       talk();
     });
-    box.addEventListener('input', function () { problem = null; grow(); syncTell(); });
+    box.addEventListener('input', function () { problem = null; grow(); syncTell(); reopen(); });
     box.addEventListener('focus', function () { openDock(); });
+    // Put away under words being typed, the line opens again as they go on.
+    box.addEventListener('click', reopen);
     all('.tp-tell__eg', dock).forEach(function (b) {
       b.addEventListener('click', function () { setBox(b.textContent); box.focus({ preventScroll: true }); });
     });
