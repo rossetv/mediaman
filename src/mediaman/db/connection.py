@@ -504,7 +504,7 @@ assert _JOB_HEARTBEAT_INTERVAL_SECONDS < _JOB_HEARTBEAT_STALE_SECONDS, (
 # Allow-list of job-run table names. Used to guard the internal helpers
 # below so a future caller cannot accidentally interpolate
 # attacker-controlled strings into the f-strings (B608 false positive).
-_JOB_RUN_TABLES = frozenset({"scan_runs", "refresh_runs"})
+_JOB_RUN_TABLES = frozenset({"scan_runs"})
 
 
 def _check_job_table(table: str) -> None:
@@ -643,30 +643,3 @@ def finish_scan_run(
 def heartbeat_scan_run(conn: sqlite3.Connection, run_id: int) -> None:
     """Renew a scan run's heartbeat so the lease stays live."""
     _heartbeat_job_run(conn, "scan_runs", run_id)
-
-
-def is_refresh_running(conn: sqlite3.Connection) -> bool:
-    return _is_job_running(conn, "refresh_runs")
-
-
-def start_refresh_run(conn: sqlite3.Connection) -> int | None:
-    """Begin a refresh run. Returns the run id or None if one is already active.
-
-    Must not be called inside an existing transaction — see _start_job_run.
-    """
-    return _start_job_run(conn, "refresh_runs")
-
-
-def finish_refresh_run(
-    conn: sqlite3.Connection,
-    run_id: int,
-    status: str,
-    error: str | None = None,
-) -> None:
-    """Complete a refresh run row."""
-    _finish_job_run(conn, "refresh_runs", run_id, status, error)
-
-
-def heartbeat_refresh_run(conn: sqlite3.Connection, run_id: int) -> None:
-    """Renew a refresh run's heartbeat so the lease stays live."""
-    _heartbeat_job_run(conn, "refresh_runs", run_id)

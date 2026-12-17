@@ -193,10 +193,7 @@
     var more = document.createElement('span');
     more.className = 'aio-cost-most';
     var words = ' if everyone uses every daily question' + (picks ? ' and refresh' : '');
-    // Claude's searches in a run have a cap; OpenAI's have none, so its most is a guess.
-    if (!picks || !cost.web) more.textContent = ' At most ' + money(most) + words + '.';
-    else if (cost.provider === 'anthropic') more.textContent = ' At most ' + money(most) + words + ', web searches included.';
-    else more.textContent = ' At most about ' + money(most) + words + ', with 10 web searches a scan: OpenAI sets no limit on them.';
+    more.textContent = ' At most ' + money(most) + words + '.';
     line.append(more);
   }
 
@@ -250,7 +247,7 @@
     ['click', 'keydown'].forEach(function (type) {
       document.addEventListener(type, function (e) {
         if (e.target && e.target.closest && e.target.closest('[data-target="suggestions_enabled"]')) { drawPicks(); drawCost(); }
-        else if (e.target && e.target.closest && e.target.closest('.ai2-dlg, .ai2-prov, [data-target="openai_web_search_enabled"]')) drawCost();
+        else if (e.target && e.target.closest && e.target.closest('.ai2-dlg, .ai2-prov')) drawCost();
       });
     });
     drawAll();

@@ -54,12 +54,6 @@ def test_the_models_choice_comes_first_and_ids_it_made_up_are_ignored(model, por
     assert _titles(found) == ["C", "A"]
 
 
-def test_a_shared_set_with_nothing_to_choose_and_good_reasons_costs_no_call(model):
-    plain = "Told in real time, with no music."
-    assert choose_mix([_pick("A", plain, ())], 2, None)[0]["reason"] == plain
-    assert model.sent == []
-
-
 def test_a_persons_set_is_always_asked_for_the_line_that_opens_their_email(model, portrait):
     model.answer = [{"id": "INTRO", "reason": "This week leans toward slow-burn thrillers."}]
     told: list[str] = []
@@ -152,20 +146,6 @@ def test_a_reason_that_retells_the_description_is_left_out(model, portrait):
     about = "A retired clerk trains three strangers for one last job in the harbour."
     copied = "Like Alpha, a retired clerk trains three strangers for one last job."
     assert choose_mix([_pick("P", copied, description=about)], 1, None, portrait=portrait) == []
-
-
-@pytest.mark.parametrize(
-    "reason",
-    [
-        "Fits this household's recent viewing.",
-        "Like what is already loved here.",
-        "A film for your evenings.",
-    ],
-)
-def test_a_shared_reason_that_sounds_personal_is_left_out_and_a_plain_one_stays(model, reason):
-    plain = "Told in real time, with no music."
-    found = choose_mix([_pick("P", reason, ()), _pick("Q", plain, ())], 2, None)
-    assert [i["reason"] for i in found] == ["", plain]
 
 
 def test_a_candidate_cannot_close_its_block(model, portrait):

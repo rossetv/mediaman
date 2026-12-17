@@ -23,8 +23,8 @@ def adapters(monkeypatch):
     """What each provider's adapter was asked, by provider."""
     asked: dict[str, list[dict]] = {"openai": [], "anthropic": []}
 
-    def openai(prompt, conn, use_web_search, **kwargs):
-        asked["openai"].append({"prompt": prompt, "web_search": use_web_search, **kwargs})
+    def openai(prompt, conn, **kwargs):
+        asked["openai"].append({"prompt": prompt, **kwargs})
         return [{"from": "openai"}]
 
     def anthropic(job, instructions, prompt, conn, **kwargs):
@@ -61,17 +61,6 @@ def test_a_provider_not_offered_falls_back_to_openai(conn, adapters):
     assert call.ask("picks", "i", "p", conn) == [{"from": "openai"}]
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
-def test_web_search_is_used_only_when_the_setting_allows_it(conn, adapters, provider):
-    insert_settings(conn, ai_provider=provider)
-    call.ask("research", "i", "p", conn, web_search=True)
-    insert_settings(conn, openai_web_search_enabled="true")
-    call.ask("research", "i", "p", conn, web_search=True)
-    call.ask("picks", "i", "p", conn, web_search=False)
-
-    assert [a["web_search"] for a in adapters[provider]] == [False, True, False]
-
-
 @pytest.mark.parametrize(
     ("provider", "picks", "search"),
     [
@@ -83,7 +72,7 @@ def test_each_job_sends_the_effort_of_its_providers_setting(
     conn, adapters, provider, picks, search
 ):
     insert_settings(conn, ai_provider=provider)
-    jobs = ("picks", "research", "answer", "phrases")
+    jobs = ("picks", "answer", "phrases")
     for job in jobs:
         call.ask(job, "i", "p", conn)
     insert_settings(conn, **{picks: "high", search: "max"})
@@ -91,7 +80,7 @@ def test_each_job_sends_the_effort_of_its_providers_setting(
         call.ask(job, "i", "p", conn)
 
     efforts = [a["effort"] for a in adapters[provider]]
-    assert efforts == ["medium", "medium", "low", "low", "high", "high", "max", "max"]
+    assert efforts == ["medium", "low", "low", "high", "max", "max"]
 
 
 def test_a_switch_of_provider_does_not_carry_one_providers_effort_to_the_other(conn, adapters):

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -14,10 +13,9 @@ from fastapi.testclient import TestClient
 
 from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
-from mediaman.services.openai.recommendations import throttle as _throttle
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.recommended import api as _rec_api
-from tests.helpers.factories import insert_settings, insert_suggestion, insert_user_pick
+from tests.helpers.factories import insert_suggestion, insert_user_pick
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
 # fixtures rather than adopting the shared ``app_factory`` / ``authed_client``
@@ -54,51 +52,6 @@ def authed_client(app):
     client.cookies.set(HOST_SESSION_COOKIE, token)
     client.headers.update({"Origin": "http://testserver"})
     return client
-
-
-def _stamp_last_refresh(conn, when: datetime) -> None:
-    """Pretend a manual refresh just ran at the given time."""
-    _throttle.record_manual_refresh(conn, when)
-
-
-class TestCooldownHelpers:
-    def test_no_prior_refresh_means_no_cooldown(self, db_path):
-        conn = init_db(str(db_path))
-        try:
-            assert _throttle.refresh_cooldown_remaining(conn) is None
-        finally:
-            conn.close()
-
-    def test_recent_refresh_returns_remaining_time(self, db_path, freezer):
-        conn = init_db(str(db_path))
-        try:
-            _stamp_last_refresh(conn, datetime.now(UTC) - timedelta(hours=1))
-            remaining = _throttle.refresh_cooldown_remaining(conn)
-            assert remaining is not None
-            # Clock is frozen so the remaining time is exact: 24h cooldown − 1h elapsed = 23h.
-            assert remaining == timedelta(hours=23)
-        finally:
-            conn.close()
-
-    def test_expired_cooldown_returns_none(self, db_path, freezer):
-        conn = init_db(str(db_path))
-        try:
-            _stamp_last_refresh(conn, datetime.now(UTC) - timedelta(hours=25))
-            assert _throttle.refresh_cooldown_remaining(conn) is None
-        finally:
-            conn.close()
-
-    def test_corrupt_timestamp_treated_as_no_refresh(self, db_path):
-        conn = init_db(str(db_path))
-        try:
-            insert_settings(
-                conn,
-                last_manual_recommendation_refresh="not-a-date",
-                updated_at="2026-01-01",
-            )
-            assert _throttle.refresh_cooldown_remaining(conn) is None
-        finally:
-            conn.close()
 
 
 class TestNoSharedRefresh:

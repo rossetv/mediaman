@@ -131,19 +131,6 @@ Bad: "A clerk finds a letter and must decide whether to open it." (that is the p
 Bad: "A gripping, must-see thriller you will love." (empty praise, nothing of the title)
 The good examples are invented. Copy their manner, not their words."""
 
-#: How a reason everyone sees is written.
-SHARED_WORDING = f"""How to write "reason":
-- One or two short sentences, at most 180 characters in total.
-- It is read by everyone, so it knows nothing of anyone's viewing. Say what sets this title apart from others of its kind, then, if there is room, what taste it suits.
-- Name no other movie or show.
-- Concrete and true of this title alone: its maker, setting, form, tone or situation. A sentence that would fit ten other titles is wrong.
-{_WORDING}
-- Never write "you", "your", "we" or "because".
-
-Good: "A heist told almost in real time, with no music and one location. Suits anyone who enjoys planning as much as action."
-Bad: "A gripping thriller expected to delight genre fans."
-The good example is invented. Copy its manner, not its words."""
-
 #: The first words of the instructions of every call.
 ROLE = "You are a media recommendation engine. Return only valid JSON."
 

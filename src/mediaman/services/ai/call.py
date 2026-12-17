@@ -13,12 +13,12 @@ from mediaman.services.ai.budget import AIPaused, paused_until
 from mediaman.services.ai.claude import ask_claude
 from mediaman.services.ai.models import EFFORT_DEFAULTS, EFFORT_LEVELS
 from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.client import OpenAIUnavailable, ask_openai, is_web_search_enabled
+from mediaman.services.openai.client import OpenAIUnavailable, ask_openai
 
-#: What a call is for. picks: recommendations; research: recommendations from a web search;
+#: What a call is for. picks: recommendations;
 #: answer: search's answer in a person's own words, streamed; phrases: search's suggestions;
 #: portrait: what one person's taste is, from their whole history.
-Job = Literal["picks", "research", "answer", "phrases", "portrait"]
+Job = Literal["picks", "answer", "phrases", "portrait"]
 
 #: Whether the chosen provider's key can be sent: "ok", "no_key" when none is set, or
 #: "refused" when the provider refused the key now set.
@@ -86,7 +86,7 @@ def key_state(conn: sqlite3.Connection | None, secret_key: str | None = None) ->
 
 def get_effort(conn: sqlite3.Connection | None, job: str, provider: str = DEFAULT_PROVIDER) -> str:
     """The thinking effort *provider* has saved for *job*; the job's default when none, or
-    one not known, is. Picks, research and portrait share a setting, as do answer and phrases."""
+    one not known, is. Picks and portrait share a setting, as do answer and phrases."""
     pair = "picks" if job in openai_client.MAIN_JOBS else "search"
     default = EFFORT_DEFAULTS[pair]
     if conn is None:
@@ -105,7 +105,6 @@ def ask(
     *,
     secret_key: str | None = None,
     schema: dict[str, object] | None = None,
-    web_search: bool = False,
     on_item: Callable[[dict[str, object]], None] | None = None,
     on_event: Callable[[], None] | None = None,
     read_seconds: float | None = None,
@@ -120,9 +119,7 @@ def ask(
     lists all its properties as required. The answer is an object whose ``items`` list is
     returned.
 
-    *web_search* asks for the web-search tool; it is used only when the web-search setting
-    is on too, since web pages can carry instructions to the model. With *on_item* and no
-    web search the answer is streamed: *on_item* is given each item as soon as it arrives,
+    With *on_item* the answer is streamed: *on_item* is given each item as soon as it arrives,
     and *on_event* is called at every event of the stream, so it may raise to end the call.
 
     *read_seconds* lets a call that is not streamed wait longer than usual for its answer; a
@@ -143,7 +140,6 @@ def ask(
     if seconds is not None and seconds < _LEAST_CALL_SECONDS:
         logger.info("No call made for %s: %.0f s were left for it", job, max(seconds, 0.0))
         raise AIUnavailable
-    web_search_active = web_search and is_web_search_enabled(conn)
     provider = get_provider(conn)
     effort = get_effort(conn, job, provider)
     if provider == "anthropic":
@@ -155,7 +151,6 @@ def ask(
             secret_key=secret_key,
             effort=effort,
             schema=schema,
-            web_search=web_search_active,
             on_item=on_item,
             on_event=on_event,
             seconds=seconds,
@@ -163,7 +158,6 @@ def ask(
     return ask_openai(
         prompt,
         conn,
-        web_search_active,
         secret_key=secret_key,
         kind=job,
         effort=effort,

@@ -12,7 +12,6 @@ from mediaman.services.openai.search_assist.taste import Taste
 
 SCHEMAS = {
     "personal picks": prompts._PERSONAL_SCHEMA,
-    "shared mix": mix.SHARED_SCHEMA,
     "personal mix": mix.PERSONAL_SCHEMA,
     "answer": answers.SCHEMA,
     "phrases": phrases.SCHEMA,
@@ -87,12 +86,6 @@ CALLS = {
         prompts._PERSONAL_SCHEMA,
         lambda mp: prompts.generate_personal(None, _person("Quillon Bay", "Fenwick")),
         lambda mp: prompts.generate_personal(None, _person("Marrow Lane")),
-    ),
-    "shared mix": (
-        "picks",
-        mix.SHARED_SCHEMA,
-        lambda mp: mix.choose_mix(_picks("Quillon Bay", "Fenwick", "Osk"), 2, None),
-        lambda mp: mix.choose_mix(_picks("Marrow Lane", "Tidewell"), 1, None),
     ),
     "personal mix": (
         "picks",
