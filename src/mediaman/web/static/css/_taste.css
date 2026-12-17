@@ -8,7 +8,7 @@
 .tp-sub > .txt { margin-left: 2px; }
 .tp .txt { position: relative; color: var(--accent-text); font: inherit; }
 @media (hover: hover) { .tp .txt:hover { text-decoration: underline; } }
-@media (pointer: coarse) { .tp .txt::after { content: ""; position: absolute; inset: -12px -4px; } }
+@media (pointer: coarse) { .tp .txt::after { content: ""; position: absolute; inset: 50% -4px auto; height: 44px; transform: translateY(-50%); } }
 
 /* A title: its poster, or its tinted stand-in (_watch.css's) with its name at the foot. */
 .tp-pp {
@@ -98,11 +98,18 @@ button.tp-got::after { content: ""; position: absolute; inset: -8px -2px; }
 .tp-mix__seg::after { content: ""; position: absolute; inset: -15px 0; }
 .tp-mix__seg.is-lit { transform: scaleY(1.45); background: var(--t1); }
 .tp-mix__key { display: flex; flex-wrap: wrap; gap: 2px 20px; margin: 10px 0 0; padding: 0; list-style: none; }
+.tp-mix__key > li { display: flex; min-width: 0; }
 .tp-mix__key button { position: relative; display: inline-flex; align-items: baseline; gap: 8px; max-width: 100%; padding: 5px 0; border-radius: var(--r-xs); font-size: 13px; line-height: 1.35; text-align: left; color: var(--t2); transition: color var(--dur-fast) var(--ease-out); }
 .tp-mix__key i { flex: none; align-self: center; width: 9px; height: 9px; border-radius: 3px; background: color-mix(in srgb, var(--t1) var(--o), var(--s2)); }
 .tp-mix__key b { flex: none; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
 .tp-mix__key button.is-lit { color: var(--t1); }
-@media (pointer: coarse) { .tp-mix__key button::after { content: ""; position: absolute; inset: -7px -6px; } }
+/* A finger's height each, so the key's lines stand a little apart on a touch screen; the bar's
+   own reach goes up, clear of the key. */
+@media (pointer: coarse) {
+  .tp-mix__seg::after { inset: -22px 0 -8px; }
+  .tp-mix__key { row-gap: 2px; }
+  .tp-mix__key button { min-height: 44px; padding-block: 13px; }
+}
 
 /* A style: how much of their watching it is, what they love in it, the titles that show it, and
    More and Less. */

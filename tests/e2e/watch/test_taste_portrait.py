@@ -229,3 +229,34 @@ def test_the_check_in_is_given_the_portrait_and_opened_from_its_button(
         assert page.evaluate("() => window.__opened") == 1
     finally:
         capture.close(page)
+
+
+# Each press of the view, brought to the middle of the screen, that a finger just inside 44px
+# around its centre, up, down, left or right, would miss. A hair short of 22px, as the browser
+# snaps a point to its device pixels.
+_MISSED = """() => {
+  const view = document.querySelector('.you-view.is-on');
+  const missed = [];
+  for (const b of view.querySelectorAll('button, a[href], [role="radio"]')) {
+    if (b.closest('[hidden], .tp-dock') || !b.getClientRects().length) continue;
+    b.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    for (const [dx, dy] of [[0, -21.25], [0, 21.25], [-21.25, 0], [21.25, 0]]) {
+      const at = document.elementFromPoint(x + dx, y + dy);
+      if (!at || !b.contains(at)) { missed.push(b.textContent.trim().slice(0, 40)); break; }
+    }
+  }
+  return missed;
+}"""
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_on_a_phone_every_press_of_the_portrait_takes_a_whole_finger(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "390", "amy", "/profile/taste", checkin=False)
+    try:
+        _shown(page)
+        assert page.evaluate(_MISSED) == []
+    finally:
+        capture.close(page)
