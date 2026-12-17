@@ -13,7 +13,7 @@ from tests.e2e.watch.test_sign_in_refused import arrival, open_logged
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 
-def _arrive_on_watch(context, page, watch_app: WatchApp) -> dict:
+def _sign_in_and_go(context, page, watch_app: WatchApp) -> None:
     """From the sign-in page, signed in, to Watch, as login.js does as a sign-in is sent: opt in,
     leave the note for Watch and go. The form itself would be held up by the attempt limit the
     refusals of other tests use. A page that leaves before it has drawn itself opted in starts no
@@ -40,6 +40,11 @@ def _arrive_on_watch(context, page, watch_app: WatchApp) -> dict:
             location.href = '/';
         }"""
     )
+
+
+def _arrive_on_watch(context, page, watch_app: WatchApp) -> dict:
+    """Signed in and on Watch, once the fade into it is over: how it came in."""
+    _sign_in_and_go(context, page, watch_app)
     page.wait_for_url(watch_app.url + "/")
     return arrival(page, "body:has(.watch-search)")
 
@@ -65,6 +70,30 @@ def test_leaving_watch_after_signing_in_for_a_page_not_opted_in_logs_no_error(
     page.wait_for_url(watch_app.url + leave)
     # Waited for by its title, as Watch has what arrival() waits on too.
     page.wait_for_function("(t) => document.title.startsWith(t)", arg=title)
+    arrival(page, "body")
+
+    assert logged == []
+    context.close()
+
+
+@pytest.mark.parametrize("after_ms", [0, 50, 150])
+def test_leaving_watch_while_it_still_fades_in_after_signing_in_logs_no_error(
+    browser, watch_app: WatchApp, after_ms
+):
+    context, page, logged = open_logged(browser)
+    # As a script that sends Watch on as it arrives would: it leaves while the fade in still plays.
+    context.add_init_script(
+        f"""
+        if (location.pathname === '/') {{
+            window.addEventListener('pagereveal', () => {{
+                setTimeout(() => {{ location.href = '/history'; }}, {after_ms});
+            }}, {{ once: true }});
+        }}"""
+    )
+
+    _sign_in_and_go(context, page, watch_app)
+    page.wait_for_url(watch_app.url + "/history")
+    page.wait_for_function("() => document.title.startsWith('History')")
     arrival(page, "body")
 
     assert logged == []

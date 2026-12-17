@@ -25,6 +25,14 @@
       if (e.viewTransition) e.viewTransition.finished.then(drop, drop);
       else drop();
     }, { once: true });
+    // Left while the fade into it still plays, the page is still opted in, and the move off it to
+    // a page that is not would log. The move off it is not this page's to fade, so it cuts.
+    window.addEventListener('pageswap', function (e) {
+      var t = e.viewTransition;
+      if (!t || d.adoptedStyleSheets.indexOf(sheet) === -1) return;
+      t.ready.catch(function () { /* skipped on purpose: WebKit would log it as unhandled */ });
+      t.skipTransition();
+    });
   }
 
   if (me && me.hasAttribute('data-on-request')) window.mmFadeIn = optIn;
