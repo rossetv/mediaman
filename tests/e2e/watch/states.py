@@ -1373,10 +1373,12 @@ def _taste(conn: sqlite3.Connection, world: World) -> None:
         ),
     }
     made = (_at(lib.NOW) - timedelta(days=2)).isoformat()
-    # She has looked it over, so the check-in on a new portrait does not open by itself.
+    # She has looked it over, so the check-in on a new portrait does not open by itself. The
+    # weekly scan made it.
     conn.execute(
         "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint,"
-        " with_history, note, note_at, seen_made_at) SELECT id, ?, ?, ?, 'e2e', 1, ?, ?, ?"
+        " with_history, note, note_at, seen_made_at, made_by)"
+        " SELECT id, ?, ?, ?, 'e2e', 1, ?, ?, ?, 'scan'"
         " FROM admin_users WHERE username = 'amy'",
         (json.dumps(portrait), portrait["summary"], made, "Less horror, please.", made, made),
     )
@@ -1427,11 +1429,13 @@ def _taste_held(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _taste_moved(conn: sqlite3.Connection, world: World) -> None:
-    """As taste, with amy's portrait made an hour ago over one she last looked over: coastal
-    drama was 52% and gentle comedy 20%, heists are new, and quiet thrillers have gone."""
+    """As taste, with amy's portrait made an hour ago at her asking, over one she last looked
+    over: coastal drama was 52% and gentle comedy 20%, heists are new, and quiet thrillers have
+    gone."""
     _taste(conn, world)
     conn.execute(
-        "UPDATE taste_portraits SET made_at = ?, seen_made_at = ?, prev_shares = ?",
+        "UPDATE taste_portraits SET made_by = 'person', made_at = ?, seen_made_at = ?,"
+        " prev_shares = ?",
         (
             (_at(lib.NOW) - timedelta(hours=1)).isoformat(),
             (_at(lib.NOW) - timedelta(days=9)).isoformat(),
