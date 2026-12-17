@@ -106,7 +106,7 @@
     var d = new Date(iso);
     if (isNaN(d)) return '';
     var days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(Date.now()).setHours(0, 0, 0, 0)) / 864e5);
-    if (days <= 0) return 'at ' + clock(d);
+    if (days <= 0) return 'today at ' + clock(d);
     if (days === 1) return 'tomorrow at ' + clock(d);
     return 'on ' + MM.dom.day(d) + ' at ' + clock(d);
   }
@@ -183,7 +183,8 @@
   function heldPicks(held) {
     if (held.reason === 'disabled' || held.reason === 'off') return 'New picks are switched off for now, so none are made from them yet.';
     var at = held.until ? when(held.until) : '';
-    return 'New picks can’t be made for you ' + (at ? 'until ' + at : 'right now') + ', so none are made from them yet.';
+    return at ? 'New picks can be made for you ' + at + ', so none are made from them yet.'
+      : 'New picks can’t be made for you right now, so none are made from them yet.';
   }
 
   function saidOf(c) { return c ? ico(c > 0 ? 'i-plus' : 'i-minus') + (c > 0 ? 'You asked for more' : 'You asked for less') : ''; }
@@ -308,7 +309,7 @@
       (answers.note ? '<span class="ck-got ck-got--note">' + ico('i-pencil') + '<span>Kept in your words</span></span>' : '') + '</div>' : '';
     var saved = answers.saved || {}, held = saved.held;
     var status = !got ? '' : saved.picks
-      ? '<p class="ck-upd is-working" role="status"><span class="ck-orb">' + ico('i-sparkles') + '</span><span><b>Making your first picks.</b> A minute or two. They land in Recommended on Watch.</span></p>'
+      ? '<p class="ck-upd is-working" role="status"><span class="ck-orb">' + ico('i-sparkles') + '</span><span><b>Making your picks.</b> A minute or two. They land in Recommended on Watch.</span></p>'
       : held ? '<p class="ck-upd is-held" role="status"><span class="ck-orb">' + ico('i-clock') + '</span><span><b>Your answers are kept.</b> ' + esc(heldPicks(held)) + '</span></p>'
         : '<p class="ck-text">Your picks use what you said from now.</p>';
     return {
@@ -638,7 +639,7 @@
     var mine = dlg;
     write('post', '/answers', { kinds: answers.kinds, nope: answers.nope, loved: answers.loved, note: answers.note }).then(function (r) {
       answers.saved = { answered: !!r.answered, picks: !!r.picks, held: r.held || null };
-      changed({ answered: answers.saved.answered, picks: answers.saved.picks });
+      changed({ answered: answers.saved.answered, picks: answers.saved.picks, held: answers.saved.held });
       if (dlg === mine) show(at + 1);
     }, function (err) {
       toast(MM.api.messageOf(err, 'Couldn’t save your answers. Try again in a moment.'));
@@ -911,9 +912,13 @@
       if (n.open) n.close();
       n.remove();
       if (MM.inertPage) MM.inertPage.release(n);
-      var back = [opener, document.querySelector('[data-discover-row="recommended"] .rec-line__taste'), document.querySelector('.profile-btn')].filter(function (b) {
+      // Answers can put the picks being made, or where they stand, in the invitation's place.
+      var rec = '[data-discover-row="recommended"]';
+      var back = [opener, document.querySelector(rec + ' .rec-line__taste'), document.querySelector(rec + ' .rec-ci__start'),
+        document.querySelector(rec + ':not([inert])'), document.querySelector('.profile-btn')].filter(function (b) {
         return b && b.isConnected && !b.closest('[inert]') && b.getClientRects().length;
       })[0];
+      if (back && back.matches(rec) && !back.hasAttribute('tabindex')) back.setAttribute('tabindex', '-1');
       if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       if (then) then();
     }, calm.matches ? 0 : OUT_MS);

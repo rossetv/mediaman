@@ -803,6 +803,33 @@ const scenarios = {
     return { comes: await at(3), never: await at(Infinity) };
   },
 
+  // Answers whose picks were held: the invitation gives way to where the picks stand, and a later
+  // visit's row says the same, today, tomorrow or on a day.
+  async heldAnswers() {
+    const send = (doc, name, detail) => (doc.listeners[name] || []).forEach((fn) => fn({ detail }));
+    const day = (days, h, m) => { const d = new Date(Date.now()); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d.toISOString(); };
+    const held = { reason: 'wait', until: day(1, 9, 0) };
+    const p = load({ items: [], batches: [], invite: { state: 'unknown' }, checkin: true });
+    await settle();
+    send(p.doc, 'mm:taste-changed', { answered: true, picks: false, held });
+    await settle();
+    send(p.doc, 'mm:taste-seen', { state: null });
+    await settle();
+    const row = rec(p.doc);
+    const out = { invitation: p.doc.querySelectorAll('.rec-ci').length, says: text(row.querySelector('.watch-row__note')),
+      offers: row.querySelectorAll('[data-taste-checkin]').map(text) };
+    const visit = async (h) => {
+      const v = load({ items: [], batches: [], invite: { state: 'held', held: h }, checkin: true });
+      await settle();
+      return [v.doc.querySelectorAll('.rec-ci, .rec-strip').length, text(rec(v.doc).querySelector('.watch-row__note'))];
+    };
+    out.today = await visit({ reason: 'wait', until: day(0, 23, 59) });
+    out.tomorrow = await visit(held);
+    out.later = await visit({ reason: 'daily_limit', until: day(3, 9, 0) });
+    out.off = await visit({ reason: 'off', until: null });
+    return out;
+  },
+
   // The tools of the row and every Refresh in it.
   async tools() {
     const at = async (opts) => {
@@ -1378,9 +1405,14 @@ const scenarios = {
       click(p.doc, p.doc.querySelector('[data-row-open="recommended"][href]'));
       await settle();
       await made.fetchPage('first');
-      return [made.empty.title, made.empty.text, made.empty.checkin || null];
+      // The grid draws the check-in's button with the data-taste-checkin the page acts on.
+      const go = build(p.doc, ['div', { class: 'grid-empty' }, ['button', { 'data-taste-checkin': '' }, made.empty.checkin || '']]);
+      p.doc.body.appendChild(go);
+      if (made.empty.checkin) click(p.doc, go.querySelector('button'));
+      return [made.empty.title, made.empty.text, made.empty.checkin || null, p.checkins.map((o) => o.from)];
     };
     return {
+      noTaste: await at({ mine: MINE.noKey }),
       noKey: await at({ mine: MINE.noKey, checkin: true }),
       few: await at({ mine: MINE.few, checkin: true }),
       invited: await at({ mine: MINE.noKey, checkin: true, invite: { state: 'unknown' } }),

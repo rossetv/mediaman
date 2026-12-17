@@ -450,7 +450,7 @@
   function recBody(payload) {
     if (recLoader) recLoader.stop();
     recLoader = null;
-    var body = payload.enabled ? strip(REC_TITLE, payload.items) : null;
+    var body = payload.enabled ? strip(REC_TITLE, byFit(payload.items || [])) : null;
     if (body) {
       recLoader = watch.rowsLoad.start(body, { title: REC_TITLE, next: payload.next_batch, fetchPage: olderPicks(payload) });
       return body;
@@ -472,8 +472,25 @@
     return said;
   }
 
-  /* What Recommended says with no picks, after "No picks yet", and whether it offers the check-in. */
+  /* When picks held back from the person may be made: today, tomorrow or on a day, at a time. */
+  function whenHeld(iso) {
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    var time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    var days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(Date.now()).setHours(0, 0, 0, 0)) / 864e5);
+    if (days <= 0) return 'today at ' + time;
+    if (days === 1) return 'tomorrow at ' + time;
+    return 'on ' + MM.dom.day(d) + ' at ' + time;
+  }
+
+  /* What Recommended says with no picks, after "No picks yet", and whether it offers the check-in.
+     Someone who answered the check-in while their picks were held is told where they stand. */
   function noPicks(payload) {
+    if (invite && invite.state === 'held') {
+      var held = invite.held || {};
+      var at = held.reason === 'off' || held.reason === 'disabled' || !held.until ? '' : whenHeld(held.until);
+      return { text: 'Your answers are kept. ' + (at ? 'New picks can be made for you ' + at + '.' : 'New picks can’t be made for you just now.') };
+    }
     if (!payload.my_refresh || payload.my_refresh.reason !== 'not_enough_plays') {
       return { text: 'Play a few titles, or tell mediaman what you like.' };
     }
@@ -603,6 +620,8 @@
           empty.title = 'No picks yet';
           empty.text = none.text;
           if (none.checkin || (invite && invite.state === 'unknown' && window.MMTaste)) empty.checkin = 'Get to know you';
+          // As the home's row has What you like beside its words.
+          else if (window.MMTaste) empty.checkin = WHAT_YOU_LIKE;
         }
         var top = payload.batch ? bestFits(payload) : [];
         var all = payload.batch ? listed(payload).slice(0, PICKS_MOST) : [];
@@ -629,12 +648,17 @@
      those with no rank after in the order they come. Never the visit's spotlight first, which
      changes at each visit: the row's order holds from one to the next. */
   function bestFits(payload) {
-    var items = (payload.items || []).filter(function (i) { return PICK_RE.test(i.pick_ref || ''); });
+    return byFit((payload.items || []).filter(function (i) { return PICK_RE.test(i.pick_ref || ''); })).slice(0, TOP_MOST);
+  }
+
+  /* *items* by the rank of fit the server gives each, those with none after in the order they
+     come: the home's row and Recommended's page put the picks in one order. */
+  function byFit(items) {
     return items.map(function (item, i) {
       var fit = Number.isInteger(item.fit) && item.fit > 0 ? item.fit : Infinity;
       return { item: item, fit: fit, i: i };
     }).sort(function (a, b) { return (a.fit === b.fit ? 0 : a.fit - b.fit) || a.i - b.i; })
-      .slice(0, TOP_MOST).map(function (x) { return x.item; });
+      .map(function (x) { return x.item; });
   }
 
   /* Where the top picks stand over the grid: drawn at once when they are known, else their room
@@ -934,9 +958,10 @@
 
   /* ── The check-in, in Recommended's place ── */
 
-  var invite = null; // page_data.taste_invite: { state: 'unknown' | 'moved' | null }
+  var invite = null; // page_data.taste_invite: { state: 'unknown' | 'held' | 'moved' | null, held }
+  var WHAT_YOU_LIKE = 'What you like';
 
-  function checkIn() { if (window.MMTaste) window.MMTaste.openCheckin({ from: 'invite' }); }
+  function checkIn(from) { if (window.MMTaste) window.MMTaste.openCheckin({ from: from || 'invite' }); }
 
   /* For someone mediaman does not know yet and who has no picks: the invitation, where their
      picks will be. *fan*: the addresses of a few posters to fan behind it. */
@@ -1301,7 +1326,9 @@
     }
     var own = target.closest('[data-own-refresh]');
     if (own) refreshOwn(own);
-    if (target.closest('[data-taste-checkin]')) checkIn();
+    var ck = target.closest('[data-taste-checkin]');
+    // Recommended's page with no picks offers What you like as the home's row does, not the invitation.
+    if (ck) checkIn(ck.closest('.grid-empty') && ck.textContent === WHAT_YOU_LIKE ? 'link' : 'invite');
     var later = target.closest('[data-taste-later]');
     if (later) putAside(later);
     var x = target.closest('[data-strip-x]');
@@ -1310,7 +1337,8 @@
 
   /* The check-in is over: what asked for it goes. */
   document.addEventListener('mm:taste-seen', function () {
-    invite = null;
+    // Where picks from the answers stand stays said until they come.
+    if (!invite || invite.state !== 'held') invite = null;
     toArray(document.querySelectorAll('.rec-strip')).forEach(function (n) { n.remove(); });
   });
 
@@ -1321,7 +1349,7 @@
     if (!old) return;
     visiting = null;
     visit().then(function (payload) {
-      if (old.classList.contains('rec-ci') && !(payload.items || []).length) return;
+      if (old.classList.contains('rec-ci') && !(payload.items || []).length && !(invite && invite.state === 'held')) return;
       var section = recSection(payload);
       if (!section || !old.isConnected) return;
       core.swap(old, section);
@@ -1378,6 +1406,9 @@
 
   document.addEventListener('mm:taste-changed', function (e) {
     if (invite && invite.state === 'unknown') invite = { state: null };
+    // Answered, the invitation and the strip are done with; held, the row says where picks stand.
+    if (e.detail && e.detail.held) invite = { state: 'held', held: e.detail.held };
+    else if (e.detail && e.detail.answered) invite = { state: null };
     var picks = !!(e.detail && e.detail.picks);
     var ci = document.querySelector('.rec-ci');
     if (picks && ci) {

@@ -126,9 +126,11 @@ def test_recommended_opened_with_no_picks_says_what_the_home_row_says() -> None:
     out = _run("gridNoPicks")
     played = "Play a few titles, or tell mediaman what you like."
     told = "Tell mediaman what you like, and your own start here."
-    assert out["noKey"] == ["No picks yet", played, None]
-    assert out["few"] == ["No picks yet", told, "Get to know you"]
-    assert out["invited"] == ["No picks yet", played, "Get to know you"]
+    # Where no check-in is offered, What you like is, as beside the home row's words.
+    assert out["noTaste"] == ["No picks yet", played, None, []]
+    assert out["noKey"] == ["No picks yet", played, "What you like", ["link"]]
+    assert out["few"] == ["No picks yet", told, "Get to know you", ["invite"]]
+    assert out["invited"] == ["No picks yet", played, "Get to know you", ["invite"]]
 
 
 def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_seen() -> None:
@@ -207,6 +209,30 @@ def test_answers_from_the_invitation_show_picks_being_made_until_they_come() -> 
     assert sum(waits) <= 10 * 60 * 1000
     assert never["asked"] == len(waits)
     assert never["after"] != "making"
+
+
+def test_answers_whose_picks_were_held_say_where_they_stand_in_the_invitation_s_place() -> None:
+    out = _run("heldAnswers")
+    tomorrow = (
+        "No picks yet. Your answers are kept. New picks can be made for you tomorrow at 09:00."
+    )
+    assert (out["invitation"], out["says"], out["offers"]) == (0, tomorrow, [])
+    # Each later visit: no invitation and no strip, and the day said as people say it.
+    assert out["tomorrow"] == [0, tomorrow]
+    assert out["today"] == [
+        0,
+        "No picks yet. Your answers are kept. New picks can be made for you today at 23:59.",
+    ]
+    assert out["later"][0] == 0
+    assert re.fullmatch(
+        r"No picks yet\. Your answers are kept\. New picks can be made for you on \d{1,2}"
+        r" [A-Z][a-z]{2}( \d{4})? at 09:00\.",
+        out["later"][1],
+    )
+    assert out["off"] == [
+        0,
+        "No picks yet. Your answers are kept. New picks can’t be made for you just now.",
+    ]
 
 
 def test_the_row_has_one_refresh_the_person_s_own_for_everyone_and_no_menu_of_batches() -> None:
@@ -733,8 +759,9 @@ def test_the_top_picks_go_by_fit_alone_so_a_visit_never_reorders_them() -> None:
     out = _run("spotlight")
     # The page's first ask is the visit, and the row and the grid share it.
     assert out["visits"] == 1
-    assert out["row"] == ["pick-1", "pick-2", "pick-3", "pick-4"]
-    # The visit's spotlight (pick-2) takes no place of its own: the best fit leads.
+    # The visit's spotlight (pick-2) takes no place of its own: the best fit leads, in the home's
+    # row as over the grid, and one with no rank comes last.
+    assert out["row"] == ["pick-3", "pick-2", "pick-1", "pick-4"]
     assert out["top"] == ["pick-3", "pick-2", "pick-1", "pick-4"]
     assert (out["ranks"], out["first"]) == (["Number 1", "Number 2", "Number 3", "Number 4"], 1)
     # The grid holds them all: how many the top row shows changes with the width.
@@ -751,4 +778,4 @@ def test_the_top_picks_go_by_fit_alone_so_a_visit_never_reorders_them() -> None:
 
 
 def test_a_pick_made_since_the_last_visit_says_new_on_its_poster() -> None:
-    assert _run("spotlight")["fresh"] == ["New", "New", "", ""]
+    assert _run("spotlight")["fresh"] == ["", "New", "New", ""]

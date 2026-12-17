@@ -10,6 +10,7 @@ mediaman's answers to a message are stood in for by a route, so no model is aske
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -44,8 +45,17 @@ MISSED = """(within) => {
 }"""
 
 
-def context(browser: Any, app: WatchApp, size: str, *, who: str = "amy", reduced: bool = True):
-    """A signed-in browser context at one of SIZES, on the app's clock."""
+def context(
+    browser: Any,
+    app: WatchApp,
+    size: str,
+    *,
+    who: str = "amy",
+    reduced: bool = True,
+    zone: str | None = None,
+):
+    """A signed-in browser context at one of SIZES, on the app's clock; in time *zone* when
+    given, else the machine's."""
     width, height = SIZES[size]
     phone = width < 500
     options: dict[str, Any] = {
@@ -56,6 +66,8 @@ def context(browser: Any, app: WatchApp, size: str, *, who: str = "amy", reduced
     }
     if phone and browser.browser_type.name == "chromium":
         options["is_mobile"] = True
+    if zone:
+        options["timezone_id"] = zone
     ctx = browser.new_context(**options)
     ctx.clock.install(time=datetime.fromisoformat(lib.NOW))
     ctx.add_cookies([{"name": "session_token", "value": app.token(who), "url": app.url}])
@@ -502,6 +514,9 @@ def test_a_portrait_newer_than_the_one_walked_through_is_left_unseen(
     browser: Any, watch_state: WatchApp
 ) -> None:
     made_at = _portrait(watch_state)["portrait"]["made_at"]
+    # Played too little for the moved strip, which reads the portrait too: only the check-in does.
+    with taste_data.db(watch_state) as conn:
+        conn.execute("DELETE FROM played_titles WHERE username = 'amy'")
     reads = {"n": 0}
 
     def portrait(route: Any) -> None:
@@ -739,6 +754,8 @@ def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_wai
         expect(page.locator(_DIALOG)).to_have_count(0)
         expect(page.locator(".ui-toast")).to_contain_text("It waits here, in Recommended.")
         expect(page.locator(".rec-ci")).to_be_visible()
+        # The keyboard is left where it waits, not at the top of the page.
+        expect(page.locator(".rec-ci__start")).to_be_focused()
         assert _invite(watch_state) == (_invite(watch_state)[0], None)
         assert _invite(watch_state)[0] is not None
 
@@ -776,11 +793,20 @@ def test_a_portrait_from_too_few_plays_gets_the_cards_from_the_invitation_and_it
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize(
+    ("hours", "said"),
+    [
+        (3, "New picks can be made for you today at 15:00, so none are made from them yet."),
+        (21, "New picks can be made for you tomorrow at 09:00, so none are made from them yet."),
+        (69, "New picks can be made for you on 15 Dec at 09:00, so none are made from them yet."),
+    ],
+)
 def test_answers_that_make_no_picks_now_say_so_and_until_when(
-    browser: Any, watch_state: WatchApp
+    browser: Any, watch_state: WatchApp, hours: int, said: str
 ) -> None:
+    until = (datetime.fromisoformat(lib.NOW) + timedelta(hours=hours)).isoformat()
     _unknown_without_picks(watch_state)
-    page = context(browser, watch_state, "1440").new_page()
+    page = context(browser, watch_state, "1440", zone="UTC").new_page()
     page.route("**/api/account/taste/know", lambda route: route.fulfill(json=_KNOW))
     page.route(
         "**/api/account/taste/answers",
@@ -789,7 +815,7 @@ def test_answers_that_make_no_picks_now_say_so_and_until_when(
                 "ok": True,
                 "answered": True,
                 "picks": False,
-                "held": {"reason": "wait", "until": _TOMORROW_9},
+                "held": {"reason": "wait", "until": until},
             }
         ),
     )
@@ -804,8 +830,8 @@ def test_answers_that_make_no_picks_now_say_so_and_until_when(
             dialog.get_by_role("button", name="Next").click()
         dialog.get_by_role("button", name="Finish").click()
         status = dialog.locator(".ck-upd")
-        expect(status).to_contain_text("can’t be made for you until tomorrow at")
-        expect(status).not_to_contain_text("Making your first picks")
+        expect(status).to_have_text(f"Your answers are kept. {said}".replace(" Dec", "\u00a0Dec"))
+        expect(status).not_to_contain_text("Making your")
         expect(dialog.get_by_role("button", name="See your picks")).to_be_hidden()
     finally:
         capture.close(page)
@@ -843,7 +869,7 @@ def test_the_cards_ask_what_they_put_on_loved_and_would_skip_and_send_it_once(
         dialog.get_by_role("textbox", name="In your words").fill("Anything set at sea.")
         missed = page.evaluate(MISSED, ".ck-step") if size == "402" else []
         dialog.get_by_role("button", name="Finish").click()
-        expect(dialog.locator(".ck-upd")).to_contain_text("Making your first picks.")
+        expect(dialog.locator(".ck-upd")).to_contain_text("Making your picks.")
         assert sent == [
             {
                 "kinds": ["Comedy"],
@@ -911,7 +937,7 @@ def test_answers_sent_to_the_server_are_kept_and_make_the_first_picks(
             dialog.get_by_role("button", name="Next").click()
         dialog.get_by_role("textbox", name="In your words").fill("Anything set at sea.")
         dialog.get_by_role("button", name="Finish").click()
-        expect(dialog.locator(".ck-upd")).to_contain_text("Making your first picks.")
+        expect(dialog.locator(".ck-upd")).to_contain_text("Making your picks.")
         made = []
         for _ in range(50):
             with taste_data.db(watch_state) as conn:
@@ -950,6 +976,43 @@ def test_not_now_on_the_home_invitation_puts_it_away_and_it_stays_away(
         _watch(page, watch_state)
         expect(page.locator('[data-discover-row="recommended"]')).to_be_attached(timeout=8000)
         expect(page.locator(".rec-ci")).to_have_count(0)
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("held", [False, True])
+def test_answered_from_the_invitation_the_focus_goes_to_recommended_where_it_stood(
+    browser: Any, watch_state: WatchApp, held: bool
+) -> None:
+    _unknown_without_picks(watch_state)
+    page = context(browser, watch_state, "1440").new_page()
+    page.route("**/api/account/taste/know", lambda route: route.fulfill(json=_KNOW))
+    answered = {"ok": True, "answered": True, "picks": not held, "held": None}
+    if held:
+        answered["held"] = {"reason": "wait", "until": _TOMORROW_9}
+    page.route("**/api/account/taste/answers", lambda route: route.fulfill(json=answered))
+    try:
+        _watch(page, watch_state)
+        page.locator(".rec-ci [data-taste-checkin]").click(timeout=8000)
+        dialog = page.locator(_DIALOG)
+        dialog.get_by_role("button", name="Start").click(timeout=8000)
+        dialog.get_by_role("group", name="What you put on").get_by_role(
+            "button", name="Comedy"
+        ).click()
+        while not dialog.get_by_role("textbox", name="In your words").is_visible():
+            dialog.get_by_role("button", name="Next").click()
+        dialog.get_by_role("button", name="Finish").click()
+        dialog.get_by_role("button", name="Done").click()
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        row = page.locator('[data-discover-row="recommended"]:not([inert])')
+        expect(page.locator(".rec-ci")).to_have_count(0)
+        # The row, or its What you like where it has one: never the top of the page.
+        expect(page.locator('[data-discover-row="recommended"]:focus-within')).to_have_count(1)
+        if held:
+            expect(row).to_contain_text("Your answers are kept.")
+        else:
+            expect(row).to_have_class(re.compile(r"\brec-making\b"))
     finally:
         capture.close(page)
 

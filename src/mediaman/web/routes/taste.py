@@ -512,15 +512,34 @@ def _invite_row(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
     return row
 
 
+def _answered_cards(conn: sqlite3.Connection, user_id: int, stored: Stored) -> bool:
+    """Whether the person answered the cards that get to know them: a kind or a loved title
+    they pressed, or, with no portrait yet, words of their own."""
+    kinds = {slug(k) for k in KINDS}
+    if any(c.key in kinds or c.key.startswith(_LOVED_KEY) for c in read_choices(conn, user_id)):
+        return True
+    return stored.portrait is None and bool(stored.note.strip())
+
+
+def _picks_held(conn: sqlite3.Connection, username: str, now: datetime) -> RefreshState:
+    """Whether picks may be made for the person now: a reason of "disabled", "off", "wait" or
+    "daily_limit" says why not, "running" that some are being made."""
+    if not get_bool_setting(conn, "suggestions_enabled", default=True):
+        return RefreshState("disabled")
+    return refresh_state(conn, username, now)
+
+
 def taste_invite(
     conn: sqlite3.Connection, user_id: int, secret_key: str | None = None
 ) -> dict[str, object]:
     """What Watch says to the person of their taste. ``state`` "unknown": mediaman has no
-    portrait of them, or fewer than five titles they played; "moved": a scan rewrote their
-    portrait since they last looked it over; else None, as when the AI is switched off, has no
-    key that works (checked when *secret_key* is given) or its month's spending is used, or
-    they put the invitation aside lately. ``auto_open``: the check-in opens by itself for
-    someone with no portrait and too few plays for picks, which it does once only."""
+    portrait of them, or fewer than five titles they played, and they have not answered the
+    cards; "held": they answered them, but picks may not be made for them yet, which ``held``
+    says ({reason, until}); "moved": a scan rewrote their portrait since they last looked it
+    over; else None, as when the AI is switched off, has no key that works (checked when
+    *secret_key* is given) or its month's spending is used, or they put the invitation aside
+    lately. ``auto_open``: the check-in opens by itself for someone with no portrait and too
+    few plays for picks, which it does once only."""
     row = _invite_row(conn, user_id)
     now = now_utc()
     if (
@@ -533,6 +552,12 @@ def taste_invite(
     username = row["username"]
     stored = read_portrait(conn, username)
     if stored.portrait is None or not personal.has_enough_plays(conn, username):
+        if _answered_cards(conn, user_id, stored):
+            state = _picks_held(conn, username, now)
+            if state.reason in (None, "running"):
+                return {"state": None, "auto_open": False}
+            held = {"reason": state.reason, "until": state.next_available_at}
+            return {"state": "held", "auto_open": False, "held": held}
         later = row["taste_invite_later_until"]
         until = parse_iso_strict_utc(later) if later else None
         if until is not None and until > now:
@@ -696,11 +721,7 @@ def api_taste_answers(
     answered = bool(kinds or nope or loved or note)
     picks, held = False, None
     if answered and not personal.has_enough_plays(conn, username) and not _ai_off(request, conn):
-        state = (
-            RefreshState("disabled")
-            if not get_bool_setting(conn, "suggestions_enabled", default=True)
-            else refresh_state(conn, username, now)
-        )
+        state = _picks_held(conn, username, now)
         if state.reason in (None, "running"):
             picks = True
         else:

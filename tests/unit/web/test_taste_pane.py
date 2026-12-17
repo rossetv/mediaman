@@ -749,6 +749,66 @@ def test_with_no_ai_to_answer_nobody_is_invited(app, authed_client, conn, monkey
     assert invite == {"state": None, "auto_open": False}
 
 
+@pytest.mark.parametrize(
+    ("portrait", "answer"),
+    [(False, "kind"), (False, "loved"), (False, "words"), (True, "kind"), (True, "loved")],
+)
+def test_someone_who_answered_the_cards_is_not_invited_again(
+    app, authed_client, conn, portrait, answer
+):
+    authed_client(app, conn, username="amy")
+    uid = _uid(conn, "amy")
+    if portrait:
+        _give_portrait(conn, "amy")
+    _plays(conn, "amy", 2)
+    if answer == "kind":
+        set_choice(conn, uid, "comedy", "Comedy", (), 1, now_utc())
+    elif answer == "loved":
+        set_choice(conn, uid, "loved-movie-3", "Like Film 3", (), 1, now_utc())
+    else:
+        conn.execute(
+            "INSERT INTO taste_portraits (user_id, note) VALUES (?, 'Anything set at sea')",
+            (uid,),
+        )
+        conn.commit()
+
+    assert taste_route.taste_invite(conn, uid) == {"state": None, "auto_open": False}
+
+
+@pytest.mark.parametrize(
+    ("settings", "earlier", "reason", "until"),
+    [
+        ({"suggestions_enabled": "false"}, False, "disabled", False),
+        ({"ai_refreshes_per_day": "0"}, False, "off", False),
+        ({}, True, "wait", True),
+    ],
+)
+def test_someone_whose_picks_from_their_answers_were_held_is_told_so_not_invited(
+    app, authed_client, conn, settings, earlier, reason, until
+):
+    authed_client(app, conn, username="amy")
+    uid = _uid(conn, "amy")
+    if settings:
+        insert_settings(conn, **settings)
+    if earlier:
+        at = (now_utc() - timedelta(hours=1)).isoformat()
+        conn.execute(
+            "INSERT INTO user_pick_runs (username, requested_by, started_at, finished_at, status)"
+            " VALUES ('amy', 'person', ?, ?, 'done')",
+            (at, at),
+        )
+    set_choice(conn, uid, "comedy", "Comedy", (), 1, now_utc())
+
+    invite = taste_route.taste_invite(conn, uid)
+
+    assert (invite["state"], invite["auto_open"], invite["held"]["reason"]) == (
+        "held",
+        False,
+        reason,
+    )
+    assert (invite["held"]["until"] is not None) is until
+
+
 def test_a_way_of_saying_what_the_invitation_did_that_is_not_one_is_refused(
     app, authed_client, conn
 ):
