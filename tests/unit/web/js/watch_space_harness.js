@@ -513,7 +513,7 @@ const scenarios = {
     s.evicted.groups.unshift({ day: '2026-12-12', at: '2026-12-12T12:13:00+00:00', for_title: 'Brightwater · Season 2', keep_free_disk: null, size_bytes: 11 * GB, count: 1,
       items: [evictedRow(30, 'Dockside · Season 2', 11, '2026-12-12T12:13:00+00:00', { kind: 'tv', redownload: { title: 'Dockside · Season 2', tvdb_id: 7, season_number: 2 } })] });
     await p.refresh();
-    const mid = { line: p.line('/media/tv'), notice: p.notices('reclaimable'), count: p.text('#space-tab-evicted .space-tab__count') };
+    const mid = { line: p.line('/media/tv'), notice: p.notices('reclaimable'), rawNotice: p.all('#space-reclaimable .space-notice').filter((n) => !n.inert).map((n) => n.textContent), count: p.text('#space-tab-evicted .space-tab__count') };
     s.stats.notices = [];
     await p.refresh();
     const done = p.notices('reclaimable');

@@ -105,11 +105,11 @@
   function size(n) {
     var gb = (n || 0) / GIB;
     var tb = gb / 1024;
-    if (tb >= 1000) return fig(tb / 1024) + ' PB';
-    if (gb >= 1000) return fig(tb) + ' TB';
-    if (gb >= 100) return Math.round(gb) + ' GB';
+    if (tb >= 1000) return fig(tb / 1024) + '\u00a0PB';
+    if (gb >= 1000) return fig(tb) + '\u00a0TB';
+    if (gb >= 100) return Math.round(gb) + '\u00a0GB';
     var r = Math.round(gb * 10) / 10;
-    return n > 0 && !r ? '<0.1 GB' : r + ' GB';
+    return n > 0 && !r ? '<0.1\u00a0GB' : r + '\u00a0GB';
   }
 
   /* The bytes a written size stands for, so a part can be taken off the total as it reads. */
@@ -320,14 +320,14 @@
     var t0 = performance.now();
     var ms = 700;
     var u = unitOf(bytes);
-    var two = u.name !== 'GB' && /\.\d\d /.test(size(bytes));
+    var two = u.name !== 'GB' && /\.\d\d\s/.test(size(bytes));
     // Where size() moves up to this unit.
     var floor = (u.name === 'PB' ? 1000 * 1024 : 1000) * GIB;
     (function step(now) {
       var k = Math.min(1, (now - t0) / ms);
       var v = from + (bytes - from) * (1 - Math.pow(1 - k, 3));
       // A figure that ends with two decimals keeps two while it runs, so it does not twitch.
-      node.textContent = k >= 1 ? size(bytes) : two && v >= floor ? (v / u.div).toFixed(2) + ' ' + u.name : (v > 0 && !Math.round(v / GIB * 10) ? '0 GB' : size(v));
+      node.textContent = k >= 1 ? size(bytes) : two && v >= floor ? (v / u.div).toFixed(2) + '\u00a0' + u.name : (v > 0 && !Math.round(v / GIB * 10) ? '0\u00a0GB' : size(v));
       node.__run = k < 1 ? requestAnimationFrame(step) : null;
     })(t0);
   }
@@ -1242,7 +1242,7 @@
   }
 
   function progressWords(n) {
-    return n.evicted ? 'Evicted ' + plural(n.evicted, 'title') + ' · ' + size(n.freed_bytes) + ' freed · ' + size(n.need_bytes) + ' needed'
+    return n.evicted ? 'Evicted ' + plural(n.evicted, 'title') + '\u00a0·\u00a0' + size(n.freed_bytes) + ' freed\u00a0·\u00a0' + size(n.need_bytes) + ' needed'
       : 'Evicting the longest untouched first.';
   }
 
@@ -1709,7 +1709,7 @@
     var kind = stats.storage.kinds[k];
     if (k === 'other') return 'Not part of any title';
     if (!kind.titles) return 'No ' + KINDS[k].unit + 's yet';
-    return plural(kind.titles, KINDS[k].unit) + (kind.kept ? ' · ' + kind.kept + ' kept' : '');
+    return plural(kind.titles, KINDS[k].unit) + (kind.kept ? '\u00a0·\u00a0' + kind.kept + ' kept' : '');
   }
 
   function roomWords(k) {
@@ -2329,7 +2329,7 @@
   function kindFigure(k) {
     Z.figKind.className = 'space-fig__one space-c--' + (k === 'movie' ? 'movies' : k) + (Z.figKind.classList.contains('is-on') ? ' is-on' : '');
     var kind = stats.storage.kinds[k];
-    var line = k === 'other' ? 'Not part of any title · none of it is reclaimable' : subOf(k) + ' · ' + roomWords(k);
+    var line = k === 'other' ? 'Not part of any title\u00a0·\u00a0none of it is reclaimable' : subOf(k) + '\u00a0·\u00a0' + roomWords(k);
     Z.kindN.__bytes = kind.size_bytes;
     [[Z.kindN, size(kind.size_bytes)], [Z.kindName, KINDS[k].name], [Z.kindLine, line]].forEach(function (x) {
       if (x[0].textContent !== x[1]) { x[0].textContent = x[1]; x[0].__said = x[1]; }
@@ -2523,11 +2523,11 @@
   function diskWords(d, strong) {
     var box = el('span');
     var line = size(d.free_bytes) + ' free';
-    if (d.held_by === 'limit') return line + ' · eviction held for today';
-    if (d.held_by) return line + ' · eviction stopped';
-    if (!d.reclaimable_bytes) return line + ' · nothing reclaimable';
-    if (idle()) return line + ' · ' + size(d.reclaimable_bytes) + ' would be reclaimable';
-    add(box, text(line + ' · '), el(strong ? 'b' : 'span', '', size(d.reclaimable_bytes)), text(' reclaimable'));
+    if (d.held_by === 'limit') return line + '\u00a0·\u00a0eviction held for today';
+    if (d.held_by) return line + '\u00a0·\u00a0eviction stopped';
+    if (!d.reclaimable_bytes) return line + '\u00a0·\u00a0nothing reclaimable';
+    if (idle()) return line + '\u00a0·\u00a0' + size(d.reclaimable_bytes) + ' would be reclaimable';
+    add(box, text(line + '\u00a0·\u00a0'), el(strong ? 'b' : 'span', '', size(d.reclaimable_bytes)), text(' reclaimable'));
     return box;
   }
 
@@ -2562,7 +2562,7 @@
     if (!c) return;
     countTo(c, recl.summary.bytes);
     say(small.querySelector('[data-n]'), String(recl.summary.titles));
-    small.lastChild.textContent = (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first';
+    small.lastChild.textContent = (recl.summary.titles === 1 ? ' title' : ' titles') + '\u00a0·\u00a0the longest untouched is evicted first';
   }
 
   function drawReclaimable() {
@@ -2580,7 +2580,7 @@
       n.setAttribute('data-n', '');
       var c = el('span', 'space-count', size(recl.summary.bytes));
       c.__bytes = recl.summary.bytes;
-      add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + ' · the longest untouched is evicted first'));
+      add(small, c, text(' in '), n, el('span', '', (recl.summary.titles === 1 ? ' title' : ' titles') + '\u00a0·\u00a0the longest untouched is evicted first'));
     } else {
       small.textContent = 'Nothing is reclaimable now';
     }
@@ -2622,7 +2622,7 @@
   function whenWords(it) {
     if (it.after_season !== null && it.after_season !== undefined) return 'Goes after season ' + it.after_season;
     if (it.last_watched_at) return 'Watched ' + ago(it.last_watched_at);
-    return 'Never watched' + (it.added_at ? ' · added ' + ago(it.added_at) : '');
+    return 'Never watched' + (it.added_at ? '\u00a0·\u00a0added ' + ago(it.added_at) : '');
   }
 
   function lineRow(it) {
@@ -2634,7 +2634,7 @@
     var w = el('span', '', whenWords(it));
     add(when, MM.dom.icon('i-clock-regular'), w);
     add(words, titleLink(el(it.ref ? 'a' : 'span', 'space-item__title', nbTitle(name)), it.ref, it.show_title || name), when,
-      el('small', '', (KIND_WORD[it.kind] || 'TV') + ' · ' + size(it.size_bytes)));
+      el('small', '', (KIND_WORD[it.kind] || 'TV') + '\u00a0·\u00a0' + size(it.size_bytes)));
     var keep = el('button', 'watch-keep');
     keep.type = 'button';
     keep.setAttribute('data-space-keep', it.media_item_id);
@@ -2656,11 +2656,11 @@
     var when = el('small', 'space-item__when');
     var w = el('span');
     add(w, el('span', 'space-tag space-tag--not', it.status === 'unchecked' ? WHY.unchecked : whyWords(it.reason, it.kind)));
-    if (it.copy_found_at || it.reason === 'none_found') w.append(text(' · Checked ' + ago(it.copy_found_at || it.untouched_at || it.added_at)));
+    if (it.copy_found_at || it.reason === 'none_found') w.append(text('\u00a0·\u00a0Checked ' + ago(it.copy_found_at || it.untouched_at || it.added_at)));
     add(when, MM.dom.icon('i-lock'), w);
     var name = it.title;
     add(words, titleLink(el(it.ref ? 'a' : 'span', 'space-item__title', nbTitle(name)), it.ref, it.show_title || name), when,
-      el('small', '', (KIND_WORD[it.kind] || 'TV') + ' · ' + size(it.size_bytes)));
+      el('small', '', (KIND_WORD[it.kind] || 'TV') + '\u00a0·\u00a0' + size(it.size_bytes)));
     return add(li, poster(it.poster_url, it), words, el('span', 'space-quiet', 'Skipped'));
   }
 
@@ -2898,7 +2898,7 @@
     var rows = allRows();
     if (!rows.length) return 'Nothing in the last ' + evicted.days + ' days';
     var bytes = rows.reduce(function (n, it) { return n + (it.size_bytes || 0); }, 0);
-    return plural(rows.length, 'title') + ' in the last ' + evicted.days + ' days · ' + size(bytes);
+    return plural(rows.length, 'title') + ' in the last ' + evicted.days + ' days\u00a0·\u00a0' + size(bytes);
   }
 
   /* The rows to show: the server's, and those on their way back it no longer lists. */
@@ -2955,7 +2955,7 @@
     var h = el('h3', 'space-group');
     h.setAttribute('data-group-head', groupKey(g));
     var s = el('span');
-    add(s, el('b', '', whenOf(g.at)), text(groupWords(g) ? ' · ' + nbTitle(groupWords(g)) : ''));
+    add(s, el('b', '', whenOf(g.at)), text(groupWords(g) ? '\u00a0·\u00a0' + nbTitle(groupWords(g)) : ''));
     var sz = el('small', '', size(g.items.reduce(function (n, it) { return n + (it.size_bytes || 0); }, 0)));
     return add(h, s, sz);
   }
@@ -2973,7 +2973,7 @@
     var mini = poster(it.poster_url, it);
     var words = el('div', 'space-item__text');
     var when = el('small', 'space-item__when');
-    when.append(el('span', '', (KIND_WORD[it.kind] || 'TV') + ' · ' + size(it.size_bytes)));
+    when.append(el('span', '', (KIND_WORD[it.kind] || 'TV') + '\u00a0·\u00a0' + size(it.size_bytes)));
     add(words, el('span', 'space-item__title', nbTitle(name)), when, lastLine(it) ? el('small', '', lastLine(it)) : null);
     add(li, mini, words);
     art(mini);
