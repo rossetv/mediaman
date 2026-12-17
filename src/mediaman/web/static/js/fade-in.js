@@ -18,7 +18,15 @@
       sheet.replaceSync('@view-transition { navigation: auto; }');
       d.adoptedStyleSheets = d.adoptedStyleSheets.concat(sheet);
     } catch (e) { return; /* no sheets made in script: the page cuts in */ }
+    // Once a move off the page has begun, the opt-in stays: Chromium readies the move's fade before
+    // pageswap, and the opt-in going in between aborts it with an error nobody can catch. The fade
+    // into the page ends as that move starts, so the drop would land just there.
+    var leaving = false;
+    function leave() { leaving = true; }
+    window.addEventListener('beforeunload', leave);
     function drop() {
+      window.removeEventListener('beforeunload', leave);
+      if (leaving) return;
       d.adoptedStyleSheets = d.adoptedStyleSheets.filter(function (s) { return s !== sheet; });
     }
     window.addEventListener('pagereveal', function (e) {

@@ -76,7 +76,7 @@ def test_leaving_watch_after_signing_in_for_a_page_not_opted_in_logs_no_error(
     context.close()
 
 
-@pytest.mark.parametrize("after_ms", [0, 50, 150])
+@pytest.mark.parametrize("after_ms", [0, 50, 150, 200])
 def test_leaving_watch_while_it_still_fades_in_after_signing_in_logs_no_error(
     browser, watch_app: WatchApp, after_ms
 ):
