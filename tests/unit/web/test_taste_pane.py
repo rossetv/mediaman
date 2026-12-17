@@ -296,6 +296,7 @@ def test_a_persons_portrait_comes_as_data_with_what_moved_since_the_last(
         "seen_made_at": "2026-11-20T10:00:00+00:00",
         "note": "More documentaries",
         "left": body["left"],
+        "enough_plays": False,
     }
     assert body["left"] > 0
     assert portrait["made_at"] == "2026-12-03T10:00:00+00:00"
@@ -825,7 +826,7 @@ def test_answers_are_kept_as_styles_and_picks_are_made_from_them(
     )
     _wait_for_picks()
 
-    assert resp.json() == {"ok": True, "answered": True, "picks": True}
+    assert resp.json() == {"ok": True, "answered": True, "picks": True, "held": None}
     kept = {c.key: c for c in read_choices(conn, _uid(conn, "amy"))}
     assert {k: (c.name, c.choice) for k, c in kept.items()} == {
         "comedy": ("Comedy", 1),
@@ -913,3 +914,74 @@ def test_answers_from_the_page_of_another_account_are_refused_and_kept_not(
 
     assert (resp.status_code, resp.json()["error"]) == (409, "other_account")
     assert read_choices(conn, _uid(conn, "amy")) == [] and made == []
+
+
+def test_someone_with_no_portrait_but_plays_enough_for_picks_is_invited_but_never_opens_by_itself(
+    app, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
+    authed_client(app, conn, username="amy")
+    _plays(conn, "amy", personal.MIN_TITLES)
+
+    assert taste_route.taste_invite(conn, _uid(conn, "amy")) == {
+        "state": "unknown",
+        "auto_open": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("plays", "enough"), [(0, False), (personal.MIN_TITLES - 1, False), (personal.MIN_TITLES, True)]
+)
+def test_the_portrait_says_whether_the_person_played_enough_for_picks_of_their_own(
+    app, authed_client, conn, plays, enough
+):
+    client = authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    _plays(conn, "amy", plays)
+
+    assert _portrait_json(client)["enough_plays"] is enough
+
+
+@pytest.mark.parametrize(
+    ("settings", "earlier", "held"),
+    [
+        ({"suggestions_enabled": "false"}, [], "disabled"),
+        ({"ai_refreshes_per_day": "0"}, [], "off"),
+        ({}, ["done"], "wait"),
+        ({}, ["failed"] * 3, "daily_limit"),
+    ],
+)
+def test_answers_say_no_picks_come_when_picks_are_off_or_the_person_may_not_refresh_yet(
+    app, authed_client, conn, library, made, settings, earlier, held
+):
+    client = authed_client(app, conn, username="amy")
+    if settings:
+        insert_settings(conn, **settings)
+    for n, status in enumerate(earlier):
+        at = (now_utc() - timedelta(hours=n + 1)).isoformat()
+        conn.execute(
+            "INSERT INTO user_pick_runs (username, requested_by, started_at, finished_at, status)"
+            " VALUES ('amy', 'person', ?, ?, ?)",
+            (at, at, status),
+        )
+    conn.commit()
+
+    resp = client.post("/api/account/taste/answers", json={"kinds": ["Comedy"]})
+    _wait_for_picks()
+
+    body = resp.json()
+    assert (body["picks"], body["held"]["reason"], made) == (False, held, [])
+
+
+def test_answers_while_a_run_for_the_person_goes_start_no_second_one_and_picks_still_come(
+    app, authed_client, conn, library, made
+):
+    from mediaman.services.openai.recommendations import user_picks
+
+    client = authed_client(app, conn, username="amy")
+    user_picks.start_run(conn, "amy", "person", now_utc() - timedelta(minutes=1))
+
+    resp = client.post("/api/account/taste/answers", json={"kinds": ["Comedy"]})
+    _wait_for_picks()
+
+    assert (resp.json()["picks"], made) == (True, [])

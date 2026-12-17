@@ -2,7 +2,9 @@
  *  the summary, their styles, what tends to miss and their own words; Refresh taste walks on through
  *  each style (Less, About right or More), the styles offered beside them, what misses, a word in
  *  their own words, and what the visit changed. Someone mediaman has no portrait of gets four cards
- *  to get to know them instead: what they put on, titles they loved, what to skip, and a note.
+ *  to get to know them instead: what they put on, titles they loved, what to skip, and a note; so
+ *  does someone whose portrait came from too few plays for picks, when the invitation brought them,
+ *  as their answers are what their first picks are made from.
  *  Opened through MMTasteCheckin.open({from, at}); watch/you.js loads it on demand. Once closed, the
  *  portrait it showed counts as seen, on every device. Requires: core/api.js (MM.api), core/dom.js
  *  (MM.dom); modal-a11y.js (MM.inertPage), ui-feedback.js (UIFeedback), watch/you.js (MM.you) and
@@ -12,16 +14,19 @@
  *                                        summary, lanes:[{key, name, share, loves, was_share, new,
  *                                        choice, anchors:[{title, poster}]}], offers:[…], avoid,
  *                                        stretch:{note}}, updating, updating_by, held, seen_made_at,
- *                                        note, left}; asked at each opening, and again while a
+ *                                        note, left, enough_plays}; asked at each opening, and again while a
  *                                        rewrite runs or posters are looked up
  *   GET  /api/account/taste/know      → {kinds, titles:[{ref, title, poster}], plays, available}
- *   POST /api/account/taste/answers   {kinds, nope, loved, note} → {answered, picks}
+ *   POST /api/account/taste/answers   {kinds, nope, loved, note} → {answered, picks, held: null |
+ *                                        {reason: 'disabled'|'off'|'wait'|'daily_limit', until}}
  *   PUT  /api/account/taste/styles/K  {choice: -1|0|1}
  *   POST /api/account/taste/chat      {message} → {status, reply, note, choices, left, updating, held}
  *   PUT  /api/account/taste/note      {note} → {note, updating, held}
  *   PUT  /api/account/taste/seen      {made_at}
  *   PUT  /api/account/taste/invite    {did: 'opened'}: it opened by itself, which it does once only;
- *                                     {did: 'later'}: Not now, which puts the invitation aside
+ *                                     {did: 'later'}: Not now, which puts the invitation aside; on
+ *                                     the check-in that opened by itself Not now sends nothing, and
+ *                                     the invitation stays in Recommended
  *
  *  Each change saved dispatches mm:taste-changed on document; closing it dispatches mm:taste-seen.
  */
@@ -63,7 +68,7 @@
   var names = {};
   var visit = null;
   var walk = null;       // the portrait the open check-in walks through
-  var answers = null;    // {kinds, loved, nope, note, saved: null | {answered, picks}}
+  var answers = null;    // {kinds, loved, nope, note, saved: null | {answered, picks, held}}
   var polls = 0;
   var pollTimer = null;
   var fillSince = 0;
@@ -174,6 +179,13 @@
       '<button type="button" class="ck-rb" data-steer="' + esc(o.key) + '" data-want="1" aria-pressed="false" aria-label="I’d try ' + esc(o.name) + '">' + ico('i-plus') + '</button></span></li>';
   }
 
+  /* Why no picks come from the answers now, and when they may. */
+  function heldPicks(held) {
+    if (held.reason === 'disabled' || held.reason === 'off') return 'New picks are switched off for now, so none are made from them yet.';
+    var at = held.until ? when(held.until) : '';
+    return 'New picks can’t be made for you ' + (at ? 'until ' + at : 'right now') + ', so none are made from them yet.';
+  }
+
   function saidOf(c) { return c ? ico(c > 0 ? 'i-plus' : 'i-minus') + (c > 0 ? 'You asked for more' : 'You asked for less') : ''; }
 
   /* What stands in the way of a check-in now, said on the first card. */
@@ -202,7 +214,7 @@
     if (moved.length) {
       h += '<div class="ck-ov__moved" aria-label="What moved">' + moved.map(function (l) {
         var up = l.new || l.share > l.was_share;
-        return '<span class="ck-got ck-got--more">' + ico(up ? 'i-arrow-up' : 'i-arrow-down') + '<b>' + (l.new ? 'New' : l.was_share + '% → ' + l.share + '%') + '</b><span>' + esc(l.name) + '</span></span>';
+        return '<span class="ck-got ' + (up ? 'ck-got--more' : 'ck-got--fell') + '">' + ico(up ? 'i-arrow-up' : 'i-arrow-down') + '<b>' + (l.new ? 'New' : l.was_share + '% → ' + l.share + '%') + '</b><span>' + esc(l.name) + '</span></span>';
       }).join('') + '</div>';
     }
     h += lineHTML();
@@ -294,9 +306,11 @@
       answers.loved.map(function (r) { return '<span class="ck-got ck-got--more">' + ico('i-check') + '<span>' + esc(title(r)) + '</span></span>'; }).join('') +
       answers.nope.map(function (k) { return '<span class="ck-got ck-got--less">' + ico('i-minus') + '<span>' + esc(k) + '</span></span>'; }).join('') +
       (answers.note ? '<span class="ck-got ck-got--note">' + ico('i-pencil') + '<span>Kept in your words</span></span>' : '') + '</div>' : '';
-    var status = !got ? '' : answers.saved && answers.saved.picks
+    var saved = answers.saved || {}, held = saved.held;
+    var status = !got ? '' : saved.picks
       ? '<p class="ck-upd is-working" role="status"><span class="ck-orb">' + ico('i-sparkles') + '</span><span><b>Making your first picks.</b> A minute or two. They land in Recommended on Watch.</span></p>'
-      : '<p class="ck-text">Your picks use what you said from now.</p>';
+      : held ? '<p class="ck-upd is-held" role="status"><span class="ck-orb">' + ico('i-clock') + '</span><span><b>Your answers are kept.</b> ' + esc(heldPicks(held)) + '</span></p>'
+        : '<p class="ck-text">Your picks use what you said from now.</p>';
     return {
       cls: 'is-plain', art: knowArt(5),
       html: '<div class="ck-words"><p class="ck-kick">Done</p><h2 class="ck-title" id="ck-title">' + (got ? 'Thanks. That’s a start.' : 'Nothing to go on yet.') + '</h2>' +
@@ -623,7 +637,7 @@
     next.textContent = 'Saving';
     var mine = dlg;
     write('post', '/answers', { kinds: answers.kinds, nope: answers.nope, loved: answers.loved, note: answers.note }).then(function (r) {
-      answers.saved = { answered: !!r.answered, picks: !!r.picks };
+      answers.saved = { answered: !!r.answered, picks: !!r.picks, held: r.held || null };
       changed({ answered: answers.saved.answered, picks: answers.saved.picks });
       if (dlg === mine) show(at + 1);
     }, function (err) {
@@ -713,8 +727,14 @@
     say((s.kind === 'lane' ? 'Style ' + at + ' of ' + lanes + ': ' : '') + (title ? title.textContent : ''));
   }
 
+  /* The four cards, not the portrait: for someone with none, and for someone whose portrait came
+     from too few plays for picks when the invitation brought them, since picks follow only answers. */
+  function knowing(d, how) {
+    return !d.portrait ? !d.updating : d.enough_plays === false && (how === 'invite' || how === 'auto');
+  }
+
   function fresh() {
-    var p = walk = data.portrait;
+    var p = walk = knowing(data, from) ? null : data.portrait;
     before = {}; choices = {}; sent = {}; queue = {}; names = {}; wrong = [];
     if (p) {
       (p.lanes || []).concat(p.offers || []).forEach(function (s) { names[s.key] = s.name; before[s.key] = s.choice || 0; });
@@ -722,7 +742,7 @@
     }
     visit = { left: typeof data.left === 'number' ? data.left : 0, busy: false, problem: null, said: null, draft: null, note: false, updating: false, held: null, landed: false, madeAt: p && p.made_at };
     answers = { kinds: [], loved: [], nope: [], note: '', saved: null };
-    deck = p ? 'portrait' : data.updating ? 'writing' : 'know';
+    deck = p ? 'portrait' : knowing(data, from) ? 'know' : 'writing';
     steps = plan();
   }
 
@@ -753,10 +773,8 @@
     fresh();
     opener = opts.opener || document.activeElement;
     // Safari gives a pressed button no focus, and a check-in that opened by itself had no trigger:
-    // the keyboard then goes back to the profile button.
-    if (!opener || opener === document.body || !opener.matches('button, a[href], input, select, textarea, summary')) {
-      opener = document.querySelector('.profile-btn') || opener;
-    }
+    // the keyboard then goes back to Recommended's What you like, or the profile button.
+    if (!opener || opener === document.body || !opener.matches('button, a[href], input, select, textarea, summary')) opener = null;
 
     dlg = document.createElement('dialog');
     dlg.className = 'ck';
@@ -779,10 +797,10 @@
     follow();
   }
 
-  function load() {
+  function load(how) {
     return MM.api.get(URL_ + '/portrait').then(function (d) {
       data = d;
-      if (d.portrait || d.updating) return d;
+      if (!knowing(d, how)) return d;
       return MM.api.get(URL_ + '/know').then(function (k) {
         know = { kinds: k.kinds || [], titles: k.titles || [], plays: k.plays || 0 };
         return d;
@@ -795,7 +813,7 @@
     opts = opts || {};
     if (dlg || opening) return Promise.resolve(false);
     opening = true;
-    return load().then(function () {
+    return load(opts.from || 'button').then(function () {
       opening = false;
       if (dlg) return false;
       // Not over what came up meanwhile, when nobody asked for it.
@@ -888,12 +906,14 @@
     n.classList.remove('is-open');
     markSeen();
     document.dispatchEvent(new CustomEvent('mm:taste-seen', { detail: { state: null } }));
-    if (how === 'auto' && deck === 'know' && k !== 'kdone') toast('It won’t open by itself again. It waits in What you like, under your profile.', 'info');
+    if (how === 'auto' && deck === 'know' && k !== 'kdone') toast('It won’t open by itself again. It waits here, in Recommended.', 'info');
     setTimeout(function () {
       if (n.open) n.close();
       n.remove();
       if (MM.inertPage) MM.inertPage.release(n);
-      var back = opener && opener.isConnected && !opener.closest('[inert]') ? opener : document.querySelector('.profile-btn');
+      var back = [opener, document.querySelector('[data-discover-row="recommended"] .rec-line__taste'), document.querySelector('.profile-btn')].filter(function (b) {
+        return b && b.isConnected && !b.closest('[inert]') && b.getClientRects().length;
+      })[0];
       if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       if (then) then();
     }, calm.matches ? 0 : OUT_MS);
@@ -937,7 +957,9 @@
       if (t.closest('[data-ck-back]')) return show(at - 1, true);
       if (t.closest('[data-ck-alt]')) {
         var picks = steps[at].kind !== 'kcover';
-        if (!picks) write('put', '/invite', { did: 'later' }).catch(function () {});
+        // The invitation that brought the check-in goes for a while; one that opened by itself only
+        // stops doing so, and the invitation stays in Recommended.
+        if (!picks && from !== 'auto') write('put', '/invite', { did: 'later' }).catch(function () {});
         return close(picks && window.MM.you ? function () { MM.you.close(); } : null);
       }
       var nx = t.closest('[data-ck-next]');

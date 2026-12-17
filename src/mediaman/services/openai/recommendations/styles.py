@@ -108,7 +108,8 @@ def resolve_anchors(
     not searched for, and each new one is added. Once *expired* says so, no more are looked
     up, and the ones left are not noted as missed. *empty*, when given, gets the case-folded
     titles TMDB answered with no film or show at all, or refused to search for with a client
-    error, which asking again would not change; a search that failed otherwise is in neither."""
+    error other than a refused token, which asking again would not change; a search that failed
+    otherwise is in neither."""
     found: list[Anchor] = []
     for title in titles:
         fold = title.casefold()
@@ -129,7 +130,10 @@ def resolve_anchors(
                     "Looking up a taste style's title in TMDB failed: %s",
                     status or type(exc).__name__,
                 )
-                refused = status is not None and 400 <= status < 500 and status != 429
+                # Slow down and a refused token (fixed in settings later) say nothing of the title.
+                refused = (
+                    status is not None and 400 <= status < 500 and status not in (401, 403, 429)
+                )
                 if refused and empty is not None:
                     empty.add(fold)
                 continue  # TMDB failing says nothing of the title: it is looked up again

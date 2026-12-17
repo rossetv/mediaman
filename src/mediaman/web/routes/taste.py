@@ -24,6 +24,7 @@ from mediaman.core.time import now_utc, parse_iso_strict_utc
 from mediaman.db import get_db, open_thread_connection
 from mediaman.services.ai.budget import resumes
 from mediaman.services.ai.call import key_state
+from mediaman.services.infra import get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import personal
@@ -62,6 +63,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     update_held,
     updating_by,
 )
+from mediaman.services.openai.recommendations.user_picks import RefreshState, refresh_state
 from mediaman.services.rate_limit import RateLimiter
 from mediaman.services.watch_catalog import GENRES, library_titles, tmdb_image_url
 from mediaman.web.auth.middleware import get_current_user
@@ -231,7 +233,8 @@ def _fill_owed(request: Request, conn: sqlite3.Connection, username: str) -> boo
 def api_taste_portrait(request: Request, username: str = Depends(get_current_user)) -> Response:
     """The signed-in person's portrait as data: what moved since the last, whether a new one
     is being made or why the next waits, the last they looked over, their AI answers left
-    today, and whether its posters are being looked up (``filling``)."""
+    today, whether its posters are being looked up (``filling``), and whether they played enough
+    for picks of their own (``enough_plays``)."""
     conn = get_db()
     user_id = user_id_of(conn, username)
     if user_id is None:
@@ -245,6 +248,7 @@ def api_taste_portrait(request: Request, username: str = Depends(get_current_use
             "filling": filling,
             **taste_view(conn, username, now, key_ok=key_ok),
             "left": assist.questions_left(conn, user_id, now),
+            "enough_plays": personal.has_enough_plays(conn, username),
         }
     )
     response.headers["Cache-Control"] = "no-store, private"
@@ -516,7 +520,7 @@ def taste_invite(
     portrait since they last looked it over; else None, as when the AI is switched off, has no
     key that works (checked when *secret_key* is given) or its month's spending is used, or
     they put the invitation aside lately. ``auto_open``: the check-in opens by itself for
-    someone with no portrait, which it does once only."""
+    someone with no portrait and too few plays for picks, which it does once only."""
     row = _invite_row(conn, user_id)
     now = now_utc()
     if (
@@ -533,8 +537,13 @@ def taste_invite(
         until = parse_iso_strict_utc(later) if later else None
         if until is not None and until > now:
             return {"state": None, "auto_open": False}
-        # Only someone with no portrait at all gets the cards to get to know them by themselves.
-        auto = stored.portrait is None and row["taste_invite_seen_at"] is None
+        # Only someone mediaman knows nothing of, no portrait and too few plays for picks of
+        # their own, gets the cards to get to know them by themselves.
+        auto = (
+            stored.portrait is None
+            and row["taste_invite_seen_at"] is None
+            and not personal.has_enough_plays(conn, username)
+        )
         return {"state": "unknown", "auto_open": auto}
     # A portrait the person asked for is the one they are waiting on, not news to them.
     moved = stored.made_at != stored.seen_made_at and stored.made_by != "person"
@@ -653,7 +662,8 @@ def api_taste_answers(
     """Keep what the person answered on the cards that get to know them: the kinds they put on
     as More of, those they would rather skip as Less of, each title they loved as More like
     it, and their own words as their note. Someone who has played too little for picks of
-    their own has them made from this, away from the request. Kinds and titles are only ones
+    their own has them made from this, away from the request, unless picks are off or they may
+    not have new ones yet, which ``held`` says, with until when. Kinds and titles are only ones
     the cards offered."""
     conn = get_db()
     user_id = user_id_of(conn, username)
@@ -683,14 +693,24 @@ def api_taste_answers(
     note = body.note.strip()
     if note:
         keep_note(request, conn, username, note)
-    picks = False
     answered = bool(kinds or nope or loved or note)
+    picks, held = False, None
     if answered and not personal.has_enough_plays(conn, username) and not _ai_off(request, conn):
-        threading.Thread(
-            target=_make_own_picks,
-            args=(request.app.state.db_path, request.app.state.config.secret_key, user_id),
-            name="taste-own-picks",
-            daemon=True,
-        ).start()
-        picks = True
-    return respond_ok({"answered": answered, "picks": picks})
+        state = (
+            RefreshState("disabled")
+            if not get_bool_setting(conn, "suggestions_enabled", default=True)
+            else refresh_state(conn, username, now)
+        )
+        if state.reason in (None, "running"):
+            picks = True
+        else:
+            held = {"reason": state.reason, "until": state.next_available_at}
+        # A run already going for them is not started twice.
+        if state.reason is None:
+            threading.Thread(
+                target=_make_own_picks,
+                args=(request.app.state.db_path, request.app.state.config.secret_key, user_id),
+                name="taste-own-picks",
+                daemon=True,
+            ).start()
+    return respond_ok({"answered": answered, "picks": picks, "held": held})

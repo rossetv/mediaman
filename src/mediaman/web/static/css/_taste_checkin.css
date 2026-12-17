@@ -203,7 +203,8 @@
 .ck-ov__link:disabled { color: var(--t3); cursor: default; }
 @media (hover: hover) { .ck-ov__more:hover, .ck-ov__link:not(:disabled):hover { text-decoration: underline; } }
 .ck-ov__moved { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
-.ck-ov__moved > .ck-got > .ico { color: var(--accent-text); }
+.ck-ov__moved > .ck-got--fell { color: var(--t3); }
+.ck-ov__moved > .ck-got--fell > b { color: var(--t2); }
 .ck-ov__line { margin-top: 14px; }
 .ck-ov__styles { width: 100%; margin-top: 26px; }
 .ck-ov__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }

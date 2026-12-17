@@ -274,6 +274,12 @@ def test_a_portrait_a_scan_moved_says_what_moved_on_the_overview(
         expect(moved).to_contain_text("New")
         expect(moved).to_contain_text("Clever heists")
         expect(moved).to_contain_text("52% →")
+        # A share that fell is told apart from one that rose.
+        fell = moved.locator(".ck-got", has_text="52% →")
+        rose = moved.locator(".ck-got", has_text="20% →")
+        expect(fell).not_to_have_class("ck-got ck-got--more")
+        colour = "(n) => getComputedStyle(n.querySelector('.ico')).color"
+        assert fell.evaluate(colour) != rose.evaluate(colour)
     finally:
         capture.close(page)
 
@@ -717,8 +723,12 @@ def test_it_opens_by_itself_once_for_someone_mediaman_does_not_know_and_never_ag
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_not_now_puts_it_aside_on_the_server(browser: Any, watch_state: WatchApp) -> None:
+def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_waiting(
+    browser: Any, watch_state: WatchApp
+) -> None:
     taste_data.forget(watch_state, "amy")
+    with taste_data.db(watch_state) as conn:
+        conn.execute("DELETE FROM user_picks WHERE username = 'amy'")
     page = context(browser, watch_state, "402").new_page()
     _knowing(page)
     try:
@@ -727,11 +737,76 @@ def test_not_now_puts_it_aside_on_the_server(browser: Any, watch_state: WatchApp
         expect(dialog).to_have_attribute("open", "", timeout=8000)
         dialog.get_by_role("button", name="Not now").click()
         expect(page.locator(_DIALOG)).to_have_count(0)
+        expect(page.locator(".ui-toast")).to_contain_text("It waits here, in Recommended.")
+        expect(page.locator(".rec-ci")).to_be_visible()
+        assert _invite(watch_state) == (_invite(watch_state)[0], None)
+        assert _invite(watch_state)[0] is not None
+
+        # The check-in the invitation brought puts the invitation aside with its own Not now.
+        page.locator(".rec-ci [data-taste-checkin]").click()
+        expect(dialog).to_have_attribute("open", "", timeout=8000)
+        dialog.get_by_role("button", name="Not now").click()
         for _ in range(20):
             if _invite(watch_state)[1]:
                 break
             page.wait_for_timeout(100)
         assert _invite(watch_state)[1] is not None
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_portrait_from_too_few_plays_gets_the_cards_from_the_invitation_and_itself_from_the_profile(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = context(browser, watch_state, "1440").new_page()
+    _knowing(page)
+    try:
+        _watch(page, watch_state)
+        page.evaluate("() => window.MMTaste.openCheckin({ from: 'invite' })")
+        dialog = page.locator(_DIALOG)
+        expect(dialog.locator("#ck-title")).to_have_text("What do you like to watch?", timeout=8000)
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+
+        page.evaluate("() => window.MMTaste.openCheckin({ from: 'button' })")
+        expect(dialog.locator(".ck-kick").first).to_have_text("How mediaman sees you", timeout=8000)
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_answers_that_make_no_picks_now_say_so_and_until_when(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    _unknown_without_picks(watch_state)
+    page = context(browser, watch_state, "1440").new_page()
+    page.route("**/api/account/taste/know", lambda route: route.fulfill(json=_KNOW))
+    page.route(
+        "**/api/account/taste/answers",
+        lambda route: route.fulfill(
+            json={
+                "ok": True,
+                "answered": True,
+                "picks": False,
+                "held": {"reason": "wait", "until": _TOMORROW_9},
+            }
+        ),
+    )
+    try:
+        page.goto(f"{watch_state.url}/profile/taste")
+        dialog = page.locator(_DIALOG)
+        dialog.get_by_role("button", name="Start").click(timeout=8000)
+        dialog.get_by_role("group", name="What you put on").get_by_role(
+            "button", name="Comedy"
+        ).click()
+        while not dialog.get_by_role("textbox", name="In your words").is_visible():
+            dialog.get_by_role("button", name="Next").click()
+        dialog.get_by_role("button", name="Finish").click()
+        status = dialog.locator(".ck-upd")
+        expect(status).to_contain_text("can’t be made for you until tomorrow at")
+        expect(status).not_to_contain_text("Making your first picks")
+        expect(dialog.get_by_role("button", name="See your picks")).to_be_hidden()
     finally:
         capture.close(page)
 
@@ -875,5 +950,31 @@ def test_not_now_on_the_home_invitation_puts_it_away_and_it_stays_away(
         _watch(page, watch_state)
         expect(page.locator('[data-discover-row="recommended"]')).to_be_attached(timeout=8000)
         expect(page.locator(".rec-ci")).to_have_count(0)
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_closed_from_the_moved_strip_the_focus_goes_to_recommended_s_what_you_like(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    taste_data.give_long_portrait(watch_state, moved=True)
+    with taste_data.db(watch_state) as conn:
+        conn.executemany(
+            "INSERT INTO played_titles (username, media_type, title, played_at)"
+            " VALUES ('amy', 'movie', ?, ?)",
+            [(f"Played film {n}", lib.NOW) for n in range(5)],
+        )
+    page = context(browser, watch_state, "1440").new_page()
+    try:
+        _watch(page, watch_state)
+        page.locator('[data-discover-row="recommended"] [data-taste-checkin]').click(timeout=8000)
+        expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        expect(
+            page.locator('[data-discover-row="recommended"] [data-taste-checkin]')
+        ).to_have_count(0)
+        expect(page.locator('[data-discover-row="recommended"] .rec-line__taste')).to_be_focused()
     finally:
         capture.close(page)

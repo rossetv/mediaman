@@ -1032,3 +1032,18 @@ def test_a_lookup_that_fails_outright_still_moves_the_next_one_back(conn, tmdb, 
     portrait = tp.read_portrait(conn, "amy").portrait
     assert portrait.lookup_tries == 1 and portrait.lookup_at is not None
     assert tp.lookup_due(portrait, tp.parse_iso_strict_utc(portrait.lookup_at)) is False
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_tmdb_refusing_the_token_is_not_counted_against_a_title(conn, tmdb, monkeypatch, status):
+    _keep_old_portrait(conn, "amy", "Brass Lantern")
+
+    def search(query, page=1):
+        raise _refused(status)
+
+    monkeypatch.setattr(tmdb, "search_multi_paged_or_raise", search)
+    for _ in range(4):
+        tp.fill_anchors(conn, "amy", "k")
+
+    portrait = tp.read_portrait(conn, "amy").portrait
+    assert (portrait.looked_up, portrait.missed) == (False, ())
