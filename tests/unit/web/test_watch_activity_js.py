@@ -127,6 +127,10 @@ def test_a_24_hour_tooltip_says_the_day_of_a_point_that_is_not_today():
     assert out["today"] == "12:00"
 
 
+def test_a_24_hour_tooltip_keeps_the_locales_own_order_and_commas_for_the_day():
+    assert _run("dayUs")["before"].startswith("Fri, Nov\u00a027, 12:43")
+
+
 def test_with_the_servers_size_set_memory_is_in_gb_and_free_and_the_rest_add_up():
     out = _run("sized")
     assert out["note"] == "Server · 10 cores · 16 GB"

@@ -119,7 +119,16 @@
   function clock(at, withDay) {
     var d = new Date(at * 1000);
     var t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return withDay ? d.toLocaleDateString([], { weekday: 'short' }) + ' ' + d.toLocaleDateString([], { day: 'numeric', month: 'short' }).replace(/ /g, '\u00a0') + ', ' + t : t;
+    return withDay ? shortDay(d) + ', ' + t : t;
+  }
+  /* The locale's own weekday, day and month, with day and month kept on one line. */
+  function shortDay(d) {
+    var parts = new Intl.DateTimeFormat([], { weekday: 'short', day: 'numeric', month: 'short' }).formatToParts(d);
+    return parts.map(function (p, i) {
+      var between = p.type === 'literal' && parts[i - 1] && parts[i + 1] &&
+        ['day', 'month'].indexOf(parts[i - 1].type) >= 0 && ['day', 'month'].indexOf(parts[i + 1].type) >= 0;
+      return between ? p.value.replace(/ /g, '\u00a0') : p.value;
+    }).join('');
   }
   function clockSec(at) { return new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
   function ago(at, now) {
