@@ -812,7 +812,7 @@ const scenarios = {
       await settle();
       const taste = rec(p.doc).querySelector('.rec-line__taste');
       click(p.doc, taste);
-      return { words: text(taste), went: p.went };
+      return { words: text(taste), went: p.went, icon: taste.querySelector('.rec-line__taste-ico use').getAttribute('href') };
     };
     return {
       ready: await at(MINE.ready),

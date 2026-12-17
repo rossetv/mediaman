@@ -893,7 +893,7 @@
     if (you && you.go) {
       var taste = el('button', 'rec-line__taste');
       taste.type = 'button';
-      taste.appendChild(icon('i-thumb-up', 'rec-line__taste-ico'));
+      taste.appendChild(icon('i-sliders', 'rec-line__taste-ico'));
       taste.appendChild(el('span', 'rec-line__taste-word'));
       taste.appendChild(icon('i-chevron-right', 'rec-line__taste-chev'));
       taste.addEventListener('click', function () { you.go('profile/taste'); });

@@ -251,6 +251,8 @@ def test_the_way_to_what_you_like_promises_own_picks_only_where_they_can_be_made
         "paused": "What you like",
     }
     assert {tuple(v["went"]) for v in out.values()} == {("profile/taste",)}
+    # Not the thumb a card is liked with: this tunes the picks, it likes none of them.
+    assert {v["icon"] for v in out.values()} == {"#i-sliders"}
 
 
 def test_a_person_has_their_own_picks_made_and_they_come_in_place() -> None:
