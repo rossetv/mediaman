@@ -46,6 +46,7 @@
   var stylesFailed = false;
   var chat = { loaded: false, available: true, left: null, busy: false, shut: null };
   var note = null;
+  var noteChanged = function () {}; // the hand-written note's form, told of a note changed elsewhere
   var strip = null; // what the status strip says: {state, …}
   var moved = null; // lanes a rewrite moved, while the page shows it
   var polls = 0;
@@ -58,7 +59,11 @@
     live.textContent = '';
     setTimeout(function () { live.textContent = text; }, 30);
   }
-  function changed() { document.dispatchEvent(new CustomEvent('mm:taste-changed')); }
+  var telling = false; // this page's own mm:taste-changed, on its way
+  function changed() {
+    telling = true;
+    try { document.dispatchEvent(new CustomEvent('mm:taste-changed')); } finally { telling = false; }
+  }
   function publish() {
     if (portraitJson) document.dispatchEvent(new CustomEvent('mm:taste-portrait', { detail: portraitJson }));
   }
@@ -202,7 +207,11 @@
     var p = data && data.portrait;
     var made = (p && p.made_at) || '';
     var shown = root() ? root().getAttribute('data-made') || '' : '';
-    if (typeof data.note === 'string') note = data.note;
+    if (typeof data.note === 'string' && data.note !== note) {
+      note = data.note;
+      showNote();
+      noteChanged(note);
+    }
     if (data.available === false) quiet();
     // The chat's own count, once it is in, is the one the line keeps to.
     if (typeof data.left === 'number' && !chat.loaded) { chat.left = data.left; syncTell(); }
@@ -796,6 +805,12 @@
     var kept = input.value.trim();
     var saving = false;
     if (note === null) note = kept;
+    // Changed elsewhere: shown here too, unless the person is writing something else.
+    noteChanged = function (text) {
+      if (input.value.trim() === kept && !saving) input.value = text;
+      kept = text.trim();
+      sync();
+    };
 
     function sync() {
       if (count) count.textContent = input.value.length + ' of 600';
@@ -836,6 +851,22 @@
     });
     sync();
   })();
+
+  /* ── A change made elsewhere: the check-in, or another tab's ── */
+
+  /* Read again whole: where each style stands, the note, the chat and the answers left, and a
+     rewrite started there followed as this page's own. */
+  var again = null;
+  function refresh() {
+    loadStyles();
+    if (!timer) read().catch(function () {});
+    if (chat.loaded && !chat.busy) loadChat();
+  }
+  document.addEventListener('mm:taste-changed', function () {
+    if (telling) return;
+    clearTimeout(again);
+    again = setTimeout(refresh, 300);
+  });
 
   /* ── Presses anywhere on the page ── */
 

@@ -219,6 +219,38 @@ def test_what_misses_pressed_as_wrong_is_said_and_done_tells_the_rewrite(
 
 
 @pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
+def test_what_the_check_in_changed_is_on_the_page_once_it_closes(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1280")
+    try:
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=5000)
+        dialog.get_by_role("button", name="Start").click()
+        dialog.get_by_role("radio", name="More").click()
+        expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
+        _to(page, "Anything else mediaman should know?")
+        box = dialog.get_by_role("textbox", name="Tell mediaman about your taste")
+        box.fill("More clever heists, please.")
+        box.press("Enter")
+        expect(dialog.locator(".ck-said")).to_contain_text("Got it.")
+        left = dialog.locator(".ck-tell__line").inner_text().split(" ")[0]
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+
+        view = page.locator(_VIEW)
+        more = view.locator('[data-steer="slow-burn-coastal-drama"][data-want="1"]').first
+        expect(more).to_have_attribute("aria-pressed", "true")
+        expect(view.locator("#tp-note")).to_contain_text("More clever heists, please.")
+        expect(view.locator("#taste-said-log")).to_contain_text("More clever heists, please.")
+        expect(page.locator("#taste-tell-line")).to_contain_text(f"{left} answers left today")
+        # The rewrite the message started is followed until the new portrait is in.
+        expect(view.locator('#tp-status[data-state="landed"]')).to_be_visible(timeout=15000)
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_moved"], indirect=True)
 @pytest.mark.parametrize("reduced", [False, True])
 def test_the_check_in_moves_only_when_motion_is_welcome(
     browser: Any, watch_state: WatchApp, reduced: bool
