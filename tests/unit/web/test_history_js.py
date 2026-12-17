@@ -172,9 +172,9 @@ def test_a_line_says_who_did_what_and_names_no_typed_name_or_address() -> None:
 def test_a_play_says_how_far_it_went_or_how_long_it_is() -> None:
     out = _run("plays")
     assert out["subs"] == [
-        "Movie · 2023 · stopped at 1 h of 2 h",
-        "Movie · 2023 · 2 h",
-        "S1E2 · 46 min",
+        "Movie\u00a0· 2023\u00a0· stopped at 1 h of 2 h",
+        "Movie\u00a0· 2023\u00a0· 2 h",
+        "S1E2\u00a0· 46 min",
         "S1E2 to E3",
     ]
     assert out["bars"] == ["50%"]
@@ -563,13 +563,13 @@ def test_each_eviction_line_reads_as_the_approved_words_with_its_mark() -> None:
     assert [(r["line"], r["sub"], r["mark"], r["narrow"]) for r in rows] == [
         (
             "mediaman evicted Dockside · Season 2",
-            "To make room for Brightwater · 11 GB freed",
+            "To make room for Brightwater\u00a0· 11\u00a0GB freed",
             "evict",
             True,
         ),
         (
             "mediaman would have evicted Windward",
-            "To keep 20 GB free on /media/movies · 20 GB would be freed",
+            "To keep 20 GB free on /media/movies\u00a0· 20\u00a0GB would be freed",
             "evict",
             True,
         ),

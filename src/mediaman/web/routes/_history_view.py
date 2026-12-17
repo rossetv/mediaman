@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 
@@ -302,10 +302,10 @@ def _eviction_summary(
     """The line under an eviction's own: what the room was for, or why a disk stopped or waits."""
     why, _ = _room_for(detail, keep_free_gb)
     if action in EVICTED_ACTIONS:
-        size = space_impact.replace(".0 ", " ")
+        size = space_impact.replace(".0 ", " ").replace(" ", "\u00a0")
         freed = f"{size} {'freed' if action == 'evicted' else 'would be freed'}"
         on_disk = f"on {disk}" if disk and detail.startswith("for:") else ""
-        line = " · ".join(p for p in (why, freed if space_impact else "") if p)
+        line = _join_dot(p for p in (why, freed if space_impact else "") if p)
         return f"{line} {on_disk}".strip()
     if action == "deletions_called_off":
         return "Titles are now evicted only when a disk needs the room"
@@ -705,13 +705,18 @@ def own_item(item: dict[str, object], username: str) -> dict[str, object]:
     }
 
 
+def _join_dot(parts: Iterable[str]) -> str:
+    """Join the pieces of a sub-line so a wrapped line never starts or ends on the dot."""
+    return "\u00a0· ".join(parts)
+
+
 def _place(part: PlayPart) -> str:
     season = f"S{part.season_number}" if part.season_number is not None else ""
     return season + (f"E{part.episode_number}" if part.episode_number is not None else "")
 
 
 def _part_label(part: PlayPart) -> str:
-    return " · ".join(p for p in (_place(part), part.title and scrub_control(part.title)) if p)
+    return _join_dot(p for p in (_place(part), part.title and scrub_control(part.title)) if p)
 
 
 def _episode_range(parts: Sequence[PlayPart]) -> str:
@@ -814,7 +819,7 @@ def play_item(
         "line_title": title,
         "plex_rating_key": play.title_key,
         "is_security": False,
-        "summary": " · ".join(p for p in (summary, stopped_at) if p),
+        "summary": _join_dot(p for p in (summary, stopped_at) if p),
         "actor": play.username,
         "ip": None,
         "fields": fields,

@@ -46,7 +46,7 @@ def test_an_eviction_names_its_title_and_what_the_room_was_for(client, conn):
     [item] = _items(client)
 
     assert item["line_title"] == "Dockside"
-    assert item["summary"] == "To make room for Brightwater · Season 2 · 19 GB freed"
+    assert item["summary"] == "To make room for Brightwater · Season 2\u00a0· 19\u00a0GB freed"
     fields = _fields(item)
     assert (fields["Room was for"], fields["Title"]) == ("Brightwater · Season 2", "Dockside")
 
@@ -56,7 +56,7 @@ def test_an_eviction_to_keep_space_says_how_much_and_where(client, conn):
 
     [item] = _items(client)
 
-    assert item["summary"] == "To keep 20 GB free on /media/movies · 20.5 GB freed"
+    assert item["summary"] == "To keep 20 GB free on /media/movies\u00a0· 20.5\u00a0GB freed"
 
 
 def test_an_eviction_says_the_room_kept_free_then_though_the_setting_changed_since(client, conn):
@@ -80,7 +80,7 @@ def test_a_record_from_an_old_trial_run_still_says_what_would_have_been_evicted(
     [item] = _items(client)
 
     assert item["action_label"] == "would have been evicted"
-    assert item["summary"].endswith("20 GB would be freed")
+    assert item["summary"].endswith("20\u00a0GB would be freed")
 
 
 def test_the_evictions_filter_holds_every_eviction_event_and_no_deletion(client, conn):
@@ -301,7 +301,7 @@ def test_an_eviction_says_where_it_was_watched_last_and_whether_it_can_come_back
 
     [item] = _items(client)
 
-    assert item["summary"] == "To make room for Brightwater · 11 GB freed on tv"
+    assert item["summary"] == "To make room for Brightwater\u00a0· 11\u00a0GB freed on tv"
     fields = _fields(item)
     assert fields["Last watched by anyone"] == "3 Dec 2024"
     assert fields["Can be downloaded again"] == "Yes: a copy was found on 10 Dec"
@@ -471,7 +471,10 @@ def test_an_eviction_says_the_free_space_before_and_after_and_how_much_room_was_
     fields = _labels(view)
     assert fields["Freed"] == "11 GB (20 GB free before, 31 GB after)"
     assert fields["Room was for"] == "Brightwater · Season 2, 41 GB on /media/tv"
-    assert view.summary == "To make room for Brightwater · Season 2 · 11 GB freed on /media/tv"
+    assert (
+        view.summary
+        == "To make room for Brightwater · Season 2\u00a0· 11\u00a0GB freed on /media/tv"
+    )
 
 
 def test_an_eviction_with_nothing_recorded_beside_it_leaves_those_parts_out(conn):
