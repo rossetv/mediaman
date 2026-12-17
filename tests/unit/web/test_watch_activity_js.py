@@ -349,6 +349,11 @@ def test_a_period_s_first_graph_is_drawn_at_its_own_scale_with_one_fade_and_no_s
     assert _run("firstDraw") == {"stretches": 0, "fades": 3}
 
 
+def test_a_day_mark_under_the_month_graph_keeps_its_day_and_month_together():
+    marks = _run("dayMarks")
+    assert marks and all(re.fullmatch(r"\d{1,2}\u00a0[A-Za-z]{3}", m) for m in marks)
+
+
 def test_the_window_slides_on_without_a_jump_when_the_paths_are_laid_out_again():
     assert _run("reanchor") == []
 

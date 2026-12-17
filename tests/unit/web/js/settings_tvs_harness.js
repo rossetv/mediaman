@@ -111,6 +111,13 @@ const scenarios = {
       return s ? [s.textContent, s.getAttribute('aria-hidden')] : null;
     });
   },
+  // Last on 40 days before noon on 10 March 2026.
+  async seenLongAgo() {
+    const NOW = Date.UTC(2026, 2, 10, 12);
+    class Clock extends Date { constructor(...a) { super(...(a.length ? a : [NOW])); } static now() { return NOW; } }
+    const p = await page({}, [{ ...DEN, last_seen_at: new Date(NOW - 40 * 864e5).toISOString() }], true, Clock);
+    return p.doc.querySelector('.tv-seen').textContent;
+  },
   async reread() {
     const answers = {};
     const p = await page(answers, [PAIRED]);

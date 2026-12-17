@@ -57,7 +57,7 @@
       var ahead = (index - new Date(today).getUTCDay() + 7) % 7;
       if (ahead === 0 && now.hour * 60 + now.minute >= Number(at[1]) * 60 + Number(at[2])) ahead = 7;
       return new Date(today + ahead * 86400000)
-        .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+        .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace(' ', '\u00a0');
     } catch (_err) {
       return '';
     }

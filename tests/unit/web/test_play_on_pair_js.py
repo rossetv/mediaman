@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from tests.helpers.node_batch import run_node
@@ -20,6 +21,11 @@ def test_only_the_open_sheet_asks_for_the_tvs_as_a_phone_that_is_near() -> None:
     out = _run("asks")
     assert out["before"] and set(out["before"]) == {"/api/tvs"}
     assert out["open"] and set(out["open"]) == {"/api/tvs?near=1"}
+
+
+def test_a_tv_last_seen_long_ago_keeps_its_day_and_month_on_one_line() -> None:
+    out = _run("seenLongAgo")
+    assert re.fullmatch(r"Last seen \d{1,2}\u00a0[A-Za-z]{3}", out["said"][0]), out["said"]
 
 
 def test_a_tv_just_paired_gives_the_focus_to_its_name_not_to_play() -> None:

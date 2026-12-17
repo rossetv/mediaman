@@ -246,7 +246,7 @@
     var midnight = (t + zone(t)) % 86400 === 0;
     if (step < 86400 && !midnight) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     if (span <= 7 * 86400) return d.toLocaleDateString([], { weekday: 'short' });
-    return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+    return d.toLocaleDateString([], { day: 'numeric', month: 'short' }).replace(/ /g, '\u00a0');
   }
 
   /* A graph: an SVG sized to its box, a time axis under it, and a crosshair that snaps to the

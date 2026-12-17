@@ -166,7 +166,7 @@
       var d = localDay(t);
       var words = { day: 'numeric', month: 'short' };
       if (d && d.getFullYear() !== new Date().getFullYear()) words.year = 'numeric';
-      return d ? d.toLocaleDateString('en-GB', words) : '';
+      return d ? d.toLocaleDateString('en-GB', words).replace(' ', '\u00a0') : '';
     });
     if (ends[0] && ends[1]) return ends[0] === ends[1] ? ends[0] : ends[0] + ' – ' + ends[1];
     return ends[0] ? 'From ' + ends[0] : 'Until ' + ends[1];

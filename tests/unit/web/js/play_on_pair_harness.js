@@ -213,6 +213,14 @@ const scenarios = {
     return { before, open: gets().slice(before.length) };
   },
   // A TV refuses the audio or subtitles chosen: said as either, not as subtitles alone.
+  // An off TV last seen long ago: what its row says.
+  async seenLongAgo() {
+    const old = new Date(Date.now() - 60 * 864e5);
+    const { doc, open } = await loaded({}, (method, url) => (url.split('?')[0] === '/api/tvs'
+      ? { tvs: [{ id: 7, name: 'Den', kind: 'page', on: false, last_seen_at: old.toISOString() }] } : null));
+    await open();
+    return { said: doc.querySelectorAll('.play-on__row small').map((n) => n.textContent) };
+  },
   async tracksRefused() {
     const { $ } = await paired((method, url) => (url === '/api/tvs/7/play' && method === 'POST' ? { refuse: { status: 409, error: 'track_unavailable' } } : null));
     const name = $('[data-key="name"]');

@@ -871,6 +871,15 @@ const scenarios = {
     return out;
   },
 
+  // The day marks under the 30 day graph.
+  async dayMarks() {
+    const end = 1806195600;
+    const p = await page({ zone: 'Europe/Dublin', now: end, live: { at: end } });
+    await p.open();
+    await p.click(p.one('#space-activity [data-period="30d"]'));
+    return p.one('#space-activity .act-net .act-x__track').querySelectorAll('.act-x__t').map((t) => t.textContent);
+  },
+
   // An hour with a single reading: it is drawn as a dot, with no scale while nothing else is.
   async lone() {
     const p = await page({ history: (period) => {

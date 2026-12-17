@@ -61,7 +61,7 @@
     if (hours < 24) return 'seen ' + hours + (hours === 1 ? ' hour' : ' hours') + ' ago';
     if (days < 2) return 'seen a day ago';
     if (days < 30) return 'seen ' + days + ' days ago';
-    return 'seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    return 'seen ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(' ', '\u00a0');
   }
 
   function onDot(tv) {

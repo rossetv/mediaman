@@ -244,7 +244,7 @@ def test_the_moments_an_address_names_stay_a_filter_until_cleared() -> None:
     assert _run("since") == {
         "asked": ["/api/history?per_page=1"],
         "ids": ["5", "6"],
-        "chip": "1 Nov – 3 Nov",
+        "chip": "1\u00a0Nov – 3\u00a0Nov",
         "next": "/api/history?q=x&user=bob&since=2026-11-01&until=2026-11-03",
         "url": "http://mm.test/history?q=x&user=bob&since=2026-11-01&until=2026-11-03",
         "cleared": "/api/history?q=x&user=bob",
@@ -326,7 +326,7 @@ def test_titles_that_do_not_load_say_so() -> None:
 def test_a_hand_typed_day_is_a_filter_only_where_the_page_shows_it() -> None:
     out = _run("handTyped")
     assert out[:5] == [["Any day", ["/api/history"], ""]] * 5
-    assert out[5] == ["From 1 Nov", ["/api/history?per_page=1"], "?since=2026-11-01"]
+    assert out[5] == ["From 1\u00a0Nov", ["/api/history?per_page=1"], "?since=2026-11-01"]
 
 
 def test_typing_filters_every_title_seen_at_once_and_the_menu_is_used_by_keyboard() -> None:
