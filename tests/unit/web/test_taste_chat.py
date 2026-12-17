@@ -12,6 +12,7 @@ from mediaman.core.time import now_utc
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import taste_chat
 from mediaman.services.openai.recommendations import taste_portrait as tp
+from mediaman.services.openai.recommendations.styles import read_choices
 from mediaman.web.repository import search_assist as assist
 from mediaman.web.routes import taste as taste_route
 from tests.helpers.factories import insert_settings
@@ -84,12 +85,20 @@ def _send(client, message="More space opera, please"):
     return client.post("/api/account/taste/chat", json={"message": message})
 
 
+def _uid(conn, username):
+    return conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()[0]
+
+
+def _said(conn, username):
+    return taste_chat.read_chat(conn, _uid(conn, username))
+
+
 def test_a_message_is_answered_and_kept_in_the_note_the_styles_and_the_chat(
     app, authed_client, conn, model
 ):
     client = authed_client(app, conn, username="amy")
     _give_portrait(conn, "amy")
-    left = client.get("/api/account/taste/chat").json()["left"]
+    left = client.get("/api/account/taste/portrait").json()["left"]
 
     body = _send(client).json()
 
@@ -109,13 +118,12 @@ def test_a_message_is_answered_and_kept_in_the_note_the_styles_and_the_chat(
     assert "Quiet sea stories" in prompt and "space-opera: Space opera" in prompt
     assert "Their own note: Less horror." in prompt
     assert "Their message: More space opera, please" in prompt
-    chat = client.get("/api/account/taste/chat").json()
-    assert [(m["role"], m["text"]) for m in chat["messages"]] == [
+    assert [(m.role, m.text) for m in _said(conn, "amy")] == [
         ("person", "More space opera, please"),
         ("mediaman", "Got it: more space opera from now on."),
     ]
-    styles = client.get("/api/account/taste/styles").json()["styles"]
-    assert {s["key"]: s["choice"] for s in styles} == {"quiet-sea": 0, "space-opera": 1}
+    # Only the style the answer chose is kept as chosen.
+    assert {c.key: c.choice for c in read_choices(conn, _uid(conn, "amy"))} == {"space-opera": 1}
 
 
 def test_a_changed_note_asks_for_a_new_portrait_as_saving_it_does(
@@ -166,7 +174,7 @@ def test_with_the_ai_off_nothing_is_asked(app, authed_client, conn, model, monke
     client = authed_client(app, conn, username="amy")
 
     assert _send(client).json() == {"ok": True, "status": "off"}
-    assert client.get("/api/account/taste/chat").json()["available"] is False
+    assert client.get("/api/account/taste/portrait").json()["available"] is False
     assert model.sent == []
 
 
@@ -178,7 +186,7 @@ def test_when_no_answer_comes_nothing_is_kept(app, authed_client, conn, model):
     resp = _send(client)
 
     assert resp.status_code == 502
-    assert client.get("/api/account/taste/chat").json()["messages"] == []
+    assert _said(conn, "amy") == []
     assert conn.execute("SELECT note FROM taste_portraits").fetchone()[0] == "Less horror."
 
 
@@ -188,7 +196,7 @@ def test_no_one_sees_or_steers_another_persons_chat(app, authed_client, conn, mo
     _send(amy)
     bob = authed_client(app, conn, username="bob")
 
-    assert bob.get("/api/account/taste/chat").json()["messages"] == []
+    assert _said(conn, "bob") == []
     # Bob has no styles: the model's choice of amy's is not his to make.
     assert _send(bob).json()["choices"] == []
     assert "space-opera" not in model.sent[1]
@@ -261,4 +269,4 @@ def test_an_answer_whose_run_was_closed_meanwhile_is_not_kept(
     resp = _send(client)
 
     assert resp.status_code == 502
-    assert client.get("/api/account/taste/chat").json()["messages"] == []
+    assert _said(conn, "amy") == []

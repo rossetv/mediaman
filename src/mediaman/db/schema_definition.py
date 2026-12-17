@@ -59,7 +59,12 @@ CREATE TABLE IF NOT EXISTS admin_users (
     pending_email_nonce TEXT,
     -- When this person last used mediaman itself (not Plex's own apps), written at most every
     -- few minutes; the AI makes nothing for someone idle for two weeks.
-    last_active_at TEXT
+    last_active_at TEXT,
+    -- When the taste check-in for someone mediaman does not know yet first opened by itself
+    -- for this person: it never does again.
+    taste_invite_seen_at TEXT,
+    -- Until when this person put the invitation to that check-in aside with its Not now.
+    taste_invite_later_until TEXT
 );
 
 -- A person's audio and subtitles for a show or movie (title_key), kept until they go back to

@@ -1,10 +1,10 @@
-{# The Profile pane over Watch: a hub, and one view for each place of it. account.js, profile-picture.js, profile-plex.js, profile-playback.js and profile-taste.js run it. #}
+{# The Profile pane over Watch: a hub, and one view for each place of it. account.js, profile-picture.js, profile-plex.js and profile-playback.js run it; its What you like row opens the check-in (watch/you.js). #}
 {% import "_components.html" as c %}
 {% import "_password.html" as pw %}
 {% macro row(view, icon, tone, label, id, value="") -%}
 <button type="button" class="yo-row" data-you-go="{{ view }}" id="{{ id }}"><span class="yo-row__ico yo-ico--{{ tone }}">{{ c.icon(icon) }}</span><span class="yo-row__label">{{ label }}</span><span class="yo-row__value" data-row-value>{{ value }}</span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
 {%- endmacro %}
-<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ static_v }} /static/css/_taste.css?v={{ static_v }} /static/css/_taste_checkin.css?v={{ static_v }}" data-scripts="/static/js/core/reauth.js?v={{ static_v }} /static/js/password-form.js?v={{ static_v }} /static/js/settings/rows.js?v={{ static_v }} /static/js/account.js?v={{ static_v }} /static/js/profile-picture.js?v={{ static_v }} /static/js/profile-plex.js?v={{ static_v }} /static/js/profile-playback.js?v={{ static_v }} /static/js/profile-taste.js?v={{ static_v }} /static/js/profile-taste-checkin.js?v={{ static_v }}">
+<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ static_v }}" data-scripts="/static/js/core/reauth.js?v={{ static_v }} /static/js/password-form.js?v={{ static_v }} /static/js/settings/rows.js?v={{ static_v }} /static/js/account.js?v={{ static_v }} /static/js/profile-picture.js?v={{ static_v }} /static/js/profile-plex.js?v={{ static_v }} /static/js/profile-playback.js?v={{ static_v }}">
   <div class="you-view" data-view="profile" data-title="Profile">
     <div class="yo-head">
       <button type="button" class="yo-pic" id="pic-open" data-you-from="profile/picture" aria-label="Change your picture">
@@ -58,9 +58,7 @@
     <section class="fade-in" id="account-ai" aria-labelledby="me-ai" hidden>
       <h2 class="yo-group__head" id="me-ai">AI suggestions</h2>
       <div class="yo-group">
-        {% if taste is defined %}
         <button type="button" class="yo-row" data-you-go="profile/taste" id="account-row-taste"><span class="yo-row__ico yo-ico--purple">{{ c.icon("i-sliders") }}</span><span class="yo-row__label">What you like<span class="yo-row__sub yo-row__sub--one">Only you can see this</span></span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
-        {% endif %}
         <div class="yo-row">
           <span class="yo-row__ico yo-ico--purple">{{ c.icon("i-sparkles") }}</span>
           <div class="yo-row__label"><span id="account-history-lbl">Use my history</span><small id="account-history-sub">Also uses your searches and ratings.</small></div>
@@ -238,37 +236,6 @@
     </div>
     <span class="sr-only" id="account-password-live" role="status"></span>
   </div>
-
-  {% if taste is defined %}
-  <div class="you-view" data-view="profile/taste" data-title="What you like" data-wider>
-    {% include "panes/_taste.html" %}
-    {# The line to tell mediaman on, at the foot of the view: shut, one field; open, what was said
-       over it. Shown by profile-taste.js once the chat is in and can answer. #}
-    <div class="tp-dock" id="taste-dock" hidden>
-      <div class="tp-dock__glass"></div>
-      <div class="tp-dock__sheet"><div class="tp-dock__in">
-        <div class="tp-dock__head">
-          <div><b id="taste-dock-h">Tell mediaman</b><span>It answers in a line or two, and changes your styles and your words to match.</span></div>
-          <button type="button" class="tp-dock__x" aria-label="Close the conversation">{{ c.icon("i-xmark") }}</button>
-        </div>
-        <div class="tp-dock__scroll" tabindex="-1"><ol class="tp-said" id="taste-said-log" role="log" aria-labelledby="taste-dock-h"></ol></div>
-      </div></div>
-      <form class="tp-tell" id="taste-tell" method="post" novalidate>
-        <div class="tp-tell__ex" role="group" aria-label="For example">
-          {% for example in ["More stories set at sea", "I’ve gone off sitcoms lately", "Less superhero stuff, more heists", "Nothing over two and a half hours"] %}<button type="button" class="chip tp-tell__eg">{{ example }}</button>{% endfor %}
-        </div>
-        <div class="tp-tell__box">
-          <span class="tp-tell__spark">{{ c.icon("i-sparkles") }}</span>
-          <textarea class="tp-tell__in" id="taste-tell-in" rows="1" maxlength="500" enterkeyhint="send" aria-label="Tell mediaman about your taste" aria-describedby="taste-tell-line" placeholder="{{ 'Tell mediaman what it got wrong' if taste.portrait else 'Tell mediaman what you like' }}"></textarea>
-          <button type="submit" class="tp-tell__go" id="taste-tell-go" aria-label="Send" aria-disabled="true">{{ c.icon("i-arrow-up") }}</button>
-        </div>
-        <p class="tp-tell__line" id="taste-tell-line" aria-live="polite"></p>
-      </form>
-    </div>
-    <p class="sr-only" id="taste-said" role="status"></p>
-  </div>
-  {% endif %}
-
   <div class="you-view" data-view="profile/plex" data-title="Plex account">
     <section class="yo-plex" id="plex" aria-label="Plex account" tabindex="-1">
       {% include "_profile_plex.html" %}

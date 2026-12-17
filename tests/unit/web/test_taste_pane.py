@@ -1,5 +1,6 @@
-"""Profile › What mediaman thinks you like: a person's taste portrait, shown to them alone, and
-their own note to it; and the picks they open."""
+"""What you like: a person's taste portrait as the check-in reads it, shown to them alone, their
+own note to it and the styles they steer; what they answer when mediaman does not know them yet;
+and the picks they open."""
 
 from __future__ import annotations
 
@@ -13,11 +14,13 @@ from fastapi.templating import Jinja2Templates
 from mediaman.app_factory import _TEMPLATE_DIR
 from mediaman.core.time import now_utc
 from mediaman.services.openai.client import OpenAIUnavailable
+from mediaman.services.openai.recommendations import personal
 from mediaman.services.openai.recommendations import taste_portrait as tp
 from mediaman.services.openai.recommendations.styles import Anchor, read_choices, set_choice
+from mediaman.services.watch_catalog import _title_meta
 from mediaman.web.routes import taste as taste_route
 from mediaman.web.routes.account import router as account_router
-from tests.helpers.factories import insert_user_pick
+from tests.helpers.factories import insert_media_item, insert_settings, insert_user_pick
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
@@ -57,34 +60,32 @@ def _give_portrait(conn, username, summary=_SUMMARY):
     conn.commit()
 
 
-def _view(html: str) -> str:
-    return html.split('data-view="profile/taste"', 1)[1].split('data-view="profile/plex"', 1)[0]
+def _portrait_json(client):
+    return client.get("/api/account/taste/portrait").json()
 
 
 def test_a_person_sees_their_portrait_when_it_was_made_and_their_note(app, authed_client, conn):
     client = authed_client(app, conn, username="amy")
     _give_portrait(conn, "amy")
 
-    view = _view(client.get("/account?pane=1").text)
+    body = _portrait_json(client)
 
-    assert _SUMMARY in view
-    assert "Quiet sea stories" in view and "<small>about</small>60<" in view
-    assert "Like Salt Harbour, Tessera Station" in view
-    assert "Jump scares" in view and "Something set on land, if slow." in view
+    portrait = body["portrait"]
+    assert portrait["summary"] == _SUMMARY and portrait["made_at"] == "2026-12-03T10:00:00+00:00"
+    [lane] = portrait["lanes"]
+    assert (lane["name"], lane["share"]) == ("Quiet sea stories", 60)
+    assert [a["title"] for a in lane["anchors"]] == ["Salt Harbour", "Tessera Station"]
+    assert portrait["avoid"] == ["Jump scares"]
+    assert portrait["stretch"]["note"] == "Something set on land, if slow."
     # A lane kept from before lanes had keys is bound by one made of its name, as its style is,
     # so it has its More and Less.
-    assert 'data-style="quiet-sea-stories"' in view
-    assert 'data-steer="quiet-sea-stories" data-want="1"' in view
-    assert 'datetime="2026-12-03T10:00:00+00:00"' in view
-    assert ">More documentaries</textarea>" in view
+    assert lane["key"] == "quiet-sea-stories" and lane["choice"] == 0
+    assert body["note"] == "More documentaries"
 
 
-@pytest.mark.parametrize(
-    ("played", "says"),
-    [(False, "Play a few things"), (True, "after the next library scan")],
-)
-def test_someone_without_a_portrait_is_told_when_they_will_have_one(
-    app, authed_client, conn, played, says
+@pytest.mark.parametrize("played", [False, True])
+def test_someone_without_a_portrait_is_told_whether_mediaman_has_seen_them_play(
+    app, authed_client, conn, played
 ):
     client = authed_client(app, conn, username="amy")
     if played:
@@ -94,9 +95,9 @@ def test_someone_without_a_portrait_is_told_when_they_will_have_one(
         )
         conn.commit()
 
-    view = _view(client.get("/account?pane=1").text)
+    body = _portrait_json(client)
 
-    assert "Nothing yet" in view and says in view
+    assert body["portrait"] is None and body["has_history"] is played
 
 
 def test_no_one_else_sees_a_persons_portrait_not_even_an_admin(app, authed_client, conn):
@@ -105,11 +106,11 @@ def test_no_one_else_sees_a_persons_portrait_not_even_an_admin(app, authed_clien
     _give_portrait(conn, "amy")
     admin = authed_client(app, conn, username="admin")
 
-    assert _SUMMARY in viewer.get("/api/account/taste").text
-    for path in ("/account?pane=1", "/api/account/taste"):
+    assert _portrait_json(viewer)["portrait"]["summary"] == _SUMMARY
+    for path in ("/account?pane=1", "/api/account/taste/portrait"):
         assert "Quiet sea stories" not in admin.get(path).text
     # No address names anyone else's.
-    assert admin.get("/api/account/taste?username=amy").text.count("Quiet sea stories") == 0
+    assert "Quiet sea stories" not in admin.get("/api/account/taste/portrait?username=amy").text
 
 
 def test_saving_a_note_keeps_it_and_starts_an_update(app, authed_client, conn, monkeypatch):
@@ -175,10 +176,6 @@ def test_a_person_opening_their_own_pick_is_recorded_and_no_one_elses(app, authe
 
     opened = [r[0] for r in conn.execute("SELECT pick_id FROM user_pick_opens")]
     assert opened == [mine]
-
-
-def _portrait_json(client):
-    return client.get("/api/account/taste/portrait").json()
 
 
 def test_an_update_shows_as_on_its_way_while_it_is_made_and_no_longer(
@@ -442,32 +439,28 @@ def _give_styles(conn, username):
     conn.commit()
 
 
-def _styles(client):
-    return client.get("/api/account/taste/styles").json()
+def _chosen(conn, username):
+    uid = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()[0]
+    return {c.key: c for c in read_choices(conn, uid)}
 
 
-def test_a_persons_styles_list_their_lanes_by_share_then_the_offers(app, authed_client, conn):
+def test_a_persons_styles_come_with_the_portrait_with_their_posters_and_choices(
+    app, authed_client, conn
+):
     client = authed_client(app, conn, username="amy")
     _give_styles(conn, "amy")
+    client.put("/api/account/taste/styles/space-opera", json={"choice": 1})
 
-    body = _styles(client)
+    portrait = _portrait_json(client)["portrait"]
 
-    assert [(s["key"], s["source"], s["choice"]) for s in body["styles"]] == [
-        ("quiet-sea", "lane", 0),
-        ("cosy-crime", "lane", 0),
-        ("space-opera", "offer", 0),
+    assert [(s["key"], s["choice"]) for s in portrait["lanes"]] == [
+        ("cosy-crime", 0),
+        ("quiet-sea", 0),
     ]
-    assert body["styles"][0]["anchors"] == [
+    assert [(s["key"], s["choice"]) for s in portrait["offers"]] == [("space-opera", 1)]
+    assert portrait["lanes"][1]["anchors"] == [
         {"title": "Salt Harbour", "poster": "/api/watch/img/tmdb/w185/sh.jpg"}
     ]
-    assert body["portrait_at"] == "2026-12-03T10:00:00+00:00"
-    assert body["thin"] is False
-
-
-def test_someone_with_no_history_has_a_thin_empty_list(app, authed_client, conn):
-    client = authed_client(app, conn, username="amy")
-
-    assert _styles(client) == {"ok": True, "styles": [], "portrait_at": None, "thin": True}
 
 
 def test_a_choice_is_kept_and_outlives_a_portrait_that_drops_its_style(
@@ -482,14 +475,9 @@ def test_a_choice_is_kept_and_outlives_a_portrait_that_drops_its_style(
     conn.commit()
 
     assert resp.json() == {"ok": True, "key": "quiet-sea", "choice": -1}
-    [kept] = _styles(client)["styles"]
-    assert (kept["key"], kept["name"], kept["choice"], kept["source"]) == (
-        "quiet-sea",
-        "Quiet sea stories",
-        -1,
-        "chosen",
-    )
-    assert kept["anchors"][0]["poster"] == "/api/watch/img/tmdb/w185/sh.jpg"
+    [kept] = _chosen(conn, "amy").values()
+    assert (kept.key, kept.name, kept.choice) == ("quiet-sea", "Quiet sea stories", -1)
+    assert kept.anchors[0].poster_path == "/sh.jpg"
 
 
 def test_choosing_none_clears_the_choice(app, authed_client, conn):
@@ -499,7 +487,7 @@ def test_choosing_none_clears_the_choice(app, authed_client, conn):
 
     client.put("/api/account/taste/styles/space-opera", json={"choice": 0})
 
-    assert all(s["choice"] == 0 for s in _styles(client)["styles"])
+    assert _portrait_json(client)["portrait"]["offers"][0]["choice"] == 0
     assert conn.execute("SELECT COUNT(*) FROM user_style_choices").fetchone()[0] == 0
 
 
@@ -518,8 +506,8 @@ def test_no_one_reaches_another_persons_styles(app, authed_client, conn):
     bob = authed_client(app, conn, username="bob")
 
     assert bob.put("/api/account/taste/styles/quiet-sea", json={"choice": -1}).status_code == 404
-    assert _styles(bob)["styles"] == []
-    assert _styles(amy)["styles"][0]["choice"] == 1
+    assert _portrait_json(bob)["portrait"] is None and _chosen(conn, "bob") == {}
+    assert _chosen(conn, "amy")["quiet-sea"].choice == 1
 
 
 def test_choices_are_limited_to_sixty_a_minute(app, authed_client, conn):
@@ -561,8 +549,8 @@ def test_reading_a_portrait_kept_without_posters_looks_them_up_once_away_from_th
     client = authed_client(app, conn, username="amy")
     _give_portrait(conn, "amy")
 
-    for path in ("/api/account/taste/portrait", "/api/account/taste/styles", "/api/account/taste"):
-        assert client.get(path).status_code == 200
+    for _ in range(3):
+        assert client.get("/api/account/taste/portrait").status_code == 200
     for thread in threading.enumerate():
         if thread.name == "taste-anchors":
             thread.join(5)
@@ -647,3 +635,281 @@ def test_a_choice_saved_with_no_posters_keeps_the_ones_already_kept(app, authed_
     assert resp.status_code == 200
     (choice,) = read_choices(conn, uid)
     assert (choice.choice, choice.anchors) == (-1, kept)
+
+
+def test_a_lookup_that_ended_while_the_read_checked_starts_no_second_one(
+    app, authed_client, conn, monkeypatch
+):
+    started: list[str] = []
+    monkeypatch.setattr(taste_route, "_FILLING", set())
+    monkeypatch.setattr(taste_route, "_fill", lambda _db, _key, username: started.append(username))
+    monkeypatch.setattr(taste_route.TmdbClient, "from_db", classmethod(lambda *_a, **_k: object()))
+    authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    owed = tp.read_portrait(conn, "amy")
+    done = tp.Stored(portrait=tp.replace(owed.portrait, looked_up=True), made_at=owed.made_at)
+    # The first read sees anchors still owed; a lookup then ends and keeps them.
+    reads = iter([owed])
+    monkeypatch.setattr(taste_route, "read_portrait", lambda *_a: next(reads, done))
+
+    request = type("R", (), {"app": app})()
+    assert taste_route._fill_owed(request, conn, "amy") is False
+    assert started == []
+
+
+# ── Getting to know someone ──
+
+
+def _uid(conn, username):
+    return conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()[0]
+
+
+def _plays(conn, username, n):
+    at = (now_utc() - timedelta(days=1)).isoformat()
+    for i in range(n):
+        conn.execute(
+            "INSERT INTO played_titles (username, media_type, title, played_at)"
+            " VALUES (?, 'movie', ?, ?)",
+            (username, f"Played film {i}", at),
+        )
+    conn.commit()
+
+
+def test_someone_with_no_portrait_is_invited_and_it_opens_by_itself_once(
+    app, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
+    client = authed_client(app, conn, username="amy")
+    uid = _uid(conn, "amy")
+
+    assert taste_route.taste_invite(conn, uid) == {"state": "unknown", "auto_open": True}
+
+    resp = client.put("/api/account/taste/invite", json={"did": "opened"})
+
+    assert resp.json() == {"ok": True, "state": "unknown", "auto_open": False}
+    assert taste_route.taste_invite(conn, uid) == {"state": "unknown", "auto_open": False}
+
+
+def test_not_now_puts_the_invitation_aside_for_two_weeks(app, authed_client, conn, freezer):
+    client = authed_client(app, conn, username="amy")
+    uid = _uid(conn, "amy")
+
+    client.put("/api/account/taste/invite", json={"did": "later"})
+
+    assert taste_route.taste_invite(conn, uid) == {"state": None, "auto_open": False}
+    freezer.tick(timedelta(days=15))
+    assert taste_route.taste_invite(conn, uid) == {"state": "unknown", "auto_open": False}
+
+
+def test_a_portrait_made_from_too_few_plays_is_still_invited_but_never_opens_by_itself(
+    app, authed_client, conn
+):
+    authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    _plays(conn, "amy", 4)
+
+    assert taste_route.taste_invite(conn, _uid(conn, "amy")) == {
+        "state": "unknown",
+        "auto_open": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("made_by", "seen", "state"),
+    [("scan", None, "moved"), ("person", None, None), ("scan", "2026-12-03T10:00:00+00:00", None)],
+)
+def test_a_portrait_a_scan_rewrote_since_it_was_looked_over_is_news(
+    app, authed_client, conn, made_by, seen, state
+):
+    authed_client(app, conn, username="amy")
+    _give_portrait(conn, "amy")
+    _plays(conn, "amy", 5)
+    conn.execute("UPDATE taste_portraits SET made_by = ?, seen_made_at = ?", (made_by, seen))
+    conn.commit()
+
+    assert taste_route.taste_invite(conn, _uid(conn, "amy")) == {
+        "state": state,
+        "auto_open": False,
+    }
+
+
+@pytest.mark.parametrize("why", ["switched_off", "no_key", "budget"])
+def test_with_no_ai_to_answer_nobody_is_invited(app, authed_client, conn, monkeypatch, why):
+    authed_client(app, conn, username="amy")
+    if why == "switched_off":
+        monkeypatch.setattr(taste_route.assist, "switched_off", lambda _c: True)
+    elif why == "no_key":
+        monkeypatch.setattr(taste_route, "key_state", lambda *_a: "no_key")
+    else:
+        monkeypatch.setattr(taste_route, "resumes", lambda *_a: now_utc())
+
+    invite = taste_route.taste_invite(conn, _uid(conn, "amy"), "secret")
+
+    assert invite == {"state": None, "auto_open": False}
+
+
+def test_a_way_of_saying_what_the_invitation_did_that_is_not_one_is_refused(
+    app, authed_client, conn
+):
+    client = authed_client(app, conn, username="amy")
+
+    assert client.put("/api/account/taste/invite", json={"did": "never"}).status_code == 422
+    seen = conn.execute("SELECT taste_invite_seen_at FROM admin_users WHERE username = 'amy'")
+    assert seen.fetchone()[0] is None
+
+
+@pytest.fixture
+def library(conn, monkeypatch):
+    """Four films of the library with their details kept, two of them comedies."""
+    monkeypatch.setattr(_title_meta, "_library", {})
+    insert_settings(conn, plex_libraries='["1"]')
+    for tmdb_id, genre in ((1, "comedy"), (2, "comedy"), (3, "drama"), (4, "horror")):
+        insert_media_item(
+            conn, id=str(tmdb_id), plex_rating_key=str(tmdb_id), title=f"Film {tmdb_id}",
+            media_type="movie", plex_library_id=1,
+        )  # fmt: skip
+        conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (tmdb_id, str(tmdb_id)))
+        details = {
+            "title": f"Film {tmdb_id}", "released": "2020-01-01", "poster": f"/p{tmdb_id}.jpg",
+            "rating": 7.0, "votes": 100, "popularity": 10.0 - tmdb_id, "genres": [genre],
+        }  # fmt: skip
+        conn.execute(
+            "INSERT INTO title_meta (id_type, id, tmdb_id, details, cast_json, fetched_at)"
+            " VALUES ('movie', ?, ?, ?, '[]', '2026-01-01')",
+            (tmdb_id, tmdb_id, json.dumps(details)),
+        )
+    conn.commit()
+
+
+def test_the_cards_offer_the_kinds_and_well_known_titles_of_each_genre_of_the_library(
+    app, authed_client, conn, library
+):
+    client = authed_client(app, conn, username="amy")
+
+    body = client.get("/api/account/taste/know").json()
+
+    assert body["kinds"] == list(taste_route.KINDS)
+    # The most popular title of each genre first, then the next of each.
+    assert [t["title"] for t in body["titles"]] == ["Film 3", "Film 1", "Film 4", "Film 2"]
+    assert body["titles"][0] == {
+        "ref": "movie:3",
+        "title": "Film 3",
+        "poster": "/api/watch/img/tmdb/w185/p3.jpg",
+    }
+    assert body["plays"] == 0
+
+
+@pytest.fixture
+def made(monkeypatch):
+    """Whose picks were made from their answers, in place of the background job."""
+    started: list[int] = []
+    monkeypatch.setattr(taste_route, "_make_own_picks", lambda _db, _key, uid: started.append(uid))
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
+    return started
+
+
+def _wait_for_picks():
+    for thread in threading.enumerate():
+        if thread.name == "taste-own-picks":
+            thread.join(5)
+
+
+def test_answers_are_kept_as_styles_and_picks_are_made_from_them(
+    app, authed_client, conn, library, made
+):
+    client = authed_client(app, conn, username="amy")
+
+    resp = client.post(
+        "/api/account/taste/answers",
+        json={"kinds": ["Comedy", "Anime"], "nope": ["Horror"], "loved": ["movie:3"]},
+    )
+    _wait_for_picks()
+
+    assert resp.json() == {"ok": True, "answered": True, "picks": True}
+    kept = {c.key: c for c in read_choices(conn, _uid(conn, "amy"))}
+    assert {k: (c.name, c.choice) for k, c in kept.items()} == {
+        "comedy": ("Comedy", 1),
+        "anime": ("Anime", 1),
+        "horror": ("Horror", -1),
+        "loved-movie-3": ("Like Film 3", 1),
+    }
+    assert kept["loved-movie-3"].anchors == (Anchor("Film 3", 3, "movie", "/p3.jpg"),)
+    assert made == [_uid(conn, "amy")]
+
+
+def test_answers_with_words_keep_them_as_the_note(
+    app, authed_client, conn, library, made, monkeypatch
+):
+    monkeypatch.setattr(taste_route, "ask_update", lambda *_a: tp.Held("off"))
+    client = authed_client(app, conn, username="amy")
+
+    client.post("/api/account/taste/answers", json={"note": "  Anything set at sea  "})
+
+    assert tp.read_portrait(conn, "amy").note == "Anything set at sea"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"kinds": ["Comedy", "Westerns of 1952"]}, {"nope": ["<script>"]}, {"loved": ["movie:99"]}],
+)
+def test_an_answer_the_cards_did_not_offer_is_refused_and_nothing_is_kept(
+    app, authed_client, conn, library, made, body
+):
+    client = authed_client(app, conn, username="amy")
+
+    resp = client.post("/api/account/taste/answers", json=body)
+
+    assert (resp.status_code, resp.json()["error"]) == (400, "not_offered")
+    assert read_choices(conn, _uid(conn, "amy")) == [] and made == []
+
+
+@pytest.mark.parametrize("why", ["plays", "ai_off", "nothing"])
+def test_picks_are_made_from_answers_only_for_someone_who_played_too_little_while_ai_answers(
+    app, authed_client, conn, library, made, monkeypatch, why
+):
+    client = authed_client(app, conn, username="amy")
+    if why == "plays":
+        _plays(conn, "amy", personal.MIN_TITLES)
+    elif why == "ai_off":
+        monkeypatch.setattr(taste_route, "key_state", lambda *_a: "no_key")
+
+    body = {} if why == "nothing" else {"kinds": ["Comedy"]}
+    resp = client.post("/api/account/taste/answers", json=body)
+    _wait_for_picks()
+
+    assert resp.json()["picks"] is False and made == []
+
+
+def test_making_picks_from_answers_runs_with_its_own_connection_and_survives_a_failure(
+    monkeypatch, tmp_path, caplog
+):
+    asked: list[tuple[int, str]] = []
+
+    def fails(conn, user_id, *, secret_key):
+        asked.append((user_id, secret_key))
+        raise RuntimeError("model broke")
+
+    monkeypatch.setattr(personal, "own_picks_from_answers", fails, raising=False)
+    from mediaman.db import init_db
+
+    init_db(str(tmp_path / "x.db")).close()
+
+    taste_route._make_own_picks(str(tmp_path / "x.db"), "secret", 7)
+
+    assert asked == [(7, "secret")]
+    assert "Making a person's picks from their answers failed" in caplog.text
+
+
+def test_answers_from_the_page_of_another_account_are_refused_and_kept_not(
+    app, authed_client, conn, library, made
+):
+    client = authed_client(app, conn, username="amy")
+
+    resp = client.post(
+        "/api/account/taste/answers",
+        json={"kinds": ["Comedy"]},
+        headers={"X-Assist-Account": "not-this-account"},
+    )
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "other_account")
+    assert read_choices(conn, _uid(conn, "amy")) == [] and made == []

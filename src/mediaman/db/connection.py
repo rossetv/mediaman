@@ -196,6 +196,8 @@ _ADDED_COLUMNS = (
     ("taste_portraits", "prev_shares", "TEXT"),
     ("taste_portraits", "seen_made_at", "TEXT"),
     ("taste_portraits", "made_by", "TEXT"),
+    ("admin_users", "taste_invite_seen_at", "TEXT"),
+    ("admin_users", "taste_invite_later_until", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.

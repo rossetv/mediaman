@@ -336,3 +336,11 @@
   html.is-leaving .you__panel { transform-origin: 0 0; animation: mm-fold calc(var(--dur) * 1.5) calc(var(--dur) * .7) var(--ease-out) both; }
   html.is-leaving.is-leaving-flat .you__panel { animation: mm-out calc(var(--dur) * 1.5) calc(var(--dur) * .7) var(--ease-out) both; }
 }
+
+/* What you like moved since the person last looked: a dot on the avatar's shoulder (watch/you.js),
+   where the AI budget's is, in the AI's colour. */
+.profile-ava > .taste-dot {
+  position: absolute; top: -1px; right: -1px; width: 9px; height: 9px; border-radius: 50%;
+  background: color-mix(in srgb, var(--purple) 80%, var(--pink)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--scrim) 70%, transparent);
+}
+.profile-ava > .ai-dot ~ .taste-dot { display: none; }

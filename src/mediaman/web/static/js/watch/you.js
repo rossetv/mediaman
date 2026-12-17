@@ -9,12 +9,19 @@
  *                                path it goes to, null when the pane closes or the page is left
  *   MM.you.insert(html)          puts a group's fragment in the pane and gives back its root
  *   mm:you-shown, mm:you-hidden  on document, with detail {group, view}, view being the path
+ *   MMTaste.openCheckin({from, at})
+ *                                opens What you like, the check-in over Watch, loading it first:
+ *                                profile/taste, as a path, a link or a row of the pane, opens it too
  *   MM.history.address           {read(), write(params, 'push'|'replace')}: History's filters, in h
  *
  * The address is /?you=<path>[&h=<History's query>]: the layer 'you' of watch/address.js. Each
  * group's fragment is fetched once per page life, then its styles, then its scripts in order.
  * Profile's is fetched ahead once the pointer nears the profile button, or it is pressed or focused,
  * and History's and Settings' once the hub is on show; only put in the pane when it is opened.
+ *
+ * The check-in opens by itself once, when Watch's page data says mediaman does not know the person
+ * yet (taste_invite.auto_open), the page has settled and nothing else is open over it; a portrait a
+ * scan rewrote since they last looked puts a dot on the profile button until they do.
  *
  * Needs watch/core.js, watch/address.js, modal-a11y.js, core/dom.js and ui-feedback.js.
  */
@@ -44,6 +51,8 @@
   var LAG_MS = 60; // and the new one starts this much after it, so the two are never both legible
   var NUDGE_PX = 12; // how far the bar's words move with a step
   var IDLE_MS = 1500; // where the browser cannot say when it is idle
+  var TASTE = 'profile/taste'; // What you like: the check-in, not a view of the pane
+  var SETTLE_MS = 1800; // the page has drawn its rows before the check-in comes by itself
 
   var admin = root.hasAttribute('data-admin');
   var panel = root.querySelector('.you__panel');
@@ -681,6 +690,7 @@
   function go(p, opts) {
     opts = opts || {};
     p = clean(p);
+    if (p === TASTE) { openCheckin({ from: 'link', opener: opts.opener }); return; }
     if (!allowed(p)) return;
     var h = opts.h || '';
     if (!openNow) {
@@ -735,6 +745,14 @@
       return p === null ? null : clean(p);
     },
     open: function (p, how) {
+      if (p === TASTE) {
+        // An old link or a step back to it: the pane stays as it was, and the check-in opens.
+        setTimeout(function () {
+          address.replace(null, openNow && path ? addressOf(path) : address.url({ you: null, h: null }));
+          openCheckin({ from: 'link' });
+        }, 0);
+        return;
+      }
       if (!allowed(p)) return;
       // An old or unknown place is shown as the one it lands on, in the bar too.
       if (new URLSearchParams(address.location().search).get('you') !== p) address.replace('you', addressOf(p));
@@ -764,7 +782,7 @@
     var step = t.closest('[data-you-go]');
     if (step) {
       e.preventDefault();
-      go(step.getAttribute('data-you-go'));
+      go(step.getAttribute('data-you-go'), { opener: step });
     }
   });
 
@@ -826,6 +844,62 @@
       profileBtn.addEventListener(type, function () { prefetch('profile'); });
     });
   }
+
+  /* ── What you like ── */
+
+  /* The app's own files at the version of the page's own bundle. */
+  function versioned(url) {
+    var bundle = document.querySelector('script[src^="/static/bundle/watch.js"]');
+    var v = bundle && /[?&]v=([^&#]+)/.exec(bundle.getAttribute('src'));
+    return url + (v ? '?v=' + v[1] : '');
+  }
+
+  function openCheckin(opts) {
+    return Promise.all([style(versioned('/static/css/_taste_checkin.css')), script(versioned('/static/js/profile-taste-checkin.js'))]).then(function () {
+      return window.MMTasteCheckin ? window.MMTasteCheckin.open(opts || {}) : false;
+    }, function () {
+      if (!opts || opts.from !== 'auto') window.UIFeedback.error(FAILED);
+      return false;
+    });
+  }
+  window.MMTaste = { openCheckin: openCheckin };
+
+  function inviteOf() {
+    var node = document.getElementById('watch-page-data');
+    try { return (node && JSON.parse(node.textContent).taste_invite) || null; } catch (e) { return null; }
+  }
+
+  function tasteDot(on) {
+    var ava = document.querySelector('.profile-btn .profile-ava');
+    var dot = ava && ava.querySelector('[data-taste-dot]');
+    if (on && ava && !dot) {
+      dot = document.createElement('span');
+      dot.className = 'taste-dot';
+      dot.setAttribute('data-taste-dot', '');
+      dot.innerHTML = '<span class="sr-only">, your taste moved</span>';
+      ava.appendChild(dot);
+    } else if (!on && dot) {
+      dot.remove();
+    }
+  }
+
+  /* Nothing else is on show or under way: Watch as it opens, with no title, panel or dialog over it. */
+  function quiet() {
+    var here = address.location();
+    return !openNow && document.visibilityState === 'visible' && !document.querySelector('dialog[open]') &&
+      here.pathname === '/' && !here.search && !here.hash;
+  }
+
+  (function invite() {
+    var taste = inviteOf();
+    if (!taste) return;
+    if (taste.state === 'moved') tasteDot(true);
+    document.addEventListener('mm:taste-seen', function () { tasteDot(false); });
+    if (!taste.auto_open) return;
+    function later() { setTimeout(function () { if (quiet()) openCheckin({ from: 'auto' }); }, SETTLE_MS); }
+    if (document.readyState === 'complete') later();
+    else window.addEventListener('load', later, { once: true });
+  })();
 
   window.MM = window.MM || {};
   window.MM.you = {

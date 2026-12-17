@@ -1,5 +1,6 @@
-"""A person's taste portrait, theirs alone: shown in Profile, with their own note to it and the
-styles of it they chose more or less of; and the picks they open, which it is partly made from.
+"""A person's taste portrait, theirs alone: shown in the check-in, with their own note to it and
+the styles of it they chose more or less of; what they answered when mediaman did not know them
+yet; and the picks they open, which it is partly made from.
 
 Every route reads and writes only the signed-in person's own rows: there is no way to name
 anyone else's.
@@ -10,12 +11,11 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from datetime import datetime
-from typing import Annotated, cast
+from datetime import datetime, timedelta
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Request
-from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from starlette.responses import Response
 
@@ -26,14 +26,18 @@ from mediaman.services.ai.budget import resumes
 from mediaman.services.ai.call import key_state
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.client import OpenAIUnavailable
+from mediaman.services.openai.recommendations import personal
 from mediaman.services.openai.recommendations.history_digest import NOTE_MAX_LEN
 from mediaman.services.openai.recommendations.pick_outcomes import record_open
 from mediaman.services.openai.recommendations.plays import marked_titles, person_plays
 from mediaman.services.openai.recommendations.styles import (
     KEY_MAX,
     KEY_PATTERN,
+    POSTER_SIZE,
+    Anchor,
     read_choices,
     set_choice,
+    slug,
 )
 from mediaman.services.openai.recommendations.taste_chat import (
     MESSAGE_MAX,
@@ -59,6 +63,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     updating_by,
 )
 from mediaman.services.rate_limit import RateLimiter
+from mediaman.services.watch_catalog import GENRES, library_titles, tmdb_image_url
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import search_assist as assist
@@ -172,22 +177,6 @@ def taste_view(
     }
 
 
-def taste_context(conn: sqlite3.Connection, username: str, now: datetime) -> dict[str, object]:
-    """What the Profile view of *username*'s portrait shows; ``view`` is it as
-    ``/api/account/taste/portrait`` gives it, but for what needs the AI key."""
-    stored = read_portrait(conn, username)
-    made = parse_iso_strict_utc(stored.made_at) if stored.made_at else None
-    view = taste_view(conn, username, now)
-    return {
-        "portrait": stored.portrait,
-        "made_at": stored.made_at,
-        "made": format_day_month(made, long_month=True) if made else "",
-        "note": stored.note,
-        **{k: view[k] for k in ("updating", "updating_by", "has_history", "held", "seen_made_at")},
-        "view": view,
-    }
-
-
 def _fill(db_path: str, secret_key: str, username: str) -> None:
     conn = None
     try:
@@ -218,6 +207,10 @@ def _fill_owed(request: Request, conn: sqlite3.Connection, username: str) -> boo
     with _FILLING_LOCK:
         if username in _FILLING:
             return True
+        # A lookup may have ended and kept its anchors since the first read.
+        portrait = read_portrait(conn, username).portrait
+        if portrait is None or not lookup_due(portrait, now_utc()):
+            return False
         _FILLING.add(username)
     try:
         threading.Thread(
@@ -232,22 +225,6 @@ def _fill_owed(request: Request, conn: sqlite3.Connection, username: str) -> boo
             _FILLING.discard(username)
         return False
     return True
-
-
-def _render(request: Request, username: str) -> Response:
-    _fill_owed(request, get_db(), username)
-    templates = cast(Jinja2Templates, request.app.state.templates)
-    response = templates.TemplateResponse(
-        request, "panes/_taste.html", {"taste": taste_context(get_db(), username, now_utc())}
-    )
-    response.headers["Cache-Control"] = "no-store, private"
-    return response
-
-
-@router.get("/api/account/taste", response_class=HTMLResponse)
-def api_taste(request: Request, username: str = Depends(get_current_user)) -> Response:
-    """The signed-in person's portrait, as Profile shows it."""
-    return _render(request, username)
 
 
 @router.get("/api/account/taste/portrait")
@@ -360,21 +337,6 @@ async def api_taste_note(
 # --- Styles ----------------------------------------------------------------------
 
 
-@router.get("/api/account/taste/styles")
-def api_taste_styles(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
-    """The person's styles, each with the More of or Less of they chose for it."""
-    conn = get_db()
-    _fill_owed(request, conn, username)
-    stored = read_portrait(conn, username)
-    return respond_ok(
-        {
-            "styles": [s.shown() for s in person_styles(conn, username)],
-            "portrait_at": stored.made_at,
-            "thin": not _has_history(conn, username, stored.portrait is not None),
-        }
-    )
-
-
 class _ChoiceBody(BaseModel):
     """A choice of a style. The page may send the style's name and anchors as it shows them;
     those kept are the server's own."""
@@ -425,25 +387,6 @@ def _ai_off(request: Request, conn: sqlite3.Connection) -> bool:
         assist.switched_off(conn)
         or key_state(conn, secret_key) != "ok"
         or resumes(conn, now_utc()) is not None
-    )
-
-
-@router.get("/api/account/taste/chat")
-def api_taste_chat(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
-    """What the person and mediaman said of their taste, and the AI answers they have left
-    today."""
-    conn = get_db()
-    user_id = user_id_of(conn, username)
-    if user_id is None:
-        return not_found()
-    return respond_ok(
-        {
-            "messages": [
-                {"role": m.role, "text": m.text, "at": m.at} for m in read_chat(conn, user_id)
-            ],
-            "left": assist.questions_left(conn, user_id, now_utc()),
-            "available": not _ai_off(request, conn),
-        }
     )
 
 
@@ -515,3 +458,233 @@ def api_taste_chat_send(
             **_updating(by, held),
         }
     )
+
+
+# --- Getting to know someone -----------------------------------------------------------
+
+#: How long the invitation to the check-in stays aside once the person said Not now to it.
+INVITE_LATER = timedelta(days=14)
+#: The kinds of thing a person can say they put on, or would rather skip.
+KINDS = (
+    "Reality TV",
+    "Space and science fiction",
+    "Fantasy sagas",
+    "Animation",
+    "Crime and thrillers",
+    "Horror",
+    "Comedy",
+    "Documentaries",
+    "Romance",
+    "Action",
+    "Anime",
+    "Period drama",
+    "Kids and family",
+)
+#: The genres a known title is taken from, one each in turn, so the titles offered are varied.
+_KNOWN_GENRES = (
+    "science-fiction",
+    "drama",
+    "comedy",
+    "animation",
+    "crime",
+    "fantasy",
+    "documentary",
+    "family",
+    "action",
+    "horror",
+    "romance",
+    "reality",
+)
+_KNOWN_MOST = 12
+_LOVED_KEY = "loved-"
+
+
+def _invite_row(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT username, taste_invite_seen_at, taste_invite_later_until FROM admin_users"
+        " WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+
+
+def taste_invite(
+    conn: sqlite3.Connection, user_id: int, secret_key: str | None = None
+) -> dict[str, object]:
+    """What Watch says to the person of their taste. ``state`` "unknown": mediaman has no
+    portrait of them, or fewer than five titles they played; "moved": a scan rewrote their
+    portrait since they last looked it over; else None, as when the AI is switched off, has no
+    key that works (checked when *secret_key* is given) or its month's spending is used, or
+    they put the invitation aside lately. ``auto_open``: the check-in opens by itself for
+    someone with no portrait, which it does once only."""
+    row = _invite_row(conn, user_id)
+    now = now_utc()
+    if (
+        row is None
+        or assist.switched_off(conn)
+        or (secret_key is not None and key_state(conn, secret_key) != "ok")
+        or resumes(conn, now) is not None
+    ):
+        return {"state": None, "auto_open": False}
+    username = row["username"]
+    stored = read_portrait(conn, username)
+    if stored.portrait is None or not personal.has_enough_plays(conn, username):
+        later = row["taste_invite_later_until"]
+        until = parse_iso_strict_utc(later) if later else None
+        if until is not None and until > now:
+            return {"state": None, "auto_open": False}
+        # Only someone with no portrait at all gets the cards to get to know them by themselves.
+        auto = stored.portrait is None and row["taste_invite_seen_at"] is None
+        return {"state": "unknown", "auto_open": auto}
+    # A portrait the person asked for is the one they are waiting on, not news to them.
+    moved = stored.made_at != stored.seen_made_at and stored.made_by != "person"
+    return {"state": "moved" if moved else None, "auto_open": False}
+
+
+class _InviteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    did: Literal["opened", "later"]
+
+
+@router.put("/api/account/taste/invite")
+def api_taste_invite(
+    body: _InviteBody, request: Request, username: str = Depends(get_current_user)
+) -> JSONResponse:
+    """Keep that the check-in opened by itself for the person ("opened"), so it never does
+    again, or that they put its invitation aside ("later") for a while."""
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    if user_id is None:
+        return not_found()
+    refused = of_another(request, user_id, username)
+    if refused is not None:
+        return refused
+    now = now_utc()
+    with conn:
+        conn.execute(
+            "UPDATE admin_users SET taste_invite_seen_at = COALESCE(taste_invite_seen_at, ?)"
+            " WHERE id = ?",
+            (now.isoformat(), user_id),
+        )
+        if body.did == "later":
+            conn.execute(
+                "UPDATE admin_users SET taste_invite_later_until = ? WHERE id = ?",
+                ((now + INVITE_LATER).isoformat(), user_id),
+            )
+    return respond_ok(taste_invite(conn, user_id, request.app.state.config.secret_key))
+
+
+def _known_titles(conn: sqlite3.Connection) -> list[dict[str, object]]:
+    """Well-known titles of the library, each of another genre while there are, with posters."""
+    chosen: list[dict[str, object]] = []
+    taken: set[tuple[str, int]] = set()
+    lists = [library_titles(conn, GENRES[g])[0] for g in _KNOWN_GENRES]
+    for depth in range(3):
+        for items in lists:
+            found = [i for i in items if i.get("poster_path")][depth:]
+            title = next((i for i in found if (i["media_type"], i["id"]) not in taken), None)
+            if title is None or len(chosen) >= _KNOWN_MOST:
+                continue
+            taken.add((title["media_type"], title["id"]))
+            chosen.append(title)
+    return [
+        {
+            "ref": f"{t['media_type']}:{t['id']}",
+            "title": t["title"],
+            "tmdb_id": t["id"],
+            "media_type": t["media_type"],
+            "poster_path": t["poster_path"],
+        }
+        for t in chosen
+    ]
+
+
+@router.get("/api/account/taste/know")
+def api_taste_know(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
+    """What the cards that get to know the person offer: the kinds of thing to press, and
+    titles of the library they may have loved."""
+    conn = get_db()
+    if user_id_of(conn, username) is None:
+        return not_found()
+    titles = [
+        {
+            "ref": t["ref"],
+            "title": t["title"],
+            "poster": tmdb_image_url(t["poster_path"], POSTER_SIZE),
+        }
+        for t in _known_titles(conn)
+    ]
+    response = respond_ok(
+        {
+            "kinds": list(KINDS),
+            "titles": titles,
+            "plays": len(person_plays(conn, username)),
+            "available": not _ai_off(request, conn),
+        }
+    )
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
+
+
+class _AnswersBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kinds: Annotated[list[str], Field(max_length=len(KINDS))] = []
+    nope: Annotated[list[str], Field(max_length=len(KINDS))] = []
+    loved: Annotated[list[Annotated[str, Field(max_length=32)]], Field(max_length=_KNOWN_MOST)] = []
+    note: Annotated[str, Field(max_length=NOTE_MAX_LEN * 2)] = ""
+
+
+def _make_own_picks(db_path: str, secret_key: str, user_id: int) -> None:
+    conn = open_thread_connection(db_path)
+    try:
+        personal.own_picks_from_answers(conn, user_id, secret_key=secret_key)
+    except OpenAIUnavailable:
+        pass  # the client has said why in one line
+    except Exception:  # rationale: background job; the person keeps what they answered
+        logger.exception("Making a person's picks from their answers failed")
+    finally:
+        conn.close()
+
+
+@router.post("/api/account/taste/answers")
+def api_taste_answers(
+    body: _AnswersBody, request: Request, username: str = Depends(get_current_user)
+) -> JSONResponse:
+    """Keep what the person answered on the cards that get to know them: the kinds they put on
+    as More of, those they would rather skip as Less of, each title they loved as More like
+    it, and their own words as their note. Someone who has played too little for picks of
+    their own has them made from this, away from the request. Kinds and titles are only ones
+    the cards offered."""
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    if user_id is None:
+        return not_found()
+    refused = of_another(request, user_id, username)
+    if refused is not None:
+        return refused
+    offered = {t["ref"]: t for t in _known_titles(conn)}
+    if not {*body.kinds, *body.nope} <= set(KINDS) or not set(body.loved) <= offered.keys():
+        return respond_err("not_offered", status=400)
+    kinds = [k for k in KINDS if k in body.kinds]
+    nope = [k for k in KINDS if k in body.nope and k not in kinds]
+    loved = [offered[r] for r in dict.fromkeys(body.loved)]
+    now = now_utc()
+    for kind, choice in [*((k, 1) for k in kinds), *((k, -1) for k in nope)]:
+        set_choice(conn, user_id, slug(kind), kind, (), choice, now)
+    for t in loved:
+        anchor = Anchor(str(t["title"]), int(t["tmdb_id"]), str(t["media_type"]), t["poster_path"])  # type: ignore[arg-type]
+        key = slug(f"{_LOVED_KEY}{t['media_type']}-{t['tmdb_id']}")
+        set_choice(conn, user_id, key, f"Like {t['title']}", (anchor,), 1, now)
+    note = body.note.strip()
+    if note:
+        keep_note(request, conn, username, note)
+    picks = False
+    answered = bool(kinds or nope or loved or note)
+    if answered and not personal.has_enough_plays(conn, username) and not _ai_off(request, conn):
+        threading.Thread(
+            target=_make_own_picks,
+            args=(request.app.state.db_path, request.app.state.config.secret_key, user_id),
+            name="taste-own-picks",
+            daemon=True,
+        ).start()
+        picks = True
+    return respond_ok({"answered": answered, "picks": picks})
