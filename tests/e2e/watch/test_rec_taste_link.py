@@ -1,5 +1,5 @@
 """The Recommended row leads to What you like: a person with picks of their own tunes them there,
-and a viewer shown the picks for everyone is told that is where his own start."""
+and a viewer shown the picks for everyone is told that is where their own start."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ _VIEW = '.you-view[data-view="profile/taste"].is-on'
 
 
 @pytest.mark.parametrize("watch_state", ["picks_pool"], indirect=True)
-def test_a_viewer_with_no_picks_of_his_own_is_led_to_what_you_like_by_a_tap(
+def test_a_viewer_with_no_picks_of_their_own_is_led_to_what_you_like_by_a_tap(
     browser: Any, watch_state: WatchApp
 ) -> None:
     context = capture.new_context(
