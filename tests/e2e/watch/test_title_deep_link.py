@@ -107,7 +107,15 @@ def _film(browser: Any, app: WatchApp, width: int) -> tuple[Any, Any, list[Any]]
     page = context.new_page()
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(f"{app.url}{FILM}")
-    page.wait_for_function(f"() => ({_CAST_TOP})() !== null", timeout=10_000)
+    # The loading page has a cast section too; the languages line comes only with the film's own.
+    page.wait_for_function(
+        f"() => !!document.querySelector('.lp-langs') && ({_CAST_TOP})() !== null", timeout=10_000
+    )
+    # They are asked for as the line is drawn, and word of it may reach here a moment later.
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
     assert held, "the languages were not asked for"
     return context, page, held
 
