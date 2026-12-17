@@ -466,3 +466,10 @@ def test_a_section_s_line_never_leaves_its_last_word_alone() -> None:
     assert "yet. " not in html
     assert "watched it\xa0yet.</div>" in html
     assert "from TMDB." in html
+
+
+def test_a_trending_library_poster_leads_its_caption_with_the_mark() -> None:
+    html = _newsletter()
+
+    assert re.search(r">Trending · arrived [^<]+</div>", html)
+    assert "· trending</div>" not in html
