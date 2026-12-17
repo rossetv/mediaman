@@ -460,15 +460,26 @@
       link.setAttribute('href', SETTINGS_HREF);
       return note('Recommendations are switched off.', link);
     }
-    if (payload.my_refresh && payload.my_refresh.reason === 'not_enough_plays') {
-      if (!window.MMTaste) return note('No picks yet. Play a few titles and your own start here.');
-      // Answers to the check-in make picks too.
-      var go = el('button', 'watch-row__retry', 'Get to know you');
+    var none = noPicks(payload);
+    var go = null;
+    if (none.checkin) {
+      go = el('button', 'watch-row__retry', 'Get to know you');
       go.type = 'button';
       go.setAttribute('data-taste-checkin', '');
-      return note('No picks yet. Tell mediaman what you like, and your own start here.', go);
     }
-    return note('No picks yet. Play a few titles, or tell mediaman what you like.');
+    var said = note('No picks yet. ' + none.text, go);
+    said.setAttribute('data-no-picks', '');
+    return said;
+  }
+
+  /* What Recommended says with no picks, after "No picks yet", and whether it offers the check-in. */
+  function noPicks(payload) {
+    if (!payload.my_refresh || payload.my_refresh.reason !== 'not_enough_plays') {
+      return { text: 'Play a few titles, or tell mediaman what you like.' };
+    }
+    if (!window.MMTaste) return { text: 'Play a few titles and your own start here.' };
+    // Answers to the check-in make picks too.
+    return { text: 'Tell mediaman what you like, and your own start here.', checkin: true };
   }
 
   /* Recommended's grid: the picks of every batch in one list, each title once, best for you,
@@ -586,6 +597,13 @@
       return visit().then(function (payload) {
         return payload.batch ? every() : payload;
       }).then(function (payload) {
+        if (payload.enabled && !payload.batch) {
+          // As the home's row says it, and with the check-in where the row offers it.
+          var none = noPicks(payload);
+          empty.title = 'No picks yet';
+          empty.text = none.text;
+          if (none.checkin || (invite && invite.state === 'unknown' && window.MMTaste)) empty.checkin = 'Get to know you';
+        }
         var top = payload.batch ? bestFits(payload) : [];
         var all = payload.batch ? listed(payload).slice(0, PICKS_MOST) : [];
         fillLead(room, top, all.length, payload);
@@ -824,7 +842,14 @@
     var state = ownState(rec.payload.my_refresh);
     var button = ownButton();
     var said = line.querySelector('.rec-line__text');
-    var says = ownText(rec.payload, state);
+    var none = rec.body && rec.body.hasAttribute('data-no-picks') ? rec.body : null;
+    var says = ownText(rec.payload, state) || (none ? none.firstChild.textContent : '');
+    // With nothing else to say, the line says there are no picks, and the row keeps only its button.
+    if (none) {
+      var folded = says === none.firstChild.textContent;
+      none.firstChild.hidden = folded;
+      none.hidden = folded && !none.querySelector('button');
+    }
     if (said.textContent !== says) {
       // The toast tells of new picks.
       if (state !== 'busy' && making && ownFresh) said.setAttribute('aria-live', 'off');
@@ -1127,10 +1152,10 @@
   function updateRec(payload) {
     rec.payload = payload;
     ownRefs = ownOf(payload);
-    drawOwn();
     var body = recBody(payload);
     var old = rec.body;
     rec.body = body;
+    drawOwn();
     return swapBody(old, body);
   }
 

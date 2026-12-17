@@ -675,7 +675,7 @@ const scenarios = {
       const go = note.querySelector('button');
       if (go) click(p.doc, go);
       return [text(note.children[0]), link && link.getAttribute('href'), text(rec(p.doc).querySelector('.rec-line__text')),
-        go && text(go), p.checkins];
+        go && text(go), p.checkins, note.hidden === true, note.children[0].hidden === true];
     };
     return { viewer: await at({}), admin: await at({ admin: true }), noKey: await at({ admin: true, mine: MINE.noKey }),
       checkin: await at({ checkin: true }) };
@@ -1363,6 +1363,27 @@ const scenarios = {
       first: top.querySelectorAll('.rec-rank--top').length,
       more: text(top.querySelector('.rec-top__more-title')),
       turns: top.querySelectorAll('[aria-roledescription="carousel"], .rec-spot__pause').length,
+    };
+  },
+
+  // Recommended's grid opened with no picks says what the home's row says, with the check-in
+  // only where the row offers it or the invitation stands.
+  async gridNoPicks() {
+    const at = async (opts) => {
+      const p = load({ items: [], batches: [], grids: { recommended: 'Recommended for you' }, ...opts });
+      await settle();
+      let made = null;
+      p.ctx.MMWatch.grid.open = (o) => { made = o; };
+      p.doc.body.appendChild(build(p.doc, ['div', {}, ['div', { class: 'watch-all__body' }], ['a', { href: '/?all=recommended', 'data-row-open': 'recommended' }, 'Row']]));
+      click(p.doc, p.doc.querySelector('[data-row-open="recommended"][href]'));
+      await settle();
+      await made.fetchPage('first');
+      return [made.empty.title, made.empty.text, made.empty.checkin || null];
+    };
+    return {
+      noKey: await at({ mine: MINE.noKey, checkin: true }),
+      few: await at({ mine: MINE.few, checkin: true }),
+      invited: await at({ mine: MINE.noKey, checkin: true, invite: { state: 'unknown' } }),
     };
   },
 

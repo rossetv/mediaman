@@ -221,6 +221,12 @@
       box.appendChild(icon('i-film'));
       box.appendChild(el('p', 'grid-empty__title', empty.title));
       if (empty.text) box.appendChild(el('p', 'grid-empty__text', empty.text));
+      if (empty.checkin) {
+        var go = el('button', 'btn watch-btn--play grid-empty__go', empty.checkin);
+        go.type = 'button';
+        go.setAttribute('data-taste-checkin', '');
+        box.appendChild(go);
+      }
       if (empty.link) {
         var link = el('a', 'grid-empty__link', empty.link);
         link.setAttribute('href', core.safePath(empty.href) || '/');

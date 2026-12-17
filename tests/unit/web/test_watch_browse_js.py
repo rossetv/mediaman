@@ -100,14 +100,35 @@ def test_recommendations_off_hide_the_row_from_viewers_and_point_admins_to_setti
 def test_no_picks_is_said_once_and_points_to_the_check_in_that_makes_them() -> None:
     out = _run("noPicks")
     plays = "No picks yet. Play a few titles and your own start here."
-    # Said in the row alone: the line over it says nothing more.
-    assert out["viewer"] == [plays, None, "", None, []]
-    assert out["admin"] == [plays, None, "", None, []]
+    # Where the line over the row has nothing else to say, it says so, beside its chip, and the
+    # row's own note goes, all but the check-in it offers.
+    assert out["viewer"] == [plays, None, plays, None, [], True, True]
+    assert out["admin"] == [plays, None, plays, None, [], True, True]
     told = "No picks yet. Tell mediaman what you like, and your own start here."
-    assert out["checkin"] == [told, None, "", "Get to know you", [{"from": "invite"}]]
-    # Where picks cannot be made, no check-in is offered for them.
-    assert out["noKey"][0] == "No picks yet. Play a few titles, or tell mediaman what you like."
-    assert out["noKey"][3] is None
+    assert out["checkin"] == [
+        told,
+        None,
+        told,
+        "Get to know you",
+        [{"from": "invite"}],
+        False,
+        True,
+    ]
+    # Where picks cannot be made, no check-in is offered for them; an admin's line says why, and
+    # the row says there are none.
+    nokey = "No picks yet. Play a few titles, or tell mediaman what you like."
+    assert out["noKey"][0] == nokey
+    assert "OpenAI key" in out["noKey"][2]
+    assert (out["noKey"][3], out["noKey"][5], out["noKey"][6]) == (None, False, False)
+
+
+def test_recommended_opened_with_no_picks_says_what_the_home_row_says() -> None:
+    out = _run("gridNoPicks")
+    played = "Play a few titles, or tell mediaman what you like."
+    told = "Tell mediaman what you like, and your own start here."
+    assert out["noKey"] == ["No picks yet", played, None]
+    assert out["few"] == ["No picks yet", told, "Get to know you"]
+    assert out["invited"] == ["No picks yet", played, "Get to know you"]
 
 
 def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_seen() -> None:

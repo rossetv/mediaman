@@ -201,6 +201,13 @@ const scenarios = {
       empty: empty.tail(), href: empty.host.querySelector('a').getAttribute('href') };
   },
 
+  async emptyOffersTheCheckin() {
+    const empty = lone({ empty: { title: 'No picks yet', text: 'Tell us.', checkin: 'Get to know you', link: 'Back', href: '/' } });
+    const tail = empty.tail();
+    const go = empty.host.querySelector('[data-taste-checkin]');
+    return { tail, go: go && [go.tagName, go.type] };
+  },
+
   async otherContentsDropTheOldPages() {
     let give;
     const p = lone({ cards: [1, 2, 3] }, [new Promise((ok) => { give = ok; })]);
