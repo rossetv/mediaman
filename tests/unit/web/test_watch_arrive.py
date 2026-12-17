@@ -69,19 +69,25 @@ def test_any_other_load_of_watch_plays_nothing_and_keeps_no_note(stored: str | N
     assert out["left"] == []
 
 
-_FADE = re.compile(r"@view-transition\s*\{\s*navigation:\s*auto;?\s*\}")
-
-
-def test_watch_opened_straight_after_signing_in_takes_the_fade_from_the_sign_in_page() -> None:
-    out = _arrive(json.dumps({"t": NOW - 900, "sky": []}))
-    assert len(out["sheets"]) == 1 and _FADE.fullmatch(out["sheets"][0].strip())
+def test_watch_opened_straight_after_signing_in_asks_to_fade_in_from_the_sign_in_page() -> None:
+    assert _arrive(json.dumps({"t": NOW - 900, "sky": []}))["fades"] == 1
 
 
 @pytest.mark.parametrize(
     "stored", [None, json.dumps({"t": NOW - 30001, "sky": []})], ids=["normal-load", "stale"]
 )
 def test_any_other_load_of_watch_does_not_fade_from_the_page_before(stored: str | None) -> None:
-    assert _arrive(stored)["sheets"] == []
+    assert _arrive(stored)["fades"] == 0
+
+
+def test_the_fade_is_the_one_that_lets_go_of_it_once_arrived_and_waits_to_be_asked() -> None:
+    head = _watch().split("</head>")[0]
+    fade = re.search(r'<script src="/static/js/fade-in\.js\?v=[^"]*"[^>]*>', head)
+    assert fade and "data-on-request" in fade[0]
+    assert "defer" not in fade[0] and "async" not in fade[0]
+    assert fade.start() < head.index("/static/js/watch/arrive.js")
+    # arrive.js keeps no copy of it
+    assert "adoptedStyleSheets" not in (_WEB / "static/js/watch/arrive.js").read_text()
 
 
 def test_the_note_is_read_in_the_head_before_the_first_paint() -> None:

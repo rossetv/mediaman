@@ -31,11 +31,7 @@
 
   // The sign-in page fades away over this first frame (_watch.css). Asked for here, and by login.js,
   // not in a stylesheet, where it would fade every move between two pages of the app.
-  try {
-    var sheet = new CSSStyleSheet();
-    sheet.replaceSync('@view-transition { navigation: auto; }');
-    document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
-  } catch (e) { /* no sheets made in script: the page cuts in, as before */ }
+  if (window.mmFadeIn) window.mmFadeIn();
 
   // Over, the class goes, so what the page draws later does not come in with it.
   document.addEventListener('DOMContentLoaded', function () {
