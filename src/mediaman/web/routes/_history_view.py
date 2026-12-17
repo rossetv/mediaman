@@ -301,6 +301,7 @@ def _eviction_summary(
 ) -> str:
     """The line under an eviction's own: what the room was for, or why a disk stopped or waits."""
     why, _ = _room_for(detail, keep_free_gb)
+    why = why.replace(" · ", _DOT).replace(" GB ", "\u00a0GB ")
     if action in EVICTED_ACTIONS:
         size = space_impact.replace(".0 ", " ").replace(" ", "\u00a0")
         freed = f"{size} {'freed' if action == 'evicted' else 'would be freed'}"
@@ -705,9 +706,12 @@ def own_item(item: dict[str, object], username: str) -> dict[str, object]:
     }
 
 
+_DOT = "\u00a0·\u00a0"
+
+
 def _join_dot(parts: Iterable[str]) -> str:
     """Join the pieces of a sub-line so a wrapped line never starts or ends on the dot."""
-    return "\u00a0· ".join(parts)
+    return _DOT.join(parts)
 
 
 def _place(part: PlayPart) -> str:

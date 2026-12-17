@@ -449,7 +449,7 @@ def test_one_sitting_with_a_show_is_one_line(db):
     assert [(p.season_number, p.episode_number) for p in sitting.parts] == [(1, 1), (1, 2), (1, 3)]
     assert (sitting.started_at, sitting.created_at, sitting.finished) == (_at(0), _at(100), False)
     assert play_item(sitting)["episode_range"] == "S1E1 to E3"
-    assert play_item(sitting)["summary"] == "S1E1 to E3\u00a0· stopped at 10 min of 1 h"
+    assert play_item(sitting)["summary"] == "S1E1 to E3\u00a0·\u00a0stopped at 10 min of 1 h"
 
 
 def test_a_film_played_here_and_told_by_plex_is_one_finished_line(db):

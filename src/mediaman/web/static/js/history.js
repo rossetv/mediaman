@@ -377,7 +377,7 @@
         var facts = item.media_type === 'movie' ? ['Movie', item.year] : [];
         if (item.summary) facts.push(item.summary);
         if (item.finished && !several) facts.push(item.runtime_text);
-        out.sub = facts.filter(Boolean).join('\u00a0\u00b7 ');
+        out.sub = facts.filter(Boolean).join('\u00a0\u00b7\u00a0');
         out.kind = 'play';
         out.icon = item.finished ? 'i-check' : 'i-play';
       } else if (item.is_security) {

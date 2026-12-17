@@ -46,7 +46,10 @@ def test_an_eviction_names_its_title_and_what_the_room_was_for(client, conn):
     [item] = _items(client)
 
     assert item["line_title"] == "Dockside"
-    assert item["summary"] == "To make room for Brightwater · Season 2\u00a0· 19\u00a0GB freed"
+    assert (
+        item["summary"]
+        == "To make room for Brightwater\u00a0·\u00a0Season 2\u00a0·\u00a019\u00a0GB freed"
+    )
     fields = _fields(item)
     assert (fields["Room was for"], fields["Title"]) == ("Brightwater · Season 2", "Dockside")
 
@@ -56,7 +59,9 @@ def test_an_eviction_to_keep_space_says_how_much_and_where(client, conn):
 
     [item] = _items(client)
 
-    assert item["summary"] == "To keep 20 GB free on /media/movies\u00a0· 20.5\u00a0GB freed"
+    assert (
+        item["summary"] == "To keep 20\u00a0GB free on /media/movies\u00a0·\u00a020.5\u00a0GB freed"
+    )
 
 
 def test_an_eviction_says_the_room_kept_free_then_though_the_setting_changed_since(client, conn):
@@ -71,7 +76,7 @@ def test_an_eviction_says_the_room_kept_free_then_though_the_setting_changed_sin
 
     [item] = _items(client)
 
-    assert item["summary"].startswith("To keep 50 GB free on /media/movies")
+    assert item["summary"].startswith("To keep 50\u00a0GB free on /media/movies")
 
 
 def test_a_record_from_an_old_trial_run_still_says_what_would_have_been_evicted(client, conn):
@@ -301,7 +306,7 @@ def test_an_eviction_says_where_it_was_watched_last_and_whether_it_can_come_back
 
     [item] = _items(client)
 
-    assert item["summary"] == "To make room for Brightwater\u00a0· 11\u00a0GB freed on tv"
+    assert item["summary"] == "To make room for Brightwater\u00a0·\u00a011\u00a0GB freed on tv"
     fields = _fields(item)
     assert fields["Last watched by anyone"] == "3 Dec 2024"
     assert fields["Can be downloaded again"] == "Yes: a copy was found on 10 Dec"
@@ -473,7 +478,7 @@ def test_an_eviction_says_the_free_space_before_and_after_and_how_much_room_was_
     assert fields["Room was for"] == "Brightwater · Season 2, 41 GB on /media/tv"
     assert (
         view.summary
-        == "To make room for Brightwater · Season 2\u00a0· 11\u00a0GB freed on /media/tv"
+        == "To make room for Brightwater\u00a0·\u00a0Season 2\u00a0·\u00a011\u00a0GB freed on /media/tv"
     )
 
 

@@ -603,8 +603,8 @@ const scenarios = {
     let n = 20;
     const disk = (action, detail, more) => item(n++, { ...sys, action, media_item_id: '_disk:/media/tv', detail, ...more });
     const rows = [
-      item(1, { ...sys, action: 'evicted', action_label: 'evicted', line_title: 'Dockside · Season 2', detail: 'for:Brightwater', summary: 'To make room for Brightwater\u00a0\u00b7 11\u00a0GB freed' }),
-      item(2, { ...sys, action: 'evicted_trial', line_title: 'Windward', detail: 'keep_free:/media/movies', summary: 'To keep 20 GB free on /media/movies\u00a0\u00b7 20\u00a0GB would be freed' }),
+      item(1, { ...sys, action: 'evicted', action_label: 'evicted', line_title: 'Dockside · Season 2', detail: 'for:Brightwater', summary: 'To make room for Brightwater\u00a0\u00b7\u00a011\u00a0GB freed' }),
+      item(2, { ...sys, action: 'evicted_trial', line_title: 'Windward', detail: 'keep_free:/media/movies', summary: 'To keep 20\u00a0GB free on /media/movies\u00a0\u00b7\u00a020\u00a0GB would be freed' }),
       disk('eviction_stopped', 'no_rise', { line_title: '/media/tv', summary: 'Free space did not rise after a title was evicted' }),
       disk('eviction_waiting', 'for:Paper Lanterns', { line_title: 'Paper Lanterns', summary: 'Not enough can be evicted on /media/tv to make room for it' }),
       disk('eviction_waiting', 'keep_free:/media/tv', { line_title: '/media/tv', summary: 'Not enough can be evicted there to keep 20 GB free' }),
