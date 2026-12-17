@@ -1,17 +1,18 @@
 """Weekly newsletter — public entry point.
 
-Builds the weekly digest (what is new, what the AI recommends, what is coming, what was
-evicted to make room, and the storage line) and sends it through the mail provider. Called automatically at
-the end of every scan and on-demand from the admin UI.
+Builds each person's weekly mail (their next episodes, their own new picks, what they asked
+for that came and they have not watched, what is new in the library and what is trending on
+TMDB) and sends it through the mail provider. Called automatically at the end of every scan
+and on-demand from the admin UI.
 
 This package is a thin aggregator. The heavy lifting is split into focused
 submodules:
 
-* render      — Jinja2 env, size fitting, subject-line formatting.
-* weekly      — new titles, coming titles, evicted titles, the storage line.
-* summary     — the shared suggestions and a person's own picks.
+* personal    — what one person's mail holds.
+* summary     — a person's own picks.
 * enrich      — per-card Arr download-state annotation.
-* recipients  — who gets it, per-recipient render/send loop.
+* recipients  — who gets it, each copy, and the send loop.
+* render      — Jinja2 env, size fitting, subject line.
 
 Callers keep importing ``send_newsletter`` and ``NewsletterConfigError``
 from mediaman.services.newsletter.
@@ -25,7 +26,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from mediaman.core.audit import security_event
-from mediaman.core.format import format_day_month as _format_day_month
 from mediaman.core.time import now_utc
 from mediaman.services.mail.provider import (
     REQUIRED_SETTINGS,
@@ -34,19 +34,22 @@ from mediaman.services.mail.provider import (
     read_mail_settings,
 )
 
-from ._types import EvictedNewsletterItem, NewsletterRecItem, NewTitleItem
+from ._types import NewsletterRecItem
 from .enrich import _annotate_rec_download_states
-from .recipients import _account_addresses, _load_recipients, _send_to_recipients
-from .render import _TEMPLATE_DIR, _build_subject, _get_jinja_env
-from .sent import WEEK, Sent, read_mailed_picks, this_week, write_mailed_picks, write_sent
-from .summary import _load_recommendations, load_own_intros, load_own_picks
-from .weekly import (
-    count_evictions,
-    load_coming_up,
-    load_evicted_items,
-    load_new_titles,
-    load_storage_line,
+from .personal import people, read_calendar, read_library, read_trending, trending
+from .recipients import Shared, _load_recipients, _send_to_recipients
+from .render import _TEMPLATE_DIR, _get_jinja_env
+from .sent import (
+    WEEK,
+    Sent,
+    read_invited,
+    read_mailed_picks,
+    this_week,
+    write_invited,
+    write_mailed_picks,
+    write_sent,
 )
+from .summary import load_own_picks
 
 if TYPE_CHECKING:
     from jinja2 import Template as _JinjaTemplate
@@ -131,18 +134,16 @@ def send_newsletter(
     recipients: list[str] | None = None,
     mark_notified: bool = True,
 ) -> SendResult:
-    """Send the newsletter to whoever gets the weekly email, or to specific recipients.
+    """Send each person's weekly mail, to whoever gets the weekly email or to specific recipients.
 
     The weekly email goes to every user with an email who has it on (``weekly_recipients``).
 
-    Nothing is sent when there is nothing to say: no new title, no pick, no title coming and
-    no eviction in the window. The evictions listed are those that really happened, whatever
-    the mode is now.
-
     With *mark_notified* this is the weekly mail: its window runs from when the last one went,
     and once this week's has gone a later one before the next slot goes only to those it
-    missed. Without it (an admin's send to chosen recipients) it covers the last 7 days and
-    goes to everyone named, leaving the weekly record alone.
+    missed. A person's goes only when something in it is new for them, and to someone mediaman
+    knows nothing of yet only once (see ``worth_sending``). Without it (an admin's send to
+    chosen recipients) it covers the last 7 days and goes to everyone named whose mail would
+    not be empty, leaving the weekly record alone.
 
     Returns how many addresses were mailed out of how many were tried, and whether email
     is configured at all.
@@ -169,15 +170,12 @@ def send_newsletter(
         return SendResult()
     since = week.since
 
+    from mediaman.services.arr.build import build_sonarr_from_db
     from mediaman.services.infra import get_bool_setting
+    from mediaman.services.media_meta.tmdb import TmdbClient
 
-    this_week_items: list[NewsletterRecItem] = []
     own_picks: dict[str, list[NewsletterRecItem]] = {}
-    own_intros: dict[str, str] = {}
     if get_bool_setting(conn, "suggestions_enabled", default=True):
-        this_week_items = _load_recommendations(
-            conn, check_enabled=False, base_url=base_url, secret_key=secret_key
-        )
         own_picks = load_own_picks(
             conn,
             recipient_emails,
@@ -186,39 +184,32 @@ def send_newsletter(
             secret_key=secret_key,
             mailed=read_mailed_picks(conn),
         )
-        own_intros = load_own_intros(conn, recipient_emails)
-    new_items, more_new = load_new_titles(conn, secret_key, base_url, now, since)
-    coming_items = load_coming_up(conn, secret_key, base_url, now)
-    evicted_items = load_evicted_items(conn, secret_key, base_url, now, since)
-    has_recommendations = bool(this_week_items) or any(own_picks.values())
-    if not (new_items or coming_items or evicted_items or has_recommendations):
-        logger.debug("newsletter.skipped", extra={"reason": "no_content"})
-        return SendResult()
-
-    rec_items = [*this_week_items, *(pick for picks in own_picks.values() for pick in picks)]
+    rec_items = [pick for picks in own_picks.values() for pick in picks]
     if rec_items:
         _annotate_rec_download_states(rec_items, conn, secret_key)
 
-    successfully_sent = _send_to_recipients(
-        recipient_emails=recipient_emails,
-        new_items=new_items,
-        more_new=more_new,
-        coming_items=coming_items,
-        evicted_items=evicted_items,
-        this_week_items=this_week_items,
-        own_picks=own_picks,
-        own_intros=own_intros,
-        members=_account_addresses(conn),
-        storage=load_storage_line(conn, count_evictions(conn, since)),
-        subject=_build_subject(new_items, more_new),
-        preheader=_preheader(
-            new_items, more_new, bool(coming_items), evicted_items, has_recommendations
-        ),
+    answers = read_trending(TmdbClient.from_db(conn, secret_key))
+    library = read_library(conn, since, answers)
+    shared = Shared(
+        conn=conn,
+        now=now,
+        since=since,
+        library=library,
+        library_new=library.new(base_url=base_url, secret_key=secret_key),
+        trending=trending(answers, library, base_url=base_url, secret_key=secret_key),
+        calendar=read_calendar(build_sonarr_from_db(conn, secret_key), since, now),
+        picks=own_picks,
+        invited=read_invited(conn),
         base_url=base_url,
         secret_key=secret_key,
+    )
+    successfully_sent, invited = _send_to_recipients(
+        recipient_emails=recipient_emails,
+        shared=shared,
+        persons=people(conn, recipient_emails),
         template=_template(),
         mailer=build_mailer(mail_settings.provider, mail_settings.values),
-        report_date=_format_day_month(now, long_month=True),
+        weekly=mark_notified,
     )
 
     if mark_notified and successfully_sent:
@@ -230,43 +221,16 @@ def send_newsletter(
                 for e in successfully_sent
             },
         )
+        if invited:
+            write_invited(conn, invited)
         # An admin's send is recorded by the route that asked for it.
         security_event(conn, event="newsletter.sent", detail={"sent_to": len(successfully_sent)})
 
     logger.info(
         "newsletter.sent",
-        extra={
-            "sent": len(successfully_sent),
-            "total": len(recipient_emails),
-            "new": len(new_items) + more_new,
-            "evicted": len(evicted_items),
-        },
+        extra={"sent": len(successfully_sent), "total": len(recipient_emails)},
     )
     return SendResult(sent=len(successfully_sent), attempted=len(recipient_emails))
-
-
-def _preheader(
-    new_items: list[NewTitleItem],
-    more_new: int,
-    coming: bool,
-    evicted_items: list[EvictedNewsletterItem],
-    picks: bool,
-) -> str:
-    """The line a mail app shows beside the subject: what is in this week's mail."""
-    said = []
-    if new_items:
-        count = len(new_items) + more_new
-        said.append(f"{count} new title{'s' if count != 1 else ''}")
-    if picks:
-        said.append("picks for you")
-    if coming:
-        said.append("what comes next")
-    if evicted_items:
-        said.append("what was evicted to make room")
-    if not said:
-        return ""
-    head = ", ".join(said[:-1])
-    return (f"{head} and {said[-1]}" if head else said[0]).capitalize() + "."
 
 
 __all__ = ["NewsletterConfigError", "SendResult", "send_newsletter"]

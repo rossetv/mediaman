@@ -1,11 +1,10 @@
-"""What the week held, for the mail: new titles, what is coming, what was evicted, the storage line."""
+"""The titles mediaman evicted in a week, each with what a link to download it again needs."""
 
 from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import date, datetime, timedelta
-from urllib.parse import quote
+from datetime import datetime, timedelta
 
 from requests.exceptions import RequestException
 
@@ -15,27 +14,19 @@ from mediaman.core.deleted_media import (
     redownload_tokens,
     was_redownloaded_after,
 )
-from mediaman.core.format import format_bytes, format_day_month, normalise_media_type
+from mediaman.core.format import format_day_month
 from mediaman.core.format import rk_from_audit_detail as _extract_rk_from_detail
 from mediaman.core.format import title_from_audit_detail as _extract_title_from_detail
-from mediaman.core.title_path import title_path
-from mediaman.crypto import mail_tmdb_image_url, sign_poster_url
-from mediaman.services.eviction.line import Storage, available
-from mediaman.services.eviction.playing import PlayingNow
+from mediaman.crypto import sign_poster_url
 from mediaman.services.infra import SafeHTTPError
 
 from ._time import _parse_days_ago
-from ._types import ComingItem, EvictedNewsletterItem, NewTitleItem, StorageLine
+from ._types import EvictedNewsletterItem
 
 logger = logging.getLogger(__name__)
 
 WEEK = timedelta(days=7)
-#: How many new titles the mail shows.
-NEW_SHOWN = 3
-COMING_SHOWN = 5
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-_NBSP = " "
 
 #: How long the mail waits for what Radarr and Sonarr hold, when the catalogue has none at hand.
 _ARR_WAIT_S = 30.0
@@ -199,175 +190,3 @@ def load_evicted_items(
 
     _fill_show_tmdb_ids(conn, secret_key, cards, stored_by_audit)
     return cards
-
-
-def load_new_titles(
-    conn: sqlite3.Connection,
-    secret_key: str,
-    base_url: str,
-    now: datetime,
-    since: datetime | None = None,
-) -> tuple[list[NewTitleItem], int]:
-    """The titles that arrived since *since* (the last 7 days by default), newest first (a show
-    once, whatever its seasons), and how many there are beside those listed.
-    """
-    rows = conn.execute(
-        "SELECT title, show_title, media_type, plex_rating_key, show_rating_key, tmdb_id, year "
-        "FROM media_items WHERE unlisted = 0 AND added_at >= ? ORDER BY added_at DESC",
-        ((since or now - WEEK).isoformat(),),
-    ).fetchall()
-    seen: set[str] = set()
-    items: list[NewTitleItem] = []
-    for row in rows:
-        is_movie = normalise_media_type(row["media_type"]) == "movie"
-        name = row["title"] if is_movie else (row["show_title"] or row["title"])
-        key = f"{is_movie}:{name}".lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        if len(items) >= NEW_SHOWN:
-            continue
-        watch_url = ""
-        if base_url:
-            if row["tmdb_id"]:
-                path = title_path(
-                    f"tmdb-{'movie' if is_movie else 'tv'}-{row['tmdb_id']}",
-                    name,
-                    year=row["year"],
-                )
-            else:
-                path = f"/search?q={quote(name, safe='')}"
-            watch_url = base_url + path
-        items.append(
-            {
-                "title": name,
-                "media_type": "movie" if is_movie else "tv",
-                "poster_url": _poster(
-                    (row["plex_rating_key"] if is_movie else row["show_rating_key"]) or "",
-                    base_url,
-                    secret_key,
-                ),
-                "watch_url": watch_url,
-            }
-        )
-    return items, len(seen) - len(items)
-
-
-def _due(label: str) -> date | None:
-    """The date in a card's release label ("Releases 18 Dec 2026"), None when it has none."""
-    verb, _, rest = label.partition(" ")
-    day, _, rest = rest.partition(" ")
-    month, _, year = rest.partition(" ")
-    if verb not in ("Releases", "Premieres") or not day.isdigit() or not year.isdigit():
-        return None
-    if month not in _MONTHS:
-        return None
-    try:
-        return date(int(year), _MONTHS.index(month) + 1, int(day))
-    except ValueError:
-        return None
-
-
-def load_coming_up(
-    conn: sqlite3.Connection, secret_key: str, base_url: str, now: datetime
-) -> list[ComingItem]:
-    """Titles Radarr or Sonarr will download once they are out, due in the next 7 days, the
-    soonest first, each with the weekday it is due ("today" for today's).
-
-    Left out are those with no date, and all of them when neither service answers.
-    """
-    from mediaman.services.arr.fetcher import fetch_arr_queue_result
-
-    try:
-        cards = fetch_arr_queue_result(conn, secret_key, steady=False).cards
-    except Exception:  # rationale: what the services answer must never cost the weekly mail
-        logger.warning("newsletter.coming_up_unavailable", exc_info=True)
-        return []
-    today = now.date()
-    due: list[tuple[date, ComingItem]] = []
-    for card in cards:
-        when = _due(card.get("release_label") or "") if card.get("is_upcoming") else None
-        if when is None or not 0 <= (when - today).days < 7:
-            continue
-        movie = card.get("kind") != "series"
-        due.append(
-            (
-                when,
-                {
-                    "title": card.get("title") or "",
-                    "line": "Movie" if movie else "TV · premiere",
-                    "when": "Today" if when == today else _DAYS[when.weekday()],
-                    "poster_url": mail_tmdb_image_url(
-                        card.get("poster_url"), "w185", secret_key, base_url
-                    )
-                    or "",
-                },
-            )
-        )
-    due.sort(key=lambda d: d[0])
-    return [item for _, item in due[:COMING_SHOWN]]
-
-
-def _size(n: int) -> str:
-    """A size as the app's storage figures say it: format_bytes, ".0" dropped, unit kept to its number."""
-    return format_bytes(n).replace(".0 ", " ").replace(" ", _NBSP)
-
-
-def build_storage_line(storage: Storage, evicted: int) -> StorageLine:
-    """The one storage line and the bar of what stays, what is reclaimable and what is free.
-
-    *evicted* is how many titles the week's evictions took, whatever the mode is now.
-    """
-    would = storage.would_be
-    total = storage.total_bytes or 1
-    parts = [
-        ("Stays", storage.stays_bytes, "#0071e3", "sty"),
-        ("Reclaimable", storage.reclaimable_bytes, "#a8cbf3", "rec"),
-        ("Free", storage.free_bytes, "#ffffff", "fre"),
-    ]
-    note: list[str] = []
-    # Some made room for a download, some kept a disk's free space: room covers both.
-    if evicted:
-        note = [
-            f"{evicted} title{' was' if evicted == 1 else 's were'} evicted this week",
-            "to make room.",
-        ]
-    return {
-        "free": _size(storage.free_bytes),
-        "reclaimable": _size(storage.reclaimable_bytes),
-        "total": _size(storage.total_bytes),
-        "rword": "would be reclaimable" if would else "reclaimable",
-        "note": note,
-        "parts": [
-            (name, round(size / total * 100, 1), colour, cls)
-            for name, size, colour, cls in parts
-            if size > 0
-        ],
-    }
-
-
-def count_evictions(conn: sqlite3.Connection, since: datetime) -> int:
-    """How many titles were evicted since *since*, downloaded again or not."""
-    row = conn.execute(
-        "SELECT COUNT(DISTINCT media_item_id) FROM audit_log "
-        "WHERE action = 'evicted' AND created_at >= ? "
-        "AND media_item_id NOT LIKE '\\_disk:%' ESCAPE '\\'",
-        (since.isoformat(),),
-    ).fetchone()
-    return int(row[0])
-
-
-def load_storage_line(conn: sqlite3.Connection, evicted: int) -> StorageLine | None:
-    """The storage line, or None when the disks cannot be read: the mail goes without it.
-
-    What plays right now is left out of the figures: the line is a rough account of the week,
-    not a plan for an eviction.
-    """
-    try:
-        storage = available(conn, playing=PlayingNow(frozenset(), frozenset(), True))
-    except Exception:  # rationale: a disk that will not answer must never cost the weekly mail
-        logger.warning("newsletter.storage_unavailable", exc_info=True)
-        return None
-    if not storage.total_bytes:
-        return None
-    return build_storage_line(storage, evicted)

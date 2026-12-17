@@ -72,10 +72,10 @@ def load_own_picks(
     exactly one person's, by address.
 
     They come from the person's pool, as Recommended shows it, less any title the library
-    holds: none they rated or marked watched. As many as the admin's "Picks for each person"
-    are drawn, never more than MAIL_PICKS_MOST, those not yet in a mail to that address (*mailed*, by lowercase address) first,
-    each group newest first. A reason that names a title they rated down is left out, since it would give
-    that as why.
+    holds: none they rated or marked watched, and none already in a mail to that address
+    (*mailed*, by lowercase address). As many as the admin's "Picks for each person" are
+    drawn, never more than MAIL_PICKS_MOST, newest first. A reason that names a title they
+    rated down is left out, since it would give that as why.
     An address of nobody, or of more than one person, has none. A card holds neither the
     pick's id nor the titles that led to it: the email and its links can be passed on.
     """
@@ -93,35 +93,12 @@ def load_own_picks(
                 if p["tmdb_id"] and str(p["batch_id"]) >= oldest
             ]
             had = set((mailed or {}).get(email.lower(), ()))
-            pool.sort(key=lambda p: (p["media_type"], p["tmdb_id"]) in had)
+            pool = [p for p in pool if (p["media_type"], p["tmdb_id"]) not in had]
             disliked = disliked_titles(conn, people[0]["username"])
             found[email] = [_rec_item(p, None, base_url, secret_key) for p in pool[:shown]]
             for item in found[email]:
                 if item["reason"] and names_any(item["reason"], disliked):
                     item["reason"] = None
-    return found
-
-
-def load_own_intros(conn: sqlite3.Connection, emails: Iterable[str]) -> dict[str, str]:
-    """The intro line of the latest finished run of each address that is exactly one person's,
-    by address; none for one without. The column may not exist yet, then there are none."""
-    found: dict[str, str] = {}
-    for email in emails:
-        people = conn.execute(
-            "SELECT username FROM admin_users WHERE email = ? COLLATE NOCASE", (email.strip(),)
-        ).fetchall()
-        if len(people) != 1:
-            continue
-        try:
-            row = conn.execute(
-                "SELECT intro FROM user_pick_runs WHERE username = ? AND status = 'done'"
-                " ORDER BY started_at DESC, id DESC LIMIT 1",
-                (people[0]["username"],),
-            ).fetchone()
-        except sqlite3.OperationalError:
-            return {}
-        if row and row["intro"] and row["intro"].strip():
-            found[email] = row["intro"].strip()
     return found
 
 
@@ -147,6 +124,7 @@ def _rec_item(
         # From this site where it can be, so TMDB never learns who opens the mail.
         "poster_url": mail_tmdb_image_url(row["poster_url"], "w342", secret_key, base_url) or "",
         "tmdb_id": row["tmdb_id"],
+        "year": dict(row).get("year"),
         "rating": _star(row),
         "rt_rating": row["rt_rating"],
     }

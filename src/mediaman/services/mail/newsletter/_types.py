@@ -22,24 +22,6 @@ class EvictedNewsletterItem(TypedDict):
     redownload_url: NotRequired[str]
 
 
-class NewTitleItem(TypedDict):
-    """A title that arrived in the library this week."""
-
-    title: str
-    media_type: str
-    poster_url: str
-    watch_url: str
-
-
-class ComingItem(TypedDict):
-    """A title not out yet that Radarr or Sonarr will download when it is."""
-
-    title: str
-    line: str
-    when: str
-    poster_url: str
-
-
 class NewsletterRecItem(TypedDict):
     """A recommendation card; download_state is injected later by
     _annotate_rec_download_states. id is None on a person's own pick, which no link may name.
@@ -53,23 +35,13 @@ class NewsletterRecItem(TypedDict):
     reason: str | None
     poster_url: str | None
     tmdb_id: int | None
+    year: NotRequired[int | None]
     rating: float | None
     rt_rating: str | None
     # Added by enrich stage
     download_state: NotRequired[str | None]
     # Added by per-recipient render loop
     download_url: NotRequired[str]
-
-
-class StorageLine(TypedDict):
-    """The mail's one storage line and its bar: sizes as words, parts as (name, percent, colour, class)."""
-
-    free: str
-    reclaimable: str
-    total: str
-    rword: str
-    note: list[str]
-    parts: list[tuple[str, float, str, str]]
 
 
 # One person's weekly mail. Every URL is absolute, "" when there is no base URL.

@@ -8,10 +8,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mediaman.db import init_db
-from mediaman.services.eviction.line import Storage
 from mediaman.services.mail.choices import set_choices
 from mediaman.services.mail.newsletter import send_newsletter
-from mediaman.services.mail.newsletter.weekly import build_storage_line
 from mediaman.web.auth.password_hash import create_user, set_user_email
 from tests.helpers.factories import insert_media_item
 
@@ -89,7 +87,7 @@ def test_a_user_s_copy_links_to_notification_settings_and_unsubscribe(conn):
     mail = _send(conn)["ana@example.com"]
 
     assert _SETTINGS_LINK in mail["html"]
-    assert "because you get the weekly email" in mail["html"]
+    assert "weekly email is on" in mail["html"]
     assert ">Unsubscribe</a>" in mail["html"]
     assert "/unsubscribe?token=" in mail["unsubscribe_url"]
 
@@ -105,28 +103,71 @@ def test_an_address_mailed_is_not_mailed_again_that_week_written_another_way(con
     assert later == {}
 
 
-def test_storage_goes_to_admins_but_not_to_other_users(conn):
+def _plays(conn, username: str) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO played_titles (username, media_type, title, played_at)"
+            " VALUES (?, 'movie', 'Heat', ?)",
+            (username, (_MONDAY - timedelta(days=30)).isoformat()),
+        )
+
+
+def test_someone_who_has_played_nothing_is_asked_to_the_check_in_once(conn):
     _user(conn, "ana", "ana@example.com")
-    create_user(conn, "boss", "TestPass!12345", enforce_policy=False, role="admin")
-    set_user_email(conn, "boss", "boss@example.com")
-    line = build_storage_line(
-        Storage(
-            disks=(),
-            total_bytes=1000 << 30,
-            free_bytes=100 << 30,
-            keep_free_bytes=0,
-            reclaimable_bytes=200 << 30,
-            available_bytes=300 << 30,
-            stays_bytes=700 << 30,
-            other_bytes=0,
-            would_be=False,
-            by_kind={},
-        ),
-        evicted=0,
+
+    first = _send(conn)
+    insert_media_item(
+        conn,
+        id="mi2",
+        title="Ronin",
+        plex_rating_key="rk2",
+        file_path="/media/ronin.mkv",
+        file_size_bytes=1,
+        added_at=(_MONDAY + timedelta(days=6)).isoformat(),
     )
+    later = _send(conn, _MONDAY + timedelta(days=7))
 
-    with patch("mediaman.services.mail.newsletter.load_storage_line", return_value=line):
-        sent = _send(conn)
+    assert "profile%2Ftaste" in first["ana@example.com"]["html"]
+    assert later == {}
 
-    assert "Storage:" not in sent["ana@example.com"]["html"]
-    assert "Storage:" in sent["boss@example.com"]["html"]
+
+def test_a_week_with_nothing_new_for_them_sends_nothing(conn):
+    _user(conn, "ana", "ana@example.com")
+    _plays(conn, "ana")
+    first = _send(conn)
+
+    later = _send(conn, _MONDAY + timedelta(days=7))
+
+    assert "profile%2Ftaste" not in first["ana@example.com"]["html"]
+    assert later == {}
+
+
+def test_a_pick_s_download_link_names_the_account_and_not_the_address(conn):
+    from mediaman.crypto import validate_download_token
+    from tests.helpers.factories import insert_user_pick
+
+    _user(conn, "ana", "ana@example.com")
+    insert_user_pick(
+        conn, "ana", title="Ronin", tmdb_id=8195, batch_id=_MONDAY.strftime("%Y-%m-%d")
+    )
+    ana_id = conn.execute("SELECT id FROM admin_users WHERE username = 'ana'").fetchone()[0]
+    week = {}
+    real = __import__(
+        "mediaman.services.mail.newsletter.recipients", fromlist=["week_for"]
+    ).week_for
+
+    def keep(email, person, shared):
+        week[email] = real(email, person, shared)
+        return week[email]
+
+    with (
+        patch("mediaman.services.mail.newsletter.recipients.week_for", side_effect=keep),
+        patch("mediaman.services.mail.newsletter.summary.disliked_titles", return_value=set()),
+    ):
+        _send(conn)
+
+    (pick,) = week["ana@example.com"].picks
+    token = pick.download_url.rsplit("/", 1)[1]
+    payload = validate_download_token(token, _SECRET_KEY)
+    assert payload["uid"] == ana_id
+    assert "email" not in payload
