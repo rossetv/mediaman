@@ -117,17 +117,19 @@
     if (!strip) return null;
     if (strip.state === 'updating') {
       var slow = polls > QUICK_POLLS;
+      // A library scan's rewrite is said plainly: the person may have said nothing.
+      var scan = portraitJson && portraitJson.updating_by === 'scan';
       return {
-        title: p ? 'Rewriting your portrait from what you said' : 'Writing your portrait',
+        title: !p ? 'Writing your portrait' : scan ? 'Updating your portrait…' : 'Rewriting your portrait from what you said',
         sub: slow ? 'This is taking longer than usual. It shows here as soon as it is ready.'
           : 'This takes about a minute. ' + (p ? 'What you see stays until the new one is ready.' : 'You can leave; it will be here when you come back.')
       };
     }
     if (strip.state === 'landed') {
       if (strip.first) return { title: 'Your portrait is ready', sub: 'Written from what you watch and what you told mediaman.' };
-      return { title: 'Updated from what you wrote', sub: moved && moved.length ? '' : 'The wording changed; your styles kept their places.' };
+      return { title: p && p.made_by === 'scan' ? 'Updated' : 'Updated from what you wrote', sub: moved && moved.length ? '' : 'The wording changed; your styles kept their places.' };
     }
-    if (strip.state === 'stalled') return { title: 'Couldn’t update this time', sub: 'Your words are saved. mediaman tries again after the next library scan.' };
+    if (strip.state === 'stalled') return { title: 'Couldn’t update this time', sub: (strip.scan ? '' : 'Your words are saved. ') + 'mediaman tries again after the next library scan.' };
     if (strip.state === 'held') return { title: 'Your portrait updates later', sub: heldWords(strip.held) + ' What you said counts in your picks and searches already.' };
     return { title: 'Saved. Your words count in your picks and searches from now.', sub: heldWords(strip.held) };
   }
@@ -242,13 +244,15 @@
             data.seen_made_at = made;
             write('put', '/seen', { made_at: made }).catch(function () {});
           }
+          var told = !shown ? 'Your portrait is ready.'
+            : p && p.made_by === 'scan' ? 'Your portrait was updated.' : 'Your portrait was updated from what you wrote.';
           if (window.UIFeedback && !inSight(view.querySelector('#tp-status'))) {
-            UIFeedback.toast(shown ? 'Your portrait was updated from what you wrote.' : 'Your portrait is ready.', {
+            UIFeedback.toast(told, {
               variant: 'success',
               action: { label: 'See', onClick: function () { closeDock(); scrollTo(view.querySelector('#tp-status'), 'start'); } }
             });
           }
-          say(shown ? 'Your portrait was updated from what you wrote.' : 'Your portrait is ready.');
+          say(told);
         } else {
           setStrip(null);
         }
@@ -261,7 +265,7 @@
       else drawStrip();
       if (!timer) follow();
     } else if (wasUpdating) {
-      setStrip({ state: 'stalled' });
+      setStrip({ state: 'stalled', scan: !!before && before.updating_by === 'scan' });
       say('Your portrait couldn’t be updated this time.');
     } else if (!before && !strip && data.held) {
       // A rewrite asked for on an earlier visit and put off: why, and when the next can run.
@@ -770,6 +774,7 @@
   function rewriting(data) {
     if (portraitJson) {
       portraitJson.updating = !!(data && data.updating);
+      portraitJson.updating_by = (data && data.updating_by) || null;
       portraitJson.held = (data && data.held) || null;
       if (typeof note === 'string') portraitJson.note = note;
     }

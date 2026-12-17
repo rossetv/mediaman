@@ -52,7 +52,7 @@
   </section>
   <div class="tp-status-slot" id="tp-status-slot">
     {% if taste.updating %}
-    <div class="tp-status is-working" id="tp-status" data-state="updating" role="status"><span class="ask__orb">{{ c.icon("i-sparkles") }}</span><div class="tp-status__words"><b>Rewriting your portrait from what you said</b><span>This takes about a minute. What you see stays until the new one is ready.</span></div></div>
+    <div class="tp-status is-working" id="tp-status" data-state="updating" role="status"><span class="ask__orb">{{ c.icon("i-sparkles") }}</span><div class="tp-status__words"><b>{{ "Updating your portrait…" if taste.updating_by == "scan" else "Rewriting your portrait from what you said" }}</b><span>This takes about a minute. What you see stays until the new one is ready.</span></div></div>
     {% endif %}
   </div>
   {% if shared | length > 1 %}

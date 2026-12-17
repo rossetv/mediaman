@@ -369,3 +369,80 @@ def test_a_style_with_few_posters_keeps_them_to_the_edge_its_row_reads_from(
             assert abs(one["x"] + one["width"] - (strip["x"] + strip["width"])) < 1
     finally:
         capture.close(page)
+
+
+def _scan_s(page: Any) -> None:
+    """The portrait, and any rewrite of it, said to be a library scan's."""
+
+    def portrait(route: Any) -> None:
+        data = route.fetch().json()
+        if data.get("portrait"):
+            data["portrait"]["made_by"] = "scan"
+        if data.get("updating"):
+            data["updating_by"] = "scan"
+        route.fulfill(json=data)
+
+    page.route("**/api/account/taste/portrait", portrait)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_updating"], indirect=True)
+def test_a_rewrite_a_scan_began_is_never_said_to_come_from_the_person(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1280", "amy", checkin=False)
+    try:
+        _scan_s(page)
+        page.goto(f"{watch_state.url}/profile/taste")
+        status = _shown(page).locator('#tp-status[data-state="updating"]')
+        expect(status).to_contain_text("Updating your portrait…")
+        assert "what you said" not in status.inner_text()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_portrait_a_scan_made_lands_as_updated_and_no_more(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1280", "amy", checkin=False)
+    try:
+        _scan_s(page)
+        page.goto(f"{watch_state.url}/profile/taste")
+        view = _shown(page)
+        page.wait_for_selector("#taste-dock:not([hidden])")
+        box = page.locator("#taste-tell-in")
+        box.fill("Less horror, please.")
+        box.press("Enter")
+        expect(view.locator('#tp-status[data-state="updating"]')).to_be_visible()
+        view.evaluate("n => { n.scrollTop = n.scrollHeight; }")
+        landed = view.locator('#tp-status[data-state="landed"]')
+        expect(landed.locator("b").first).to_have_text("Updated", timeout=15000)
+        expect(page.locator(".ui-toast", has_text="Your portrait was updated.")).to_have_count(1)
+        assert "what you wrote" not in page.locator("#ui-toast-host").inner_text()
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste_updating"], indirect=True)
+def test_a_scan_s_rewrite_that_ends_without_a_portrait_speaks_of_no_words_of_the_person_s(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _page(browser, watch_state, "1280", "amy", checkin=False)
+    try:
+        ended: list[bool] = []
+
+        def portrait(route: Any) -> None:
+            data = route.fetch().json()
+            data["updating"], data["updating_by"] = (False, None) if ended else (True, "scan")
+            route.fulfill(json=data)
+
+        page.route("**/api/account/taste/portrait", portrait)
+        page.goto(f"{watch_state.url}/profile/taste")
+        view = _shown(page)
+        expect(view.locator('#tp-status[data-state="updating"]')).to_be_visible()
+        ended.append(True)
+        stalled = view.locator('#tp-status[data-state="stalled"]')
+        expect(stalled).to_contain_text("tries again after the next library scan", timeout=8000)
+        assert "Your words" not in stalled.inner_text()
+    finally:
+        capture.close(page)
