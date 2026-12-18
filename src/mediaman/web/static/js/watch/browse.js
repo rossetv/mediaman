@@ -23,6 +23,7 @@
   var LIBRARY_URL = '/api/watch/library/';
   var OWN_URL = '/api/watch/picks/refresh';
   var TASTE_URL = '/api/account/taste/portrait';
+  var TASTE_UPDATING = 'Your taste is updating';
   var INVITE_URL = '/api/account/taste/invite';
   var SEEN_URL = '/api/account/taste/seen';
   var PORTRAIT_URL = '/api/account/taste/portrait';
@@ -405,12 +406,15 @@
     clearTimeout(timer);
     var left = state === 'cooldown' ? waitText(rec.payload.my_refresh.next_available_at) : '';
     var face = { ready: ['i-rotate-right', 'Refresh my picks', 'My picks', 'Refresh my picks'],
+      taste: ['i-rotate-right', 'Refresh my picks', 'My picks', 'Refresh my picks. Your taste is updating'],
       busy: [null, 'Refreshing…', 'Making…', 'Making your picks'],
       cooldown: ['i-clock-regular', 'Refresh in ' + left, 'In ' + left, 'Refresh my picks, available in ' + left] }[state];
     button.textContent = '';
     button.classList.toggle('is-busy', state === 'busy');
     if (state === 'ready') button.removeAttribute('aria-disabled');
     else button.setAttribute('aria-disabled', 'true');
+    if (state === 'taste') button.setAttribute('title', TASTE_UPDATING);
+    else button.removeAttribute('title');
     button.setAttribute('aria-label', face[3]);
     var drawn = el('span', 'row-tool__face');
     drawn.appendChild(state === 'busy' ? watch.making.reel() : icon(face[0]));
@@ -785,9 +789,12 @@
      (nothing they do here would change it). */
   function ownState(mine) {
     if (ownBusy || mine.running) return 'busy';
-    if (mine.available) return 'ready';
-    if (mine.reason !== 'wait' && mine.reason !== 'daily_limit') return 'none';
-    return waitText(mine.next_available_at) ? 'cooldown' : 'ready';
+    if (!mine.available) {
+      if (mine.reason !== 'wait' && mine.reason !== 'daily_limit') return 'none';
+      if (waitText(mine.next_available_at)) return 'cooldown';
+    }
+    // Picks made now would come from the portrait that is being replaced.
+    return rec.payload.taste_updating === true ? 'taste' : 'ready';
   }
 
   function ownText(payload, state) {
@@ -911,6 +918,7 @@
     if (ownBusy || button.getAttribute('aria-disabled') === 'true') {
       var left = !ownBusy && waitText(rec.payload.my_refresh.next_available_at);
       if (left) core.toast('Your picks can be refreshed again in ' + left + '.');
+      else if (!ownBusy && rec.payload.taste_updating) core.toast(TASTE_UPDATING + '. Your picks can be refreshed once it is done.');
       return;
     }
     ownBusy = true;

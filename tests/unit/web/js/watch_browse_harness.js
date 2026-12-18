@@ -902,7 +902,9 @@ const scenarios = {
       s.p = p;
       s.look = () => {
         const line = rec(p.doc).querySelector('.rec-line');
-        return { text: text(line.querySelector('.rec-line__text')), flagged: line.classList.contains('is-taste'), reel: !!line.querySelector('.making-reel') };
+        const b = line.querySelector('[data-own-refresh]');
+        return { text: text(line.querySelector('.rec-line__text')), flagged: line.classList.contains('is-taste'), reel: !!line.querySelector('.making-reel'),
+          refresh: b && { off: b.getAttribute('aria-disabled') === 'true', label: b.getAttribute('aria-label'), title: b.getAttribute('title'), words: text(b) } };
       };
       s.refs = () => rec(p.doc).querySelectorAll('[data-title-ref]').map((a) => a.getAttribute('data-title-ref'));
       return s;
@@ -913,6 +915,10 @@ const scenarios = {
     await settle();
     const atLoad = { ...a.look(), asked: a.asked };
     await tick(a.p);
+    // Pressed while it runs, Refresh asks for nothing: the picks would be made from the old portrait.
+    click(a.p.doc, rec(a.p.doc).querySelector('[data-own-refresh]'));
+    await settle();
+    const pressed = { posts: a.p.calls.filter((c) => /^POST/.test(c)), toasts: a.p.toasts.length };
     const stillMaking = { ...a.look(), asked: a.asked };
     const row = rec(a.p.doc);
     a.updating = false;
@@ -948,7 +954,7 @@ const scenarios = {
     d.mine = MINE.running;
     await tick(d.p);
     const late = d.look();
-    return { atLoad, stillMaking, landed, quiet, idle, left, picks, late };
+    return { atLoad, pressed, stillMaking, landed, quiet, idle, left, picks, late };
   },
 
   // Nothing is said, and nothing asked, when the AI is off, a person's taste is not being made, or what is asked fails.

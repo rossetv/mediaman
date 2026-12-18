@@ -832,3 +832,20 @@ def test_recommended_stops_asking_about_the_taste_when_it_cannot_say_more() -> N
     # A session that ran out goes to the login page; a row nobody said was updating asks nothing.
     assert out["loggedOut"]["href"].startswith("/login")
     assert (out["notFlagged"]["first"], out["notFlagged"]["asked"]) == ("From your plays.", 0)
+
+
+def test_refresh_of_own_picks_waits_for_the_taste_update_and_is_back_when_it_ends() -> None:
+    out = _run("tasteUpdating")
+    for waiting in (out["atLoad"], out["left"]):
+        assert waiting["refresh"]["off"] is True
+        assert waiting["refresh"]["title"] == "Your taste is updating"
+        assert "Your taste is updating" in waiting["refresh"]["label"]
+    # The words and the room of the button are those of a ready one.
+    assert out["atLoad"]["refresh"]["words"] == "Refresh my picks"
+    assert out["pressed"]["posts"] == []
+    assert out["pressed"]["toasts"] == 1
+    # Not while nothing is being updated, and back once it is made.
+    for free in (out["idle"], out["landed"]):
+        assert free["refresh"]["off"] is False
+        assert free["refresh"]["title"] is None
+        assert free["refresh"]["label"] == "Refresh my picks"

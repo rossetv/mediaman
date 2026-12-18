@@ -64,11 +64,16 @@ def test_the_line_under_recommended_says_the_taste_is_updating_until_it_is_made(
         # The AI mark twinkles with motion allowed, and is still without.
         glow = "(n) => getComputedStyle(n.querySelector('.ai-label'), '::before').animationName"
         assert line.evaluate(glow) == ("none" if reduced else "ai-twinkle-glow")
+        # Refresh waits, in the room it is always given, and says why.
+        refresh = line.locator("[data-own-refresh]")
+        expect(refresh).to_have_attribute("aria-disabled", "true")
+        expect(refresh).to_have_attribute("title", "Your taste is updating")
         page.evaluate("window.__same_page = true")
         before = rewrite["recommended"]
         rewrite["updating"] = False
         page.clock.fast_forward(5000)
         expect(line.locator(".rec-line__text")).not_to_have_text(_SAYS)
+        expect(refresh).not_to_have_attribute("aria-disabled", "true")
         # The picks are read again in this page, not a new one, and nothing is asked after.
         assert page.evaluate("window.__same_page") is True
         assert rewrite["recommended"] > before
