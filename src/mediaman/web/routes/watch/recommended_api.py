@@ -21,6 +21,7 @@ from mediaman.services.arr.state import ACTION_QUEUED
 from mediaman.services.infra import get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.recommendations import user_picks
+from mediaman.services.openai.recommendations.taste_portrait import updating_by
 from mediaman.web.auth.middleware import get_current_user
 from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import watch_library as lib
@@ -298,6 +299,8 @@ def api_watch_recommended(
     payload["spotlight"] = None
     payload["top_picks"] = []
     payload["my_refresh"] = my_refresh(conn, username, request.app.state.config.secret_key)
+    # The row says so from its first paint while their taste portrait is made again.
+    payload["taste_updating"] = updating_by(conn, username, now_utc()) is not None
     if not enabled:
         return respond_ok(payload)
 

@@ -792,3 +792,43 @@ def test_the_top_picks_go_by_fit_alone_so_a_visit_never_reorders_them() -> None:
 
 def test_a_pick_made_since_the_last_visit_says_new_on_its_poster() -> None:
     assert _run("spotlight")["fresh"] == ["", "New", "New", ""]
+
+
+def test_recommended_says_the_taste_is_being_updated_and_reads_its_picks_once_it_is_made() -> None:
+    out = _run("tasteUpdating")
+    # From the first paint, and again once the check-in is left with a style changed.
+    for said in (out["atLoad"], out["left"]):
+        assert (said["text"], said["flagged"]) == ("Updating your taste…", True)
+    assert out["idle"]["text"] == "From your plays."
+    assert (out["idle"]["asked"], out["idle"]["timers"]) == (0, 0)
+    assert out["stillMaking"]["text"] == "Updating your taste…"
+    assert out["stillMaking"]["asked"] == out["atLoad"]["asked"] + 1
+    # Made: the line goes, the new picks are in the row that was there, and nothing is asked again.
+    assert (out["landed"]["text"], out["landed"]["flagged"]) == ("From your plays.", False)
+    assert out["landed"]["refs"] == ["pick-40", "pick-41"]
+    assert out["landed"]["asked"] == out["stillMaking"]["asked"] + 1
+    assert out["quiet"]["asked"] == out["landed"]["asked"]
+    assert out["quiet"]["timers"] == 0
+
+
+def test_the_picks_that_follow_the_taste_update_take_over_the_line() -> None:
+    out = _run("tasteUpdating")
+    assert out["picks"]["text"].startswith("Making your picks")
+    assert out["picks"]["flagged"] is False
+    assert out["picks"]["button"] == "Refreshing…"
+    # Begun a moment after the portrait was done, they are found just the same.
+    assert out["late"]["text"].startswith("Making your picks")
+
+
+def test_recommended_stops_asking_about_the_taste_when_it_cannot_say_more() -> None:
+    out = _run("tasteUpdatingEnds")
+    for ended in ("forever", "off", "failing"):
+        assert out[ended]["timers"] == 0
+        assert out[ended]["last"] == "From your plays."
+    assert out["forever"]["asked"] < 100
+    assert out["off"]["asked"] == 1
+    assert 1 < out["failing"]["asked"] <= 5
+    assert out["failing"]["toasts"] == 0
+    # A session that ran out goes to the login page; a row nobody said was updating asks nothing.
+    assert out["loggedOut"]["href"].startswith("/login")
+    assert (out["notFlagged"]["first"], out["notFlagged"]["asked"]) == ("From your plays.", 0)

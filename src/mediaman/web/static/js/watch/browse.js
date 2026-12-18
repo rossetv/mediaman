@@ -22,6 +22,7 @@
   var RECOMMENDED_URL = '/api/watch/recommended';
   var LIBRARY_URL = '/api/watch/library/';
   var OWN_URL = '/api/watch/picks/refresh';
+  var TASTE_URL = '/api/account/taste/portrait';
   var INVITE_URL = '/api/account/taste/invite';
   var SEEN_URL = '/api/account/taste/seen';
   var PORTRAIT_URL = '/api/account/taste/portrait';
@@ -792,6 +793,7 @@
   function ownText(payload, state) {
     var mine = payload.my_refresh;
     if (state === 'busy') return 'Making your picks. It can take a minute or two.';
+    if (payload.taste_updating) return 'Updating your taste…';
     if (mine.reason === 'daily_limit' && state === 'cooldown') return 'That’s all the refreshes for now.';
     // With none, the row says how they come.
     if (mine.reason === 'not_enough_plays') return (payload.items || []).length ? 'From what you told mediaman.' : '';
@@ -882,6 +884,8 @@
       said.textContent = says;
     }
     drawMaking(line, said, state === 'busy');
+    line.classList.toggle('is-taste', state !== 'busy' && rec.payload.taste_updating === true);
+    if (rec.payload.taste_updating === true) followTaste();
     drawTaste(line);
     if (state === 'none') {
       var focused = button && document.activeElement === button;
@@ -955,6 +959,69 @@
       });
       return true;
     }, ownError);
+  }
+
+  /* ── The person's taste portrait being made again ── */
+
+  // Asked every 4 s for three minutes, then every 20 s, to ten minutes in all.
+  var TASTE_QUICK_POLLS = 45;
+  var TASTE_POLLS = 66;
+  var TASTE_FAILURES = 3;
+  var TASTE_GAP_MS = 3000;
+  var tasting = false;
+
+  /* The line stops saying it, and says what it said before. */
+  function tasteOver() {
+    tasting = false;
+    if (!rec) return;
+    rec.payload.taste_updating = false;
+    drawOwn();
+  }
+
+  /* The portrait is made: the picks are read again, in the row that is there. Picks the portrait
+     calls for begin a moment after it, so once more a little later when they have not yet. */
+  function tasteMade(again) {
+    fetchRec(null).then(function (payload) {
+      tasting = false;
+      if (!rec) return;
+      var changed = ownOf(payload) !== ownRefs || latestOf(payload) !== latestOf(rec.payload);
+      if (changed) {
+        updateRec(payload);
+      } else {
+        rec.payload.my_refresh = payload.my_refresh;
+        rec.payload.taste_updating = payload.taste_updating === true;
+        drawOwn();
+      }
+      if (again && !changed && !payload.my_refresh.running) setTimeout(MM.api.poll(function () { tasteMade(false); }), TASTE_GAP_MS);
+    }, function (err) {
+      if (!loggedOut(err)) tasteOver();
+    });
+  }
+
+  /* Ask how it goes while Recommended says it is being made, and stop when it is made, the AI is
+     off, nobody can tell, or it has been too long. */
+  function followTaste() {
+    if (tasting) return;
+    tasting = true;
+    var polls = 0, failures = 0;
+    function later() { setTimeout(MM.api.poll(ask), polls < TASTE_QUICK_POLLS ? 4000 : 20000); }
+    function ask() {
+      if (!rec || !rec.payload.taste_updating) { tasting = false; return; }
+      if (document.hidden) { later(); return; }
+      polls += 1;
+      MM.api.get(TASTE_URL).then(function (st) {
+        failures = 0;
+        if (!st || st.available === false) tasteOver();
+        else if (!st.updating) tasteMade(true);
+        else if (polls >= TASTE_POLLS) tasteOver();
+        else later();
+      }, function (err) {
+        if (loggedOut(err)) return;
+        failures += 1;
+        if (failures >= TASTE_FAILURES) tasteOver(); else later();
+      });
+    }
+    later();
   }
 
   /* ── The check-in, in Recommended's place ── */

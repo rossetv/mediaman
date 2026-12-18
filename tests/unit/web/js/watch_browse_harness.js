@@ -887,6 +887,92 @@ const scenarios = {
       updated: (p.doc.listeners['mm:title-changed'].forEach((fn) => fn({ detail: { ref: 'x', title: 'Title pick-2', kind: 'movie', year: 2024, download_state: 'queued' } })), badgeOf(p.doc, 'pick-2')) };
   },
 
+  // The rewrite of the person's taste portrait: Recommended says so from its first paint (or once the
+  // check-in is left), asks until it is made, then reads its picks again in place, once.
+  async tasteUpdating() {
+    const NEW_ITEMS = [pick('pick-40'), pick('pick-41')];
+    const setup = (opts = {}) => {
+      const s = { updating: opts.updating !== false, items: OWN_ITEMS, mine: MINE.ready, portrait: () => ({ ok: true, available: true, updating: s.updating, updating_by: 'person', held: null }) };
+      const p = load({ routes: {
+        'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ mine: s.mine, items: s.items }), taste_updating: s.updating }),
+        'GET /api/account/taste/portrait': () => { s.asked += 1; const r = s.portrait(); return r instanceof Error ? Promise.reject(r) : Promise.resolve(r); },
+        'GET /api/watch/picks/refresh': () => Promise.resolve({ ok: true, status: s.mine.running ? 'running' : 'done' }),
+      } });
+      s.asked = 0;
+      s.p = p;
+      s.look = () => {
+        const line = rec(p.doc).querySelector('.rec-line');
+        return { text: text(line.querySelector('.rec-line__text')), flagged: line.classList.contains('is-taste'), reel: !!line.querySelector('.making-reel') };
+      };
+      s.refs = () => rec(p.doc).querySelectorAll('[data-title-ref]').map((a) => a.getAttribute('data-title-ref'));
+      return s;
+    };
+
+    // Found being made when the page loads.
+    const a = setup();
+    await settle();
+    const atLoad = { ...a.look(), asked: a.asked };
+    await tick(a.p);
+    const stillMaking = { ...a.look(), asked: a.asked };
+    const row = rec(a.p.doc);
+    a.updating = false;
+    a.items = NEW_ITEMS;
+    await tick(a.p);
+    const landed = { ...a.look(), refs: a.refs(), asked: a.asked, sameRow: rec(a.p.doc) === row };
+    await tick(a.p);
+    await tick(a.p);
+    const quiet = { asked: a.asked, timers: a.p.timers.length, recalls: a.p.calls.filter((c) => c === 'GET /api/watch/recommended').length };
+
+    // Not being made when the page loads, then the check-in is left with a style changed.
+    const b = setup({ updating: false });
+    await settle();
+    const idle = { ...b.look(), asked: b.asked, timers: b.p.timers.length };
+    b.updating = true;
+    (b.p.doc.listeners['mm:taste-changed'] || []).forEach((fn) => fn({ detail: null }));
+    await settle();
+    const left = { ...b.look(), timers: b.p.timers.length };
+
+    // The picks follow the portrait: they are being made when it is done.
+    const c = setup();
+    await settle();
+    c.updating = false;
+    c.mine = MINE.running;
+    await tick(c.p);
+    const picks = { ...c.look(), button: text(rec(c.p.doc).querySelector('[data-own-refresh]')) };
+
+    // Picks that begin a moment after the portrait is done are found by the second look.
+    const d = setup();
+    await settle();
+    d.updating = false;
+    await tick(d.p);
+    d.mine = MINE.running;
+    await tick(d.p);
+    const late = d.look();
+    return { atLoad, stillMaking, landed, quiet, idle, left, picks, late };
+  },
+
+  // Nothing is said, and nothing asked, when the AI is off, a person's taste is not being made, or what is asked fails.
+  async tasteUpdatingEnds() {
+    const at = async (portrait, opts = {}) => {
+      const p = load({ routes: {
+        'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ mine: MINE.ready, items: OWN_ITEMS }), taste_updating: opts.flag !== false }),
+        'GET /api/account/taste/portrait': () => { p.asked += 1; const r = portrait(); return r instanceof Error ? Promise.reject(r) : Promise.resolve(r); },
+      } });
+      p.asked = 0;
+      await settle();
+      const first = text(rec(p.doc).querySelector('.rec-line__text'));
+      for (let i = 0; i < 300 && p.timers.length; i += 1) await tick(p);
+      return { first, last: text(rec(p.doc).querySelector('.rec-line__text')), asked: p.asked, timers: p.timers.length, href: p.ctx.location.href, toasts: p.toasts.length };
+    };
+    return {
+      forever: await at(() => ({ ok: true, available: true, updating: true })),
+      off: await at(() => ({ ok: true, available: false, updating: true })),
+      failing: await at(() => apiError(500, {})),
+      loggedOut: await at(() => apiError(401, {})),
+      notFlagged: await at(() => ({ ok: true, available: true, updating: true }), { flag: false }),
+    };
+  },
+
   // The way to What you like promises picks of one's own only where they can be made now.
   async tasteWords() {
     const at = async (mine, opts = {}) => {

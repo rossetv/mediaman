@@ -48,11 +48,13 @@
   .making-reel__hole:nth-child(4) { animation-delay: -.9s; }
   .making-reel__hole:nth-child(5) { animation-delay: -.6s; }
   .making-reel__hole:nth-child(6) { animation-delay: -.3s; }
-  .rec-line.is-making > .ai-label > .ico {
+  .rec-line.is-making > .ai-label > .ico,
+  .rec-line.is-taste > .ai-label > .ico {
     --ai-twinkle-lg: ai-twinkle-big 1.2s ease-in-out infinite;
     --ai-twinkle-sm: ai-twinkle-small 1.2s ease-in-out infinite;
   }
-  .rec-line.is-making > .ai-label::before { animation: ai-twinkle-glow 1.2s ease-in-out infinite; }
+  .rec-line.is-making > .ai-label::before,
+  .rec-line.is-taste > .ai-label::before { animation: ai-twinkle-glow 1.2s ease-in-out infinite; }
   .rec-line:has(> .making.is-end) > .ai-label > .ico {
     --ai-twinkle-lg: ai-twinkle-big .9s .2s ease-in-out;
     --ai-twinkle-sm: ai-twinkle-small .9s .2s ease-in-out;
