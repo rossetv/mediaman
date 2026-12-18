@@ -468,7 +468,10 @@ jobs:
   docker-merge:
     name: Docker manifest push
     needs: docker-build
-    if: github.event_name == 'push'
+    # docker-build already ran only when every check passed or was skipped; a skipped
+    # check (e2e on a change it doesn't reach) must not skip the publish through the
+    # implicit success() a bare `if` carries.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.docker-build.result == 'success' }}
     runs-on: ubuntu-latest
 
     permissions:
