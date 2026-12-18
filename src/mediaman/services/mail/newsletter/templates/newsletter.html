@@ -105,7 +105,7 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{{ card }}" style="background:{{ card }};border-radius:16px"><tr>
 <td width="140" valign="top" class="hp" style="padding:20px 0 20px 20px">{{ poster(s.poster_url,s.title,s.play_url,140,210,10,"hi") }}</td>
 <td valign="middle" class="hx" style="padding:20px;{{ m.wrap }}">
-<div style="{{ ts(13,18,link,600) }}">{% if s.new_on %}New episode · arrived {{ day(s.new_on) }}{% else %}Up next{% endif %}</div>
+<div style="{{ ts(13,18,link,600) }}">{% if s.new_on %}New episode · arrived {{ short_day(s.new_on).replace(" ", "\u00a0") }}{% else %}Up next{% endif %}</div>
 <div class="ht" style="padding-top:6px;{{ ts(26,30,t1,700) }};letter-spacing:-0.4px">{{ a(s.url,s.title,t1,700) }}</div>
 <div style="padding-top:8px;{{ ts(14,19,t3) }}">Season {{ s.season }}, Episode {{ s.number }}</div>
 {%- if s.episode_title %}<div style="padding-top:2px;{{ ts(17,22,t1,600) }}">{{ s.episode_title }}</div>{% endif %}
