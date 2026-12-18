@@ -613,3 +613,14 @@ class TestAHungTmdbOnAPublicPage:
         tmdb.details.assert_not_called()
         assert not item.get("backdrop_url")
         item_enrichment._flights.pop(key).release()
+
+    def test_a_finished_lookup_leaves_a_newer_lookup_of_its_title_alone(self):
+        key = ("backdrop", "movie", 9999)
+        replacement = threading.Lock()
+        try:
+            with item_enrichment._one_lookup(key) as got:
+                assert got
+                item_enrichment._flights[key] = replacement
+            assert item_enrichment._flights.get(key) is replacement
+        finally:
+            item_enrichment._flights.pop(key, None)

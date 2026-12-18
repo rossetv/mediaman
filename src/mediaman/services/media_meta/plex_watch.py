@@ -442,7 +442,7 @@ class PlexWatch:
         try:
             root: Element = ET.fromstring(resp.content)
             return root
-        except ParseError:
+        except (ParseError, ValueError, LookupError):
             raise PlexUnavailable("Plex sent an unreadable response") from None
         finally:
             resp.close()

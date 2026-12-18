@@ -169,6 +169,11 @@ class TestMarks:
         unmark_watched(users, "aoife", "movie", "m1")
         assert get_progress(users, "aoife", ["m1"])["m1"].position_s == 0
 
+    def test_unmarking_a_title_watched_at_its_credits_starts_it_over(self, users):
+        assert _save(users, position=5000.0, credits=5000.0) is True
+        unmark_watched(users, "aoife", "movie", "m1")
+        assert get_progress(users, "aoife", ["m1"])["m1"].position_s == 0
+
     def test_unmarking_a_show_leaves_its_specials(self, users):
         users.execute(
             "INSERT INTO media_items (id, title, media_type, season_number, plex_library_id,"

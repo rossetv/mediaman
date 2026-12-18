@@ -249,24 +249,21 @@ def _entry_state(entry: _ArrLike) -> str:
     )
 
 
+_FURTHER_ALONG = ("searching", "queued", "almost_ready")
+
+
 def map_queue_state(entries: Sequence[_ArrLike]) -> str:
     """The state of a download of Radarr's or Sonarr's queue entries, a film's one or a show's
     episodes, each with its "status", "tracked_state" and "tracked_status": by the one mapping,
     of the entry furthest along; one that needs attention, once none is still downloading."""
-    statuses = [str(e.get("status") or "") for e in entries]
-    tracked = [str(e.get("tracked_state") or "") for e in entries]
-    status = next(
-        (s for s in statuses if s.lower() in ("downloading", "completed")),
-        statuses[0] if statuses else "",
-    )
-    state = next(
-        (t for t in tracked if t.lower() in ("downloading", "importing", "importpending")),
-        tracked[0] if tracked else "",
-    )
-    each = {_entry_state(e) for e in entries}
-    if "needs_attention" in each and "downloading" not in each:
+    each = [_entry_state(e) for e in entries]
+    # Order the queue rows whatever way: a download still coming in outranks a held one,
+    # a held one outranks the rest, and otherwise the entry furthest along wins.
+    if "downloading" in each:
+        return "downloading"
+    if "needs_attention" in each:
         return "needs_attention"
-    return map_arr_status(status, state)
+    return max(each, key=_FURTHER_ALONG.index, default="searching")
 
 
 def queue_attentions(entries: Sequence[_ArrLike]) -> list[str]:

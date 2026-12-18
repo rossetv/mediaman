@@ -208,7 +208,12 @@ def _ask_later(client: TmdbClient, tvdb_ids: set[int]) -> None:
         changed = False
         try:
             for tvdb_id in todo:
-                changed |= _ask(client, tvdb_id)[1]
+                # Through the gate: when TMDB is paused or too many wait on it, the rest
+                # keep for a later build rather than piling requests on an outage.
+                with gate.asking(client.token):
+                    changed |= _ask(client, tvdb_id)[1]
+        except TmdbUnavailable as exc:
+            logger.info("watch: background TMDB lookup stopped (%s)", exc)
         # rationale: a background lookup must not die, and the ids stay askable next time.
         except Exception:
             logger.warning("watch: asking TMDB for TVDB ids failed", exc_info=True)

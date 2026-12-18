@@ -173,17 +173,18 @@ def _check_item_verified(c: CompletedItem, idx: _ArrLibraryIndex) -> bool:
         return _added_since((movie.get("movieFile") or {}).get("dateAdded"), c.get("queued_since"))
     if dl_id.startswith("sonarr:"):
         tmdb_id = c.get("tmdb_id")
-        series = idx.sonarr_index_by_id().get(int(tmdb_id)) if tmdb_id else None
-        if series is None:
-            if not tmdb_id:
-                logger.warning(
-                    "record_verified_completions: no tmdb_id for %s "
-                    "(title=%r) — falling back to title-only match; "
-                    "two releases with the same title would be "
-                    "indistinguishable",
-                    dl_id,
-                    title,
-                )
+        if tmdb_id:
+            # Never by title: a show that was removed is not the other one of its name.
+            series = idx.sonarr_index_by_id().get(int(tmdb_id))
+        else:
+            logger.warning(
+                "record_verified_completions: no tmdb_id for %s "
+                "(title=%r) — falling back to title-only match; "
+                "two releases with the same title would be "
+                "indistinguishable",
+                dl_id,
+                title,
+            )
             series = idx.sonarr_index_by_title().get(title)
         if series is None or not series_has_files(series):
             return False

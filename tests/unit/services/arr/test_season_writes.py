@@ -173,6 +173,31 @@ def test_a_series_being_changed_does_not_hold_up_another(client, fake_http, fake
         client.remonitor_season(8, 3)
 
 
+def test_unmonitoring_keeps_the_series_until_its_lone_episodes_are_cleared(
+    client, fake_http, fake_response
+):
+    lock = _lock()
+    held_during_cleanup: list[bool] = []
+
+    def arr(method, url, **kwargs):
+        if method == "GET" and "/api/v3/series/9" in url:
+            series = {"id": 9, "seasons": [{"seasonNumber": 4, "monitored": False}]}
+            return fake_response(json_data=series)
+        if method == "GET" and "/api/v3/episode?" in url:
+            held_during_cleanup.append(lock.locked())
+            return fake_response(json_data=[{"id": 40, "seasonNumber": 4, "monitored": True}])
+        if method == "PUT" and url.endswith("/api/v3/episode/monitor"):
+            held_during_cleanup.append(lock.locked())
+            return fake_response(status=202, content=b"")
+        raise AssertionError(f"unexpected {method} {url}")
+
+    fake_http.handler(arr)
+
+    client.unmonitor_season(9, 4)
+
+    assert held_during_cleanup == [True, True]
+
+
 def _run(client, change):
     if change == "within":
         with answer_within(40):

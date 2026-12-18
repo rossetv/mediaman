@@ -174,6 +174,7 @@ def record_notification_on_its_way(
         tmdb_id=tmdb_id,
         tvdb_id=tvdb_id,
         season_number=season_number,
+        username=username,
     )
 
 

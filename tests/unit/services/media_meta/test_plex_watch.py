@@ -359,6 +359,20 @@ def test_garbled_xml_maps_to_unavailable() -> None:
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        '<!DOCTYPE a [<!ENTITY b "c">]><MediaContainer>&b;</MediaContainer>',
+        '<?xml version="1.0" encoding="nope"?><a/>',
+    ],
+    ids=["entities", "unknown encoding"],
+)
+def test_xml_the_parser_refuses_maps_to_unavailable(body: str) -> None:
+    watch, _ = _watch({"/library/metadata/9": _Resp(body)})
+    with pytest.raises(PlexUnavailable):
+        watch.get_item("9")
+
+
+@pytest.mark.parametrize(
     "path",
     [
         "/status/sessions",

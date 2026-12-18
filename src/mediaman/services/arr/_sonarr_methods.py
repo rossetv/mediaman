@@ -257,17 +257,17 @@ class _SonarrMixin:
                 log_id=f"series_id={series_id} seasons={list(season_numbers)}",
                 max_retries=max_retries,
             )
-        if not already_off or not lone_episodes:
-            return
-        ids = [
-            episode["id"]
-            for episode in self.get_episodes(series_id)
-            if episode.get("seasonNumber") in already_off and episode.get("monitored")
-        ]
-        if ids:
-            self._put(  # type: ignore[attr-defined]
-                "/api/v3/episode/monitor", {"episodeIds": ids, "monitored": False}
-            )
+            if not already_off or not lone_episodes:
+                return
+            ids = [
+                episode["id"]
+                for episode in self.get_episodes(series_id)
+                if episode.get("seasonNumber") in already_off and episode.get("monitored")
+            ]
+            if ids:
+                self._put(  # type: ignore[attr-defined]
+                    "/api/v3/episode/monitor", {"episodeIds": ids, "monitored": False}
+                )
 
     def remonitor_season(
         self,

@@ -1655,6 +1655,55 @@ class TestUnsentNoticeIsAskedPerSeason:
         assert self._ask(conn, season_number=2) is False
 
 
+class TestAnAddressSharedByTwoAccounts:
+    @staticmethod
+    def _users(conn):
+        conn.executemany(
+            "INSERT INTO admin_users (username, password_hash, created_at, email)"
+            " VALUES (?, 'h', '2026', ?)",
+            [("amy", "shared@example.com"), ("bob", "shared@example.com")],
+        )
+        conn.commit()
+
+    def test_another_accounts_pending_notice_at_the_same_address_is_not_this_persons(self, conn):
+        from mediaman.services.downloads.notifications import has_unsent_notification
+
+        self._users(conn)
+        insert_download_notification(conn, email="shared@example.com", username="amy", tmdb_id=42)
+
+        assert not has_unsent_notification(
+            conn,
+            email="shared@example.com",
+            username="bob",
+            service="radarr",
+            tmdb_id=42,
+        )
+        assert has_unsent_notification(
+            conn,
+            email="shared@example.com",
+            username="amy",
+            service="radarr",
+            tmdb_id=42,
+        )
+
+    def test_an_on_its_way_ask_checks_only_that_persons_own_notice(self, conn):
+        from mediaman.services.downloads.notifications import record_notification_on_its_way
+
+        self._users(conn)
+        insert_download_notification(conn, email="shared@example.com", username="amy", tmdb_id=42)
+
+        assert not record_notification_on_its_way(
+            conn,
+            {"added": "2026-01-01T00:00:00+00:00", "hasFile": True},
+            email="shared@example.com",
+            title="Dune",
+            media_type="movie",
+            service="radarr",
+            tmdb_id=42,
+            username="bob",
+        )
+
+
 class TestAvailableEmailNamesTheSeason:
     def _payload(self, season_number):
         from mediaman.services.downloads._notification_claims import ClaimedNotificationRow

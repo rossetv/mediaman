@@ -78,9 +78,12 @@ def _one_lookup(key: tuple[object, object, object]) -> Iterator[bool]:
         yield got
     finally:
         if got:
-            flight.release()
             with _flights_lock:
-                _flights.pop(key, None)
+                # Only forget the key while it still names the lock this lookup held; a
+                # newer lookup of the same title may have replaced it meanwhile.
+                if _flights.get(key) is flight:
+                    del _flights[key]
+            flight.release()
 
 
 def tidy_summary(text: str | None) -> str | None:
