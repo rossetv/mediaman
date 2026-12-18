@@ -137,8 +137,3 @@
 .asked-line > b { color: var(--t2); font-weight: 500; }
 /* Nothing has come yet: the heading and its line alone. */
 .asked-row.is-only-coming > .watch-row__viewport { display: none; }
-
-/* Between what came this week and what came before it. */
-.asked-row .watch-row__scroll > .asked-split { flex: 0 0 auto; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 92px; margin-left: 4px; padding-left: 14px; border-left: 1px solid var(--hair-strong); font-size: 12px; line-height: 1.35; color: var(--t3); }
-.asked-split > b { font-size: 12.5px; font-weight: 600; color: var(--t2); }
-.asked-split ~ .watch-card { opacity: .86; }
