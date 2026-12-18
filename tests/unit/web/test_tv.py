@@ -920,6 +920,21 @@ def test_a_viewer_leaves_a_shared_tv_and_cannot_unpair_it_for_everyone(tv, share
     assert tv.poll()["people"] == ["amy", "bob"]
 
 
+def test_a_viewer_whose_second_leave_races_another_does_not_unpair_the_tv(
+    tv, shared, amy, bob, conn, monkeypatch
+):
+    stale = repo.find(conn, shared)
+    assert stale is not None
+    assert bob.delete(f"/api/tvs/{shared}").status_code == 200
+    # The racing request read the TV while Bob was still one of its people.
+    monkeypatch.setattr(tv_routes, "_own_or_admins", lambda _username, _tv_id: stale)
+
+    assert bob.delete(f"/api/tvs/{shared}").status_code == 200
+
+    assert repo.find(conn, shared) is not None
+    assert repo.people(conn, shared) == ["amy"]
+
+
 def test_an_admin_unpairs_a_shared_tv_for_everyone(tv, shared, amy, bob, person):
     root = person("root", role="admin")
     assert root.delete(f"/api/tvs/{shared}?everyone=1").status_code == 200

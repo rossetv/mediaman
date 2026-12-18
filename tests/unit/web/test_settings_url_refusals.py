@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import _socket
+import json
 import socket
 import threading
 import time
@@ -119,3 +120,36 @@ def test_a_lookup_that_hangs_does_not_hold_up_the_refusal(monkeypatch) -> None:
         release.set()
     assert time.monotonic() - started < 1
     assert resp is not None and resp.status_code == 400
+
+
+@pytest.mark.parametrize("url", ["http://plex.example.org:99999/", "http://plex.example.org:abc/"])
+def test_a_url_with_an_unusable_port_is_refused_cleanly(url) -> None:
+    resp = validate_url_fields({"plex_url": url})
+    assert resp is not None and resp.status_code == 400
+    assert json.loads(resp.body)["error"] == "invalid_url"
+
+
+@pytest.mark.parametrize("port", ["99999", "abc"])
+def test_scrubbing_a_url_with_an_unusable_port_does_not_raise(port) -> None:
+    from mediaman.web.routes.settings.core import _scrub_url_for_log
+
+    result = _scrub_url_for_log(f"http://user:pw@plex.example.org:{port}/path")
+
+    assert result.startswith("<unparseable len=")
+    assert "user" not in result and "pw" not in result
+
+
+def test_a_refused_name_does_not_start_a_lookup_thread_per_attempt(monkeypatch) -> None:
+    from mediaman.web.routes.settings import core
+
+    def unknown(*_args, **_kwargs):
+        raise socket.gaierror("no such host")
+
+    def no_new_pool(*_args, **_kwargs):
+        raise AssertionError("a lookup started a new thread pool")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unknown)
+    monkeypatch.setattr(core.concurrent.futures, "ThreadPoolExecutor", no_new_pool)
+    monkeypatch.setattr(core, "is_safe_outbound_url", lambda _url: False)
+    assert core._not_found("no.such.host.invalid") is True
+    assert core._not_found("other.host.invalid") is True

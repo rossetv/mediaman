@@ -216,6 +216,16 @@ class TestAllowedPosterHost:
     def test_rejects_garbage(self):
         assert not self._deny("not a url")
 
+    @pytest.mark.parametrize("port", ["99999", "abc"])
+    def test_rejects_an_unusable_port(self, port):
+        assert not self._deny(f"https://image.tmdb.org:{port}/t/p/w500/x.jpg")
+
+    def test_a_plex_url_with_an_unusable_port_is_refused(self):
+        from mediaman.web.routes.poster.fetch import sanitise_plex_url
+
+        for port in ("99999", "abc"):
+            assert sanitise_plex_url(f"http://plex.example.org:{port}") is None
+
     def test_dns_rebind_private_ip_rejected(self):
         """If is_safe_outbound_url returns False (e.g. DNS resolves private IP), reject."""
         from unittest.mock import patch

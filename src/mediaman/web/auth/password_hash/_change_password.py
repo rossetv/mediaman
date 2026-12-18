@@ -81,7 +81,7 @@ def password_changed_at(conn: sqlite3.Connection, username: str) -> datetime | N
         # A row without an account's id is theirs by name, but not from before the account was.
         "SELECT al.created_at FROM audit_log al JOIN admin_users u ON u.username = al.actor"
         " WHERE u.username = ?"
-        " AND al.action IN ('sec:password.changed', 'sec:password.forced_changed')"
+        " AND al.action IN ('sec:password.changed', 'sec:password.force_changed')"
         " AND CASE WHEN al.actor_id IS NULL"
         " THEN julianday(al.created_at) >= julianday(u.created_at) ELSE al.actor_id = u.id END"
         " ORDER BY al.id DESC LIMIT 1",

@@ -165,6 +165,16 @@ class TestCanary:
         assert ok is False
         assert any("AES key mismatch" in rec.message for rec in caplog.records)
 
+    def test_an_empty_canary_row_is_refilled_so_a_later_secret_still_passes(
+        self, conn, secret_key
+    ):
+        insert_settings(conn, aes_kdf_canary="", encrypted=1, updated_at="2026-01-01")
+
+        assert is_canary_valid(conn, secret_key) is True
+        assert _canary_value(conn)
+        _store_secret(conn, "plex_token", "tok", secret_key)
+        assert is_canary_valid(conn, secret_key) is True
+
 
 class TestCanaryRewriteOnKeyChange:
     """A changed key rewrites the canary only when every secret reads under it."""
@@ -1006,6 +1016,12 @@ class TestExpFieldRejectsNonFinite:
 
         token = _encode_signed({"exp": int(time.time()) + 3600}, _DOMAIN_KEY, _TOKEN_PURPOSE_KEEP)
         assert _validate_signed(token, _DOMAIN_KEY, _TOKEN_PURPOSE_KEEP) is not None
+
+    def test_huge_int_exp_is_rejected_not_an_error(self):
+        from mediaman.crypto.tokens import _TOKEN_PURPOSE_KEEP, _encode_signed, _validate_signed
+
+        token = _encode_signed({"exp": 10**400}, _DOMAIN_KEY, _TOKEN_PURPOSE_KEEP)
+        assert _validate_signed(token, _DOMAIN_KEY, _TOKEN_PURPOSE_KEEP) is None
 
 
 class TestSaltVanishedAfterFirstRunInsert:

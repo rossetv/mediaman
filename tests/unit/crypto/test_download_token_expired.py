@@ -43,3 +43,11 @@ def test_a_past_token_of_another_kind_is_not_expired() -> None:
     keep = generate_keep_token(media_item_id="1", action_id=1, expires_at=1, secret_key=_KEY)
 
     assert download_token_expired(keep, _KEY) is False
+
+
+def test_a_genuine_download_token_with_no_exp_is_expired_not_an_error() -> None:
+    from mediaman.crypto.tokens import _TOKEN_PURPOSE_DOWNLOAD, _encode_signed
+
+    token = _encode_signed({"email": "x@y.com"}, _KEY, _TOKEN_PURPOSE_DOWNLOAD)
+
+    assert download_token_expired(token, _KEY) is True

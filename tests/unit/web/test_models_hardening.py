@@ -78,6 +78,14 @@ class TestRejectCRLFAlsoRejectsNUL:
         with pytest.raises(ValueError, match="CR, LF, or NUL"):
             _reject_crlf("hello\x00world")
 
+    def test_an_api_key_cannot_end_in_a_newline(self):
+        from mediaman.web.models._common import _validate_api_key
+
+        with pytest.raises(ValueError, match="ASCII printable"):
+            _validate_api_key("sk-abc\n")
+        with pytest.raises(ValidationError):
+            SettingsUpdate(openai_api_key="sk-abc\n")
+
     def test_cr_still_rejected(self):
         with pytest.raises(ValueError):
             _reject_crlf("hello\rworld")

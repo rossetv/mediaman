@@ -73,7 +73,7 @@ _CRLF_RE = re.compile(r"[\r\n\x00]")
 #: reasonable server limit. NUL is excluded because it terminates C strings.
 #: The upper bound is generous enough to accommodate JWT-style tokens —
 #: TMDB v4 "API Read Access Tokens" are ~220+ character JWTs.
-_API_KEY_RE = re.compile(r"^[\x20-\x7E]{1,1024}$")
+_API_KEY_RE = re.compile(r"\A[\x20-\x7E]{1,1024}\Z")
 
 #: Asterisks alone, or the "****" a stored secret shows as with something typed before or after it.
 _MASK_EDIT_RE = re.compile(r"^\*+$|^\*{4}|\*{4}$")
@@ -115,6 +115,6 @@ def _validate_api_key(v: str | None) -> str | None:
         raise ValueError("API key must not be spaces alone")
     if _MASK_EDIT_RE.search(v.strip()):
         raise ValueError("A secret can’t start or end with ****.")
-    if not _API_KEY_RE.match(v):
+    if not _API_KEY_RE.fullmatch(v):
         raise ValueError("API key must be 1–1024 ASCII printable characters (no CR, LF, or NUL)")
     return v

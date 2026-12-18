@@ -31,6 +31,8 @@ router = APIRouter()
 
 #: The most ids of each kind one ask after titles on their way back may name.
 _AGAIN_MOST = 200
+#: The most digits an id in such a list may have.
+_ID_MOST_DIGITS = 18
 
 
 @router.get("/api/watch/library/{kind}/row")
@@ -142,7 +144,9 @@ def _ids(value: str) -> set[int] | None:
     if not value:
         return set()
     parts = value.split(",")
-    if len(parts) > _AGAIN_MOST or not all(p.isascii() and p.isdigit() for p in parts):
+    if len(parts) > _AGAIN_MOST or not all(
+        p.isascii() and p.isdigit() and len(p) <= _ID_MOST_DIGITS for p in parts
+    ):
         return None
     return {int(p) for p in parts}
 

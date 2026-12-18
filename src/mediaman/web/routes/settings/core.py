@@ -46,11 +46,12 @@ def _scrub_url_for_log(candidate: str) -> str:
     """
     try:
         parsed = _urlparse(candidate)
+        port_number = parsed.port
     except (ValueError, TypeError):
         return f"<unparseable len={len(candidate)}>"
     scheme = (parsed.scheme or "").lower() or "?"
     host = parsed.hostname or "?"
-    port = f":{parsed.port}" if parsed.port is not None else ""
+    port = f":{port_number}" if port_number is not None else ""
     path = parsed.path or ""
     if len(path) > 32:
         path = path[:32] + "…"
@@ -66,6 +67,11 @@ def _refusal(netloc: str) -> str:
 #: How long the lookup that tells a mistyped name apart may take before the plain refusal is given.
 _LOOKUP_TIMEOUT_SECONDS = 2.0
 
+#: One bounded pool for those lookups: a refused host must not start a thread per attempt.
+_LOOKUP_POOL = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="settings-url-lookup"
+)
+
 
 def _not_found(host: str | None) -> bool:
     """Whether *host* is a name no address is found for; never for an address typed as one."""
@@ -77,18 +83,17 @@ def _not_found(host: str | None) -> bool:
     except ValueError:
         pass
     # getaddrinfo has no time limit of its own; a refused save must not wait on a slow resolver.
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    future = _LOOKUP_POOL.submit(socket.getaddrinfo, host, None)
     try:
-        executor.submit(socket.getaddrinfo, host, None).result(timeout=_LOOKUP_TIMEOUT_SECONDS)
+        future.result(timeout=_LOOKUP_TIMEOUT_SECONDS)
     except concurrent.futures.TimeoutError:
+        future.cancel()
         return False
     except (socket.gaierror, UnicodeError):
         # A malformed name (an empty label, one over 63 characters) fails its IDNA encoding.
         return True
     except OSError:
         return False
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
     return False
 
 
@@ -106,6 +111,10 @@ def _url_refusal(url_key: str, label: str, candidate: str) -> _Refusal | None:
         parsed = None
     if not parsed or parsed.scheme not in ("http", "https") or not parsed.netloc:
         return "invalid_url", f"{label} must be an http:// or https:// address.", None
+    try:
+        _ = parsed.port
+    except ValueError:
+        return "invalid_url", f"{label} has a port that can’t be used.", None
     # Its requests are built on this address: nothing may follow the path.
     if url_key == "docker_proxy_url" and ("?" in candidate or "#" in candidate):
         return "invalid_url", f"{label} must not end in a query (?) or a fragment (#).", None

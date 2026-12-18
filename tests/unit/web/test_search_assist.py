@@ -1011,6 +1011,31 @@ class TestRuns:
         )
         conn.commit()
 
+    def test_a_question_refused_by_the_days_limit_spends_no_rate_limit(self, amy, conn, monkeypatch):
+        monkeypatch.setattr(assist, "_ASK_LIMITER", RateLimiter(1, 60, key="actor"))
+        self._spent(conn, "amy-secret", repo.QUESTIONS_PER_DAY)
+
+        first = self._start(amy)
+        second = self._start(amy, "a different question")
+
+        assert [(r.status_code, r.json()["error"]) for r in (first, second)] == [
+            (429, "limit"),
+            (429, "limit"),
+        ]
+
+    def test_a_question_refused_while_another_runs_spends_no_rate_limit(self, amy, monkeypatch):
+        monkeypatch.setattr(assist.threading, "Thread", HeldThread)
+        monkeypatch.setattr(assist, "_ASK_LIMITER", RateLimiter(2, 60, key="actor"))
+        assert self._start(amy).status_code == 202
+
+        first = self._start(amy, "quite another question")
+        second = self._start(amy, "a third question")
+
+        assert [(r.status_code, r.json()["error"]) for r in (first, second)] == [
+            (409, "running"),
+            (409, "running"),
+        ]
+
     def test_a_persons_day_holds_so_many_questions_failed_ones_too(self, people, conn, model):
         self._spent(conn, "amy-secret", repo.QUESTIONS_PER_DAY)
         resp = self._start(people["amy"])

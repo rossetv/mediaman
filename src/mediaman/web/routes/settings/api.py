@@ -567,7 +567,7 @@ def _typed_values(service: str, body: SettingsUpdate | None) -> dict[str, str]:
 
 def _is_destination(key: str) -> bool:
     """Whether key names where a tester sends its secret; every other host is fixed."""
-    return key.endswith("_url") or key == "smtp_host"
+    return key.endswith("_url") or key in ("smtp_host", "smtp_port", "ses_region")
 
 
 def _lay_over_saved(
@@ -628,6 +628,7 @@ def api_test_service(
     * A per-admin rate limit (10/min, 60/day) stops a logged-in attacker chaining tests to
       flood Plex or the mail provider. The page's own checks send ``auto`` and have their own
       (40/min, 400/day). Both guard real invocations only; cache-served replies bypass them.
+      Typed values are counted before the save's URL checks, which may look names up.
     * Decryption is limited to the keys the tester needs (see _SERVICE_TESTER_KEYS),
       avoiding a plaintext exposure window for every secret.
     * Each tester runs under a hard _TESTER_TIMEOUT_SECONDS cap.
@@ -644,6 +645,11 @@ def api_test_service(
     typed = _typed_values(service, body)
     typed_settings: dict[str, object] | None = None
     if typed:
+        tester, short_circuit = _resolve_tester_dispatch(
+            service, admin, auto=auto, cached=False
+        )
+        if short_circuit is not None:
+            return short_circuit
         url_err = _validate_url_fields(typed)
         if url_err is not None:
             return url_err
@@ -653,11 +659,12 @@ def api_test_service(
         typed_settings, moved = _lay_over_saved(typed, saved or {})
         if moved and not has_recent_reauth(conn, session_token, admin):
             return _test_reauth_required(admin, service)
-    tester, short_circuit = _resolve_tester_dispatch(
-        service, admin, auto=auto, cached=typed_settings is None
-    )
-    if short_circuit is not None:
-        return short_circuit
+    else:
+        tester, short_circuit = _resolve_tester_dispatch(
+            service, admin, auto=auto, cached=True
+        )
+        if short_circuit is not None:
+            return short_circuit
     if tester is None:  # _resolve_tester_dispatch guarantees one or the other
         raise RuntimeError(
             f"tester is None for service={service!r} after dispatch — invariant violated"
