@@ -183,6 +183,9 @@ def open_page(
     page = context.new_page()
     sent = stub(page, replies)
     page.goto(f"{app.url}/")
+    # bob is not known yet, so the check-in comes by itself over a quiet page; a field in use keeps
+    # it away however slow the page is to settle.
+    page.focus("#watch-search")
     capture.settle(page)
     page.fill("#watch-search", _QUESTION)
     page.press("#watch-search", "Enter")
