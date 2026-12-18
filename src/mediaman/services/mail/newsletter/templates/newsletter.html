@@ -25,10 +25,12 @@
 {%- call row(top ~ "px 24px 4px") %}<div class="h2" style="{{ ts(24,28,t1,700) }};letter-spacing:-0.3px">{{ title }}</div>{% if sub %}<div style="padding-top:6px;{{ ts(14,20,t3) }}">{{ sub.rsplit(" ",1)|join("\u00a0") }}</div>{% endif %}{% endcall -%}
 {%- endmacro -%}
 {%- macro kind(i) -%}{{ "TV" if i.media_type == "tv" else "Movie" }}{% if i.year %} · {{ i.year }}{% endif %}{%- endmacro -%}
-{#- When the person last watched the show, and when its next episode came, if that was new. -#}
-{%- macro seen(s) -%}
-{%- if s.new_on %}New {{ on_day(s.new_on) }}.{% endif -%}
-{%- if s.seen_number and s.seen_on %}{% if s.new_on %} {% endif %}You watched {% if s.seen_season and s.seen_season != s.season %}season {{ s.seen_season }}, {% endif %}episode {{ s.seen_number }} {{ on_day(s.seen_on) }}.{% endif -%}
+{#- When the person last watched the show, and when its next episode came, if that was new and the
+    card has not said so already. -#}
+{%- macro seen(s,arrival=true) -%}
+{%- set said = arrival and s.new_on -%}
+{%- if said %}New {{ on_day(s.new_on) }}.{% endif -%}
+{%- if s.seen_number and s.seen_on %}{% if said %} {% endif %}You watched {% if s.seen_season and s.seen_season != s.season %}season {{ s.seen_season }}, {% endif %}episode {{ s.seen_number }} {{ on_day(s.seen_on) }}.{% endif -%}
 {%- endmacro -%}
 {#- A poster in a row of them, with its name, its line and its one action. Side by side where
     there is room and wrapping where there is not; Outlook, which cannot wrap, gets a table. -#}
@@ -109,7 +111,7 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 <div class="ht" style="padding-top:6px;{{ ts(26,30,t1,700) }};letter-spacing:-0.4px">{{ a(s.url,s.title,t1,700) }}</div>
 <div style="padding-top:8px;{{ ts(14,19,t3) }}">Season {{ s.season }}, Episode {{ s.number }}</div>
 {%- if s.episode_title %}<div style="padding-top:2px;{{ ts(17,22,t1,600) }}">{{ s.episode_title }}</div>{% endif %}
-{%- set note = seen(s) %}{% if note %}<div style="padding-top:8px;{{ ts(14,20,t2) }}">{{ note }}</div>{% endif %}
+{%- set note = seen(s,false) %}{% if note %}<div style="padding-top:8px;{{ ts(14,20,t2) }}">{{ note }}</div>{% endif %}
 {%- if s.play_url %}<div style="padding-top:16px">{{ pill(s.play_url,"▶︎  Play episode " ~ s.number,"#ffffff","#000000",15,10,20,s.title) }}</div>{% endif %}</td></tr></table>
 {%- endcall %}
 {%- endif %}
