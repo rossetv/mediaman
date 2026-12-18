@@ -301,15 +301,17 @@ def keep_note(
     request: Request, conn: sqlite3.Connection, username: str, note: str
 ) -> tuple[str, str | None, Held | None]:
     """Keep *note* as the person's own, and have their portrait made again from it when that
-    may be done now; else at the next scan. The note as kept, who began the new portrait
-    being made ("scan" or "person", None when none is), and if none is while the note waits
-    for one, why and until when."""
+    may be done now; else at the next scan. None is asked for when none can be made (see
+    ``_update_state``). The note as kept, who began the new portrait being made ("scan" or
+    "person", None when none is), and if none is while the note waits for one, why and until
+    when."""
     now = now_utc()
     kept, changed = save_note(conn, username, note, now)
     secret_key = request.app.state.config.secret_key
-    if not changed:
-        key_ok = key_state(conn, secret_key) == "ok"
-        by, held = _update_state(conn, username, read_portrait(conn, username), now, key_ok)
+    key_ok = key_state(conn, secret_key) == "ok"
+    stored = read_portrait(conn, username)
+    if not changed or not key_ok or not update_owed(conn, username, stored):
+        by, held = _update_state(conn, username, stored, now, key_ok)
         return kept, by, held
     run_id = ask_update(conn, username, now, secret_key)
     if isinstance(run_id, Held):
@@ -394,9 +396,10 @@ def api_taste_rewrite(request: Request, username: str = Depends(get_current_user
     stored = read_portrait(conn, username)
     if user_id is None or stored.portrait is None:
         return not_found()
-    if not update_owed(conn, username, stored):
-        return respond_ok(_updating(updating_by(conn, username, now_utc()), None))
     secret_key = request.app.state.config.secret_key
+    key_ok = key_state(conn, secret_key) == "ok"
+    if not key_ok or not update_owed(conn, username, stored):
+        return respond_ok(_updating(*_update_state(conn, username, stored, now_utc(), key_ok)))
     run_id = ask_update(conn, username, now_utc(), secret_key)
     if isinstance(run_id, Held):
         return respond_ok(_updating(None, run_id))
