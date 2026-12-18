@@ -119,7 +119,7 @@ def _date(d: date) -> str:
 def _day(d: date, sent_on: date) -> str:
     """The day as a reader says it: by name within the last week, else by its date."""
     gap = (sent_on - d).days
-    if gap == 0:
+    if gap <= 0:
         return "today"
     if gap == 1:
         return "yesterday"
@@ -133,7 +133,7 @@ def _short_day(d: date, sent_on: date) -> str:
     gap = (sent_on - d).days
     if 1 < gap < 7:
         return _WEEKDAYS[d.weekday()][:3]
-    if gap > 1:
+    if gap >= 7:
         return f"{d.day} {_MONTHS[d.month - 1][:3]}"
     return _day(d, sent_on)
 

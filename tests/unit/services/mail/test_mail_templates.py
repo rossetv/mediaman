@@ -483,6 +483,8 @@ def test_a_trending_library_poster_leads_its_caption_with_the_mark() -> None:
         (date(2026, 12, 16), "Arrived Wed", "Trending · Wed"),
         (date(2026, 9, 28), "Arrived 28 Sep", "Trending · 28 Sep"),
         (date(2026, 11, 27), "Arrived 27 Nov", "Trending · 27 Nov"),
+        (date(2026, 12, 22), "Arrived today", "Trending · today"),
+        (date(2027, 9, 19), "Arrived today", "Trending · today"),
     ],
 )
 def test_a_poster_caption_is_short_enough_to_stay_on_one_line_in_its_tile(
@@ -501,3 +503,22 @@ def test_a_poster_caption_is_short_enough_to_stay_on_one_line_in_its_tile(
     captions = re.findall(r"(?:Arrived|Trending) ?[^<]*?(?=</div>)", html.replace("\xa0", " "))
     assert arrived in captions
     assert trending in captions
+
+
+@pytest.mark.parametrize(
+    ("new_on", "line"),
+    [
+        (date(2026, 12, 21), "New episode · arrived today"),
+        (date(2026, 12, 20), "New episode · arrived yesterday"),
+        (date(2026, 12, 16), "New episode · arrived Wed"),
+        (date(2026, 9, 28), "New episode · arrived 28\xa0Sep"),
+        (date(2027, 9, 19), "New episode · arrived today"),
+    ],
+)
+def test_the_hero_line_names_the_arrival_as_briefly_as_the_posters_do(
+    new_on: date, line: str
+) -> None:
+    week = _week()
+    html = _render(replace(week, up_next=(replace(week.up_next[0], new_on=new_on),)))
+
+    assert f">{line}</div>" in html
