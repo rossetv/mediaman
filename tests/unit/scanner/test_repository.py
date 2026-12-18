@@ -9,7 +9,7 @@ read_delete_allowed_roots_setting, cleanup_expired_snoozes.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -112,6 +112,34 @@ class TestUpsertMediaItem:
         row = conn.execute("SELECT added_at FROM media_items WHERE id='m1'").fetchone()
         # The stored date must come from arr_date, not Plex's 2024-01-01.
         assert "2023-06-15" in row["added_at"]
+
+    def test_arr_date_with_an_offset_is_stored_as_utc(self, conn):
+        repository.upsert_media_item(
+            conn,
+            item=self._item_dict(),
+            library_id="1",
+            media_type="movie",
+            arr_date="2023-06-15T14:00:00+02:00",
+        )
+        row = conn.execute("SELECT added_at FROM media_items WHERE id='m1'").fetchone()
+        assert row["added_at"] == "2023-06-15T12:00:00+00:00"
+
+    def test_added_at_with_an_offset_is_stored_as_utc(self, conn):
+        plus_one = timezone(timedelta(hours=1))
+        item = {**self._item_dict(), "added_at": datetime(2024, 1, 1, 1, tzinfo=plus_one)}
+        repository.upsert_media_item(
+            conn, item=item, library_id="1", media_type="movie", arr_date=None
+        )
+        row = conn.execute("SELECT added_at FROM media_items WHERE id='m1'").fetchone()
+        assert row["added_at"] == "2024-01-01T00:00:00+00:00"
+
+    def test_added_at_text_with_an_offset_is_stored_as_utc(self, conn):
+        item = {**self._item_dict(), "added_at": "2024-01-01T01:00:00+01:00"}
+        repository.upsert_media_item(
+            conn, item=item, library_id="1", media_type="movie", arr_date=None
+        )
+        row = conn.execute("SELECT added_at FROM media_items WHERE id='m1'").fetchone()
+        assert row["added_at"] == "2024-01-01T00:00:00+00:00"
 
     def test_conflict_refreshes_plex_library_id(self, conn):
         """A Plex section re-org moves an item between libraries. The
@@ -244,6 +272,20 @@ class TestUpdateLastWatched:
         repository.update_last_watched(conn, "m1", [])
         row = conn.execute("SELECT last_watched_at FROM media_items WHERE id='m1'").fetchone()
         assert row["last_watched_at"] is None
+
+    def test_offsets_are_stored_in_utc_and_compared_as_utc(self, conn):
+        _insert_item(conn)
+        plus_two = timezone(timedelta(hours=2))
+        repository.update_last_watched(
+            conn, "m1", [{"viewed_at": datetime(2024, 3, 20, 10, tzinfo=plus_two)}]
+        )
+        row = conn.execute("SELECT last_watched_at FROM media_items WHERE id='m1'").fetchone()
+        assert row["last_watched_at"] == "2024-03-20T08:00:00+00:00"
+        repository.update_last_watched(
+            conn, "m1", [{"viewed_at": datetime(2024, 3, 20, 9, tzinfo=UTC)}]
+        )
+        row = conn.execute("SELECT last_watched_at FROM media_items WHERE id='m1'").fetchone()
+        assert row["last_watched_at"] == "2024-03-20T09:00:00+00:00"
 
 
 class TestCountAndFetchLibraryItems:

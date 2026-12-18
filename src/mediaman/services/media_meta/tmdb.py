@@ -215,10 +215,15 @@ class TmdbClient:
         params: dict[str, object] = {"query": title, "include_adult": "false"}
         if year:
             params["year" if endpoint == "movie" else "first_air_date_year"] = year
-        results: list[TmdbSearchResult] = (
-            self._get(f"/search/{endpoint}", params).get("results") or []
-        )
-        return [r for r in results if not r.get("adult")]
+        payload = self._get(f"/search/{endpoint}", params)
+        if not isinstance(payload, dict):
+            raise ValueError("TMDB's search answer was not an object")
+        results = payload.get("results")
+        if results is None:
+            return []
+        if not isinstance(results, list):
+            raise ValueError("TMDB's search answer held no list of results")
+        return [r for r in results if isinstance(r, dict) and not r.get("adult")]
 
     def search_multi(self, title: str) -> TmdbSearchResult | None:
         """Return the first /search/multi result, for callers that only know the title.
@@ -227,11 +232,16 @@ class TmdbClient:
         poster_path.
         """
         try:
-            results = self._get("/search/multi", {"query": title}).get("results") or []
+            payload = self._get("/search/multi", {"query": title})
         except (SafeHTTPError, requests.RequestException, ValueError) as exc:
             self._log_request_failure(f"search/multi({title!r})", exc)
             return None
-        return results[0] if results else None
+        if not isinstance(payload, dict):
+            return None
+        results = payload.get("results")
+        if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+            return None
+        return results[0]
 
     def _get_results(
         self, path: str, *, params: dict[str, object], label: str

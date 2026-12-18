@@ -365,7 +365,7 @@ def dispatch_loop(
             url=url,
         )
 
-    retryable = retryable_statuses or _RETRYABLE_STATUSES
+    retryable = _RETRYABLE_STATUSES if retryable_statuses is None else retryable_statuses
     state = _LoopState()
 
     for attempt in range(attempts):
@@ -401,6 +401,30 @@ def dispatch_loop(
                 body_snippet=str(exc),
                 url=url,
             ) from None
+        except _RETRYABLE_EXCEPTIONS as exc:
+            response.close()
+            _handle_transport_error(
+                exc,
+                method=method,
+                url=url,
+                attempt=attempt,
+                attempts=attempts,
+                jitter_strategy=jitter_strategy,
+                retry_transport_error=retry_transport_error,
+                make_error=make_error,
+                state=state,
+            )
+            continue
+        except UnicodeDecodeError as exc:
+            response.close()
+            raise make_error(
+                status_code=response.status_code,
+                body_snippet=str(exc),
+                url=url,
+            ) from None
+        except Exception:
+            response.close()
+            raise
 
         # Re-attach the buffered body so the caller can use .json(), .text,
         # etc. after our capped streamed read consumed the socket.

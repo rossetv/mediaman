@@ -190,6 +190,7 @@ def _recover_stuck_deletions_at_boot(conn: sqlite3.Connection) -> None:
         recover_stuck_deletions(conn, book=False)
         _stuck_deletion_failures = 0
     except Exception:  # rationale: cold-start recovery
+        _rollback_quietly(conn)
         _stuck_deletion_failures += 1
         if _stuck_deletion_failures > 1:
             logger.critical(

@@ -201,6 +201,14 @@ class TestSearch:
         client = TmdbClient("token")
         assert client.search("Dune") is None
 
+    def test_a_non_object_payload_is_a_failed_search(self, fake_http, fake_response):
+        fake_http.queue("GET", fake_response(json_data=["not", "an", "object"]))
+        client = TmdbClient("token")
+        assert client.search("Dune") is None
+        fake_http.queue("GET", fake_response(json_data="text"))
+        with pytest.raises(ValueError):
+            client.search_results_or_raise("Dune")
+
 
 class TestSearchMulti:
     def test_returns_raw_first_result(self, fake_http, fake_response):
@@ -222,6 +230,13 @@ class TestSearchMulti:
     def test_returns_none_on_failure(self, fake_http):
         fake_http.raise_on("GET", requests.ConnectionError("boom"))
         client = TmdbClient("token")
+        assert client.search_multi("x") is None
+
+    def test_a_non_object_payload_returns_none(self, fake_http, fake_response):
+        fake_http.queue("GET", fake_response(json_data=["not", "an", "object"]))
+        client = TmdbClient("token")
+        assert client.search_multi("x") is None
+        fake_http.queue("GET", fake_response(json_data={"results": ["not", "an", "object"]}))
         assert client.search_multi("x") is None
 
 

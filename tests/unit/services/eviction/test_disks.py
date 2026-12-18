@@ -358,6 +358,34 @@ def test_links_on_a_mount_that_hangs_are_not_read_in_time_rather_than_none(monke
         release.set()
 
 
+def test_a_late_answer_for_one_titles_files_is_not_given_to_another(tmp_path, monkeypatch):
+    linked = tmp_path / "linked.mkv"
+    linked.write_bytes(b"x")
+    os.link(linked, tmp_path / "copy.mkv")
+    plain = tmp_path / "plain.mkv"
+    plain.write_bytes(b"x")
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+    release = threading.Event()
+    real = disks_module._has_links
+
+    def slow(path):
+        if path == str(linked):
+            release.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(disks_module, "_has_links", slow)
+    try:
+        assert linked_now("d", [str(linked)]) is None
+        release.set()
+        for thread in threading.enumerate():
+            if thread.name == "disk-read":
+                thread.join(5)
+                assert not thread.is_alive()
+        assert linked_now("d", [str(plain)]) is False
+    finally:
+        release.set()
+
+
 def test_an_empty_folder_on_a_disk_that_holds_files_stays_trusted_beside_another_disk(
     conn, folders, devices, tmp_path
 ):

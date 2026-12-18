@@ -320,6 +320,57 @@ class TestBroaderRetryExceptionList:
         assert calls[0] == 2
 
 
+class TestBodyReadTransportErrors:
+    """Transient failures while streaming the body retry like dispatch failures."""
+
+    @pytest.mark.parametrize(
+        "error_factory",
+        [
+            lambda: requests.exceptions.ChunkedEncodingError("bad chunk"),
+            lambda: requests.exceptions.ConnectionError("reset"),
+            lambda: requests.exceptions.ReadTimeout("timed out"),
+        ],
+    )
+    def test_get_retries_an_error_while_reading_the_body(self, monkeypatch, error_factory):
+        calls = [0]
+        bad = _response(status=200)
+
+        def failing_chunks(chunk_size=65536):
+            yield b"partial"
+            raise error_factory()
+
+        bad.iter_content = failing_chunks
+        good = _real_response(b'{"ok": true}')
+
+        def fake_dispatch(caller, method, url, **kwargs):
+            calls[0] += 1
+            return bad if calls[0] == 1 else good
+
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
+        result = SafeHTTPClient().get("http://example.com/")
+
+        assert calls[0] == 2
+        bad.close.assert_called_once()
+        assert result.json() == {"ok": True}
+
+    def test_a_body_read_error_without_retry_closes_and_raises_safe_http_error(self, monkeypatch):
+        bad = _response(status=200)
+
+        def failing_chunks(chunk_size=65536):
+            yield b"partial"
+            raise requests.exceptions.ReadTimeout("timed out")
+
+        bad.iter_content = failing_chunks
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: bad)
+        with pytest.raises(SafeHTTPError) as raised:
+            SafeHTTPClient().get("http://example.com/", retry=False)
+
+        assert raised.value.status_code == 0
+        assert "transport error" in raised.value.body_snippet
+        bad.close.assert_called_once()
+
+
 class TestExpectedContentType:
     """``expected_content_type`` rejects mismatched / encoded responses."""
 
@@ -854,3 +905,12 @@ class TestServerSentEvents:
             SafeHTTPClient().post("http://example.com/", on_event=lambda _data: None)
         assert raised.value.status_code == 401
         assert "bad key" in raised.value.body_snippet
+
+    def test_a_stream_that_is_not_utf8_is_refused(self, monkeypatch):
+        heard: list[str] = []
+        resp = _event_stream([b"data: \xff\n\n"])
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: resp)
+        with pytest.raises(SafeHTTPError):
+            SafeHTTPClient().post("http://example.com/", on_event=heard.append)
+        assert heard == []
+        resp.close.assert_called()

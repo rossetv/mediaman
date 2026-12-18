@@ -141,6 +141,81 @@ class TestDegenerateAttemptBudget:
         assert "attempt budget" in excinfo.value.body_snippet
 
 
+class TestBodyReadTransportErrors:
+    """A transport failure while reading the body is handled as one during dispatch."""
+
+    @staticmethod
+    def _run_with_read(reads, *, attempts=2):
+        seq = iter(reads)
+        dispatched = []
+
+        def dispatch_fn():
+            resp = _response(status=200)
+            dispatched.append(resp)
+            return resp
+
+        def read_fn(resp):
+            outcome = next(seq)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        result = dispatch_loop(
+            dispatch_fn=dispatch_fn,
+            read_fn=read_fn,
+            method="GET",
+            url="http://upstream.example.test/x",
+            attempts=attempts,
+            make_error=_Err,
+        )
+        return result, dispatched
+
+    def test_a_transport_error_while_reading_the_body_is_retried(self):
+        import requests
+
+        result, dispatched = self._run_with_read(
+            [requests.exceptions.ChunkedEncodingError("connection broken"), b"ok"]
+        )
+        assert len(dispatched) == 2
+        assert result is dispatched[-1]
+        dispatched[0].close.assert_called_once()
+
+    def test_a_body_read_error_on_the_last_attempt_closes_and_raises_make_error(self):
+        import requests
+
+        with pytest.raises(_Err) as excinfo:
+            self._run_with_read([requests.exceptions.ReadTimeout("timed out")], attempts=1)
+        assert excinfo.value.status_code == 0
+        assert "transport error" in excinfo.value.body_snippet
+
+    def test_an_empty_retryable_status_set_retries_no_status(self):
+        r1 = _response(status=503, body=b"gateway")
+        r1._body = b"gateway"
+        r2 = _response(status=200)
+        with pytest.raises(_Err) as excinfo:
+            _run([r1, r2], attempts=2, retryable_statuses=frozenset())
+        assert excinfo.value.status_code == 503
+        r1.close.assert_called_once()
+
+    def test_the_response_is_closed_when_reading_a_non_transport_error(self):
+        bad = _response(status=200)
+
+        def read_fn(resp):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+        with pytest.raises(_Err) as excinfo:
+            dispatch_loop(
+                dispatch_fn=lambda: bad,
+                read_fn=read_fn,
+                method="GET",
+                url="http://upstream.example.test/x",
+                attempts=1,
+                make_error=_Err,
+            )
+        assert excinfo.value.status_code == 200
+        bad.close.assert_called_once()
+
+
 class TestRetryTransportErrorOption:
     """A caller can narrow which transport errors are worth another attempt."""
 

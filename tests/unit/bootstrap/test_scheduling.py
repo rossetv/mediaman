@@ -571,3 +571,28 @@ class TestJobFailureReleasesWriteLock:
             assert other.execute("SELECT 1 FROM settings WHERE key='x'").fetchone() is None
         finally:
             other.close()
+
+
+def test_failed_stuck_deletion_recovery_leaves_no_open_write_transaction(db_path, monkeypatch):
+    import sqlite3
+
+    from mediaman.bootstrap import scan_jobs
+    from mediaman.db import init_db
+
+    conn = init_db(str(db_path))
+
+    def failing_recovery(c, **kwargs):
+        c.execute("INSERT INTO settings (key, value, encrypted, updated_at) VALUES ('x','y',0,'t')")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("mediaman.scanner.deletions.recover_stuck_deletions", failing_recovery)
+    monkeypatch.setattr(scan_jobs, "_stuck_deletion_failures", 0)
+
+    scan_jobs._recover_stuck_deletions_at_boot(conn)
+
+    other = sqlite3.connect(str(db_path), timeout=0.2)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        assert other.execute("SELECT 1 FROM settings WHERE key='x'").fetchone() is None
+    finally:
+        other.close()
