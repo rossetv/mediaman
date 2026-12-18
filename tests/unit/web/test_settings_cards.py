@@ -238,9 +238,7 @@ def test_the_overview_shows_every_service_s_logo_and_links_to_its_row() -> None:
         ({"radarr_url": "http://radarr", "radarr_api_key": "k", "eviction_mode": "soon"}, False),
     ],
 )
-def test_extras_offers_to_turn_on_cleanup_only_when_eviction_is_effectively_off_by(
-    saved, listed
-):
+def test_extras_offers_to_turn_on_cleanup_only_when_eviction_is_effectively_off_by(saved, listed):
     env = with_app_globals(
         jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
     )
