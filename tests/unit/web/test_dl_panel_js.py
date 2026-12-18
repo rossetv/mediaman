@@ -44,6 +44,15 @@ def test_an_admin_sees_everybody_s_downloads_grouped_with_who_asked_and_the_spee
     )
 
 
+def test_a_link_or_picture_with_control_characters_is_not_followed_or_drawn() -> None:
+    rows = _run("unsafeHrefs")
+    assert rows == [
+        ["T10%", None, None],
+        ["T20%", None, "/api/poster/2?w=100"],
+        ["SoonFri", None, None],
+    ]
+
+
 def test_an_admin_is_offered_try_again_and_abandon_only_where_the_server_allows_them() -> None:
     groups = _run("admin")["groups"]
     acts = {r["top"]: r["acts"] for g in groups for r in g["rows"] if r["acts"]}

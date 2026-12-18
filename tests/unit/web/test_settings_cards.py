@@ -217,6 +217,40 @@ def test_the_overview_shows_every_service_s_logo_and_links_to_its_row() -> None:
 
 
 @pytest.mark.parametrize(
+    ("saved", "listed"),
+    [
+        ({}, True),
+        ({"eviction_mode": "off"}, True),
+        ({"eviction_mode": "trial"}, True),
+        ({"eviction_mode": "on"}, False),
+        ({"eviction_mode": '"ON"'}, False),
+        ({"radarr_url": "http://radarr", "radarr_api_key": "k"}, False),
+        ({"sonarr_url": "http://sonarr", "sonarr_api_key": "k"}, False),
+        ({"radarr_url": "http://radarr"}, True),
+        (
+            {"radarr_url": "http://radarr", "radarr_api_key": "k", "eviction_mode": "off"},
+            True,
+        ),
+        (
+            {"sonarr_url": "http://sonarr", "sonarr_api_key": "k", "eviction_mode": "trial"},
+            True,
+        ),
+        ({"radarr_url": "http://radarr", "radarr_api_key": "k", "eviction_mode": "soon"}, False),
+    ],
+)
+def test_extras_offers_to_turn_on_cleanup_only_when_eviction_is_effectively_off_by(
+    saved, listed
+):
+    env = with_app_globals(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(WEB / "templates"), autoescape=True)
+    )
+
+    html = env.get_template("settings/_sec_overview.html").render(settings=saved)
+
+    assert ('aria-label="Turn on Cleanup"' in html) is listed
+
+
+@pytest.mark.parametrize(
     ("saved", "shown", "mark"),
     [
         ({}, "mailgun", "mailgun"),

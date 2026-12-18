@@ -8,7 +8,10 @@ const { makeDocument, build } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 /* ui-feedback.js and the helper its confirm needs, in a page's context. */
-const load = (ctx) => ['core/dom.js', 'ui-feedback.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
+const load = (ctx) => {
+  if (typeof ctx.clearTimeout !== 'function') ctx.clearTimeout = () => {};
+  ['core/dom.js', 'ui-feedback.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
+};
 
 /* *dialog*: one on the page, as { attrs, box: false for none, visibility }. */
 function press({ dialog, own, other, confirm, key = {}, field } = {}) {
@@ -139,6 +142,40 @@ function waits() {
   timers.splice(0).forEach(([fn]) => fn());
   out.after = [there(first), there(late)];
   return out;
+}
+
+/* A toast hidden while held has its timer cancelled, so it cannot expire while hidden, and gets its
+   full time again once shown. */
+function heldTimers() {
+  const doc = makeDocument();
+  const timers = [];
+  const cleared = [];
+  let id = 0;
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' },
+    setTimeout(fn, ms) { timers.push({ id: ++id, fn, ms }); return id; },
+    clearTimeout(x) { cleared.push(x); },
+    requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const toast = ui.toast('Kept', { action: { label: 'Undo', onClick() {} } });
+  const first = timers[timers.length - 1];
+  ui.hold(true);
+  const held = {
+    cancelled: cleared.includes(first.id),
+    running: timers.filter((t) => t.id > first.id).length,
+    still: !toast.classList.contains('is-leaving'),
+  };
+  first.fn();
+  held.stillAfter = !toast.classList.contains('is-leaving');
+  ui.hold(false);
+  const last = timers[timers.length - 1];
+  return { held, waits: last.ms, resumed: last.id !== first.id && !cleared.includes(last.id) };
 }
 
 /* What a confirm answers to clicks, each [on, ms, detail]: on its main button, its Cancel, its title or its backdrop,
@@ -524,5 +561,5 @@ function numbered() {
   ctx.UIFeedback.error('Couldn’t delete 2012.');
   return { count: doc.querySelectorAll('.ui-toast:not(.is-leaving)').length };
 }
-const scenarios = { numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+const scenarios = { numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

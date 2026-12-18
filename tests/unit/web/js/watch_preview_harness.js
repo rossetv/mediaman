@@ -1274,6 +1274,19 @@ const scenarios = {
     out.beforeItStarts = [h.timers(), !!h.frame()];
     return out;
   },
+  /* A trailer's frame that loads after the preview stopped leaves nothing polling. */
+  async trailerLoadAfterStop() {
+    const h = load();
+    await h.rest('film', 600);
+    await h.pass(1250);
+    const frame = h.frame();
+    const started = h.timers();
+    h.ctx.MMWatch.preview.close();
+    await h.pass(1000);
+    const stopped = h.timers();
+    frame.listeners.load.forEach((fn) => fn());
+    return { started, stopped, after: h.timers(), gone: !h.frame() };
+  },
   /* The view changes under a mouse at rest, and the browser says where it is: nothing opens until it moves. */
   async viewChanged() {
     const out = {};

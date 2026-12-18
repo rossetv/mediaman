@@ -1244,6 +1244,7 @@
     frame.setAttribute('referrerpolicy', 'strict-origin');
     // YouTube's player reports its state only to a page that has asked, and only once it listens.
     frame.addEventListener('load', function () {
+      if (p.frame !== frame) return;
       p.listen = setInterval(function () { say(frame, { event: 'listening' }); }, LISTEN_MS);
       say(frame, { event: 'listening' });
     });
@@ -1262,6 +1263,7 @@
     clearTimeout(p.trailerTimer);
     clearTimeout(p.stuck);
     clearInterval(p.listen);
+    p.listen = null;
     if (!p.frame) return;
     p.frame.remove();
     p.frame = null;

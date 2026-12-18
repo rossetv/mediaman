@@ -481,7 +481,7 @@
 
   // Only an address of this site: what the answer says is opened as a link.
   function safeHref(href) {
-    return typeof href === 'string' && href.charAt(0) === '/' && href.charAt(1) !== '/' && href.charAt(1) !== '\\' ? href : '/?dl=1';
+    return typeof href === 'string' && href.charAt(0) === '/' && href.charAt(1) !== '/' && href.charAt(1) !== '\\' && !/[\t\n\r]/.test(href) ? href : '/?dl=1';
   }
 
   /* The pill's time left: "<1m", "12 min", "1 h 5 min". */

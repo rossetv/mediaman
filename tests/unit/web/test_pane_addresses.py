@@ -194,7 +194,7 @@ class _Fragment(HTMLParser):
         self.root: dict[str, str | None] | None = None
         self.views: list[dict[str, str | None]] = []
         self.ids: list[str] = []
-        self.forms: list[str | None] = []
+        self.forms: list[dict[str, str | None]] = []
         self.tags: set[str] = set()
         self.hooks: set[str] = set()
 
@@ -209,7 +209,9 @@ class _Fragment(HTMLParser):
         if "you-view" in (a.get("class") or "").split():
             self.views.append(a)
         if tag == "form":
-            self.forms.append(a.get("method"))
+            self.forms.append(
+                {"id": a.get("id"), "method": a.get("method"), "action": a.get("action")}
+            )
 
 
 def _fragment(html: str) -> _Fragment:
@@ -390,10 +392,17 @@ def test_no_pane_id_is_one_watch_already_uses(admin):
     assert not set(watch.ids) & {i for p in panes for i in p.ids}
 
 
-def test_every_form_in_a_pane_is_posted(admin):
+def test_only_a_form_with_a_real_post_target_declares_post(admin):
     for path in ("/account?pane=1", "/history?pane=1", "/settings?pane=1"):
         forms = _fragment(admin.get(path).text).forms
-        assert forms and all(method == "post" for method in forms), path
+        assert forms, path
+        assert all(f["method"] != "post" or f["action"] for f in forms), path
+    profile = _fragment(admin.get("/account?pane=1").text).forms
+    posted = {f["id"] for f in profile if f["method"] == "post"}
+    assert posted == {"account-logout"}
+    history = _fragment(admin.get("/history?pane=1").text).forms
+    settings = _fragment(admin.get("/settings?pane=1").text).forms
+    assert not [f for f in history + settings if f["method"] == "post"]
 
 
 def test_reading_any_pane_or_its_address_writes_nothing(admin, conn):

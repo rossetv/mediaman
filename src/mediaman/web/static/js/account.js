@@ -208,6 +208,8 @@
     var switches = [].slice.call(group.querySelectorAll('[data-notify]'));
     var hasEmail = Boolean(input.defaultValue);
     var timer = 0;
+    var asked = 0; // requests sent; an older answer may not overwrite a newer one
+    var applied = 0;
 
     function on(button) { return button.getAttribute('aria-checked') === 'true'; }
     function draw(button, wanted) {
@@ -243,19 +245,34 @@
       });
       tell();
     }
+    // An answer newer than every one applied is the whole state; an older one, arriving late,
+    // says only its own switch, so it cannot undo a newer one.
+    function answer(mine, data) {
+      if (mine > applied) {
+        applied = mine;
+        take(data);
+        return;
+      }
+      return false;
+    }
 
     switches.forEach(function (button) {
       button.addEventListener('click', function () {
         if (button.disabled || isBusy(button)) return;
         var was = on(button);
+        var key = button.getAttribute('data-notify');
         var body = {};
-        body[button.getAttribute('data-notify')] = !was;
+        body[key] = !was;
+        var mine = ++asked;
         button.setAttribute('aria-disabled', 'true');
         draw(button, !was);
         tell();
         MM.api.patch(NOTIFY_URL, body).then(function (data) {
           button.removeAttribute('aria-disabled');
-          take(data);
+          if (answer(mine, data) === false) {
+            draw(button, hasEmail && data[key] === true);
+            tell();
+          }
           flash();
         }, function (err) {
           button.removeAttribute('aria-disabled');
@@ -274,7 +291,8 @@
         switches.forEach(function (b) { b.disabled = !hasEmail; });
         tell();
         if (had || !hasEmail) return;
-        MM.api.get(NOTIFY_URL).then(take, function () { /* The switches stay as the page had them. */ });
+        var mine = ++asked;
+        MM.api.get(NOTIFY_URL).then(function (data) { answer(mine, data); }, function () { /* The switches stay as the page had them. */ });
       },
     };
   }

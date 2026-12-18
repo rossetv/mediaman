@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 
@@ -29,6 +30,10 @@ def _run(scenario: str, *args: str):
 
 def test_a_page_asks_once_and_no_more_while_nothing_plays() -> None:
     assert _run("idle") == {"bar": False, "reads": 1}
+
+
+def test_the_search_box_has_an_accessible_name() -> None:
+    assert re.search(r'<input\b[^>]*data-ask-text[^>]*aria-label="Search on the TV"', _template())
 
 
 def test_the_player_gets_no_bar_and_asks_for_nothing_but_can_open_the_remote() -> None:

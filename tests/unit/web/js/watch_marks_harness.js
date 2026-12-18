@@ -1225,6 +1225,19 @@ const scenarios = {
     return [before, has()];
   },
 
+  // Undo of a strong no over a malformed title hash: the hash names no title, and nothing throws.
+  async malformedHash() {
+    const p = rated();
+    const thumbs = [-2, -1, 1, 2].map((n) => ['button', { 'data-ttl-act': 'rate-' + n }]);
+    const details = p.doc.body.appendChild(build(p.doc, ['div', { id: 'ttl' }, ['h2', { id: 'ttl-title' }], ...thumbs]));
+    p.ctx.location.hash = '#title=%E0%A4%A';
+    p.doc.documentElement.classList.add('has-ttl');
+    p.ctx.MM.ratings.set('movie-1', -2);
+    await settle();
+    await p.undo();
+    return { undone: p.marks('picks'), focus: p.doc.activeElement.id || p.doc.activeElement.tagName, details: !!details };
+  },
+
   // Undo of a strong no, pressed in its toast over Details of the same title: a level from before, none, and the
   // title named by another ref; then with no thumbs there, and over another title. And from the title's own heading.
   async undoInDetails() {

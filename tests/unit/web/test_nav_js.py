@@ -436,6 +436,10 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offeri
     assert out["after"] == {"kind": None, "on": False}
 
 
+def test_a_ready_link_or_poster_with_control_characters_is_refused() -> None:
+    assert _run("unsafeReady") == {"poster": None, "went": ["/?dl=1", "/?dl=1"]}
+
+
 def test_the_chip_stays_while_the_panel_is_open_when_the_ready_moment_runs_out() -> None:
     out = _run("readyPanelOpen")
     assert out["opened"] == {"open": True, "on": True}

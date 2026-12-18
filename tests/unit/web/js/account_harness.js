@@ -992,6 +992,30 @@ const scenarios = {
     await settle();
     return { start, sent, before, done, optimistic, refused: [state(), p.toasts] };
   },
+  // Two switches pressed before either answer: an older answer arriving last does not undo the newer one.
+  async notifyOutOfOrder() {
+    const pending = [];
+    const p = page({
+      get: () => Promise.resolve({ sessions: [] }),
+      patch: (url, body) => new Promise((resolve) => pending.push({ body, resolve })),
+    });
+    await settle();
+    const sw = (key) => p.doc.querySelector('[data-notify="' + key + '"]');
+    const state = () => ['weekly', 'ready', 'updates'].map((k) => sw(k).getAttribute('aria-checked')).join() + ' | ' + p.$('account-row-email').textContent;
+    sw('weekly').listeners.click.forEach((fn) => fn({}));
+    sw('ready').listeners.click.forEach((fn) => fn({}));
+    const busy = [sw('weekly').getAttribute('aria-disabled'), sw('ready').getAttribute('aria-disabled')];
+    pending[1].resolve({ ok: true, weekly: true, ready: false, updates: true, email: 'was@example.com' });
+    await settle();
+    const newer = state();
+    pending[0].resolve({ ok: true, weekly: false, ready: true, updates: true, email: 'was@example.com' });
+    await settle();
+    return {
+      busy, newer, after: state(),
+      free: [sw('weekly').getAttribute('aria-disabled'), sw('ready').getAttribute('aria-disabled')],
+      saved: [p.$('account-notify-saved').classList.contains('is-shown'), p.$('account-notify-saved').lastElementChild.textContent],
+    };
+  },
   // no address: the switches are off and cannot be pressed; the first address saved turns them on with the server's choices
   async notifyFirstEmail() {
     const sent = [];

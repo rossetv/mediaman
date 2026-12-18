@@ -437,6 +437,14 @@ def test_a_notification_switch_that_would_not_save_goes_back_and_says_so() -> No
     ]
 
 
+def test_an_older_notification_answer_cannot_undo_a_newer_switch() -> None:
+    out = _run("notifyOutOfOrder")
+    assert out["busy"] == ["true", "true"]
+    assert out["newer"] == out["after"] == "false,false,true | 1 of 3 on"
+    assert out["free"] == [None, None]
+    assert out["saved"] == [True, "Saved"]
+
+
 def test_the_first_email_turns_the_notification_switches_on() -> None:
     out = _run("notifyFirstEmail")
     assert out["off"] is True

@@ -22,6 +22,13 @@ def _run(scenario: str, *args: str):
     return json.loads(result.stdout)
 
 
+def test_a_malformed_title_hash_in_an_undo_leaves_details_without_throwing() -> None:
+    out = _run("malformedHash")
+    assert out["focus"] == "ttl-title"
+    assert out["details"] is True
+    assert out["undone"] == ["movie/8", "movie/1", "movie/9"]
+
+
 def test_an_eye_says_what_it_marks() -> None:
     assert _run("menus") == [
         "Mark as watched",

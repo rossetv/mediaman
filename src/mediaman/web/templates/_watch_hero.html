@@ -77,7 +77,7 @@
     <div class="watch-row watch-lead__row" data-row-id="lead">
       <div class="watch-row__viewport">
         <div class="watch-row__scroll" tabindex="0" role="region" aria-label="{{ dock_title }}">
-          {% for item in dock %}{{ dock_item(item, loop.index0, item is sameas banner) }}{% endfor %}
+          {% for item in dock %}{{ dock_item(item, loop.index0, item.ref == banner.ref) }}{% endfor %}
         </div>
       </div>
     </div>

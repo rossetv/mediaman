@@ -2189,6 +2189,18 @@ class TestHomeLead:
         assert [d["ref"] for d in busy["dock"]] == ["movie-100", "movie-101"]
         assert busy["dock"][0]["why"]["kind"] == "resume"
 
+    def test_the_title_in_the_just_added_dock_that_leads_is_marked_current(
+        self, app_factory, conn, library, plex, monkeypatch
+    ):
+        html = _page(app_factory, conn, monkeypatch, "/", "aoife").text
+        dock = html.split("data-lead-dock", 1)[1]
+        anchors = re.findall(r'<a class="watch-lead__go"[^>]*>', dock)
+
+        assert anchors
+        assert [('aria-current="true"' in a) for a in anchors] == [True] + [False] * (
+            len(anchors) - 1
+        )
+
     def test_the_page_carries_the_check_in_invitation_for_this_person(self, get, conn, monkeypatch):
         from mediaman.web.routes import taste as taste_routes
 

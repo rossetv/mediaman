@@ -151,7 +151,7 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 {% call row("6px 24px 0") -%}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 {%- for p in more_picks[:2] %}<td width="44" style="padding-right:6px">{{ poster(p.poster_url,p.title,p.url,40,60,4) }}</td>{% endfor %}
-<td valign="middle" style="padding-left:8px;{{ ts(14,20,t2) }};{{ m.wrap }}">{{ number(more_picks|length)|capitalize }} {{ "more" if picks else "picks" }} for you:
+<td valign="middle" style="padding-left:8px;{{ ts(14,20,t2) }};{{ m.wrap }}">{{ number(more_picks|length)|capitalize }} {{ "more" if picks else ("pick" if more_picks|length == 1 else "picks") }} for you:
 {% if more_picks|length <= 3 %}{% for p in more_picks %}{{ a(p.url,p.title) }}{{ " and " if loop.revindex == 2 else ", " if not loop.last else "." }}{% endfor %}
 {%- else %}{{ a(more_picks[0].url,more_picks[0].title) }}, {{ a(more_picks[1].url,more_picks[1].title) }} and {{ more_picks|length - 2 }} more.{% endif %}
 <a href="{{ week.links.picks }}" target="_blank" style="color:{{ link }};font-weight:600;text-decoration:none;white-space:nowrap">See all your picks</a></td></tr></table>

@@ -55,7 +55,8 @@
   function addressed() {
     var address = window.MMWatch && window.MMWatch.address;
     var at = /[?&]you=([^&#]*)/.exec((address ? address.location() : window.location).search || '');
-    return at ? decodeURIComponent(at[1]) : '';
+    if (!at) return '';
+    try { return decodeURIComponent(at[1]); } catch (e) { return ''; }
   }
 
   function openCard(service) {

@@ -192,7 +192,7 @@
     </div>
   {%- endmacro %}
   <div class="you-view" data-view="profile/notifications" data-title="Notification settings" id="notifications">
-    <form class="yo-form" id="account-email-form" method="post" novalidate>
+    <form class="yo-form" id="account-email-form" novalidate>
       <div class="yo-field">
         <label class="yo-field__label" for="account-email">Email address</label>
         <input class="inp" type="email" id="account-email" autocomplete="email" inputmode="email" placeholder="you@example.com" value="{{ email or '' }}" aria-describedby="account-email-sub account-email-result">
@@ -220,7 +220,7 @@
 
   <div class="you-view" data-view="profile/password" data-title="Password">
     <div class="pwd-stage yo-form" id="account-password-stage">
-      <form class="pwd pwd--pane yo-form" id="account-password-form" method="post" novalidate>
+      <form class="pwd pwd--pane yo-form" id="account-password-form" novalidate>
         {{ pw.username_hint(username) }}
         <div class="pwd-in">
           {{ pw.field("account-old-password", "old_password", "old", "Current password", "current password", "current-password",

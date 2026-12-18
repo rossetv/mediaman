@@ -12,7 +12,7 @@
   <div class="container">
   <div class="hx{% if not is_admin %} is-mine{% endif %}" data-hist>
     <div class="hx-tools"{% if not total and not chosen %} hidden{% endif %}>
-      <form class="hx-line" role="search" method="post">
+      <form class="hx-line" role="search">
         <div class="hx-search{% if filters.q %} has-q{% endif %}">
           {{ c.icon("i-magnifying-glass") }}
           <input type="search" name="q" value="{{ filters.q }}" maxlength="200" placeholder="{% if is_admin %}Search people, titles and events{% else %}Search your history{% endif %}" aria-label="Search history" autocomplete="off">

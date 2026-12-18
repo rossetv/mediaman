@@ -116,6 +116,11 @@ const leaving = (guard) => ({
 });
 
 const scenarios = {
+  // A malformed percent escape in the pane's address names no section; the list shows instead.
+  async malformedAddress() {
+    const p = pane({ at: 'settings%ZZ', wide: true });
+    return { on: p.on() ? p.on().getAttribute('data-sec') : null };
+  },
   // Edits held elsewhere on Watch keep a redirect back but are no Settings edits to discard.
   async elsewhereUnsaved() {
     const p = pane({ at: 'settings/general', elsewhere: true });

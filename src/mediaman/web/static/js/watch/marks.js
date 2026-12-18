@@ -1068,7 +1068,10 @@
 
   /* The title Details shows, as far as its address and the cards on the page say. */
   function titleShown() {
-    var ref = decodeURIComponent((/^#title=([^&]+)/.exec((window.MMWatch.address ? window.MMWatch.address.location() : window.location).hash || '') || ['', ''])[1]);
+    var ref = '';
+    try {
+      ref = decodeURIComponent((/^#title=([^&]+)/.exec((window.MMWatch.address ? window.MMWatch.address.location() : window.location).hash || '') || ['', ''])[1]);
+    } catch (e) { /* not a title */ }
     var tmdb = /^tmdb-(movie|tv)-0*([1-9][0-9]*)$/.exec(ref);
     var shown = { refs: [ref], mediaType: tmdb && tmdb[1], tmdbId: tmdb && Number(tmdb[2]) };
     if (!ref || tmdb) return shown;
