@@ -139,7 +139,7 @@ def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_se
     assert out["words"] == [
         "Recommended for you",
         "Let mediaman get to know you",
-        "Four quick cards, about a minute. Your own picks start here, from what you say.",
+        "A few quick cards, about a minute. Your own picks start here, from what you say.",
         "Get started",
         "Not now",
     ]
@@ -147,7 +147,7 @@ def test_someone_not_known_yet_is_invited_to_check_in_and_the_strip_goes_once_se
     # With picks of their own already, a strip under the row's line, not a card in it.
     assert (out["card"], out["strip"], out["stripAfterSeen"]) == (0, 1, 0)
     assert out["learningSays"] == [
-        "mediaman is still getting to know you. Four quick cards, about a minute, and your picks fit better.",
+        "mediaman is still getting to know you. A few quick cards, about a minute, and your picks fit better.",
         "Get to know you",
         "Not now",
         "rec-line",

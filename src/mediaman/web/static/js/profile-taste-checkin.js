@@ -1,7 +1,7 @@
 /** What you like: the check-in, a dialog over Watch. Its first card is how mediaman sees the person:
  *  the summary, their styles, what tends to miss and their own words; Refresh taste walks on through
  *  each style (Less, About right or More), the styles offered beside them, what misses, a word in
- *  their own words, and what the visit changed. Someone mediaman has no portrait of gets four cards
+ *  their own words, and what the visit changed. Someone mediaman has no portrait of gets a few cards
  *  to get to know them instead: what they put on, titles they loved, what to skip, and a note; so
  *  does someone whose portrait came from too few plays for picks, when the invitation brought them,
  *  as their answers are what their first picks are made from.
@@ -221,7 +221,7 @@
     h += lineHTML();
     var off = data.updating ? ' disabled' : '';
     if (lanes.length) {
-      h += '<section class="ck-ov__styles" aria-labelledby="ck-ov-styles"><div class="ck-ov__head"><h3 class="ck-ov__h" id="ck-ov-styles">Your styles</h3><p class="ck-ov__sub">Press one to check in on it.</p></div>' +
+      h += '<section class="ck-ov__styles" aria-labelledby="ck-ov-styles"><div class="ck-ov__head"><h3 class="ck-ov__h" id="ck-ov-styles">Your styles</h3><p class="ck-ov__sub">' + (data.updating ? 'Styles open for a check-in once the new portrait is here.' : 'Press one to check in on it.') + '</p></div>' +
         '<div class="ck-ov__bar" aria-hidden="true">' + lanes.map(function (l, i) {
           return '<span style="flex: ' + Math.max(1, l.share || 1) + ' 1 0; opacity: ' + (SHADES[i] || 20) / 100 + '"></span>';
         }).join('') + '</div><ul class="ck-ov__grid">' + lanes.map(function (l, i) {
@@ -728,7 +728,7 @@
     say((s.kind === 'lane' ? 'Style ' + at + ' of ' + lanes + ': ' : '') + (title ? title.textContent : ''));
   }
 
-  /* The four cards, not the portrait: for someone with none, and for someone whose portrait came
+  /* The few cards, not the portrait: for someone with none, and for someone whose portrait came
      from too few plays for picks when the invitation brought them, since picks follow only answers. */
   function knowing(d, how) {
     return !d.portrait ? !d.updating : d.enough_plays === false && (how === 'invite' || how === 'auto');
@@ -919,7 +919,12 @@
         return b && b.isConnected && !b.closest('[inert]') && b.getClientRects().length;
       })[0];
       if (back && back.matches(rec) && !back.hasAttribute('tabindex')) back.setAttribute('tabindex', '-1');
-      if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
+      if (back && typeof back.focus === 'function') {
+        back.focus({ preventScroll: true });
+        // A focus the page is not showing is no focus: bring it in, gently.
+        var r = back.getBoundingClientRect();
+        if (r.top < 0 || r.bottom > window.innerHeight) back.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
+      }
       if (then) then();
     }, calm.matches ? 0 : OUT_MS);
   }
