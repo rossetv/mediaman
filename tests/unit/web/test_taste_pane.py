@@ -361,6 +361,7 @@ def test_a_note_newer_than_the_portrait_says_why_its_update_waits_and_until_when
     monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     client = authed_client(app, conn, username="amy")
     _give_moved_portrait(conn, "amy")
+    _play(conn, "amy")
     asked = now_utc() - timedelta(minutes=20)
     conn.execute("UPDATE taste_portraits SET note_at = ?, asked_at = ?", (asked.isoformat(),) * 2)
     conn.commit()
@@ -369,8 +370,9 @@ def test_a_note_newer_than_the_portrait_says_why_its_update_waits_and_until_when
         "reason": "wait",
         "next_at": (asked + tp.NOTE_WAIT).isoformat(),
     }
+    # With the AI off no update can be made, so none is promised.
     monkeypatch.setattr(taste_route, "key_state", lambda *_a: "no_key")
-    assert _portrait_json(client)["held"] == {"reason": "off", "next_at": None}
+    assert _portrait_json(client)["held"] is None
 
 
 def test_a_portrait_is_marked_seen_only_as_it_is_now(app, authed_client, conn):
@@ -442,6 +444,13 @@ def _give_styles(conn, username):
         (json.dumps(portrait), _SUMMARY, username),
     )
     conn.commit()
+
+
+def _owe_rewrite(conn, username):
+    """A history to make a portrait of, and a style chosen that the portrait was not made from."""
+    _play(conn, username)
+    uid = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()[0]
+    set_choice(conn, uid, "quiet-sea", "Quiet sea stories", (), 1, now_utc())
 
 
 def _chosen(conn, username):
@@ -606,6 +615,7 @@ def test_a_second_rewrite_within_the_hour_is_held_and_says_until_when(
     )
     client = authed_client(app, conn, username="amy")
     _give_styles(conn, "amy")
+    _owe_rewrite(conn, "amy")
 
     first = client.post("/api/account/taste/rewrite").json()
     _join("taste-portrait")
@@ -615,6 +625,33 @@ def test_a_second_rewrite_within_the_hour_is_held_and_says_until_when(
     assert started == ["amy"] and first["updating"] is True
     assert second["updating"] is False and second["held"]["reason"] == "wait"
     assert second["held"]["next_at"] is not None
+
+
+@pytest.mark.parametrize("missing", ["choice", "history"])
+def test_leaving_the_check_in_with_nothing_a_rewrite_could_take_in_starts_none(
+    app, authed_client, conn, monkeypatch, missing
+):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
+    started: list[str] = []
+    monkeypatch.setattr(
+        taste_route, "_run", lambda _db, _key, who, _run, picks: started.append(who)
+    )
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    _owe_rewrite(conn, "amy")
+    if missing == "choice":
+        client.put("/api/account/taste/styles/quiet-sea", json={"choice": 0})
+    else:
+        conn.execute("DELETE FROM played_titles")
+        conn.commit()
+
+    resp = client.post("/api/account/taste/rewrite").json()
+
+    assert (resp["updating"], resp["held"], started) == (False, None, [])
+    # Nothing waits, so no line says an update is on its way.
+    assert _portrait_json(client)["held"] is None
+    assert tp.read_portrait(conn, "amy").asked_at is None
 
 
 def test_a_viewer_through_the_whole_app_has_their_own_portrait_rewritten(
@@ -632,6 +669,7 @@ def test_a_viewer_through_the_whole_app_has_their_own_portrait_rewritten(
     )
     bob = viewer_client(whole, conn, username="bob")
     _give_styles(conn, "bob")
+    _owe_rewrite(conn, "bob")
 
     resp = bob.post("/api/account/taste/rewrite", headers={"Origin": "http://testserver"})
 
@@ -658,6 +696,7 @@ def test_a_rewrite_reaches_only_the_portrait_of_who_asks(app, authed_client, con
     assert (other.status_code, other.json()["error"]) == (409, "other_account")
     assert started == []
     _give_styles(conn, "bob")
+    _owe_rewrite(conn, "bob")
     assert bob.post("/api/account/taste/rewrite").json()["updating"] is True
     assert started == ["bob"]
 
@@ -715,6 +754,7 @@ def test_a_choice_newer_than_the_portrait_says_why_its_update_waits(
     monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     client = authed_client(app, conn, username="amy")
     _give_styles(conn, "amy")
+    _play(conn, "amy")
     asked = now_utc() - timedelta(minutes=20)
     conn.execute("UPDATE taste_portraits SET asked_at = ?", (asked.isoformat(),))
     conn.commit()
