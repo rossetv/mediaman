@@ -124,6 +124,7 @@
     section.appendChild(el('p', 'asked-line', LINE));
     var way = el('a', 'asked-way');
     way.setAttribute('href', DL_HREF);
+    way.setAttribute('data-dl-open', '');
     way.hidden = true;
     section.querySelector('.watch-row__head').appendChild(way);
     var viewport = el('div', 'watch-row__viewport');
