@@ -89,6 +89,10 @@
 .ck-pick > button:active { transform: scale(.97); }
 .ck-pick > button[aria-checked="true"] { background: var(--t1); color: var(--bg); font-weight: 600; }
 .ck-pick > button[aria-checked="true"] > .ico { color: inherit; }
+/* The choice a portrait was made from, said quietly under it. */
+.ck-taken { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; font-size: 13px; color: var(--t2); }
+.ck-taken[hidden] { display: none; }
+.ck-taken > .ico { font-size: 11px; color: var(--success); }
 
 /* The styles to try: a row each, with its own minus and plus. */
 .ck-list { width: 100%; max-width: 640px; margin: 16px 0 0; padding: 0; overflow: hidden; list-style: none; border-radius: 14px; background: var(--s2); }
@@ -237,6 +241,7 @@
 .ck-tile__said { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12.5px; font-weight: 600; color: var(--t1); }
 .ck-tile__said:empty { display: none; }
 .ck-tile__said > .ico { font-size: 10px; }
+.ck-tile__in { font-weight: 500; color: var(--t3); white-space: nowrap; }
 .ck-ov__rows { width: 100%; margin: 22px 0 0; border-top: 1px solid var(--hair); }
 .ck-ov__row { display: grid; grid-template-columns: 190px minmax(0, 1fr) auto; align-items: baseline; gap: 4px 18px; padding: 14px 0; border-bottom: 1px solid var(--hair); }
 .ck-ov__row > dt { font-size: 14px; font-weight: 600; color: var(--t1); }

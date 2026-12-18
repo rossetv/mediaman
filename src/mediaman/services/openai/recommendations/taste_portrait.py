@@ -255,6 +255,8 @@ class Stored:
     seen_made_at: str | None = None
     #: Who had the portrait made: "scan" or "person".
     made_by: str = "scan"
+    #: When the person last chose More of or Less of a style.
+    chosen_at: str | None = None
 
 
 def _text(raw: object, max_len: int, field: str) -> str | None:
@@ -363,8 +365,9 @@ def _user_id(conn: sqlite3.Connection, username: str) -> int | None:
 def read_portrait(conn: sqlite3.Connection, username: str) -> Stored:
     """*username*'s portrait and note; an empty one when there is neither."""
     row = conn.execute(
-        "SELECT t.* FROM taste_portraits t JOIN admin_users u ON u.id = t.user_id"
-        " WHERE u.username = ?",
+        "SELECT t.*, (SELECT MAX(chosen_at) FROM user_style_choices c"
+        " WHERE c.user_id = t.user_id) AS chosen_at"
+        " FROM taste_portraits t JOIN admin_users u ON u.id = t.user_id WHERE u.username = ?",
         (username,),
     ).fetchone()
     if row is None:
@@ -386,6 +389,7 @@ def read_portrait(conn: sqlite3.Connection, username: str) -> Stored:
         prev_shares=_shares(row["prev_shares"]),
         seen_made_at=row["seen_made_at"],
         made_by=row["made_by"] or "scan",
+        chosen_at=row["chosen_at"],
     )
 
 
@@ -471,11 +475,13 @@ def _older(earlier: str | None, later: str | None) -> bool:
 
 
 def needs_portrait(stored: Stored, fingerprint: str, now: datetime) -> bool:
-    """Whether a portrait is to be made: none yet, a note newer than it, or one a week old
-    whose history has changed since."""
+    """Whether a portrait is to be made: none yet, a note newer than it, a style chosen since
+    that changed what it is made from, or one a week old whose history has changed since."""
     if stored.portrait is None or stored.made_at is None:
         return True
     if _older(stored.made_at, stored.note_at):
+        return True
+    if _older(stored.made_at, stored.chosen_at) and fingerprint != stored.fingerprint:
         return True
     made = parse_iso_strict_utc(stored.made_at)
     return (made is None or now - made >= REMAKE_AFTER) and fingerprint != stored.fingerprint
@@ -634,7 +640,12 @@ def make_portrait(
         digest = build_digest(
             conn, username, now, previous=previous, note=stored.note, choices=choices
         )
-        if digest.empty or (not force and not needs_portrait(stored, digest.fingerprint, now)):
+        # One the person asked for is made for any change in what it is from, a style they
+        # cleared included, which leaves no newer choice behind.
+        due = needs_portrait(stored, digest.fingerprint, now) or (
+            made_by == "person" and digest.fingerprint != stored.fingerprint
+        )
+        if digest.empty or not (force or due):
             return False
         if run_id is None:
             run_id = _start_run(conn, user_id, now)

@@ -317,6 +317,7 @@ def test_a_persons_portrait_comes_as_data_with_what_moved_since_the_last(
             "key": "space-opera",
             "name": "Space opera",
             "choice": 0,
+            "taken": False,
             "anchors": [{"title": "Far Light", "poster": None}],
         }
     ]
@@ -538,6 +539,168 @@ def test_a_note_or_a_choice_from_the_page_of_another_account_is_refused_and_kept
     ] * 2
     assert conn.execute("SELECT note FROM taste_portraits").fetchone()[0] in (None, "")
     assert conn.execute("SELECT COUNT(*) FROM user_style_choices").fetchone()[0] == 0
+
+
+# ── The portrait rewritten from the styles chosen ──
+
+
+def _join(name):
+    for thread in threading.enumerate():
+        if thread.name == name:
+            thread.join(5)
+
+
+def _lane(portrait, key):
+    return next(s for s in portrait["lanes"] if s["key"] == key)
+
+
+def test_leaving_the_check_in_with_a_style_chosen_rewrites_the_portrait_from_it(
+    app_factory, authed_client, conn, db_path, monkeypatch
+):
+    app = app_factory(taste_route.router, conn=conn, state_extras={"db_path": str(db_path)})
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "_refresh_picks", lambda *_a: None)
+    prompts: list[str] = []
+
+    def ask(_job, _instructions, prompt, *_a, **_k):
+        prompts.append(prompt)
+        lane = {"key": "quiet-sea", "name": "Quiet sea stories", "share": 80, "loves": "Boats."}
+        stretch = {"appetite": "some", "note": "Something set on land."}
+        return [
+            {"lanes": [lane], "avoid": [], "stretch": stretch, "summary": "Mostly the sea now."}
+        ]
+
+    monkeypatch.setattr(tp, "ask", ask)
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    _play(conn, "amy")
+    client.put("/api/account/taste/styles/quiet-sea", json={"choice": 1})
+    # Chosen, but no portrait has taken it in yet.
+    assert _lane(_portrait_json(client)["portrait"], "quiet-sea")["taken"] is False
+
+    resp = client.post("/api/account/taste/rewrite")
+    _join("taste-portrait")
+
+    assert resp.json() == {"ok": True, "updating": True, "updating_by": "person", "held": None}
+    [prompt] = prompts
+    assert "- More of: Quiet sea stories" in prompt
+    after = _portrait_json(client)["portrait"]
+    assert after["summary"] == "Mostly the sea now."
+    lane = _lane(after, "quiet-sea")
+    assert (lane["choice"], lane["taken"], lane["was_share"]) == (1, True, 60)
+
+
+def test_a_second_rewrite_within_the_hour_is_held_and_says_until_when(
+    app, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    started: list[str] = []
+    runs: list[int] = []
+    monkeypatch.setattr(
+        taste_route,
+        "_run",
+        lambda _db, _key, who, run, picks: (started.append(who), runs.append(run)),
+    )
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+
+    first = client.post("/api/account/taste/rewrite").json()
+    _join("taste-portrait")
+    tp._finish_run(conn, runs[0], "done")
+    second = client.post("/api/account/taste/rewrite").json()
+
+    assert started == ["amy"] and first["updating"] is True
+    assert second["updating"] is False and second["held"]["reason"] == "wait"
+    assert second["held"]["next_at"] is not None
+
+
+def test_a_rewrite_reaches_only_the_portrait_of_who_asks(app, authed_client, conn, monkeypatch):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    started: list[str] = []
+    monkeypatch.setattr(
+        taste_route, "_run", lambda _db, _key, who, _run, picks: started.append(who)
+    )
+    amy = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    bob = authed_client(app, conn, username="bob")
+    conn.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'bob'")
+    conn.commit()
+
+    # bob has no portrait of his own to rewrite, and no address names amy's.
+    assert bob.post("/api/account/taste/rewrite").status_code == 404
+    assert bob.post("/api/account/taste/rewrite?username=amy").status_code == 404
+    other = amy.post("/api/account/taste/rewrite", headers={"X-Assist-Account": "not-this-account"})
+    assert (other.status_code, other.json()["error"]) == (409, "other_account")
+    assert started == []
+    _give_styles(conn, "bob")
+    assert bob.post("/api/account/taste/rewrite").json()["updating"] is True
+    assert started == ["bob"]
+
+
+@pytest.mark.parametrize(
+    ("made", "enough_plays", "waits", "refreshed"),
+    [
+        (True, True, False, ["plays"]),
+        (True, False, False, ["answers"]),
+        (True, True, True, []),  # a refresh of their own was made lately
+        (False, True, False, []),  # the model gave no portrait
+    ],
+)
+def test_picks_follow_a_rewrite_that_made_a_portrait_by_the_waits_of_a_refresh(
+    app, authed_client, conn, db_path, monkeypatch, made, enough_plays, waits, refreshed
+):
+    from mediaman.web.routes.recommended import own
+
+    authed_client(app, conn, username="amy")
+    monkeypatch.setattr(taste_route, "make_portrait", lambda *_a, **_k: made)
+    monkeypatch.setattr(own, "key_state", lambda *_a: "ok")
+    monkeypatch.setattr(own, "has_enough_plays", lambda *_a: enough_plays)
+    monkeypatch.setattr(personal, "has_enough_plays", lambda *_a: enough_plays)
+    got: list[str] = []
+    monkeypatch.setattr(taste_route, "_run_own_picks", lambda *_a: got.append("plays"))
+    monkeypatch.setattr(
+        personal, "own_picks_from_answers", lambda *_a, **_k: got.append("answers") or True
+    )
+    if waits:
+        conn.execute(
+            "INSERT INTO user_pick_runs (username, requested_by, started_at, finished_at, status)"
+            " VALUES ('amy', 'person', ?, ?, 'done')",
+            ((now_utc() - timedelta(days=1)).isoformat(),) * 2,
+        )
+        conn.commit()
+
+    taste_route._run(str(db_path), "secret", "amy", 1, picks=True)
+
+    assert got == refreshed
+
+
+def test_a_note_rewrite_leaves_the_picks_to_their_own_time(
+    app, authed_client, conn, db_path, monkeypatch
+):
+    authed_client(app, conn, username="amy")
+    monkeypatch.setattr(taste_route, "make_portrait", lambda *_a, **_k: True)
+    monkeypatch.setattr(taste_route, "_refresh_picks", lambda *_a: pytest.fail("picks"))
+
+    taste_route._run(str(db_path), "secret", "amy", 1)
+
+
+def test_a_choice_newer_than_the_portrait_says_why_its_update_waits(
+    app, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    asked = now_utc() - timedelta(minutes=20)
+    conn.execute("UPDATE taste_portraits SET asked_at = ?", (asked.isoformat(),))
+    conn.commit()
+    assert _portrait_json(client)["held"] is None
+
+    client.put("/api/account/taste/styles/quiet-sea", json={"choice": -1})
+
+    assert _portrait_json(client)["held"] == {
+        "reason": "wait",
+        "next_at": (asked + tp.NOTE_WAIT).isoformat(),
+    }
 
 
 def test_reading_a_portrait_kept_without_posters_looks_them_up_once_away_from_the_request(
