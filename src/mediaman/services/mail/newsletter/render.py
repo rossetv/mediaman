@@ -138,6 +138,13 @@ def _short_day(d: date, sent_on: date) -> str:
     return _day(d, sent_on)
 
 
+def _trending_day(d: date, sent_on: date) -> str:
+    """The day beside "Trending ·", where "yesterday" would leave no spare room in a tile."""
+    if (sent_on - d).days == 1:
+        return _WEEKDAYS[d.weekday()][:3]
+    return _short_day(d, sent_on)
+
+
 def _window(week: Week) -> str:
     """When what the mail calls new came: "this week", unless its window is longer."""
     if (week.sent_on - week.since).days <= 7:
@@ -217,6 +224,7 @@ def render_week(template: Template, week: Week, *, site: str) -> str:
             window=_window(week),
             day=lambda d: _day(d, sent_on),
             short_day=lambda d: _short_day(d, sent_on),
+            trending_day=lambda d: _trending_day(d, sent_on),
             on_day=lambda d: _on_day(d, sent_on),
             number=_number,
             date=_date,

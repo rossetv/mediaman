@@ -473,3 +473,31 @@ def test_a_trending_library_poster_leads_its_caption_with_the_mark() -> None:
 
     assert re.search(r">Trending · (?:today|yesterday|[A-Z][a-z]{2}|\d+ [A-Z][a-z]{2})</div>", html)
     assert "· trending</div>" not in html and "Trending · arrived" not in html
+
+
+@pytest.mark.parametrize(
+    ("arrived_on", "arrived", "trending"),
+    [
+        (date(2026, 12, 21), "Arrived today", "Trending · today"),
+        (date(2026, 12, 20), "Arrived yesterday", "Trending · Sun"),
+        (date(2026, 12, 16), "Arrived Wed", "Trending · Wed"),
+        (date(2026, 9, 28), "Arrived 28 Sep", "Trending · 28 Sep"),
+        (date(2026, 11, 27), "Arrived 27 Nov", "Trending · 27 Nov"),
+    ],
+)
+def test_a_poster_caption_is_short_enough_to_stay_on_one_line_in_its_tile(
+    arrived_on: date, arrived: str, trending: str
+) -> None:
+    week = _week()
+    title = replace(week.library[0], arrived_on=arrived_on)
+    html = _render(
+        replace(
+            week,
+            asked=(replace(title, trending=False),),
+            library=(replace(title, trending=True),),
+        )
+    )
+
+    captions = re.findall(r"(?:Arrived|Trending) ?[^<]*?(?=</div>)", html.replace("\xa0", " "))
+    assert arrived in captions
+    assert trending in captions
