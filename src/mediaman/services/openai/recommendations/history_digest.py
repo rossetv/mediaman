@@ -196,6 +196,16 @@ def _previous_lines(previous: dict[str, Any] | None) -> list[str]:
     return lines
 
 
+def has_history(conn: sqlite3.Connection, username: str) -> bool:
+    """Whether *username* has played, rated or marked watched anything their digest tells: the
+    digest of someone who has not is empty, and no portrait can be made of it."""
+    plays = person_plays(conn, username)
+    if plays or marked_titles(conn, username, plays):
+        return True
+    taste = read_taste(conn, username)
+    return taste.may_send and any(r.title for r in taste.ratings)
+
+
 def build_digest(
     conn: sqlite3.Connection,
     username: str,

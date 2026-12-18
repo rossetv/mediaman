@@ -28,9 +28,9 @@ from mediaman.services.infra import get_bool_setting
 from mediaman.services.media_meta.tmdb import TmdbClient
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import personal, user_picks
-from mediaman.services.openai.recommendations.history_digest import NOTE_MAX_LEN
+from mediaman.services.openai.recommendations.history_digest import NOTE_MAX_LEN, has_history
 from mediaman.services.openai.recommendations.pick_outcomes import record_open
-from mediaman.services.openai.recommendations.plays import marked_titles, person_plays
+from mediaman.services.openai.recommendations.plays import person_plays
 from mediaman.services.openai.recommendations.styles import (
     KEY_MAX,
     KEY_PATTERN,
@@ -54,7 +54,6 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     Offer,
     Stored,
     ask_update,
-    choices_moved,
     fill_anchors,
     lookup_due,
     make_portrait,
@@ -64,6 +63,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     save_note,
     taken_in,
     update_held,
+    update_owed,
     updating_by,
 )
 from mediaman.services.openai.recommendations.user_picks import RefreshState, refresh_state
@@ -89,39 +89,16 @@ _FILLING: set[str] = set()
 _FILLING_LOCK = threading.Lock()
 
 
-def _has_history(conn: sqlite3.Connection, username: str, has_portrait: bool) -> bool:
-    """Whether *username* has enough of a history for a portrait to be made of it."""
-    if has_portrait or person_plays(conn, username):
-        return True
-    return bool(marked_titles(conn, username, []))
-
-
-def _newer(at: str | None, than: str | None) -> bool:
-    later, earlier = parse_iso_strict_utc(at or ""), parse_iso_strict_utc(than or "")
-    return later is not None and earlier is not None and later > earlier
-
-
-def _update_owed(conn: sqlite3.Connection, username: str, stored: Stored) -> bool:
-    """Whether the person's note is newer than their portrait, or their choices of styles are
-    not those it was made from, so an update of it is owed."""
-    if stored.note_at and not stored.made_at:
-        return True
-    user_id = user_id_of(conn, username)
-    chosen = {c.key: c.choice for c in read_choices(conn, user_id)} if user_id is not None else {}
-    return _newer(stored.note_at, stored.made_at) or choices_moved(stored, chosen)
-
-
 def _update_state(
     conn: sqlite3.Connection, username: str, stored: Stored, now: datetime, key_ok: bool
 ) -> tuple[str | None, Held | None]:
     """Who began the new portrait of *username* being made, "scan" or "person"; when none is
-    and their note or their choices of styles wait for one, why it waits and until when."""
+    and their note or their choices of styles wait for one, why it waits and until when. With
+    the AI key not working none can be made, so none is said to wait."""
     if (by := updating_by(conn, username, now)) is not None:
         return by, None
-    if not _update_owed(conn, username, stored):
+    if not key_ok or not update_owed(conn, username, stored):
         return None, None
-    if not key_ok:
-        return None, Held("off")
     return None, update_held(conn, username, now)
 
 
@@ -182,7 +159,7 @@ def taste_view(
             "stretch": {"note": portrait.stretch, "appetite": portrait.appetite},
         }
     return {
-        "has_history": _has_history(conn, username, portrait is not None),
+        "has_history": portrait is not None or has_history(conn, username),
         "portrait": shown,
         **_updating(by, held),
         "seen_made_at": stored.seen_made_at,
@@ -324,15 +301,17 @@ def keep_note(
     request: Request, conn: sqlite3.Connection, username: str, note: str
 ) -> tuple[str, str | None, Held | None]:
     """Keep *note* as the person's own, and have their portrait made again from it when that
-    may be done now; else at the next scan. The note as kept, who began the new portrait
-    being made ("scan" or "person", None when none is), and if none is while the note waits
-    for one, why and until when."""
+    may be done now; else at the next scan. None is asked for when none can be made (see
+    ``_update_state``). The note as kept, who began the new portrait being made ("scan" or
+    "person", None when none is), and if none is while the note waits for one, why and until
+    when."""
     now = now_utc()
     kept, changed = save_note(conn, username, note, now)
     secret_key = request.app.state.config.secret_key
-    if not changed:
-        key_ok = key_state(conn, secret_key) == "ok"
-        by, held = _update_state(conn, username, read_portrait(conn, username), now, key_ok)
+    key_ok = key_state(conn, secret_key) == "ok"
+    stored = read_portrait(conn, username)
+    if not changed or not key_ok or not update_owed(conn, username, stored):
+        by, held = _update_state(conn, username, stored, now, key_ok)
         return kept, by, held
     run_id = ask_update(conn, username, now, secret_key)
     if isinstance(run_id, Held):
@@ -407,16 +386,20 @@ def api_taste_style_choice(
 def api_taste_rewrite(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """Have the person's portrait made again from the styles they chose in a check-in they
     have just left, by the same waits as a changed note, and their picks again once it is made,
-    by the waits of a refresh of their own. Whether it is being made, and if not, why and until
-    when."""
+    by the waits of a refresh of their own; none when it has nothing to take in. Whether it is
+    being made, and if not, why and until when."""
     conn = get_db()
     user_id = user_id_of(conn, username)
     refused = None if user_id is None else of_another(request, user_id, username)
     if refused is not None:
         return refused
-    if user_id is None or read_portrait(conn, username).portrait is None:
+    stored = read_portrait(conn, username)
+    if user_id is None or stored.portrait is None:
         return not_found()
     secret_key = request.app.state.config.secret_key
+    key_ok = key_state(conn, secret_key) == "ok"
+    if not key_ok or not update_owed(conn, username, stored):
+        return respond_ok(_updating(*_update_state(conn, username, stored, now_utc(), key_ok)))
     run_id = ask_update(conn, username, now_utc(), secret_key)
     if isinstance(run_id, Held):
         return respond_ok(_updating(None, run_id))

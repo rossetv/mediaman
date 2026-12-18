@@ -28,6 +28,7 @@ from mediaman.services.openai.client import OpenAIUnavailable, holds_domain
 from mediaman.services.openai.recommendations.history_digest import (
     NOTE_MAX_LEN,
     build_digest,
+    has_history,
 )
 from mediaman.services.openai.recommendations.plays import person_plays
 from mediaman.services.openai.recommendations.prompts import (
@@ -509,17 +510,35 @@ def taken_in(stored: Stored, chosen: Mapping[str, Choice]) -> set[str]:
     return {k for k, c in chosen.items() if _older(c.chosen_at, stored.made_at)}
 
 
+def _owed(stored: Stored, chosen: Mapping[str, int]) -> bool:
+    """Whether what the person said is not yet in their portrait: a note newer than it, or
+    written before any was made, or choices of styles, *chosen* by key, not those it was made
+    from."""
+    if stored.made_at is None:
+        return stored.note_at is not None
+    return _older(stored.made_at, stored.note_at) or choices_moved(stored, chosen)
+
+
+def update_owed(conn: sqlite3.Connection, username: str, stored: Stored) -> bool:
+    """Whether *username*'s portrait, *stored*, is to be made again from what they said, and
+    can be: they have a history to make it of. A scan makes it then, as ``needs_portrait``
+    says the same, and once made none is owed."""
+    user_id = _user_id(conn, username)
+    if user_id is None:
+        return False
+    chosen = {c.key: c.choice for c in read_choices(conn, user_id)}
+    return _owed(stored, chosen) and has_history(conn, username)
+
+
 def needs_portrait(
-    stored: Stored, fingerprint: str, now: datetime, chosen: Mapping[str, int] | None = None
+    stored: Stored, fingerprint: str, now: datetime, chosen: Mapping[str, int]
 ) -> bool:
     """Whether a portrait is to be made: none yet, a note newer than it, the person's choices
-    of styles (*chosen*, by key, when given) moved since it in what it is made from, or one a
-    week old whose history has changed since."""
+    of styles (*chosen*, by key) moved since it in what it is made from, or one a week old
+    whose history has changed since."""
     if stored.portrait is None or stored.made_at is None:
         return True
-    if _older(stored.made_at, stored.note_at):
-        return True
-    if chosen is not None and choices_moved(stored, chosen) and fingerprint != stored.fingerprint:
+    if _owed(stored, chosen):
         return True
     made = parse_iso_strict_utc(stored.made_at)
     return (made is None or now - made >= REMAKE_AFTER) and fingerprint != stored.fingerprint

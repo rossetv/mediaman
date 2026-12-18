@@ -122,7 +122,9 @@ def test_saving_a_note_keeps_it_and_starts_an_update(app, authed_client, conn, m
         taste_route, "_run", lambda _db, _key, username, run_id: started.append((username, run_id))
     )
     monkeypatch.setattr(taste_route, "ask_update", lambda *_a: 7)
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     client = authed_client(app, conn, username="amy")
+    _play(conn, "amy")
 
     resp = client.put("/api/account/taste/note", json={"note": "I have gone off horror"})
 
@@ -142,7 +144,9 @@ def test_saving_the_same_note_again_starts_no_update(app, authed_client, conn, m
     asked: list[str] = []
     monkeypatch.setattr(taste_route, "_run", lambda *_a: None)
     monkeypatch.setattr(taste_route, "ask_update", lambda *_a: asked.append("ask") or 1)
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     client = authed_client(app, conn, username="amy")
+    _play(conn, "amy")
     client.put("/api/account/taste/note", json={"note": "More comedy"})
 
     resp = client.put("/api/account/taste/note", json={"note": "More comedy"})
@@ -158,7 +162,9 @@ def test_a_note_saved_when_no_update_may_start_waits_for_the_next(
     monkeypatch.setattr(taste_route, "_run", lambda *a: started.append(a))
     next_at = now_utc() + timedelta(minutes=40)
     monkeypatch.setattr(taste_route, "ask_update", lambda *_a: tp.Held("wait", next_at))
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     client = authed_client(app, conn, username="amy")
+    _play(conn, "amy")
 
     resp = client.put("/api/account/taste/note", json={"note": "More comedy"})
 
@@ -166,6 +172,32 @@ def test_a_note_saved_when_no_update_may_start_waits_for_the_next(
     # Why it waits, and when the next may begin.
     assert resp.json()["held"] == {"reason": "wait", "next_at": next_at.isoformat()}
     assert started == []
+
+
+@pytest.mark.parametrize("missing", ["history", "key"])
+def test_a_note_no_update_can_be_made_from_is_kept_promises_none_and_holds_no_later_one(
+    app, authed_client, conn, monkeypatch, missing
+):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(
+        taste_route, "key_state", lambda *_a: "no_key" if missing == "key" else "ok"
+    )
+    started: list[str] = []
+    monkeypatch.setattr(taste_route, "_run", lambda *a: started.append(a))
+    client = authed_client(app, conn, username="amy")
+    if missing == "key":
+        _play(conn, "amy")
+
+    resp = client.put("/api/account/taste/note", json={"note": "More comedy"}).json()
+
+    assert (resp["note"], resp["updating"], resp["held"], started) == (
+        "More comedy",
+        False,
+        None,
+        [],
+    )
+    # No ask is noted, so the next note that can be taken in does not wait the hour for it.
+    assert tp.read_portrait(conn, "amy").asked_at is None
 
 
 def test_a_person_opening_their_own_pick_is_recorded_and_no_one_elses(app, authed_client, conn):
@@ -186,6 +218,7 @@ def test_an_update_shows_as_on_its_way_while_it_is_made_and_no_longer(
 ):
     app = app_factory(taste_route.router, conn=conn, state_extras={"db_path": str(db_path)})
     monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     seen: list[bool] = []
 
     def ask(*_a, **_k):
@@ -361,6 +394,7 @@ def test_a_note_newer_than_the_portrait_says_why_its_update_waits_and_until_when
     monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     client = authed_client(app, conn, username="amy")
     _give_moved_portrait(conn, "amy")
+    _play(conn, "amy")
     asked = now_utc() - timedelta(minutes=20)
     conn.execute("UPDATE taste_portraits SET note_at = ?, asked_at = ?", (asked.isoformat(),) * 2)
     conn.commit()
@@ -369,8 +403,9 @@ def test_a_note_newer_than_the_portrait_says_why_its_update_waits_and_until_when
         "reason": "wait",
         "next_at": (asked + tp.NOTE_WAIT).isoformat(),
     }
+    # With the AI off no update can be made, so none is promised.
     monkeypatch.setattr(taste_route, "key_state", lambda *_a: "no_key")
-    assert _portrait_json(client)["held"] == {"reason": "off", "next_at": None}
+    assert _portrait_json(client)["held"] is None
 
 
 def test_a_portrait_is_marked_seen_only_as_it_is_now(app, authed_client, conn):
@@ -442,6 +477,13 @@ def _give_styles(conn, username):
         (json.dumps(portrait), _SUMMARY, username),
     )
     conn.commit()
+
+
+def _owe_rewrite(conn, username):
+    """A history to make a portrait of, and a style chosen that the portrait was not made from."""
+    _play(conn, username)
+    uid = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()[0]
+    set_choice(conn, uid, "quiet-sea", "Quiet sea stories", (), 1, now_utc())
 
 
 def _chosen(conn, username):
@@ -562,6 +604,7 @@ def test_leaving_the_check_in_with_a_style_chosen_rewrites_the_portrait_from_it(
 ):
     app = app_factory(taste_route.router, conn=conn, state_extras={"db_path": str(db_path)})
     monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     monkeypatch.setattr(taste_route, "_refresh_picks", lambda *_a: None)
     prompts: list[str] = []
 
@@ -597,6 +640,7 @@ def test_a_second_rewrite_within_the_hour_is_held_and_says_until_when(
     app, authed_client, conn, monkeypatch
 ):
     monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     started: list[str] = []
     runs: list[int] = []
     monkeypatch.setattr(
@@ -606,6 +650,7 @@ def test_a_second_rewrite_within_the_hour_is_held_and_says_until_when(
     )
     client = authed_client(app, conn, username="amy")
     _give_styles(conn, "amy")
+    _owe_rewrite(conn, "amy")
 
     first = client.post("/api/account/taste/rewrite").json()
     _join("taste-portrait")
@@ -617,6 +662,51 @@ def test_a_second_rewrite_within_the_hour_is_held_and_says_until_when(
     assert second["held"]["next_at"] is not None
 
 
+@pytest.mark.parametrize("missing", ["choice", "history"])
+def test_leaving_the_check_in_with_nothing_a_rewrite_could_take_in_starts_none(
+    app, authed_client, conn, monkeypatch, missing
+):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
+    started: list[str] = []
+    monkeypatch.setattr(
+        taste_route, "_run", lambda _db, _key, who, _run, picks: started.append(who)
+    )
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    _owe_rewrite(conn, "amy")
+    if missing == "choice":
+        client.put("/api/account/taste/styles/quiet-sea", json={"choice": 0})
+    else:
+        conn.execute("DELETE FROM played_titles")
+        conn.commit()
+
+    resp = client.post("/api/account/taste/rewrite").json()
+
+    assert (resp["updating"], resp["held"], started) == (False, None, [])
+    # Nothing waits, so no line says an update is on its way.
+    assert _portrait_json(client)["held"] is None
+    assert tp.read_portrait(conn, "amy").asked_at is None
+
+
+def test_leaving_the_check_in_with_the_ai_key_not_working_promises_no_rewrite(
+    app, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "no_key")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "no_key")
+    started: list[str] = []
+    monkeypatch.setattr(
+        taste_route, "_run", lambda _db, _key, who, _run, picks: started.append(who)
+    )
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    _owe_rewrite(conn, "amy")
+
+    resp = client.post("/api/account/taste/rewrite").json()
+
+    assert (resp["updating"], resp["held"], started) == (False, None, [])
+
+
 def test_a_viewer_through_the_whole_app_has_their_own_portrait_rewritten(
     conn, db_path, secret_key, viewer_client, monkeypatch
 ):
@@ -626,12 +716,14 @@ def test_a_viewer_through_the_whole_app_has_their_own_portrait_rewritten(
     whole.state.db = conn
     whole.state.db_path = str(db_path)
     monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     started: list[str] = []
     monkeypatch.setattr(
         taste_route, "_run", lambda _db, _key, who, _run, picks: started.append(who)
     )
     bob = viewer_client(whole, conn, username="bob")
     _give_styles(conn, "bob")
+    _owe_rewrite(conn, "bob")
 
     resp = bob.post("/api/account/taste/rewrite", headers={"Origin": "http://testserver"})
 
@@ -641,6 +733,7 @@ def test_a_viewer_through_the_whole_app_has_their_own_portrait_rewritten(
 
 def test_a_rewrite_reaches_only_the_portrait_of_who_asks(app, authed_client, conn, monkeypatch):
     monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     started: list[str] = []
     monkeypatch.setattr(
         taste_route, "_run", lambda _db, _key, who, _run, picks: started.append(who)
@@ -658,6 +751,7 @@ def test_a_rewrite_reaches_only_the_portrait_of_who_asks(app, authed_client, con
     assert (other.status_code, other.json()["error"]) == (409, "other_account")
     assert started == []
     _give_styles(conn, "bob")
+    _owe_rewrite(conn, "bob")
     assert bob.post("/api/account/taste/rewrite").json()["updating"] is True
     assert started == ["bob"]
 
@@ -715,6 +809,7 @@ def test_a_choice_newer_than_the_portrait_says_why_its_update_waits(
     monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
     client = authed_client(app, conn, username="amy")
     _give_styles(conn, "amy")
+    _play(conn, "amy")
     asked = now_utc() - timedelta(minutes=20)
     conn.execute("UPDATE taste_portraits SET asked_at = ?", (asked.isoformat(),))
     conn.commit()
@@ -1120,6 +1215,21 @@ def test_answers_with_words_keep_them_as_the_note(
     client.post("/api/account/taste/answers", json={"note": "  Anything set at sea  "})
 
     assert tp.read_portrait(conn, "amy").note == "Anything set at sea"
+
+
+def test_answers_with_words_from_someone_with_no_history_hold_no_later_rewrite(
+    app, authed_client, conn, library, made, monkeypatch
+):
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    started: list[str] = []
+    monkeypatch.setattr(taste_route, "_run", lambda *a: started.append(a))
+    client = authed_client(app, conn, username="amy")
+
+    client.post("/api/account/taste/answers", json={"note": "Anything set at sea"})
+    _wait_for_picks()
+
+    assert started == []
+    assert tp.read_portrait(conn, "amy").asked_at is None
 
 
 @pytest.mark.parametrize(

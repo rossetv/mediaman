@@ -209,11 +209,11 @@ def test_a_portrait_is_made_again_only_when_due(made_days_ago, same, noted, due)
         note_at=_ago(days=made_days_ago - 1) if noted else None,
     )
 
-    assert tp.needs_portrait(stored, "f1" if same else "f2", NOW) is due
+    assert tp.needs_portrait(stored, "f1" if same else "f2", NOW, {}) is due
 
 
-@pytest.mark.parametrize(("same", "due"), [(False, True), (True, False)])
-def test_a_style_chosen_since_a_portrait_kept_without_its_choices_has_it_made_again(same, due):
+@pytest.mark.parametrize("same", [False, True])
+def test_a_style_chosen_since_a_portrait_kept_without_its_choices_has_it_made_again(same):
     stored = tp.Stored(
         portrait=tp.parse_portrait(_portrait()),
         made_at=_ago(days=2),
@@ -221,8 +221,8 @@ def test_a_style_chosen_since_a_portrait_kept_without_its_choices_has_it_made_ag
         chosen_at=_ago(days=1),
     )
 
-    # The same choice pressed again changes nothing the portrait is made from.
-    assert tp.needs_portrait(stored, "f1" if same else "f2", NOW, {"quiet": 1}) is due
+    # Whether its history changed or not, as the update is owed either way.
+    assert tp.needs_portrait(stored, "f1" if same else "f2", NOW, {"quiet": 1}) is True
 
 
 @pytest.mark.parametrize(("cleared", "made"), [(True, True), (False, False)])
@@ -259,6 +259,44 @@ def test_a_scan_makes_the_portrait_again_once_a_style_it_was_made_from_is_cleare
     styles.set_choice(conn, _uid(conn, "amy"), "quiet", "Quiet", (), 0, later)
 
     assert tp.make_portrait(conn, "amy", later, secret_key="k") is True
+
+
+# Longer than the digest keeps of a style's name, so the two names read the same there.
+_LONG = "Slow stories of the sea and the people who live by it, told in small rooms, "
+
+
+def test_a_choice_moved_between_styles_named_alike_is_made_again_once_and_owes_no_more(
+    conn, model, freezer
+):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    uid = _uid(conn, "amy")
+    styles.set_choice(conn, uid, "sea-winter", _LONG + "in winter", (), 1, NOW)
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    later = NOW + timedelta(days=1)
+    freezer.move_to(later)
+    styles.set_choice(conn, uid, "sea-winter", _LONG + "in winter", (), 0, later)
+    styles.set_choice(conn, uid, "sea-summer", _LONG + "in summer", (), 1, later)
+    assert tp.update_owed(conn, "amy", tp.read_portrait(conn, "amy")) is True
+
+    assert tp.make_portrait(conn, "amy", later, secret_key="k") is True
+    assert tp.update_owed(conn, "amy", tp.read_portrait(conn, "amy")) is False
+    # The next scan finds nothing owed, so makes none.
+    freezer.move_to(later + timedelta(hours=1))
+    assert tp.make_portrait(conn, "amy", later + timedelta(hours=1), secret_key="k") is False
+    assert len(model.sent) == 2
+
+
+def test_no_update_is_owed_of_someone_left_with_no_history_to_make_one_from(conn, model, freezer):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    tp.make_portrait(conn, "amy", NOW, secret_key="k")
+    conn.execute("DELETE FROM watch_progress")
+    conn.commit()
+    later = NOW + timedelta(days=1)
+    freezer.move_to(later)
+    styles.set_choice(conn, _uid(conn, "amy"), "quiet", "Quiet", (), 1, later)
+
+    assert tp.update_owed(conn, "amy", tp.read_portrait(conn, "amy")) is False
+    assert tp.make_portrait(conn, "amy", later, secret_key="k") is False
 
 
 def test_the_newest_choice_of_a_style_is_read_with_the_portrait(conn):
@@ -378,7 +416,7 @@ def test_a_note_saved_while_the_portrait_is_made_asks_for_the_next(
     tp.make_portrait(conn, "amy", NOW, secret_key="k")
 
     stored = tp.read_portrait(conn, "amy")
-    assert tp.needs_portrait(stored, stored.fingerprint, NOW + timedelta(minutes=2)) is True
+    assert tp.needs_portrait(stored, stored.fingerprint, NOW + timedelta(minutes=2), {}) is True
 
 
 def test_no_second_update_starts_while_one_is_being_made(conn, model, monkeypatch):

@@ -573,3 +573,39 @@ class TestNoSharedRefresh:
         conn.commit()
 
         assert "refresh" not in _get(admin)
+
+
+def _portrait_run(conn, username: str, *, finished: bool = False, minutes_ago: int = 1) -> None:
+    conn.execute(
+        "INSERT INTO taste_portrait_runs (user_id, requested_by, started_at, finished_at)"
+        " SELECT id, 'person', ?, ? FROM admin_users WHERE username = ?",
+        (
+            (now_utc() - timedelta(minutes=minutes_ago)).isoformat(),
+            now_utc().isoformat() if finished else None,
+            username,
+        ),
+    )
+    conn.commit()
+
+
+class TestTasteUpdating:
+    """The row says whether the person's taste portrait is being made again, so it can show it
+    from its first paint and follow it."""
+
+    def test_a_portrait_being_made_is_said_with_the_picks(self, conn, viewer):
+        _portrait_run(conn, "viewer")
+
+        assert _get(viewer)["taste_updating"] is True
+
+    def test_a_portrait_that_is_made_or_gave_up_is_not_said(self, conn, viewer):
+        _portrait_run(conn, "viewer", finished=True)
+        # A run nobody finished for a long while is taken for dead.
+        _portrait_run(conn, "viewer", minutes_ago=24 * 60)
+
+        assert _get(viewer)["taste_updating"] is False
+
+    def test_another_persons_portrait_being_made_is_not_said(self, conn, viewer):
+        insert_admin_user(conn, username="other", role="viewer")
+        _portrait_run(conn, "other")
+
+        assert _get(viewer)["taste_updating"] is False

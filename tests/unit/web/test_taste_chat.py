@@ -72,11 +72,17 @@ def model(monkeypatch):
 
 
 def _give_portrait(conn, username, note="Less horror."):
+    """A portrait of *username*, and a play, so a new one can be made from what they say."""
     conn.execute(
         "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint, note)"
         " SELECT id, ?, 's', '2026-12-03T10:00:00+00:00', 'f', ? FROM admin_users"
         " WHERE username = ?",
         (json.dumps(_PORTRAIT), note, username),
+    )
+    conn.execute(
+        "INSERT INTO played_titles (username, media_type, title, played_at)"
+        " VALUES (?, 'movie', 'Salt Harbour', '2026-12-01T10:00:00+00:00')",
+        (username,),
     )
     conn.commit()
 
