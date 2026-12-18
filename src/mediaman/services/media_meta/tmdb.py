@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from typing import Any
+from typing import Any, cast
 
 import requests
 
@@ -223,7 +223,9 @@ class TmdbClient:
             return []
         if not isinstance(results, list):
             raise ValueError("TMDB's search answer held no list of results")
-        return [r for r in results if isinstance(r, dict) and not r.get("adult")]
+        return [
+            cast(TmdbSearchResult, r) for r in results if isinstance(r, dict) and not r.get("adult")
+        ]
 
     def search_multi(self, title: str) -> TmdbSearchResult | None:
         """Return the first /search/multi result, for callers that only know the title.
@@ -241,7 +243,7 @@ class TmdbClient:
         results = payload.get("results")
         if not isinstance(results, list) or not results or not isinstance(results[0], dict):
             return None
-        return results[0]
+        return cast(TmdbSearchResult, results[0])
 
     def _get_results(
         self, path: str, *, params: dict[str, object], label: str
