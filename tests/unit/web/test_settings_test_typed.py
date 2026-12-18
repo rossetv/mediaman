@@ -134,6 +134,12 @@ def test_a_saved_mail_password_sent_to_a_new_mail_host_needs_the_password(
             "smtp_password",
         ),
         (
+            {"mail_provider": "smtp", "smtp_host": "mail.example.com", "smtp_security": "starttls"},
+            {"mail_provider": "smtp", "smtp_host": "mail.example.com", "smtp_security": "tls"},
+            "smtp_password",
+            "smtp_password",
+        ),
+        (
             {"mail_provider": "ses", "ses_region": "eu-west-1"},
             {"mail_provider": "ses", "ses_region": "us-east-1"},
             "ses_secret_access_key",

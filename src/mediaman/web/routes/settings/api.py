@@ -567,7 +567,12 @@ def _typed_values(service: str, body: SettingsUpdate | None) -> dict[str, str]:
 
 def _is_destination(key: str) -> bool:
     """Whether key names where a tester sends its secret; every other host is fixed."""
-    return key.endswith("_url") or key in ("smtp_host", "smtp_port", "ses_region")
+    return key.endswith("_url") or key in (
+        "smtp_host",
+        "smtp_port",
+        "smtp_security",
+        "ses_region",
+    )
 
 
 def _lay_over_saved(
