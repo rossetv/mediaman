@@ -361,8 +361,39 @@ def test_a_new_episode_leads_with_when_it_came_and_when_it_was_last_watched() ->
     html = _newsletter()
 
     assert "New episode · arrived yesterday" in html
-    assert "New yesterday. You watched episode 3 on Tuesday." in html
+    assert "You watched episode 3 on Tuesday." in html
     assert "Play episode 4" in html
+
+
+def _hero(html: str) -> str:
+    return html.split("Also waiting for you")[0]
+
+
+def test_the_hero_says_when_the_episode_arrived_once() -> None:
+    hero = _hero(_newsletter())
+
+    assert hero.count("arrived yesterday") == 1
+    assert not re.search(r"New (on|today|yesterday)", hero)
+    assert "You watched episode 3 on Tuesday." in hero
+
+
+def test_a_hero_with_nothing_left_to_say_after_the_arrival_draws_no_empty_line() -> None:
+    week = _week()
+    first = replace(week.up_next[0], seen_number=None, seen_on=None, seen_season=None)
+    hero = _hero(_render(replace(week, up_next=(first,))))
+
+    assert not re.search(r"<div[^>]*>\s*</div>", hero)
+    assert "You watched" not in hero and "New yesterday" not in hero
+
+
+def test_a_row_below_the_hero_still_says_when_its_episode_came() -> None:
+    week = _week()
+    other = replace(week.up_next[1], new_on=date(2026, 12, 20))
+    html = _render(replace(week, up_next=(week.up_next[0], other)))
+
+    assert (
+        "New yesterday. You watched episode 3 on Tuesday." in html.split("Also waiting for you")[1]
+    )
 
 
 def test_someone_mediaman_does_not_know_is_asked_to_the_check_in_in_the_hero_s_place() -> None:
