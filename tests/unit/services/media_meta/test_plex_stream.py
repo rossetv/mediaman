@@ -3075,9 +3075,7 @@ def test_two_reads_levelling_one_segment_keep_the_next_segment_waiting_until_bot
             return super().level(segment, warm_up, hold)
 
     leveller = GatedLeveller()
-    manager = StreamManager(
-        lambda: (PLEX_URL, TOKEN), session=plex, clock=clock, leveller=leveller
-    )
+    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock, leveller=leveller)
     stream_id = _start(manager, level=True)
     first = threading.Thread(
         target=_segment, args=(manager, stream_id, "alice", "00000.ts"), daemon=True
