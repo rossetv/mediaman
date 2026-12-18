@@ -2016,9 +2016,7 @@ def remove_person(
     return respond_ok()
 
 
-def _leave(
-    request: Request, held: repo.Tv, username: str, *, actor: str
-) -> repo.LeaveOutcome:
+def _leave(request: Request, held: repo.Tv, username: str, *, actor: str) -> repo.LeaveOutcome:
     """Unpair *held* from *username* alone, and end what of theirs plays on it; "last" where
     nobody else is paired with it, "not_member" where they are no longer one of its people."""
     outcome = repo.leave(get_db(), held, username, actor=actor, ip=get_client_ip(request))

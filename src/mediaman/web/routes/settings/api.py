@@ -650,9 +650,7 @@ def api_test_service(
     typed = _typed_values(service, body)
     typed_settings: dict[str, object] | None = None
     if typed:
-        tester, short_circuit = _resolve_tester_dispatch(
-            service, admin, auto=auto, cached=False
-        )
+        tester, short_circuit = _resolve_tester_dispatch(service, admin, auto=auto, cached=False)
         if short_circuit is not None:
             return short_circuit
         url_err = _validate_url_fields(typed)
@@ -665,9 +663,7 @@ def api_test_service(
         if moved and not has_recent_reauth(conn, session_token, admin):
             return _test_reauth_required(admin, service)
     else:
-        tester, short_circuit = _resolve_tester_dispatch(
-            service, admin, auto=auto, cached=True
-        )
+        tester, short_circuit = _resolve_tester_dispatch(service, admin, auto=auto, cached=True)
         if short_circuit is not None:
             return short_circuit
     if tester is None:  # _resolve_tester_dispatch guarantees one or the other

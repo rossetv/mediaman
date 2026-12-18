@@ -165,9 +165,7 @@ class TestCanary:
         assert ok is False
         assert any("AES key mismatch" in rec.message for rec in caplog.records)
 
-    def test_an_empty_canary_row_is_refilled_so_a_later_secret_still_passes(
-        self, conn, secret_key
-    ):
+    def test_an_empty_canary_row_is_refilled_so_a_later_secret_still_passes(self, conn, secret_key):
         insert_settings(conn, aes_kdf_canary="", encrypted=1, updated_at="2026-01-01")
 
         assert is_canary_valid(conn, secret_key) is True

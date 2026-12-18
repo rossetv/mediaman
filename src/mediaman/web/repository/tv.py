@@ -321,9 +321,7 @@ def remove(conn: sqlite3.Connection, tv: Tv, *, actor: str, ip: str) -> bool:
 LeaveOutcome = Literal["left", "last", "not_member"]
 
 
-def leave(
-    conn: sqlite3.Connection, tv: Tv, username: str, *, actor: str, ip: str
-) -> LeaveOutcome:
+def leave(conn: sqlite3.Connection, tv: Tv, username: str, *, actor: str, ip: str) -> LeaveOutcome:
     """Unpair *tv* from *username* alone, where others are paired with it too.
 
     Returns "left" where they were removed and others remain, "last" where they were its

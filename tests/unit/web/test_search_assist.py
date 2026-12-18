@@ -1011,7 +1011,9 @@ class TestRuns:
         )
         conn.commit()
 
-    def test_a_question_refused_by_the_days_limit_spends_no_rate_limit(self, amy, conn, monkeypatch):
+    def test_a_question_refused_by_the_days_limit_spends_no_rate_limit(
+        self, amy, conn, monkeypatch
+    ):
         monkeypatch.setattr(assist, "_ASK_LIMITER", RateLimiter(1, 60, key="actor"))
         self._spent(conn, "amy-secret", repo.QUESTIONS_PER_DAY)
 
