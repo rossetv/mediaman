@@ -121,7 +121,7 @@ const scenarios = {
       way: t.q('.asked-way').getAttribute('aria-label'), wayTo: t.q('.asked-way').getAttribute('href'),
       wayOpens: t.q('.asked-way').hasAttribute('data-dl-open'),
       // The parts of the line the row's flex gap falls between.
-      wayParts: t.q('.asked-way').children.map((c) => c.textContent), split: t.q('.asked-split') && t.q('.asked-split').nextElementSibling.getAttribute('data-asked') };
+      wayParts: t.q('.asked-way').children.map((c) => c.textContent) };
   },
   async late_evening() {
     // Came at 23:30 yesterday, by the person's own clock; it is 9 in the morning.

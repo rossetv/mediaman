@@ -21,7 +21,7 @@
   var LINE = 'and haven’t watched them yet';
   var ROW_MAX = 20; // the rest are in the grid
   var NEW_DAYS = 14;
-  var WEEK_DAYS = 7; // what came within it leads the row; the rest is "Earlier"
+  var WEEK_DAYS = 7; // what came within it leads the row
   var DL_HREF = '/?dl=1';
   var DAY_MS = 86400000;
   var POLL_MS = 60000; // while something downloads
@@ -146,8 +146,7 @@
     tell();
   }
 
-  /* The line under the heading, what is on its way, and the "Earlier" mark between what came this
-     week and before it. */
+  /* The line under the heading and what is on its way. */
   function tell() {
     var ready = items.filter(isReady);
     var week = ready.filter(thisWeek).length;
@@ -178,20 +177,6 @@
       way.setAttribute('aria-label', said + (warn ? ', ' + warn : '') + ', see Downloading');
     }
     section.classList.toggle('is-only-coming', !ready.length);
-    var split = section.querySelector('.asked-split');
-    var cards = cardsShown();
-    var first = cards.filter(function (node) {
-      var item = byKey(items)[node.getAttribute('data-asked')];
-      return item && !thisWeek(item);
-    })[0];
-    if (!first || first === cards[0]) { if (split) split.remove(); return; }
-    if (!split) {
-      split = el('div', 'asked-split');
-      split.setAttribute('aria-hidden', 'true');
-      split.appendChild(el('b', null, 'Earlier'));
-      split.appendChild(el('span', null, 'still waiting for you'));
-    }
-    if (split.nextElementSibling !== first) first.before(split);
   }
 
   function skeleton() {
