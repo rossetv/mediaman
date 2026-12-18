@@ -213,9 +213,7 @@ def test_a_portrait_is_made_again_only_when_due(made_days_ago, same, noted, due)
 
 
 @pytest.mark.parametrize(("same", "due"), [(False, True), (True, False)])
-def test_a_style_chosen_since_the_portrait_has_it_made_again_when_it_changed_what_it_is_from(
-    same, due
-):
+def test_a_style_chosen_since_a_portrait_kept_without_its_choices_has_it_made_again(same, due):
     stored = tp.Stored(
         portrait=tp.parse_portrait(_portrait()),
         made_at=_ago(days=2),
@@ -224,7 +222,7 @@ def test_a_style_chosen_since_the_portrait_has_it_made_again_when_it_changed_wha
     )
 
     # The same choice pressed again changes nothing the portrait is made from.
-    assert tp.needs_portrait(stored, "f1" if same else "f2", NOW) is due
+    assert tp.needs_portrait(stored, "f1" if same else "f2", NOW, {"quiet": 1}) is due
 
 
 @pytest.mark.parametrize(("cleared", "made"), [(True, True), (False, False)])
@@ -245,6 +243,22 @@ def test_an_update_asked_for_is_made_once_a_cleared_style_changed_what_it_is_fro
 
     assert tp.make_portrait(conn, "amy", later, secret_key="k", run_id=run_id) is made
     assert len(model.sent) == 1 + made
+
+
+def test_a_scan_makes_the_portrait_again_once_a_style_it_was_made_from_is_cleared(
+    conn, model, freezer
+):
+    _finished(conn, "amy", "Salt Harbour", 11, _ago(days=3))
+    styles.set_choice(conn, _uid(conn, "amy"), "quiet", "Quiet", (), 1, NOW)
+    freezer.move_to(NOW + timedelta(minutes=1))
+    tp.make_portrait(conn, "amy", NOW + timedelta(minutes=1), secret_key="k")
+    later = NOW + timedelta(days=1)
+    freezer.move_to(later)
+    assert tp.make_portrait(conn, "amy", later, secret_key="k") is False
+
+    styles.set_choice(conn, _uid(conn, "amy"), "quiet", "Quiet", (), 0, later)
+
+    assert tp.make_portrait(conn, "amy", later, secret_key="k") is True
 
 
 def test_the_newest_choice_of_a_style_is_read_with_the_portrait(conn):

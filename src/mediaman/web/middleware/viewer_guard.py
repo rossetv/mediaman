@@ -101,6 +101,8 @@ _VIEWER_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/account/taste/invite"),
         ("GET", "/api/account/taste/know"),
         ("POST", "/api/account/taste/answers"),
+        ("POST", "/api/account/taste/picks"),
+        ("POST", "/api/account/taste/rewrite"),
         ("GET", "/pair"),
         ("POST", "/api/tvs/pair"),
         ("GET", "/api/tvs"),

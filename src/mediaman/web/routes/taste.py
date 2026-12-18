@@ -54,6 +54,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     Offer,
     Stored,
     ask_update,
+    choices_moved,
     fill_anchors,
     lookup_due,
     make_portrait,
@@ -61,6 +62,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     person_styles,
     read_portrait,
     save_note,
+    taken_in,
     update_held,
     updating_by,
 )
@@ -99,22 +101,24 @@ def _newer(at: str | None, than: str | None) -> bool:
     return later is not None and earlier is not None and later > earlier
 
 
-def _update_owed(stored: Stored) -> bool:
-    """Whether the person's note, or a style they chose, is newer than their portrait, so an
-    update of it is owed."""
+def _update_owed(conn: sqlite3.Connection, username: str, stored: Stored) -> bool:
+    """Whether the person's note is newer than their portrait, or their choices of styles are
+    not those it was made from, so an update of it is owed."""
     if stored.note_at and not stored.made_at:
         return True
-    return _newer(stored.note_at, stored.made_at) or _newer(stored.chosen_at, stored.made_at)
+    user_id = user_id_of(conn, username)
+    chosen = {c.key: c.choice for c in read_choices(conn, user_id)} if user_id is not None else {}
+    return _newer(stored.note_at, stored.made_at) or choices_moved(stored, chosen)
 
 
 def _update_state(
     conn: sqlite3.Connection, username: str, stored: Stored, now: datetime, key_ok: bool
 ) -> tuple[str | None, Held | None]:
     """Who began the new portrait of *username* being made, "scan" or "person"; when none is
-    and their note or a style they chose waits for one, why it waits and until when."""
+    and their note or their choices of styles wait for one, why it waits and until when."""
     if (by := updating_by(conn, username, now)) is not None:
         return by, None
-    if not _update_owed(stored):
+    if not _update_owed(conn, username, stored):
         return None, None
     if not key_ok:
         return None, Held("off")
@@ -131,7 +135,7 @@ def _updating(by: str | None, held: Held | None) -> dict[str, object]:
 
 
 def _style(
-    style: Lane | Offer, choices: dict[str, Choice], made_at: str, shares: dict[str, int] | None
+    style: Lane | Offer, choices: dict[str, Choice], taken: set[str], shares: dict[str, int] | None
 ) -> dict[str, object]:
     found = {a.title.casefold(): a for a in style.found}
     shown: dict[str, object] = {"key": style.key, "name": style.name}
@@ -145,8 +149,7 @@ def _style(
         }
     chosen = choices.get(style.key)
     shown["choice"] = chosen.choice if chosen else 0
-    # Chosen before the portrait was made, so it was made from the choice.
-    shown["taken"] = chosen is not None and _newer(made_at, chosen.chosen_at)
+    shown["taken"] = style.key in taken
     shown["anchors"] = [
         found[t.casefold()].shown() if t.casefold() in found else {"title": t, "poster": None}
         for t in style.anchors
@@ -166,16 +169,15 @@ def taste_view(
     if portrait is not None and stored.made_at:
         user_id = user_id_of(conn, username)
         choices = {c.key: c for c in read_choices(conn, user_id)} if user_id is not None else {}
+        taken = taken_in(stored, choices)
         made = parse_iso_strict_utc(stored.made_at)
         shown = {
             "made_at": stored.made_at,
             "made_by": stored.made_by,
             "made": format_day_month(made, long_month=True) if made else "",
             "summary": portrait.summary,
-            "lanes": [
-                _style(lane, choices, stored.made_at, stored.prev_shares) for lane in portrait.lanes
-            ],
-            "offers": [_style(offer, choices, stored.made_at, None) for offer in portrait.offers],
+            "lanes": [_style(lane, choices, taken, stored.prev_shares) for lane in portrait.lanes],
+            "offers": [_style(offer, choices, taken, None) for offer in portrait.offers],
             "avoid": list(portrait.avoid),
             "stretch": {"note": portrait.stretch, "appetite": portrait.appetite},
         }

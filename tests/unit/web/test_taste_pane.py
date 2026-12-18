@@ -12,7 +12,10 @@ import pytest
 from fastapi.templating import Jinja2Templates
 
 from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.config import Config
 from mediaman.core.time import now_utc
+from mediaman.db import set_connection
+from mediaman.main import create_app
 from mediaman.services.openai.client import OpenAIUnavailable
 from mediaman.services.openai.recommendations import personal
 from mediaman.services.openai.recommendations import taste_portrait as tp
@@ -614,6 +617,28 @@ def test_a_second_rewrite_within_the_hour_is_held_and_says_until_when(
     assert second["held"]["next_at"] is not None
 
 
+def test_a_viewer_through_the_whole_app_has_their_own_portrait_rewritten(
+    conn, db_path, secret_key, viewer_client, monkeypatch
+):
+    set_connection(conn)
+    whole = create_app()
+    whole.state.config = Config(secret_key=secret_key)
+    whole.state.db = conn
+    whole.state.db_path = str(db_path)
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    started: list[str] = []
+    monkeypatch.setattr(
+        taste_route, "_run", lambda _db, _key, who, _run, picks: started.append(who)
+    )
+    bob = viewer_client(whole, conn, username="bob")
+    _give_styles(conn, "bob")
+
+    resp = bob.post("/api/account/taste/rewrite", headers={"Origin": "http://testserver"})
+
+    assert resp.status_code == 200 and resp.json()["updating"] is True
+    assert started == ["bob"]
+
+
 def test_a_rewrite_reaches_only_the_portrait_of_who_asks(app, authed_client, conn, monkeypatch):
     monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
     started: list[str] = []
@@ -701,6 +726,30 @@ def test_a_choice_newer_than_the_portrait_says_why_its_update_waits(
         "reason": "wait",
         "next_at": (asked + tp.NOTE_WAIT).isoformat(),
     }
+
+
+def test_a_style_cleared_since_the_portrait_waits_for_an_update_as_a_new_choice_does(
+    app_factory, authed_client, conn, db_path, monkeypatch
+):
+    app = app_factory(taste_route.router, conn=conn, state_extras={"db_path": str(db_path)})
+    monkeypatch.setattr(tp, "key_state", lambda *_a, **_k: "ok")
+    monkeypatch.setattr(taste_route, "key_state", lambda *_a: "ok")
+    monkeypatch.setattr(taste_route, "_refresh_picks", lambda *_a: None)
+    lane = {"key": "quiet-sea", "name": "Quiet sea stories", "share": 80, "loves": "Boats."}
+    answer = {"lanes": [lane], "avoid": [], "stretch": {}, "summary": "Mostly the sea now."}
+    monkeypatch.setattr(tp, "ask", lambda *_a, **_k: [answer])
+    client = authed_client(app, conn, username="amy")
+    _give_styles(conn, "amy")
+    _play(conn, "amy")
+    client.put("/api/account/taste/styles/quiet-sea", json={"choice": 1})
+    client.post("/api/account/taste/rewrite")
+    _join("taste-portrait")
+    assert _portrait_json(client)["held"] is None
+
+    client.put("/api/account/taste/styles/quiet-sea", json={"choice": 0})
+
+    # Back to About right leaves no choice behind, but the portrait was made from one.
+    assert _portrait_json(client)["held"]["reason"] == "wait"
 
 
 def test_reading_a_portrait_kept_without_posters_looks_them_up_once_away_from_the_request(

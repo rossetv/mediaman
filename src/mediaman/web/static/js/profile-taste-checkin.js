@@ -198,7 +198,7 @@
   function saidOf(key) {
     var c = choices[key] || 0;
     return c ? ico(c > 0 ? 'i-plus' : 'i-minus') + '<span>' + (c > 0 ? 'You asked for more' : 'You asked for less') +
-      (takenIn(key) ? ' <span class="ck-tile__in">· in your taste</span>' : '') + '</span>' : '';
+      (takenIn(key) ? '\u00a0<span class="ck-tile__in">· in your taste</span>' : '') + '</span>' : '';
   }
 
   /* What stands in the way of a check-in now, said on the first card. */
@@ -591,7 +591,7 @@
     if (visit.note) chips.push('<span class="ck-got ck-got--note">' + ico('i-pencil') + '<span>Kept in your words</span></span>');
     return (chips.length
       ? '<p class="ck-text">This visit you asked for:</p><div class="ck-sum">' + chips.join('') + '</div><p class="ck-text">' +
-        (styled ? 'It counts in your picks and searches from now, and when you close this, mediaman rewrites your portrait from it.'
+        (styled && data.available ? 'It counts in your picks and searches from now, and when you close this, mediaman rewrites your portrait from it.'
           : 'It counts from your next picks and your next search. Nothing to wait for.') + '</p>'
       : '<p class="ck-text ck-sum__none">Nothing changed this time: mediaman had you about right. Your picks carry on as they were.</p>') +
       statusHTML();
@@ -945,7 +945,8 @@
     stopFollowing();
     n.classList.remove('is-open');
     markSeen();
-    if (walk) rewriteOnLeave();
+    // With no AI to ask, the choices count as they are and wait for the next portrait.
+    if (walk && data.available) rewriteOnLeave();
     document.dispatchEvent(new CustomEvent('mm:taste-seen', { detail: { state: null } }));
     if (how === 'auto' && deck === 'know' && k !== 'kdone') toast('It won’t open by itself again. It waits here, in Recommended.', 'info');
     setTimeout(function () {
