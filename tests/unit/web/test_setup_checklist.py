@@ -110,7 +110,10 @@ def _overview(settings: dict) -> str:
 
 def test_extras_list_only_what_is_not_set_up_yet() -> None:
     fresh = _overview({})
-    assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', fresh) == ["Add Library folders"]
+    assert re.findall(r'aria-label="((?:Add|Turn on) [^"]+)"', fresh) == [
+        "Add Library folders",
+        "Turn on Cleanup",
+    ]
     some = _overview(
         {
             "disk_thresholds": {"1": {"path": "/media/films", "threshold": 90}},
@@ -121,5 +124,10 @@ def test_extras_list_only_what_is_not_set_up_yet() -> None:
 
 
 def test_extras_go_once_everything_in_them_is_set_up() -> None:
-    html = _overview({"disk_thresholds": {"1": {"path": "/media/films"}}})
-    assert "ov-extras" not in html
+    paths = {"disk_thresholds": {"1": {"path": "/media/films"}}}
+    # Without Radarr or Sonarr, an unset mode is off, so Cleanup is still offered.
+    assert "Turn on Cleanup" in _overview(paths)
+    # With Radarr or Sonarr it is on by default; turning it off brings it back.
+    arr = {"radarr_url": "http://radarr", "radarr_api_key": "k"}
+    assert "ov-extras" not in _overview({**paths, **arr})
+    assert "Turn on Cleanup" in _overview({**paths, **arr, "eviction_mode": "off"})
