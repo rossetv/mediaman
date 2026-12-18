@@ -12,7 +12,7 @@
  *
  *   GET  /api/account/taste/portrait  → {available, filling, portrait: null | {made_at, made, made_by,
  *                                        summary, lanes:[{key, name, share, loves, was_share, new,
- *                                        choice, anchors:[{title, poster}]}], offers:[…], avoid,
+ *                                        choice, taken, anchors:[{title, poster}]}], offers:[…], avoid,
  *                                        stretch:{note}}, updating, updating_by, held, seen_made_at,
  *                                        note, left, enough_plays}; asked at each opening, and again while a
  *                                        rewrite runs or posters are looked up
@@ -20,6 +20,8 @@
  *   POST /api/account/taste/answers   {kinds, nope, loved, note} → {answered, picks, held: null |
  *                                        {reason: 'disabled'|'off'|'wait'|'daily_limit', until}}
  *   PUT  /api/account/taste/styles/K  {choice: -1|0|1}
+ *   POST /api/account/taste/rewrite   → {updating, updating_by, held}: on leaving with a style
+ *                                        changed, the portrait is rewritten from it, once
  *   POST /api/account/taste/chat      {message} → {status, reply, note, choices, left, updating, held}
  *   PUT  /api/account/taste/note      {note} → {note, updating, held}
  *   PUT  /api/account/taste/seen      {made_at}
@@ -64,6 +66,7 @@
   var before = {};       // style key → its choice as the check-in opened
   var choices = {};      // style key → its choice now
   var sent = {};         // style key → its choice as the server last took it
+  var taken = {};        // style key → whether the portrait was made from its choice
   var queue = {};
   var names = {};
   var visit = null;
@@ -167,7 +170,7 @@
     var c = choices[o.key] || 0, bits = [];
     if (o.note) bits.push(esc(o.note));
     else if (o.anchors && o.anchors.length) bits.push(esc(o.anchors.map(function (a) { return a.title; }).join(', ')));
-    if (c) bits.push('<i>' + (c > 0 ? 'You’d try it' : 'Not for you') + '</i>');
+    if (c) bits.push('<i>' + (c > 0 ? 'You’d try it' : 'Not for you') + (takenIn(o.key) ? ' · in your taste' : '') + '</i>');
     return bits.join(' · ');
   }
 
@@ -187,7 +190,16 @@
       : 'New picks can’t be made for you right now, so none are made from them yet.';
   }
 
-  function saidOf(c) { return c ? ico(c > 0 ? 'i-plus' : 'i-minus') + (c > 0 ? 'You asked for more' : 'You asked for less') : ''; }
+  /* A choice the portrait was made from, as it stands: not one changed since the check-in opened. */
+  function takenIn(key) {
+    var c = choices[key] || 0;
+    return !!c && c === (before[key] || 0) && !!taken[key];
+  }
+  function saidOf(key) {
+    var c = choices[key] || 0;
+    return c ? ico(c > 0 ? 'i-plus' : 'i-minus') + '<span>' + (c > 0 ? 'You asked for more' : 'You asked for less') +
+      (takenIn(key) ? '\u00a0<span class="ck-tile__in">· in your taste</span>' : '') + '</span>' : '';
+  }
 
   /* What stands in the way of a check-in now, said on the first card. */
   function lineHTML() {
@@ -231,7 +243,7 @@
             '<span class="ck-tile__pics" aria-hidden="true">' + anchorsOf(l).slice(0, 3).map(poster).join('') + '</span>' +
             '<span class="ck-tile__text"><span class="ck-tile__share"><i style="opacity: ' + (SHADES[i] || 20) / 100 + '"></i>' + (l.share ? l.share + '%' : 'A little') + '</span>' +
             '<b class="ck-tile__name">' + esc(l.name) + '</b>' + (l.loves ? '<span class="ck-tile__loves">' + esc(l.loves) + '</span>' : '') +
-            '<span class="ck-tile__said" data-said="' + esc(l.key) + '">' + saidOf(c) + '</span></span></button></li>';
+            '<span class="ck-tile__said" data-said="' + esc(l.key) + '">' + saidOf(l.key) + '</span></span></button></li>';
         }).join('') + '</ul></section>';
     }
     h += '<dl class="ck-ov__rows">';
@@ -341,7 +353,8 @@
           '<p class="ck-ask" id="ck-ask">How much of this do you want?</p><div class="ck-pick" role="radiogroup" aria-labelledby="ck-ask">' +
           [[-1, 'i-minus', 'Less'], [0, 'i-check', 'About right'], [1, 'i-plus', 'More']].map(function (o) {
             return '<button type="button" role="radio" data-steer="' + esc(l.key) + '" data-want="' + o[0] + '" aria-checked="false">' + ico(o[1]) + o[2] + '</button>';
-          }).join('') + '</div></div>'
+          }).join('') + '</div><p class="ck-taken" data-taken="' + esc(l.key) + '"' + (takenIn(l.key) ? '' : ' hidden') + '>' + ico('i-check') +
+          '<span>Taken into your taste</span></p></div>'
       };
     }
     if (s.kind === 'offers') {
@@ -538,7 +551,12 @@
   /* ── What this visit changed, and what the rewrite is doing ── */
 
   function rewriteFrom(r) {
-    if (r.updating) { visit.updating = true; visit.held = null; data.updating = true; data.updating_by = 'person'; follow(); }
+    if (r.updating) {
+      visit.updating = true; visit.held = null; data.updating = true; data.updating_by = 'person';
+      // The rewrite reads every choice sent by now: only one changed after it needs another.
+      visit.base = Object.assign({}, sent);
+      follow();
+    }
     else if (r.held && !visit.updating) visit.held = r.held;
   }
 
@@ -569,9 +587,12 @@
 
   function sumHTML() {
     var chips = Object.keys(choices).filter(function (k) { return choices[k] !== (before[k] || 0); }).map(function (k) { return gotHTML(choices[k], names[k] || k); });
+    var styled = chips.length;
     if (visit.note) chips.push('<span class="ck-got ck-got--note">' + ico('i-pencil') + '<span>Kept in your words</span></span>');
     return (chips.length
-      ? '<p class="ck-text">This visit you asked for:</p><div class="ck-sum">' + chips.join('') + '</div><p class="ck-text">It counts from your next picks and your next search. Nothing to wait for.</p>'
+      ? '<p class="ck-text">This visit you asked for:</p><div class="ck-sum">' + chips.join('') + '</div><p class="ck-text">' +
+        (styled && data.available ? 'It counts in your picks and searches from now, and when you close this, mediaman rewrites your portrait from it.'
+          : 'It counts from your next picks and your next search. Nothing to wait for.') + '</p>'
       : '<p class="ck-text ck-sum__none">Nothing changed this time: mediaman had you about right. Your picks carry on as they were.</p>') +
       statusHTML();
   }
@@ -591,7 +612,8 @@
       else b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     Array.prototype.forEach.call(dlg.querySelectorAll('[data-style]'), function (n) { n.dataset.choice = String(choices[n.dataset.style] || 0); });
-    Array.prototype.forEach.call(dlg.querySelectorAll('[data-said]'), function (n) { n.innerHTML = saidOf(choices[n.dataset.said] || 0); });
+    Array.prototype.forEach.call(dlg.querySelectorAll('[data-said]'), function (n) { n.innerHTML = saidOf(n.dataset.said); });
+    Array.prototype.forEach.call(dlg.querySelectorAll('[data-taken]'), function (n) { n.hidden = !takenIn(n.dataset.taken); });
     var offers = (walk && walk.offers) || [];
     Array.prototype.forEach.call(dlg.querySelectorAll('[data-sub]'), function (n) {
       var o = offers.filter(function (x) { return x.key === n.dataset.sub; })[0];
@@ -736,12 +758,12 @@
 
   function fresh() {
     var p = walk = knowing(data, from) ? null : data.portrait;
-    before = {}; choices = {}; sent = {}; queue = {}; names = {}; wrong = [];
+    before = {}; choices = {}; sent = {}; queue = {}; names = {}; taken = {}; wrong = [];
     if (p) {
-      (p.lanes || []).concat(p.offers || []).forEach(function (s) { names[s.key] = s.name; before[s.key] = s.choice || 0; });
+      (p.lanes || []).concat(p.offers || []).forEach(function (s) { names[s.key] = s.name; before[s.key] = s.choice || 0; taken[s.key] = !!s.taken; });
       Object.keys(before).forEach(function (k) { choices[k] = sent[k] = before[k]; });
     }
-    visit = { left: typeof data.left === 'number' ? data.left : 0, busy: false, problem: null, said: null, draft: null, note: false, updating: false, held: null, landed: false, madeAt: p && p.made_at };
+    visit = { left: typeof data.left === 'number' ? data.left : 0, busy: false, problem: null, said: null, draft: null, note: false, updating: false, held: null, landed: false, madeAt: p && p.made_at, base: Object.assign({}, before) };
     answers = { kinds: [], loved: [], nope: [], note: '', saved: null };
     deck = p ? 'portrait' : knowing(data, from) ? 'know' : 'writing';
     steps = plan();
@@ -898,6 +920,23 @@
     write('put', '/seen', { made_at: p.made_at }).catch(function () {});
   }
 
+  /* Left with a style changed since the check-in opened, or since a rewrite it started, the
+     portrait is rewritten from it: once, after every press has reached the server. */
+  function rewriteOnLeave() {
+    var mine = sent, base = visit.base, presses = Object.keys(queue).map(function (k) { return queue[k]; });
+    Promise.all(presses).then(function () {
+      var moved = Object.keys(mine).some(function (k) { return (mine[k] || 0) !== (base[k] || 0); });
+      if (!moved) return;
+      write('post', '/rewrite', {}).then(function (r) {
+        if (r.updating) toast('Updating your taste from what you chose. It takes about a minute, and What you like shows it then.', 'info');
+        else if (r.held) toast('Your portrait updates later. ' + heldWords(r.held) + ' What you chose counts from now.', 'info');
+        changed();
+      }, function (err) {
+        toast(MM.api.messageOf(err, 'What you chose is kept, but your portrait couldn’t be rewritten just now.'));
+      });
+    });
+  }
+
   function close(then) {
     if (!dlg) return;
     var n = dlg, how = from, k = steps[at] && steps[at].kind;
@@ -906,6 +945,8 @@
     stopFollowing();
     n.classList.remove('is-open');
     markSeen();
+    // With no AI to ask, the choices count as they are and wait for the next portrait.
+    if (walk && data.available) rewriteOnLeave();
     document.dispatchEvent(new CustomEvent('mm:taste-seen', { detail: { state: null } }));
     if (how === 'auto' && deck === 'know' && k !== 'kdone') toast('It won’t open by itself again. It waits here, in Recommended.', 'info');
     setTimeout(function () {

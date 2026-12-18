@@ -41,6 +41,7 @@ from mediaman.services.openai.recommendations.prompts import (
 from mediaman.services.openai.recommendations.styles import (
     KEY_MAX,
     Anchor,
+    Choice,
     is_key,
     read_anchors,
     read_choices,
@@ -204,8 +205,12 @@ class TastePortrait:
     lookup_tries: int = 0
     #: How many times TMDB answered with nothing at all, by case-folded title.
     lookup_empty: Mapping[str, int] = field(default_factory=dict)
+    #: The person's More of (1) and Less of (-1) by style key, as it was made from them; None
+    #: for one kept before those were noted.
+    chosen: Mapping[str, int] | None = None
 
     def as_json(self) -> dict[str, object]:
+        kept = {} if self.chosen is None else {"chosen": dict(self.chosen)}
         return {
             "lanes": [
                 {
@@ -235,6 +240,7 @@ class TastePortrait:
             "lookup_at": self.lookup_at,
             "lookup_tries": self.lookup_tries,
             "lookup_empty": dict(self.lookup_empty),
+            **kept,
         }
 
 
@@ -255,6 +261,8 @@ class Stored:
     seen_made_at: str | None = None
     #: Who had the portrait made: "scan" or "person".
     made_by: str = "scan"
+    #: When the person last chose More of or Less of a style.
+    chosen_at: str | None = None
 
 
 def _text(raw: object, max_len: int, field: str) -> str | None:
@@ -352,7 +360,14 @@ def parse_portrait(raw: Mapping[str, object]) -> TastePortrait | None:
         lookup_at=lookup_at if isinstance(lookup_at := raw.get("lookup_at"), str) else None,
         lookup_tries=tries if isinstance(tries := raw.get("lookup_tries"), int) else 0,
         lookup_empty=_counts(raw.get("lookup_empty")),
+        chosen=_chosen(raw.get("chosen")),
     )
+
+
+def _chosen(raw: object) -> dict[str, int] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    return {k: v for k, v in raw.items() if isinstance(k, str) and v in (-1, 1)}
 
 
 def _user_id(conn: sqlite3.Connection, username: str) -> int | None:
@@ -363,8 +378,9 @@ def _user_id(conn: sqlite3.Connection, username: str) -> int | None:
 def read_portrait(conn: sqlite3.Connection, username: str) -> Stored:
     """*username*'s portrait and note; an empty one when there is neither."""
     row = conn.execute(
-        "SELECT t.* FROM taste_portraits t JOIN admin_users u ON u.id = t.user_id"
-        " WHERE u.username = ?",
+        "SELECT t.*, (SELECT MAX(chosen_at) FROM user_style_choices c"
+        " WHERE c.user_id = t.user_id) AS chosen_at"
+        " FROM taste_portraits t JOIN admin_users u ON u.id = t.user_id WHERE u.username = ?",
         (username,),
     ).fetchone()
     if row is None:
@@ -386,6 +402,7 @@ def read_portrait(conn: sqlite3.Connection, username: str) -> Stored:
         prev_shares=_shares(row["prev_shares"]),
         seen_made_at=row["seen_made_at"],
         made_by=row["made_by"] or "scan",
+        chosen_at=row["chosen_at"],
     )
 
 
@@ -470,12 +487,39 @@ def _older(earlier: str | None, later: str | None) -> bool:
     return a is not None and b is not None and a < b
 
 
-def needs_portrait(stored: Stored, fingerprint: str, now: datetime) -> bool:
-    """Whether a portrait is to be made: none yet, a note newer than it, or one a week old
-    whose history has changed since."""
+def choices_moved(stored: Stored, chosen: Mapping[str, int]) -> bool:
+    """Whether the person's choices of styles, *chosen* by key, are not those their portrait
+    was made from, a style cleared since included; for a portrait kept before those were
+    noted, whether a style was chosen since it was made."""
+    portrait = stored.portrait
+    if portrait is None:
+        return False
+    if portrait.chosen is not None:
+        return dict(chosen) != dict(portrait.chosen)
+    return _older(stored.made_at, stored.chosen_at)
+
+
+def taken_in(stored: Stored, chosen: Mapping[str, Choice]) -> set[str]:
+    """The keys of the styles whose choice now, of *chosen* by key, the portrait was made from."""
+    portrait = stored.portrait
+    if portrait is None:
+        return set()
+    if portrait.chosen is not None:
+        return {k for k, c in chosen.items() if portrait.chosen.get(k) == c.choice}
+    return {k for k, c in chosen.items() if _older(c.chosen_at, stored.made_at)}
+
+
+def needs_portrait(
+    stored: Stored, fingerprint: str, now: datetime, chosen: Mapping[str, int] | None = None
+) -> bool:
+    """Whether a portrait is to be made: none yet, a note newer than it, the person's choices
+    of styles (*chosen*, by key, when given) moved since it in what it is made from, or one a
+    week old whose history has changed since."""
     if stored.portrait is None or stored.made_at is None:
         return True
     if _older(stored.made_at, stored.note_at):
+        return True
+    if chosen is not None and choices_moved(stored, chosen) and fingerprint != stored.fingerprint:
         return True
     made = parse_iso_strict_utc(stored.made_at)
     return (made is None or now - made >= REMAKE_AFTER) and fingerprint != stored.fingerprint
@@ -630,11 +674,21 @@ def make_portrait(
         previous = stored.portrait.as_json() if stored.portrait else None
         if previous is not None:
             previous["with_history"] = stored.with_history
-        choices = [(c.name, c.choice) for c in read_choices(conn, user_id)]
+        read = read_choices(conn, user_id)
+        chosen = {c.key: c.choice for c in read}
         digest = build_digest(
-            conn, username, now, previous=previous, note=stored.note, choices=choices
+            conn,
+            username,
+            now,
+            previous=previous,
+            note=stored.note,
+            choices=[(c.name, c.choice) for c in read],
         )
-        if digest.empty or (not force and not needs_portrait(stored, digest.fingerprint, now)):
+        # One the person asked for is made for any change in what it is from.
+        due = needs_portrait(stored, digest.fingerprint, now, chosen) or (
+            made_by == "person" and digest.fingerprint != stored.fingerprint
+        )
+        if digest.empty or not (force or due):
             return False
         if run_id is None:
             run_id = _start_run(conn, user_id, now)
@@ -651,7 +705,9 @@ def make_portrait(
             )
             return False
         status = "done"
-        portrait = _with_anchors(conn, username, portrait, stored.portrait, secret_key)
+        portrait = replace(
+            _with_anchors(conn, username, portrait, stored.portrait, secret_key), chosen=chosen
+        )
         # Read again: they may have been removed while the model was thinking.
         if _user_id(conn, username) != user_id:
             return False

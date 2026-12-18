@@ -100,7 +100,7 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 <div style="{{ ts(13,18,ai,600) }}"><span aria-hidden="true">✦</span> Your own picks</div>
 <div class="ht" style="padding-top:8px;{{ ts(26,30,t1,700) }};letter-spacing:-0.4px">Tell mediaman what you like</div>
 <div style="padding-top:10px;{{ ts(15,22,t2) }}">It doesn’t know your taste yet. Answer a quick check-in, about a minute, and it starts picking things for you. Once you watch something, this mail shows your next episodes too.</div>
-<div style="padding-top:18px">{{ pill(week.links.taste,"Start the check-in","#ffffff","#000000") }}</div></td></tr></table>
+<div style="padding-top:18px">{{ pill(week.links.taste,"Start the check-in",cta,"#ffffff") }}</div></td></tr></table>
 {%- endcall %}
 {%- elif up_next %}{% set s = up_next[0] %}
 {% call row("4px 24px 0") -%}
@@ -112,7 +112,7 @@ img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
 <div style="padding-top:8px;{{ ts(14,19,t3) }}">Season {{ s.season }}, Episode {{ s.number }}</div>
 {%- if s.episode_title %}<div style="padding-top:2px;{{ ts(17,22,t1,600) }}">{{ s.episode_title }}</div>{% endif %}
 {%- set note = seen(s,false) %}{% if note %}<div style="padding-top:8px;{{ ts(14,20,t2) }}">{{ note }}</div>{% endif %}
-{%- if s.play_url %}<div style="padding-top:16px">{{ pill(s.play_url,"▶︎  Play episode " ~ s.number,"#ffffff","#000000",15,10,20,s.title) }}</div>{% endif %}</td></tr></table>
+{%- if s.play_url %}<div style="padding-top:16px">{{ pill(s.play_url,"▶︎  Play episode " ~ s.number,cta,"#ffffff",15,10,20,s.title) }}</div>{% endif %}</td></tr></table>
 {%- endcall %}
 {%- endif %}
 {#- The person's other shows, each at its next episode. -#}

@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.watch import capture, taste_data
+from tests.e2e.watch import capture, states, taste_data
 from tests.e2e.watch import library as lib
 from tests.e2e.watch.app import WatchApp
 
@@ -115,6 +115,26 @@ def _answer_chat(page: Any, body: dict[str, Any]) -> list[dict[str, Any]]:
     page.route("**/api/account/taste/chat", chat)
     page.route("**/api/account/taste/portrait", portrait)
     return sent
+
+
+def _rewrites(page: Any, answer: dict[str, Any] | None = None) -> list[str]:
+    """Each rewrite the page asks for, as it asks. With *answer*, the server's is stood in for:
+    in ``taste_moved`` amy plays enough for picks of her own, which follow a rewrite, and the
+    stand-in makes none of those without the model."""
+    asked: list[str] = []
+
+    def rewrite(route: Any) -> None:
+        asked.append(route.request.method)
+        if answer is None:
+            route.fallback()
+        else:
+            route.fulfill(json={"ok": True, **answer})
+
+    page.route("**/api/account/taste/rewrite", rewrite)
+    return asked
+
+
+_NOT_NOW = {"updating": False, "updating_by": None, "held": None}
 
 
 def _to(page: Any, title: str) -> None:
@@ -333,6 +353,7 @@ def test_each_style_is_answered_in_turn_and_done_lists_what_changed(
 ) -> None:
     before = _choices(watch_state)
     page = _open(browser, watch_state, "402")
+    rewrites = _rewrites(page, _NOT_NOW)
     try:
         dialog = page.locator(_DIALOG)
         dialog.get_by_role("button", name="Refresh taste").click()
@@ -364,6 +385,7 @@ def test_each_style_is_answered_in_turn_and_done_lists_what_changed(
         expect(page.locator(_DIALOG)).to_have_count(0)
         page.wait_for_timeout(300)
         assert _portrait(watch_state)["seen_made_at"] == made_at
+        assert rewrites == ["POST"]
     finally:
         capture.close(page)
 
@@ -445,6 +467,7 @@ def test_what_a_visit_changed_is_on_the_overview_when_it_opens_again(
     browser: Any, watch_state: WatchApp
 ) -> None:
     page = _open(browser, watch_state, "1440")
+    _rewrites(page, _NOT_NOW)
     try:
         dialog = page.locator(_DIALOG)
         dialog.get_by_role("button", name="Refresh taste").click()
@@ -457,6 +480,179 @@ def test_what_a_visit_changed_is_on_the_overview_when_it_opens_again(
         tile = page.locator(_DIALOG).locator('.ck-tile[data-go="slow-burn-coastal-drama"]')
         expect(tile).to_have_attribute("data-choice", "1")
         expect(tile.locator(".ck-tile__said")).to_have_text("You asked for more")
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("size", ["402", "1440"])
+def test_leaving_with_styles_changed_rewrites_the_portrait_once_and_it_shows_them_taken_in(
+    browser: Any, watch_state: WatchApp, size: str
+) -> None:
+    page = _open(browser, watch_state, size)
+    rewrites = _rewrites(page)
+    toasts = page.locator(".ui-toast")
+    try:
+        dialog = page.locator(_DIALOG)
+        dialog.get_by_role("button", name="Refresh taste").click()
+        dialog.get_by_role("radio", name="More").click()
+        expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
+        dialog.get_by_role("radio", name="Less").click()
+        expect(dialog.locator("#ck-title")).to_have_text("Clever heists", timeout=3000)
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        expect(toasts.filter(has_text="Updating your taste")).to_have_count(1)
+        assert rewrites == ["POST"]
+
+        # Opened again while the model writes, it says so; once written, the new portrait shows.
+        page.evaluate("() => window.MMTaste.openCheckin({ from: 'button' })")
+        expect(dialog.locator("[data-ck-line]")).to_contain_text("Rewriting your portrait")
+        expect(dialog.locator("#ck-title")).to_have_text(
+            states.NEW_PORTRAIT["summary"], timeout=10000
+        )
+        sea = dialog.locator('.ck-tile[data-go="slow-burn-coastal-drama"]')
+        expect(sea.locator(".ck-tile__said")).to_have_text("You asked for more · in your taste")
+        comedy = dialog.locator('.ck-tile[data-go="gentle-period-comedy"]')
+        expect(comedy.locator(".ck-tile__said")).to_have_text("You asked for less · in your taste")
+        sea.click()
+        expect(dialog.get_by_role("radio", name="More")).to_have_attribute("aria-checked", "true")
+        expect(dialog.locator(".ck-taken")).to_have_text("Taken into your taste")
+
+        # Changed again within the hour, the next rewrite waits, and says until when.
+        dialog.get_by_role("radio", name="Less").click()
+        expect(dialog.locator(".ck-taken")).to_be_hidden()
+        page.keyboard.press("Escape")
+        expect(toasts.filter(has_text="Your portrait updates later.")).to_contain_text(
+            "The next can run today at"
+        )
+        assert rewrites == ["POST", "POST"]
+        page.evaluate("() => window.MMTaste.openCheckin({ from: 'button' })")
+        expect(dialog.locator("[data-ck-line]")).to_contain_text("Your portrait updates later.")
+    finally:
+        capture.close(page)
+
+
+#: Each "· in your taste" on the overview's tiles that starts a line of its own.
+DOT_LEADS = """() => [...document.querySelectorAll('.ck-tile__in')].filter((tail) => {
+  const before = tail.previousSibling, range = document.createRange();
+  range.setStart(before, before.length - 1);
+  range.setEnd(before, before.length);
+  return tail.getClientRects()[0].top > range.getClientRects()[0].top + 2;
+}).length"""
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+@pytest.mark.parametrize("size", list(SIZES))
+def test_a_choice_taken_in_keeps_its_mark_beside_what_was_asked_at_every_size(
+    browser: Any, watch_state: WatchApp, size: str
+) -> None:
+    with taste_data.db(watch_state) as conn:
+        made_at = conn.execute(
+            "SELECT made_at FROM taste_portraits t JOIN admin_users u ON u.id = t.user_id"
+            " WHERE u.username = 'amy'"
+        ).fetchone()[0]
+        conn.executemany(
+            "INSERT INTO user_style_choices (user_id, key, name, anchors, choice, chosen_at)"
+            " SELECT id, ?, ?, '[]', ?, ? FROM admin_users WHERE username = 'amy'",
+            [
+                (
+                    key,
+                    key,
+                    choice,
+                    (datetime.fromisoformat(made_at) - timedelta(hours=1)).isoformat(),
+                )
+                for key, choice in (("slow-burn-coastal-drama", 1), ("gentle-period-comedy", -1))
+            ],
+        )
+    page = _open(browser, watch_state, size)
+    try:
+        tails = page.locator(_DIALOG).locator(".ck-tile__in")
+        expect(tails).to_have_count(2)
+        assert page.evaluate(DOT_LEADS) == 0
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_viewer_leaving_with_a_style_changed_has_their_own_portrait_rewritten(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    with taste_data.db(watch_state) as conn:
+        conn.execute(
+            "INSERT INTO taste_portraits (user_id, portrait, summary, made_at, fingerprint,"
+            " with_history, made_by) SELECT b.id, t.portrait, t.summary, t.made_at, t.fingerprint,"
+            " t.with_history, t.made_by FROM taste_portraits t"
+            " JOIN admin_users a ON a.id = t.user_id AND a.username = 'amy'"
+            " JOIN admin_users b ON b.username = 'bob'"
+        )
+    page = context(browser, watch_state, "402", who="bob").new_page()
+    rewrites = _rewrites(page)
+    try:
+        page.goto(f"{watch_state.url}/profile/taste")
+        dialog = page.locator(_DIALOG)
+        dialog.get_by_role("button", name="Refresh taste").click(timeout=8000)
+        dialog.get_by_role("radio", name="More").click()
+        expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
+        page.keyboard.press("Escape")
+        expect(page.locator(".ui-toast").filter(has_text="Updating your taste")).to_have_count(1)
+        expect(page.locator(".ui-toast--error")).to_have_count(0)
+        assert rewrites == ["POST"]
+        page.evaluate("() => window.MMTaste.openCheckin({ from: 'button' })")
+        expect(dialog.locator("#ck-title")).to_have_text(
+            states.NEW_PORTRAIT["summary"], timeout=10000
+        )
+        assert _portrait(watch_state)["portrait"]["summary"] != states.NEW_PORTRAIT["summary"]
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_with_ai_off_leaving_with_a_style_changed_promises_and_asks_no_rewrite(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = context(browser, watch_state, "1440").new_page()
+    page.route(
+        "**/api/account/taste/portrait",
+        lambda route: route.fulfill(json={**route.fetch().json(), "available": False}),
+    )
+    rewrites = _rewrites(page)
+    try:
+        page.goto(f"{watch_state.url}/profile/taste")
+        dialog = page.locator(_DIALOG)
+        dialog.get_by_role("button", name="Refresh taste").click(timeout=8000)
+        dialog.get_by_role("radio", name="More").click()
+        expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
+        _to(page, "That’s you, for now.")
+        summary = dialog.locator("[data-ck-sum]")
+        expect(summary).to_contain_text("Slow-burn coastal drama")
+        expect(summary).not_to_contain_text("rewrites your portrait")
+        dialog.get_by_role("button", name="Done").click()
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        page.wait_for_timeout(500)
+        assert rewrites == []
+        expect(page.locator(".ui-toast")).to_have_count(0)
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_leaving_with_no_style_changed_rewrites_nothing(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "1440")
+    rewrites = _rewrites(page)
+    try:
+        dialog = page.locator(_DIALOG)
+        dialog.get_by_role("button", name="Refresh taste").click()
+        dialog.get_by_role("radio", name="More").click()
+        expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
+        dialog.get_by_role("button", name="Back").click()
+        dialog.get_by_role("radio", name="About right").click()
+        expect(dialog.locator("#ck-title")).to_have_text("Gentle period comedy", timeout=3000)
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        page.wait_for_timeout(500)
+        assert rewrites == []
     finally:
         capture.close(page)
 

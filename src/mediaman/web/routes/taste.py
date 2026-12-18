@@ -36,6 +36,7 @@ from mediaman.services.openai.recommendations.styles import (
     KEY_PATTERN,
     POSTER_SIZE,
     Anchor,
+    Choice,
     read_choices,
     set_choice,
     slug,
@@ -53,6 +54,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     Offer,
     Stored,
     ask_update,
+    choices_moved,
     fill_anchors,
     lookup_due,
     make_portrait,
@@ -60,6 +62,7 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     person_styles,
     read_portrait,
     save_note,
+    taken_in,
     update_held,
     updating_by,
 )
@@ -71,6 +74,8 @@ from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import search_assist as assist
 from mediaman.web.repository.search_assist import user_id_of
 from mediaman.web.responses import not_found, rate_limited, respond_err, respond_ok
+from mediaman.web.routes.recommended.own import _run as _run_own_picks
+from mediaman.web.routes.recommended.own import my_refresh
 from mediaman.web.routes.search.assist import of_another
 
 logger = logging.getLogger(__name__)
@@ -91,24 +96,29 @@ def _has_history(conn: sqlite3.Connection, username: str, has_portrait: bool) ->
     return bool(marked_titles(conn, username, []))
 
 
-def _note_waits(stored: Stored) -> bool:
-    """Whether the person's note is newer than their portrait, so an update of it is owed."""
-    if not stored.note_at:
-        return False
-    if not stored.made_at:
+def _newer(at: str | None, than: str | None) -> bool:
+    later, earlier = parse_iso_strict_utc(at or ""), parse_iso_strict_utc(than or "")
+    return later is not None and earlier is not None and later > earlier
+
+
+def _update_owed(conn: sqlite3.Connection, username: str, stored: Stored) -> bool:
+    """Whether the person's note is newer than their portrait, or their choices of styles are
+    not those it was made from, so an update of it is owed."""
+    if stored.note_at and not stored.made_at:
         return True
-    noted, made = parse_iso_strict_utc(stored.note_at), parse_iso_strict_utc(stored.made_at)
-    return noted is not None and made is not None and noted > made
+    user_id = user_id_of(conn, username)
+    chosen = {c.key: c.choice for c in read_choices(conn, user_id)} if user_id is not None else {}
+    return _newer(stored.note_at, stored.made_at) or choices_moved(stored, chosen)
 
 
 def _update_state(
     conn: sqlite3.Connection, username: str, stored: Stored, now: datetime, key_ok: bool
 ) -> tuple[str | None, Held | None]:
     """Who began the new portrait of *username* being made, "scan" or "person"; when none is
-    and their note waits for one, why it waits and until when."""
+    and their note or their choices of styles wait for one, why it waits and until when."""
     if (by := updating_by(conn, username, now)) is not None:
         return by, None
-    if not _note_waits(stored):
+    if not _update_owed(conn, username, stored):
         return None, None
     if not key_ok:
         return None, Held("off")
@@ -125,7 +135,7 @@ def _updating(by: str | None, held: Held | None) -> dict[str, object]:
 
 
 def _style(
-    style: Lane | Offer, choices: dict[str, int], shares: dict[str, int] | None
+    style: Lane | Offer, choices: dict[str, Choice], taken: set[str], shares: dict[str, int] | None
 ) -> dict[str, object]:
     found = {a.title.casefold(): a for a in style.found}
     shown: dict[str, object] = {"key": style.key, "name": style.name}
@@ -137,7 +147,9 @@ def _style(
             # Only a lane that a portrait before this one did not have.
             "new": shares is not None and style.key not in shares,
         }
-    shown["choice"] = choices.get(style.key, 0)
+    chosen = choices.get(style.key)
+    shown["choice"] = chosen.choice if chosen else 0
+    shown["taken"] = style.key in taken
     shown["anchors"] = [
         found[t.casefold()].shown() if t.casefold() in found else {"title": t, "poster": None}
         for t in style.anchors
@@ -156,17 +168,16 @@ def taste_view(
     shown = None
     if portrait is not None and stored.made_at:
         user_id = user_id_of(conn, username)
-        choices = (
-            {c.key: c.choice for c in read_choices(conn, user_id)} if user_id is not None else {}
-        )
+        choices = {c.key: c for c in read_choices(conn, user_id)} if user_id is not None else {}
+        taken = taken_in(stored, choices)
         made = parse_iso_strict_utc(stored.made_at)
         shown = {
             "made_at": stored.made_at,
             "made_by": stored.made_by,
             "made": format_day_month(made, long_month=True) if made else "",
             "summary": portrait.summary,
-            "lanes": [_style(lane, choices, stored.prev_shares) for lane in portrait.lanes],
-            "offers": [_style(offer, choices, None) for offer in portrait.offers],
+            "lanes": [_style(lane, choices, taken, stored.prev_shares) for lane in portrait.lanes],
+            "offers": [_style(offer, choices, taken, None) for offer in portrait.offers],
             "avoid": list(portrait.avoid),
             "stretch": {"note": portrait.stretch, "appetite": portrait.appetite},
         }
@@ -278,14 +289,33 @@ def api_taste_seen(
     return respond_ok({"seen_made_at": body.made_at})
 
 
-def _run(db_path: str, secret_key: str, username: str, run_id: int) -> None:
+def _refresh_picks(conn: sqlite3.Connection, db_path: str, secret_key: str, username: str) -> None:
+    """Have the person's picks made again from their new portrait, by the waits and limits of
+    a refresh they asked for themselves; none when one may not start now."""
+    if not personal.has_enough_plays(conn, username):
+        user_id = user_id_of(conn, username)
+        if user_id is not None:
+            personal.own_picks_from_answers(conn, user_id, secret_key=secret_key)
+        return
+    if not my_refresh(conn, username, secret_key)["available"]:
+        return
+    run = user_picks.start_run(conn, username, "person", now_utc())
+    if isinstance(run, int):
+        _run_own_picks(db_path, secret_key, username, run)
+
+
+def _run(db_path: str, secret_key: str, username: str, run_id: int, *, picks: bool = False) -> None:
+    """Make the person's portrait as run *run_id*; with *picks*, their picks follow once it is
+    made."""
     conn = open_thread_connection(db_path)
     try:
-        make_portrait(conn, username, now_utc(), secret_key=secret_key, run_id=run_id)
+        made = make_portrait(conn, username, now_utc(), secret_key=secret_key, run_id=run_id)
+        if made and picks:
+            _refresh_picks(conn, db_path, secret_key, username)
     except OpenAIUnavailable:
         pass  # the client has said why in one line
-    except Exception:  # rationale: background job; their last portrait stays
-        logger.exception("Making a person's taste portrait failed")
+    except Exception:  # rationale: background job; their last portrait and picks stay
+        logger.exception("Making a person's taste portrait, or their picks from it, failed")
     finally:
         conn.close()
 
@@ -357,7 +387,8 @@ def api_taste_style_choice(
     key: StyleKey, body: _ChoiceBody, request: Request, username: str = Depends(get_current_user)
 ) -> JSONResponse:
     """Keep the person's More of (1) or Less of (-1) one of their styles; 0 clears it. It
-    takes effect in their next picks and answers, with no new portrait."""
+    counts in their next picks and answers at once; their portrait is made again from it when
+    they leave the check-in (POST /api/account/taste/rewrite)."""
     if not _STYLE_LIMITER.check(username):
         return rate_limited(refusal(_STYLE_LIMITER, username))
     conn = get_db()
@@ -370,6 +401,33 @@ def api_taste_style_choice(
         return not_found()
     set_choice(conn, user_id, key, style.name, style.anchors, body.choice, now_utc())
     return respond_ok({"key": key, "choice": body.choice})
+
+
+@router.post("/api/account/taste/rewrite")
+def api_taste_rewrite(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
+    """Have the person's portrait made again from the styles they chose in a check-in they
+    have just left, by the same waits as a changed note, and their picks again once it is made,
+    by the waits of a refresh of their own. Whether it is being made, and if not, why and until
+    when."""
+    conn = get_db()
+    user_id = user_id_of(conn, username)
+    refused = None if user_id is None else of_another(request, user_id, username)
+    if refused is not None:
+        return refused
+    if user_id is None or read_portrait(conn, username).portrait is None:
+        return not_found()
+    secret_key = request.app.state.config.secret_key
+    run_id = ask_update(conn, username, now_utc(), secret_key)
+    if isinstance(run_id, Held):
+        return respond_ok(_updating(None, run_id))
+    threading.Thread(
+        target=_run,
+        args=(request.app.state.db_path, secret_key, username, run_id),
+        kwargs={"picks": True},
+        name="taste-portrait",
+        daemon=True,
+    ).start()
+    return respond_ok(_updating("person", None))
 
 
 @router.post("/api/watch/picks/{pick_id}/opened")
