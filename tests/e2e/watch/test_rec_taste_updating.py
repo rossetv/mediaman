@@ -68,12 +68,19 @@ def test_the_line_under_recommended_says_the_taste_is_updating_until_it_is_made(
         refresh = line.locator("[data-own-refresh]")
         expect(refresh).to_have_attribute("aria-disabled", "true")
         expect(refresh).to_have_attribute("title", "Your taste is updating")
+        # Disabled looks disabled on a phone, where there is no hover to say it: dimmed, not-allowed.
+        look = "(n) => [getComputedStyle(n).opacity, getComputedStyle(n).cursor]"
+        assert refresh.evaluate(look) == ["0.55", "not-allowed"]
+        # No invitation to check in on a portrait that is being replaced.
+        expect(page.locator(".rec-strip")).to_be_hidden()
         page.evaluate("window.__same_page = true")
         before = rewrite["recommended"]
         rewrite["updating"] = False
         page.clock.fast_forward(5000)
         expect(line.locator(".rec-line__text")).not_to_have_text(_SAYS)
         expect(refresh).not_to_have_attribute("aria-disabled", "true")
+        assert refresh.evaluate(look)[0] == "1"
+        expect(page.locator(".rec-strip")).to_be_visible()
         # The picks are read again in this page, not a new one, and nothing is asked after.
         assert page.evaluate("window.__same_page") is True
         assert rewrite["recommended"] > before

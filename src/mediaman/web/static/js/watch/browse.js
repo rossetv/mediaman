@@ -411,6 +411,7 @@
       cooldown: ['i-clock-regular', 'Refresh in ' + left, 'In ' + left, 'Refresh my picks, available in ' + left] }[state];
     button.textContent = '';
     button.classList.toggle('is-busy', state === 'busy');
+    button.classList.toggle('is-held', state === 'taste');
     if (state === 'ready') button.removeAttribute('aria-disabled');
     else button.setAttribute('aria-disabled', 'true');
     if (state === 'taste') button.setAttribute('title', TASTE_UPDATING);
@@ -870,6 +871,11 @@
     }
   }
 
+  /* No invitation to check in on a portrait that is being replaced; it is back once that is done. */
+  function waitStrips() {
+    toArray(rec.section.querySelectorAll('.rec-strip')).forEach(function (n) { n.hidden = rec.payload.taste_updating === true; });
+  }
+
   function drawOwn() {
     var line = rec && rec.section.querySelector('.rec-line');
     if (!line) return;
@@ -893,6 +899,7 @@
     drawMaking(line, said, state === 'busy');
     line.classList.toggle('is-taste', state !== 'busy' && rec.payload.taste_updating === true);
     if (rec.payload.taste_updating === true) followTaste();
+    waitStrips();
     drawTaste(line);
     if (state === 'none') {
       var focused = button && document.activeElement === button;
@@ -1167,6 +1174,7 @@
       line.after(tasteStrip('learning', 'mediaman is still getting to know you.',
         'A few quick cards, about a minute, and your picks fit better.', 'Get to know you'));
     }
+    waitStrips();
   }
 
   /* The X: the moved portrait is kept as seen, so the strip and the profile's dot stay away; the

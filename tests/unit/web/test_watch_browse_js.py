@@ -849,3 +849,9 @@ def test_refresh_of_own_picks_waits_for_the_taste_update_and_is_back_when_it_end
         assert free["refresh"]["off"] is False
         assert free["refresh"]["title"] is None
         assert free["refresh"]["label"] == "Refresh my picks"
+
+
+def test_the_invitations_to_check_in_wait_while_the_taste_updates_and_return_after() -> None:
+    out = _run("tasteUpdatingStrips")
+    for kind in ("moved", "unknown"):
+        assert out[kind] == {"during": [True], "after": [False]}

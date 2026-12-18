@@ -148,6 +148,8 @@
 .row-tool[aria-expanded="true"] { background: var(--s3); color: var(--t1); }
 .row-tool[aria-expanded="true"] .row-tool__chev { transform: rotate(180deg); }
 .row-tool[aria-disabled="true"] { background: transparent; color: var(--t3); cursor: default; }
+/* Held back with no words to say so (Refresh while the taste updates): dimmed, as every held button is. */
+.row-tool--refresh.is-held[aria-disabled="true"] { background: var(--rgba-overlay-sm); color: var(--t2); opacity: .55; cursor: not-allowed; }
 /* An order a filter always comes in still reads as the order, at rest (Evicted: Most recent). */
 #watch-all-sort[aria-disabled="true"] { background: var(--rgba-overlay-sm); color: var(--t2); }
 /* Every face of Refresh is laid over the widest one, so it never changes width. */

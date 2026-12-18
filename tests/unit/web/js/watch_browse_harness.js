@@ -957,6 +957,24 @@ const scenarios = {
     return { atLoad, pressed, stillMaking, landed, quiet, idle, left, picks, late };
   },
 
+  // The invitations to check in wait while the portrait they would walk through is replaced, and are back after.
+  async tasteUpdatingStrips() {
+    const at = async (state) => {
+      let updating = true;
+      const p = load({ invite: { state }, checkin: true, routes: {
+        'GET /api/watch/recommended': () => Promise.resolve({ ...recommended({ mine: MINE.ready, items: OWN_ITEMS }), taste_updating: updating }),
+        'GET /api/account/taste/portrait': () => Promise.resolve({ ok: true, available: true, updating, portrait: { made_at: '2026-12-01T10:00:00+00:00', lanes: [] } }),
+      } });
+      await settle();
+      const strips = () => rec(p.doc).querySelectorAll('.rec-strip').map((n) => n.hidden === true);
+      const during = strips();
+      updating = false;
+      await tick(p);
+      return { during, after: strips() };
+    };
+    return { moved: await at('moved'), unknown: await at('unknown') };
+  },
+
   // Nothing is said, and nothing asked, when the AI is off, a person's taste is not being made, or what is asked fails.
   async tasteUpdatingEnds() {
     const at = async (portrait, opts = {}) => {
