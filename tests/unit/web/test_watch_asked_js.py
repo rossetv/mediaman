@@ -40,7 +40,11 @@ def test_each_title_here_says_how_it_came_and_what_is_on_its_way_is_one_line() -
     assert out["title"] == "You asked for these"
     assert out["line"] == "4 arrived this week · 1 earlier you haven’t started"
     # Arriving, downloading, looking and coming: six titles, said once, that open Downloading.
-    assert (out["way"], out["wayTo"]) == ("6 on their way, see Downloading", "/?dl=1")
+    assert (out["way"], out["wayTo"], out["wayOpens"]) == (
+        "6 on their way, see Downloading",
+        "/?dl=1",
+        True,
+    )
     # Its words are one part, so no gap falls before the colon.
     assert out["wayParts"] == ["", "6 on their way: Film 6, Film 7, Film 8 and more"]
     # What came before the week is set apart from what came in it.
