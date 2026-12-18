@@ -227,9 +227,10 @@ _DEVICE_ID_RE = re.compile(r"[0-9a-f]{32}")
 # As long as a mailed poster's signature (generate_poster_token's default) lasts.
 _MAIL_PICTURE_TTL_DAYS = 180
 
-# A TMDB picture's path ("/abc.jpg") or its image.tmdb.org address at any size.
+# A TMDB picture's path ("/abc.jpg"), its image.tmdb.org address at any size, or the app's own
+# address of it ("/api/watch/img/tmdb/w500/abc.jpg", as stored picks hold it).
 _TMDB_IMAGE_RE = re.compile(
-    r"(?:https://image\.tmdb\.org/t/p/[a-z0-9]{1,16})?/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))"
+    r"(?:(?:https://image\.tmdb\.org/t/p|/api/watch/img/tmdb|/api/img/tmdb)/[a-z0-9]{1,16})?/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))"
 )
 
 # Already-sent and pending keep links are rebuilt from these, so they must not change.

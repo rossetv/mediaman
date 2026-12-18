@@ -403,6 +403,26 @@ def test_someone_mediaman_does_not_know_is_asked_to_the_check_in_in_the_hero_s_p
     assert "Up next" not in html and "Recommended for you" not in html
 
 
+def _pills(html: str) -> list[tuple[str, str]]:
+    """Each button's cell colour and its link's text colour."""
+    return re.findall(
+        r'<td bgcolor="(#[0-9a-f]{6})"[^>]*border-radius:980px[^>]*><a [^>]*?color:(#[0-9a-f]{6})',
+        html,
+    )
+
+
+@pytest.mark.parametrize("invite", [False, True])
+def test_no_button_is_a_white_pill_with_black_text_that_a_dark_mail_app_would_blank(
+    invite: bool,
+) -> None:
+    html = _render(_week(invite=invite, up_next=() if invite else _week().up_next))
+
+    pills = _pills(html)
+    assert pills
+    assert ("#ffffff", "#000000") not in pills
+    assert ("#0071e3", "#ffffff") in pills
+
+
 def test_a_week_too_big_for_gmail_is_cut_to_fit_and_keeps_its_unsubscribe_link() -> None:
     long = "word " * 200
     poster = "https://example/" + "p" * 4000 + ".jpg"

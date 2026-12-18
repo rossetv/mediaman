@@ -298,3 +298,69 @@ def test_the_rating_icons_are_served_to_a_mail_reader_with_no_session(conn, secr
         answer = client.get(f"/static/mail/{name}")
         assert answer.status_code == 200, name
         assert answer.headers["content-type"] == "image/png"
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "/api/watch/img/tmdb/w500/own.jpg",
+        "/api/img/tmdb/w342/own.jpg",
+        "/own.jpg",
+        "https://image.tmdb.org/t/p/w300/own.jpg",
+    ],
+)
+def test_a_pick_s_poster_in_any_form_the_app_stores_is_signed_for_the_mail(
+    conn, secret_key, stored
+):
+    _own_pick(conn, stored)
+
+    (pick,) = _own_picks(conn, secret_key, SITE)
+
+    assert pick["poster_url"].startswith(f"{SITE}/api/img/tmdb/w342/own.jpg?sig=")
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "https://evil.example/api/watch/img/tmdb/w500/own.jpg",
+        "/api/watch/img/tmdb/w500/../own.jpg",
+        "/api/watch/img/tmdb/w500/own.jpg?sig=x",
+        "/api/watch/img/tmdb/w500/sub/own.jpg",
+        "/api/other/img/tmdb/w500/own.jpg",
+        "//evil.example/own.jpg",
+    ],
+)
+def test_a_pick_s_poster_that_is_no_tmdb_file_is_still_refused(conn, secret_key, stored):
+    _own_pick(conn, stored)
+
+    for site in (SITE, ""):
+        (pick,) = _own_picks(conn, secret_key, site)
+        assert pick["poster_url"] == ""
+
+
+def test_picks_with_a_poster_are_drawn_before_any_that_would_show_a_grey_tile(conn, secret_key):
+    insert_admin_user(conn, username="amy", role="viewer")
+    with conn:
+        conn.execute("UPDATE admin_users SET email = 'amy@example.com' WHERE username = 'amy'")
+    insert_settings(conn, ai_picks_per_person="6")
+    stored = [("Bare", ""), ("Foreign", "https://artworks.thetvdb.com/p.jpg")]
+    stored += [(f"P{n}", POSTER) for n in range(6)]
+    for n, (title, poster) in enumerate(stored, start=1):
+        insert_user_pick(conn, "amy", title=title, tmdb_id=n, poster_url=poster)
+
+    picks = _own_picks(conn, secret_key, SITE)
+
+    assert [p["title"] for p in picks] == [f"P{n}" for n in range(6)]
+
+
+def test_a_pick_with_no_poster_still_fills_a_place_no_other_pick_can(conn, secret_key):
+    insert_admin_user(conn, username="amy", role="viewer")
+    with conn:
+        conn.execute("UPDATE admin_users SET email = 'amy@example.com' WHERE username = 'amy'")
+    insert_settings(conn, ai_picks_per_person="6")
+    for n, (title, poster) in enumerate([("Bare", ""), ("A", POSTER)], start=1):
+        insert_user_pick(conn, "amy", title=title, tmdb_id=n, poster_url=poster)
+
+    picks = _own_picks(conn, secret_key, SITE)
+
+    assert [p["title"] for p in picks] == ["A", "Bare"]

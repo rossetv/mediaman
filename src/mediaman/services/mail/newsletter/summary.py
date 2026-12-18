@@ -34,7 +34,8 @@ def load_own_picks(
     They come from the person's pool, as Recommended shows it, less any title the library
     holds: none they rated or marked watched, and none already in a mail to that address
     (*mailed*, by lowercase address). As many as the admin's "Picks for each person" are
-    drawn, never more than MAIL_PICKS_MOST, newest first. A reason that names a title they
+    drawn, never more than MAIL_PICKS_MOST, newest first; picks with a poster come before any
+    without, which only fill what the others leave. A reason that names a title they
     rated down is left out, since it would give that as why.
     An address of nobody, or of more than one person, has none. A card holds neither the
     pick's id nor the titles that led to it: the email and its links can be passed on.
@@ -55,7 +56,12 @@ def load_own_picks(
             had = set((mailed or {}).get(email.lower(), ()))
             pool = [p for p in pool if (p["media_type"], p["tmdb_id"]) not in had]
             disliked = disliked_titles(conn, people[0]["username"])
-            found[email] = [_rec_item(p, None, base_url, secret_key) for p in pool[:shown]]
+            items = [_rec_item(p, None, base_url, secret_key) for p in pool]
+            # A grey tile only fills a place no pick with a poster can.
+            drawn = [i for i in items if i["poster_url"]] + [
+                i for i in items if not i["poster_url"]
+            ]
+            found[email] = drawn[:shown]
             for item in found[email]:
                 if item["reason"] and names_any(item["reason"], disliked):
                     item["reason"] = None
