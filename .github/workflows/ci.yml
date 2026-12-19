@@ -391,6 +391,12 @@ jobs:
     if: >-
       ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ${{ matrix.platform.runner }}
+
+    permissions:
+      contents: read
+      # Push the per-arch images to GitHub Container Registry.
+      packages: write
+
     strategy:
       fail-fast: false
       matrix:
@@ -409,12 +415,13 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
-      - name: Login to Docker Hub
+      - name: Login to GitHub Container Registry
         if: github.event_name == 'push'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build (PR validation)
         if: github.event_name == 'pull_request'
@@ -441,7 +448,7 @@ jobs:
           platforms: ${{ matrix.platform.target }}
           # Push the per-arch image by content digest only (no tag). The human
           # tags are attached to the merged manifest list in docker-merge.
-          outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/mediaman,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/rossetv/mediaman,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.platform.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.platform.arch }}
           provenance: false
@@ -476,6 +483,8 @@ jobs:
 
     permissions:
       contents: read
+      # Push the manifest list and its signature to GitHub Container Registry.
+      packages: write
       # Keyless signing: cosign swaps this job's GitHub OIDC token for a
       # short-lived Sigstore certificate. No other job can mint one.
       id-token: write
@@ -490,16 +499,17 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
-      - name: Login to Docker Hub
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create and push manifest list
         working-directory: ${{ runner.temp }}/digests
         run: |
-          repo="${{ secrets.DOCKERHUB_USERNAME }}/mediaman"
+          repo="ghcr.io/rossetv/mediaman"
           # Each file is named after a per-arch image digest; combine them into
           # one manifest list under both tags so `docker pull` auto-selects the
           # amd64 or arm64 variant per host.
@@ -510,7 +520,7 @@ jobs:
 
       - name: Inspect manifest
         run: |
-          docker buildx imagetools inspect "${{ secrets.DOCKERHUB_USERNAME }}/mediaman:sha-${{ github.sha }}"
+          docker buildx imagetools inspect "ghcr.io/rossetv/mediaman:sha-${{ github.sha }}"
 
       # Sign by digest, never by tag: a tag can be moved after signing, a
       # digest cannot. The sha- tag is unique to this commit, so it resolves
@@ -519,7 +529,7 @@ jobs:
       - name: Resolve manifest list digest
         id: manifest
         env:
-          REGISTRY_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/mediaman
+          REGISTRY_IMAGE: ghcr.io/rossetv/mediaman
         run: |
           digest="$(docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -r '.digest')"
           if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -538,6 +548,6 @@ jobs:
       # https://github.com/rossetv/mediaman/.github/workflows/ci.yml@refs/heads/main
       - name: Sign manifest list (keyless)
         env:
-          REGISTRY_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/mediaman
+          REGISTRY_IMAGE: ghcr.io/rossetv/mediaman
           DIGEST: ${{ steps.manifest.outputs.digest }}
         run: cosign sign --yes "${REGISTRY_IMAGE}@${DIGEST}"

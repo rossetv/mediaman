@@ -26,7 +26,7 @@ Make a folder for it, and in it a `docker-compose.yml`:
 ```yaml
 services:
   mediaman:
-    image: rossetv/mediaman
+    image: ghcr.io/rossetv/mediaman
     container_name: mediaman
     restart: unless-stopped
     ports:
@@ -132,9 +132,9 @@ If that folder already has a `.env`, rename it, and afterwards add back any othe
 
 ```bash
 key=$(docker exec mediaman sh -c 'k=$(printenv MEDIAMAN_SECRET_KEY); [ -n "$k" ] && echo "$k" || cat /data/secret.key') && [ -n "$key" ] && [ ! -e .env ] &&
-docker pull rossetv/mediaman &&
+docker pull ghcr.io/rossetv/mediaman &&
 docker stop mediaman &&
-docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman tar czf /backup/mediaman-data.tgz -C /data . &&
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup ghcr.io/rossetv/mediaman tar czf /backup/mediaman-data.tgz -C /data . &&
 docker rename mediaman mediaman-old &&
 (umask 077 && printf "MEDIAMAN_SECRET_KEY='%s'\n" "$key" > .env) &&
 docker compose up -d &&
@@ -155,7 +155,7 @@ docker rename mediaman-old mediaman
 If the new one had started, put the backup back now, with your own `/data` in place of `mediaman-data`:
 
 ```bash
-docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman sh -c 'rm -rf /data/* && tar xzf /backup/mediaman-data.tgz -C /data'
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup ghcr.io/rossetv/mediaman sh -c 'rm -rf /data/* && tar xzf /backup/mediaman-data.tgz -C /data'
 ```
 
 Then:
@@ -385,8 +385,8 @@ Everything is in the `mediaman-data` volume. Keep the key mediaman made (`/data/
 
 ```bash
 docker compose stop
-docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman tar czf /backup/mediaman-data.tgz --exclude=./secret.key -C /data .
-docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman tar czf /backup/mediaman-key.tgz -C /data ./secret.key
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup ghcr.io/rossetv/mediaman tar czf /backup/mediaman-data.tgz --exclude=./secret.key -C /data .
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup ghcr.io/rossetv/mediaman tar czf /backup/mediaman-key.tgz -C /data ./secret.key
 docker compose start
 ```
 
@@ -394,7 +394,7 @@ Move `mediaman-key.tgz` away from `mediaman-data.tgz`. To put both back, into a 
 
 ```bash
 docker compose down
-docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup rossetv/mediaman sh -c 'rm -rf /data/* && tar xzf /backup/mediaman-data.tgz -C /data && tar xzf /backup/mediaman-key.tgz -C /data'
+docker run --rm -u 0 -v mediaman-data:/data -v "$PWD":/backup ghcr.io/rossetv/mediaman sh -c 'rm -rf /data/* && tar xzf /backup/mediaman-data.tgz -C /data && tar xzf /backup/mediaman-key.tgz -C /data'
 docker compose up -d
 ```
 
@@ -406,7 +406,7 @@ To update, back up, then:
 docker compose pull && docker compose up -d
 ```
 
-There are no version numbers: `latest` is the newest build, and each one is also tagged `sha-` and its full commit. To go back, set `image: rossetv/mediaman:sha-<commit>`, put back both backup files from before the update, and run `docker compose up -d`.
+There are no version numbers: `latest` is the newest build, and each one is also tagged `sha-` and its full commit. To go back, set `image: ghcr.io/rossetv/mediaman:sha-<commit>`, put back both backup files from before the update, and run `docker compose up -d`.
 
 mediaman does not start on a database too old for it. The error names the image to start once, or the two to start in order, to bring it up to date; they are for amd64 only.
 
