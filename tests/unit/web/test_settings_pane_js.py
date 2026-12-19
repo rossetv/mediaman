@@ -21,6 +21,10 @@ def _run(scenario: str):
     return json.loads(result.stdout)
 
 
+def test_a_malformed_escape_in_the_pane_address_names_no_section() -> None:
+    assert _run("malformedAddress") == {"on": "overview"}
+
+
 def test_an_edit_stays_unsaved_across_sections_and_only_leaving_settings_asks() -> None:
     out = _run("acrossSections")
     assert out["gone"] == ["settings/integrations"]

@@ -357,6 +357,21 @@ def test_six_picks_are_drawn_in_full_and_the_rest_named_in_one_line() -> None:
     assert 'href="https://example/download/6"' not in html
 
 
+def test_one_pick_on_the_overflow_line_is_singular() -> None:
+    week = _week()
+    huge = "https://example/" + "p" * 200_000 + ".jpg"
+    html = _render(
+        replace(
+            week,
+            picks=week.picks[:1],
+            asked=(replace(week.asked[0], poster_url=huge),),
+        )
+    )
+
+    assert re.search(r"One pick for you:\s+<a[^>]*>Pick 0</a>\.", html)
+    assert "One picks for you" not in html
+
+
 def test_a_new_episode_leads_with_when_it_came_and_when_it_was_last_watched() -> None:
     html = _newsletter()
 

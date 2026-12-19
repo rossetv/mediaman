@@ -51,7 +51,7 @@
 
   // Only an address of this site: what an answer says is opened as a link.
   function safe(href) {
-    return typeof href === 'string' && href.charAt(0) === '/' && href.charAt(1) !== '/' && href.charAt(1) !== '\\' ? href : '';
+    return typeof href === 'string' && href.charAt(0) === '/' && href.charAt(1) !== '/' && href.charAt(1) !== '\\' && !/[\t\n\r]/.test(href) ? href : '';
   }
 
   function importing(item) {

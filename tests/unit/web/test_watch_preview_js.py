@@ -469,6 +469,13 @@ def test_a_trailer_leaves_no_timer_running_however_it_ends() -> None:
         assert left == 0
 
 
+def test_a_trailer_frame_loading_after_the_preview_stops_leaves_no_poll_running() -> None:
+    out = _run("trailerLoadAfterStop")
+    assert out["gone"] is True
+    assert out["started"] > 0
+    assert out["after"] == out["stopped"]
+
+
 def test_a_card_a_view_puts_under_a_mouse_at_rest_opens_nothing_until_it_moves() -> None:
     opened = [None, "Fieldwork"]
     assert _run("viewChanged") == {

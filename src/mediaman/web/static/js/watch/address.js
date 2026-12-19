@@ -221,7 +221,10 @@
     var m;
     var take = function (k) { var v = q.get(k); q.delete(k); return v; };
     var title = TITLE.exec(hash);
-    var ref = title && decodeURIComponent(title[1]);
+    var ref = null;
+    if (title) {
+      try { ref = decodeURIComponent(title[1]); } catch (e) { /* not a title */ }
+    }
     if (ref && titlePath(ref)) {
       path = titlePath(ref) + (title[2] && /^show-/.test(ref) ? '/season-' + title[2] : '');
       hash = '';

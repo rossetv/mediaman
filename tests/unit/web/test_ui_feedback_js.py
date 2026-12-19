@@ -202,6 +202,14 @@ def test_a_toast_held_hidden_waits_and_gets_its_full_time_once_shown() -> None:
     }
 
 
+def test_a_hidden_toast_has_its_timer_cancelled_until_shown_again() -> None:
+    assert _run("heldTimers") == {
+        "held": {"cancelled": True, "running": 0, "still": True, "stillAfter": True},
+        "waits": 8000,
+        "resumed": True,
+    }
+
+
 def test_the_toasts_that_stay_slide_to_their_new_place_and_a_leaving_one_fades_where_it_stood() -> (
     None
 ):

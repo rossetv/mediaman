@@ -142,6 +142,19 @@ const scenarios = {
     }
     return out;
   },
+  // A browser strips tabs and newlines from an address, so links and pictures with them are refused.
+  async unsafeHrefs() {
+    const bad = (id, extra) => item(id, 'downloading', { mine: true, asked_by: [], title_ref: null, href: '/\t/evil.example/x', poster_url: '/\n/evil.example/p.jpg', ...extra });
+    const answer = { hero: null, queue: [
+      bad('1'),
+      item('2', 'downloading', { mine: true, asked_by: [], title_ref: null, href: '/\r/evil.example/x', poster_url: '/api/poster/2?w=100' }),
+    ], upcoming: [], outage: '' };
+    const coming = { items: [{ title: 'Soon', kind: 'movie', date: '2026-12-04', season: null, episode: null, href: '/\t/evil.example/soon', poster_url: '/\n/evil.example/soon.jpg', mine: true, asked_by: [] }] };
+    const p = page({ answers: { '/api/downloads': answer, '/api/downloads/coming-up': coming } });
+    p.open(true);
+    await settle();
+    return p.groups().flatMap((g) => g.rows).map((r) => [r.top, r.href, r.poster]);
+  },
   // A download that waits for room, or has room made for it: amber, no bar, no fault; the disk only to an admin.
   async space() {
     const answer = { hero: null, queue: [

@@ -998,6 +998,12 @@ const scenarios = {
       .map((at) => [at, p.address.plain(at), p.address.path(p.address.plain(at))]);
   },
 
+  // A malformed percent escape in a title's hash is not a title.
+  async malformedHash() {
+    const p = open(makeTab('/#title=%E0%A4%A'));
+    return { at: p.at(), took: p.took() };
+  },
+
   // An old ?/# link opens as before, then the bar shows its path, with no entry of its own.
   async oldLinks() {
     return ['/?all=movies#title=movie-1', '/#storage-reclaimable', '/?q=heat', '/?genre=action&type=movie', '/?you=history&h=user%3D4'].map((at) => {

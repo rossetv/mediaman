@@ -321,12 +321,16 @@
     requestAnimationFrame(function () { node.classList.add('is-visible'); });
     var duration = opts.duration || (action ? 8000 : 4000);
     var runs = 0; // only the newest wait expires it
+    var timer = null;
     function run(ms) {
       var mine = ++runs;
-      if (!held) setTimeout(function () { if (mine === runs) expire(); }, ms);
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      if (!held) timer = setTimeout(function () { timer = null; if (mine === runs) expire(); }, ms);
     }
     if (!close) restarts.set(node, function (ms) { if (ms) duration = ms; run(duration); });
     function expire() {
+      if (held) return;
       // Never take the button away from someone about to press it, nor an
       // error from under the pointer of someone reading it. A touch screen's
       // sticky :hover after a tap does not count as a pointer.

@@ -17,6 +17,10 @@ def _run(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
+def test_a_malformed_title_hash_opens_nothing_and_does_not_throw() -> None:
+    assert _run("malformedHash") == {"at": "/#title=%E0%A4%A", "took": []}
+
+
 def test_back_closes_what_is_open_from_the_top_and_forward_opens_it_again() -> None:
     out = _run("nestedBackAndForward")
     assert (out["pushed"], out["top"]) == ([], "trailer")

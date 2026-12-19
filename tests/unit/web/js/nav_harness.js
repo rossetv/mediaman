@@ -704,6 +704,31 @@ const scenarios = {
     out.after = { kind: kind(), on: p.$('slot').classList.contains('is-on') };
     return out;
   },
+  // A link or poster with a tab or newline in it is refused, since a browser would strip the character.
+  unsafeReady() {
+    let tell;
+    const p = page(false, { subscribe(fn) { tell = fn; } });
+    p.win.setTimeout = () => {};
+    const toasts = [];
+    p.win.UIFeedback = {
+      toast: (msg, opts) => {
+        const node = build(p.doc, ['div', { class: 'ui-toast' }, ['span', { class: 'ui-toast__msg' }, msg], ['button', { class: 'ui-toast__action' }, opts.action.label]]);
+        toasts.push({ opts, node });
+        return node;
+      },
+      dismiss() {},
+    };
+    const went = [];
+    p.win.location.assign = (url) => went.push(url);
+    const film = (state) => ({ key: 'a', state, mine: true, title: 'Dune', href: '/\t/evil.example/x', poster_url: '/\n/evil.example/p.jpg', percent: 90, playable: true });
+    const at = (items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+    at([film('downloading')]);
+    at([film('ready')]);
+    const poster = toasts[0].node.querySelector('.ui-toast__poster');
+    toasts[0].opts.action.onClick();
+    p.click('chip-play');
+    return { poster: poster ? poster.src : null, went: went.slice() };
+  },
   // A viewer's chip goes with the last of their downloads, and would take the open panel with it:
   // it stays while the panel is open and goes once the panel is closed.
   readyPanelOpen() {
