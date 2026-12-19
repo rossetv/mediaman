@@ -6,13 +6,13 @@ import time
 
 import pytest
 
-from mediaman.services.rate_limit import (
+from mediaman.platform.rate_limit import (
     RateLimiter,
     get_client_ip,
     trusted_proxies,
 )
-from mediaman.services.rate_limit import ip_resolver as ip_resolver_module
-from mediaman.services.rate_limit.ip_resolver import (
+from mediaman.platform.rate_limit import ip_resolver as ip_resolver_module
+from mediaman.platform.rate_limit.ip_resolver import (
     clear_cache,
     cloudflare_proxies,
 )
@@ -59,7 +59,7 @@ class TestRateLimiter:
         assert limiter.check("2001:db8:1234:5678::ffff") is False
 
     def test_resets_after_window(self, monkeypatch):
-        from mediaman.services.rate_limit import limiters as _limiters
+        from mediaman.platform.rate_limit import limiters as _limiters
 
         fake_now = [1000.0]
         monkeypatch.setattr(_limiters.time, "monotonic", lambda: fake_now[0])
@@ -95,7 +95,7 @@ class TestRateLimiterEviction:
 
     def test_lru_bucket_evicted_when_cap_hit(self, monkeypatch):
         """Filling beyond _MAX_BUCKETS evicts the LEAST-recently-used bucket."""
-        from mediaman.services.rate_limit import limiters as limiters_module
+        from mediaman.platform.rate_limit import limiters as limiters_module
 
         monkeypatch.setattr(limiters_module, "_MAX_BUCKETS", 3)
         limiter = RateLimiter(max_attempts=10, window_seconds=60)
@@ -113,7 +113,7 @@ class TestRateLimiterEviction:
 
     def test_recent_access_promotes_bucket(self, monkeypatch):
         """A bucket touched most recently must NOT be the next eviction target."""
-        from mediaman.services.rate_limit import limiters as limiters_module
+        from mediaman.platform.rate_limit import limiters as limiters_module
 
         monkeypatch.setattr(limiters_module, "_MAX_BUCKETS", 3)
         limiter = RateLimiter(max_attempts=10, window_seconds=60)
@@ -137,7 +137,7 @@ class TestRateLimiterEviction:
         The old code evicted AFTER inserting, so len could reach _MAX_BUCKETS+1
         transiently. The fixed code evicts BEFORE inserting a new key.
         """
-        from mediaman.services.rate_limit import limiters as limiters_module
+        from mediaman.platform.rate_limit import limiters as limiters_module
 
         cap = 3
         monkeypatch.setattr(limiters_module, "_MAX_BUCKETS", cap)

@@ -10,8 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.crypto import generate_poll_token
-from mediaman.db import init_db, set_connection
+from mediaman.platform.crypto import generate_poll_token
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web.routes.download import reset_download_caches
 from mediaman.web.routes.download import router as download_router
 

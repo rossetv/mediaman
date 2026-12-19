@@ -8,9 +8,9 @@ import sys
 import pytest
 from cryptography.exceptions import InvalidTag
 
-from mediaman import rotate_key
-from mediaman.crypto import decrypt_value, encrypt_value, is_canary_valid
-from mediaman.db import init_db
+from mediaman.cli import rotate_key
+from mediaman.platform.crypto import decrypt_value, encrypt_value, is_canary_valid
+from mediaman.platform.db import init_db
 
 # Random-looking keys: a patterned one is warned of, and the warning would land in stderr.
 OLD_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"

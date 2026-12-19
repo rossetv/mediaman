@@ -7,19 +7,19 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.db import set_connection
-from mediaman.main import create_app
-from mediaman.services.rate_limit import reset_all_limiters
-from mediaman.web.auth.login_lockout import reauth_key, record_failure
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth.login_lockout import reauth_key, record_failure
+from mediaman.domain.auth.password_hash import (
     change_password,
     delete_user,
     set_must_change_password,
     verify_password,
 )
-from mediaman.web.auth.password_hash._change_password import password_changed_at
-from mediaman.web.auth.password_policy import password_issues
-from mediaman.web.auth.session_store import create_session, list_sessions_for, validate_session
+from mediaman.domain.auth.password_hash._change_password import password_changed_at
+from mediaman.domain.auth.password_policy import password_issues
+from mediaman.domain.auth.session_store import create_session, list_sessions_for, validate_session
+from mediaman.main import create_app
+from mediaman.platform.db import set_connection
+from mediaman.platform.rate_limit import reset_all_limiters
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import tv as tvs
 from mediaman.web.routes.users.passwords import rules_of

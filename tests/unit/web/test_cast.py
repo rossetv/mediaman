@@ -18,41 +18,41 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from mediaman.config import Config
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.main import create_app
-from mediaman.services.cast import tickets
-from mediaman.services.cast.tickets import TICKET_SECONDS, TicketStore
-from mediaman.services.cast.tracks import Pick
-from mediaman.services.media_meta import plex_stream, subtitle_files
-from mediaman.services.media_meta.plex_stream import (
-    IDLE_TIMEOUT_SECONDS,
-    TV_IDLE_TIMEOUT_SECONDS,
-    StreamInfo,
-    StreamManager,
-)
-from mediaman.services.media_meta.plex_watch import (
-    PlexEpisode,
-    PlexItemNotFound,
-    PlexUnavailable,
-    PlexWatch,
-)
-from mediaman.services.rate_limit import limiters
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.password_hash import (
     change_password,
     create_user,
     delete_user,
     reset_password,
     set_must_change_password,
 )
-from mediaman.web.auth.session_store import (
+from mediaman.domain.auth.session_store import (
     create_session,
     destroy_all_sessions_for,
     destroy_session,
     end_other_session,
 )
-from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
+from mediaman.domain.auth.session_store._writes import _cleanup_expired_with_commit
+from mediaman.domain.library.metadata import plex_stream, subtitle_files
+from mediaman.domain.library.metadata.plex_stream import (
+    IDLE_TIMEOUT_SECONDS,
+    TV_IDLE_TIMEOUT_SECONDS,
+    StreamInfo,
+    StreamManager,
+)
+from mediaman.domain.library.metadata.plex_watch import (
+    PlexEpisode,
+    PlexItemNotFound,
+    PlexUnavailable,
+    PlexWatch,
+)
+from mediaman.domain.tv.cast import tickets
+from mediaman.domain.tv.cast.tickets import TICKET_SECONDS, TicketStore
+from mediaman.domain.tv.cast.tracks import Pick
+from mediaman.main import create_app
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import limiters
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware import viewer_guard
 from mediaman.web.repository import track_choices
@@ -62,7 +62,7 @@ from mediaman.web.routes import cast
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.watch import stream_api
 from mediaman.web.routes.watch.stream_api import save_tv_place
-from tests.unit.services.media_meta.test_subtitle_files import _fake, tiny_mkv
+from tests.unit.domain.library.metadata.test_subtitle_files import _fake, tiny_mkv
 
 PLEX_URL = "http://plex-lan.example.test:32400"
 TOKEN = "tok-Cq52-only-in-tests"

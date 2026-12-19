@@ -17,13 +17,10 @@ from fastapi.testclient import TestClient
 from starlette.responses import Response
 
 import mediaman.web
-from mediaman.crypto import tokens
-from mediaman.db import init_db
-from mediaman.web import register_security_middleware
-from mediaman.web.auth import login_lockout
-from mediaman.web.auth.login_lockout import admin_unlock, login_device_key
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth import login_lockout
+from mediaman.domain.auth.login_lockout import admin_unlock, login_device_key
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import (
     _authenticate,
     authenticate,
     change_password,
@@ -31,8 +28,11 @@ from mediaman.web.auth.password_hash import (
     delete_user,
     reset_password,
 )
-from mediaman.web.auth.reauth import verify_reauth_password
-from mediaman.web.auth.session_store import create_session, destroy_session
+from mediaman.domain.auth.reauth import verify_reauth_password
+from mediaman.domain.auth.session_store import create_session, destroy_session
+from mediaman.platform.crypto import tokens
+from mediaman.platform.db import init_db
+from mediaman.web import register_security_middleware
 from mediaman.web.cookies import (
     HOST_DEVICE_COOKIE,
     HOST_SESSION_COOKIE,

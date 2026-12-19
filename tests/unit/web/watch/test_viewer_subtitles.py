@@ -7,8 +7,8 @@ from __future__ import annotations
 import pytest
 
 from mediaman.config import Config
-from mediaman.db import set_connection
 from mediaman.main import create_app
+from mediaman.platform.db import set_connection
 from tests.unit.web.watch.test_watch_stream_api import PLEX_URL, TOKEN, clock, plex  # noqa: F401
 from tests.unit.web.watch.test_watch_text_subtitles import (  # noqa: F401
     AUDIO,

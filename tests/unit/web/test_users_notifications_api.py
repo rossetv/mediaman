@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.mail.choices import email_prompt_done, user_choices
-from mediaman.web.auth._token_hashing import hash_token
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.mail.choices import email_prompt_done, user_choices
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import notifications
 from mediaman.web.routes.users import router as users_router
@@ -61,7 +61,7 @@ def test_signed_out_gets_nothing(app_factory, conn):
 
 
 def test_the_email_prompt_answered_is_marked_for_this_session_only(client, conn):
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.session_store import create_session
 
     other = create_session(conn, "amy")
 
@@ -91,7 +91,7 @@ def test_a_viewer_reaches_their_own_choices(guarded_app, conn, viewer_client, me
 
 
 def test_an_admin_sees_each_users_choices_in_the_user_list(client, conn):
-    from mediaman.services.mail.choices import set_choices
+    from mediaman.domain.mail.choices import set_choices
 
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, created_at, role)"

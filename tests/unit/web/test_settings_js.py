@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.app import _TEMPLATE_DIR
 from mediaman.web.bundles import BUNDLES
 from mediaman.web.models.settings import SettingsUpdate
 from tests.helpers.node_batch import run_node
@@ -1552,7 +1552,7 @@ def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_t
 
 
 def test_a_size_reads_as_the_server_says_it() -> None:
-    from mediaman.core.format import format_bytes
+    from mediaman.shared.format import format_bytes
 
     sizes = [
         512,

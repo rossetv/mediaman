@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.services.arr import ArrError
+from mediaman.domain.acquisition import ArrError
 from tests.helpers.factories import insert_suggestion
 from tests.unit.web.test_recommended_api import _make_rec_app
 from tests.unit.web.test_search_download_rate_limit import (  # noqa: F401

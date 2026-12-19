@@ -13,9 +13,9 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman
-from mediaman.core.time import now_utc
-from mediaman.services.watch_catalog import _title_meta
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.catalog import _title_meta
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import pages
 from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings

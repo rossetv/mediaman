@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from mediaman.services import watch_catalog
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.routes import keep, library_api
 from mediaman.web.routes.download import status, submit
 from mediaman.web.routes.library_api import delete, redownload

@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.web.auth.password_hash import get_user_email, set_user_email
+from mediaman.domain.auth.password_hash import get_user_email, set_user_email
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,
     _PASSWORD_CHANGE_LIMITER,
@@ -148,7 +148,7 @@ class TestPatchOwnEmail:
     ):
         from datetime import timedelta
 
-        from mediaman.web.auth.reauth import reauth_window_seconds
+        from mediaman.domain.auth.reauth import reauth_window_seconds
 
         app = _app(app_factory, conn)
         client = authed_client(app, conn, with_reauth=True)
@@ -159,7 +159,7 @@ class TestPatchOwnEmail:
         assert get_user_email(conn, "admin") is None
 
     def test_unauthenticated_returns_401(self, app_factory, conn):
-        from mediaman.web.auth.password_hash import create_user
+        from mediaman.domain.auth.password_hash import create_user
 
         create_user(conn, "admin", "password1234", enforce_policy=False)
         app = _app(app_factory, conn)

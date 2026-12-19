@@ -13,17 +13,17 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman.web
-from mediaman.core.time import now_utc
-from mediaman.db import init_db
-from mediaman.web.auth import login_lockout
-from mediaman.web.auth.login_lockout import admin_unlock, login_account_key, take_login_turn
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth import login_lockout
+from mediaman.domain.auth.login_lockout import admin_unlock, login_account_key, take_login_turn
+from mediaman.domain.auth.password_hash import (
     _authenticate,
     change_password,
     create_user,
     delete_user,
 )
-from mediaman.web.auth.reauth import verify_reauth_password
+from mediaman.domain.auth.reauth import verify_reauth_password
+from mediaman.platform.db import init_db
+from mediaman.shared.time import now_utc
 from mediaman.web.routes.auth import router as auth_router
 
 _PASSWORD = "correct horse battery 1"

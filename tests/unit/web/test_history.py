@@ -11,14 +11,14 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.core.audit import log_audit, security_event
-from mediaman.scanner.repository.audit import (
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.scanner.repository.audit import (
     AuditRow,
     fetch_media_audit_rows,
     fetch_security_audit_rows,
 )
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.shared.audit import log_audit, security_event
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.history import GROUPS
 from mediaman.web.routes.history import _PER_PAGE_DEFAULT, _PER_PAGE_MAX, ACTION_BADGE_CLASS
@@ -321,7 +321,7 @@ class TestAuditRowShape:
         assert row.detail == "hello"
 
     def test_security_audit_rows_return_audit_rows(self, conn):
-        from mediaman.core.audit import security_event
+        from mediaman.shared.audit import security_event
 
         security_event(conn, event="settings.write", actor="admin", ip="127.0.0.1", detail="d")
         rows = fetch_security_audit_rows(conn, page=1, per_page=25)
@@ -342,7 +342,7 @@ class TestSecurityTitleHoist:
     def test_security_title_does_not_pull_quoted_string_from_detail(
         self, app_factory, authed_client, conn
     ):
-        from mediaman.core.audit import security_event
+        from mediaman.shared.audit import security_event
 
         app = app_factory(history_router, conn=conn)
         client = authed_client(app, conn)
@@ -554,7 +554,7 @@ class TestHistoryFilterButtons:
 def test_a_library_left_out_is_named_with_what_to_check(
     app_factory, authed_client, conn, reason, summary
 ):
-    from mediaman.scanner.runner import _audit_left_out
+    from mediaman.domain.library.scanner.runner import _audit_left_out
 
     _audit_left_out(conn, "k", {"1": reason}, {"1": "kids' films / shorts"})
     client = authed_client(app_factory(history_router, conn=conn), conn)
@@ -598,7 +598,7 @@ def test_what_a_fault_needs_is_not_cut():
 
 
 def test_a_long_library_name_is_whole_in_the_details(app_factory, authed_client, conn):
-    from mediaman.scanner.runner import _audit_left_out
+    from mediaman.domain.library.scanner.runner import _audit_left_out
 
     name = "Very long name " * 40
     _audit_left_out(conn, "k", {"1": "Plex failed to answer for it"}, {"1": name})
@@ -615,7 +615,7 @@ def test_a_long_library_name_is_whole_in_the_details(app_factory, authed_client,
 
 
 def test_history_delete_root_prefix_matches_the_scanner_writer():
-    from mediaman.scanner.deletions import _FOLDER_AUDIT_ID
+    from mediaman.domain.library.scanner.deletions import _FOLDER_AUDIT_ID
     from mediaman.web.history_text import DELETE_ROOT_PREFIX
 
     assert DELETE_ROOT_PREFIX == _FOLDER_AUDIT_ID
@@ -692,7 +692,7 @@ class TestHistoryBadgesAndSecurityRows:
     def test_security_rows_show_readable_label_and_no_raw_json(
         self, app_factory, authed_client, conn
     ):
-        from mediaman.core.audit import security_event
+        from mediaman.shared.audit import security_event
 
         security_event(
             conn, event="login.success", actor="admin", ip="10.0.0.1", detail={"ua_hash": "abc123"}
@@ -712,7 +712,7 @@ class TestHistoryBadgesAndSecurityRows:
     def test_security_row_with_spaced_actor_and_unlabelled_event(
         self, app_factory, authed_client, conn
     ):
-        from mediaman.core.audit import security_event
+        from mediaman.shared.audit import security_event
 
         security_event(conn, event="aes.canary_failed", actor="Jane Doe", ip="10.0.0.2")
         html = self._page(app_factory, authed_client, conn)

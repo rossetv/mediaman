@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from mediaman import app_factory
-from mediaman.app_factory import _RevalidatedStaticFiles, _static_version, create_app
+from mediaman import app as app_factory
+from mediaman.app import _RevalidatedStaticFiles, _static_version, create_app
 
 _FILE = "/static/css/_base.css"
 

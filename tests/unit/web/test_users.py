@@ -5,12 +5,12 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.avatars.drawn import default_choice
-from mediaman.services.plex_link import repository as plex_links
-from mediaman.services.plex_link.plex_tv import PlexIdentity
-from mediaman.web.auth.password_hash import authenticate, create_user
-from mediaman.web.auth.reauth import grant_recent_reauth, has_recent_reauth
-from mediaman.web.auth.session_store import create_session, list_sessions_for, validate_session
+from mediaman.domain.auth.password_hash import authenticate, create_user
+from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
+from mediaman.domain.auth.session_store import create_session, list_sessions_for, validate_session
+from mediaman.domain.avatars.drawn import default_choice
+from mediaman.domain.library.plex_link import repository as plex_links
+from mediaman.domain.library.plex_link.plex_tv import PlexIdentity
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.avatars import avatar_url, find_user_id, set_drawn
 from mediaman.web.routes.users import (
@@ -199,7 +199,7 @@ class TestDeleteUser:
         """A ticket older than the reauth window must not authorise delete."""
         from datetime import timedelta
 
-        from mediaman.web.auth.reauth import reauth_window_seconds
+        from mediaman.domain.auth.reauth import reauth_window_seconds
 
         app = _app(app_factory, conn)
         client = authed_client(app, conn, with_reauth=True)

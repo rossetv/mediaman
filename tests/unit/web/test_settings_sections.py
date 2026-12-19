@@ -10,10 +10,10 @@ import pytest
 from fastapi.responses import JSONResponse
 from jinja2 import Environment, FileSystemLoader
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.services.rate_limit import limiters
-from mediaman.services.rate_limit.instances import SETTINGS_WRITE_LIMITER
-from mediaman.web.auth.reauth import grant_recent_reauth, revoke_reauth
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
+from mediaman.platform.rate_limit import limiters
+from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS

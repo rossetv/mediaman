@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.recommended import api as _rec_api
 from tests.helpers.factories import insert_suggestion, insert_user_pick
@@ -42,8 +42,8 @@ def app(db_path, secret_key):
 
 @pytest.fixture
 def authed_client(app):
-    from mediaman.web.auth.password_hash import create_user
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.password_hash import create_user
+    from mediaman.domain.auth.session_store import create_session
 
     conn = app.state.db
     create_user(conn, "testadmin", "testpass123", enforce_policy=False)
@@ -56,7 +56,7 @@ def authed_client(app):
 
 class TestNoSharedRefresh:
     def test_shared_picks_cannot_be_asked_for(self, authed_client, app):
-        with patch("mediaman.services.ai.call.ask") as ask:
+        with patch("mediaman.domain.ai.call.ask") as ask:
             made = authed_client.post("/api/recommended/refresh")
             status = authed_client.get("/api/recommended/refresh/status")
         assert made.status_code in (404, 405) and status.status_code in (404, 405)
@@ -90,7 +90,7 @@ class TestDownloadActionRateLimit:
 
         max_in_window = _rec_api._DOWNLOAD_ACTION_LIMITER._max_attempts
 
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         mock_radarr = MagicMock()
         mock_radarr.get_movie_by_tmdb.return_value = None
@@ -153,8 +153,8 @@ class TestNoShareLinks:
         )
 
         with (
-            patch("mediaman.services.arr.build.build_radarr_from_db", return_value=None),
-            patch("mediaman.services.arr.build.build_sonarr_from_db", return_value=None),
+            patch("mediaman.domain.acquisition.build.build_radarr_from_db", return_value=None),
+            patch("mediaman.domain.acquisition.build.build_sonarr_from_db", return_value=None),
         ):
             page = authed_client.get("/watch")
             recs = authed_client.get("/api/watch/recommended")
@@ -294,7 +294,7 @@ class TestDownloadRecommendationSuccess:
         treat the conflict properly instead of silently logging a
         success.
         """
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         conn = app.state.db
         rec_id = self._insert_movie_suggestion(conn)
@@ -322,7 +322,7 @@ class TestDownloadRecommendationSuccess:
         treat the conflict properly instead of silently logging a
         success.
         """
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         conn = app.state.db
         rec_id = self._insert_tv_suggestion(conn)

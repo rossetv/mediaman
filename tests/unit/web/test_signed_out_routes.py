@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.db import set_connection
 from mediaman.main import create_app
+from mediaman.platform.db import set_connection
 from tests.unit.web.test_viewer_route_enumeration import _ORIGIN, _concrete, _routes
 
 #: Routes that answer without a session: probes, the sign-in page, a signed link or a

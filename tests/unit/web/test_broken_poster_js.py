@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from mediaman.services.infra import disk_cache
+from mediaman.platform.storage import disk_cache
 from mediaman.web.routes.watch import image_api
 
 HARNESS = Path(__file__).parent / "js" / "broken_poster_harness.js"

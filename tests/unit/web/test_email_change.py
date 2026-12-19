@@ -15,13 +15,13 @@ from urllib.parse import unquote
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.time import now_utc
-from mediaman.crypto import generate_email_change_token
-from mediaman.db import set_connection
+from mediaman.domain.auth.password_hash import create_user, get_user_email, set_user_email
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.session_store import create_session
 from mediaman.main import create_app
-from mediaman.web.auth.password_hash import create_user, get_user_email, set_user_email
-from mediaman.web.auth.reauth import grant_recent_reauth
-from mediaman.web.auth.session_store import create_session
+from mediaman.platform.crypto import generate_email_change_token
+from mediaman.platform.db import set_connection
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import _USER_MGMT_LIMITER
 from mediaman.web.routes.users import email_change as route

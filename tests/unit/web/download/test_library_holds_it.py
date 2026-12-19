@@ -8,11 +8,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.core.time import now_utc
-from mediaman.services.downloads import strip
-from mediaman.services.downloads.download_queue import _reset_previous_queue
-from mediaman.services.watch_catalog import ArrView, LibraryIndex, clear_library_index, invalidate
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import strip
+from mediaman.domain.downloads.queue import _reset_previous_queue
+from mediaman.domain.library.catalog import ArrView, LibraryIndex, clear_library_index, invalidate
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download.status import _radarr_status
 from mediaman.web.routes.downloads import router as downloads_router
@@ -44,10 +44,10 @@ def services(monkeypatch):
     built = {"radarr": radarr, "sonarr": sonarr}
     for name in ("radarr", "sonarr"):
         monkeypatch.setattr(
-            f"mediaman.services.arr.build.build_{name}_from_db", lambda *a, name=name: built[name]
+            f"mediaman.domain.acquisition.build.build_{name}_from_db", lambda *a, name=name: built[name]
         )
     monkeypatch.setattr(
-        "mediaman.services.downloads.download_queue.build_nzbget_from_db", lambda *a: nzbget
+        "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: nzbget
     )
     monkeypatch.setattr(
         "mediaman.web.routes.download.status.build_radarr_from_db", lambda *a: radarr
@@ -144,7 +144,7 @@ def test_a_film_held_by_title_from_another_year_is_not_the_one_downloaded(
     )
     told = {("movie", 12): {"year": 2024}}
     monkeypatch.setattr(
-        "mediaman.services.watch_catalog.held_details", lambda kind, n: told.get((kind, n))
+        "mediaman.domain.library.catalog.held_details", lambda kind, n: told.get((kind, n))
     )
     _done(conn, "radarr:Dry Harbour#12", "Dry Harbour", "movie", now_utc())
 
@@ -261,7 +261,7 @@ def test_a_film_added_in_radarr_is_dated_by_its_year_on_the_page_too(
         file_path="/media/movies/Dry Harbour (1990)/Dry Harbour.mkv",
     )
     services[0].get_movies.return_value = [{"id": 3, "tmdbId": 12, "year": 2024, "hasFile": True}]
-    monkeypatch.setattr("mediaman.services.watch_catalog.held_details", lambda kind, n: None)
+    monkeypatch.setattr("mediaman.domain.library.catalog.held_details", lambda kind, n: None)
     _done(conn, "radarr:Dry Harbour#12", "Dry Harbour", "movie", now_utc())
 
     page = [r["readiness"] for r in client.get("/api/downloads").json()["recent"]]
@@ -316,7 +316,7 @@ def test_the_mailed_page_does_not_take_a_remake_in_the_library_for_the_film(
         file_path="/media/movies/Hollow Tide (2024)/Hollow Tide.mkv",
     )
     monkeypatch.setattr(
-        "mediaman.services.watch_catalog.held_details", lambda kind, n: {"year": 2024}
+        "mediaman.domain.library.catalog.held_details", lambda kind, n: {"year": 2024}
     )
 
     assert _mailed_page_state(conn, monkeypatch, radarr_year=2010) == "queued"

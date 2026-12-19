@@ -13,18 +13,18 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from mediaman.core.time import now_utc
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.ai import call as ai_call
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.recommendations import mix, personal, prompts
-from mediaman.services.openai.recommendations.taste import read_taste
-from mediaman.services.openai.search_assist import answers, phrases, tonight
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.watch_catalog import _arr, _discover, _library, _title_meta
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.ai import call as ai_call
+from mediaman.domain.ai import client as openai_client
+from mediaman.domain.ai.picks import mix, personal, prompts
+from mediaman.domain.ai.picks.taste import read_taste
+from mediaman.domain.ai.search import answers, phrases, tonight
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import catalog as catalog
+from mediaman.domain.library.catalog import _arr, _discover, _library, _title_meta
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import search_assist as repo
 from mediaman.web.repository.seen_titles import person_marks
@@ -949,7 +949,7 @@ class TestRuns:
         assert status["status"] == "running"
 
     def test_startup_closes_the_runs_an_earlier_process_left_open(self, conn, monkeypatch):
-        from mediaman import app_factory
+        from mediaman import app as app_factory
 
         # The delete-intent sweep, on a thread of its own, is not this test's.
         monkeypatch.setattr(
@@ -1677,7 +1677,7 @@ class TestPausedByTheBudget:
     def test_a_cap_reached_during_the_run_ends_it_paused(self, amy, monkeypatch):
         from datetime import date
 
-        from mediaman.services.ai.budget import AIPaused
+        from mediaman.domain.ai.budget import AIPaused
 
         def stopped(*_a, **_k):
             raise AIPaused(date(2027, 1, 1))

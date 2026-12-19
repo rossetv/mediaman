@@ -9,13 +9,13 @@ import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import create_app
-from mediaman.db import set_connection
-from mediaman.services.mail.choices import mark_email_prompt_done
+from mediaman.app import create_app
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.email_change import start_email_change
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.mail.choices import mark_email_prompt_done
+from mediaman.platform.db import set_connection
 from mediaman.web import template_context
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.email_change import start_email_change
-from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.avatars import avatar_url
 from mediaman.web.template_context import signed_in_avatar

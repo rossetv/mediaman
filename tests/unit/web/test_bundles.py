@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import _STATIC_DIR, create_app
-from mediaman.db import set_connection
-from mediaman.web.auth.password_hash import create_user
+from mediaman.app import _STATIC_DIR, create_app
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.platform.db import set_connection
 from mediaman.web.bundles import BUNDLES, build_bundles
 from tests.helpers.assets import loaded_files
 

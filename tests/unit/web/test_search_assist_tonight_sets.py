@@ -5,7 +5,7 @@ all that fits, and no title from outside the library that is already on its way 
 
 from __future__ import annotations
 
-from mediaman.services import watch_catalog as catalog
+from mediaman.domain.library import catalog as catalog
 from mediaman.web.routes.search import assist
 from tests.helpers.factories import insert_media_item
 from tests.unit.web.test_search_assist import (  # noqa: F401  (fixtures)

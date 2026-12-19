@@ -12,8 +12,8 @@ import pytest
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
-from mediaman.db import set_connection
 from mediaman.main import create_app
+from mediaman.platform.db import set_connection
 
 #: What a viewer may reach, written out independently of the guard.
 _VIEWER_MAY_REACH = {

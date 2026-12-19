@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.media_meta import plex_stream
+from mediaman.domain.library.metadata import plex_stream
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_device_app import amy, app, bob, home, tv  # noqa: F401
 

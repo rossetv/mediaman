@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from mediaman.services.arr import _transport
-from mediaman.services.watch_catalog import _arr as held_arr
+from mediaman.domain.acquisition import _transport
+from mediaman.domain.library.catalog import _arr as held_arr
 from mediaman.web.repository.asked import Request
 
 # Each call is held to these; without them a stalled service held a page for 90 s and more.
@@ -52,7 +52,7 @@ def client(conn, stalled, monkeypatch, app_factory, authed_client):
             (key, value),
         )
     conn.commit()
-    monkeypatch.setattr("mediaman.services.media_meta.tmdb._BASE", f"{stalled}/3")
+    monkeypatch.setattr("mediaman.domain.library.metadata.tmdb._BASE", f"{stalled}/3")
     monkeypatch.setattr(_transport, "PAGE_SECONDS", _BUDGET_S)
     monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _BUDGET_S)
     film = Request("movie", "Fight Club", 550, None, None, datetime(2026, 1, 1, tzinfo=UTC), False)
@@ -85,7 +85,7 @@ def test_a_page_answers_in_seconds_when_the_services_hang(client, path):
 def test_a_search_answers_in_seconds_when_radarr_and_sonarr_hang(client, monkeypatch):
     found = [{"id": 550, "media_type": "movie", "title": "Fight Club"}]
     monkeypatch.setattr(
-        "mediaman.services.media_meta.tmdb.TmdbClient.search_multi_paged",
+        "mediaman.domain.library.metadata.tmdb.TmdbClient.search_multi_paged",
         lambda _self, _q, page: found if page == 1 else [],
     )
     resp, took = _timed(client, "GET", "/api/search?q=fight")

@@ -14,12 +14,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 import mediaman
-from mediaman.db import set_connection
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.strip import StripItem
 from mediaman.main import create_app
-from mediaman.services.downloads import requested
-from mediaman.services.downloads.strip import StripItem
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 _TEMPLATES = Path(mediaman.__file__).parent / "web" / "templates"
@@ -222,7 +222,7 @@ def test_settings_sends_an_admin_to_abandon_under_downloading_on_watch():
 def downloading(monkeypatch):
     """Radarr set up, and a shared strip answer, fresh, of one film downloading and two titles
     coming soon."""
-    from mediaman.services.downloads import strip
+    from mediaman.domain.downloads import strip
 
     monkeypatch.setattr(
         "mediaman.web.routes.watch.pages.can_download",
@@ -262,7 +262,7 @@ def test_watch_lists_the_downloads_without_javascript_only_when_downloading_is_a
 @pytest.fixture
 def asked(monkeypatch):
     """Every time the download services are asked; each ask answers with nothing."""
-    from mediaman.services.downloads import strip
+    from mediaman.domain.downloads import strip
 
     calls: list[object] = []
     monkeypatch.setattr(
@@ -275,7 +275,7 @@ def asked(monkeypatch):
 def test_downloading_without_javascript_never_asks_the_services_when_nothing_is_known(
     signed_in, downloading, asked
 ):
-    from mediaman.services.downloads import strip
+    from mediaman.domain.downloads import strip
 
     strip.shared.clear()
 
@@ -288,7 +288,7 @@ def test_downloading_without_javascript_never_asks_the_services_when_nothing_is_
 def test_downloading_without_javascript_lists_the_last_answer_past_its_time_without_asking(
     signed_in, downloading, asked, monkeypatch
 ):
-    from mediaman.services.downloads import strip
+    from mediaman.domain.downloads import strip
 
     clock = [1000.0]
     held = strip.Shared(clock=lambda: clock[0])
@@ -304,7 +304,7 @@ def test_downloading_without_javascript_lists_the_last_answer_past_its_time_with
 
 
 def _held_answer(monkeypatch, age_s, outage=""):
-    from mediaman.services.downloads import strip
+    from mediaman.domain.downloads import strip
 
     clock = [1000.0]
     held = strip.Shared(clock=lambda: clock[0])
@@ -373,7 +373,7 @@ def test_downloading_without_javascript_says_no_age_for_a_fresh_answer(
 
 
 def test_an_outage_with_nothing_listed_never_says_nothing_is_downloading(signed_in, downloading):
-    from mediaman.services.downloads import strip
+    from mediaman.domain.downloads import strip
 
     strip.shared.clear()
     strip.shared.get(lambda _before: strip.Strip((), outage="Radarr isn’t answering."))

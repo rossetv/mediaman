@@ -9,8 +9,8 @@ from xml.etree import ElementTree
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import create_app
-from mediaman.db import set_connection
+from mediaman.app import create_app
+from mediaman.platform.db import set_connection
 
 
 @pytest.fixture

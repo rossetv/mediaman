@@ -9,11 +9,11 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.time import now_utc
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.watch_catalog import _arr, _discover, _library
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import catalog as catalog
+from mediaman.domain.library.catalog import _arr, _discover, _library
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import watch_library
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched

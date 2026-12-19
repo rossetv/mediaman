@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.responses import JSONResponse
 
-from mediaman.crypto import encrypt_value
-from mediaman.services.rate_limit.instances import SETTINGS_TEST_LIMITER
+from mediaman.platform.crypto import encrypt_value
+from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
 from tests.helpers.factories import insert_settings
@@ -165,7 +165,7 @@ def test_a_saved_mail_secret_sent_to_another_destination_needs_the_password(
 def test_a_typed_address_is_checked_only_after_the_rate_limit(
     app_factory, authed_client, conn, seen, monkeypatch
 ):
-    from mediaman.services.rate_limit import RateLimiter
+    from mediaman.platform.rate_limit import RateLimiter
     from mediaman.web.routes.settings import api as settings_api
 
     checked: list[dict[str, str]] = []

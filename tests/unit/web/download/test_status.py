@@ -18,7 +18,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import generate_download_token, generate_poll_token, validate_poll_token
+from mediaman.platform.crypto import (
+    generate_download_token,
+    generate_poll_token,
+    validate_poll_token,
+)
 from mediaman.web.routes.download.status import (
     _DOWNLOAD_STATUS_LIMITER,
     _format_timeleft,
@@ -227,8 +231,8 @@ def _make_status_app_without_admin(conn) -> TestClient:
     from fastapi import FastAPI
 
     from mediaman.config import Config
-    from mediaman.db import set_connection
-    from mediaman.web.auth.middleware import get_optional_user
+    from mediaman.domain.auth.middleware import get_optional_user
+    from mediaman.platform.db import set_connection
     from mediaman.web.routes.download import status as status_mod
 
     app = FastAPI()
@@ -340,7 +344,7 @@ class TestPollTokenRefresh:
         )
 
     def _old_style_token(self, ttl_seconds: int) -> str:
-        from mediaman.crypto import tokens
+        from mediaman.platform.crypto import tokens
 
         return tokens._encode_signed(
             {

@@ -9,8 +9,8 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman.web
-from mediaman.services.rate_limit import limiters
-from mediaman.web.auth.password_hash import create_user
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.platform.rate_limit import limiters
 from mediaman.web.routes import auth
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router

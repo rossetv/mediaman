@@ -9,7 +9,7 @@ from pathlib import Path
 import jinja2
 import pytest
 
-from mediaman.services.media_meta import omdb
+from mediaman.domain.library.metadata import omdb
 from mediaman.web.routes.watch import catalog_api
 from tests.helpers.factories import insert_user_pick
 from tests.unit.web.watch.test_watch_card_marks import (

@@ -13,13 +13,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.time import now_utc
-from mediaman.db import init_db, set_connection
+from mediaman.domain.auth.password_hash import create_user, set_user_email
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.mail.choices import set_choices
+from mediaman.domain.mail.newsletter import SendResult
 from mediaman.main import create_app
-from mediaman.services.mail.choices import set_choices
-from mediaman.services.mail.newsletter import SendResult
-from mediaman.web.auth.password_hash import create_user, set_user_email
-from mediaman.web.auth.session_store import create_session
+from mediaman.platform.db import init_db, set_connection
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import insert_media_item
 
@@ -130,7 +130,7 @@ class TestListSubscribers:
 class TestSendNewsletter:
     @pytest.fixture(autouse=True)
     def _reset_newsletter_limiter(self):
-        from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER
+        from mediaman.platform.rate_limit.instances import NEWSLETTER_LIMITER
 
         NEWSLETTER_LIMITER.reset()
         yield
@@ -141,7 +141,7 @@ class TestSendNewsletter:
         _configure_mail(conn)
         _add_reader(conn, "reader@example.com")
 
-        with patch("mediaman.services.mail.newsletter.send_newsletter") as mock_send:
+        with patch("mediaman.domain.mail.newsletter.send_newsletter") as mock_send:
             mock_send.return_value = SendResult(sent=1, attempted=1)
             resp = authed_client.post(
                 "/api/newsletter/send",
@@ -174,7 +174,7 @@ class TestSendNewsletter:
             resp = authed_client.post("/api/newsletter/send", json={"recipients": []})
             assert resp.status_code == 400
         with patch(
-            "mediaman.services.mail.newsletter.send_newsletter",
+            "mediaman.domain.mail.newsletter.send_newsletter",
             return_value=SendResult(configured=True, attempted=1, sent=1),
         ):
             resp = authed_client.post(
@@ -186,7 +186,7 @@ class TestSendNewsletter:
     def test_rejects_unknown_recipients(self, authed_client, app):
         """Recipients who do not get the weekly email must be silently dropped."""
         # Nobody in DB for this address
-        with patch("mediaman.services.mail.newsletter.send_newsletter"):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter"):
             resp = authed_client.post(
                 "/api/newsletter/send",
                 json={"recipients": ["nobody@example.com"]},
@@ -200,7 +200,7 @@ class TestSendNewsletter:
         _configure_mail(conn)
         _add_user(conn, "reader", "reader@example.com")
 
-        with patch("mediaman.services.mail.newsletter.send_newsletter") as mock_send:
+        with patch("mediaman.domain.mail.newsletter.send_newsletter") as mock_send:
             mock_send.return_value = SendResult(sent=1, attempted=1)
             resp = authed_client.post(
                 "/api/newsletter/send", json={"recipients": ["Reader@example.com"]}
@@ -214,7 +214,7 @@ class TestSendNewsletter:
         conn = app.state.db
         _add_reader(conn, "reader@example.com", weekly=False)
 
-        with patch("mediaman.services.mail.newsletter.send_newsletter"):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter"):
             resp = authed_client.post(
                 "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
             )
@@ -238,7 +238,7 @@ class TestSendNewsletter:
         import requests as _requests
 
         with patch(
-            "mediaman.services.mail.newsletter.send_newsletter",
+            "mediaman.domain.mail.newsletter.send_newsletter",
             side_effect=_requests.ConnectionError("SMTP failure"),
         ):
             authed_client.post(
@@ -257,7 +257,7 @@ class TestSendNewsletterOutcome:
 
     @pytest.fixture(autouse=True)
     def _reset_newsletter_limiter(self):
-        from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER
+        from mediaman.platform.rate_limit.instances import NEWSLETTER_LIMITER
 
         NEWSLETTER_LIMITER.reset()
         yield
@@ -275,13 +275,13 @@ class TestSendNewsletterOutcome:
     def _send(client, recipients, mailgun=None):
         mailgun = mailgun or MagicMock()
         with (
-            patch("mediaman.services.mail.mailgun.MailgunClient", return_value=mailgun),
+            patch("mediaman.domain.mail.mailgun.MailgunClient", return_value=mailgun),
             patch(
-                "mediaman.services.infra.get_aggregate_disk_usage",
+                "mediaman.platform.storage.get_aggregate_disk_usage",
                 return_value={"total_bytes": 10, "used_bytes": 5, "free_bytes": 5},
             ),
-            patch("mediaman.services.arr.build.build_radarr_from_db", return_value=None),
-            patch("mediaman.services.arr.build.build_sonarr_from_db", return_value=None),
+            patch("mediaman.domain.acquisition.build.build_radarr_from_db", return_value=None),
+            patch("mediaman.domain.acquisition.build.build_sonarr_from_db", return_value=None),
         ):
             resp = client.post("/api/newsletter/send", json={"recipients": recipients})
             if resp.status_code != 202:
@@ -469,7 +469,7 @@ class TestSendNewsletterInBackground:
 
     @pytest.fixture(autouse=True)
     def _reset_newsletter_limiter(self):
-        from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER
+        from mediaman.platform.rate_limit.instances import NEWSLETTER_LIMITER
 
         NEWSLETTER_LIMITER.reset()
         yield
@@ -502,7 +502,7 @@ class TestSendNewsletterInBackground:
         _add_reader(conn, "reader@example.com")
         go, calls, send = self._held_send()
 
-        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter", side_effect=send):
             resp = authed_client.post(
                 "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
             )
@@ -525,7 +525,7 @@ class TestSendNewsletterInBackground:
         _add_reader(conn, "other@example.com")
         go, calls, send = self._held_send()
 
-        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter", side_effect=send):
             first = authed_client.post(
                 "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
             )
@@ -551,7 +551,7 @@ class TestSendNewsletterInBackground:
         _add_reader(conn, "other@example.com")
         go, _calls, send = self._held_send()
 
-        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter", side_effect=send):
             authed_client.post(
                 "/api/newsletter/send",
                 json={"recipients": ["reader@example.com", "other@example.com"]},
@@ -584,7 +584,7 @@ class TestSendNewsletterInBackground:
             return held(**kwargs)
 
         both = {"recipients": ["reader@example.com", "other@example.com"]}
-        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter", side_effect=send):
             first = authed_client.post("/api/newsletter/send", json=both).json()
             newsletter._send_thread.join(5)
             second = authed_client.post(
@@ -631,7 +631,7 @@ class TestSendNewsletterInBackground:
                     newsletter._send_id = "a-newer-send"
 
         monkeypatch.setattr(newsletter, "_send_lock", _NewerSendOnRelease())
-        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter", side_effect=send):
             started = authed_client.post(
                 "/api/newsletter/send", json={"recipients": ["reader@example.com"]}
             ).json()
@@ -649,7 +649,7 @@ class TestSendNewsletterInBackground:
         _add_reader(conn, "reader@example.com")
         go, _calls, send = self._held_send()
 
-        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=send):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter", side_effect=send):
             authed_client.post("/api/newsletter/send", json={"recipients": ["reader@example.com"]})
             daemon = newsletter._send_thread.daemon
             go.set()
@@ -738,7 +738,7 @@ class TestNewsletterAuditEvents:
     compromised admin token can dispatch newsletters with no audit trail."""
 
     def test_newsletter_send_writes_security_event(self, authed_client, app):
-        from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER
+        from mediaman.platform.rate_limit.instances import NEWSLETTER_LIMITER
 
         NEWSLETTER_LIMITER.reset()
 
@@ -746,7 +746,7 @@ class TestNewsletterAuditEvents:
         _configure_mail(conn)
         _add_reader(conn, "letter@example.com")
         with patch(
-            "mediaman.services.mail.newsletter.send_newsletter",
+            "mediaman.domain.mail.newsletter.send_newsletter",
             return_value=SendResult(sent=1, attempted=1),
         ):
             resp = authed_client.post(

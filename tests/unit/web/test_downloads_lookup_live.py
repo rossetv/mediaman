@@ -8,7 +8,7 @@ import pytest
 import requests
 from fastapi import HTTPException
 
-from mediaman.services.downloads.download_queue import (
+from mediaman.domain.downloads.queue import (
     _reset_previous_queue,
     build_downloads_response,
 )
@@ -33,10 +33,10 @@ def radarr(monkeypatch):
     sonarr.get_queue.return_value = []
     client.get_movies.return_value = []
     sonarr.get_series.return_value = []
-    monkeypatch.setattr("mediaman.services.arr.build.build_radarr_from_db", lambda *a: client)
-    monkeypatch.setattr("mediaman.services.arr.build.build_sonarr_from_db", lambda *a: sonarr)
+    monkeypatch.setattr("mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: client)
+    monkeypatch.setattr("mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: sonarr)
     monkeypatch.setattr(
-        "mediaman.services.downloads.download_queue.build_nzbget_from_db", lambda *a: None
+        "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: None
     )
     yield client
     _reset_previous_queue()

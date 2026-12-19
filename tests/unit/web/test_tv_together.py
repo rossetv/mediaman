@@ -10,8 +10,8 @@ import sqlite3
 
 import pytest
 
-from mediaman.core.time import now_utc
-from mediaman.services.tv.players import WITH_ASK_SECONDS
+from mediaman.domain.tv.players import WITH_ASK_SECONDS
+from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_together as together
 from mediaman.web.repository.watch_progress import (
     MarkTarget,

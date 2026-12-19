@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.scanner.repository import rekeyed
-from mediaman.scanner.repository.media_items import delete_media_items
+from mediaman.domain.library.scanner.repository import rekeyed
+from mediaman.domain.library.scanner.repository.media_items import delete_media_items
 from mediaman.web.repository.watch_progress import (
     _CONTINUE_CANDIDATES,
     MarkTarget,

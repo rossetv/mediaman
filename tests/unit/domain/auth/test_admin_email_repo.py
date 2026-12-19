@@ -6,14 +6,14 @@ import sqlite3
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth.password_hash import (
     create_user,
     get_user_email,
     list_users,
     set_user_email,
 )
-from mediaman.web.auth.password_hash._user_crud import EmailRequiredError
+from mediaman.domain.auth.password_hash._user_crud import EmailRequiredError
+from mediaman.platform.db import init_db
 
 
 @pytest.fixture
@@ -137,7 +137,7 @@ class TestSetUserEmailAuditInTransaction:
         def _boom(c, *, event, actor, ip, detail):
             raise sqlite3.OperationalError("audit table gone")
 
-        monkeypatch.setattr("mediaman.core.audit.security_event_or_raise", _boom)
+        monkeypatch.setattr("mediaman.shared.audit.security_event_or_raise", _boom)
 
         with pytest.raises(sqlite3.OperationalError, match="audit table gone"):
             set_user_email(

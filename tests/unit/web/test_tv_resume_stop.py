@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.media_meta.plex_watch import PlexWatch
+from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.web.routes import tv as tv_routes
 from tests.unit.web.test_tv import (  # noqa: F401
     _command,

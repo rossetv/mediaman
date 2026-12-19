@@ -10,7 +10,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
 
-from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.app import _TEMPLATE_DIR
 from tests.helpers.templates import with_app_globals
 from tests.unit.web.test_settings_ai_card import _Spec
 

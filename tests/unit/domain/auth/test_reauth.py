@@ -5,9 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.reauth import (
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.reauth import (
     REAUTH_LOCKOUT_PREFIX,
     cleanup_expired_reauth,
     grant_recent_reauth,
@@ -19,7 +18,8 @@ from mediaman.web.auth.reauth import (
     revoke_reauth_by_hash,
     verify_reauth_password,
 )
-from mediaman.web.auth.session_store import _hash_token
+from mediaman.domain.auth.session_store import _hash_token
+from mediaman.platform.db import init_db
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ class TestGrantHasRevoke:
         """Re-granting before expiry slides the window forward."""
         from datetime import UTC, datetime, timedelta
 
-        from mediaman.web.auth import reauth as _reauth
+        from mediaman.domain.auth import reauth as _reauth
 
         tick = [datetime(2000, 1, 1, tzinfo=UTC)]
 
@@ -281,7 +281,7 @@ class TestVerifyReauthPassword:
         assert ns_row is None
 
     def test_login_lock_does_not_block_reauth(self, conn):
-        from mediaman.web.auth.password_hash import authenticate
+        from mediaman.domain.auth.password_hash import authenticate
 
         for _ in range(5):
             authenticate(conn, "alice", "wrong", client_ip="203.0.113.7")
@@ -289,14 +289,14 @@ class TestVerifyReauthPassword:
         assert verify_reauth_password(conn, "alice", "correct-password-99") is True
 
     def test_failure_does_not_add_to_login_lock(self, conn):
-        from mediaman.web.auth.password_hash import authenticate
+        from mediaman.domain.auth.password_hash import authenticate
 
         for _ in range(5):
             authenticate(conn, "alice", "wrong", client_ip="203.0.113.7")
 
         verify_reauth_password(conn, "alice", "wrong")
 
-        from mediaman.web.auth.login_lockout import login_ip_key
+        from mediaman.domain.auth.login_lockout import login_ip_key
 
         plain = conn.execute(
             "SELECT failure_count FROM login_failures WHERE username = ?",
@@ -339,7 +339,7 @@ class TestUsernameReuseCannotInheritTicket:
     def test_delete_user_revokes_reauth_tickets(self, conn):
         """``delete_user`` must revoke the deleted user's reauth tickets so
         a later same-name user cannot redeem a stale ticket."""
-        from mediaman.web.auth.password_hash import delete_user
+        from mediaman.domain.auth.password_hash import delete_user
 
         # alice already exists (fixture); add a second admin so the
         # last-admin guard does not block deleting alice.
@@ -364,7 +364,7 @@ class TestUsernameReuseCannotInheritTicket:
     def test_recreated_username_does_not_inherit_prior_ticket(self, conn):
         """End-to-end: grant → delete alice → recreate alice → the old
         ticket must NOT validate for the new user."""
-        from mediaman.web.auth.password_hash import delete_user
+        from mediaman.domain.auth.password_hash import delete_user
 
         create_user(conn, "carol", "carol-pass-1234", enforce_policy=False)
         token = "d" * 64
@@ -383,7 +383,7 @@ class TestUsernameReuseCannotInheritTicket:
     def test_destroy_all_sessions_for_revokes_reauth_tickets(self, conn):
         """``destroy_all_sessions_for`` (forced password change / admin
         purge) must also revoke the username's reauth tickets."""
-        from mediaman.web.auth.session_store import destroy_all_sessions_for
+        from mediaman.domain.auth.session_store import destroy_all_sessions_for
 
         token = "e" * 64
         grant_recent_reauth(conn, token, "alice")

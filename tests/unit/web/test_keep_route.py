@@ -15,15 +15,15 @@ from fastapi.testclient import TestClient
 
 import mediaman.web
 from mediaman.config import Config
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.crypto import generate_keep_token, validate_poster_token
-from mediaman.db import set_connection
-from mediaman.services.scheduled_actions import (
+from mediaman.domain.scheduled_actions import (
     VerifiedKeepAction,
     lookup_verified_action,
     token_hash,
 )
+from mediaman.platform.crypto import generate_keep_token, validate_poster_token
+from mediaman.platform.db import set_connection
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.keep import (
     _KEEP_GET_LIMITER,
     _KEEP_POST_LIMITER,
@@ -472,7 +472,7 @@ class TestKeepTokenHash:
     def test_lookup_verified_action_returns_none_for_wrong_secret(self, conn):
         import time as _time
 
-        from mediaman.crypto import generate_keep_token
+        from mediaman.platform.crypto import generate_keep_token
 
         _insert_media_item(conn)
         action_id = _insert_action(conn)

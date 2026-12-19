@@ -7,9 +7,8 @@ from functools import partial
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.web.auth import login_lockout
-from mediaman.web.auth.login_lockout import (
+from mediaman.domain.auth import login_lockout
+from mediaman.domain.auth.login_lockout import (
     admin_unlock,
     admin_unlock_with_audit,
     clear_unlocked_login_failures,
@@ -20,8 +19,9 @@ from mediaman.web.auth.login_lockout import (
     record_failure,
     record_success,
 )
-from mediaman.web.auth.password_hash import authenticate, change_password, create_user
-from mediaman.web.auth.reauth import verify_reauth_password
+from mediaman.domain.auth.password_hash import authenticate, change_password, create_user
+from mediaman.domain.auth.reauth import verify_reauth_password
+from mediaman.platform.db import init_db
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 
 
@@ -447,7 +447,7 @@ class TestConcurrentRecordFailure:
     def test_parallel_failures_all_counted(self, tmp_path):
         import threading
 
-        from mediaman.db import init_db
+        from mediaman.platform.db import init_db
 
         db_file = tmp_path / "mm.db"
         init_db(str(db_file))  # create schema on the bootstrap conn
@@ -514,8 +514,8 @@ class TestAttemptsThatMeet:
 
     @pytest.fixture
     def check_with(self, monkeypatch):
-        from mediaman.web.auth import password_hash
-        from mediaman.web.auth.password_hash import _authenticate, _change_password
+        from mediaman.domain.auth import password_hash
+        from mediaman.domain.auth.password_hash import _authenticate, _change_password
 
         real = _authenticate.verify_password
 
@@ -842,7 +842,7 @@ class TestPruneStaleFailures:
         assert row["failure_count"] == 1
 
     def test_the_session_sweep_prunes_them(self, conn):
-        from mediaman.web.auth import session_store
+        from mediaman.domain.auth import session_store
 
         self._row(conn, "unknown-user", first_ago=timedelta(hours=25))
         self._row(conn, "locked", first_ago=timedelta(hours=25), locked_in=timedelta(hours=1))

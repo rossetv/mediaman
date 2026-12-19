@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import (
     insert_kept_show,
@@ -38,8 +38,8 @@ def app(db_path, secret_key):
 
 @pytest.fixture
 def authed_client(app):
-    from mediaman.web.auth.password_hash import create_user
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.password_hash import create_user
+    from mediaman.domain.auth.session_store import create_session
 
     conn = app.state.db
     create_user(conn, "testadmin", "testpass123", enforce_policy=False)

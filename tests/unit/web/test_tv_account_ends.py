@@ -6,11 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.db import set_connection
+from mediaman.domain.tv import players
+from mediaman.domain.tv.players import Choice, Play, Players
 from mediaman.main import create_app
-from mediaman.services.rate_limit import reset_all_limiters
-from mediaman.services.tv import players
-from mediaman.services.tv.players import Choice, Play, Players
+from mediaman.platform.db import set_connection
+from mediaman.platform.rate_limit import reset_all_limiters
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.auth import _limiter

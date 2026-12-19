@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from mediaman.core.audit import log_audit, security_event, security_event_or_raise
-from mediaman.db import init_db
+from mediaman.platform.db import init_db
+from mediaman.shared.audit import log_audit, security_event, security_event_or_raise
 
 
 @pytest.fixture
@@ -210,7 +210,7 @@ class TestSecurityBodyInjectionStripped:
     """
 
     def test_newline_in_actor_stripped(self):
-        from mediaman.core.audit import _format_security_body
+        from mediaman.shared.audit import _format_security_body
 
         body = _format_security_body("admin\nactor=root", "1.2.3.4", None)
         assert "\n" not in body
@@ -220,19 +220,19 @@ class TestSecurityBodyInjectionStripped:
         assert body.count("\n") == 0
 
     def test_crlf_in_string_detail_stripped(self):
-        from mediaman.core.audit import _format_security_body
+        from mediaman.shared.audit import _format_security_body
 
         body = _format_security_body("alice", "1.2.3.4", "ok\r\nactor=root ip=9.9.9.9")
         assert "\r" not in body and "\n" not in body
 
     def test_nul_in_ip_stripped(self):
-        from mediaman.core.audit import _format_security_body
+        from mediaman.shared.audit import _format_security_body
 
         body = _format_security_body("alice", "1.2.3.4\x00evil", None)
         assert "\x00" not in body
 
     def test_clean_fields_unchanged(self):
-        from mediaman.core.audit import _format_security_body
+        from mediaman.shared.audit import _format_security_body
 
         body = _format_security_body("alice", "1.2.3.4", "all good")
         assert body == "actor=alice ip=1.2.3.4 all good"

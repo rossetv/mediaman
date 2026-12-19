@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from fastapi.templating import Jinja2Templates
 
-from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.app import _TEMPLATE_DIR
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_app
 from mediaman.web.routes.users.sessions import router as sessions_router

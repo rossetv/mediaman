@@ -9,7 +9,7 @@ from pathlib import Path
 
 import jinja2
 
-from mediaman.services.infra.settings_reader import get_setting
+from mediaman.shared.settings_reader import get_setting
 from mediaman.web.routes.settings import router
 from tests.helpers.templates import with_app_globals
 from tests.unit.web._css import style

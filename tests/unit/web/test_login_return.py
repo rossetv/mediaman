@@ -15,9 +15,9 @@ from fastapi.testclient import TestClient
 from starlette.responses import RedirectResponse
 
 import mediaman.web
-from mediaman.web.auth.middleware import resolve_page_session
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.return_path import safe_return_path
+from mediaman.domain.auth.middleware import resolve_page_session
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.kept import router as kept_router

@@ -11,8 +11,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import create_app
-from mediaman.db import set_connection
+from mediaman.app import create_app
+from mediaman.platform.db import set_connection
 from mediaman.web import register_security_middleware
 
 _PAGE = "<p>" + "words " * 600 + "</p>"
@@ -151,7 +151,7 @@ def test_a_bundle_is_not_compressed_twice():
 
 
 def test_a_304_for_a_compressed_file_names_the_weak_tag_the_browser_holds():
-    from mediaman.app_factory import _STATIC_DIR, _RevalidatedStaticFiles
+    from mediaman.app import _STATIC_DIR, _RevalidatedStaticFiles
 
     app = FastAPI()
     register_security_middleware(app)

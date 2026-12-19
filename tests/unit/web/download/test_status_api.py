@@ -21,10 +21,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.db import init_db, set_connection
-from mediaman.services.infra import SafeHTTPError
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.db import init_db, set_connection
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download import router as download_router
 

@@ -5,9 +5,9 @@ import sys
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.web.auth import cli as cli_mod
-from mediaman.web.auth.password_hash import authenticate, create_user
+from mediaman.domain.auth import cli as cli_mod
+from mediaman.domain.auth.password_hash import authenticate, create_user
+from mediaman.platform.db import init_db
 
 
 def _enable_config(monkeypatch, tmp_path):
@@ -186,7 +186,7 @@ class TestCreateUserCli:
         catch it explicitly — otherwise the operator gets a raw
         traceback instead of "Error: User 'x' already exists".
         """
-        from mediaman.web.auth.password_hash import UserExistsError
+        from mediaman.domain.auth.password_hash import UserExistsError
 
         _enable_config(monkeypatch, tmp_path)
         monkeypatch.setattr(

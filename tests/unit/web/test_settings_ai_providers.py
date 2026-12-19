@@ -10,12 +10,12 @@ import anthropic
 import httpx2
 import pytest
 
-from mediaman.app_factory import create_app
-from mediaman.db import set_connection
-from mediaman.services.ai import claude
-from mediaman.services.ai.models import ANTHROPIC, OPENAI
-from mediaman.services.ai.usage import Usage, log_usage
-from mediaman.services.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
+from mediaman.app import create_app
+from mediaman.domain.ai import claude
+from mediaman.domain.ai.models import ANTHROPIC, OPENAI
+from mediaman.domain.ai.usage import Usage, log_usage
+from mediaman.platform.db import set_connection
+from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.web.routes.settings import router, testers
 from mediaman.web.routes.settings.testers import TEST_CACHE
 from tests.helpers.factories import insert_settings

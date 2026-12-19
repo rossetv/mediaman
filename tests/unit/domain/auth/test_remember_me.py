@@ -11,16 +11,16 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman.web
-from mediaman.db import init_db
-from mediaman.web.auth import session_store
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.password_hash import change_password, create_user
-from mediaman.web.auth.session_store import (
+from mediaman.domain.auth import session_store
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.password_hash import change_password, create_user
+from mediaman.domain.auth.session_store import (
     create_session,
     destroy_all_sessions_for,
     list_sessions_for,
     validate_session,
 )
+from mediaman.platform.db import init_db
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
@@ -276,7 +276,7 @@ def test_a_forced_password_change_keeps_this_device_remembered_to_its_cap(
 
 
 def test_the_sweep_takes_sessions_idle_past_their_window(conn, clock):
-    from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
+    from mediaman.domain.auth.session_store._writes import _cleanup_expired_with_commit
 
     def sweep():
         _cleanup_expired_with_commit(conn, session_store.now_utc().isoformat())
@@ -303,7 +303,7 @@ def test_the_devices_list_leaves_out_sessions_idle_past_their_window(conn, clock
 
 def _left_idle(conn, *, remember: bool, idle: timedelta) -> str:
     """The hash of a session last used *idle* ago, not yet swept."""
-    from mediaman.web.auth._token_hashing import hash_token
+    from mediaman.domain.auth._token_hashing import hash_token
 
     token = create_session(conn, "alice", remember=remember)
     conn.execute(
@@ -323,7 +323,7 @@ def test_a_stream_counts_a_session_idle_past_its_window_as_ended(conn):
 
 
 def test_a_cast_counts_a_session_idle_past_its_window_as_ended(conn):
-    from mediaman.services.cast.tickets import Ticket
+    from mediaman.domain.tv.cast.tickets import Ticket
     from mediaman.web.routes.cast import _session_holds
 
     def holds(session_hash):

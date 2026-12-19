@@ -13,7 +13,7 @@ import requests
 from defusedxml.ElementTree import ParseError
 from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 
-from mediaman.services.infra import SafeHTTPError
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.settings.testers import test_plex as _test_plex
 from tests.helpers.plexapi_errors import raised_by_plexapi
 
@@ -41,10 +41,10 @@ class TestTestPlexStructuredResponse:
         assert body["ok"] is False
 
     def test_safe_http_error_401_returns_auth_failed(self):
-        # test_plex imports PlexClient lazily from mediaman.services.media_meta.plex,
+        # test_plex imports PlexClient lazily from mediaman.domain.library.metadata.plex,
         # so the patch must target that module's namespace, not the testers module.
         with patch(
-            "mediaman.services.media_meta.plex.PlexClient",
+            "mediaman.domain.library.metadata.plex.PlexClient",
             side_effect=SafeHTTPError(401, "Unauthorized", b""),
         ):
             resp = _test_plex(self._settings())
@@ -57,7 +57,7 @@ class TestTestPlexStructuredResponse:
     def test_requests_connection_error_returns_connection_refused(self):
         """requests.ConnectionError must return a structured error, not propagate."""
         with patch(
-            "mediaman.services.media_meta.plex.PlexClient",
+            "mediaman.domain.library.metadata.plex.PlexClient",
             side_effect=requests.ConnectionError("Connection refused"),
         ):
             resp = _test_plex(self._settings())
@@ -70,7 +70,7 @@ class TestTestPlexStructuredResponse:
     def test_requests_timeout_returns_timeout(self):
         """requests.Timeout must return error=timeout, not propagate."""
         with patch(
-            "mediaman.services.media_meta.plex.PlexClient",
+            "mediaman.domain.library.metadata.plex.PlexClient",
             side_effect=requests.Timeout("timed out"),
         ):
             resp = _test_plex(self._settings())
@@ -85,7 +85,7 @@ class TestTestPlexStructuredResponse:
         server = type("FakeServer", (), {"friendlyName": "Plex", "version": "1.41.0"})()
         mock_client = type("FakePlex", (), {"get_libraries": lambda self: [], "server": server})()
         with patch(
-            "mediaman.services.media_meta.plex.PlexClient",
+            "mediaman.domain.library.metadata.plex.PlexClient",
             return_value=mock_client,
         ):
             resp = _test_plex(self._settings())
@@ -109,7 +109,7 @@ def test_plex_refusals_say_which_it_was_and_log_one_line(exc, code, message, cap
 
     with (
         caplog.at_level(logging.INFO),
-        patch("mediaman.services.media_meta.plex.PlexClient", side_effect=exc),
+        patch("mediaman.domain.library.metadata.plex.PlexClient", side_effect=exc),
     ):
         resp = _test_plex({"plex_url": "http://u:p@plex:32400", "plex_token": "secret-token"})
     body = json.loads(resp.body)
@@ -147,7 +147,7 @@ def test_plex_replies_that_are_not_a_plex_answer_are_told_apart(exc, expected, c
 
     with (
         caplog.at_level(logging.INFO),
-        patch("mediaman.services.media_meta.plex.PlexClient", side_effect=exc),
+        patch("mediaman.domain.library.metadata.plex.PlexClient", side_effect=exc),
     ):
         resp = _test_plex({"plex_url": "http://u:p@plex:32400", "plex_token": "secret-token"})
     body = json.loads(resp.body)
@@ -159,14 +159,14 @@ def test_plex_replies_that_are_not_a_plex_answer_are_told_apart(exc, expected, c
 
 
 def test_a_bug_in_the_library_call_is_not_called_a_foreign_server():
-    with patch("mediaman.services.media_meta.plex.PlexClient") as client:
+    with patch("mediaman.domain.library.metadata.plex.PlexClient") as client:
         client.return_value.get_libraries.side_effect = AttributeError("a real bug")
         with pytest.raises(AttributeError):
             _test_plex({"plex_url": "http://plex:32400", "plex_token": "t"})
 
 
 def test_a_none_error_raised_in_our_own_code_is_not_called_a_foreign_server():
-    with patch("mediaman.services.media_meta.plex.PlexClient") as client:
+    with patch("mediaman.domain.library.metadata.plex.PlexClient") as client:
         client.return_value.get_libraries.side_effect = AttributeError(
             "'NoneType' object has no attribute 'key'"
         )
@@ -180,7 +180,7 @@ def test_an_empty_reply_met_while_listing_the_libraries_is_not_plex(caplog):
 
     with (
         caplog.at_level(logging.INFO),
-        patch("mediaman.services.media_meta.plex.PlexClient") as client,
+        patch("mediaman.domain.library.metadata.plex.PlexClient") as client,
     ):
         client.return_value.get_libraries.side_effect = raised_by_plexapi(
             TypeError("'NoneType' object is not iterable")
@@ -203,7 +203,7 @@ def test_a_good_check_names_the_server_and_its_version_but_never_the_token():
     client.server.friendlyName = "Living room"
     client.server.version = "1.41.0.8992-8463ad060"
     client.get_libraries.return_value = []
-    with patch("mediaman.services.media_meta.plex.PlexClient", return_value=client):
+    with patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=client):
         resp = _test_plex({"plex_url": "http://plex:32400", "plex_token": "tok-secret"})
 
     body = json.loads(resp.body)

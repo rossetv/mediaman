@@ -9,13 +9,13 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.activity import history
-from mediaman.services.activity.sampler import Sampler
+from mediaman.domain.library.activity import history
+from mediaman.domain.library.activity.sampler import Sampler
 from mediaman.web.models.settings import SettingsUpdate
 from mediaman.web.routes.activity import router
 from mediaman.web.routes.settings.core import validate_url_fields
 from mediaman.web.routes.settings.testers import test_docker as docker_tester
-from tests.unit.services.activity.fakes import DOCKER, NZB, Stack, configure
+from tests.unit.domain.library.activity.fakes import DOCKER, NZB, Stack, configure
 
 
 @pytest.fixture(autouse=True)

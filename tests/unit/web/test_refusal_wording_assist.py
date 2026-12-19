@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.routes import seen
 from mediaman.web.routes.search import assist
 from tests.unit.web.test_search_assist import (  # noqa: F401 - fixtures

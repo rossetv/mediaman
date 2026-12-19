@@ -12,11 +12,11 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.db import set_connection
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
 from mediaman.main import create_app
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.history import router as history_router
@@ -502,8 +502,8 @@ def test_the_old_watch_address_still_leads_to_the_root_with_a_pane_address(admin
 
 def test_no_email_links_to_a_page_that_is_now_a_pane():
     mail = [
-        *(_SRC / "services/mail/newsletter/templates").glob("*.html"),
-        _SRC / "services/downloads/_notification_email.py",
+        *(_SRC / "domain/mail/newsletter/templates").glob("*.html"),
+        _SRC / "domain/downloads/_notification_email.py",
     ]
     text = "".join(p.read_text(encoding="utf-8") for p in mail)
 

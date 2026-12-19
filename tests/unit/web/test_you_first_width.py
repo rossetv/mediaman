@@ -9,7 +9,7 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.app import _TEMPLATE_DIR
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.history import router as history_router
 from mediaman.web.routes.settings import router as settings_router

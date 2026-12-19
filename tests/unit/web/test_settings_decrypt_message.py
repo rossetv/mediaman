@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from mediaman.services.infra import ConfigDecryptError
+from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.web.routes.settings import router
 
 

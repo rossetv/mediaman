@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth.password_hash import (
     LastAdminError,
     get_user_role,
     user_must_change_password,

@@ -9,8 +9,8 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.crypto import generate_download_token
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.platform.crypto import generate_download_token
 from mediaman.web.routes.download import _tokens as _download_tokens
 from mediaman.web.routes.download import confirm as _download_confirm
 from mediaman.web.routes.download import router as download_router

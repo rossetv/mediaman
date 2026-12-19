@@ -9,8 +9,8 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.services.mail.newsletter import SendResult
-from mediaman.web.auth.password_hash import create_user
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.mail.newsletter import SendResult
 from mediaman.web.routes import newsletter as newsletter_module
 from mediaman.web.routes.newsletter import _validate_email
 from mediaman.web.routes.newsletter import (
@@ -49,7 +49,7 @@ class TestUnsubscribeHtmlEscaping:
     _KEY = "0123456789abcdef" * 4
 
     def _signed_token_for(self, email: str) -> str:
-        from mediaman.crypto import generate_unsubscribe_token
+        from mediaman.platform.crypto import generate_unsubscribe_token
 
         return generate_unsubscribe_token(email=email, secret_key=self._KEY)
 
@@ -141,7 +141,7 @@ class TestNewsletterRecipientHeaderInjection:
             captured["recipients"] = list(recipients)
             return SendResult(sent=len(recipients), attempted=len(recipients))
 
-        with patch("mediaman.services.mail.newsletter.send_newsletter", side_effect=_fake_send):
+        with patch("mediaman.domain.mail.newsletter.send_newsletter", side_effect=_fake_send):
             resp = client.post(
                 "/api/newsletter/send",
                 json={
@@ -182,7 +182,7 @@ class TestWeeklyMailEscaping:
     def _html(self) -> str:
         from dataclasses import replace
 
-        from tests.unit.services.mail.test_mail_templates import _render, _week
+        from tests.unit.domain.mail.test_mail_templates import _render, _week
 
         bad = '<script>alert(1)</script>" onmouseover="x'
         week = _week()

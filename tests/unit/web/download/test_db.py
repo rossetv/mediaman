@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.db import init_db
+from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_recent_download
 
 
@@ -66,7 +66,7 @@ class TestRecentDownloadsCleanup:
         # Insert a row from today
         insert_recent_download(conn, dl_id="radarr:New", title="New Movie", media_type="movie")
 
-        from mediaman.services.arr.completion import cleanup_recent_downloads
+        from mediaman.domain.acquisition.completion import cleanup_recent_downloads
 
         cleanup_recent_downloads(conn)
 

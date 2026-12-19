@@ -3,8 +3,8 @@ holds the title again."""
 
 from __future__ import annotations
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.repository import watch_library as lib
 from tests.helpers.factories import insert_media_item, insert_settings
 

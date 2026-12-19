@@ -8,11 +8,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import generate_unsubscribe_token
-from mediaman.db import init_db, set_connection
+from mediaman.domain.auth.password_hash import create_user, set_user_email
+from mediaman.domain.mail.choices import set_choices, user_choices
 from mediaman.main import create_app
-from mediaman.services.mail.choices import set_choices, user_choices
-from mediaman.web.auth.password_hash import create_user, set_user_email
+from mediaman.platform.crypto import generate_unsubscribe_token
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web.routes.newsletter import _UNSUB_LIMITER
 
 # NOTE: this file deliberately keeps its own ``app`` / ``client`` fixtures
@@ -57,10 +57,10 @@ class TestUnsubscribeUrlFormat:
     def test_unsub_url_contains_token_not_email(self, conn, secret_key):
         from datetime import UTC, datetime
 
-        from mediaman.services.mail.newsletter._types import Trending
-        from mediaman.services.mail.newsletter.personal import Library
-        from mediaman.services.mail.newsletter.recipients import Shared, _send_to_recipients
-        from mediaman.services.mail.newsletter.render import _get_jinja_env
+        from mediaman.domain.mail.newsletter._types import Trending
+        from mediaman.domain.mail.newsletter.personal import Library
+        from mediaman.domain.mail.newsletter.recipients import Shared, _send_to_recipients
+        from mediaman.domain.mail.newsletter.render import _get_jinja_env
 
         now = datetime(2026, 12, 21, 9, tzinfo=UTC)
         mailer = MagicMock()
@@ -289,7 +289,7 @@ class TestUnsubscribeAuditAtomicity:
 
         fault_client = TestClient(app, raise_server_exceptions=False)
         with patch(
-            "mediaman.core.audit._insert_security_event",
+            "mediaman.shared.audit._insert_security_event",
             side_effect=_sqlite3.OperationalError("disk full"),
         ):
             fault_client.post("/unsubscribe", data={"token": token})

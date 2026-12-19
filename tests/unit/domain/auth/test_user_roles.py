@@ -6,9 +6,8 @@ import sys
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.web.auth import cli as cli_mod
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth import cli as cli_mod
+from mediaman.domain.auth.password_hash import (
     LastAdminError,
     create_user,
     delete_user,
@@ -17,6 +16,7 @@ from mediaman.web.auth.password_hash import (
     set_user_role,
     user_must_change_password,
 )
+from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_admin_user
 
 

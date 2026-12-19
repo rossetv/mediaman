@@ -13,16 +13,16 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman.web
-from mediaman.db import init_db
-from mediaman.web.auth import session_store
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import (
+from mediaman.domain.auth import session_store
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import (
     create_session,
     list_sessions_for,
     remembered_until,
     validate_session,
 )
-from mediaman.web.auth.session_store._writes import _cleanup_expired_with_commit
+from mediaman.domain.auth.session_store._writes import _cleanup_expired_with_commit
+from mediaman.platform.db import init_db
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401

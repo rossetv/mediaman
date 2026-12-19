@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 import mediaman.web
 from mediaman.config import Config
-from mediaman.db import set_connection
+from mediaman.platform.db import set_connection
 from mediaman.web.routes.keep import router as keep_router
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.unit.web.test_keep_route import SECRET, _make_keep_token

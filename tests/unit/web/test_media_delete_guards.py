@@ -8,8 +8,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.eviction.playing import PlayingNow
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.library_api import _DELETE_LIMITER
 from mediaman.web.routes.library_api import delete as delete_route

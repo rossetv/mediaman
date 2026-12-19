@@ -9,10 +9,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.responses import JSONResponse
 
-from mediaman.services.arr import ArrError
-from mediaman.services.arr.base import SearchUnanswered
-from mediaman.services.infra import SafeHTTPError
-from mediaman.web.auth.password_hash import set_user_email
+from mediaman.domain.acquisition import ArrError
+from mediaman.domain.acquisition.base import SearchUnanswered
+from mediaman.domain.auth.password_hash import set_user_email
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.download import confirm
 from mediaman.web.routes.search import download as dl
 from tests.unit.web.test_search_download_rate_limit import (  # noqa: F401

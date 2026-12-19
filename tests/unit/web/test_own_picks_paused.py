@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.core.time import now_utc
-from mediaman.db import init_db
+from mediaman.platform.db import init_db
+from mediaman.shared.time import now_utc
 from mediaman.web.routes.recommended.own import my_refresh
 from tests.helpers.factories import insert_settings
 

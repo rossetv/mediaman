@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from mediaman.core.format import time_left
-from mediaman.services.downloads.download_format import eta_minutes
-from mediaman.services.infra import ConfigDecryptError
+from mediaman.domain.downloads.format import eta_minutes
+from mediaman.shared.format import time_left
+from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.web.routes.download.status import _radarr_status, _sonarr_status
 
 _PATH = "mediaman.web.routes.download.status"

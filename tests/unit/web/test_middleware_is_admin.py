@@ -1,4 +1,4 @@
-"""Tests for `mediaman.web.auth.middleware`.
+"""Tests for `mediaman.domain.auth.middleware`.
 
 Covers all five callables exported from the module:
 
@@ -29,7 +29,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.responses import RedirectResponse
 
-from mediaman.web.auth.middleware import (
+from mediaman.domain.auth.middleware import (
     get_current_admin,
     get_optional_user,
     get_optional_user_from_token,
@@ -93,11 +93,11 @@ class TestIsAdmin:
         req = _real_request(session_token="valid-token")
         with (
             patch(
-                "mediaman.web.auth.middleware.get_optional_user_from_token",
+                "mediaman.domain.auth.middleware.get_optional_user_from_token",
                 return_value="admin",
             ),
-            patch("mediaman.web.auth.middleware.get_db"),
-            patch("mediaman.web.auth.middleware.get_user_role", return_value="admin"),
+            patch("mediaman.domain.auth.middleware.get_db"),
+            patch("mediaman.domain.auth.middleware.get_user_role", return_value="admin"),
         ):
             assert is_admin(req) is True
 
@@ -106,11 +106,11 @@ class TestIsAdmin:
         req = _real_request(session_token="valid-token")
         with (
             patch(
-                "mediaman.web.auth.middleware.get_optional_user_from_token",
+                "mediaman.domain.auth.middleware.get_optional_user_from_token",
                 return_value="niamh",
             ),
-            patch("mediaman.web.auth.middleware.get_db"),
-            patch("mediaman.web.auth.middleware.get_user_role", return_value="viewer"),
+            patch("mediaman.domain.auth.middleware.get_db"),
+            patch("mediaman.domain.auth.middleware.get_user_role", return_value="viewer"),
         ):
             assert is_admin(req) is False
 
@@ -118,7 +118,7 @@ class TestIsAdmin:
         """is_admin returns False when no valid session exists."""
         req = _real_request(session_token=None)
         with patch(
-            "mediaman.web.auth.middleware.get_optional_user_from_token",
+            "mediaman.domain.auth.middleware.get_optional_user_from_token",
             return_value=None,
         ):
             assert is_admin(req) is False
@@ -127,7 +127,7 @@ class TestIsAdmin:
         """is_admin must pass the session_token cookie value to the middleware function."""
         req = _real_request(session_token="my-session-token")
         with patch(
-            "mediaman.web.auth.middleware.get_optional_user_from_token",
+            "mediaman.domain.auth.middleware.get_optional_user_from_token",
             return_value=None,
         ) as mock_fn:
             is_admin(req)
@@ -138,7 +138,7 @@ class TestIsAdmin:
     def test_missing_cookie_passes_none_to_middleware(self):
         req = _real_request(session_token=None)
         with patch(
-            "mediaman.web.auth.middleware.get_optional_user_from_token",
+            "mediaman.domain.auth.middleware.get_optional_user_from_token",
             return_value=None,
         ) as mock_fn:
             is_admin(req)
@@ -150,9 +150,9 @@ class TestGetCurrentAdmin:
 
     def _make_authed_app(self, conn) -> tuple[FastAPI, TestClient]:
         """Build a minimal app whose single route uses ``get_current_admin``."""
-        from mediaman.db import set_connection
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import set_connection
 
         app = FastAPI()
         set_connection(conn)
@@ -178,9 +178,9 @@ class TestGetCurrentAdmin:
         """A request with a valid session_token cookie must return the username."""
         from fastapi import Depends
 
-        from mediaman.db import set_connection
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import set_connection
 
         app = FastAPI()
         set_connection(conn)
@@ -201,7 +201,7 @@ class TestGetCurrentAdmin:
         """No session_token cookie → 401 Unauthenticated."""
         from fastapi import Depends
 
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         app = FastAPI()
         set_connection(conn)
@@ -217,7 +217,7 @@ class TestGetCurrentAdmin:
     def test_invalid_token_raises_401(self, conn):
         from fastapi import Depends
 
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         app = FastAPI()
         set_connection(conn)
@@ -236,7 +236,7 @@ class TestGetCurrentAdmin:
         string — not ``Session expired`` or any other state-leaking variant."""
         from fastapi import Depends
 
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         app = FastAPI()
         set_connection(conn)
@@ -259,9 +259,9 @@ class TestGetOptionalAdmin:
     def test_valid_session_returns_username(self, conn):
         from fastapi import Depends
 
-        from mediaman.db import set_connection
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import set_connection
 
         app = FastAPI()
         set_connection(conn)
@@ -282,7 +282,7 @@ class TestGetOptionalAdmin:
         """No session cookie → endpoint sees ``None``; no 401 raised."""
         from fastapi import Depends
 
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         app = FastAPI()
         set_connection(conn)
@@ -299,7 +299,7 @@ class TestGetOptionalAdmin:
     def test_invalid_token_returns_none(self, conn):
         from fastapi import Depends
 
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         app = FastAPI()
         set_connection(conn)
@@ -323,9 +323,9 @@ class TestGetOptionalAdminFromToken:
     """
 
     def test_valid_token_without_request_returns_username(self, conn):
-        from mediaman.db import set_connection
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -335,20 +335,20 @@ class TestGetOptionalAdminFromToken:
         assert result == "admin"
 
     def test_none_token_returns_none(self, conn):
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         assert get_optional_user_from_token(None) is None
 
     def test_empty_string_token_returns_none(self, conn):
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         assert get_optional_user_from_token("") is None
 
     def test_invalid_token_returns_none(self, conn):
         """A syntactically valid but unknown token → ``None``."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         assert get_optional_user_from_token("c" * 64) is None
@@ -360,9 +360,9 @@ class TestGetOptionalAdminFromToken:
         ``client_ip`` is set to ``"testclient"`` to match the string that
         ``get_client_ip`` extracts from the mock's ``request.client.host``.
         """
-        from mediaman.db import set_connection
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -377,9 +377,9 @@ class TestGetOptionalAdminFromToken:
     def test_mismatched_ua_returns_none(self, conn):
         """A session issued with one UA and replayed with a different UA is
         rejected by the fingerprint check → ``None`` returned."""
-        from mediaman.db import set_connection
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -398,9 +398,9 @@ class TestResolvePageSession:
     """Page-route helper — returns ``(username, conn)`` or a 302 redirect."""
 
     def test_valid_session_returns_username_and_conn(self, conn):
-        from mediaman.db import set_connection
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -415,7 +415,7 @@ class TestResolvePageSession:
 
     def test_missing_cookie_returns_redirect(self, conn):
         """No session cookie → ``RedirectResponse("/login", 302)``."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         req = _real_request(session_token=None)
@@ -426,7 +426,7 @@ class TestResolvePageSession:
 
     def test_invalid_token_returns_redirect(self, conn):
         """A token that does not exist in the DB → ``RedirectResponse``."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         req = _real_request(session_token="d" * 64)
@@ -436,9 +436,9 @@ class TestResolvePageSession:
 
     def test_mismatched_ua_returns_redirect(self, conn):
         """Stolen cookie replayed from a different User-Agent → redirect."""
-        from mediaman.db import set_connection
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -457,7 +457,7 @@ class TestResolvePageSession:
     def test_redirect_location_is_login(self, conn):
         """The redirect target must specifically be ``/login`` (not ``/`` or
         any other URL) so existing page-route contracts are not broken."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         req = _real_request(session_token=None)

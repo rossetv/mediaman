@@ -6,9 +6,9 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.cast.tracks import Remembered
-from mediaman.services.media_meta.plex_watch import PlexItem, PlexItemNotFound, PlexWatch
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.domain.library.metadata.plex_watch import PlexItem, PlexItemNotFound, PlexWatch
+from mediaman.domain.tv.cast.tracks import Remembered
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.repository import track_choices
 from mediaman.web.routes import tv
 from mediaman.web.routes.watch import tracks_api

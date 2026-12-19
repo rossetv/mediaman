@@ -12,9 +12,9 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman.web
-from mediaman.app_factory import create_app
-from mediaman.db import set_connection
-from mediaman.web.auth.password_hash import create_user
+from mediaman.app import create_app
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.platform.db import set_connection
 
 _WEB = Path(mediaman.web.__file__).parent
 _TEMPLATES = Jinja2Templates(directory=str(_WEB / "templates"))

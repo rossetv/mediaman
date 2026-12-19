@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mediaman.services.eviction.disks import LibraryDisk
+from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.web.repository.history import EvictedFacts, recorded_facts
 from mediaman.web.routes._history_view import describe, eviction_facts
 from mediaman.web.routes.history import router as history_router

@@ -1,4 +1,4 @@
-"""Tests for mediaman.auth.password_hash.
+"""Tests for mediaman.domain.auth.password_hash.
 
 Covers: create_user, authenticate, change_password, list_users, delete_user,
 user_must_change_password, set_must_change_password.
@@ -10,9 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.web.auth.login_lockout import login_ip_key
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth.login_lockout import login_ip_key
+from mediaman.domain.auth.password_hash import (
     BCRYPT_ROUNDS,
     authenticate,
     change_password,
@@ -24,7 +23,8 @@ from mediaman.web.auth.password_hash import (
     user_must_change_password,
     verify_password,
 )
-from mediaman.web.auth.reauth import REAUTH_LOCKOUT_PREFIX
+from mediaman.domain.auth.reauth import REAUTH_LOCKOUT_PREFIX
+from mediaman.platform.db import init_db
 
 
 @pytest.fixture
@@ -67,7 +67,7 @@ class TestCreateUser:
         )
 
     def test_duplicate_username_raises_user_exists_error(self, conn):
-        from mediaman.web.auth.password_hash import UserExistsError
+        from mediaman.domain.auth.password_hash import UserExistsError
 
         create_user(conn, "alice", "pass1", enforce_policy=False)
         with pytest.raises(UserExistsError, match="already exists"):
@@ -115,7 +115,7 @@ class TestChangePassword:
         assert authenticate(conn, "alice", "correct-old", client_ip="203.0.113.7") is True
 
     def test_change_revokes_existing_sessions(self, conn):
-        from mediaman.web.auth.session_store import create_session, validate_session
+        from mediaman.domain.auth.session_store import create_session, validate_session
 
         create_user(conn, "alice", "old-pass", enforce_policy=False)
         token = create_session(conn, "alice")
@@ -230,7 +230,7 @@ class TestDeleteUser:
         assert delete_user(conn, 99999, current_username="alice") is False
 
     def test_a_user_created_later_under_the_name_does_not_inherit_a_lock(self, conn):
-        from mediaman.web.auth.login_lockout import is_locked_out, reauth_key, record_failure
+        from mediaman.domain.auth.login_lockout import is_locked_out, reauth_key, record_failure
 
         create_user(conn, "alice", "p1", enforce_policy=False)
         create_user(conn, "bob", "p2", enforce_policy=False)
@@ -250,7 +250,7 @@ class TestDeleteUser:
         assert authenticate(conn, "bob", "p3", client_ip="203.0.113.7") is True
 
     def test_a_refused_delete_keeps_the_failure_record(self, conn):
-        from mediaman.web.auth.login_lockout import record_failure
+        from mediaman.domain.auth.login_lockout import record_failure
 
         create_user(conn, "alice", "p1", enforce_policy=False)
         record_failure(conn, "alice")
@@ -334,7 +334,7 @@ class TestEmptyUsernameShortCircuit:
     empty-username requests at the endpoint and DoS the server's CPU."""
 
     def test_empty_username_does_not_call_bcrypt(self, conn):
-        with patch("mediaman.web.auth.password_hash._authenticate.bcrypt") as mock_bcrypt:
+        with patch("mediaman.domain.auth.password_hash._authenticate.bcrypt") as mock_bcrypt:
             assert authenticate(conn, "", "any-password", client_ip="203.0.113.7") is False
             assert not mock_bcrypt.checkpw.called
             assert not mock_bcrypt.hashpw.called
@@ -352,14 +352,14 @@ class TestLockedAccountSkipsBcrypt:
     thresholds (5/10/15 → 15min/1h/24h) remain reachable."""
 
     def test_locked_account_skips_bcrypt_call(self, conn):
-        from mediaman.web.auth.login_lockout import record_failure
+        from mediaman.domain.auth.login_lockout import record_failure
 
         create_user(conn, "alice", "correct-pass", enforce_policy=False)
         # Force the account into a locked state.
         for _ in range(5):
             record_failure(conn, login_ip_key("alice", "203.0.113.7"))
         # Now patch bcrypt and confirm authenticate does not call it.
-        with patch("mediaman.web.auth.password_hash._authenticate.bcrypt") as mock_bcrypt:
+        with patch("mediaman.domain.auth.password_hash._authenticate.bcrypt") as mock_bcrypt:
             assert authenticate(conn, "alice", "anything", client_ip="203.0.113.7") is False
             assert not mock_bcrypt.checkpw.called
             assert not mock_bcrypt.hashpw.called
@@ -369,7 +369,7 @@ class TestLockedAccountSkipsBcrypt:
         the username exists or not, otherwise a timing channel
         enumerates valid usernames. We assert by execution-path: both
         cases skip bcrypt entirely once locked."""
-        from mediaman.web.auth.login_lockout import record_failure
+        from mediaman.domain.auth.login_lockout import record_failure
 
         # Real user, locked.
         create_user(conn, "alice", "correct-pass", enforce_policy=False)
@@ -382,7 +382,7 @@ class TestLockedAccountSkipsBcrypt:
         for _ in range(5):
             record_failure(conn, login_ip_key("ghost", "203.0.113.7"))
 
-        with patch("mediaman.web.auth.password_hash._authenticate.bcrypt") as mock_bcrypt:
+        with patch("mediaman.domain.auth.password_hash._authenticate.bcrypt") as mock_bcrypt:
             assert authenticate(conn, "alice", "anything", client_ip="203.0.113.7") is False
             assert authenticate(conn, "ghost", "anything", client_ip="203.0.113.7") is False
             assert not mock_bcrypt.checkpw.called
@@ -443,7 +443,7 @@ class TestChangePasswordTOCTOU:
             return result
 
         with patch(
-            "mediaman.web.auth.password_hash._change_password.verify_password",
+            "mediaman.domain.auth.password_hash._change_password.verify_password",
             side_effect=verify_then_delete,
         ):
             ok = change_password(conn, "alice", "correct-old", "new-pass-2", enforce_policy=False)
@@ -459,8 +459,8 @@ class TestChangePasswordRaces:
     def test_a_change_is_refused_when_the_password_changed_after_its_check(self, conn):
         import bcrypt
 
-        from mediaman.web.auth.login_lockout import reauth_key
-        from mediaman.web.auth.session_store import create_session, validate_session
+        from mediaman.domain.auth.login_lockout import reauth_key
+        from mediaman.domain.auth.session_store import create_session, validate_session
 
         create_user(conn, "alice", "old-pass", enforce_policy=False)
         token = create_session(conn, "alice")
@@ -473,7 +473,7 @@ class TestChangePasswordRaces:
             return result
 
         with patch(
-            "mediaman.web.auth.password_hash._change_password.verify_password",
+            "mediaman.domain.auth.password_hash._change_password.verify_password",
             side_effect=verify_then_change,
         ):
             ok = change_password(conn, "alice", "old-pass", "new-pass", enforce_policy=False)
@@ -497,7 +497,7 @@ class TestChangePasswordRaces:
 
         import bcrypt
 
-        from mediaman.web.auth.login_lockout import reauth_key
+        from mediaman.domain.auth.login_lockout import reauth_key
 
         quick = bcrypt.hashpw(b"old-pass", bcrypt.gensalt(rounds=4)).decode()
         real_hashpw = bcrypt.hashpw
@@ -528,9 +528,9 @@ class TestChangePasswordRaces:
 
             results: dict[str, bool] = {}
             with (
-                patch("mediaman.web.auth.password_hash._change_password.BCRYPT_ROUNDS", 4),
+                patch("mediaman.domain.auth.password_hash._change_password.BCRYPT_ROUNDS", 4),
                 patch(
-                    "mediaman.web.auth.password_hash._change_password.bcrypt.hashpw",
+                    "mediaman.domain.auth.password_hash._change_password.bcrypt.hashpw",
                     side_effect=hash_once_both_checked,
                 ),
             ):
@@ -562,8 +562,8 @@ class TestChangePasswordReauthInsideTransaction:
         revoked atomically with the password-change transaction so a
         thief holding a ticket cannot redeem it under the freshly
         issued session."""
-        from mediaman.web.auth.reauth import grant_recent_reauth, has_recent_reauth
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
+        from mediaman.domain.auth.session_store import create_session
 
         create_user(conn, "alice", "old-pass", enforce_policy=False)
         token = create_session(conn, "alice")
@@ -612,7 +612,7 @@ class TestChangePasswordCounterCleanupCatchNarrowed:
         # login_lockout; patch it there so only the cleanup call raises.
         with (
             patch(
-                "mediaman.web.auth.login_lockout.record_success",
+                "mediaman.domain.auth.login_lockout.record_success",
                 side_effect=self._raise_for_reauth_namespace(
                     sqlite3.OperationalError("database is locked")
                 ),
@@ -634,7 +634,7 @@ class TestChangePasswordCounterCleanupCatchNarrowed:
         create_user(conn, "alice", "old-pass", enforce_policy=False)
         with (
             patch(
-                "mediaman.web.auth.login_lockout.record_success",
+                "mediaman.domain.auth.login_lockout.record_success",
                 side_effect=self._raise_for_reauth_namespace(TypeError("record_success bug")),
             ),
             pytest.raises(TypeError, match="record_success bug"),
@@ -666,7 +666,7 @@ class TestDeleteUserReauthCleanupCatchNarrowed:
         # from reauth; patch it there so the cleanup call raises.
         with (
             patch(
-                "mediaman.web.auth.reauth.revoke_all_reauth_for",
+                "mediaman.domain.auth.reauth.revoke_all_reauth_for",
                 side_effect=sqlite3.OperationalError("database is locked"),
             ),
             caplog.at_level(logging.ERROR, logger="mediaman"),
@@ -686,7 +686,7 @@ class TestDeleteUserReauthCleanupCatchNarrowed:
         create_user(conn, "bob", "p2", enforce_policy=False)
         with (
             patch(
-                "mediaman.web.auth.reauth.revoke_all_reauth_for",
+                "mediaman.domain.auth.reauth.revoke_all_reauth_for",
                 side_effect=TypeError("revoke_all_reauth_for bug"),
             ),
             pytest.raises(TypeError, match="revoke_all_reauth_for bug"),
@@ -700,7 +700,7 @@ class TestDeleteUserReauthCleanupCatchNarrowed:
 class TestPasswordChangeEndsWaitingEmailChange:
     @staticmethod
     def _wait_for_change(conn):
-        from mediaman.web.auth.email_change import start_email_change
+        from mediaman.domain.auth.email_change import start_email_change
 
         create_user(conn, "alice", "old-pass", enforce_policy=False)
         return start_email_change(conn, "alice", "new@example.com")
@@ -716,8 +716,11 @@ class TestPasswordChangeEndsWaitingEmailChange:
 
     @staticmethod
     def _link_applies(conn, change):
-        from mediaman.crypto import generate_email_change_token, validate_email_change_token
-        from mediaman.web.auth.email_change import link_waiting
+        from mediaman.domain.auth.email_change import link_waiting
+        from mediaman.platform.crypto import (
+            generate_email_change_token,
+            validate_email_change_token,
+        )
 
         token = generate_email_change_token(
             user_id=change.user_id,

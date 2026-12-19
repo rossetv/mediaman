@@ -4,18 +4,18 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth.password_hash import (
     authenticate,
     create_user,
     delete_user,
     list_users,
 )
-from mediaman.web.auth.session_store import (
+from mediaman.domain.auth.session_store import (
     create_session,
     destroy_session,
     validate_session,
 )
+from mediaman.platform.db import init_db
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 
 
@@ -43,7 +43,7 @@ class TestCreateUser:
         assert row["password_hash"].startswith("$2b$")
 
     def test_duplicate_username_raises_user_exists_error(self, conn):
-        from mediaman.web.auth.password_hash import UserExistsError
+        from mediaman.domain.auth.password_hash import UserExistsError
 
         create_user(conn, "admin", "pass1", enforce_policy=False)
         with pytest.raises(UserExistsError, match="already exists"):
@@ -86,7 +86,7 @@ class TestSessions:
         """Hard expiry must match the ``max_age=86400`` (1 day) on the
         session cookie. A stolen raw token should not keep working after
         the browser has dropped the cookie."""
-        from mediaman.web.auth import session_store as session_mod
+        from mediaman.domain.auth import session_store as session_mod
 
         assert session_mod._HARD_EXPIRY_DAYS == 1
 
@@ -227,7 +227,7 @@ class TestCreateUserIntegrityErrorNarrowing:
     IntegrityErrors (FK, NOT NULL, CHECK) must propagate."""
 
     def test_duplicate_raises_user_exists_error(self, conn):
-        from mediaman.web.auth.password_hash import UserExistsError
+        from mediaman.domain.auth.password_hash import UserExistsError
 
         create_user(conn, "alice", "pw1", enforce_policy=False)
         with pytest.raises(UserExistsError, match="already exists"):
@@ -283,8 +283,8 @@ class TestChangePasswordDoesNotLockSelf:
     password form must not lock you out of your own account."""
 
     def test_repeated_wrong_old_password_does_not_lock(self, conn):
-        from mediaman.web.auth.login_lockout import is_locked_out
-        from mediaman.web.auth.password_hash import change_password
+        from mediaman.domain.auth.login_lockout import is_locked_out
+        from mediaman.domain.auth.password_hash import change_password
 
         create_user(conn, "alice", "correct-password-123", enforce_policy=False)
         for _ in range(10):
@@ -308,7 +308,7 @@ class TestChangePasswordDoesNotLockSelf:
         assert is_locked_out(conn, "alice") is False
 
     def test_successful_change_still_clears_counter(self, conn):
-        from mediaman.web.auth.password_hash import authenticate, change_password
+        from mediaman.domain.auth.password_hash import authenticate, change_password
 
         create_user(conn, "alice", "correct-password-123", enforce_policy=False)
         # Poison the counter via the real login path.
@@ -323,7 +323,7 @@ class TestChangePasswordDoesNotLockSelf:
             enforce_policy=False,
         )
         assert ok is True
-        from mediaman.web.auth.login_lockout import login_ip_key
+        from mediaman.domain.auth.login_lockout import login_ip_key
 
         row = conn.execute(
             "SELECT * FROM login_failures WHERE username = ?",

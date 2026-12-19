@@ -6,10 +6,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from mediaman.db import init_db, set_connection
+from mediaman.domain.auth.password_hash import create_user, set_must_change_password
+from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web import register_security_middleware
-from mediaman.web.auth.password_hash import create_user, set_must_change_password
-from mediaman.web.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 SAMSUNG = (

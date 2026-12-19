@@ -10,20 +10,20 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.core.time import now_utc
-from mediaman.crypto import generate_download_token, validate_poll_token
-from mediaman.db import init_db, set_connection
+from mediaman.domain.acquisition.base import SearchUnanswered
+from mediaman.domain.acquisition.spec import SONARR_SPEC
+from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.library.metadata._plex_types import _season_to_item
+from mediaman.domain.library.scanner.arr_dates import ArrDateCache
+from mediaman.domain.library.scanner.fetch import PlexItemFetch
+from mediaman.domain.library.scanner.phases.upsert import upsert_item
 from mediaman.main import create_app
-from mediaman.scanner.arr_dates import ArrDateCache
-from mediaman.scanner.fetch import PlexItemFetch
-from mediaman.scanner.phases.upsert import upsert_item
-from mediaman.services.arr.base import SearchUnanswered
-from mediaman.services.arr.spec import SONARR_SPEC
-from mediaman.services.downloads.notifications import record_download_notification
-from mediaman.services.eviction.config import read_eviction_config
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.media_meta._plex_types import _season_to_item
+from mediaman.platform.crypto import generate_download_token, validate_poll_token
+from mediaman.platform.db import init_db, set_connection
+from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.library_api import snapshot_media_for_delete
 from mediaman.web.routes.dashboard._lists import evicted_list
 from mediaman.web.routes.download import (

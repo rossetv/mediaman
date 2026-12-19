@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.arr import swap
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth import tv_viewer
+from mediaman.domain.acquisition import swap
+from mediaman.domain.auth import tv_viewer
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_app_routes import app  # noqa: F401
 from tests.unit.web.test_tv_device_app import amy, bob, home, tv  # noqa: F401

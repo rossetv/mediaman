@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.core.time import now_utc
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.time import now_utc
 from mediaman.web.routes.search import assist
 from tests.helpers.factories import insert_settings
 from tests.unit.web.test_search_assist import (  # noqa: F401  (fixtures)

@@ -9,10 +9,10 @@ import re
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
-from mediaman.services.arr import build
-from mediaman.services.arr.state import annotate_download_states
-from mediaman.services.mail.newsletter import enrich
-from tests.unit.services.mail.test_mail_templates import _render, _week
+from mediaman.domain.acquisition import build
+from mediaman.domain.acquisition.state import annotate_download_states
+from mediaman.domain.mail.newsletter import enrich
+from tests.unit.domain.mail.test_mail_templates import _render, _week
 from tests.unit.web.test_search_api import (  # noqa: F401 - fixtures
     _reset_search_limiter,
     _tmdb_movie_payload,

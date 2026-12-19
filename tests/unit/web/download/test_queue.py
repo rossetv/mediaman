@@ -11,12 +11,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.services.arr.fetcher import FetchResult
-from mediaman.services.arr.search_trigger import reset_search_triggers
-from mediaman.services.downloads.download_queue import (
+from mediaman.domain.acquisition.fetcher import FetchResult
+from mediaman.domain.acquisition.search_trigger import reset_search_triggers
+from mediaman.domain.downloads.queue import (
     _reset_previous_queue,
 )
-from mediaman.services.downloads.download_queue import (
+from mediaman.domain.downloads.queue import (
     build_downloads_response as _build_downloads_response,
 )
 
@@ -50,11 +50,11 @@ class TestBuildDownloadsResponseBuckets:
         conn.execute.return_value = cursor
 
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db", lambda c, _sk: None
+            "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda c, _sk: None
         )
 
         resp = _build_downloads_response(conn, "test-key")
@@ -90,14 +90,14 @@ class TestBuildDownloadsResponseBuckets:
             "release_label": "Releases 14 Jun 2099",
         }
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[upcoming_item]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db", lambda c, _sk: None
+            "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda c, _sk: None
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.maybe_trigger_search",
+            "mediaman.domain.downloads.queue.maybe_trigger_search",
             lambda *a, **kw: None,
         )
 
@@ -153,14 +153,14 @@ class TestBuildDownloadsResponseBuckets:
             "release_label": "Not yet released",
         }
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[released, upcoming]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db", lambda c, _sk: None
+            "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda c, _sk: None
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.maybe_trigger_search",
+            "mediaman.domain.downloads.queue.maybe_trigger_search",
             lambda *a, **kw: None,
         )
 
@@ -256,15 +256,15 @@ class TestNzbSeriesMatching:
         ]
 
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[arr_series]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db",
+            "mediaman.domain.downloads.queue.build_nzbget_from_db",
             lambda c, _sk: _fake_nzbget_client(nzb_queue),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.maybe_trigger_search",
+            "mediaman.domain.downloads.queue.maybe_trigger_search",
             lambda *a, **kw: None,
         )
 
@@ -343,15 +343,15 @@ class TestNzbSeriesMatching:
         ]
 
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[arr_movie, arr_series]),  # Radarr iterated first
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db",
+            "mediaman.domain.downloads.queue.build_nzbget_from_db",
             lambda c, _sk: _fake_nzbget_client(nzb_queue),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.maybe_trigger_search",
+            "mediaman.domain.downloads.queue.maybe_trigger_search",
             lambda *a, **kw: None,
         )
 
@@ -382,15 +382,15 @@ class TestNzbSeriesMatching:
         ]
 
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db",
+            "mediaman.domain.downloads.queue.build_nzbget_from_db",
             lambda c, _sk: _fake_nzbget_client(nzb_queue),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.maybe_trigger_search",
+            "mediaman.domain.downloads.queue.maybe_trigger_search",
             lambda *a, **kw: None,
         )
 
@@ -449,15 +449,15 @@ class TestNzbSeriesMatching:
         ]
 
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[arr_series]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db",
+            "mediaman.domain.downloads.queue.build_nzbget_from_db",
             lambda c, _sk: _fake_nzbget_client(nzb_queue),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.maybe_trigger_search",
+            "mediaman.domain.downloads.queue.maybe_trigger_search",
             lambda *a, **kw: None,
         )
 
@@ -495,18 +495,18 @@ class TestDownloadsSubtitle:
         ],
     )
     def test_subtitle_cases(self, hero, queue, upcoming, expected):
-        from mediaman.services.downloads.download_queue import downloads_subtitle
+        from mediaman.domain.downloads.queue import downloads_subtitle
 
         assert downloads_subtitle((1 if hero else 0) + len(queue), len(upcoming)) == expected
 
     def test_response_includes_subtitle(self, monkeypatch):
         conn = _fake_conn_empty_recent()
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db", lambda c, _sk: None
+            "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda c, _sk: None
         )
 
         resp = _build_downloads_response(conn, "test-key")

@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.watch_catalog import _discover
+from mediaman.domain.library.catalog import _discover
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.routes.watch import catalog_api
 from tests.unit.web.watch.test_watch_catalog_api import (  # noqa: F401
     DictCache,

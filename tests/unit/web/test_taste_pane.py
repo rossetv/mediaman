@@ -11,16 +11,16 @@ from datetime import timedelta
 import pytest
 from fastapi.templating import Jinja2Templates
 
-from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.app import _TEMPLATE_DIR
 from mediaman.config import Config
-from mediaman.core.time import now_utc
-from mediaman.db import set_connection
+from mediaman.domain.ai.client import OpenAIUnavailable
+from mediaman.domain.ai.picks import personal
+from mediaman.domain.ai.picks import taste_portrait as tp
+from mediaman.domain.ai.picks.styles import Anchor, read_choices, set_choice
+from mediaman.domain.library.catalog import _title_meta
 from mediaman.main import create_app
-from mediaman.services.openai.client import OpenAIUnavailable
-from mediaman.services.openai.recommendations import personal
-from mediaman.services.openai.recommendations import taste_portrait as tp
-from mediaman.services.openai.recommendations.styles import Anchor, read_choices, set_choice
-from mediaman.services.watch_catalog import _title_meta
+from mediaman.platform.db import set_connection
+from mediaman.shared.time import now_utc
 from mediaman.web.routes import taste as taste_route
 from mediaman.web.routes.account import router as account_router
 from tests.helpers.factories import insert_media_item, insert_settings, insert_user_pick
@@ -1274,7 +1274,7 @@ def test_making_picks_from_answers_runs_with_its_own_connection_and_survives_a_f
         raise RuntimeError("model broke")
 
     monkeypatch.setattr(personal, "own_picks_from_answers", fails, raising=False)
-    from mediaman.db import init_db
+    from mediaman.platform.db import init_db
 
     init_db(str(tmp_path / "x.db")).close()
 
@@ -1359,7 +1359,7 @@ def test_answers_say_no_picks_come_when_picks_are_off_or_the_person_may_not_refr
 def test_answers_while_a_run_for_the_person_goes_start_no_second_one_and_picks_still_come(
     app, authed_client, conn, library, made
 ):
-    from mediaman.services.openai.recommendations import user_picks
+    from mediaman.domain.ai.picks import user_picks
 
     client = authed_client(app, conn, username="amy")
     user_picks.start_run(conn, "amy", "person", now_utc() - timedelta(minutes=1))

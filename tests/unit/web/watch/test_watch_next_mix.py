@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 from collections import Counter
 
-from mediaman.services import watch_catalog as catalog
+from mediaman.domain.library import catalog as catalog
 from mediaman.web.routes.watch.next_mix import Bloom, Mixer, MixState, Seed, Source
 
 

@@ -19,10 +19,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.db import init_db, set_connection
-from mediaman.services.arr.fetcher import FetchResult
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.acquisition.fetcher import FetchResult
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 
@@ -57,7 +57,7 @@ class TestAbandonEndpoint:
         def fake_abandon_movie(conn, sk, *, arr_id, dl_id):
             called["arr_id"] = arr_id
             called["dl_id"] = dl_id
-            from mediaman.services.downloads.abandon import AbandonResult
+            from mediaman.domain.downloads.abandon import AbandonResult
 
             return AbandonResult(kind="movie", succeeded=[0], dl_id=dl_id)
 
@@ -91,7 +91,7 @@ class TestAbandonEndpoint:
     def test_a_failed_abandon_still_drops_the_emailed_pages_arr_lists(
         self, db_path, secret_key, monkeypatch
     ):
-        from mediaman.services.downloads.abandon import AbandonResult
+        from mediaman.domain.downloads.abandon import AbandonResult
         from mediaman.web.routes.download import confirm
 
         monkeypatch.setitem(confirm._RADARR_CACHE, "held", (0.0, MagicMock()))
@@ -131,7 +131,7 @@ class TestAbandonEndpoint:
             called["series_id"] = series_id
             called["season_numbers"] = season_numbers
             called["dl_id"] = dl_id
-            from mediaman.services.downloads.abandon import AbandonResult
+            from mediaman.domain.downloads.abandon import AbandonResult
 
             return AbandonResult(kind="series", succeeded=season_numbers, dl_id=dl_id)
 
@@ -170,7 +170,7 @@ class TestAbandonEndpoint:
         def fake_abandon_series(conn, sk, *, series_id, dl_id):
             called["series_id"] = series_id
             called["dl_id"] = dl_id
-            from mediaman.services.downloads.abandon import AbandonResult
+            from mediaman.domain.downloads.abandon import AbandonResult
 
             return AbandonResult(kind="series", succeeded=[1, 2], dl_id=dl_id)
 
@@ -258,7 +258,7 @@ class TestAbandonEndpoint:
         def fake_abandon_movie(conn, sk, *, arr_id, dl_id):
             called["arr_id"] = arr_id
             called["dl_id"] = dl_id
-            from mediaman.services.downloads.abandon import AbandonResult
+            from mediaman.domain.downloads.abandon import AbandonResult
 
             return AbandonResult(kind="movie", succeeded=[0], dl_id=dl_id)
 
@@ -287,15 +287,15 @@ class TestAbandonEndpoint:
         }
 
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[searching_item]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db",
+            "mediaman.domain.downloads.queue.build_nzbget_from_db",
             lambda c, _sk: None,
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.maybe_trigger_search",
+            "mediaman.domain.downloads.queue.maybe_trigger_search",
             lambda *a, **kw: None,
         )
 
@@ -315,7 +315,7 @@ class TestAbandonEndpoint:
     def _queue_holds_tenet(self, monkeypatch, *, status: str, searching_for: float) -> list[int]:
         """Radarr's queue holds one film, Tenet, as *status*, searching for *searching_for*
         seconds; returns the arr ids abandon_movie is asked to unmonitor."""
-        from mediaman.services.downloads.abandon import AbandonResult
+        from mediaman.domain.downloads.abandon import AbandonResult
 
         unmonitored: list[int] = []
 
@@ -344,15 +344,15 @@ class TestAbandonEndpoint:
         }
         monkeypatch.setattr("mediaman.web.routes.downloads.abandon_movie", fake_abandon_movie)
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.fetch_arr_queue_result",
+            "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[card]),
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.build_nzbget_from_db",
+            "mediaman.domain.downloads.queue.build_nzbget_from_db",
             lambda c, _sk: None,
         )
         monkeypatch.setattr(
-            "mediaman.services.downloads.download_queue.maybe_trigger_search",
+            "mediaman.domain.downloads.queue.maybe_trigger_search",
             lambda *a, **kw: None,
         )
         return unmonitored
@@ -434,9 +434,9 @@ class TestAbandonEndpoint:
                     season.update(monitored=False, statistics={"episodeCount": 0})
 
         sonarr.unmonitor_seasons.side_effect = unmonitor_seasons
-        for module in ("arr.build", "arr.search_trigger", "downloads.abandon"):
+        for module in ("domain.acquisition.build", "domain.acquisition.search_trigger", "domain.downloads.abandon"):
             monkeypatch.setattr(
-                f"mediaman.services.{module}.build_sonarr_from_db", lambda *a: sonarr
+                f"mediaman.{module}.build_sonarr_from_db", lambda *a: sonarr
             )
 
         client = self._make_client(db_path, secret_key)

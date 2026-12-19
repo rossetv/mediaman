@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.db import init_db, set_connection
 from mediaman.main import create_app
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.search import (
     _DOWNLOAD_ADMIN_LIMITER,
@@ -42,8 +42,8 @@ def app(db_path, secret_key):
 
 @pytest.fixture
 def authed_client(app):
-    from mediaman.web.auth.password_hash import create_user
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.password_hash import create_user
+    from mediaman.domain.auth.session_store import create_session
 
     create_user(app.state.db, "admin", "password123", enforce_policy=False)
     token = create_session(app.state.db, "admin")

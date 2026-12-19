@@ -17,7 +17,7 @@ def _run(search, titles, budget, *, fresh=True):
     client.search_multi.side_effect = search
     with (
         patch(
-            "mediaman.services.media_meta.tmdb.TmdbClient.from_db", return_value=client
+            "mediaman.domain.library.metadata.tmdb.TmdbClient.from_db", return_value=client
         ) as from_db,
         patch.object(_poster_fanout, "_POSTER_FANOUT_BUDGET_SECONDS", budget),
     ):

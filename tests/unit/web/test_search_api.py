@@ -10,13 +10,14 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from mediaman.db import init_db, set_connection
+from mediaman.domain.acquisition import ArrConfigError
+from mediaman.domain.acquisition.base import ArrClient, ArrUpstreamError, SeasonsNotListed
+from mediaman.domain.acquisition.spec import RADARR_SPEC, SONARR_SPEC
+from mediaman.domain.library.catalog import gate
 from mediaman.main import create_app
-from mediaman.services.arr import ArrConfigError
-from mediaman.services.arr.base import ArrClient, ArrUpstreamError, SeasonsNotListed
-from mediaman.services.arr.spec import RADARR_SPEC, SONARR_SPEC
-from mediaman.services.infra import SafeHTTPError, disk_cache
-from mediaman.services.watch_catalog import gate
+from mediaman.platform.db import init_db, set_connection
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.storage import disk_cache
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import insert_admin_user
 
@@ -46,8 +47,8 @@ def app(db_path, secret_key):
 
 @pytest.fixture
 def authed_client(app):
-    from mediaman.web.auth.password_hash import create_user
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.password_hash import create_user
+    from mediaman.domain.auth.session_store import create_session
 
     create_user(app.state.db, "admin", "password123", enforce_policy=False)
     token = create_session(app.state.db, "admin")
@@ -60,8 +61,7 @@ def authed_client(app):
 @pytest.fixture
 def discover_disk_cache(tmp_path, monkeypatch):
     """A disk cache in a fresh data dir, as a running app has; refreshes run inline."""
-    from mediaman.services.infra import disk_cache
-
+    from mediaman.platform.storage import disk_cache
     monkeypatch.setattr(disk_cache, "_root", None)
     monkeypatch.setattr(disk_cache, "_failed", {})
     monkeypatch.setattr(disk_cache, "_inflight", {})
@@ -325,8 +325,8 @@ class TestDiscoverEndpoint:
 
     def test_returns_502_when_tmdb_not_configured(self, app):
         # Wipe the token set by the fixture.
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
 
         app.state.db.execute("DELETE FROM settings WHERE key='tmdb_read_token'")
         app.state.db.commit()
@@ -349,7 +349,7 @@ class TestFetchDiscoverShelf:
         return discover_disk_cache
 
     def test_cache_miss_fetches_and_caches(self):
-        from mediaman.services.infra import disk_cache
+        from mediaman.platform.storage import disk_cache
         from mediaman.web.routes.search._enrichment import _fetch_discover_shelf
 
         calls = []
@@ -443,7 +443,7 @@ class TestFetchDiscoverShelf:
         assert not list((discover_disk_cache / "watch_cache" / "meta").iterdir())
 
     def test_page_survives_a_restart(self, discover_disk_cache, monkeypatch):
-        from mediaman.services.infra import disk_cache
+        from mediaman.platform.storage import disk_cache
         from mediaman.web.routes.search._enrichment import _fetch_discover_shelf
 
         _fetch_discover_shelf("trending", lambda page: [{"id": 7}], None, 1)
@@ -506,7 +506,7 @@ class TestEnrichRatingsHelpers:
     def test_every_lookup_raising_pauses(self):
         from concurrent.futures import Future
 
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         futs: list[Future] = []
         for _ in range(3):
@@ -599,7 +599,7 @@ class TestEnrichRatingsHelpers:
         assert mock_fetch.call_args.kwargs["omdb_key"] == "k"
 
     def test_fetch_for_group_degrades_to_no_answer_on_failure(self):
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
         from mediaman.web.routes.search import _enrichment
         from mediaman.web.routes.search._enrichment import _fetch_ratings_for_group
 
@@ -621,7 +621,7 @@ class TestEnrichRatingsHelpers:
         from datetime import timedelta
         from unittest.mock import MagicMock
 
-        from mediaman.core.time import now_utc
+        from mediaman.shared.time import now_utc
         from mediaman.web.routes.search import _enrichment
 
         monkeypatch.setattr(_enrichment, "_paused_until", 0.0)
@@ -1345,7 +1345,7 @@ class TestAWriteThatFailsAfterTheDownloadAdd:
 
     def test_a_failed_note_of_who_asked_still_answers_that_it_was_asked_for(self, authed_client):
         with patch(
-            "mediaman.services.downloads.requested.record",
+            "mediaman.domain.downloads.requested.record",
             side_effect=sqlite3.OperationalError("database is locked"),
         ):
             resp = self._post(authed_client, "movie")
@@ -1410,7 +1410,7 @@ class TestDownloadNotifiesRequestingAdmin:
         self, mock_record, mock_build_radarr, authed_client, app
     ):
         """The notification email must be the admin who made the request, not another reader."""
-        from mediaman.web.auth.password_hash import set_user_email
+        from mediaman.domain.auth.password_hash import set_user_email
 
         radarr = MagicMock()
         radarr.get_movie_by_tmdb.return_value = None
@@ -1450,7 +1450,7 @@ class TestDiscoverSharedWithWatch:
     def test_a_watch_row_that_failed_leaves_the_search_shelf_empty(self):
         from types import SimpleNamespace
 
-        from mediaman.services import watch_catalog
+        from mediaman.domain.library import catalog as watch_catalog
         from mediaman.web.routes.search._enrichment import _fetch_discover_shelf
 
         client = SimpleNamespace(
@@ -1466,7 +1466,7 @@ class TestDiscoverSharedWithWatch:
     def test_an_empty_search_shelf_leaves_the_watch_row_out_not_failed(self):
         from types import SimpleNamespace
 
-        from mediaman.services import watch_catalog
+        from mediaman.domain.library import catalog as watch_catalog
         from mediaman.web.routes.search._enrichment import _fetch_discover_shelf
 
         assert _fetch_discover_shelf("trending", lambda page: [], None, 1) == []

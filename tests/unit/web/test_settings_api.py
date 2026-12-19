@@ -16,9 +16,9 @@ import pytest
 import requests
 from fastapi.responses import JSONResponse
 
-from mediaman.crypto import encrypt_value
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit.instances import (
+from mediaman.platform.crypto import encrypt_value
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit.instances import (
     SETTINGS_TEST_LIMITER,
     SETTINGS_WRITE_LIMITER,
 )
@@ -162,7 +162,7 @@ class TestPlexLibrariesEndpoint:
         assert data["error"] == "fetch_failed"
 
     def test_returns_fetch_failed_when_plex_url_is_refused(self, app_factory, authed_client, conn):
-        from mediaman.services.infra import SSRFRefused
+        from mediaman.platform.http import SSRFRefused
 
         client = _client(app_factory, authed_client, conn)
         with patch(
@@ -303,7 +303,7 @@ class TestDiskUsageAPI:
     def test_a_folder_that_hangs_is_reported_and_not_read_again(
         self, app_factory, authed_client, conn, monkeypatch, stuck
     ):
-        from mediaman.services.infra.storage import disk_reads
+        from mediaman.platform.storage import disk_reads
 
         monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
         release, calls = threading.Event(), []
@@ -606,7 +606,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
     def test_a_masked_mail_secret_sent_back_keeps_the_stored_one(
         self, app_factory, authed_client, conn, secret_key
     ):
-        from mediaman.services.mail.provider import read_mail_settings
+        from mediaman.domain.mail.provider import read_mail_settings
 
         client = _client(app_factory, authed_client, conn)
         assert client.put("/api/settings", json=self._SECRET_FIELDS).status_code == 200
@@ -621,7 +621,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
     def test_an_smtp_port_is_read_back_as_the_number_it_is(
         self, app_factory, authed_client, conn, secret_key
     ):
-        from mediaman.services.mail.provider import read_mail_settings
+        from mediaman.domain.mail.provider import read_mail_settings
 
         data = self._put_and_get(
             app_factory, authed_client, conn, {"mail_provider": "smtp", "smtp_port": "2525"}
@@ -910,7 +910,7 @@ class TestSettingsPutPersistsEveryDeclaredKey:
 
         # The stored key must still decrypt to the original value, not be
         # blanked or overwritten with the sentinel.
-        from mediaman.services.openai.client import get_openai_key
+        from mediaman.domain.ai.client import get_openai_key
 
         config = client.app.state.config  # type: ignore[attr-defined]
         stored = get_openai_key(conn, secret_key=config.secret_key)
@@ -961,7 +961,7 @@ class TestSettingsPutReschedulesRunningScheduler:
 
     @pytest.fixture
     def scheduler(self):
-        from mediaman.scanner import scheduler as sched
+        from mediaman.domain.library.scanner import scheduler as sched
 
         running = sched.start_scheduler(
             scan_fn=lambda: None,
@@ -1165,13 +1165,13 @@ class TestApiTestServiceOpenAiTmdbOmdb:
         mock_resp.status_code = 200
         mock_resp.json.return_value = payload
         mock_resp.headers = {}
-        with patch("mediaman.services.infra.http.client._core._dispatch", return_value=mock_resp):
+        with patch("mediaman.platform.http.client._core._dispatch", return_value=mock_resp):
             return client.post("/api/settings/test/omdb")
 
     def test_a_good_omdb_test_clears_the_refusal_of_that_key(
         self, app_factory, authed_client, conn, monkeypatch
     ):
-        from mediaman.services.media_meta import omdb
+        from mediaman.domain.library.metadata import omdb
 
         monkeypatch.setattr(omdb, "_refused", ("omdbkey1234", omdb._clock() + 3600))
 
@@ -1214,7 +1214,7 @@ class TestApiTestServiceOpenAiTmdbOmdb:
         mock_resp._content_consumed = True
         mock_resp.headers = {}
 
-        with patch("mediaman.services.infra.http.client._core._dispatch", return_value=mock_resp):
+        with patch("mediaman.platform.http.client._core._dispatch", return_value=mock_resp):
             resp = client.post("/api/settings/test/openai")
 
         assert resp.json()["ok"] is True
@@ -1226,10 +1226,10 @@ class TestApiTestServiceOpenAiTmdbOmdb:
 
         from unittest.mock import patch
 
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         with patch(
-            "mediaman.services.infra.http.client._core._dispatch",
+            "mediaman.platform.http.client._core._dispatch",
             side_effect=SafeHTTPError(401, "Unauthorized", "https://api.openai.com/v1/models"),
         ):
             resp = client.post("/api/settings/test/openai")
@@ -1244,10 +1244,10 @@ class TestApiTestServiceOpenAiTmdbOmdb:
 
         from unittest.mock import patch
 
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         with patch(
-            "mediaman.services.infra.http.client._core._dispatch",
+            "mediaman.platform.http.client._core._dispatch",
             side_effect=SafeHTTPError(
                 0, "transport error: ConnectionError", "https://api.openai.com/v1/models"
             ),
@@ -1265,10 +1265,10 @@ class TestApiTestServiceOpenAiTmdbOmdb:
 
         from unittest.mock import patch
 
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         with patch(
-            "mediaman.services.infra.http.client._core._dispatch",
+            "mediaman.platform.http.client._core._dispatch",
             side_effect=SafeHTTPError(
                 0, "refused by SSRF guard", "https://api.openai.com/v1/models"
             ),
@@ -1303,7 +1303,7 @@ class TestTesterFailureMessages:
     ):
         insert_settings(conn, openai_api_key="sk-goodkey1234")
         client = _client(app_factory, authed_client, conn)
-        with patch("mediaman.services.infra.http.client._core._dispatch", side_effect=raised):
+        with patch("mediaman.platform.http.client._core._dispatch", side_effect=raised):
             data = client.post("/api/settings/test/openai").json()
         assert data["ok"] is False
         assert data["error"] == code
@@ -1321,7 +1321,7 @@ class TestTesterFailureMessages:
         insert_settings(conn, plex_url="http://plex:32400", plex_token="tok")
         client = _client(app_factory, authed_client, conn)
         with patch(
-            "mediaman.services.media_meta.plex.PlexClient",
+            "mediaman.domain.library.metadata.plex.PlexClient",
             side_effect=requests.Timeout("timed out"),
         ):
             data = client.post("/api/settings/test/plex").json()
@@ -1437,7 +1437,7 @@ class TestEmailTester:
     def test_smtp_passes_when_the_server_answers(
         self, app_factory, authed_client, conn, monkeypatch
     ):
-        from mediaman.services.mail import smtp
+        from mediaman.domain.mail import smtp
 
         seen = []
         monkeypatch.setattr(smtp.SmtpClient, "check_reachable", lambda self: seen.append(self))
@@ -1460,8 +1460,8 @@ class TestEmailTester:
     def test_smtp_failures_are_told_apart(
         self, app_factory, authed_client, conn, monkeypatch, cause, code
     ):
-        from mediaman.services.mail import smtp
-        from mediaman.services.mail.sending import MailTransportError
+        from mediaman.domain.mail import smtp
+        from mediaman.domain.mail.sending import MailTransportError
 
         def fail(self):
             if cause is None:
@@ -1624,7 +1624,7 @@ class TestSettingsTestServiceScopedDecryption:
 
         # Stub the actual SafeHTTP call so we don't hit the network.
         with patch(
-            "mediaman.services.infra.http.client._core._dispatch",
+            "mediaman.platform.http.client._core._dispatch",
             return_value=MagicMock(status_code=200, headers={}, content=b"{}"),
         ):
             resp = client.post("/api/settings/test/openai")
@@ -1646,7 +1646,7 @@ class TestSettingsLoadDistinguishesDecryptFromMissing:
     def test_decrypt_failure_raises_config_decrypt_error(self, conn, secret_key):
         from datetime import datetime
 
-        from mediaman.services.infra import ConfigDecryptError
+        from mediaman.shared.settings_reader import ConfigDecryptError
         from mediaman.web.repository.settings import load_settings as _load_settings
 
         # Write a ciphertext encrypted under one key, then attempt to
@@ -2069,8 +2069,8 @@ class TestConnectionTestsSayWhy:
 
     @pytest.fixture(autouse=True)
     def _no_retry_wait(self, monkeypatch):
-        monkeypatch.setattr("mediaman.services.infra.http.retry.time.sleep", lambda _: None)
-        monkeypatch.setattr("mediaman.services.infra.http.retry.random.uniform", lambda _a, _b: 0.0)
+        monkeypatch.setattr("mediaman.platform.http.retry.time.sleep", lambda _: None)
+        monkeypatch.setattr("mediaman.platform.http.retry.random.uniform", lambda _a, _b: 0.0)
 
     @staticmethod
     def _run(app_factory, authed_client, conn, fake_http, service):
@@ -2149,11 +2149,11 @@ class TestConnectionTestsSayWhy:
         self, app_factory, authed_client, conn, service
     ):
         client_cls = {
-            "sonarr": "mediaman.services.arr.base.ArrClient",
-            "radarr": "mediaman.services.arr.base.ArrClient",
-            "nzbget": "mediaman.services.downloads.nzbget.NzbgetClient",
-            "mailgun": "mediaman.services.mail.mailgun.MailgunClient",
-            "ses": "mediaman.services.mail.ses.SesClient",
+            "sonarr": "mediaman.domain.acquisition.base.ArrClient",
+            "radarr": "mediaman.domain.acquisition.base.ArrClient",
+            "nzbget": "mediaman.domain.downloads.nzbget.NzbgetClient",
+            "mailgun": "mediaman.domain.mail.mailgun.MailgunClient",
+            "ses": "mediaman.domain.mail.ses.SesClient",
         }[service]
         insert_settings(conn, **_TESTER_SETTINGS[service][1])
         client = _client(app_factory, authed_client, conn)

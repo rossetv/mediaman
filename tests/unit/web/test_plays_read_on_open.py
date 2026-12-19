@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.plex_link import repository, sync
-from mediaman.services.plex_link.plex_tv import PlexIdentity
+from mediaman.domain.library.plex_link import repository, sync
+from mediaman.domain.library.plex_link.plex_tv import PlexIdentity
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.history import router as history_router
 from tests.helpers.fake_plex import SERVER_ID

@@ -1,6 +1,6 @@
 """Tests for the search-trigger throttle and scheduler job.
 
-Covers mediaman.services.arr.search_trigger:
+Covers mediaman.domain.acquisition.search_trigger:
 - maybe_trigger_search: fires only when item is stale, released, not matched
 - backoff curve advances through doubling steps
 - trigger_pending_searches: iterates arr items, handles failures, partial-missing pass
@@ -13,8 +13,8 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from mediaman.services.arr.fetcher import FetchResult
-from mediaman.services.arr.search_trigger import (
+from mediaman.domain.acquisition.fetcher import FetchResult
+from mediaman.domain.acquisition.search_trigger import (
     _last_search_trigger,
     maybe_trigger_search,
     reset_search_triggers,
@@ -35,11 +35,11 @@ class TestSearchTriggerThrottle:
         conn = MagicMock()
 
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: mock_radarr,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
 
@@ -63,15 +63,15 @@ class TestSearchTriggerThrottle:
         # Make the DB appear empty so no persisted count inflates previous_count.
         conn.execute.return_value.fetchone.return_value = None
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: mock_radarr,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
         # Pin jitter so the gate is exactly 120 s, not [108, 132].
-        from mediaman.services.arr import _throttle_state as _ts
+        from mediaman.domain.acquisition import _throttle_state as _ts
 
         monkeypatch.setattr(_ts._SEARCH_BACKOFF, "deterministic_multiplier", lambda seed: 1.0)
 
@@ -96,18 +96,18 @@ class TestSearchTriggerThrottle:
         # Make the DB appear empty so no persisted count inflates previous_count.
         conn.execute.return_value.fetchone.return_value = None
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: mock_radarr,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
-        from mediaman.services.arr import _throttle_state as _ts
+        from mediaman.domain.acquisition import _throttle_state as _ts
 
         monkeypatch.setattr(_ts._SEARCH_BACKOFF, "deterministic_multiplier", lambda seed: 1.0)
 
-        from mediaman.services.arr import search_trigger as st
+        from mediaman.domain.acquisition import search_trigger as st
 
         clock = [1700000000.0]
         monkeypatch.setattr(st.time, "time", lambda: clock[0])
@@ -145,11 +145,11 @@ class TestSearchTriggerThrottle:
         conn = MagicMock()
 
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: mock_radarr,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
 
@@ -171,11 +171,11 @@ class TestSearchTriggerThrottle:
         conn = MagicMock()
 
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: mock_radarr,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
 
@@ -197,11 +197,11 @@ class TestSearchTriggerThrottle:
         conn = MagicMock()
 
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: mock_radarr,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
 
@@ -222,11 +222,11 @@ class TestSearchTriggerThrottle:
         conn = MagicMock()
 
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: None,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: mock_sonarr,
         )
 
@@ -248,11 +248,11 @@ class TestSearchTriggerThrottle:
         conn = MagicMock()
 
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: mock_radarr,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
 
@@ -295,12 +295,12 @@ class TestTriggerPendingSearches:
             },
         ]
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.fetch_arr_queue_result",
+            "mediaman.domain.acquisition.search_trigger.fetch_arr_queue_result",
             lambda c, _sk, steady: FetchResult(cards=items),
         )
         calls: list[tuple] = []
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.maybe_trigger_search",
+            "mediaman.domain.acquisition.search_trigger.maybe_trigger_search",
             lambda c, i, matched_nzb, **kw: calls.append((i["dl_id"], matched_nzb)),
         )
 
@@ -315,19 +315,19 @@ class TestTriggerPendingSearches:
         def boom(c, sk, steady):
             raise requests.ConnectionError("radarr down")
 
-        monkeypatch.setattr("mediaman.services.arr.search_trigger.fetch_arr_queue_result", boom)
+        monkeypatch.setattr("mediaman.domain.acquisition.search_trigger.fetch_arr_queue_result", boom)
         # Sonarr pass still runs — stub it out so the test is deterministic.
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: None,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
         called = []
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.maybe_trigger_search",
+            "mediaman.domain.acquisition.search_trigger.maybe_trigger_search",
             lambda *a, **kw: called.append(a),
         )
 
@@ -351,7 +351,7 @@ class TestTriggerPendingSearches:
             },
         ]
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.fetch_arr_queue_result",
+            "mediaman.domain.acquisition.search_trigger.fetch_arr_queue_result",
             lambda c, _sk, steady: FetchResult(cards=arr_items),
         )
 
@@ -362,17 +362,17 @@ class TestTriggerPendingSearches:
             2: ("Partial Show", []),
         }
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: None,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: mock_sonarr,
         )
 
         calls: list[tuple] = []
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.maybe_trigger_search",
+            "mediaman.domain.acquisition.search_trigger.maybe_trigger_search",
             lambda c, i, matched_nzb, **kw: calls.append((i["dl_id"], i["arr_id"])),
         )
 
@@ -384,20 +384,20 @@ class TestTriggerPendingSearches:
     def test_sonarr_partial_missing_skipped_when_client_missing(self, monkeypatch):
         conn = MagicMock()
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.fetch_arr_queue_result",
+            "mediaman.domain.acquisition.search_trigger.fetch_arr_queue_result",
             lambda c, _sk, steady: FetchResult(),
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",
             lambda c, sk: None,
         )
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            "mediaman.domain.acquisition.search_trigger.build_sonarr_from_db",
             lambda c, sk: None,
         )
         calls = []
         monkeypatch.setattr(
-            "mediaman.services.arr.search_trigger.maybe_trigger_search",
+            "mediaman.domain.acquisition.search_trigger.maybe_trigger_search",
             lambda *a, **kw: calls.append(a),
         )
 

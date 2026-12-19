@@ -12,17 +12,17 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.db import get_db
-from mediaman.scanner.repository.audit import AuditRow
-from mediaman.scanner.repository.scheduled_actions import (
+from mediaman.domain.acquisition import _sonarr_methods, _transport
+from mediaman.domain.acquisition.base import ArrClient
+from mediaman.domain.acquisition.spec import SONARR_SPEC
+from mediaman.domain.auth.password_hash import create_user, set_user_email
+from mediaman.domain.library.scanner.repository.audit import AuditRow
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_pending_unmonitors,
     was_requested_since,
 )
-from mediaman.services.arr import _sonarr_methods, _transport
-from mediaman.services.arr.base import ArrClient
-from mediaman.services.arr.spec import SONARR_SPEC
-from mediaman.services.infra import SafeHTTPError
-from mediaman.web.auth.password_hash import create_user, set_user_email
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.history import _build_item
 from mediaman.web.routes.recommended import api as recommended_api
@@ -117,7 +117,7 @@ def db(app):
 def viewer(app, authed_client):
     from fastapi.testclient import TestClient
 
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.session_store import create_session
 
     create_user(app.state.db, "amy", "password123", enforce_policy=False, role="viewer")
     set_user_email(app.state.db, "amy", "amy@example.com")

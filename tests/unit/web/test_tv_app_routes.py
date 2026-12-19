@@ -18,12 +18,12 @@ import pytest
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.core.time import now_utc
-from mediaman.services.downloads import strip
-from mediaman.services.media_meta.plex_watch import PlexWatch
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth import tv_viewer
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.auth import tv_viewer
+from mediaman.domain.downloads import strip
+from mediaman.domain.library.metadata.plex_watch import PlexWatch
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes import downloads_strip, poster, tv_app

@@ -14,13 +14,13 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.web.auth.login_lockout import is_locked_out, record_failure
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.reauth import (
+from mediaman.domain.auth.login_lockout import is_locked_out, record_failure
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.reauth import (
     REAUTH_LOCKOUT_PREFIX,
     has_recent_reauth,
 )
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_LIMITER,
@@ -331,11 +331,11 @@ class TestCreateUserAuditInTransaction:
         """
         client, _ = _build(app_factory, authed_client, conn, with_reauth=True)
 
-        # The audit insert lives inside create_user (in mediaman.core.audit).
+        # The audit insert lives inside create_user (in mediaman.shared.audit).
         # Patch it there so the in-transaction insert blows up.
         import sqlite3 as _sqlite3
 
-        import mediaman.core.audit as audit_module
+        import mediaman.shared.audit as audit_module
 
         def boom(*_args, **_kwargs):
             raise _sqlite3.OperationalError("simulated audit failure")

@@ -11,9 +11,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import mediaman
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.infra import disk_cache
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import catalog as catalog
+from mediaman.platform.storage import disk_cache
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.repository import ratings as repo
@@ -373,8 +373,8 @@ class TestGuards:
 def test_nothing_that_deletes_or_keeps_reads_ratings():
     root = Path(mediaman.__file__).parent
     guarded = [
-        *(root / "scanner").rglob("*.py"),
-        *(root / "services" / "scheduled_actions").rglob("*.py"),
+        *(root / "domain" / "library" / "scanner").rglob("*.py"),
+        *(root / "domain" / "scheduled_actions").rglob("*.py"),
         *(root / "web" / "routes" / "library_api").rglob("*.py"),
         *(
             root / "web" / "repository" / f"{n}.py"

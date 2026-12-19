@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.core.time import now_utc
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched, save_progress
 from mediaman.web.routes.search import assist
 from tests.helpers.factories import insert_media_item

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import jinja2
 
-from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.app import _TEMPLATE_DIR
 from tests.helpers.node_batch import run_node
 from tests.helpers.templates import with_app_globals
 

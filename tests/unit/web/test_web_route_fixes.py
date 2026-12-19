@@ -23,10 +23,10 @@ from fastapi.responses import HTMLResponse
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.crypto import generate_keep_token, generate_unsubscribe_token
-from mediaman.db import init_db, set_connection
+from mediaman.domain.scheduled_actions import token_hash
 from mediaman.main import create_app
-from mediaman.services.scheduled_actions import token_hash
+from mediaman.platform.crypto import generate_keep_token, generate_unsubscribe_token
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web.routes.keep import _KEEP_POST_LIMITER
 from mediaman.web.routes.keep import router as keep_router
 from mediaman.web.routes.kept_show import _KEEP_SHOW_LIMITER
@@ -48,7 +48,7 @@ def _now_plus_days(n: int) -> str:
 
 def _kept_show_app(conn: sqlite3.Connection) -> TestClient:
     """Minimal app for the show-keep route, admin always authenticated."""
-    from mediaman.web.auth.middleware import get_current_admin
+    from mediaman.domain.auth.middleware import get_current_admin
 
     app = FastAPI()
     app.include_router(kept_show_router)
@@ -273,8 +273,8 @@ class TestSonarrTmdbIdFiltering:
 
     def test_sonarr_lookup_returns_wrong_tmdb_id_is_rejected(self, conn):
         """When Sonarr's lookup returns no entry with the requested tmdbId, return an error."""
-        from mediaman.core.time import now_iso
-        from mediaman.services.openai.recommendations.repository import SuggestionDetail
+        from mediaman.domain.ai.picks.repository import SuggestionDetail
+        from mediaman.shared.time import now_iso
         from mediaman.web.routes.recommended.api import _add_rec_to_sonarr
         from mediaman.web.routes.search._seasons import SeasonPicks
 
@@ -319,8 +319,8 @@ class TestSonarrTmdbIdFiltering:
 
     def test_sonarr_lookup_matches_correct_tmdb_id(self, conn):
         """When Sonarr returns a matching tmdbId, the series is added without error."""
-        from mediaman.core.time import now_iso
-        from mediaman.services.openai.recommendations.repository import SuggestionDetail
+        from mediaman.domain.ai.picks.repository import SuggestionDetail
+        from mediaman.shared.time import now_iso
         from mediaman.web.routes.recommended.api import _add_rec_to_sonarr
         from mediaman.web.routes.search._seasons import SeasonPicks
 
@@ -366,8 +366,8 @@ class TestSonarrTmdbIdFiltering:
         mock_client.add_series.assert_called_once_with(77777, "Correct Show")
 
     def _tv_suggestion(self, tmdb_id: int) -> object:
-        from mediaman.core.time import now_iso
-        from mediaman.services.openai.recommendations.repository import SuggestionDetail
+        from mediaman.domain.ai.picks.repository import SuggestionDetail
+        from mediaman.shared.time import now_iso
 
         return SuggestionDetail(
             id=1,
@@ -444,7 +444,7 @@ class TestFetchSuggestionByIdReturnsDataclass:
     """Fetch_suggestion_by_id must return a typed SuggestionDetail, not a raw Row."""
 
     def test_returns_suggestion_detail_dataclass(self, conn):
-        from mediaman.services.openai.recommendations.repository import (
+        from mediaman.domain.ai.picks.repository import (
             SuggestionDetail,
             fetch_suggestion_by_id,
         )
@@ -458,14 +458,14 @@ class TestFetchSuggestionByIdReturnsDataclass:
         )
 
     def test_returns_none_for_missing_id(self, conn):
-        from mediaman.services.openai.recommendations.repository import fetch_suggestion_by_id
+        from mediaman.domain.ai.picks.repository import fetch_suggestion_by_id
 
         result = fetch_suggestion_by_id(conn, 99999)
         assert result is None
 
     def test_dataclass_fields_match_db(self, conn):
         """All fields on the returned dataclass must match what was inserted."""
-        from mediaman.services.openai.recommendations.repository import fetch_suggestion_by_id
+        from mediaman.domain.ai.picks.repository import fetch_suggestion_by_id
 
         sid = insert_suggestion(
             conn,
@@ -488,7 +488,7 @@ class TestFetchSuggestionByIdReturnsDataclass:
 
     def test_attribute_access_not_dict_access(self, conn):
         """Accessing fields via attribute syntax must work (not only ['key'] syntax)."""
-        from mediaman.services.openai.recommendations.repository import fetch_suggestion_by_id
+        from mediaman.domain.ai.picks.repository import fetch_suggestion_by_id
 
         sid = insert_suggestion(conn, title="Attr Access Film", tmdb_id=99)
         result = fetch_suggestion_by_id(conn, sid)

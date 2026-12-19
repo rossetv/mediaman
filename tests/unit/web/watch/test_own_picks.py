@@ -12,22 +12,23 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from mediaman.core.time import now_iso, now_utc
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.ai import call as ai_call
-from mediaman.services.ai import claude
-from mediaman.services.infra import ConfigDecryptError, SafeHTTPError, SSRFRefused
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.recommendations import (
+from mediaman.domain.ai import call as ai_call
+from mediaman.domain.ai import claude
+from mediaman.domain.ai import client as openai_client
+from mediaman.domain.ai.picks import (
     fit_review,
     mix,
     personal,
     prompts,
     user_picks,
 )
-from mediaman.services.watch_catalog import _arr, _discover, _library
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import catalog as catalog
+from mediaman.domain.library.catalog import _arr, _discover, _library
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.http import SafeHTTPError, SSRFRefused
+from mediaman.shared.settings_reader import ConfigDecryptError
+from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import ratings
 from mediaman.web.repository.recommended import POOL, group_into_batches
@@ -471,7 +472,7 @@ class TestRefresh:
         monkeypatch.setattr(prompts, "ask", call)
         monkeypatch.setattr(mix, "ask", call)
         monkeypatch.setattr(fit_review, "ask", lambda *_a, **_k: [])
-        monkeypatch.setattr("mediaman.services.media_meta.omdb.fetch_ratings", lambda *_a, **_k: {})
+        monkeypatch.setattr("mediaman.domain.library.metadata.omdb.fetch_ratings", lambda *_a, **_k: {})
         monkeypatch.setattr(
             FakeTmdb,
             "search_results_or_raise",

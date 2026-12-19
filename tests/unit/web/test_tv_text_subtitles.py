@@ -8,12 +8,12 @@ from __future__ import annotations
 import pytest
 from fastapi.templating import Jinja2Templates
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.services.media_meta import subtitle_files
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.library.metadata import subtitle_files
 from mediaman.web.routes import cast
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.watch import stream_api, tracks_api
-from tests.unit.services.media_meta.test_subtitle_files import _fake, tiny_mkv
+from tests.unit.domain.library.metadata.test_subtitle_files import _fake, tiny_mkv
 from tests.unit.web import test_tv
 from tests.unit.web.test_tv import (  # noqa: F401
     PLEX_URL,

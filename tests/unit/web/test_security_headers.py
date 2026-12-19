@@ -12,14 +12,11 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from mediaman.db import set_connection
-from mediaman.web import (
-    BodySizeLimitMiddleware,
-    SecurityHeadersMiddleware,
-    register_security_middleware,
-)
+from mediaman.platform.db import set_connection
+from mediaman.web import register_security_middleware
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.middleware.security_headers import _build_csp
+from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
+from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware, _build_csp
 from tests.helpers.factories import insert_settings
 
 _CSP = _build_csp("nonce")

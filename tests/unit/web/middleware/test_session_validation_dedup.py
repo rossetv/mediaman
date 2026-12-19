@@ -19,10 +19,10 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from mediaman.db import init_db, set_connection
-from mediaman.web.auth.middleware import get_current_admin, resolve_cached_session
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.middleware import get_current_admin, resolve_cached_session
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
 
@@ -51,7 +51,7 @@ class TestSingleValidationPerRequest:
         """The middleware resolves the session and the dependency reuses
         the cached result — ``validate_session`` is invoked exactly once.
         """
-        import mediaman.web.auth.middleware as mw
+        import mediaman.domain.auth.middleware as mw
 
         # Fingerprint binding off — the TestClient's peer ("testclient")
         # is not a real IP, so a bound session would be evicted on a
@@ -85,7 +85,7 @@ class TestSingleValidationPerRequest:
         (not ``""``) so the fingerprint check cannot fire in one pass but
         not the other.
         """
-        import mediaman.web.auth.middleware as mw
+        import mediaman.domain.auth.middleware as mw
 
         token = create_session(conn, "alice", user_agent="ua", client_ip="1.2.3.4")
 
@@ -115,7 +115,7 @@ class TestResolveCachedSession:
     def test_second_call_same_token_reuses_cache(self, conn, monkeypatch):
         """Two ``resolve_cached_session`` calls with the same token on the
         same request validate only once."""
-        import mediaman.web.auth.middleware as mw
+        import mediaman.domain.auth.middleware as mw
 
         token = create_session(conn, "alice")
 
@@ -152,7 +152,7 @@ class TestResolveCachedSession:
     def test_different_token_bypasses_cache(self, conn, monkeypatch):
         """A second call with a DIFFERENT token must not reuse the cached
         username for the first token."""
-        import mediaman.web.auth.middleware as mw
+        import mediaman.domain.auth.middleware as mw
 
         token_a = create_session(conn, "alice")
 

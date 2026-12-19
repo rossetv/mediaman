@@ -8,10 +8,10 @@ from html.parser import HTMLParser
 import pytest
 from fastapi.templating import Jinja2Templates
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.services.avatars import drawn
-from mediaman.web.auth.email_change import start_email_change
-from mediaman.web.auth.reauth import grant_recent_reauth
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.auth.email_change import start_email_change
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.avatars import drawn
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars
 from mediaman.web.routes.account import router as account_router

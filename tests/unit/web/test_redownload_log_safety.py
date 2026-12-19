@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.services.infra import SafeHTTPError
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER

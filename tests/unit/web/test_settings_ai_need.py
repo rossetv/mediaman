@@ -12,9 +12,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.core.time import now_utc
-from mediaman.services.openai import client as openai_client
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.ai import client as openai_client
+from mediaman.shared.time import now_utc
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE
 from tests.helpers.factories import insert_settings
@@ -101,7 +101,7 @@ def test_a_passing_openai_test_forgets_the_refusal_of_that_key(client, conn, mon
     monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-validkey1234"))
     monkeypatch.setattr(openai_client, "_refused_at", monotonic())
     answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)
-    with patch("mediaman.services.infra.http.client._core._dispatch", return_value=answer):
+    with patch("mediaman.platform.http.client._core._dispatch", return_value=answer):
         assert client.post("/api/settings/test/openai").json()["ok"] is True
     assert openai_client.key_refused(conn) is False
 
@@ -114,7 +114,7 @@ def test_a_refused_key_is_not_hidden_by_a_passing_test_kept_from_before(
     monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-validkey1234"))
     monkeypatch.setattr(openai_client, "_refused_at", monotonic())
     answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)
-    with patch("mediaman.services.infra.http.client._core._dispatch", return_value=answer) as sent:
+    with patch("mediaman.platform.http.client._core._dispatch", return_value=answer) as sent:
         assert client.post("/api/settings/test/openai?auto=1").json()["ok"] is True
     assert sent.call_count == 1
 

@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from mediaman.db import set_connection
+from mediaman.platform.db import set_connection
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
 from mediaman.web.routes.watch import pages
 from tests.helpers.factories import insert_settings

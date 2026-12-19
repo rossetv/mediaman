@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.rate_limit import RateLimiter, limiters
-from mediaman.services.rate_limit.instances import NEWSLETTER_LIMITER
-from mediaman.web.auth.password_hash import LastAdminError
-from mediaman.web.auth.reauth import grant_recent_reauth, revoke_reauth
+from mediaman.domain.auth.password_hash import LastAdminError
+from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
+from mediaman.platform.rate_limit import RateLimiter, limiters
+from mediaman.platform.rate_limit.instances import NEWSLETTER_LIMITER
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.newsletter import router as newsletter_router
 from mediaman.web.routes.users import (

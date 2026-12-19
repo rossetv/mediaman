@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from mediaman.core.audit import security_event
+from mediaman.shared.audit import security_event
 from mediaman.web.routes.history import router as history_router
 from tests.helpers.factories import insert_audit_log
 

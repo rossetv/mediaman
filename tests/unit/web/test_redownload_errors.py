@@ -8,9 +8,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from mediaman.services.arr.base import ArrClient
-from mediaman.services.arr.spec import RADARR_SPEC, SONARR_SPEC
-from mediaman.services.infra import SafeHTTPError
+from mediaman.domain.acquisition.base import ArrClient
+from mediaman.domain.acquisition.spec import RADARR_SPEC, SONARR_SPEC
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER

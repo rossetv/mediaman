@@ -1,4 +1,4 @@
-"""Tests for mediaman.auth.session_store.
+"""Tests for mediaman.domain.auth.session_store.
 
 Covers: create_session, validate_session, destroy_session,
 destroy_all_sessions_for, list_sessions_for, and the client-fingerprint
@@ -14,9 +14,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import (
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import (
     _client_fingerprint,
     _hash_token,
     create_session,
@@ -25,6 +24,7 @@ from mediaman.web.auth.session_store import (
     list_sessions_for,
     validate_session,
 )
+from mediaman.platform.db import init_db
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 
 
@@ -444,7 +444,7 @@ class TestSessionDestructionRevokesReauth:
     """
 
     def test_destroy_session_revokes_reauth(self, conn):
-        from mediaman.web.auth.reauth import grant_recent_reauth, has_recent_reauth
+        from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 
         token = create_session(conn, "alice")
         grant_recent_reauth(conn, token, "alice")
@@ -455,7 +455,7 @@ class TestSessionDestructionRevokesReauth:
         assert has_recent_reauth(conn, token, "alice") is False
 
     def test_idle_expiry_revokes_reauth(self, conn, freezer):
-        from mediaman.web.auth.reauth import grant_recent_reauth, has_recent_reauth
+        from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 
         token = create_session(conn, "alice", user_agent="ua", client_ip="1.2.3.4")
         grant_recent_reauth(conn, token, "alice")
@@ -475,7 +475,7 @@ class TestSessionDestructionRevokesReauth:
 
     def test_fingerprint_mismatch_revokes_reauth(self, conn, monkeypatch):
         """Set strict fingerprint mode and validate from a different IP."""
-        from mediaman.web.auth.reauth import grant_recent_reauth, has_recent_reauth
+        from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 
         monkeypatch.setenv("MEDIAMAN_FINGERPRINT_MODE", "strict")
 
@@ -489,7 +489,7 @@ class TestSessionDestructionRevokesReauth:
 
     def test_destroy_all_sessions_for_revokes_all_reauth(self, conn):
         """Bulk session purge must drop every owned reauth ticket too."""
-        from mediaman.web.auth.reauth import grant_recent_reauth, has_recent_reauth
+        from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
 
         t1 = create_session(conn, "alice")
         t2 = create_session(conn, "alice")
@@ -664,8 +664,8 @@ class TestAtomicSessionAndReauthDelete:
     def test_destroy_session_failure_rolls_back_both(self, conn, monkeypatch):
         """Force the reauth-revoke to raise and verify the session row
         is preserved (atomic rollback)."""
-        from mediaman.web.auth import session_store
-        from mediaman.web.auth.reauth import grant_recent_reauth
+        from mediaman.domain.auth import session_store
+        from mediaman.domain.auth.reauth import grant_recent_reauth
 
         token = create_session(conn, "alice")
         grant_recent_reauth(conn, token, "alice")
@@ -673,7 +673,7 @@ class TestAtomicSessionAndReauthDelete:
         # Patch ``revoke_reauth_by_hash_in_tx`` to raise so the
         # transaction must roll back. We patch the symbol on the
         # reauth module since session_store imports it lazily.
-        from mediaman.web.auth import reauth
+        from mediaman.domain.auth import reauth
 
         def boom(_conn, _hash):
             raise RuntimeError("simulated reauth-side failure")
@@ -687,7 +687,7 @@ class TestAtomicSessionAndReauthDelete:
         assert validate_session(conn, token) == "alice"
 
         # And the reauth ticket also still exists — both rolled back.
-        from mediaman.web.auth.reauth import has_recent_reauth
+        from mediaman.domain.auth.reauth import has_recent_reauth
 
         # Restore the original function so has_recent_reauth doesn't
         # also blow up if it touches the patched symbol.
@@ -711,7 +711,7 @@ class TestAtomicSessionAndReauthDelete:
         contemplates). A non-DB exception is a bug and is asserted to
         propagate by ``TestEvictionPathFailsClosedOnNonDbError``.
         """
-        from mediaman.web.auth import reauth
+        from mediaman.domain.auth import reauth
 
         token = create_session(conn, "alice")
         # Wind ``last_used_at`` back to trigger idle expiry on the next
@@ -749,7 +749,7 @@ class TestSwallowedFailuresAreVisible:
         AND the session is NOT silently dropped without a trail. There must
         be no "logout with no audit row" outcome.
         """
-        from mediaman.core import audit
+        from mediaman.shared import audit
 
         token = create_session(conn, "alice")
 
@@ -771,7 +771,7 @@ class TestSwallowedFailuresAreVisible:
         drift) must still be removed by the lexicographic ``expires_at < ?``
         sweep, which compares against the canonical ``+00:00`` ``now_iso``.
         """
-        from mediaman.web.auth import session_store
+        from mediaman.domain.auth import session_store
 
         token = create_session(conn, "alice")
         # Back-date the expiry to last year, written with the ``Z`` flavour.
@@ -797,7 +797,7 @@ class TestSwallowedFailuresAreVisible:
         must log at WARNING or above and must not abort the session
         sweep that already ran.
         """
-        from mediaman.web.auth import reauth, session_store
+        from mediaman.domain.auth import reauth, session_store
 
         # An expired session row so the session sweep has work to do.
         expired = create_session(conn, "alice", ttl_seconds=-1)
@@ -807,13 +807,13 @@ class TestSwallowedFailuresAreVisible:
 
         monkeypatch.setattr(reauth, "cleanup_expired_reauth", boom)
 
-        with caplog.at_level(logging.WARNING, logger="mediaman.web.auth.session_store"):
+        with caplog.at_level(logging.WARNING, logger="mediaman.domain.auth.session_store"):
             session_store._writes._cleanup_expired_with_commit(conn, datetime.now(UTC).isoformat())
 
         visible = [
             r
             for r in caplog.records
-            if r.name == "mediaman.web.auth.session_store" and r.levelno >= logging.WARNING
+            if r.name == "mediaman.domain.auth.session_store" and r.levelno >= logging.WARNING
         ]
         assert visible, "cleanup_expired_reauth failure must log at WARNING or above"
         assert visible[0].exc_info is not None
@@ -832,7 +832,7 @@ class TestSwallowedFailuresAreVisible:
         must log at WARNING or above and must not roll back the session
         delete that already committed.
         """
-        from mediaman.web.auth import reauth
+        from mediaman.domain.auth import reauth
 
         create_session(conn, "alice")
         create_session(conn, "alice")
@@ -842,7 +842,7 @@ class TestSwallowedFailuresAreVisible:
 
         monkeypatch.setattr(reauth, "revoke_all_reauth_for", boom)
 
-        with caplog.at_level(logging.WARNING, logger="mediaman.web.auth.session_store"):
+        with caplog.at_level(logging.WARNING, logger="mediaman.domain.auth.session_store"):
             count = destroy_all_sessions_for(conn, "alice")
 
         # The session delete still committed despite the reauth failure.
@@ -858,7 +858,7 @@ class TestSwallowedFailuresAreVisible:
         visible = [
             r
             for r in caplog.records
-            if r.name == "mediaman.web.auth.session_store" and r.levelno >= logging.WARNING
+            if r.name == "mediaman.domain.auth.session_store" and r.levelno >= logging.WARNING
         ]
         assert visible, "revoke_all_reauth_for failure must log at WARNING or above"
         assert visible[0].exc_info is not None
@@ -876,7 +876,7 @@ class TestEvictionPathFailsClosedOnNonDbError:
     def test_non_db_exception_in_delete_propagates(self, conn, monkeypatch):
         """A non-``sqlite3.Error`` raised by the delete call must NOT be
         swallowed by ``_try_delete_session`` — it must propagate."""
-        from mediaman.web.auth import session_store
+        from mediaman.domain.auth import session_store
 
         token = create_session(conn, "alice")
 
@@ -897,7 +897,7 @@ class TestEvictionPathFailsClosedOnNonDbError:
         """The narrowing must not regress the intended behaviour: a
         genuine ``sqlite3.Error`` (lock contention) is still caught and
         logged, never bubbled into ``validate_session``'s caller."""
-        from mediaman.web.auth import session_store
+        from mediaman.domain.auth import session_store
 
         token = create_session(conn, "alice")
 
@@ -906,7 +906,7 @@ class TestEvictionPathFailsClosedOnNonDbError:
 
         monkeypatch.setattr(session_store._writes, "_delete_session_with_commit", boom)
 
-        with caplog.at_level(logging.WARNING, logger="mediaman.web.auth.session_store"):
+        with caplog.at_level(logging.WARNING, logger="mediaman.domain.auth.session_store"):
             # Must NOT raise — a transient DB failure on the best-effort
             # eviction write is logged and retried next request.
             session_store._writes._try_delete_session(
@@ -916,7 +916,7 @@ class TestEvictionPathFailsClosedOnNonDbError:
         visible = [
             r
             for r in caplog.records
-            if r.name == "mediaman.web.auth.session_store" and r.levelno >= logging.WARNING
+            if r.name == "mediaman.domain.auth.session_store" and r.levelno >= logging.WARNING
         ]
         assert visible, "a swallowed sqlite3.Error on the eviction path must still log"
 
@@ -929,7 +929,7 @@ class TestCleanupThrottleStampedAfterCompletion:
     """
 
     def test_last_cleanup_at_is_post_cleanup(self, conn, monkeypatch):
-        from mediaman.web.auth import session_store
+        from mediaman.domain.auth import session_store
 
         # Reset the module-global throttle so the test starts in a
         # known state.
@@ -972,7 +972,7 @@ class TestCleanupThrottleStampedAfterCompletion:
 
 class TestSessionTokenRegex:
     def test_pattern_has_no_redundant_anchors(self):
-        from mediaman.web.auth import session_store
+        from mediaman.domain.auth import session_store
 
         # The compiled regex MUST NOT carry ``^...$`` anchors —
         # ``fullmatch`` already anchors implicitly.  This is cosmetic
@@ -980,7 +980,7 @@ class TestSessionTokenRegex:
         assert session_store._SESSION_TOKEN_RE.pattern == r"[0-9a-f]{64}"
 
     def test_fullmatch_still_rejects_extra_chars(self):
-        from mediaman.web.auth.session_store import _SESSION_TOKEN_RE
+        from mediaman.domain.auth.session_store import _SESSION_TOKEN_RE
 
         # A 65th character must be rejected by ``fullmatch`` — the
         # same as if anchors were present.
@@ -1014,7 +1014,7 @@ class TestListSessionsExplicitConstruction:
 
 class TestSharedHashTokenModule:
     """The canonical hash helper lives in
-    mediaman.web.auth._token_hashing so session_store and reauth
+    mediaman.domain.auth._token_hashing so session_store and reauth
     share one implementation.
     """
 
@@ -1022,9 +1022,9 @@ class TestSharedHashTokenModule:
         # rationale: verifying that two modules share the same hash_token
         # object requires importing the canonical implementation directly;
         # no public surface exposes this identity check.
-        from mediaman.web.auth import reauth as reauth_mod
-        from mediaman.web.auth import session_store as session_mod
-        from mediaman.web.auth._token_hashing import hash_token
+        from mediaman.domain.auth import reauth as reauth_mod
+        from mediaman.domain.auth import session_store as session_mod
+        from mediaman.domain.auth._token_hashing import hash_token
 
         # All three names point at the same callable — no second
         # definition can drift independently.
@@ -1034,20 +1034,20 @@ class TestSharedHashTokenModule:
     def test_shared_helper_matches_sha256_hex(self):
         # rationale: verifying the algorithm (SHA-256) requires direct access
         # to the private hashing helper; public session creation hides the hash.
-        from mediaman.web.auth._token_hashing import hash_token
+        from mediaman.domain.auth._token_hashing import hash_token
 
         assert hash_token("token-1") == hashlib.sha256(b"token-1").hexdigest()
 
 
 class TestSessionFingerprint:
     def _conn(self, tmp_path):
-        from mediaman.db import init_db
+        from mediaman.platform.db import init_db
 
         return init_db(str(tmp_path / "mm.db"))
 
     def test_fingerprint_rejects_different_client(self, tmp_path):
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session, validate_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session, validate_session
 
         conn = self._conn(tmp_path)
         create_user(conn, "alice", "test-password-long-enough", enforce_policy=False)
@@ -1082,8 +1082,8 @@ class TestSessionFingerprint:
 
     def test_unbound_session_works_without_fingerprint(self, tmp_path):
         """Sessions created with no UA/IP (CLI, tests, legacy) are unbound."""
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session, validate_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session, validate_session
 
         conn = self._conn(tmp_path)
         create_user(conn, "bob", "test-password-long-enough", enforce_policy=False)
@@ -1102,8 +1102,8 @@ class TestSessionFingerprint:
 
     def test_token_stored_as_hash(self, tmp_path):
         """Raw token must not be the primary key — token_hash is stored."""
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
 
         conn = self._conn(tmp_path)
         create_user(conn, "carol", "test-password-long-enough", enforce_policy=False)
@@ -1125,9 +1125,9 @@ class TestSessionIdleTimeout:
     def test_idle_session_expires(self, tmp_path):
         from datetime import UTC, datetime, timedelta
 
-        from mediaman.db import init_db
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session, validate_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session, validate_session
+        from mediaman.platform.db import init_db
 
         conn = init_db(str(tmp_path / "mm.db"))
         create_user(conn, "dan", "test-password-long-enough", enforce_policy=False)
@@ -1172,7 +1172,7 @@ class TestDestroyAllSessionsTransactions:
         assert self._seen_elsewhere(db_path, "admin_sessions") == 1
 
     def test_a_purge_is_committed_for_other_connections(self, conn, db_path):
-        from mediaman.web.auth.reauth import grant_recent_reauth
+        from mediaman.domain.auth.reauth import grant_recent_reauth
 
         token = create_session(conn, "alice")
         create_session(conn, "alice")
@@ -1187,7 +1187,7 @@ class TestDestroyAllSessionsTransactions:
     def test_a_ticket_revoke_that_fails_keeps_the_committed_purge_and_frees_the_connection(
         self, conn, db_path
     ):
-        from mediaman.web.auth.reauth import grant_recent_reauth
+        from mediaman.domain.auth.reauth import grant_recent_reauth
 
         token = create_session(conn, "alice")
         grant_recent_reauth(conn, token, "alice")

@@ -19,13 +19,12 @@ import pytest
 import requests
 from fastapi.routing import iter_route_contexts
 
-from mediaman.app_factory import _start_stream_reaper, create_app
+from mediaman.app import _start_stream_reaper, create_app
 from mediaman.config import Config
-from mediaman.db import set_connection
-from mediaman.services.media_meta import plex_stream
-from mediaman.services.media_meta.plex_quality import Decodes
-from mediaman.services.media_meta.plex_stream import StreamManager
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_quality import Decodes
+from mediaman.domain.library.metadata.plex_stream import StreamManager
+from mediaman.domain.library.metadata.plex_watch import (
     PlexChapter,
     PlexItem,
     PlexItemNotFound,
@@ -34,6 +33,7 @@ from mediaman.services.media_meta.plex_watch import (
     PlexUnavailable,
     PlexWatch,
 )
+from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.watch_progress import save_progress, unmark_watched
@@ -1588,7 +1588,7 @@ def test_a_segment_cut_short_reaches_a_client_of_the_real_server_cut_short(
 
     import uvicorn
 
-    from mediaman.core.scrub_filter import install_root_filter
+    from mediaman.shared.scrub_filter import install_root_filter
     from mediaman.web import register_security_middleware
 
     install_root_filter()

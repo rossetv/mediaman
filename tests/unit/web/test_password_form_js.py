@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.web.auth.password_policy import MAX_BYTES, password_issues
+from mediaman.domain.auth.password_policy import MAX_BYTES, password_issues
 from mediaman.web.routes.users.passwords import rules_of
 
 HARNESS = Path(__file__).parent / "js" / "password_form_harness.js"

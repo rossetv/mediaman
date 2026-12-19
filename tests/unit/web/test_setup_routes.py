@@ -11,10 +11,10 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman.web
-from mediaman.db import init_db
-from mediaman.services.setup import code, guard
-from mediaman.web.auth.password_hash import create_user, get_user_role
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.password_hash import create_user, get_user_role
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.setup import code, guard
+from mediaman.platform.db import init_db
 from mediaman.web.cookies import HOST_SESSION_COOKIE, _secure_cookie_override
 from mediaman.web.routes import setup as setup_routes
 
@@ -336,7 +336,7 @@ def _start(monkeypatch, data_dir):
 
     from fastapi import FastAPI
 
-    from mediaman import app_factory
+    from mediaman import app as app_factory
 
     monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "0123456789abcdef" * 4)
     monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(data_dir))

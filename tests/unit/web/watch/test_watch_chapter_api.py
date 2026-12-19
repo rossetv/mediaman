@@ -9,17 +9,17 @@ from dataclasses import replace
 
 import pytest
 
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta import plex_stream
-from mediaman.services.media_meta.plex_stream import StreamManager, _Stream
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_stream import StreamManager, _Stream
+from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexMedia,
     PlexUnavailable,
     PlexWatch,
     sized_image_path,
 )
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.routes.watch import chapter_api
 

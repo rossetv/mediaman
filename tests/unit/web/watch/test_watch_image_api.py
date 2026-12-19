@@ -9,9 +9,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.infra import SafeHTTPError, disk_cache
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import image_api
 from tests.helpers.factories import insert_admin_user

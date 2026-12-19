@@ -11,15 +11,18 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.crypto import generate_download_token
-from mediaman.db import init_db, set_connection
+from mediaman.domain.acquisition import ArrError
+from mediaman.domain.acquisition.base import SearchUnanswered
+from mediaman.domain.acquisition.state import compute_download_state
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    DeletionRow,
+    was_requested_since,
+)
 from mediaman.main import create_app
-from mediaman.scanner.repository.scheduled_actions import DeletionRow, was_requested_since
-from mediaman.services.arr import ArrError
-from mediaman.services.arr.base import SearchUnanswered
-from mediaman.services.arr.state import compute_download_state
-from mediaman.services.infra import SafeHTTPError
+from mediaman.platform.crypto import generate_download_token
+from mediaman.platform.db import init_db, set_connection
+from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.download import confirm as confirm_module
 from mediaman.web.routes.download import reset_used_tokens
 from mediaman.web.routes.download._tokens import _USED_TOKENS, _USED_TOKENS_LOCK

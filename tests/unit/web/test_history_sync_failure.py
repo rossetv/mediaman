@@ -14,7 +14,7 @@ class TestSyncFailureRecord:
         app = app_factory(scan_router, conn=conn, state_extras={"db_path": str(db_path)})
         client = authed_client(app, conn)
         with patch(
-            "mediaman.scanner.runner.run_library_sync",
+            "mediaman.domain.library.scanner.runner.run_library_sync",
             side_effect=ValueError(
                 "bad reply from http://plex:32400/library?X-Plex-Token=abcd1234"
             ),
