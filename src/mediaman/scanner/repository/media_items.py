@@ -22,7 +22,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 
 from mediaman.core.format import ensure_tz as _ensure_tz
 from mediaman.core.time import now_iso
@@ -79,11 +79,14 @@ def upsert_media_item(
     added_at: str
     if arr_date:
         parsed = _parse_iso_utc(arr_date)
-        added_at = parsed.isoformat() if parsed else arr_date
+        added_at = parsed.astimezone(UTC).isoformat() if parsed else arr_date
     else:
         raw = item.get("added_at")
         if isinstance(raw, datetime):
-            added_at = _ensure_tz(raw).isoformat()
+            added_at = _ensure_tz(raw).astimezone(UTC).isoformat()
+        elif isinstance(raw, str):
+            parsed = _parse_iso_utc(raw)
+            added_at = parsed.astimezone(UTC).isoformat() if parsed else raw
         elif raw is None:
             added_at = now
         else:
@@ -179,7 +182,7 @@ def update_last_watched(
     # mypy can't see through the isinstance filter above into the comprehension,
     # so narrow once more here. Each entry is guaranteed datetime by the guard.
     latest_dt = max(v for v in viewed_ats if isinstance(v, datetime))
-    latest_iso = _ensure_tz(latest_dt).isoformat()
+    latest_iso = _ensure_tz(latest_dt).astimezone(UTC).isoformat()
     # Use MAX(...) so we never rewind: if the existing value is later
     # (or equal) the column is left unchanged; NULL is treated as
     # ``-infinity`` via COALESCE so a first write always sticks.

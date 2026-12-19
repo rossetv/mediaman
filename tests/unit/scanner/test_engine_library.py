@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
@@ -362,6 +363,17 @@ class TestOrphanGuardPerLibraryConfirmation:
 
         assert removed == 10
         assert self._count(conn, 1) == 0
+
+    def test_malformed_pending_guard_setting_is_read_safely(self, conn):
+        from mediaman.scanner.phases.delete import _get_pending_guard_libs
+
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, 'x')",
+            ("orphan_guard_pending", json.dumps([1, "2", "bad", None, {"lib": 3}, True])),
+        )
+        conn.commit()
+
+        assert _get_pending_guard_libs(conn) == {1, 2}
 
 
 class TestUnknownLibraryType:

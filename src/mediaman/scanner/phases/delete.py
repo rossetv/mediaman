@@ -75,7 +75,13 @@ def _get_pending_guard_libs(conn: sqlite3.Connection) -> set[int]:
         return set()
     if not isinstance(data, list):
         return set()
-    return {int(x) for x in data}
+    libs: set[int] = set()
+    for x in data:
+        if isinstance(x, int) and not isinstance(x, bool):
+            libs.add(x)
+        elif isinstance(x, str) and x.isdecimal():
+            libs.add(int(x))
+    return libs
 
 
 def _set_pending_guard_libs(conn: sqlite3.Connection, libs: set[int]) -> None:

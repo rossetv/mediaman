@@ -89,7 +89,8 @@ def linked_titles(
 def linked_now(disk_key: str, paths: Sequence[str]) -> bool | None:
     """Whether any of *paths* has other links, read afresh within a deadline; None when it is
     not read in time."""
-    return _link_reads.read(f"{disk_key}\0now", lambda _: _any_linked(paths))
+    key = f"{disk_key}\0now\0" + "\0".join(sorted(paths))
+    return _link_reads.read(key, lambda _: _any_linked(paths))
 
 
 @dataclass(frozen=True)
