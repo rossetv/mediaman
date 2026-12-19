@@ -13,9 +13,9 @@ from unittest.mock import patch
 
 import pytest
 
-from mediaman.crypto import validate_download_token
-from mediaman.db import init_db
-from mediaman.services.mail.newsletter import send_newsletter
+from mediaman.domain.mail.newsletter import send_newsletter
+from mediaman.platform.crypto import validate_download_token
+from mediaman.platform.db import init_db
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -141,13 +141,13 @@ def _send(conn, *, episodes=(), at=_NOW) -> list[dict]:
             sent.append({"to": to, "subject": subject, "html": html})
 
     with (
-        patch("mediaman.services.mail.mailgun.MailgunClient", FakeMailgunClient),
-        patch("mediaman.services.mail.newsletter.now_utc", return_value=at),
+        patch("mediaman.domain.mail.mailgun.MailgunClient", FakeMailgunClient),
+        patch("mediaman.domain.mail.newsletter.now_utc", return_value=at),
         patch(
-            "mediaman.services.arr.build.build_sonarr_from_db",
+            "mediaman.domain.acquisition.build.build_sonarr_from_db",
             return_value=_Sonarr(list(episodes)),
         ),
-        patch("mediaman.services.media_meta.tmdb.TmdbClient.from_db", return_value=_Tmdb()),
+        patch("mediaman.domain.library.metadata.tmdb.TmdbClient.from_db", return_value=_Tmdb()),
     ):
         send_newsletter(conn, _SECRET)
     return sent

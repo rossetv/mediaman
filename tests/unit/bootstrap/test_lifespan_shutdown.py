@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 
-from mediaman import app_factory
+from mediaman import app as app_factory
 from mediaman.web.routes import tv
 
 
@@ -43,7 +43,7 @@ def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch)
 
 
 def test_shutdown_saves_the_places_then_stops_the_reaper_then_every_live_stream(monkeypatch):
-    from mediaman.services.media_meta import plex_stream
+    from mediaman.domain.library.metadata import plex_stream
 
     order: list[str] = []
     manager = SimpleNamespace(
@@ -65,7 +65,7 @@ def test_shutdown_saves_the_places_then_stops_the_reaper_then_every_live_stream(
 
 
 def test_the_stream_manager_saves_a_tv_s_place_as_a_page_s_save_does(monkeypatch):
-    from mediaman.services.media_meta import plex_stream
+    from mediaman.domain.library.metadata import plex_stream
     from mediaman.web.routes.watch import stream_api
 
     given: dict = {}
@@ -86,8 +86,8 @@ def test_the_stream_manager_saves_a_tv_s_place_as_a_page_s_save_does(monkeypatch
 
 def _told_to_end(monkeypatch, order: list[str], save_places=None):
     """What is done at the signal, with each step noted in *order*."""
-    from mediaman import db
-    from mediaman.services.media_meta import plex_stream
+    from mediaman.domain.library.metadata import plex_stream
+    from mediaman.platform import db
 
     manager = SimpleNamespace(
         reap=lambda: 0,
@@ -109,7 +109,7 @@ def _told_to_end(monkeypatch, order: list[str], save_places=None):
 def test_at_the_signal_the_claims_are_given_back_after_the_places_even_where_saving_fails(
     monkeypatch,
 ):
-    from mediaman.services.downloads import _notification_claims
+    from mediaman.domain.downloads import _notification_claims
 
     order: list[str] = []
 
@@ -129,8 +129,8 @@ def test_at_the_signal_the_claims_are_given_back_after_the_places_even_where_sav
 
 
 def test_a_start_after_a_release_lets_a_tick_claim_again(monkeypatch):
-    from mediaman.services.downloads import _notification_claims
-    from mediaman.services.media_meta import plex_stream
+    from mediaman.domain.downloads import _notification_claims
+    from mediaman.domain.library.metadata import plex_stream
 
     manager = SimpleNamespace(reap=lambda: 0, tidy_orphans=lambda: 0, stop_all=lambda: None)
     monkeypatch.setattr(plex_stream, "init_stream_manager", lambda *a, **k: manager)
@@ -184,7 +184,7 @@ def test_elsewhere_than_the_main_thread_no_signal_is_taken():
 def test_at_the_signal_the_database_is_closed_even_where_the_claims_cannot_be_given_back(
     monkeypatch,
 ):
-    from mediaman.services.downloads import _notification_claims
+    from mediaman.domain.downloads import _notification_claims
 
     order: list[str] = []
     monkeypatch.setattr(tv, "save_places", lambda: None)
@@ -201,7 +201,7 @@ def test_at_the_signal_the_database_is_closed_even_where_the_claims_cannot_be_gi
 
 def test_at_the_signal_a_cast_place_save_that_hangs_does_not_hold_up_the_rest(monkeypatch):
     """A busy database must not use up the grace a stop gives the process."""
-    from mediaman.services.downloads import _notification_claims
+    from mediaman.domain.downloads import _notification_claims
 
     order: list[str] = []
     stuck = threading.Event()

@@ -104,10 +104,12 @@ def _cheap_bcrypt(request, monkeypatch):
     ``@pytest.mark.real_bcrypt_cost``."""
     if request.node.get_closest_marker("real_bcrypt_cost"):
         return
-    monkeypatch.setattr("mediaman.web.auth.password_hash._user_crud.BCRYPT_ROUNDS", 4)
-    monkeypatch.setattr("mediaman.web.auth.password_hash._change_password.BCRYPT_ROUNDS", 4)
+    monkeypatch.setattr("mediaman.domain.auth.password_hash._user_crud.BCRYPT_ROUNDS", 4)
+    monkeypatch.setattr("mediaman.domain.auth.password_hash._change_password.BCRYPT_ROUNDS", 4)
     # Checked against for every unknown or locked-out user, so its cost is paid on each try.
-    monkeypatch.setattr("mediaman.web.auth._password_hash_helpers._DUMMY_HASH", _CHEAP_DUMMY_HASH)
+    monkeypatch.setattr(
+        "mediaman.domain.auth._password_hash_helpers._DUMMY_HASH", _CHEAP_DUMMY_HASH
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -140,8 +142,8 @@ def _reset_rate_limiters():
     resolver LRU caches are cleared too for good measure.
     """
     try:
-        from mediaman.services.rate_limit import reset_all_limiters
-        from mediaman.services.rate_limit.ip_resolver import clear_cache
+        from mediaman.platform.rate_limit import reset_all_limiters
+        from mediaman.platform.rate_limit.ip_resolver import clear_cache
     except Exception:  # rationale: import may fail in minimal test envs where the package is not fully installed; yield a no-op rather than breaking every test
         yield
         return
@@ -160,7 +162,7 @@ def _no_previous_secret_key():
     test, or by an app lifespan a test ran, would quietly widen what every
     later test in the worker accepts.
     """
-    from mediaman.crypto import set_previous_secret_key
+    from mediaman.platform.crypto import set_previous_secret_key
 
     set_previous_secret_key(None)
     yield
@@ -216,7 +218,7 @@ sys.modules["uvloop"] = None
 def pytest_runtest_setup(item):
     """Give every test the fake DNS, whatever the one before it left: the app's DNS pin keeps a
     resolver it finds in place of its own."""
-    pinning = sys.modules.get("mediaman.services.infra.http.dns_pinning")
+    pinning = sys.modules.get("mediaman.platform.http.dns_pinning")
     if pinning is None:
         socket.getaddrinfo = _fake_getaddrinfo
         return
@@ -258,7 +260,7 @@ def _clear_scanner_runner_caches():
     circuits the patch). Always-clear is the safest default.
     """
     try:
-        from mediaman.scanner.runner import _reset_plex_client_cache
+        from mediaman.domain.library.scanner.runner import _reset_plex_client_cache
     except Exception:
         yield
         return
@@ -270,7 +272,7 @@ def _clear_scanner_runner_caches():
 @pytest.fixture(autouse=True)
 def _reset_disk_reads():
     """A folder that failed in one test must not be reported failed, unread, in the next."""
-    from mediaman.services.infra.storage import disk_reads
+    from mediaman.platform.storage import disk_reads
 
     for reads in (
         disk_reads.library_disk_reads,
@@ -283,7 +285,7 @@ def _reset_disk_reads():
 @pytest.fixture(autouse=True)
 def _reset_held_libraries():
     """A library one test's poll held must not answer the next test's at the same address."""
-    from mediaman.services.arr import _library_hold
+    from mediaman.domain.acquisition import _library_hold
 
     _library_hold.forget()
     yield
@@ -293,7 +295,7 @@ def _reset_held_libraries():
 @pytest.fixture(autouse=True)
 def _reset_download_progress():
     """How far one test's downloads had come must not make the next test's look stalled."""
-    from mediaman.services.arr import import_retry
+    from mediaman.domain.acquisition import import_retry
 
     import_retry.forget_progress()
     yield
@@ -309,7 +311,7 @@ def _rebuild_the_queue_each_poll(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_download_strips():
     """What one test's downloads read left in the shared strips must not answer the next test's."""
-    from mediaman.services.downloads import strip
+    from mediaman.domain.downloads import strip
 
     for held in (strip.shared, strip.on_page):
         held.__init__()
@@ -321,7 +323,7 @@ def _reset_download_strips():
 @pytest.fixture(autouse=True)
 def _reset_notification_claims_ending():
     """A test that ends the claims must not stop the next test's tick from claiming."""
-    from mediaman.services.downloads import _notification_claims
+    from mediaman.domain.downloads import _notification_claims
 
     _notification_claims._ending.clear()
     yield
@@ -345,7 +347,7 @@ def _reset_secure_cookie_override():
 @pytest.fixture(autouse=True)
 def _reset_scrubbed_secrets():
     """A secret one test registers must not be masked in the log of the next."""
-    from mediaman.core import scrub_filter
+    from mediaman.shared import scrub_filter
 
     root = scrub_filter._root_filter
     secrets = list(root._secrets) if root else []
@@ -368,7 +370,7 @@ def _reset_db_connection_state():
     """
     yield
     try:
-        from mediaman.db import reset_connection
+        from mediaman.platform.db import reset_connection
     except Exception:
         return
     reset_connection()
@@ -452,7 +454,7 @@ def fake_http(monkeypatch):
     from any SafeHTTPClient in-process is captured.
     """
     # rationale: submodule object needed to monkeypatch _dispatch; not re-exported from infra top-level
-    from mediaman.services.infra.http.client import _core as http_core
+    from mediaman.platform.http.client import _core as http_core
 
     fh = _FakeHTTPSession()
 
@@ -501,7 +503,7 @@ def conn(db_path):
     above clears the global registration; this fixture is responsible
     for the connection lifecycle within one test.
     """
-    from mediaman.db import init_db
+    from mediaman.platform.db import init_db
 
     connection = init_db(str(db_path))
     yield connection
@@ -527,7 +529,7 @@ def app_factory(secret_key):
     from fastapi import APIRouter, FastAPI
 
     from mediaman.config import Config
-    from mediaman.db import set_connection
+    from mediaman.platform.db import set_connection
 
     def _build(
         *routers: APIRouter,
@@ -594,8 +596,8 @@ def authed_client():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from mediaman.web.auth.password_hash import create_user
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.password_hash import create_user
+    from mediaman.domain.auth.session_store import create_session
 
     def _build(
         app: FastAPI,
@@ -608,7 +610,7 @@ def authed_client():
         create_user(conn, username, password, enforce_policy=False)
         token = create_session(conn, username)
         if with_reauth:
-            from mediaman.web.auth.reauth import grant_recent_reauth
+            from mediaman.domain.auth.reauth import grant_recent_reauth
 
             grant_recent_reauth(conn, token, username)
         client = TestClient(app, raise_server_exceptions=True)
@@ -634,8 +636,8 @@ def viewer_client():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from mediaman.web.auth.password_hash import create_user
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.password_hash import create_user
+    from mediaman.domain.auth.session_store import create_session
 
     def _build(
         app: FastAPI,
@@ -666,8 +668,8 @@ def guarded_app(conn):
     from starlette.middleware import Middleware
     from starlette.responses import Response
 
-    from mediaman.db import set_connection
     from mediaman.main import create_app
+    from mediaman.platform.db import set_connection
 
     reached: list[tuple[str, str, str | None]] = []
 
@@ -737,7 +739,7 @@ def _reset_notification_backoff():
     Rows are numbered from 1 in every test database, and the backoff is kept per
     row id in this process, so an earlier test on the same worker would skip the row.
     """
-    from mediaman.services.downloads._notification_backoff import _backoff_state
+    from mediaman.domain.downloads._notification_backoff import _backoff_state
 
     _backoff_state.clear()
     yield
@@ -752,7 +754,7 @@ def _reset_disk_cache(monkeypatch):
     is remembered for a backoff; both are process-wide, so without this an
     earlier test on the same worker decides what a later one reads.
     """
-    from mediaman.services.infra import disk_cache
+    from mediaman.platform.storage import disk_cache
 
     monkeypatch.setattr(disk_cache, "_root", None)
     monkeypatch.setattr(disk_cache, "_failed", {})
@@ -763,7 +765,7 @@ def _reset_disk_cache(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_tmdb_gate():
     """TMDB failing in one test must not keep the next from asking it."""
-    from mediaman.services.watch_catalog._gate import gate
+    from mediaman.domain.library.catalog._gate import gate
 
     gate.reset()
 
@@ -771,7 +773,7 @@ def _reset_tmdb_gate():
 @pytest.fixture(autouse=True)
 def _reset_watch_arr_state():
     """Forget the Arr view held by the Watch catalog, and any build in flight."""
-    from mediaman.services.watch_catalog import _arr
+    from mediaman.domain.library.catalog import _arr
 
     def reset() -> None:
         with _arr._lock:

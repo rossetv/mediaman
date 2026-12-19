@@ -145,7 +145,7 @@ def insert_scheduled_action(conn: sqlite3.Connection, **fields) -> int:
     """
     # rationale: scheduled_actions.token_hash stores SHA-256(token); the
     # factory must compute the same value to produce realistic DB fixtures.
-    from mediaman.web.auth._token_hashing import hash_token
+    from mediaman.domain.auth._token_hashing import hash_token
 
     defaults = {**make_scheduled_action(), "delete_status": "pending"}
     row = {**defaults, **fields}
@@ -435,7 +435,7 @@ def insert_download_notification(conn: sqlite3.Connection, **fields) -> int:
 
 
 def insert_admin_user(conn: sqlite3.Connection, **fields) -> int:
-    """Persist an ``admin_users`` row via ``mediaman.web.auth.password_hash.create_user()``.
+    """Persist an ``admin_users`` row via ``mediaman.domain.auth.password_hash.create_user()``.
 
     Returns the new row's id.  Defaults to username ``"admin"`` with
     password ``"password1234"`` so most tests need zero arguments.
@@ -444,7 +444,7 @@ def insert_admin_user(conn: sqlite3.Connection, **fields) -> int:
     password policy checker runs against the live bcrypt stack and would
     add unacceptable latency to the test suite.
     """
-    from mediaman.web.auth.password_hash import create_user
+    from mediaman.domain.auth.password_hash import create_user
 
     username = fields.get("username", "admin")
     password = fields.get("password", "password1234")

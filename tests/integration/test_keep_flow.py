@@ -9,8 +9,8 @@ from pathlib import Path
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import generate_keep_token, validate_keep_token
-from mediaman.db import init_db
+from mediaman.platform.crypto import generate_keep_token, validate_keep_token
+from mediaman.platform.db import init_db
 from mediaman.web.routes.keep import router as keep_router
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 

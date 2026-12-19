@@ -70,7 +70,7 @@ class TestBootstrapScheduling:
 
     def _make_app(self, db_path):
         """Return a minimal FastAPI-shaped stub with app.state.db."""
-        from mediaman.db import init_db
+        from mediaman.platform.db import init_db
 
         class _State:
             pass
@@ -102,7 +102,7 @@ class TestBootstrapScheduling:
             raising=False,
         )
         # Patch the import inside the module namespace.
-        import mediaman.scanner.scheduler as _sched
+        import mediaman.domain.library.scanner.scheduler as _sched
 
         monkeypatch.setattr(_sched, "start_scheduler", fake_start_scheduler)
 
@@ -125,7 +125,7 @@ class TestBootstrapScheduling:
         def fake_start(**kwargs):
             captured.update(kwargs)
 
-        import mediaman.scanner.scheduler as _sched
+        import mediaman.domain.library.scanner.scheduler as _sched
 
         monkeypatch.setattr(_sched, "start_scheduler", fake_start)
 
@@ -144,7 +144,7 @@ class TestBootstrapScheduling:
         app.state.db.commit()
 
         captured = {}
-        import mediaman.scanner.scheduler as _sched
+        import mediaman.domain.library.scanner.scheduler as _sched
 
         monkeypatch.setattr(_sched, "start_scheduler", lambda **kw: captured.update(kw))
 
@@ -235,7 +235,7 @@ class TestShutdownScheduling:
             # it does not leak across the entire test session.
             threading.Event().wait(timeout=10)
 
-        import mediaman.scanner.scheduler as _sched
+        import mediaman.domain.library.scanner.scheduler as _sched
 
         monkeypatch.setattr(_sched, "stop_scheduler", slow_stop)
 
@@ -260,7 +260,7 @@ class TestReadyzFailClosed:
         """Build a minimal app with the /readyz probe registered."""
         from fastapi import FastAPI
 
-        from mediaman.app_factory import _register_probes
+        from mediaman.app import _register_probes
 
         app = FastAPI()
         _register_probes(app)
@@ -307,7 +307,7 @@ class TestReadyzFailClosed:
 
     def test_bootstrap_scheduling_refuses_when_canary_unset(self, db_path):
         """When canary_ok is not on app.state, bootstrap_scheduling must refuse (fail-closed)."""
-        from mediaman.db import init_db
+        from mediaman.platform.db import init_db
 
         class _State:
             pass
@@ -335,7 +335,7 @@ class TestBootstrapCryptoFailClosed:
 
     def test_canary_ok_starts_false_on_import_failure(self, db_path, monkeypatch):
         """An import-time exception must leave canary_ok=False."""
-        from mediaman.bootstrap.crypto import bootstrap_crypto
+        from mediaman.platform.crypto.canary import bootstrap_crypto
 
         class _State:
             pass
@@ -343,7 +343,7 @@ class TestBootstrapCryptoFailClosed:
         class _App:
             state = _State()
 
-        from mediaman.db import init_db
+        from mediaman.platform.db import init_db
 
         app = _App()
         app.state.db = init_db(str(db_path))
@@ -352,7 +352,7 @@ class TestBootstrapCryptoFailClosed:
         def boom(*_a, **_kw):
             raise RuntimeError("synthetic failure")
 
-        monkeypatch.setattr("mediaman.crypto.is_canary_valid", boom)
+        monkeypatch.setattr("mediaman.platform.crypto.is_canary_valid", boom)
 
         class _Cfg:
             secret_key = "0123456789abcdef" * 4
@@ -375,8 +375,8 @@ class TestBootstrapCryptoFailClosed:
         expected behaviour. This test verifies the *success* path:
         canary_ok must actually be True after a happy bootstrap.
         """
-        from mediaman.bootstrap.crypto import bootstrap_crypto
-        from mediaman.db import init_db
+        from mediaman.platform.crypto.canary import bootstrap_crypto
+        from mediaman.platform.db import init_db
 
         class _State:
             pass
@@ -465,7 +465,7 @@ class TestReadyzLogging:
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
-        from mediaman.app_factory import _register_probes
+        from mediaman.app import _register_probes
 
         app = FastAPI()
         _register_probes(app)
@@ -506,11 +506,13 @@ class TestReadyzLogging:
 )
 def test_a_scheduled_scan_ends_as_it_went(db_path, monkeypatch, summary, ended):
     from mediaman.bootstrap import scan_jobs
-    from mediaman.db import init_db
+    from mediaman.platform.db import init_db
 
     conn = init_db(str(db_path))
-    monkeypatch.setattr("mediaman.db.get_db", lambda: conn)
-    monkeypatch.setattr("mediaman.scanner.runner.run_scan_from_db", lambda *a, **k: summary)
+    monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
+    monkeypatch.setattr(
+        "mediaman.domain.library.scanner.runner.run_scan_from_db", lambda *a, **k: summary
+    )
 
     scan_jobs._run_scheduled_scan(None, "k")
 
@@ -523,11 +525,11 @@ def test_the_scheduled_eviction_pass_takes_its_turn_after_a_sync_due_at_the_same
     import threading
 
     from mediaman.bootstrap import scan_jobs
-    from mediaman.db import init_db
-    from mediaman.services.eviction import run
+    from mediaman.domain.eviction import run
+    from mediaman.platform.db import init_db
 
     conn = init_db(str(db_path))
-    monkeypatch.setattr("mediaman.db.get_db", lambda: conn)
+    monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
     passes: list[bool] = []
     monkeypatch.setattr(run, "_one_pass", lambda *a, **k: passes.append(True))
     # The library sync has the lock when the pass comes, and lets go shortly after.
@@ -546,7 +548,7 @@ class TestJobFailureReleasesWriteLock:
         import sqlite3
 
         from mediaman.bootstrap import scan_jobs
-        from mediaman.db import init_db
+        from mediaman.platform.db import init_db
 
         conn = init_db(str(db_path))
 
@@ -556,9 +558,9 @@ class TestJobFailureReleasesWriteLock:
             )
             raise RuntimeError("boom")
 
-        monkeypatch.setattr("mediaman.db.get_db", lambda: conn)
-        monkeypatch.setattr("mediaman.scanner.runner.run_library_sync", failing_job)
-        monkeypatch.setattr("mediaman.scanner.runner.run_scan_from_db", failing_job)
+        monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
+        monkeypatch.setattr("mediaman.domain.library.scanner.runner.run_library_sync", failing_job)
+        monkeypatch.setattr("mediaman.domain.library.scanner.runner.run_scan_from_db", failing_job)
 
         if job_name == "_run_scheduled_scan":
             getattr(scan_jobs, job_name)(None, "k")
@@ -577,7 +579,7 @@ def test_failed_stuck_deletion_recovery_leaves_no_open_write_transaction(db_path
     import sqlite3
 
     from mediaman.bootstrap import scan_jobs
-    from mediaman.db import init_db
+    from mediaman.platform.db import init_db
 
     conn = init_db(str(db_path))
 
@@ -585,7 +587,9 @@ def test_failed_stuck_deletion_recovery_leaves_no_open_write_transaction(db_path
         c.execute("INSERT INTO settings (key, value, encrypted, updated_at) VALUES ('x','y',0,'t')")
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("mediaman.scanner.deletions.recover_stuck_deletions", failing_recovery)
+    monkeypatch.setattr(
+        "mediaman.domain.library.scanner.deletions.recover_stuck_deletions", failing_recovery
+    )
     monkeypatch.setattr(scan_jobs, "_stuck_deletion_failures", 0)
 
     scan_jobs._recover_stuck_deletions_at_boot(conn)

@@ -11,22 +11,22 @@ import sqlite3
 
 import pytest
 
-import mediaman.db
-import mediaman.db.connection
+import mediaman.platform.db
+import mediaman.platform.db.connection
 
 
 @pytest.fixture(autouse=True)
 def close_opened_dbs(request, monkeypatch):
     opened: list[sqlite3.Connection] = []
-    real = mediaman.db.connection.init_db
+    real = mediaman.platform.db.connection.init_db
 
     def tracked(*args, **kwargs):
         conn = real(*args, **kwargs)
         opened.append(conn)
         return conn
 
-    monkeypatch.setattr(mediaman.db.connection, "init_db", tracked)
-    monkeypatch.setattr(mediaman.db, "init_db", tracked)
+    monkeypatch.setattr(mediaman.platform.db.connection, "init_db", tracked)
+    monkeypatch.setattr(mediaman.platform.db, "init_db", tracked)
     if hasattr(request.module, "init_db"):
         monkeypatch.setattr(request.module, "init_db", tracked)
     yield

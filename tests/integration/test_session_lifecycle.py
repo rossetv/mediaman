@@ -18,7 +18,7 @@ from pathlib import Path
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.web.auth.password_hash import create_user
+from mediaman.domain.auth.password_hash import create_user
 from mediaman.web.cookies import HOST_SESSION_COOKIE, PLAIN_SESSION_COOKIE
 from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMiddleware
 from mediaman.web.routes.auth import router as auth_router
@@ -56,7 +56,7 @@ class TestSessionLifecycle:
         assert session_cookie, "session cookie must be set after successful login"
 
         # Verify the session row exists in the DB.
-        from mediaman.web.auth.session_store import _hash_token
+        from mediaman.domain.auth.session_store import _hash_token
 
         token_hash = _hash_token(session_cookie)
         row = conn.execute(
@@ -97,7 +97,7 @@ class TestSessionLifecycle:
         client = TestClient(app, base_url="https://testserver", follow_redirects=False)
 
         # A browser from before the upgrade: a plain cookie of a session still in the DB.
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.session_store import create_session
 
         client.cookies.set(PLAIN_SESSION_COOKIE, create_session(conn, "admin"))
         resp = client.get("/api/downloads")
