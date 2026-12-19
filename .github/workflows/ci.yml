@@ -483,21 +483,22 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.platform.arch }}
           # Provenance/SBOM stays off: it fetches the PR's git context from the
           # public endpoint, which 500s on Dependabot PRs, and it complicates
-          # the push-by-digest path below. PR builds only validate that the
+          # the digest-pinned push below. PR builds only validate that the
           # Dockerfile compiles natively on each arch — the safety net that
           # catches a missing aarch64 wheel hash in requirements.lock on the PR.
           provenance: false
           sbom: false
 
-      - name: Build and push by digest
+      - name: Build and push
         id: build
         if: github.event_name == 'push'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           platforms: ${{ matrix.platform.target }}
-          # Push the per-arch image by content digest only (no tag). The human
-          # tags are attached to the merged manifest list in docker-merge.
-          outputs: type=image,name=ghcr.io/rossetv/mediaman,push-by-digest=true,name-canonical=true,push=true
+          # Each arch is pushed under its own readable tag so the registry lists it by name.
+          # The version tags are attached to the merged manifest list in docker-merge.
+          tags: ghcr.io/rossetv/mediaman:sha-${{ github.sha }}-${{ matrix.platform.arch }}
+          push: true
           cache-from: type=gha,scope=${{ matrix.platform.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.platform.arch }}
           provenance: false
@@ -567,6 +568,7 @@ jobs:
           docker buildx imagetools create \
             -t "${repo}:latest" \
             -t "${repo}:sha-${{ github.sha }}" \
+            -t "${repo}:$(date -u +%Y.%m.%d)" \
             $(printf "${repo}@sha256:%s " *)
 
       - name: Inspect manifest
