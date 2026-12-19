@@ -6,11 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.db import set_connection
+from mediaman.domain.auth.password_hash import create_user, set_must_change_password
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.session_store import create_session, destroy_session
 from mediaman.main import create_app
-from mediaman.web.auth.password_hash import create_user, set_must_change_password
-from mediaman.web.auth.reauth import grant_recent_reauth
-from mediaman.web.auth.session_store import create_session, destroy_session
+from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import tv as repo
 from tests.helpers.assets import loaded_files

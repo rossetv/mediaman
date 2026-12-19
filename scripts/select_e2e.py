@@ -27,6 +27,7 @@ ALL = "all"
 MAX_SHARDS = 6
 
 W = "src/mediaman/web/"
+AUTH = "src/mediaman/domain/auth/"
 E2E = "tests/e2e/"
 TV_TESTS = (f"{E2E}test_tv*.py",)
 SETUP_TESTS = (f"{E2E}test_setup.py",)
@@ -61,7 +62,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}middleware/*",
             f"{E2E}watch/conftest.py",
             f"{E2E}conftest.py",
-            "src/mediaman/app_factory.py",
+            "src/mediaman/app.py",
             "tests/conftest.py",
             "pyproject.toml",
             "requirements.lock",
@@ -72,15 +73,18 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
     # The workflow that runs the browser tests: the smoke test shows it still does.
     ((".github/workflows/browser-tests.yml",), (f"{E2E}watch/test_smoke.py",)),
     # The TV's own credential; the rest of auth gates every signed-in page.
-    ((f"{W}auth/tv_viewer.py",), (*TV_TESTS, *SIGN_IN_TESTS)),
-    ((f"{W}auth/*",), ALL),
+    ((f"{AUTH}tv_viewer.py",), (*TV_TESTS, *SIGN_IN_TESTS)),
+    ((f"{AUTH}*",), ALL),
+    # Cast serves the TV app only, so it runs no browser test; it must come before the tv row
+    # because ``*`` also crosses "/".
+    (("src/mediaman/domain/tv/cast/*",), ()),
     (
         (
             f"{W}templates/tv.html",
             f"{W}static/js/tv.js",
             f"{W}static/js/tv/*",
             f"{W}static/css/tv*.css",
-            "src/mediaman/services/tv/*",
+            "src/mediaman/domain/tv/*",
         ),
         TV_TESTS,
     ),
@@ -94,7 +98,7 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             f"{W}static/js/setup.js",
             f"{W}static/css/_setup.css",
             f"{W}routes/setup*.py",
-            "src/mediaman/services/setup/*",
+            "src/mediaman/domain/setup/*",
         ),
         SETUP_TESTS,
     ),

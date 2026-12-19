@@ -19,11 +19,10 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.downloads import requested, strip
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import requested, strip
+from mediaman.domain.library import catalog as catalog
+from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
     PlexError,
     PlexItem,
@@ -33,9 +32,10 @@ from mediaman.services.media_meta.plex_watch import (
     PlexShow,
     PlexUnavailable,
 )
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.tv import players
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.tv import players
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.repository.watch_progress import (

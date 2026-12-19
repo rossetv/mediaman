@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import generate_download_token
+from mediaman.platform.crypto import generate_download_token
 from mediaman.web.routes.download import reset_used_tokens
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router

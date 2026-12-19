@@ -4,7 +4,7 @@ import json
 
 from fastapi import Request
 
-from mediaman.services.rate_limit.limiters import RateLimiter
+from mediaman.platform.rate_limit.limiters import RateLimiter
 from mediaman.web.middleware.rate_limit import rate_limit
 
 

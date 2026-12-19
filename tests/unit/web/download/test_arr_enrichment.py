@@ -1,6 +1,6 @@
 """Tests for fetch_arr_queue enrichment logic.
 
-Covers mediaman.services.arr.fetcher.fetch_arr_queue:
+Covers mediaman.domain.acquisition.fetcher.fetch_arr_queue:
 - upcoming movies are included regardless of added date
 - stalled/released movies are included regardless of added date
 - arr_id and release_label are propagated correctly
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from mediaman.services.arr.fetcher import fetch_arr_queue as _get_arr_queue
+from mediaman.domain.acquisition.fetcher import fetch_arr_queue as _get_arr_queue
 
 
 class TestGetArrQueueEnrichment:
@@ -44,7 +44,9 @@ class TestGetArrQueueEnrichment:
 
     def _patched_arr_queue(self, conn, mock_client):
         """Run _get_arr_queue with build_radarr_from_db patched."""
-        with patch("mediaman.services.arr.build.build_radarr_from_db", return_value=mock_client):
+        with patch(
+            "mediaman.domain.acquisition.build.build_radarr_from_db", return_value=mock_client
+        ):
             return _get_arr_queue(conn, "test-secret-key-for-unit-tests-only")
 
     def test_upcoming_movie_is_included_regardless_of_added_date(self):

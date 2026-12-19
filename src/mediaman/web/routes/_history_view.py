@@ -15,10 +15,10 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 
-from mediaman.core.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
-from mediaman.core.format import format_bytes
-from mediaman.core.time import parse_iso_utc
-from mediaman.services.eviction.line import GB
+from mediaman.domain.eviction.line import GB
+from mediaman.shared.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
+from mediaman.shared.format import format_bytes
+from mediaman.shared.time import parse_iso_utc
 from mediaman.web.history_text import (
     DISK_PREFIX,
     EVICTED_ACTIONS,

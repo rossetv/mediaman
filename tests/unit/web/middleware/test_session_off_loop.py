@@ -15,11 +15,11 @@ import httpx
 import pytest
 from fastapi import Depends, FastAPI
 
-from mediaman.core.time import now_utc
-from mediaman.db import set_connection
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import _validate, create_session
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import _validate, create_session
+from mediaman.platform.db import set_connection
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware

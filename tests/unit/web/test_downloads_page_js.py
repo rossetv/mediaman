@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user

@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.rate_limit.instances import (
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.platform.rate_limit.instances import (
     SETTINGS_WRITE_LIMITER as _SETTINGS_WRITE_LIMITER,
 )
-from mediaman.web.auth.reauth import grant_recent_reauth
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.secrets import SECRET_FIELDS, SENSITIVE_KEYS
@@ -51,7 +51,7 @@ class TestSensitiveKeySetMembership:
             assert key in SENSITIVE_KEYS, f"URL {key!r} missing from SENSITIVE_KEYS"
 
     def test_mail_fields_are_sensitive(self):
-        from mediaman.services.mail.provider import MAIL_SETTING_KEYS
+        from mediaman.domain.mail.provider import MAIL_SETTING_KEYS
 
         for key in MAIL_SETTING_KEYS:
             assert key in SENSITIVE_KEYS, f"{key!r} missing from SENSITIVE_KEYS"
@@ -260,12 +260,12 @@ class TestSettingsAuditInTransaction:
 
         import sqlite3 as _sqlite3
 
-        from mediaman.core import audit as audit_module
+        from mediaman.shared import audit as audit_module
 
         def boom(*_args, **_kwargs):
             raise _sqlite3.OperationalError("simulated audit failure")
 
-        # Audit is called via lazy ``from mediaman.core.audit import
+        # Audit is called via lazy ``from mediaman.shared.audit import
         # security_event_or_raise`` inside write_settings — patch the
         # source so the patched function intercepts the call.
         monkeypatch.setattr(audit_module, "security_event_or_raise", boom)

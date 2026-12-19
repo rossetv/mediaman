@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import create_app
-from mediaman.db import set_connection
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.app import create_app
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware import viewer_guard
 

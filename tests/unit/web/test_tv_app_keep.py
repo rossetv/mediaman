@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from mediaman.core.time import now_utc
+from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_scheduled_action
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_app_routes import app, fresh_requests, library  # noqa: F401

@@ -20,8 +20,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import generate_download_token, validate_poll_token
-from mediaman.services.infra import SafeHTTPError
+from mediaman.platform.crypto import generate_download_token, validate_poll_token
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.download import reset_used_tokens
 
 # rationale: _USED_TOKENS and _USED_TOKENS_LOCK are accessed in a subset of
@@ -606,7 +606,7 @@ class TestDownloadSubmitRecipient:
         """Links already sent carry the address itself and stay good for their 14 days."""
         import time
 
-        from mediaman.crypto.tokens import _TOKEN_PURPOSE_DOWNLOAD, _encode_signed
+        from mediaman.platform.crypto.tokens import _TOKEN_PURPOSE_DOWNLOAD, _encode_signed
 
         payload = {
             "email": "viewer@example.com",

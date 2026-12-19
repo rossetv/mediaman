@@ -12,10 +12,10 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.format import format_bytes
-from mediaman.db import get_db
-from mediaman.services.eviction.config import read_eviction_config
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.platform.db import get_db
+from mediaman.shared.format import format_bytes
 from mediaman.web.repository.dashboard import fetch_notices, fetch_reclaimed_chart
 from mediaman.web.routes.dashboard import eviction
 from mediaman.web.routes.dashboard._data import read_storage, space_stats

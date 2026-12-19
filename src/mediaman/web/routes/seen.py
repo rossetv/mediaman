@@ -9,10 +9,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.domain.library import catalog
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.time import now_utc
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.ratings import RatedTitle

@@ -19,7 +19,7 @@ from mediaman.bootstrap.data_dir import (
     assert_data_dir_writable,
     remediation_for,
 )
-from mediaman.services.infra import disk_cache
+from mediaman.platform.storage import disk_cache
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -38,7 +38,7 @@ def bootstrap_db(app: FastAPI, config: Config) -> None:
     - ``app.state.db`` — the bootstrap sqlite3.Connection.
     - ``app.state.db_path`` — absolute path of the DB file.
     """
-    from mediaman.db import init_db, set_connection
+    from mediaman.platform.db import init_db, set_connection
 
     data_dir = Path(config.data_dir)
     # ``mkdir`` precedes the writability probe — without the wrapper the

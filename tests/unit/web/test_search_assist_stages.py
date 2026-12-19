@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from mediaman.services.ai import claude
-from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.search_assist import answers
+from mediaman.domain.ai import claude
+from mediaman.domain.ai import client as openai_client
+from mediaman.domain.ai.search import answers
 from mediaman.web.routes.search import assist
 from tests.helpers.factories import insert_settings
 from tests.unit.web.test_search_assist import (  # noqa: F401  (fixtures)

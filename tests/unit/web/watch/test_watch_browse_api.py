@@ -9,13 +9,13 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.metadata.plex_watch import (
     PlexItemNotFound,
     PlexUnavailable,
 )
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.session_store import create_session
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched, save_progress
 from mediaman.web.routes.watch import all_titles, browse_api, pages

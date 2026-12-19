@@ -16,15 +16,15 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, tzinfo
 from typing import Any, Literal, cast, get_args
 
-from mediaman.core.format import format_bytes
-from mediaman.core.time import now_iso, now_utc, parse_iso_utc
-from mediaman.core.title_path import title_path
-from mediaman.services.eviction.config import read_eviction_config
-from mediaman.services.eviction.disks import library_disks
-from mediaman.services.eviction.line import line_for
-from mediaman.services.eviction.playing import playing_now
-from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.watch_catalog import ArrView, held_details
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.disks import library_disks
+from mediaman.domain.eviction.line import line_for
+from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.library.catalog import ArrView, held_details
+from mediaman.shared.format import format_bytes
+from mediaman.shared.settings_reader import plex_is_configured
+from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
+from mediaman.shared.title_path import title_path
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import fetch_keeps
 from mediaman.web.repository.library_query import (

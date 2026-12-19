@@ -17,20 +17,21 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from mediaman.core.audit import security_event, security_event_or_raise
-from mediaman.core.format import mask_email
-from mediaman.crypto import validate_unsubscribe_token
-from mediaman.db import get_db, open_thread_connection
-from mediaman.services.infra import SafeHTTPError, get_string_setting
-from mediaman.services.mail.choices import apply_choices, user_choices, weekly_recipients
-from mediaman.services.mail.newsletter import NewsletterConfigError
-from mediaman.services.mail.provider import load_mailer
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.services.rate_limit.instances import (
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.mail.choices import apply_choices, user_choices, weekly_recipients
+from mediaman.domain.mail.newsletter import NewsletterConfigError
+from mediaman.domain.mail.provider import load_mailer
+from mediaman.platform.crypto import validate_unsubscribe_token
+from mediaman.platform.db import get_db, open_thread_connection
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.platform.rate_limit.instances import (
     NEWSLETTER_LIMITER as _NEWSLETTER_LIMITER,
 )
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.shared.audit import security_event, security_event_or_raise
+from mediaman.shared.format import mask_email
+from mediaman.shared.settings_reader import get_string_setting
 from mediaman.web.repository.newsletter import find_user_by_email, list_turned_off_users
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.users.rate_limits import too_many
@@ -160,7 +161,7 @@ def _send_outcome(
     reserved: float,
 ) -> dict[str, object]:
     """Send the newsletter and say how it went, in the envelope the status read returns."""
-    from mediaman.services.mail.newsletter import send_newsletter
+    from mediaman.domain.mail.newsletter import send_newsletter
 
     try:
         result = send_newsletter(

@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.db import set_connection
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
 from mediaman.main import create_app
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.force_password_change import (
     _FORCE_CHANGE_IP_LIMITER,

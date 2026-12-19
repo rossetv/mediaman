@@ -167,7 +167,7 @@ def test_the_app_logs_a_request_turned_away_by_its_other_middleware(guarded_app,
 def test_the_line_carries_the_address_the_rate_limiter_sees(
     client, caplog, taking, monkeypatch, cloudflare, logged
 ):
-    from mediaman.services.rate_limit.ip_resolver import clear_cache
+    from mediaman.platform.rate_limit.ip_resolver import clear_cache
 
     monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
     monkeypatch.setenv("MEDIAMAN_CLOUDFLARE_PROXIES", cloudflare)
@@ -183,7 +183,7 @@ def test_the_line_carries_the_address_the_rate_limiter_sees(
 
 
 def test_logging_a_request_does_not_feed_the_shared_address_watcher(client, taking, monkeypatch):
-    from mediaman.services.rate_limit import ip_resolver
+    from mediaman.platform.rate_limit import ip_resolver
 
     monkeypatch.setattr(ip_resolver, "_read_default_gateway", lambda: "172.17.0.1")
     ip_resolver.clear_cache()
@@ -197,7 +197,7 @@ def test_logging_a_request_does_not_feed_the_shared_address_watcher(client, taki
 
 
 def test_logging_a_request_repeats_no_forwarded_header_warning(client, caplog, taking, monkeypatch):
-    from mediaman.services.rate_limit.ip_resolver import clear_cache
+    from mediaman.platform.rate_limit.ip_resolver import clear_cache
 
     monkeypatch.setenv("MEDIAMAN_TRUSTED_PROXIES", "10.0.0.0/8")
     clear_cache()

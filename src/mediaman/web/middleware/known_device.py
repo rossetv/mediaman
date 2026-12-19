@@ -1,6 +1,6 @@
 """Give a signed-in browser the known-device cookie it lacks.
 
-The cookie (see `mediaman.web.auth.known_device`) is set at sign-in.  A browser that
+The cookie (see `mediaman.domain.auth.known_device`) is set at sign-in.  A browser that
 signed in before there was one, or whose cookie ended with a password change it made
 itself, would stay unknown until it signed in again; this middleware adds the cookie to
 the answer to its next page or poll.
@@ -27,9 +27,9 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mediaman.db import get_db
-from mediaman.web.auth.known_device import device_cookie_due, set_known_device
-from mediaman.web.auth.middleware import checked_session_user
+from mediaman.domain.auth.known_device import device_cookie_due, set_known_device
+from mediaman.domain.auth.middleware import checked_session_user
+from mediaman.platform.db import get_db
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.viewer_guard import run_session_check
 

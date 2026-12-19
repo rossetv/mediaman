@@ -13,8 +13,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from starlette.responses import Response
 
-from mediaman.crypto import validate_tmdb_image_token
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
+from mediaman.platform.crypto import validate_tmdb_image_token
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.web.routes.watch.image_api import is_tmdb_image, tmdb_image_response
 
 router = APIRouter()

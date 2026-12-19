@@ -14,17 +14,18 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.infra import SafeHTTPError, disk_cache
-from mediaman.services.media_meta.plex_watch import PlexUnavailable
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.watch_catalog import _arr, _discover, _library, _season
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import catalog as catalog
+from mediaman.domain.library.catalog import _arr, _discover, _library, _season
+from mediaman.domain.library.metadata.plex_watch import PlexUnavailable
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes import search as search_routes

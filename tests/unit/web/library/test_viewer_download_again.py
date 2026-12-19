@@ -6,8 +6,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER
 

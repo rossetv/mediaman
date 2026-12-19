@@ -18,12 +18,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal, cast
 
-from mediaman.core.deleted_media import DeletedMedia, redownload_tokens
-from mediaman.core.format import normalise_media_type
-from mediaman.core.time import parse_iso_utc
-from mediaman.services.eviction.disks import disk_name, library_disks
-from mediaman.services.infra import get_setting
-from mediaman.services.watch_catalog import folder_year
+from mediaman.domain.eviction.disks import disk_name, library_disks
+from mediaman.domain.library.catalog import folder_year
+from mediaman.shared.deleted_media import DeletedMedia, redownload_tokens
+from mediaman.shared.format import normalise_media_type
+from mediaman.shared.settings_reader import get_setting
+from mediaman.shared.time import parse_iso_utc
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository.library_query import (
     ALL_SEASON_TYPES,

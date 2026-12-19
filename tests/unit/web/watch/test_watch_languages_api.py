@@ -7,14 +7,14 @@ import threading
 import defusedxml.ElementTree as ET
 import pytest
 
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexItemNotFound,
     PlexMedia,
     PlexWatch,
     SubtitleFound,
 )
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.routes.search import download
 from mediaman.web.routes.watch import languages_api, tracks_api
 
@@ -608,7 +608,7 @@ def test_a_copy_in_another_language_is_the_asker_s_download(alice, sonarr, conn)
 def test_the_household_s_languages_count_each_person_once_however_many_titles_they_chose(
     alice, bob, conn
 ):
-    from mediaman.services.cast.tracks import Remembered
+    from mediaman.domain.tv.cast.tracks import Remembered
     from mediaman.web.repository import track_choices
 
     # Alice keeps Japanese on three anime; Bob and Carol set German audio, French subtitles.

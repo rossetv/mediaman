@@ -26,13 +26,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
-from mediaman.core.time import now_utc, parse_iso_strict_utc
-from mediaman.db import get_db, write_transaction
-from mediaman.services.cast.tickets import Recipe, Ticket, get_ticket_store
-from mediaman.services.cast.tracks import Pick, Track, is_text, resolve, tracks_of
-from mediaman.services.infra.settings_reader import get_setting
-from mediaman.services.media_meta import subtitle_files
-from mediaman.services.media_meta.plex_quality import (
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.session_store import session_idle_ended
+from mediaman.domain.library.metadata import subtitle_files
+from mediaman.domain.library.metadata.plex_quality import (
     ORIGINAL,
     Decodes,
     QualityId,
@@ -43,7 +41,7 @@ from mediaman.services.media_meta.plex_quality import (
     tv_copy,
     without_original,
 )
-from mediaman.services.media_meta.plex_stream import (
+from mediaman.domain.library.metadata.plex_stream import (
     ASK_DEADLINE_SECONDS,
     SEGMENT_DEADLINE_SECONDS,
     FileUnplayable,
@@ -64,7 +62,7 @@ from mediaman.services.media_meta.plex_stream import (
     loud_available,
     seen_in,
 )
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.library.metadata.plex_watch import (
     PREVIEW_INTERVAL_S,
     PlexError,
     PlexItem,
@@ -73,11 +71,13 @@ from mediaman.services.media_meta.plex_watch import (
     PlexWatch,
     is_in_libraries,
 )
-from mediaman.services.media_meta.webvtt import to_webvtt
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.session_store import session_idle_ended
+from mediaman.domain.library.metadata.webvtt import to_webvtt
+from mediaman.domain.tv.cast.tickets import Recipe, Ticket, get_ticket_store
+from mediaman.domain.tv.cast.tracks import Pick, Track, is_text, resolve, tracks_of
+from mediaman.platform.db import get_db, write_transaction
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.settings_reader import get_setting
+from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.cookies import require_session_token
 from mediaman.web.encoding import takes_gzip
 from mediaman.web.repository import track_choices

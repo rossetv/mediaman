@@ -39,7 +39,7 @@ def _modules() -> list[str]:
 
 def test_every_module_imports_with_nothing_of_mediaman_loaded_before_it() -> None:
     modules = _modules()
-    assert "mediaman.services.arr.import_retry" in modules
+    assert "mediaman.domain.acquisition.import_retry" in modules
     # Several children at once: one alone takes seconds over the whole package.
     children = [
         subprocess.Popen(

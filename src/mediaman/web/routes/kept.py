@@ -16,15 +16,15 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from mediaman.core.audit import log_audit
-from mediaman.core.format import days_ago, media_type_badge, normalise_media_type
-from mediaman.core.format import format_bytes as _format_bytes
-from mediaman.core.time import now_iso, now_utc, parse_iso_strict_utc
-from mediaman.db import get_db
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.scheduled_actions import format_expiry
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_admin, resolve_admin_page_session
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_admin, resolve_admin_page_session
+from mediaman.domain.scheduled_actions import format_expiry
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.audit import log_audit
+from mediaman.shared.format import days_ago, media_type_badge, normalise_media_type
+from mediaman.shared.format import format_bytes as _format_bytes
+from mediaman.shared.time import now_iso, now_utc, parse_iso_strict_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER
 from mediaman.web.repository.kept import (

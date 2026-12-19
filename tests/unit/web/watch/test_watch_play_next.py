@@ -6,8 +6,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.services.media_meta.plex_watch import PlexWatch
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import pages
 from tests.unit.web.watch.test_watch_pages import NOW, library  # noqa: F401

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from types import SimpleNamespace
 
-from mediaman.services import watch_catalog
+from mediaman.domain.library import catalog as watch_catalog
 
 
 def library_movies(conn: sqlite3.Connection) -> dict[int, str]:

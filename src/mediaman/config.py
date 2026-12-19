@@ -22,7 +22,7 @@ def _check_trusted_proxy_widths(raw: str) -> None:
     ``*`` and catch-all networks are not rejected here: the startup validator
     drops them with a log line, as it always has.
     """
-    from mediaman.services.rate_limit.ip_resolver import (
+    from mediaman.platform.rate_limit.ip_resolver import (
         MIN_TRUSTED_PREFIX_V4,
         MIN_TRUSTED_PREFIX_V6,
         trusts_every_address,
@@ -289,7 +289,7 @@ def _warn_if_key_file_differs(data_dir: str, secret: str, variable: str) -> None
 def _check_secret_strength(where: str, secret: str, *, warn_patterned: bool = True) -> None:
     """Raise ConfigError naming *where* when *secret* fails the minimum-entropy bar; warn when it
     passes but follows a pattern, unless *warn_patterned* is false."""
-    from mediaman.crypto._aes_key import _is_secret_key_patterned, _is_secret_key_strong
+    from mediaman.platform.crypto._aes_key import _is_secret_key_patterned, _is_secret_key_strong
 
     if not _is_secret_key_strong(secret):
         raise ConfigError(
@@ -328,7 +328,7 @@ class Config:
     directory the runtime user can write.
 
     ``MEDIAMAN_DELETE_ROOTS`` is read directly by the deletion-time call
-    site in mediaman.scanner.repository (it is not threaded
+    site in mediaman.domain.library.scanner.repository (it is not threaded
     through this dataclass). Adding a stale ``delete_roots`` field here
     would imply a single source of truth that does not exist in practice
     and risks divergence between this snapshot and the live env var on
@@ -415,7 +415,7 @@ def load_config() -> Config:
 
     # ``MEDIAMAN_DELETE_ROOTS`` is intentionally not snapshotted here —
     # it is read on demand at deletion time in
-    # mediaman.scanner.repository. See the Config docstring.
+    # mediaman.domain.library.scanner.repository. See the Config docstring.
 
     return Config(
         secret_key=secret_key,

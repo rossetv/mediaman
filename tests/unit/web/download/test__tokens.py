@@ -134,7 +134,7 @@ class TestPersistentClaim:
 
     def test_claim_writes_row_to_used_download_tokens(self, conn):
         """A successful claim populates the SQLite authoritative table."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)  # token-store helpers read the module-level conn
         exp = int(time.time()) + 3600
@@ -152,7 +152,7 @@ class TestPersistentClaim:
 
     def test_replay_after_in_memory_clear_is_rejected(self, conn):
         """Simulates a process restart: claim, wipe in-memory, replay must fail."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)  # token-store helpers read the module-level conn
         exp = int(time.time()) + 3600
@@ -165,7 +165,7 @@ class TestPersistentClaim:
         """A sibling worker's pre-populated DB row blocks a claim from this worker."""
         from datetime import datetime
 
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         exp = int(time.time()) + 3600
@@ -186,7 +186,7 @@ class TestPersistentClaim:
 
     def test_unmark_clears_persistent_row(self, conn):
         """Releasing a token deletes the SQLite row so a retry can succeed."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         exp = int(time.time()) + 3600
@@ -206,7 +206,7 @@ class TestPersistentClaim:
         """Simulates: cache empty, DB already has the row. Must be rejected."""
         from datetime import datetime
 
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         exp = int(time.time()) + 3600

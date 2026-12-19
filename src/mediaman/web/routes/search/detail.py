@@ -6,17 +6,15 @@ from typing import TYPE_CHECKING, Annotated, Any, TypedDict
 from typing import cast as _cast
 
 if TYPE_CHECKING:
-    from mediaman.services.arr.base import ArrClient
+    from mediaman.domain.acquisition.base import ArrClient
 
 import requests as _requests
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.db import get_db
-from mediaman.services import watch_catalog
-from mediaman.services.arr import ArrError
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.arr.state import (
+from mediaman.domain.acquisition import ArrError
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.acquisition.state import (
     ArrCaches,
     RadarrCaches,
     SonarrCaches,
@@ -24,11 +22,13 @@ from mediaman.services.arr.state import (
     build_sonarr_cache,
     download_state,
 )
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.media_meta.omdb import fetch_ratings
-from mediaman.services.media_meta.tmdb import TmdbClient, vote_of, year_of
-from mediaman.services.watch_catalog import tmdb_image_url
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.domain.library.metadata.omdb import fetch_ratings
+from mediaman.domain.library.metadata.tmdb import TmdbClient, vote_of, year_of
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
 from mediaman.web.routes._ids import TMDB_ID_MAX

@@ -10,10 +10,10 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from mediaman.services.arr import _library_hold
-from mediaman.services.arr.search_trigger import get_search_info, reset_search_triggers
-from mediaman.services.downloads.download_queue import _reset_previous_queue
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.acquisition import _library_hold
+from mediaman.domain.acquisition.search_trigger import get_search_info, reset_search_triggers
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router
 
@@ -96,13 +96,17 @@ def downloads(app_factory, conn, freezer, monkeypatch):
     _reset_previous_queue()
     # Which title an abandon reaches is what is tested, so a searching card offers it at once.
     monkeypatch.setattr(
-        "mediaman.services.arr.auto_abandon._ABANDON_BUTTON_VISIBLE_AFTER_SECONDS", 0
+        "mediaman.domain.acquisition.auto_abandon._ABANDON_BUTTON_VISIBLE_AFTER_SECONDS", 0
     )
     radarr, sonarr = MagicMock(), MagicMock()
-    for module in ("arr.build", "arr.search_trigger", "downloads.abandon"):
+    for module in (
+        "domain.acquisition.build",
+        "domain.acquisition.search_trigger",
+        "domain.downloads.abandon",
+    ):
         for name, client in (("radarr", radarr), ("sonarr", sonarr)):
             monkeypatch.setattr(
-                f"mediaman.services.{module}.build_{name}_from_db",
+                f"mediaman.{module}.build_{name}_from_db",
                 lambda *a, client=client: client,
             )
     # Not create_user: hashing a password takes a second.

@@ -8,14 +8,14 @@ import sqlite3
 
 import pytest
 
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth.password_hash import (
     create_user,
     user_must_change_password,
     verify_password,
 )
-from mediaman.web.auth.password_policy import password_issues
-from mediaman.web.auth.reauth import grant_recent_reauth, has_recent_reauth
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.password_policy import password_issues
+from mediaman.domain.auth.reauth import grant_recent_reauth, has_recent_reauth
+from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import _UNTICKETED_LIMITER, _USER_MGMT_LIMITER
 from mediaman.web.routes.users import router as users_router
@@ -85,7 +85,7 @@ def test_another_admins_password_can_be_reset_too(app_factory, authed_client, co
 def test_a_failed_audit_row_leaves_the_password_and_sessions_as_they_were(
     app_factory, authed_client, conn, monkeypatch
 ):
-    import mediaman.core.audit as audit_module
+    import mediaman.shared.audit as audit_module
 
     def boom(*_args, **_kwargs):
         raise sqlite3.OperationalError("simulated audit failure")

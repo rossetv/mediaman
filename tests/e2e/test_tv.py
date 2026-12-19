@@ -463,7 +463,7 @@ def _serve(data_dir: Path, port: int) -> None:
     socket.getaddrinfo = getaddrinfo
     stand_in._install_fakes(escaped)
 
-    from mediaman.services.media_meta import plex_stream
+    from mediaman.domain.library.metadata import plex_stream
 
     def streams(url: str, params: dict | None) -> requests.Response | None:
         path, xml = urlsplit(url).path, "application/xml"
@@ -509,10 +509,10 @@ def _serve(data_dir: Path, port: int) -> None:
 
     import uvicorn
 
-    from mediaman import app_factory
+    from mediaman import app
 
-    app_factory.bootstrap_scheduling = lambda _app, _config: False
-    uvicorn.run(app_factory.create_app(), host="127.0.0.1", port=port, log_level="warning")
+    app.bootstrap_scheduling = lambda _app, _config: False
+    uvicorn.run(app.create_app(), host="127.0.0.1", port=port, log_level="warning")
 
 
 class _Mediaman:

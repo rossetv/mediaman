@@ -1,0 +1,264 @@
+"""Tests for run_scan_from_db: what it builds the engine from and how it reports libraries left out."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from mediaman.domain.library.scanner import runner
+from mediaman.platform.db import init_db
+from mediaman.platform.http.url_safety import SSRFRefused
+
+
+def _set_setting(conn, key, value):
+    str_value = json.dumps(value) if isinstance(value, (dict, list, bool)) else str(value)
+    now = datetime.now(UTC).isoformat()
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+        (key, str_value, now),
+    )
+    conn.commit()
+
+
+def _make_plex_mock(libraries: list[dict]) -> MagicMock:
+    """Return a PlexClient mock whose get_libraries() returns *libraries*."""
+    plex = MagicMock()
+    plex.get_libraries.return_value = libraries
+    return plex
+
+
+def _make_engine_mock() -> MagicMock:
+    engine = MagicMock()
+    engine.run_scan.return_value = {"scanned": 0}
+    return engine
+
+
+@pytest.fixture
+def conn(db_path):
+    return init_db(str(db_path))
+
+
+def _seed_plex_settings(conn, lib_ids: list[str]):
+    """Insert the minimum required Plex settings into the DB."""
+    _set_setting(conn, "plex_url", "http://localhost:32400")
+    _set_setting(conn, "plex_token", "fake-token")
+    _set_setting(conn, "plex_libraries", lib_ids)
+
+
+class TestEngineBuiltFromSettings:
+    def _build(self, conn, libraries, ticked):
+        _seed_plex_settings(conn, ticked)
+        plex = _make_plex_mock(libraries)
+        with (
+            patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
+            patch(
+                "mediaman.domain.library.scanner.engine.ScanEngine",
+                return_value=_make_engine_mock(),
+            ) as made,
+            patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
+        ):
+            runner.run_scan_from_db(conn, "test-secret")
+        return made.call_args.kwargs
+
+    def test_every_ticked_library_is_scanned_however_empty_its_disk(self, conn):
+        _set_setting(conn, "disk_thresholds", {"1": {"path": "/", "threshold": 100}})
+        libraries = [
+            {"id": "1", "title": "Movies", "type": "movie"},
+            {"id": "2", "title": "TV", "type": "show"},
+        ]
+        with patch("shutil.disk_usage") as disk_usage:
+            kwargs = self._build(conn, libraries, ["1", "2", "9"])
+
+        disk_usage.assert_not_called()
+        assert set(kwargs["library_ids"]) == {"1", "2", "9"}
+
+    def test_a_scan_tells_radarr_and_sonarr_of_titles_already_removed(self, conn):
+        _seed_plex_settings(conn, ["1"])
+        plex = _make_plex_mock([{"id": "1", "title": "Movies", "type": "movie"}])
+        with (
+            patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
+            patch(
+                "mediaman.domain.library.scanner.engine.ScanEngine",
+                return_value=_make_engine_mock(),
+            ),
+            patch("mediaman.domain.library.scanner.runner._unmonitor_deleted") as unmonitor,
+            patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
+        ):
+            runner.run_scan_from_db(conn, "test-secret")
+
+        unmonitor.assert_called_once_with(conn, "test-secret")
+
+    def test_the_engine_is_given_no_day_settings_and_no_dry_run(self, conn):
+        for key in ("min_age_days", "inactivity_days", "grace_days", "dry_run"):
+            _set_setting(conn, key, 5)
+
+        kwargs = self._build(conn, [{"id": "1", "title": "Movies", "type": "movie"}], ["1"])
+
+        assert not {"min_age_days", "inactivity_days", "grace_days", "dry_run"} & kwargs.keys()
+
+    def test_a_library_named_anime_holds_anime_whatever_the_case_of_its_name(self, conn):
+        _seed_plex_settings(conn, ["1"])
+        plex = _make_plex_mock([{"id": "1", "title": "Anime", "type": "show"}])
+        plex.get_show_seasons.return_value = [
+            {
+                "plex_rating_key": "10",
+                "title": "Season 1",
+                "show_title": "Show",
+                "season_number": 1,
+                "file_path": "/anime/Show/Season 1",
+            }
+        ]
+        plex.get_season_watch_history.return_value = []
+        with (
+            patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
+            patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
+        ):
+            runner.run_library_sync(conn, "test-secret")
+
+        assert [r[0] for r in conn.execute("SELECT media_type FROM media_items")] == [
+            "anime_season"
+        ]
+
+    def test_a_library_left_out_again_after_it_was_scanned_is_told_again(self, conn):
+        for left_out in (["1"], ["1", "2"], [], ["2"]):
+            runner._audit_left_out(
+                conn, "k", dict.fromkeys(left_out, "why"), {"1": "Movies", "2": "TV"}
+            )
+
+        told = conn.execute(
+            "SELECT media_item_id FROM audit_log WHERE action = 'library_left_out' ORDER BY id"
+        )
+        assert [row[0] for row in told] == ["_library:1", "_library:2", "_library:2"]
+
+    def test_a_library_left_out_for_another_reason_is_told_again(self, conn):
+        for reason in ("one", "one", "two"):
+            runner._audit_left_out(conn, "k", {"1": reason}, {"1": "Movies"})
+
+        told = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'library_left_out'")
+        assert told.fetchone()[0] == 2
+
+    @pytest.mark.parametrize("stored", ["", "not json", "5", "null", '["1"]'])
+    def test_a_record_of_what_was_left_out_that_cannot_be_read_is_none(self, conn, stored):
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('k', ?, '2026')", (stored,)
+        )
+        for _ in range(2):
+            runner._audit_left_out(conn, "k", {"1": "why"}, {})
+
+        told = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'library_left_out'")
+        assert told.fetchone()[0] == 1
+
+
+class TestPlexSSRFRefusalAtScan:
+    """When PlexClient construction is refused by the SSRF guard at
+    use-time, the runner must skip the scan rather than crash, and no
+    ScanEngine must be built. This is the use-time revalidation safety
+    net for a stored URL that has since started resolving to a metadata
+    or internal endpoint."""
+
+    def test_run_scan_skips_with_reason_when_plex_url_refused(self, conn):
+        """A stored Plex URL whose host has been rebound to an internal
+        address must cause the scan to be skipped."""
+        _seed_plex_settings(conn, ["1"])
+
+        with (
+            patch(
+                "mediaman.domain.library.scanner.runner._build_plex",
+                side_effect=SSRFRefused("SSRF guard refused plex_url"),
+            ),
+            patch("mediaman.domain.library.scanner.engine.ScanEngine") as MockEngine,
+            patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
+        ):
+            from mediaman.domain.library.scanner.runner import run_scan_from_db
+
+            result = run_scan_from_db(conn, "test-secret")
+
+        # No engine was built, no scan executed.
+        MockEngine.assert_not_called()
+        assert result == {"skipped_reason": "Plex couldn’t be reached"}
+
+    def test_run_library_sync_returns_empty_when_plex_url_refused(self, conn):
+        """Same use-time guard for the lighter ``run_library_sync`` path."""
+        _seed_plex_settings(conn, ["1"])
+
+        with (
+            patch(
+                "mediaman.domain.library.scanner.runner._build_plex",
+                side_effect=SSRFRefused("SSRF guard refused plex_url"),
+            ),
+            patch("mediaman.domain.library.scanner.engine.ScanEngine") as MockEngine,
+            patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
+        ):
+            from mediaman.domain.library.scanner.runner import run_library_sync
+
+            result = run_library_sync(conn, "test-secret")
+
+        MockEngine.assert_not_called()
+        assert result == {}
+
+
+class TestPlexClientUnbuildable:
+    def test_configured_plex_without_client_skips_with_reason(self, conn):
+        _seed_plex_settings(conn, ["1"])
+        with (
+            patch("mediaman.domain.library.scanner.runner._build_plex_client", return_value=None),
+            patch("mediaman.domain.library.scanner.engine.ScanEngine") as MockEngine,
+        ):
+            from mediaman.domain.library.scanner.runner import run_scan_from_db
+
+            result = run_scan_from_db(conn, "test-secret")
+
+        MockEngine.assert_not_called()
+        assert result == {"skipped_reason": "Plex couldn’t be reached"}
+
+
+class TestLibraryPlexDidNotAnswerFor:
+    def _scan(self, conn, left_out, ids=("1", "2"), *, listed=None):
+        """Scan the ticked libraries *ids*, of which Plex lists *listed*: all, unless given."""
+        _seed_plex_settings(conn, list(ids))
+        listed = ids if listed is None else listed
+        plex = _make_plex_mock(
+            [{"id": i, "title": f"Library {i}", "type": "movie"} for i in listed]
+        )
+        engine = MagicMock()
+        engine.run_scan.return_value = {"scanned": 0, "left_out": left_out}
+        with (
+            patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
+            patch("mediaman.domain.library.scanner.engine.ScanEngine", return_value=engine),
+            patch("mediaman.platform.crypto.decrypt_value", return_value="fake-token"),
+        ):
+            return runner.run_scan_from_db(conn, "test-secret")
+
+    @staticmethod
+    def _told(conn):
+        rows = conn.execute("SELECT detail FROM audit_log WHERE action = 'library_left_out'")
+        return [row[0] for row in rows]
+
+    def test_is_told_in_the_history_once_per_change_and_in_how_the_scan_ended(self, conn):
+        for _ in range(2):
+            summary = self._scan(conn, {"1": "Plex failed to answer for it"})
+
+        note = "Plex library 'Library 1' was not scanned: Plex failed to answer for it"
+        assert self._told(conn) == [note]
+        assert runner.scan_end(summary) == ("done", note)
+
+        assert runner.scan_end(self._scan(conn, {})) == ("done", None)
+        self._scan(conn, {"1": "Plex failed to answer for it"})
+        assert len(self._told(conn)) == 2
+
+    def test_a_scan_that_read_none_failed(self, conn):
+        summary = self._scan(conn, {"1": "Plex does not list it", "2": "Plex does not list it"})
+
+        assert runner.scan_end(summary) == ("error", runner.SCAN_FAILED_NO_LIBRARY)
+
+    def test_a_scan_of_no_library_did_not_fail(self, conn):
+        assert runner.scan_end(self._scan(conn, {}, ids=())) == ("done", None)
+
+    def test_a_scan_whose_ticked_libraries_plex_lists_none_of_failed(self, conn):
+        summary = self._scan(conn, {"9": "Plex does not list it"}, ids=("9",), listed=())
+
+        assert runner.scan_end(summary) == ("error", runner.SCAN_FAILED_NO_LIBRARY)

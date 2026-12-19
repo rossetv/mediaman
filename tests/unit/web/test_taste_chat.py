@@ -8,11 +8,11 @@ from datetime import UTC, datetime
 
 import pytest
 
-from mediaman.core.time import now_utc
-from mediaman.services.openai.client import OpenAIUnavailable
-from mediaman.services.openai.recommendations import taste_chat
-from mediaman.services.openai.recommendations import taste_portrait as tp
-from mediaman.services.openai.recommendations.styles import read_choices
+from mediaman.domain.ai.client import OpenAIUnavailable
+from mediaman.domain.ai.picks import taste_chat
+from mediaman.domain.ai.picks import taste_portrait as tp
+from mediaman.domain.ai.picks.styles import read_choices
+from mediaman.shared.time import now_utc
 from mediaman.web.repository import search_assist as assist
 from mediaman.web.routes import taste as taste_route
 from tests.helpers.factories import insert_settings

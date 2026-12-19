@@ -8,8 +8,8 @@ import re
 import pytest
 from fastapi.templating import Jinja2Templates
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.track_choices import Defaults, set_skips_on_tv
 from mediaman.web.routes.account import router as account_router

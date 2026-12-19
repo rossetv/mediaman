@@ -21,21 +21,21 @@ from pydantic import BaseModel, ConfigDict, Field
 if TYPE_CHECKING:
     import sqlite3
 
-from mediaman.db import get_db
-from mediaman.scanner.repository import read_delete_allowed_roots_setting
-from mediaman.services.arr._room import plex_sessions
-from mediaman.services.arr._types import RadarrMovie, SonarrSeries
-from mediaman.services.arr.base import ArrClient, ArrError
-from mediaman.services.arr.match import verify_movie, verify_season
-from mediaman.services.eviction.playing import playing_now
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.infra.storage.deletion import still_on_disk, unavailable_folder
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.middleware import get_current_admin
-from mediaman.web.auth.reauth import has_recent_reauth
+from mediaman.domain.acquisition._room import plex_sessions
+from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
+from mediaman.domain.acquisition.base import ArrClient, ArrError
+from mediaman.domain.acquisition.match import verify_movie, verify_season
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage.deletion import still_on_disk, unavailable_folder
+from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.delete_intents import (

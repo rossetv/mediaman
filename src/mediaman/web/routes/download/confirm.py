@@ -14,19 +14,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from mediaman.core.title_path import title_path
-from mediaman.crypto import (
-    download_token_expired,
-    generate_poll_token,
-    sign_tmdb_image_url,
-    site_tmdb_image_url,
-    validate_download_token,
-)
-from mediaman.db import get_db
-from mediaman.services.arr import ArrError
-from mediaman.services.arr._types import RadarrMovie, SonarrSeries
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.arr.state import (
+from mediaman.domain.acquisition import ArrError
+from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.acquisition.state import (
     ACTION_DOWNLOADING,
     ACTION_IN_LIBRARY,
     ACTION_PARTIAL,
@@ -39,14 +30,24 @@ from mediaman.services.arr.state import (
     compute_download_state,
     season_on_disk,
 )
-from mediaman.services.downloads.notifications import has_unsent_notification, requested_tvdb_id
-from mediaman.services.infra import SafeHTTPError, get_string_setting
-from mediaman.services.media_meta.item_enrichment import (
+from mediaman.domain.downloads.notifications import has_unsent_notification, requested_tvdb_id
+from mediaman.domain.library.metadata.item_enrichment import (
     enrich_redownload_item,
     fill_backdrop,
     tidy_summary,
 )
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
+from mediaman.platform.crypto import (
+    download_token_expired,
+    generate_poll_token,
+    sign_tmdb_image_url,
+    site_tmdb_image_url,
+    validate_download_token,
+)
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.settings_reader import get_string_setting
+from mediaman.shared.title_path import title_path
 from mediaman.web.repository.download import (
     SuggestionEnrichment,
     fetch_suggestion_enrichment,

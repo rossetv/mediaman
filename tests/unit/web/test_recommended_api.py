@@ -15,11 +15,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.config import Config
-from mediaman.db import set_connection
-from mediaman.services.arr.base import SearchUnanswered, SeasonsNotListed
-from mediaman.services.infra.http import SafeHTTPError
-from mediaman.web.auth.middleware import get_current_admin, get_current_user
-from mediaman.web.auth.password_hash import create_user, set_user_email
+from mediaman.domain.acquisition.base import SearchUnanswered, SeasonsNotListed
+from mediaman.domain.auth.middleware import get_current_admin, get_current_user
+from mediaman.domain.auth.password_hash import create_user, set_user_email
+from mediaman.platform.db import set_connection
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.download import confirm
 from mediaman.web.routes.recommended.api import (
     router as rec_router,
@@ -521,7 +521,7 @@ class TestAWriteThatFailsAfterTheAdd:
 
     def test_a_failed_note_of_who_asked_still_answers_that_it_was_asked_for(self, conn):
         with patch(
-            "mediaman.services.downloads.requested.record",
+            "mediaman.domain.downloads.requested.record",
             side_effect=sqlite3.OperationalError("database is locked"),
         ):
             resp = _post_rec(conn, "movie", _arr("movie", holds=False))

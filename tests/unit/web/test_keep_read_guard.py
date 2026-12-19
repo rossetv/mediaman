@@ -9,7 +9,7 @@ import pytest
 from fastapi import Header
 from fastapi.testclient import TestClient
 
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.web.repository.kept import fetch_show_kept_status
 from mediaman.web.routes import kept, kept_show, library_api
 from tests.helpers.factories import (

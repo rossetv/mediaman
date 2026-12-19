@@ -10,10 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any
 
-from mediaman.core.time import now_utc
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.tmdb import TmdbClient
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.search import held_scores
 from mediaman.web.repository.seen_titles import PersonMarks, TitleKey
 from mediaman.web.routes.watch import ratings_warm

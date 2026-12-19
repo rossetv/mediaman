@@ -14,13 +14,13 @@ import pytest
 from PIL import Image
 from starlette.requests import Request
 
-from mediaman.services.avatars import drawn, files, photo
-from mediaman.web.auth.password_hash import delete_user
+from mediaman.domain.auth.password_hash import delete_user
+from mediaman.domain.avatars import drawn, files, photo
 from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
 from mediaman.web.repository import avatars
 from mediaman.web.routes.avatars import _sized, api_upload_avatar, router
 from tests.helpers.factories import insert_admin_user
-from tests.unit.services.avatars import photos
+from tests.unit.domain.avatars import photos
 
 _MINE = "/api/account/avatar"
 _PHOTO = "/api/account/avatar/photo"

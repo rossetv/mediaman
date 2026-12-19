@@ -1,6 +1,6 @@
 """Tests for download format helpers.
 
-Covers pure logic in mediaman.services.downloads.download_format:
+Covers pure logic in mediaman.domain.downloads.format:
 - map_state
 - build_item
 - select_hero
@@ -8,15 +8,15 @@ Covers pure logic in mediaman.services.downloads.download_format:
 - classify_movie_upcoming
 - classify_series_upcoming
 
-Also covers completion detection (mediaman.services.arr.completion).
+Also covers completion detection (mediaman.domain.acquisition.completion).
 """
 
 from __future__ import annotations
 
 import pytest
 
-from mediaman.services.arr.completion import detect_completed
-from mediaman.services.downloads.download_format import (
+from mediaman.domain.acquisition.completion import detect_completed
+from mediaman.domain.downloads.format import (
     build_item,
     classify_movie_upcoming,
     classify_series_upcoming,
@@ -24,7 +24,7 @@ from mediaman.services.downloads.download_format import (
     map_state,
     select_hero,
 )
-from mediaman.services.downloads.download_queue import _reset_previous_queue
+from mediaman.domain.downloads.queue import _reset_previous_queue
 
 
 class TestStateMapping:

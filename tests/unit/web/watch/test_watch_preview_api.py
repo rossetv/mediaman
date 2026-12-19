@@ -6,11 +6,11 @@ import threading
 
 import pytest
 
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta import plex_stream
-from mediaman.services.media_meta.plex_stream import StreamManager, _Stream
-from mediaman.services.media_meta.plex_watch import PlexItemNotFound, PlexUnavailable, PlexWatch
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_stream import StreamManager, _Stream
+from mediaman.domain.library.metadata.plex_watch import PlexItemNotFound, PlexUnavailable, PlexWatch
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
 from mediaman.web.routes.watch import preview_api
 
 TOKEN = "tok-Zq81-only-in-tests"

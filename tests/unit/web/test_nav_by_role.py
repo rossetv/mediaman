@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from jinja2 import ChoiceLoader, DictLoader
 from starlette.requests import Request
 
-from mediaman.web.auth.password_hash import set_user_email
+from mediaman.domain.auth.password_hash import set_user_email
 from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.watch import pages as watch_pages
 from tests.helpers.factories import insert_admin_user

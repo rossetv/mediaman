@@ -16,7 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from mediaman.services.infra import SafeHTTPError
+from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_settings
 
 _SECRET = "0123456789abcdef" * 4
@@ -25,7 +25,7 @@ _DAY = 86400
 
 @pytest.fixture(autouse=True)
 def _fresh_state():
-    from mediaman.services.rate_limit.instances import POSTER_PUBLIC_LIMITER, POSTER_SIGNED_LIMITER
+    from mediaman.platform.rate_limit.instances import POSTER_PUBLIC_LIMITER, POSTER_SIGNED_LIMITER
     from mediaman.web.routes.poster import cache as cache_mod
     from mediaman.web.routes.poster import fetch as fetch_mod
 
@@ -46,7 +46,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_SECRET_KEY", _SECRET)
     monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
     from mediaman.config import load_config
-    from mediaman.db import init_db, set_connection
+    from mediaman.platform.db import init_db, set_connection
     from mediaman.web.routes.poster import router
 
     conn = init_db(str(tmp_path / "mediaman.db"))

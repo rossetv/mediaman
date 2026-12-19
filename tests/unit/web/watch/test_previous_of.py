@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from mediaman.services.media_meta.plex_watch import PlexItem
+from mediaman.domain.library.metadata.plex_watch import PlexItem
 from mediaman.web.routes.watch.stream_api import previous_of
 
 

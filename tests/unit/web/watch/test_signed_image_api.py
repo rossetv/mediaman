@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.scrub_filter import AccessLogFilter
-from mediaman.crypto import generate_poster_token, sign_tmdb_image_url, tokens
-from mediaman.services.infra import disk_cache
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.platform.crypto import generate_poster_token, sign_tmdb_image_url, tokens
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.scrub_filter import AccessLogFilter
 from mediaman.web.routes.watch import image_api, signed_image_api
 
 PNG = b"\x89PNG\r\n\x1a\nimage"
@@ -227,8 +227,8 @@ def test_through_the_whole_app_anyone_with_the_signed_address_gets_the_picture(
     conn, upstream, viewer_client, authed_client, secret_key, who
 ):
     from mediaman.config import Config
-    from mediaman.db import set_connection
     from mediaman.main import create_app
+    from mediaman.platform.db import set_connection
 
     set_connection(conn)
     app = create_app()

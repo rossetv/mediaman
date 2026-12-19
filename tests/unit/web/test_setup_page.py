@@ -11,7 +11,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 import mediaman.web
-from mediaman.services.setup import code, guard
+from mediaman.domain.setup import code, guard
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes.settings.testers import SERVICE_TESTER_KEYS
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import jinja2
 
-from mediaman.crypto import sign_tmdb_image_url
+from mediaman.platform.crypto import sign_tmdb_image_url
 from tests.unit.web._css import px, style
 
 WEB = Path(__file__).resolve().parents[3] / "src/mediaman/web"

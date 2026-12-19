@@ -22,19 +22,19 @@ from defusedxml.ElementTree import ParseError
 from fastapi.responses import JSONResponse
 from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 
-from mediaman.services.ai.claude import clear_refusal as clear_claude_refusal
-from mediaman.services.downloads.nzbget import NzbgetError
-from mediaman.services.infra import SafeHTTPClient, SafeHTTPError
-from mediaman.services.mail.provider import (
+from mediaman.domain.ai.claude import clear_refusal as clear_claude_refusal
+from mediaman.domain.ai.client import clear_refusal as clear_openai_refusal
+from mediaman.domain.downloads.nzbget import NzbgetError
+from mediaman.domain.library.metadata.omdb import clear_refusal
+from mediaman.domain.mail.provider import (
     MAIL_SETTING_KEYS,
     build_mailer,
     chosen_provider,
     missing_settings,
 )
-from mediaman.services.mail.sending import MailTransportError
-from mediaman.services.mail.ses import SesCheckError
-from mediaman.services.media_meta.omdb import clear_refusal
-from mediaman.services.openai.client import clear_refusal as clear_openai_refusal
+from mediaman.domain.mail.sending import MailTransportError
+from mediaman.domain.mail.ses import SesCheckError
+from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 from mediaman.web.models import _API_KEY_RE
 from mediaman.web.responses import respond_failure
 
@@ -205,7 +205,7 @@ def test_plex(settings: dict[str, object]) -> JSONResponse:
     requests.RequestException as well as SafeHTTPError from the SafeHTTPClient wrapper; both
     are caught here.
     """
-    from mediaman.services.media_meta.plex import PlexClient
+    from mediaman.domain.library.metadata.plex import PlexClient
 
     url = str(settings.get("plex_url") or "")
     token = str(settings.get("plex_token") or "")
@@ -279,8 +279,8 @@ def _not_plex(exc: Exception) -> JSONResponse:
 
 @_register("sonarr")
 def test_sonarr(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.services.arr.base import ArrClient
-    from mediaman.services.arr.spec import SONARR_SPEC
+    from mediaman.domain.acquisition.base import ArrClient
+    from mediaman.domain.acquisition.spec import SONARR_SPEC
 
     return _test_connection_service(
         settings,
@@ -292,8 +292,8 @@ def test_sonarr(settings: dict[str, object]) -> JSONResponse:
 
 @_register("radarr")
 def test_radarr(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.services.arr.base import ArrClient
-    from mediaman.services.arr.spec import RADARR_SPEC
+    from mediaman.domain.acquisition.base import ArrClient
+    from mediaman.domain.acquisition.spec import RADARR_SPEC
 
     return _test_connection_service(
         settings,
@@ -305,7 +305,7 @@ def test_radarr(settings: dict[str, object]) -> JSONResponse:
 
 @_register("nzbget")
 def test_nzbget(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.services.downloads.nzbget import NzbgetClient
+    from mediaman.domain.downloads.nzbget import NzbgetClient
 
     return _test_connection_service(
         settings,
@@ -318,7 +318,7 @@ def test_nzbget(settings: dict[str, object]) -> JSONResponse:
 
 @_register("docker")
 def test_docker(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.services.activity.sources import DockerProxy, DockerUnavailable
+    from mediaman.domain.library.activity.sources import DockerProxy, DockerUnavailable
 
     url = str(settings.get("docker_proxy_url") or "")
     if not url:
@@ -373,7 +373,7 @@ def test_email(settings: dict[str, object]) -> JSONResponse:
     """
     provider = chosen_provider(settings.get("mail_provider"))
     if provider == "mailgun":
-        from mediaman.services.mail.mailgun import MailgunClient
+        from mediaman.domain.mail.mailgun import MailgunClient
 
         return _test_connection_service(
             settings,

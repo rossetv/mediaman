@@ -16,7 +16,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import generate_download_token
+from mediaman.platform.crypto import generate_download_token
 from mediaman.web.routes import download as download_routes
 from mediaman.web.routes.download.confirm import (
     _DOWNLOAD_LIMITER_GET,

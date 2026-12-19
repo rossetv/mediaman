@@ -19,24 +19,24 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
-from mediaman.core.time import now_iso
-from mediaman.db import get_db
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.plex_link.attempts import create_pin
-from mediaman.services.plex_link.bounded import PLEX_SERVER, PLEX_TV, TooBusy, TookTooLong
-from mediaman.services.plex_link.plex_tv import (
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.library.plex_link.attempts import create_pin
+from mediaman.domain.library.plex_link.bounded import PLEX_SERVER, PLEX_TV, TooBusy, TookTooLong
+from mediaman.domain.library.plex_link.plex_tv import (
     Pin,
     PinExpired,
     PlexTv,
     PlexTvUnavailable,
     SignInToken,
 )
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.services.setup import plex_servers
-from mediaman.services.setup.plex_servers import Server
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.middleware import get_current_admin
-from mediaman.web.auth.reauth import has_recent_reauth
+from mediaman.domain.setup import plex_servers
+from mediaman.domain.setup.plex_servers import Server
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository.settings import write_settings
 from mediaman.web.responses import respond_err, respond_ok

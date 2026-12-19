@@ -22,10 +22,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.responses import Response
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.library.metadata.plex_watch import (
     PlexError,
     PlexItemNotFound,
     PlexNotConfigured,
@@ -34,9 +33,10 @@ from mediaman.services.media_meta.plex_watch import (
     is_in_libraries,
     sized_image_path,
 )
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_query import TitleSearch
 from mediaman.web.responses import respond_err

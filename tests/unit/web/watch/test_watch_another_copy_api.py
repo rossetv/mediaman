@@ -9,15 +9,15 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.db import get_db
-from mediaman.services.arr import swap
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.media_meta.plex_watch import PlexItem, PlexMedia, PlexWatch
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.domain.acquisition import swap
+from mediaman.domain.library.metadata.plex_watch import PlexItem, PlexMedia, PlexWatch
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
 from mediaman.web.routes.search import download
 from mediaman.web.routes.watch import another_copy_api
-from tests.unit.services.arr.test_swap import FakePlex, FakeRadarr, FakeSonarr, _release
+from tests.unit.domain.acquisition.test_swap import FakePlex, FakeRadarr, FakeSonarr, _release
 
 PLEX_URL = "http://plex-lan.example.test:32400"
 DV5 = PlexMedia(part_id="601", resolution="4k", dovi_profile=5)

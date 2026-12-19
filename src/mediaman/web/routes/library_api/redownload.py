@@ -17,13 +17,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from mediaman.db import get_db
-from mediaman.services.arr.base import ArrError, SeasonsNotListed
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.acquisition.base import ArrError, SeasonsNotListed
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.responses import respond_err

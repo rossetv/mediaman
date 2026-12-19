@@ -11,7 +11,8 @@ import requests
 from fastapi.testclient import TestClient
 from plexapi.exceptions import Unauthorized
 
-from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
+from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.web.routes.scan import router as scan_router
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 
@@ -23,7 +24,7 @@ def _reset_scan_trigger_limiter():
 
     Each admin action owns a dedicated bucket, so both must be reset between tests.
     """
-    from mediaman.services.rate_limit.instances import SCAN_TRIGGER_LIMITER
+    from mediaman.platform.rate_limit.instances import SCAN_TRIGGER_LIMITER
     from mediaman.web.routes.scan import _LIBRARY_SYNC_LIMITER
 
     for limiter in (SCAN_TRIGGER_LIMITER, _LIBRARY_SYNC_LIMITER):
@@ -48,7 +49,7 @@ class TestScanTrigger:
     def test_trigger_starts_scan(self, app_factory, authed_client, conn, db_path):
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
-        with patch("mediaman.scanner.runner.run_scan_from_db"):
+        with patch("mediaman.domain.library.scanner.runner.run_scan_from_db"):
             resp = client.post("/api/scan/trigger")
         assert resp.status_code == 200
         assert resp.json()["status"] == "started"
@@ -80,7 +81,9 @@ class TestScanTrigger:
             scan_proceed.wait(timeout=5)
             return {}
 
-        with patch("mediaman.scanner.runner.run_scan_from_db", side_effect=fake_scan):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_scan_from_db", side_effect=fake_scan
+        ):
             resp = client.post("/api/scan/trigger")
             assert resp.status_code == 200
 
@@ -115,7 +118,7 @@ class TestScanTrigger:
 
     def test_trigger_already_running(self, app_factory, authed_client, conn, db_path):
         """A scan already in the DB blocks a second trigger."""
-        from mediaman.db import start_scan_run
+        from mediaman.platform.db import start_scan_run
 
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
@@ -143,7 +146,7 @@ class TestScanTrigger:
         )
         conn.commit()
         # The route should treat the stale row as expired and allow a new run.
-        with patch("mediaman.scanner.runner.run_scan_from_db"):
+        with patch("mediaman.domain.library.scanner.runner.run_scan_from_db"):
             resp = client.post("/api/scan/trigger")
         assert resp.json()["status"] == "started"
 
@@ -203,7 +206,9 @@ class TestScanPlexFailure:
         import threading
 
         client = authed_client(_app(app_factory, conn, db_path), conn)
-        with patch("mediaman.scanner.runner._build_plex_client", side_effect=raised()):
+        with patch(
+            "mediaman.domain.library.scanner.runner._build_plex_client", side_effect=raised()
+        ):
             client.post("/api/scan/trigger")
             for t in threading.enumerate():
                 if t.name == "manual-scan-worker":
@@ -216,8 +221,8 @@ class TestScanPlexFailure:
     def test_a_reason_stored_in_earlier_words_is_told_in_today_s(
         self, app_factory, authed_client, conn, db_path
     ):
-        from mediaman.db import finish_scan_run, start_scan_run
-        from mediaman.scanner.runner import SCAN_FAILED_SETTINGS_UNREADABLE
+        from mediaman.domain.library.scanner.runner import SCAN_FAILED_SETTINGS_UNREADABLE
+        from mediaman.platform.db import finish_scan_run, start_scan_run
 
         run_id = start_scan_run(conn)
         finish_scan_run(
@@ -269,7 +274,7 @@ class TestScanErrorStatus:
     def test_status_reports_error_without_exception_text(
         self, app_factory, authed_client, conn, db_path
     ):
-        from mediaman.db import finish_scan_run, start_scan_run
+        from mediaman.platform.db import finish_scan_run, start_scan_run
 
         run_id = start_scan_run(conn)
         finish_scan_run(conn, run_id, "error", "Traceback ... token=sekret")
@@ -283,8 +288,8 @@ class TestScanErrorStatus:
     def test_a_reason_stored_in_earlier_words_is_told_in_today_s(
         self, app_factory, authed_client, conn, db_path
     ):
-        from mediaman.db import finish_scan_run, start_scan_run
-        from mediaman.scanner.runner import SCAN_FAILED_SETTINGS_UNREADABLE
+        from mediaman.domain.library.scanner.runner import SCAN_FAILED_SETTINGS_UNREADABLE
+        from mediaman.platform.db import finish_scan_run, start_scan_run
 
         run_id = start_scan_run(conn)
         finish_scan_run(
@@ -315,7 +320,7 @@ class TestScanErrorStatus:
         import threading
 
         client = authed_client(_app(app_factory, conn, db_path), conn)
-        with patch("mediaman.scanner.runner.run_scan_from_db", return_value=summary):
+        with patch("mediaman.domain.library.scanner.runner.run_scan_from_db", return_value=summary):
             client.post("/api/scan/trigger")
             for t in threading.enumerate():
                 if t.name == "manual-scan-worker":
@@ -371,7 +376,7 @@ class TestScanStatus:
 
     def test_status_returns_running_true(self, app_factory, authed_client, conn, db_path):
         """A running scan row is reflected in the status endpoint."""
-        from mediaman.db import start_scan_run
+        from mediaman.platform.db import start_scan_run
 
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
@@ -428,7 +433,9 @@ class TestLibrarySync:
     def test_library_sync_calls_run_library_sync(self, app_factory, authed_client, conn, db_path):
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
-        with patch("mediaman.scanner.runner.run_library_sync", return_value={"synced": 42}):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 42}
+        ):
             resp = client.post("/api/library/sync")
         assert resp.status_code == 200
         assert resp.json() == {"ok": True, "synced": 42, "errors": 0, "removed": 0}
@@ -439,7 +446,7 @@ class TestLibrarySync:
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
         summary = {"synced": 3, "errors": 2, "removed": 1}
-        with patch("mediaman.scanner.runner.run_library_sync", return_value=summary):
+        with patch("mediaman.domain.library.scanner.runner.run_library_sync", return_value=summary):
             resp = client.post("/api/library/sync")
         assert resp.status_code == 200
         assert resp.json() == {"ok": True, **summary}
@@ -452,7 +459,7 @@ class TestLibrarySync:
         import requests as _requests
 
         with patch(
-            "mediaman.scanner.runner.run_library_sync",
+            "mediaman.domain.library.scanner.runner.run_library_sync",
             side_effect=_requests.ConnectionError("plex down"),
         ):
             resp = client.post("/api/library/sync")
@@ -468,7 +475,7 @@ class TestLibrarySync:
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
         with patch(
-            "mediaman.scanner.runner.run_library_sync",
+            "mediaman.domain.library.scanner.runner.run_library_sync",
             side_effect=Unauthorized("401 bad token"),
         ):
             resp = client.post("/api/library/sync")
@@ -481,7 +488,7 @@ class TestLibrarySync:
     def test_a_sync_pressed_while_a_disk_is_being_made_room_on_answers_busy_at_once(
         self, app_factory, authed_client, conn, db_path
     ):
-        from mediaman.services.eviction.run import PASS_LOCK
+        from mediaman.domain.eviction.run import PASS_LOCK
 
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
@@ -513,7 +520,7 @@ class TestScanTriggerRateLimit:
         client = authed_client(app, conn)
         # Limiter is 3/min — three OK, fourth gets 429.
         for _ in range(3):
-            with patch("mediaman.scanner.runner.run_scan_from_db"):
+            with patch("mediaman.domain.library.scanner.runner.run_scan_from_db"):
                 resp = client.post("/api/scan/trigger")
             # First "started", subsequent "already_running" since the
             # first lease is still held — but neither should be 429.
@@ -532,13 +539,15 @@ class TestScanTriggerRateLimit:
 
         # Burn the whole scan-trigger budget for this admin.
         for _ in range(3):
-            with patch("mediaman.scanner.runner.run_scan_from_db"):
+            with patch("mediaman.domain.library.scanner.runner.run_scan_from_db"):
                 client.post("/api/scan/trigger")
         assert client.post("/api/scan/trigger").status_code == 429
 
         # The two siblings must still be reachable (not 429).
         assert client.post("/api/scan/clear-scheduled").status_code != 429
-        with patch("mediaman.scanner.runner.run_library_sync", return_value={"synced": 0}):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 0}
+        ):
             assert client.post("/api/library/sync").status_code != 429
 
 
@@ -549,7 +558,9 @@ class TestSyncRateLimitWords:
         self, app_factory, authed_client, conn, db_path
     ):
         client = authed_client(_app(app_factory, conn, db_path), conn)
-        with patch("mediaman.scanner.runner.run_library_sync", return_value={"synced": 0}):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 0}
+        ):
             for _ in range(3):
                 client.post("/api/library/sync")
             resp = client.post("/api/library/sync")
@@ -566,7 +577,7 @@ class TestScanTriggerAuditLog:
     def test_trigger_writes_security_event(self, app_factory, authed_client, conn, db_path):
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
-        with patch("mediaman.scanner.runner.run_scan_from_db"):
+        with patch("mediaman.domain.library.scanner.runner.run_scan_from_db"):
             resp = client.post("/api/scan/trigger")
         assert resp.status_code == 200
 
@@ -582,7 +593,9 @@ class TestLibrarySyncAuditLog:
     def test_sync_writes_security_event(self, app_factory, authed_client, conn, db_path):
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
-        with patch("mediaman.scanner.runner.run_library_sync", return_value={"synced": 5}):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 5}
+        ):
             resp = client.post("/api/library/sync")
         assert resp.status_code == 200
 
@@ -597,7 +610,7 @@ class TestLibrarySyncAuditLog:
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
         summary = {"synced": 5, "errors": 2, "removed": 1}
-        with patch("mediaman.scanner.runner.run_library_sync", return_value=summary):
+        with patch("mediaman.domain.library.scanner.runner.run_library_sync", return_value=summary):
             assert client.post("/api/library/sync").status_code == 200
 
         row = conn.execute(

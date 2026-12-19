@@ -26,9 +26,9 @@ def _must_change_password(request: Request, token: str) -> bool:
     # Cheap check — avoid importing the DB layer at module load
     # to keep this middleware testable in isolation.
     try:
-        from mediaman.db import get_db
-        from mediaman.web.auth.middleware import resolve_cached_session
-        from mediaman.web.auth.password_hash import user_must_change_password
+        from mediaman.domain.auth.middleware import resolve_cached_session
+        from mediaman.domain.auth.password_hash import user_must_change_password
+        from mediaman.platform.db import get_db
     except ImportError:
         # If the DB / auth submodules cannot even be imported the whole
         # app is in a broken state — the middleware cannot meaningfully

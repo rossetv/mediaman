@@ -1,7 +1,7 @@
 """First-time setup: the page, what it may offer, the setup code and the first account.
 
 The routes check who may use them themselves: with no users yet, the guards in
-`mediaman.services.setup.guard` and the setup code decide; once an account exists, only an
+`mediaman.domain.setup.guard` and the setup code decide; once an account exists, only an
 admin reaches any step, and the account step answers 409 for ever.
 """
 
@@ -18,27 +18,27 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
-from mediaman.core.audit import security_event_or_raise
-from mediaman.core.time import now_iso
-from mediaman.db import get_db
-from mediaman.services.rate_limit import get_client_ip, peer_is_trusted, trusted_proxies
-from mediaman.services.setup import code, guard
-from mediaman.services.setup.guard import Refusal
-from mediaman.services.setup.progress import read_progress
-from mediaman.web.auth._password_hash_helpers import (
+from mediaman.domain.auth._password_hash_helpers import (
     BCRYPT_ROUNDS,
     _prepare_bcrypt_input,
     _sanitise_log_field,
 )
-from mediaman.web.auth.middleware import (
+from mediaman.domain.auth.middleware import (
     LANDING_PATH,
     get_optional_user_from_token,
     resolve_admin_page_session,
 )
-from mediaman.web.auth.password_hash import get_user_role
-from mediaman.web.auth.password_policy import password_issues
-from mediaman.web.auth.reauth import grant_recent_reauth
-from mediaman.web.auth.session_store import create_session, keep_signed_in, remembered_until
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.auth.password_policy import password_issues
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.session_store import create_session, keep_signed_in, remembered_until
+from mediaman.domain.setup import code, guard
+from mediaman.domain.setup.guard import Refusal
+from mediaman.domain.setup.progress import read_progress
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import get_client_ip, peer_is_trusted, trusted_proxies
+from mediaman.shared.audit import security_event_or_raise
+from mediaman.shared.time import now_iso
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
 from mediaman.web.models._common import _MAX_PASSWORD_LEN
 from mediaman.web.responses import respond_err, respond_ok

@@ -6,16 +6,16 @@ import logging
 from datetime import timedelta
 from types import SimpleNamespace
 
-from mediaman.bootstrap.crypto import bootstrap_crypto
-from mediaman.crypto import (
+from mediaman.platform.crypto import (
     decrypt_value,
     encrypt_value,
     is_canary_valid,
     validate_unsubscribe_token,
 )
-from mediaman.crypto._keyring import previous_secret_key
-from mediaman.crypto.tokens import generate_unsubscribe_token
-from mediaman.db import init_db
+from mediaman.platform.crypto._keyring import previous_secret_key
+from mediaman.platform.crypto.canary import bootstrap_crypto
+from mediaman.platform.crypto.tokens import generate_unsubscribe_token
+from mediaman.platform.db import init_db
 
 OLD_KEY = "0123456789abcdef" * 4
 NEW_KEY = "fedcba9876543210" * 4

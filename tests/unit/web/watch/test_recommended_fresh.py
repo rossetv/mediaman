@@ -9,8 +9,8 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.watch_catalog import _arr, _library
+from mediaman.domain.library import catalog as catalog
+from mediaman.domain.library.catalog import _arr, _library
 from mediaman.web.repository.recommended_visits import choose_spotlight
 from mediaman.web.routes.watch import recommended_api
 from tests.helpers.factories import insert_suggestion

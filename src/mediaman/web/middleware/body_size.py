@@ -17,7 +17,7 @@ import os
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mediaman.services.avatars import photo
+from mediaman.domain.avatars import photo
 
 logger = logging.getLogger(__name__)
 

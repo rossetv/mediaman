@@ -29,20 +29,20 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 
 from mediaman.config import Config
-from mediaman.crypto import (
+from mediaman.domain.auth.middleware import get_optional_user
+from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.platform.crypto import (
     sign_poster_url,
     validate_poster_token,
 )
-from mediaman.db import get_db
-from mediaman.services.rate_limit import get_client_ip
-from mediaman.services.rate_limit.instances import (
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import get_client_ip
+from mediaman.platform.rate_limit.instances import (
     POSTER_PUBLIC_LIMITER as _POSTER_PUBLIC_LIMITER,
 )
-from mediaman.services.rate_limit.instances import (
+from mediaman.platform.rate_limit.instances import (
     POSTER_SIGNED_LIMITER as _POSTER_SIGNED_LIMITER,
 )
-from mediaman.services.watch_catalog import tmdb_image_url
-from mediaman.web.auth.middleware import get_optional_user
 from mediaman.web.repository.watch_library import is_poster_key_allowed, scanned_library_ids
 from mediaman.web.routes.poster.cache import (
     CACHE_MAX_AGE_SECONDS as _CACHE_MAX_AGE_SECONDS,

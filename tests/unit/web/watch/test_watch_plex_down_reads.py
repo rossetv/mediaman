@@ -6,7 +6,7 @@ from __future__ import annotations
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from mediaman.services.media_meta.plex_watch import PlexUnavailable
+from mediaman.domain.library.metadata.plex_watch import PlexUnavailable
 from mediaman.web.routes.watch import pages
 from tests.unit.web.watch.test_watch_pages import (  # noqa: F401
     get,

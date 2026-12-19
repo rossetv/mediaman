@@ -6,8 +6,8 @@ from __future__ import annotations
 import sqlite3
 import time
 
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.media_meta.tmdb import TmdbClient
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.web.repository.watch_library import find_movie, find_show, scanned_library_ids
 
 _clock = time.monotonic

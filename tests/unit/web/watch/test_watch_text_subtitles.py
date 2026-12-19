@@ -11,9 +11,9 @@ from urllib.parse import urlsplit
 import defusedxml.ElementTree as ET
 import pytest
 
-from mediaman.services.media_meta import subtitle_files
-from mediaman.services.media_meta.plex_watch import PlexWatch
-from tests.unit.services.media_meta.test_subtitle_files import _calls, _fake, tiny_mkv
+from mediaman.domain.library.metadata import subtitle_files
+from mediaman.domain.library.metadata.plex_watch import PlexWatch
+from tests.unit.domain.library.metadata.test_subtitle_files import _calls, _fake, tiny_mkv
 from tests.unit.web.watch.test_watch_stream_api import (  # noqa: F401
     TRANSCODE,
     FakeResponse,

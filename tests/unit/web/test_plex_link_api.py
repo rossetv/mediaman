@@ -9,18 +9,18 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import encrypt_value
-from mediaman.services.plex_link import attempts, repository, sync
-from mediaman.services.plex_link.bounded import Pool, TooBusy, TookTooLong
-from mediaman.services.plex_link.plex_tv import (
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.plex_link import attempts, repository, sync
+from mediaman.domain.library.plex_link.bounded import Pool, TooBusy, TookTooLong
+from mediaman.domain.library.plex_link.plex_tv import (
     Pin,
     PlexIdentity,
     PlexTv,
     PlexTvUnavailable,
 )
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.reauth import grant_recent_reauth
-from mediaman.web.auth.session_store import create_session
+from mediaman.platform.crypto import encrypt_value
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import plex_link as routes
 from mediaman.web.routes.auth import router as auth_router

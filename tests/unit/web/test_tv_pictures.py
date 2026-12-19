@@ -11,8 +11,9 @@ from types import SimpleNamespace
 import pytest
 from starlette.responses import Response
 
-from mediaman.services.infra import SafeHTTPError, disk_cache
-from mediaman.services.media_meta.plex_watch import PlexUnavailable, PlexWatch
+from mediaman.domain.library.metadata.plex_watch import PlexUnavailable, PlexWatch
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.storage import disk_cache
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.watch import image_api
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401

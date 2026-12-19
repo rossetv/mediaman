@@ -9,12 +9,12 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, StrictBool
 from starlette.responses import Response
 
-from mediaman.db import get_db
-from mediaman.services.mail.choices import mark_email_prompt_done, set_choices, user_choices
-from mediaman.services.mail.provider import load_mailer
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_email
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_email
+from mediaman.domain.mail.choices import mark_email_prompt_done, set_choices, user_choices
+from mediaman.domain.mail.provider import load_mailer
+from mediaman.platform.db import get_db
 from mediaman.web.cookies import require_session_token
 from mediaman.web.responses import not_found, respond_ok
 

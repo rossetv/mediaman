@@ -10,8 +10,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from hashlib import sha256
 
-from mediaman.core.time import now_iso
-from mediaman.services.avatars import drawn
+from mediaman.domain.avatars import drawn
+from mediaman.shared.time import now_iso
 
 
 @dataclass(frozen=True)

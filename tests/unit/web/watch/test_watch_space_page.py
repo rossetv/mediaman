@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.db import set_connection
 from mediaman.main import create_app
+from mediaman.platform.db import set_connection
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_media_item, insert_scheduled_action, insert_settings
 

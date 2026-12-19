@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from mediaman.core.format import format_bytes
+from mediaman.shared.format import format_bytes
 from mediaman.web.repository.library_query._query import (
     ANIME_SEASON_TYPES,
     NOT_EVICTED,

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.routes.watch import another_copy_api, languages_api, marks_api, tracks_api
 
 _SUBTITLE = {"language": "fr", "index": 1}

@@ -16,9 +16,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, cast
 
-from mediaman.core.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
-from mediaman.core.time import parse_iso_strict_utc
-from mediaman.scanner.repository.audit import _FILTER_MAP, SHOW_ACTIONS, AuditRow
+from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP, SHOW_ACTIONS, AuditRow
+from mediaman.shared.audit import CLI_UNLOCK, UNSIGNED_ACTIONS
+from mediaman.shared.time import parse_iso_strict_utc
 from mediaman.web.history_text import HIDDEN, event_title
 
 PLAYS = "plays"

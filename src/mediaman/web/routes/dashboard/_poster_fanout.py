@@ -9,8 +9,8 @@ from functools import lru_cache
 
 import requests
 
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.watch_catalog import tmdb_image_url
+from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.platform.http import SafeHTTPError
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ def _fill_tmdb_posters(
     page, and is deduplicated by title so repeat deletions cost one API call. secret_key is
     passed in to avoid a load_config() per request.
     """
-    from mediaman.services.media_meta.tmdb import TmdbClient
+    from mediaman.domain.library.metadata.tmdb import TmdbClient
 
     # Short and never retried, so that a TMDB that hangs holds each worker for 3 s and no
     # more, and what is still waiting when the budget ends can be dropped.

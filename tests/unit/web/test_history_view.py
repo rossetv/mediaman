@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.templating import Jinja2Templates
 
-from mediaman.core.audit import security_event
+from mediaman.shared.audit import security_event
 from mediaman.web.routes._history_view import _VALUE_MAX, describe, redact_text
 from mediaman.web.routes.history import router as history_router
 from tests.helpers.factories import insert_audit_log

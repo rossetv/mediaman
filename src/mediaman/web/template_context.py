@@ -9,14 +9,14 @@ from typing import Literal
 
 from fastapi import Request
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services.ai.budget import level, notice_for
-from mediaman.services.mail.choices import email_prompt_done
-from mediaman.services.mail.provider import load_mailer
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.email_change import pending_email_of
-from mediaman.web.auth.password_hash import get_user_email
+from mediaman.domain.ai.budget import level, notice_for
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.email_change import pending_email_of
+from mediaman.domain.auth.password_hash import get_user_email
+from mediaman.domain.mail.choices import email_prompt_done
+from mediaman.domain.mail.provider import load_mailer
+from mediaman.platform.db import get_db
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository.avatars import avatar_url
 

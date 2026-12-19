@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.web.auth.session_store import create_session, validate_session
+from mediaman.domain.auth.session_store import create_session, validate_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import (
     _PASSWORD_CHANGE_IP_LIMITER,

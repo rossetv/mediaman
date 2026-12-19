@@ -2,7 +2,7 @@
 
 Covers reads and writes against scheduled_actions, media_items, and kept_shows
 that are specific to the kept/protected web routes. Scanner-facing mutations
-live in mediaman.scanner.repository.scheduled_actions.
+live in mediaman.domain.library.scanner.repository.scheduled_actions.
 """
 
 from __future__ import annotations
@@ -13,14 +13,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
 
-from mediaman.core.time import now_iso
-from mediaman.scanner.repository import (
+from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
     book_removed_files,
     book_removed_files_where,
     fetch_protected_media_ids,
     is_show_kept_pure,
 )
+from mediaman.shared.time import now_iso
 from mediaman.web.repository.library_query import ALL_SEASON_TYPES
 
 logger = logging.getLogger(__name__)

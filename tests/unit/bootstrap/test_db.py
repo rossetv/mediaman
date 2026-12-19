@@ -141,7 +141,7 @@ def test_lifespan_logs_an_old_database_without_a_traceback_and_exits(monkeypatch
 
     from fastapi import FastAPI
 
-    from mediaman.app_factory import lifespan
+    from mediaman.app import lifespan
 
     monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "0123456789abcdef" * 4)
     monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
@@ -170,7 +170,7 @@ def test_bootstrap_db_does_not_log_initialised_when_the_database_is_refused(
     from types import SimpleNamespace
 
     from mediaman.bootstrap.db import bootstrap_db
-    from mediaman.db.connection import SchemaTooOldError
+    from mediaman.platform.db.connection import SchemaTooOldError
 
     conn = sqlite3.connect(tmp_path / "mediaman.db")
     conn.execute("PRAGMA user_version=35")
@@ -202,8 +202,8 @@ def test_startup_with_no_users_says_to_open_mediaman_in_a_browser(tmp_path, capl
 
 
 def test_startup_with_a_user_says_nothing_about_creating_one(tmp_path, caplog):
-    from mediaman.db import init_db
-    from mediaman.web.auth.password_hash import create_user
+    from mediaman.domain.auth.password_hash import create_user
+    from mediaman.platform.db import init_db
 
     conn = init_db(str(tmp_path / "mediaman.db"))
     create_user(conn, "admin", "password1234", enforce_policy=False)

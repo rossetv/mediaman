@@ -14,10 +14,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.core.format import format_bytes
-from mediaman.db import init_db, set_connection
-from mediaman.scanner.repository import fetch_kept_show_keys, fetch_protected_media_ids
-from mediaman.scanner.repository.scheduled_actions import record_removed_files
+from mediaman.domain.library.scanner.repository import (
+    fetch_kept_show_keys,
+    fetch_protected_media_ids,
+)
+from mediaman.domain.library.scanner.repository.scheduled_actions import record_removed_files
+from mediaman.platform.db import init_db, set_connection
+from mediaman.shared.format import format_bytes
 from mediaman.web.repository.library_query import _match
 from mediaman.web.routes.library import (
     fetch_library,

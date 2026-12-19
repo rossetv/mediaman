@@ -15,7 +15,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from mediaman.core.time import now_utc
+from mediaman.shared.time import now_utc
 
 
 @dataclass(frozen=True)

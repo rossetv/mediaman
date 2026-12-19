@@ -16,14 +16,14 @@ from fastapi.routing import APIRoute
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.core.time import now_utc
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.plex_watch import PlexWatch
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.tv import players
-from mediaman.web.auth import tv_viewer
-from mediaman.web.auth.reauth import grant_recent_reauth
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.auth import tv_viewer
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.library.metadata.plex_watch import PlexWatch
+from mediaman.domain.tv import players
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.csrf import _csrf_route_is_exempt
 from mediaman.web.middleware.viewer_guard import _VIEWER_ROUTES

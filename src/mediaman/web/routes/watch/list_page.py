@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 from starlette.responses import Response
 
-from mediaman.web.auth.middleware import resolve_admin_page_session
+from mediaman.domain.auth.middleware import resolve_admin_page_session
 
 router = APIRouter()
 

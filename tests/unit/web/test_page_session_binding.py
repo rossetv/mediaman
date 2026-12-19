@@ -2,7 +2,7 @@
 
 Previously each page route called ``validate_session(conn, token)`` with
 no UA/IP, which silently bypassed the fingerprint check. These tests
-exercise the new `mediaman.web.auth.middleware.resolve_page_session`
+exercise the new `mediaman.domain.auth.middleware.resolve_page_session`
 helper via a real page route (``/library``, which redirects to Watch once the session holds) to confirm a stolen cookie
 replayed from a different User-Agent is redirected to ``/login`` rather
 than granted access.
@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from mediaman.web.auth.password_hash import create_user
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.library import router as library_router
 

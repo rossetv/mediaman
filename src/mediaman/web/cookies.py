@@ -14,7 +14,7 @@ itself, so a sibling subdomain or a tampered http:// page on the same host
 cannot plant one ("cookie tossing").  Every module reads, writes and clears
 the cookie through the helpers here; none spells the name itself.
 
-The known-device cookie (see `mediaman.web.auth.known_device`) is named and
+The known-device cookie (see `mediaman.domain.auth.known_device`) is named and
 written here in the same way.
 
 Centralising the secure-cookie decision here keeps the auth, force-password-change,
@@ -29,10 +29,10 @@ under the other would sign the person out on every page (a login loop).
 (scheme, ``X-Forwarded-Proto``, a trusted proxy or not) can turn ``Secure``
 off for it.  Keep it so.
 
-Allowed dependencies: `mediaman.services.rate_limit` for the
-trusted-proxy CIDR helpers, `mediaman.core.time` for the clock, plus FastAPI / Starlette
+Allowed dependencies: `mediaman.platform.rate_limit` for the
+trusted-proxy CIDR helpers, `mediaman.shared.time` for the clock, plus FastAPI / Starlette
 primitives.  Must NOT
-import from `mediaman.web.routes` or `mediaman.web.auth` — those
+import from `mediaman.web.routes` or `mediaman.domain.auth` — those
 layers import from here.
 """
 
@@ -46,8 +46,8 @@ from functools import lru_cache
 from fastapi import HTTPException, Request
 from starlette.responses import Response
 
-from mediaman.core.time import now_utc
-from mediaman.services.rate_limit import peer_is_trusted, trusted_proxies
+from mediaman.platform.rate_limit import peer_is_trusted, trusted_proxies
+from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 

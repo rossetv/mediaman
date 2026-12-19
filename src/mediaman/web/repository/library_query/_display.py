@@ -12,11 +12,11 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from mediaman.core.format import days_ago as _days_ago_fmt
-from mediaman.core.format import format_bytes
-from mediaman.core.scheduled_action_kinds import ACTION_PROTECTED_FOREVER, ACTION_SNOOZED
-from mediaman.core.time import now_utc, parse_iso_strict_utc, parse_iso_utc
-from mediaman.services.scheduled_actions.days_left import days_left
+from mediaman.domain.scheduled_actions.days_left import days_left
+from mediaman.shared.format import days_ago as _days_ago_fmt
+from mediaman.shared.format import format_bytes
+from mediaman.shared.scheduled_action_kinds import ACTION_PROTECTED_FOREVER, ACTION_SNOOZED
+from mediaman.shared.time import now_utc, parse_iso_strict_utc, parse_iso_utc
 
 _REF_KEY_RE = re.compile(r"[0-9]{1,18}")
 

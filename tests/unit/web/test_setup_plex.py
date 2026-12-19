@@ -8,9 +8,9 @@ import pytest
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import decrypt_value
-from mediaman.web.auth.reauth import grant_recent_reauth
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.session_store import create_session
+from mediaman.platform.crypto import decrypt_value
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup_plex
 from tests.helpers.fake_plex import TOKEN, FakePlex

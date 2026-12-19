@@ -9,10 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.core import scrub_filter
-from mediaman.core.scrub_filter import ScrubFilter
-from mediaman.services.media_meta.plex_stream import get_stream_manager
-from mediaman.services.media_meta.plex_watch import PlexNotConfigured, PlexWatch
+from mediaman.domain.library.metadata.plex_stream import get_stream_manager
+from mediaman.domain.library.metadata.plex_watch import PlexNotConfigured, PlexWatch
+from mediaman.shared import scrub_filter
+from mediaman.shared.scrub_filter import ScrubFilter
 from mediaman.web.routes.watch import pages
 from mediaman.web.routes.watch.stream_api import plan_start
 from tests.helpers.factories import insert_settings

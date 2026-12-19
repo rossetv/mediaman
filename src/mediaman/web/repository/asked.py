@@ -14,8 +14,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
-from mediaman.core.time import now_utc, parse_iso_utc
-from mediaman.services import watch_catalog as catalog
+from mediaman.domain.library import catalog
+from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
 
 Kind = Literal["movie", "tv"]

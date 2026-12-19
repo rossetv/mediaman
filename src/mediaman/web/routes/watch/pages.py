@@ -24,22 +24,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.core.scrub_filter import register_secret
-from mediaman.core.time import now_utc, parse_iso_strict_utc
-from mediaman.core.title_path import title_path
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import build as arr_build
-from mediaman.services.downloads import strip
-from mediaman.services.infra import (
-    SafeHTTPClient,
-    SafeHTTPError,
-    allowed_outbound_hosts,
-    get_bool_setting,
-    get_string_setting,
-)
-from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.media_meta.plex_quality import quality_rows
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.acquisition import build as arr_build
+from mediaman.domain.ai.search.taste import search_taste
+from mediaman.domain.auth.middleware import resolve_page_session
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads import strip
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.plex_quality import quality_rows
+from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
     PlexError,
     PlexItem,
@@ -51,11 +43,13 @@ from mediaman.services.media_meta.plex_watch import (
     PlexWatch,
     is_in_libraries,
 )
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.search_taste import search_taste
-from mediaman.services.tv.players import get_players
-from mediaman.web.auth.middleware import resolve_page_session
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.tv.players import get_players
+from mediaman.platform.http import SafeHTTPClient, SafeHTTPError, allowed_outbound_hosts
+from mediaman.shared.scrub_filter import register_secret
+from mediaman.shared.settings_reader import get_bool_setting, get_string_setting, plex_is_configured
+from mediaman.shared.time import now_utc, parse_iso_strict_utc
+from mediaman.shared.title_path import title_path
 from mediaman.web.repository import asked as asked_repo
 from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import search_assist as assist_repo

@@ -8,10 +8,10 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.web.auth import cli as cli_mod
-from mediaman.web.auth.login_lockout import admin_unlock, record_failure, spelled_login_ip_key
-from mediaman.web.auth.password_hash import UserExistsError, create_user, list_users
-from mediaman.web.auth.session_store import validate_session
+from mediaman.domain.auth import cli as cli_mod
+from mediaman.domain.auth.login_lockout import admin_unlock, record_failure, spelled_login_ip_key
+from mediaman.domain.auth.password_hash import UserExistsError, create_user, list_users
+from mediaman.domain.auth.session_store import validate_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.auth import _limiter, _success_limiter
 from mediaman.web.routes.auth import router as auth_router
@@ -65,7 +65,7 @@ def _password_checks_after_five_variants(client, sixth: str) -> int:
         _sign_in(client, typed, "wrong-guess")
     _limiter.reset()
     with patch(
-        "mediaman.web.auth.password_hash._authenticate.bcrypt.checkpw", return_value=False
+        "mediaman.domain.auth.password_hash._authenticate.bcrypt.checkpw", return_value=False
     ) as checkpw:
         _sign_in(client, sixth, "wrong-guess")
     return checkpw.call_count

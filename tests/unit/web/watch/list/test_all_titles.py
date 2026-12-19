@@ -10,11 +10,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.services.arr.state import build_radarr_cache, build_sonarr_cache
-from mediaman.services.watch_catalog import ArrView
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.acquisition.state import build_radarr_cache, build_sonarr_cache
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.catalog import ArrView
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import library_query
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched

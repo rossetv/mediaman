@@ -5,16 +5,16 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.audit import security_event
-from mediaman.db import get_db
-from mediaman.services.rate_limit import get_client_ip
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.reauth import (
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.reauth import (
     grant_recent_reauth,
     reauth_window_seconds,
     verify_reauth_password,
 )
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import get_client_ip
+from mediaman.shared.audit import security_event
 from mediaman.web.cookies import read_session_token
 from mediaman.web.models.users import ReauthBody
 from mediaman.web.responses import respond_err, respond_ok

@@ -10,10 +10,10 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from mediaman.db import get_db
-from mediaman.services.arr.base import SeasonsNotListed
-from mediaman.services.infra import SafeHTTPError
-from mediaman.web.auth.password_hash import set_user_email
+from mediaman.domain.acquisition.base import SeasonsNotListed
+from mediaman.domain.auth.password_hash import set_user_email
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
 from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import _DELETE_LIMITER, _KEEP_LIMITER
@@ -946,7 +946,7 @@ class TestMediaDeleteLocalFiles:
         with (
             patch(RADARR, return_value=_radarr()),
             patch(
-                "mediaman.services.infra.storage.deletion.time.sleep",
+                "mediaman.platform.storage.deletion.time.sleep",
                 side_effect=lambda _s: movie.unlink(),
             ),
         ):
@@ -1451,8 +1451,8 @@ class TestMediaKeep:
     ):
         from datetime import UTC, datetime, timedelta
 
-        from mediaman.db import init_db
-        from mediaman.scanner import deletions
+        from mediaman.domain.library.scanner import deletions
+        from mediaman.platform.db import init_db
 
         root = tmp_path / "movies"
         root.mkdir()
@@ -1769,7 +1769,7 @@ class TestLibrarySearchLikeEscape:
 
     def test_percent_sign_is_treated_as_literal(self, conn):
         """A query containing '%' must only match titles containing a literal '%'."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         insert_media_item(
@@ -1798,7 +1798,7 @@ class TestLibrarySearchLikeEscape:
 
     def test_underscore_is_treated_as_literal(self, conn):
         """A query containing '_' must match titles with a literal underscore only."""
-        from mediaman.db import set_connection
+        from mediaman.platform.db import set_connection
 
         set_connection(conn)
         insert_media_item(

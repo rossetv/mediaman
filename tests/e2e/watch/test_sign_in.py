@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
 from mediaman.web.cookies import PLAIN_SESSION_COOKIE
 from tests.e2e.watch.app import WatchApp
 

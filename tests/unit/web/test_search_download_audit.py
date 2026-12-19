@@ -72,7 +72,7 @@ class TestSubmitMovieAudit:
 
     def test_no_audit_on_radarr_error(self, conn):
         """Audit row must NOT be written when Radarr itself fails."""
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         body = self._body()
 
@@ -122,7 +122,7 @@ class TestSubmitTvAudit:
         assert row is not None, "audit_log must contain a row after a successful series add"
 
     def test_returns_503_when_get_series_fails(self, conn):
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         body = self._body()
 

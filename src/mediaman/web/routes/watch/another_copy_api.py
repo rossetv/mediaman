@@ -1,6 +1,6 @@
 """Another copy of a film or an episode whose file cannot play here, nor be converted: one press
 has Radarr or Sonarr fetch a copy that plays and swap it in, with the old file kept until the new
-one is in (``services.arr.swap``). The press stands for the later swap too: a title for which no
+one is in (``domain.acquisition.swap``). The press stands for the later swap too: a title for which no
 copy was found is looked at again every day.
 
 Anyone signed in may press, for a title they can watch; the copy shows with their downloads.
@@ -15,13 +15,13 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
-from mediaman.db import get_db
-from mediaman.services.arr import swap as swaps
-from mediaman.services.arr.base import ArrClient
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.media_meta.plex_watch import PlexItem
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.acquisition import swap as swaps
+from mediaman.domain.acquisition.base import ArrClient
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library.metadata.plex_watch import PlexItem
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.search.download import _check_rate_limits

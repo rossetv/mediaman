@@ -9,8 +9,8 @@ import pytest
 import requests
 from starlette.requests import Request
 
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.media_meta.plex_watch import PlexItem, PlexUnavailable
+from mediaman.domain.library.metadata.plex_watch import PlexItem, PlexUnavailable
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.watch import pages
 
 

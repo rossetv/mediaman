@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from mediaman.core.audit import security_event_or_raise
-from mediaman.core.time import now_utc, parse_iso_utc
+from mediaman.shared.audit import security_event_or_raise
+from mediaman.shared.time import now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 

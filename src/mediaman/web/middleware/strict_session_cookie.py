@@ -29,8 +29,8 @@ from mediaman.web.middleware.viewer_guard import run_session_check
 
 def _strict_cookie_ends(token: str) -> datetime | None:
     """`strict_cookie_ends` for *token*, or None while there is no database to ask."""
-    from mediaman.db import get_db
-    from mediaman.web.auth.session_store import strict_cookie_ends
+    from mediaman.domain.auth.session_store import strict_cookie_ends
+    from mediaman.platform.db import get_db
 
     try:
         conn = get_db()

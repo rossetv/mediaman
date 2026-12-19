@@ -29,23 +29,25 @@ from typing import Annotated, Any, cast
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.format import format_bytes
-from mediaman.core.time import now_iso, now_utc, parse_iso_utc
-from mediaman.core.title_path import title_path
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import answer_within
-from mediaman.services.arr.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
-from mediaman.services.downloads.notifications import has_unsent_notification
-from mediaman.services.eviction.config import read_eviction_config
-from mediaman.services.eviction.copies import is_fresh
-from mediaman.services.eviction.line import ARRIVED_TODAY_FOR, scan_zone
-from mediaman.services.infra import disk_cache
-from mediaman.services.mail.choices import user_choices
-from mediaman.services.mail.provider import load_mailer
-from mediaman.services.media_meta.item_enrichment import tidy_summary
-from mediaman.services.media_meta.omdb import get_omdb_key, is_key_refused, lookup_ratings
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.acquisition import answer_within
+from mediaman.domain.acquisition.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
+from mediaman.domain.ai.picks.reasons import pick_why
+from mediaman.domain.ai.picks.repository import (
+    SuggestionDetail,
+    fetch_suggestion_by_id,
+)
+from mediaman.domain.ai.picks.taste import disliked_titles
+from mediaman.domain.ai.picks.user_picks import fetch_pick
+from mediaman.domain.auth.middleware import get_current_admin, get_current_user
+from mediaman.domain.auth.password_hash import get_user_email, get_user_role
+from mediaman.domain.downloads.notifications import has_unsent_notification
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.copies import is_fresh
+from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR, scan_zone
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.item_enrichment import tidy_summary
+from mediaman.domain.library.metadata.omdb import get_omdb_key, is_key_refused, lookup_ratings
+from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
     PlexError,
     PlexItemNotFound,
@@ -54,17 +56,15 @@ from mediaman.services.media_meta.plex_watch import (
     PlexWatch,
     is_in_libraries,
 )
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.recommendations.reasons import pick_why
-from mediaman.services.openai.recommendations.repository import (
-    SuggestionDetail,
-    fetch_suggestion_by_id,
-)
-from mediaman.services.openai.recommendations.taste import disliked_titles
-from mediaman.services.openai.recommendations.user_picks import fetch_pick
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_admin, get_current_user
-from mediaman.web.auth.password_hash import get_user_email, get_user_role
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.mail.choices import user_choices
+from mediaman.domain.mail.provider import load_mailer
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.format import format_bytes
+from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
+from mediaman.shared.title_path import title_path
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import fetch_keep

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.routes import kept, kept_show, ratings
 
 _WAIT = "That’s a lot at once. Wait a minute, then try again."

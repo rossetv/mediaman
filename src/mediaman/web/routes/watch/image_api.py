@@ -20,10 +20,11 @@ from fastapi import APIRouter, Depends
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
-from mediaman.core.format import log_snippet
-from mediaman.services.infra import SafeHTTPClient, SafeHTTPError, disk_cache
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.format import log_snippet
 from mediaman.web.routes.poster.cache import ALLOWED_IMAGE_MIMES
 
 logger = logging.getLogger(__name__)

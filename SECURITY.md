@@ -12,7 +12,7 @@ There are no versioned releases. Fixes land on `main`, and CI publishes each bui
 
 ## Scope
 
-In scope: authentication, sessions and password storage (`src/mediaman/web/auth/`); signing, encryption and key derivation (`src/mediaman/crypto/`, anything reading `MEDIAMAN_SECRET_KEY`); request handling and input validation (`src/mediaman/web/`); filesystem operations during deletion and scanning; and outbound integrations (Plex, Sonarr, Radarr, NZBGet, Mailgun, Amazon SES, SMTP, TMDB, OMDb, OpenAI, Anthropic).
+In scope: authentication, sessions and password storage (`src/mediaman/domain/auth/`); signing, encryption and key derivation (`src/mediaman/platform/crypto/`, anything reading `MEDIAMAN_SECRET_KEY`); request handling and input validation (`src/mediaman/web/`); filesystem operations during deletion and scanning; and outbound integrations (Plex, Sonarr, Radarr, NZBGet, Mailgun, Amazon SES, SMTP, TMDB, OMDb, OpenAI, Anthropic).
 
 Out of scope: self-inflicted misconfiguration (a weak key, an exposed admin port, `MEDIAMAN_DELETE_ROOTS` wider than intended), and third-party services we integrate with.
 

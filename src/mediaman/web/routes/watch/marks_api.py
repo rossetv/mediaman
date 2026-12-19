@@ -17,17 +17,17 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db, write_transaction
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
     PlexError,
     PlexItemNotFound,
     PlexWatch,
     is_in_libraries,
 )
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.platform.db import get_db, write_transaction
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import ratings, seen_titles
 from mediaman.web.repository import watch_library as lib

@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.media_meta import omdb
+from mediaman.domain.library.metadata import omdb
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.watch import ratings_warm
 from mediaman.web.routes.watch.card_marks import scored
 from tests.unit.web.watch.test_watch_card_marks import (

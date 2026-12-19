@@ -14,10 +14,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import _STATIC_DIR, _RevalidatedStaticFiles, _static_version, create_app
-from mediaman.db import set_connection
+from mediaman.app import _STATIC_DIR, _RevalidatedStaticFiles, _static_version, create_app
+from mediaman.domain.auth.password_hash import create_user
+from mediaman.platform.db import set_connection
 from mediaman.web import register_security_middleware
-from mediaman.web.auth.password_hash import create_user
 from mediaman.web.bundles import BUNDLES
 
 _KINDS = {

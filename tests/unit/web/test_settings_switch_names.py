@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 
 from fastapi.templating import Jinja2Templates
 
-from mediaman.app_factory import _TEMPLATE_DIR
+from mediaman.app import _TEMPLATE_DIR
 from mediaman.web.routes.settings import router
 from tests.helpers.templates import with_app_globals
 

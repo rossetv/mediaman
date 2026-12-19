@@ -10,14 +10,14 @@ from datetime import datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.core.time import now_utc
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.watch_catalog import _arr, _library
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import catalog as catalog
+from mediaman.domain.library.catalog import _arr, _library
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked, ratings
 from mediaman.web.repository import watch_library as lib

@@ -12,12 +12,11 @@ import requests
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from mediaman.services import watch_catalog
-from mediaman.services.arr import ArrError, answer_within
-from mediaman.services.arr._sonarr_methods import SeriesChange
-from mediaman.services.arr._types import SonarrSeries
-from mediaman.services.arr.base import ArrClient, SeasonsNotListed
-from mediaman.services.arr.seasons import (
+from mediaman.domain.acquisition import ArrError, answer_within
+from mediaman.domain.acquisition._sonarr_methods import SeriesChange
+from mediaman.domain.acquisition._types import SonarrSeries
+from mediaman.domain.acquisition.base import ArrClient, SeasonsNotListed
+from mediaman.domain.acquisition.seasons import (
     SeasonRefused,
     add_season,
     is_asked,
@@ -25,9 +24,10 @@ from mediaman.services.arr.seasons import (
     readable_seasons,
     show_seasons,
 )
-from mediaman.services.arr.state import _season_stats, season_on_disk
-from mediaman.services.infra import SafeHTTPError
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.acquisition.state import _season_stats, season_on_disk
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.repository.season_requests import (
     ShowIds,
     library_seasons,

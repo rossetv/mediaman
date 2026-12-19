@@ -17,14 +17,14 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from mediaman.core.audit import log_audit
-from mediaman.core.time import now_utc, parse_iso_strict_utc
-from mediaman.db import get_db
-from mediaman.scanner.repository import delete_show_scheduled_deletions
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.scheduled_actions import resolve_keep_decision
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.library.scanner.repository import delete_show_scheduled_deletions
+from mediaman.domain.scheduled_actions import resolve_keep_decision
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.audit import log_audit
+from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.models import ACTION_PROTECTED_FOREVER, VALID_KEEP_DURATIONS
 from mediaman.web.repository.kept import (

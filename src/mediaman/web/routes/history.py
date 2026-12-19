@@ -13,20 +13,24 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.core.format import format_bytes, title_from_audit_detail
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.scanner.repository.audit import (
+from mediaman.domain.auth.middleware import (
+    get_current_admin,
+    get_current_user,
+    resolve_page_session,
+)
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
+from mediaman.domain.eviction.line import scan_zone
+from mediaman.domain.eviction.playing import own_plays
+from mediaman.domain.library.plex_link import sync
+from mediaman.domain.library.scanner.repository.audit import (
     AuditRow,
     count_audit_rows,
     fetch_security_audit_rows,
 )
-from mediaman.services.eviction.config import read_eviction_config
-from mediaman.services.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
-from mediaman.services.eviction.line import scan_zone
-from mediaman.services.eviction.playing import own_plays
-from mediaman.services.plex_link import sync
-from mediaman.web.auth.middleware import get_current_admin, get_current_user, resolve_page_session
+from mediaman.platform.db import get_db
+from mediaman.shared.format import format_bytes, title_from_audit_detail
+from mediaman.shared.time import now_utc
 from mediaman.web.history_text import (
     DELETE_ROOT_PREFIX,
     DISK_PREFIX,

@@ -8,8 +8,8 @@ import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from mediaman.core.time import now_iso
-from mediaman.services.cast.tracks import LANGUAGES, Remembered, Track
+from mediaman.domain.tv.cast.tracks import LANGUAGES, Remembered, Track
+from mediaman.shared.time import now_iso
 
 #: A person's choices kept, the latest first; older ones go back to the defaults.
 MAX_CHOICES_PER_PERSON = 500

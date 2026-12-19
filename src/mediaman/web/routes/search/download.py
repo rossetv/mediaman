@@ -15,23 +15,23 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, field_validator
 
-from mediaman.core.audit import log_audit
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services import watch_catalog
-from mediaman.services.arr import ArrConfigError, ArrError, answer_within
-from mediaman.services.arr.add_outcome import movie_add_landed, series_add_landed
-from mediaman.services.arr.base import ArrClient, SeasonsNotListed
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.arr.state import add_or_remonitor_movie, is_series_already_tracked
-from mediaman.services.downloads import requested
-from mediaman.services.downloads.notifications import record_download_notification as _record_dn
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_email as _get_user_email
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.acquisition import ArrConfigError, ArrError, answer_within
+from mediaman.domain.acquisition.add_outcome import movie_add_landed, series_add_landed
+from mediaman.domain.acquisition.base import ArrClient, SeasonsNotListed
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.acquisition.state import add_or_remonitor_movie, is_series_already_tracked
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_email as _get_user_email
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.audit import log_audit
+from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes._ids import TMDB_ID_MAX

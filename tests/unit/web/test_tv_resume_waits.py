@@ -12,9 +12,9 @@ from contextlib import contextmanager
 
 import pytest
 
-from mediaman.services.media_meta.plex_stream import StreamManager
-from mediaman.services.media_meta.plex_watch import PlexUnavailable, PlexWatch
-from mediaman.services.tv.players import HOLD_SECONDS, Players, get_players
+from mediaman.domain.library.metadata.plex_stream import StreamManager
+from mediaman.domain.library.metadata.plex_watch import PlexUnavailable, PlexWatch
+from mediaman.domain.tv.players import HOLD_SECONDS, Players, get_players
 from mediaman.web.repository import tv as repo
 from mediaman.web.routes import tv as tv_routes
 from tests.unit.web.test_tv import (  # noqa: F401

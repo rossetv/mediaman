@@ -10,15 +10,16 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.time import now_utc
-from mediaman.crypto import generate_watch_next_cursor, validate_watch_next_cursor
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.infra import SafeHTTPError, disk_cache
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai import client as openai_client
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.watch_catalog import _arr, _library
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.ai import client as openai_client
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library import catalog as catalog
+from mediaman.domain.library.catalog import _arr, _library
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.crypto import generate_watch_next_cursor, validate_watch_next_cursor
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import next_api
 from mediaman.web.routes.watch.next_mix import BLOOM_BYTES, MAX_SEEDS, Bloom, MixState

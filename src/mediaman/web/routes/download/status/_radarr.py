@@ -4,15 +4,15 @@ barrel so build_radarr_from_db stays patchable.
 
 from __future__ import annotations
 
-from mediaman.core.format import format_bytes
-from mediaman.services.arr._types import ArrQueueItem, RadarrMovie
-from mediaman.services.arr.fetcher._base import clamp_progress
-from mediaman.services.downloads.download_format import (
+from mediaman.domain.acquisition._types import ArrQueueItem, RadarrMovie
+from mediaman.domain.acquisition.fetcher._base import clamp_progress
+from mediaman.domain.downloads.format import (
     attention_reason,
     build_item,
     map_arr_status,
 )
-from mediaman.services.downloads.download_format._types import DownloadItem
+from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.shared.format import format_bytes
 
 from ._shared import _eta, _safe_int
 

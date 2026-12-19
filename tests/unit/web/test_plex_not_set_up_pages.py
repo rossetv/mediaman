@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.templating import Jinja2Templates
 
-from mediaman.services.infra.settings_reader import plex_is_configured
+from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.routes.dashboard import router as dashboard_router
 from mediaman.web.routes.watch import list_page
 from mediaman.web.routes.watch import pages as watch_pages

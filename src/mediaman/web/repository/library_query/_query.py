@@ -9,11 +9,14 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from mediaman.core.evicted import NOT_EVICTED as NOT_EVICTED
-from mediaman.core.library_selected import LIBRARY_SELECTED
-from mediaman.core.removed_files import FILES_GONE
-from mediaman.core.time import now_iso
-from mediaman.scanner.repository import fetch_kept_show_keys, fetch_protected_media_ids
+from mediaman.domain.library.scanner.repository import (
+    fetch_kept_show_keys,
+    fetch_protected_media_ids,
+)
+from mediaman.shared.evicted import NOT_EVICTED as NOT_EVICTED
+from mediaman.shared.library_selected import LIBRARY_SELECTED
+from mediaman.shared.removed_files import FILES_GONE
+from mediaman.shared.time import now_iso
 from mediaman.web.repository.library_query._display import Keep, _shape_rows, lapse_key
 from mediaman.web.repository.library_query._match import TitleSearch
 

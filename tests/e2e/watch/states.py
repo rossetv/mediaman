@@ -302,7 +302,7 @@ def _apply_keep(conn: sqlite3.Connection, media_id: str, kept_at: str) -> None:
 def _copy_check(
     conn: sqlite3.Connection, media_id: str, reason: str | None, day: str = lib.TODAY
 ) -> None:
-    from mediaman.services.eviction.copies import CopyResult, _save
+    from mediaman.domain.eviction.copies import CopyResult, _save
 
     # Checked this morning, so fresh for the week a check lasts.
     _save(conn, media_id, CopyResult(reason is None, reason), _at(f"{day}T06:00:00"))  # type: ignore[arg-type]
@@ -346,8 +346,8 @@ def title_ids(title: str) -> tuple[int | None, int | None]:
 
 def _evict(conn: sqlite3.Connection, world: World, e: lib.Eviction, media_id: str) -> None:
     """Book an eviction the way the deletion pass books one the evictor lined up."""
-    from mediaman.core.audit import log_audit
-    from mediaman.core.deleted_media import record_deleted_media
+    from mediaman.shared.audit import log_audit
+    from mediaman.shared.deleted_media import record_deleted_media
 
     tmdb, tvdb = evicted_ids(e)
     anime = any(x.anime for x in lib.SHOWS if x.title == e.show)
@@ -378,7 +378,7 @@ def _evict(conn: sqlite3.Connection, world: World, e: lib.Eviction, media_id: st
     with world.at(e.at):
         audit_id = log_audit(conn, media_id, "evicted", e.detail, space_bytes=int(e.gb * GB))
     if e.detail.startswith("keep_free:") and e.keep_free_recorded:
-        from mediaman.services.eviction import run
+        from mediaman.domain.eviction import run
 
         disk = e.detail.partition(":")[2]
         run._record_facts(conn, audit_id, disk, None, None, lib.KEEP_FREE_GB * GB)
@@ -395,8 +395,8 @@ def _evict(conn: sqlite3.Connection, world: World, e: lib.Eviction, media_id: st
 
 
 def _seed_library(conn: sqlite3.Connection, world: World) -> None:
-    from mediaman.core.audit import log_audit
-    from mediaman.core.deleted_media import record_deleted_media
+    from mediaman.shared.audit import log_audit
+    from mediaman.shared.deleted_media import record_deleted_media
     from mediaman.web.repository.library_api import record_redownload
 
     for i, m in enumerate(lib.MOVIES):
@@ -501,7 +501,7 @@ def _set(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def _set_secret(conn: sqlite3.Connection, key: str, value: str, secret_key: str) -> None:
-    from mediaman.crypto import encrypt_value
+    from mediaman.platform.crypto import encrypt_value
 
     conn.execute(
         "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 1, ?) "
@@ -700,7 +700,7 @@ def show_tmdb(tvdb_id: int) -> int:
 
 def _asked_by_viewer(conn: sqlite3.Connection, world: World, row: dict[str, Any]) -> None:
     """Note bob, the viewer, as having asked for the download *row* is of."""
-    from mediaman.services.downloads import requested
+    from mediaman.domain.downloads import requested
 
     if "series" in row:
         requested.record(conn, "bob", "tv", row["series"]["tmdbId"], world.now())
@@ -740,7 +740,7 @@ def _notice(
     evicted_title: str | None = None,
 ) -> None:
     """Write a disk's notice, and its History line, as the evictor does."""
-    from mediaman.services.eviction import run
+    from mediaman.domain.eviction import run
 
     with world.at(at):
         before = run._notice(conn, disk)
@@ -781,7 +781,7 @@ def _evict_season(
 ) -> tuple[int, int]:
     """Evict the *k*-th season of today's making-room run, as the evictor does; with *rises*
     False the disk's free space stays as it was. The eviction's audit id, and its bytes."""
-    from mediaman.services.eviction import run
+    from mediaman.domain.eviction import run
 
     _, _, gb, landing = _room_for()
     title, n = lib.MAKING_ROOM[k]
@@ -815,7 +815,7 @@ def _evict_season(
 def _room_steps(world: World, first: int) -> list[Callable[[sqlite3.Connection], str]]:
     """The making-room run's steps from its *first* eviction on: each eviction, then the
     landing."""
-    from mediaman.services.eviction import run
+    from mediaman.domain.eviction import run
 
     show, season, gb, landing = _room_for()
     start = _at(lib.MAKING_ROOM_AT)
@@ -879,7 +879,7 @@ def _stopped(conn: sqlite3.Connection, world: World) -> None:
     """Today's run evicted Dockside · Season 2, but /media/tv's free space did not rise, so
     eviction stopped there; Brightwater · Season 2 waits. Once an admin presses Check the disk
     again, the next step finds the space freed and the run goes on."""
-    from mediaman.services.eviction import run
+    from mediaman.domain.eviction import run
 
     _, _, gb, landing = _room_for()
     world.start_clock(lib.MAKING_ROOM_AT)
@@ -980,7 +980,7 @@ def _searching(conn: sqlite3.Connection, world: World) -> None:
         {"title": name, "tmdbId": tmdb_id, "hasFile": False, "digitalRelease": f"{day}T00:00:00Z"}
         for name, tmdb_id, day in CALENDAR
     ]
-    from mediaman.services.downloads import requested
+    from mediaman.domain.downloads import requested
 
     requested.record(conn, "bob", "movie", tmdb, world.now())
     # Looked for two days, long enough for Abandon; last searched an hour ago by the wall clock,
@@ -1014,7 +1014,7 @@ def _limit(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _limit_allowed(conn: sqlite3.Connection, world: World) -> None:
-    from mediaman.services.eviction.run import allow_more_today
+    from mediaman.domain.eviction.run import allow_more_today
 
     _limit(conn, world)
     with world.at(f"{lib.TODAY}T11:58:00"):
@@ -1037,7 +1037,7 @@ def _untrusted(conn: sqlite3.Connection, world: World) -> None:
 
 def _trial(conn: sqlite3.Connection, world: World) -> None:
     """A trial run saved by an earlier version, which now reads as off."""
-    from mediaman.core.audit import log_audit
+    from mediaman.shared.audit import log_audit
 
     _set(conn, "eviction_mode", "trial")
     show, season, gb = lib.MAKING_ROOM_FOR
@@ -1280,7 +1280,7 @@ def _email(conn: sqlite3.Connection, person: str, address: str) -> None:
 
 
 def _mail(conn: sqlite3.Connection, world: World) -> None:
-    from mediaman.services.mail.choices import set_choices
+    from mediaman.domain.mail.choices import set_choices
 
     _email(conn, "amy", "amy@example.test")
     _email(conn, "bob", "bob@example.test")

@@ -10,9 +10,9 @@ from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.db import set_connection
-from mediaman.web import SecurityHeadersMiddleware
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.platform.db import set_connection
+from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
 from mediaman.web.routes.settings import router
 from tests.helpers.assets import loaded_files
 from tests.helpers.factories import insert_settings

@@ -16,8 +16,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.crypto import generate_download_token, validate_poll_token
-from mediaman.services.infra import SafeHTTPError
+from mediaman.platform.crypto import generate_download_token, validate_poll_token
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.download import (
     reset_download_caches,
     reset_download_limiters,

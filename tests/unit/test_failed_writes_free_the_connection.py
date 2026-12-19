@@ -12,27 +12,27 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.services.arr._throttle_persistence import (
+from mediaman.domain.acquisition._throttle_persistence import (
     _save_trigger_to_db,
     clear_throttle,
     reconcile_stranded_throttle,
 )
-from mediaman.services.arr.completion._sync import (
+from mediaman.domain.acquisition.completion._sync import (
     _sync_recent_row,
     cleanup_recent_downloads,
 )
-from mediaman.services.arr.completion._verification import _batch_insert_completions
-from mediaman.services.downloads._notification_claims import (
+from mediaman.domain.acquisition.completion._verification import _batch_insert_completions
+from mediaman.domain.auth.login_lockout import record_failure, record_success
+from mediaman.domain.auth.password_hash import set_user_email
+from mediaman.domain.auth.password_hash._user_crud import set_must_change_password
+from mediaman.domain.downloads._notification_claims import (
     ClaimedNotificationRow,
     _claim_pending_notifications,
     _release_claim,
     _release_claims_bulk,
     reconcile_stranded_notifications,
 )
-from mediaman.services.downloads.notifications import check_download_notifications
-from mediaman.web.auth.login_lockout import record_failure, record_success
-from mediaman.web.auth.password_hash import set_user_email
-from mediaman.web.auth.password_hash._user_crud import set_must_change_password
+from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.web.repository.download import (
     claim_download_token,
     purge_expired_download_tokens,

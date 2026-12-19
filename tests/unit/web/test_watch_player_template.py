@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import jinja2
 import pytest
 
-from mediaman.services.media_meta.plex_quality import quality_rows
-from mediaman.services.media_meta.plex_watch import PlexItem
+from mediaman.domain.library.metadata.plex_quality import quality_rows
+from mediaman.domain.library.metadata.plex_watch import PlexItem
 from tests.helpers.assets import loaded_files
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "src/mediaman/web/templates"

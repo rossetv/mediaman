@@ -10,10 +10,13 @@ import pytest
 import requests
 
 from mediaman.bootstrap import scan_jobs
-from mediaman.core.scheduled_action_kinds import ACTION_PROTECTED_FOREVER, ACTION_SCHEDULED_DELETION
-from mediaman.core.time import now_utc
-from mediaman.scanner.phases.delete import remove_orphans
-from mediaman.services.infra import SafeHTTPError
+from mediaman.domain.library.scanner.phases.delete import remove_orphans
+from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.scheduled_action_kinds import (
+    ACTION_PROTECTED_FOREVER,
+    ACTION_SCHEDULED_DELETION,
+)
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.delete_intents import build_verify_gone, reconcile_before_scan
 from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import (
@@ -122,7 +125,7 @@ class TestDeleteIntentPersistence:
         app = _app(app_factory, conn)
         client = authed_client(app, conn)
 
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         mock_radarr = _radarr()
         mock_radarr.delete_movie.side_effect = SafeHTTPError(
@@ -459,7 +462,7 @@ class TestReconcilePendingDeleteIntents:
         _insert_movie(conn, "m4", radarr_id=None)
         _record_delete_intent(conn, "m4", "radarr", "none")
 
-        with patch("mediaman.core.audit.log_audit", side_effect=sqlite3.OperationalError("busy")):
+        with patch("mediaman.shared.audit.log_audit", side_effect=sqlite3.OperationalError("busy")):
             assert reconcile_pending_delete_intents(conn) == 0
 
         assert reconcile_pending_delete_intents(conn) == 1
@@ -628,7 +631,7 @@ class TestBuildVerifyGone:
 
 class TestStartupReconciliationIsOffTheStartupPath:
     def test_startup_returns_without_reconciling_inline(self):
-        from mediaman import app_factory
+        from mediaman import app as app_factory
 
         app = MagicMock()
         with (
@@ -637,7 +640,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
                 "mediaman.web.repository.delete_intents.reconcile_pending_delete_intents"
             ) as reconcile,
             patch(
-                "mediaman.services.downloads.notifications.reconcile_stranded_notifications",
+                "mediaman.domain.downloads.notifications.reconcile_stranded_notifications",
                 return_value=0,
             ),
         ):
@@ -651,10 +654,10 @@ class TestStartupReconciliationIsOffTheStartupPath:
         thread_cls.return_value.start.assert_called_once()
 
     def test_background_job_uses_its_own_connection_and_swallows_errors(self, conn):
-        from mediaman import app_factory
+        from mediaman import app as app_factory
 
         with (
-            patch("mediaman.db.get_db", return_value=conn) as get_db,
+            patch("mediaman.platform.db.get_db", return_value=conn) as get_db,
             patch(
                 "mediaman.web.repository.delete_intents.reconcile_pending_delete_intents",
                 side_effect=RuntimeError("boom"),
@@ -668,7 +671,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
         assert reconcile.call_args.kwargs["started_before"] == "2026-01-01T00:00:00+00:00"
 
     def test_background_job_passes_the_stored_delete_roots_to_the_reconcile(self, conn):
-        from mediaman import app_factory
+        from mediaman import app as app_factory
 
         conn.execute(
             "INSERT INTO settings (key, value, encrypted, updated_at) "
@@ -678,8 +681,8 @@ class TestStartupReconciliationIsOffTheStartupPath:
         conn.commit()
 
         with (
-            patch("mediaman.db.get_db", return_value=conn),
-            patch("mediaman.db.close_db"),
+            patch("mediaman.platform.db.get_db", return_value=conn),
+            patch("mediaman.platform.db.close_db"),
             patch(
                 "mediaman.web.repository.delete_intents.reconcile_pending_delete_intents",
                 return_value=0,
@@ -690,13 +693,13 @@ class TestStartupReconciliationIsOffTheStartupPath:
         assert reconcile.call_args.kwargs["delete_roots"] == ["/media/a", "/media/b"]
 
     def test_background_job_still_reconciles_with_no_roots_when_they_cannot_be_read(self, conn):
-        from mediaman import app_factory
+        from mediaman import app as app_factory
 
         with (
-            patch("mediaman.db.get_db", return_value=conn),
-            patch("mediaman.db.close_db"),
+            patch("mediaman.platform.db.get_db", return_value=conn),
+            patch("mediaman.platform.db.close_db"),
             patch(
-                "mediaman.scanner.repository.read_delete_allowed_roots_setting",
+                "mediaman.domain.library.scanner.repository.read_delete_allowed_roots_setting",
                 side_effect=RuntimeError("settings unreadable"),
             ),
             patch(
@@ -710,11 +713,11 @@ class TestStartupReconciliationIsOffTheStartupPath:
         assert reconcile.call_args.kwargs["delete_roots"] == []
 
     def test_background_job_closes_its_connection_even_when_reconcile_fails(self, conn):
-        from mediaman import app_factory
+        from mediaman import app as app_factory
 
         with (
-            patch("mediaman.db.get_db", return_value=conn),
-            patch("mediaman.db.close_db") as close_db,
+            patch("mediaman.platform.db.get_db", return_value=conn),
+            patch("mediaman.platform.db.close_db") as close_db,
             patch(
                 "mediaman.web.repository.delete_intents.reconcile_pending_delete_intents",
                 side_effect=RuntimeError("boom"),
@@ -725,7 +728,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
         close_db.assert_called_once()
 
     def test_background_job_books_an_intent_deleted_when_radarr_confirms_it_gone(self, conn):
-        from mediaman import app_factory
+        from mediaman import app as app_factory
 
         _insert_movie(conn)
         _record_delete_intent(conn, "m1", "radarr", "101")
@@ -733,7 +736,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
         radarr.get_movie_by_id.side_effect = SafeHTTPError(404, "Not Found", "radarr/")
 
         with (
-            patch("mediaman.db.get_db", return_value=conn),
+            patch("mediaman.platform.db.get_db", return_value=conn),
             patch(VERIFY_RADARR, return_value=radarr),
         ):
             app_factory._reconcile_delete_intents_in_background("key", "9999-01-01T00:00:00+00:00")
@@ -779,9 +782,9 @@ class TestReconcileBeforeAScan:
     def test_a_scheduled_scan_starts_with_it(self, conn, monkeypatch):
         self._leave_open(conn, hours=2)
         open_at_scan = []
-        monkeypatch.setattr("mediaman.db.get_db", lambda: conn)
+        monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
         monkeypatch.setattr(
-            "mediaman.scanner.runner.run_scan_from_db",
+            "mediaman.domain.library.scanner.runner.run_scan_from_db",
             lambda c, *a, **k: open_at_scan.append(self._open(c)),
         )
 
@@ -800,7 +803,7 @@ class TestReconcileBeforeAScan:
             scanned.set()
             return {}
 
-        monkeypatch.setattr("mediaman.scanner.runner.run_scan_from_db", scan)
+        monkeypatch.setattr("mediaman.domain.library.scanner.runner.run_scan_from_db", scan)
         app = app_factory(scan_router, conn=conn, state_extras={"db_path": str(db_path)})
 
         assert authed_client(app, conn).post("/api/scan/trigger").status_code == 200

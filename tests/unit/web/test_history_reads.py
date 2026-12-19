@@ -9,9 +9,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.core.audit import log_audit, security_event
-from mediaman.scanner.repository.audit import AuditRow
-from mediaman.services.eviction import playing
+from mediaman.domain.eviction import playing
+from mediaman.domain.library.scanner.repository.audit import AuditRow
+from mediaman.shared.audit import log_audit, security_event
 from mediaman.web.repository.history import (
     GROUPS,
     SYSTEM,

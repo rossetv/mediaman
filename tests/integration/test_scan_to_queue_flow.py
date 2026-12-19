@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from mediaman.scanner.engine import ScanEngine
+from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.web.routes.downloads import router as downloads_router
 
 
@@ -51,9 +51,9 @@ class TestScanToQueueFlow:
 
         # Suppress newsletter and recommendations side-effects.
         with (
-            patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._drop_adult_picks"),
-            patch("mediaman.services.infra.storage.get_aggregate_disk_usage", return_value={}),
+            patch("mediaman.domain.library.scanner.engine._send_newsletter"),
+            patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
+            patch("mediaman.platform.storage.get_aggregate_disk_usage", return_value={}),
         ):
             engine = ScanEngine(
                 conn=conn,
@@ -97,8 +97,8 @@ class TestScanToQueueFlow:
         fake_plex = _fake_plex(plex_items)
 
         with (
-            patch("mediaman.scanner.engine._send_newsletter"),
-            patch("mediaman.scanner.engine._drop_adult_picks"),
+            patch("mediaman.domain.library.scanner.engine._send_newsletter"),
+            patch("mediaman.domain.library.scanner.engine._drop_adult_picks"),
         ):
             engine = ScanEngine(
                 conn=conn,

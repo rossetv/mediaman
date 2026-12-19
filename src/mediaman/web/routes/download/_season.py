@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from mediaman.core.deleted_media import DeletedMedia, fetch_deleted_media
-from mediaman.crypto.tokens import DownloadTokenPayload
+from mediaman.platform.crypto.tokens import DownloadTokenPayload
+from mediaman.shared.deleted_media import DeletedMedia, fetch_deleted_media
 
 _SEASON_MEDIA_ID_RE = re.compile(r"sonarr-season:(\d{1,9}):")
 

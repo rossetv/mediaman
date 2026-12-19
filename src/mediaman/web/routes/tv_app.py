@@ -1,6 +1,6 @@
 """The TV's own app: what it browses, as the person chosen on it, under ``/api/tv/device/app``.
 
-Each route takes the person from `mediaman.web.auth.tv_viewer.device_viewer` and is the twin of a
+Each route takes the person from `mediaman.domain.auth.tv_viewer.device_viewer` and is the twin of a
 route on the viewer allowlist, named in ``tv_viewer.VIEWER_TWINS``: it calls that route's own
 function as the person, so it has their rights and their limits, and nothing more. Picture
 addresses in what it answers are turned into this TV's own (``tv_viewer.img_url``), since the TV
@@ -25,15 +25,15 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.responses import Response
 
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import answer_within
-from mediaman.services.arr.state import waits_its_turn
-from mediaman.services.downloads import strip
-from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth import tv_viewer
-from mediaman.web.auth.tv_viewer import Viewer, device_viewer
+from mediaman.domain.acquisition import answer_within
+from mediaman.domain.acquisition.state import waits_its_turn
+from mediaman.domain.auth import tv_viewer
+from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
+from mediaman.domain.downloads import strip
+from mediaman.domain.library import catalog
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_library as lib

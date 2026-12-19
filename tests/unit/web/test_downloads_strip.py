@@ -8,12 +8,12 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from mediaman.core.time import now_utc
-from mediaman.services.arr import fetcher
-from mediaman.services.downloads import requested, strip
-from mediaman.services.downloads.download_queue import _reset_previous_queue
-from mediaman.services.watch_catalog import clear_library_index, invalidate
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.acquisition import fetcher
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import requested, strip
+from mediaman.domain.downloads.queue import _reset_previous_queue
+from mediaman.domain.library.catalog import clear_library_index, invalidate
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
 from mediaman.web.routes.downloads import router as downloads_router
@@ -59,11 +59,11 @@ def services(monkeypatch):
     sonarr.get_series.return_value = []
     nzbget.get_status.return_value = {}
     for target, client in (
-        ("arr.build.build_radarr_from_db", radarr),
-        ("arr.build.build_sonarr_from_db", sonarr),
-        ("downloads.download_queue.build_nzbget_from_db", nzbget),
+        ("domain.acquisition.build.build_radarr_from_db", radarr),
+        ("domain.acquisition.build.build_sonarr_from_db", sonarr),
+        ("domain.downloads.queue.build_nzbget_from_db", nzbget),
     ):
-        monkeypatch.setattr(f"mediaman.services.{target}", lambda *a, client=client: client)
+        monkeypatch.setattr(f"mediaman.{target}", lambda *a, client=client: client)
     yield radarr, sonarr, nzbget
     clear()
 
@@ -107,7 +107,7 @@ def asked(monkeypatch):
             raise held[tmdb_id]
         return held.get(tmdb_id)
 
-    monkeypatch.setattr("mediaman.services.watch_catalog.held_details", held_details)
+    monkeypatch.setattr("mediaman.domain.library.catalog.held_details", held_details)
     return held, ids
 
 

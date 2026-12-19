@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.crypto import encrypt_value
-from mediaman.services.rate_limit.instances import SETTINGS_WRITE_LIMITER
+from mediaman.platform.crypto import encrypt_value
+from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.web.repository.settings import load_settings, write_settings
 from mediaman.web.routes.settings import router
 from tests.helpers.factories import insert_settings

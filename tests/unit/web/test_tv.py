@@ -21,41 +21,41 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from starlette.responses import Response
 
-from mediaman.app_factory import _TEMPLATE_DIR
-from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
-from mediaman.db import get_db
-from mediaman.services.avatars import drawn, files
-from mediaman.services.cast import tickets
-from mediaman.services.cast.tickets import TICKET_SECONDS, TicketStore
-from mediaman.services.media_meta import plex_stream
-from mediaman.services.media_meta.plex_stream import (
-    IDLE_TIMEOUT_SECONDS,
-    TV_IDLE_TIMEOUT_SECONDS,
-    StreamGone,
-    StreamManager,
-)
-from mediaman.services.media_meta.plex_watch import (
-    PlexEpisode,
-    PlexItemNotFound,
-    PlexUnavailable,
-    PlexWatch,
-)
-from mediaman.services.rate_limit import limiters
-from mediaman.services.tv import codes, players
-from mediaman.services.tv.codes import CODE_SECONDS, PairingCodes
-from mediaman.services.tv.players import HOLD_SECONDS, Players
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import (
+from mediaman.app import _TEMPLATE_DIR
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import (
     create_user,
     delete_user,
     get_user_role,
     set_must_change_password,
 )
-from mediaman.web.auth.session_store import (
+from mediaman.domain.auth.session_store import (
     create_session,
     destroy_all_sessions_for,
     destroy_session,
 )
+from mediaman.domain.avatars import drawn, files
+from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_stream import (
+    IDLE_TIMEOUT_SECONDS,
+    TV_IDLE_TIMEOUT_SECONDS,
+    StreamGone,
+    StreamManager,
+)
+from mediaman.domain.library.metadata.plex_watch import (
+    PlexEpisode,
+    PlexItemNotFound,
+    PlexUnavailable,
+    PlexWatch,
+)
+from mediaman.domain.tv import codes, players
+from mediaman.domain.tv.cast import tickets
+from mediaman.domain.tv.cast.tickets import TICKET_SECONDS, TicketStore
+from mediaman.domain.tv.codes import CODE_SECONDS, PairingCodes
+from mediaman.domain.tv.players import HOLD_SECONDS, Players
+from mediaman.platform.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import limiters
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo
@@ -65,7 +65,7 @@ from mediaman.web.routes import poster
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes import tv_page as tv_page_routes
 from mediaman.web.routes.watch import stream_api, tracks_api
-from tests.unit.services.avatars import photos
+from tests.unit.domain.avatars import photos
 from tests.unit.web.test_cast import PLEX_URL, TOKEN, Clock, FakePlex
 
 # Keys from 500 are episodes, from 300 in a library mediaman does not scan.

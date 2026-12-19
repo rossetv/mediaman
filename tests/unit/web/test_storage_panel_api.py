@@ -14,12 +14,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.core.time import now_utc
-from mediaman.services.eviction.config import read_eviction_config
-from mediaman.services.eviction.disks import disk_name, library_disks
-from mediaman.services.eviction.line import GB, eviction_day
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.disks import disk_name, library_disks
+from mediaman.domain.eviction.line import GB, eviction_day
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.time import now_utc
 from mediaman.web.routes.dashboard import _data, _lists
 from mediaman.web.routes.dashboard import router as dashboard_router
 from tests.helpers.factories import (

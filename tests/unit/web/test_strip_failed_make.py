@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.downloads import strip
+from mediaman.domain.downloads import strip
 
 
 def test_a_failed_make_is_not_tried_again_until_the_hold_has_passed() -> None:

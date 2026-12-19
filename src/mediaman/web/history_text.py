@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote
 
-from mediaman.core.format import title_from_audit_detail
+from mediaman.shared.format import title_from_audit_detail
 
 #: What stands where a credential or an address was.
 HIDDEN = "[hidden]"

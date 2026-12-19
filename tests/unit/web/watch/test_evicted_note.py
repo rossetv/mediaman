@@ -10,8 +10,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.routes.watch.all_titles import evicted_note
 from mediaman.web.routes.watch.catalog_api import fill_evicted

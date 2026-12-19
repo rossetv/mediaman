@@ -7,14 +7,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from mediaman.core.time import now_utc
-from mediaman.services.arr import fetcher
-from mediaman.services.downloads import strip
-from mediaman.services.downloads.abandon import AbandonResult
-from mediaman.services.downloads.download_queue import _reset_previous_queue
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.watch_catalog import clear_library_index, invalidate
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.acquisition import fetcher
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import strip
+from mediaman.domain.downloads.abandon import AbandonResult
+from mediaman.domain.downloads.queue import _reset_previous_queue
+from mediaman.domain.library.catalog import clear_library_index, invalidate
+from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download.status import _radarr_status
 from mediaman.web.routes.download.status._radarr import _radarr_queue_item
@@ -52,12 +52,10 @@ def services(monkeypatch):
     built = {"radarr": radarr, "sonarr": sonarr}
     for name in ("radarr", "sonarr"):
         monkeypatch.setattr(
-            f"mediaman.services.arr.build.build_{name}_from_db",
+            f"mediaman.domain.acquisition.build.build_{name}_from_db",
             lambda *a, name=name: built[name],
         )
-    monkeypatch.setattr(
-        "mediaman.services.downloads.download_queue.build_nzbget_from_db", lambda *a: nzbget
-    )
+    monkeypatch.setattr("mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: nzbget)
     yield radarr, sonarr, nzbget, built
     _clear()
 
@@ -362,7 +360,7 @@ def test_a_show_whose_own_poster_is_another_service_s_gets_the_one_the_app_holds
     services, client, conn, monkeypatch
 ):
     told = {77: {"poster_url": "/api/watch/img/tmdb/w342/s77.jpg"}}
-    monkeypatch.setattr("mediaman.services.watch_catalog.held_details", lambda _k, n: told.get(n))
+    monkeypatch.setattr("mediaman.domain.library.catalog.held_details", lambda _k, n: told.get(n))
     insert_media_item(
         conn,
         id="501",

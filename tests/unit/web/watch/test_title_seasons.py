@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from mediaman.services import watch_catalog as catalog
+from mediaman.domain.library import catalog as catalog
 from mediaman.web.routes.watch.title_seasons import (
     begin_arr_view,
     fill_season_status,

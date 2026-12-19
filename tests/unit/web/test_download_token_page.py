@@ -9,11 +9,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.crypto import generate_download_token, validate_poll_token
-from mediaman.services.arr import ArrError
-from mediaman.services.downloads.notifications import record_download_notification
-from mediaman.services.media_meta import item_enrichment
+from mediaman.domain.acquisition import ArrError
+from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.domain.library.metadata import item_enrichment
+from mediaman.platform.crypto import generate_download_token, validate_poll_token
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.download import _tokens as _download_tokens
 from mediaman.web.routes.download import confirm as _download_confirm
 from mediaman.web.routes.download import router as download_router
@@ -389,7 +389,7 @@ class TestTwoPhaseConsumption:
 
     def test_token_not_released_on_409(self, app_factory, conn, secret_key, templates_stub):
         """A SafeHTTPError 409 from Radarr means the item already exists — token stays consumed."""
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         app = app_factory(download_router, conn=conn, state_extras={"templates": templates_stub})
         client = TestClient(app)
@@ -424,7 +424,7 @@ class TestTwoPhaseConsumption:
         in the library — exactly the state the user wants to re-grab. The
         token MUST be released so the page can immediately retry rather than
         leaving the user stuck with 'link already used' on the next click."""
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         _remove(conn, "evicted")
         app = app_factory(download_router, conn=conn, state_extras={"templates": templates_stub})
@@ -1088,7 +1088,7 @@ class TestWatchLink:
         ],
     )
     def test_it_opens_the_title_itself_on_this_site(self, kind, tmdb_id, item, href):
-        from mediaman.web.auth.return_path import safe_return_path
+        from mediaman.domain.auth.return_path import safe_return_path
         from mediaman.web.routes.download.confirm import _watch_href
 
         assert _watch_href(item, kind, tmdb_id) == href
@@ -1142,7 +1142,7 @@ class TestDownloadPageCast:
         assert person["photo_url"] == photo
 
     def test_the_photo_tmdb_gives_is_stored_and_a_person_with_none_has_no_entry_for_it(self):
-        from mediaman.services.media_meta.tmdb import TmdbClient
+        from mediaman.domain.library.metadata.tmdb import TmdbClient
 
         people = [
             {"name": "Ada Vale", "character": "Lead", "profile_path": "/ada.jpg"},
@@ -1214,7 +1214,7 @@ class TestDownloadPagePictures:
         assert not [src for src in sources if token in src]
 
     def test_a_pictures_signature_lasts_as_long_as_the_link(self, app_factory, conn, secret_key):
-        from mediaman.crypto import validate_download_token, validate_tmdb_image_token
+        from mediaman.platform.crypto import validate_download_token, validate_tmdb_image_token
 
         page, token = self._page(app_factory, conn, secret_key)
 
@@ -1297,7 +1297,7 @@ class TestDownloadPageOfAnOwnPick:
         insert_suggestion(conn, title="Dune", tmdb_id=7, description="Another Dune.")
         tmdb = MagicMock(**{"details.return_value": {"id": 42, "overview": "From TMDB."}})
         tmdb.search.side_effect = AssertionError("a title can be a namesake's")
-        with patch("mediaman.services.media_meta.tmdb.TmdbClient.from_db", return_value=tmdb):
+        with patch("mediaman.domain.library.metadata.tmdb.TmdbClient.from_db", return_value=tmdb):
             page = _render_queued_page(app_factory, conn, secret_key, email=None)
 
         assert "From TMDB." in page

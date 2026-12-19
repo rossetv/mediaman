@@ -25,17 +25,18 @@ from typing import Any, cast
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc, parse_iso_strict_utc
-from mediaman.crypto import generate_watch_next_cursor, validate_watch_next_cursor
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import answer_within
-from mediaman.services.infra import disk_cache, get_bool_setting
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.recommendations.plays import PlayedTitle, person_plays
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.search_taste import search_taste
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.acquisition import answer_within
+from mediaman.domain.ai.picks.plays import PlayedTitle, person_plays
+from mediaman.domain.ai.search.taste import search_taste
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.crypto import generate_watch_next_cursor, validate_watch_next_cursor
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.settings_reader import get_bool_setting
+from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.repository import asked
 from mediaman.web.repository import search_assist as assist_repo
 from mediaman.web.repository import watch_library as lib

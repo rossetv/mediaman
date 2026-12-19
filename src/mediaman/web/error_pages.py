@@ -22,8 +22,8 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp
 
-from mediaman.db import get_db
-from mediaman.web.auth.password_hash import user_must_change_password
+from mediaman.domain.auth.password_hash import user_must_change_password
+from mediaman.platform.db import get_db
 from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
 from mediaman.web.responses import respond_failure
 

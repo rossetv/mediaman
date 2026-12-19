@@ -19,20 +19,20 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.core.time import now_utc
-from mediaman.services.ai import claude
-from mediaman.services.ai.budget import SETTING as BUDGET_SETTING
-from mediaman.services.ai.budget import monthly_budget, next_month, spent, until_text, warns
-from mediaman.services.ai.call import get_provider, key_state, provider_name
-from mediaman.services.ai.models import current_model
-from mediaman.services.ai.options import OPTIONS as AI_OPTIONS
-from mediaman.services.ai.options import option
-from mediaman.services.ai.usage import month_usage
-from mediaman.services.infra import ConfigDecryptError
-from mediaman.services.last_active import active_people
-from mediaman.services.openai import client as openai_client
-from mediaman.services.openai.recommendations.personal import picks_people
-from mediaman.web.auth.middleware import resolve_admin_page_session
+from mediaman.domain.ai import claude
+from mediaman.domain.ai import client as openai_client
+from mediaman.domain.ai.budget import SETTING as BUDGET_SETTING
+from mediaman.domain.ai.budget import monthly_budget, next_month, spent, until_text, warns
+from mediaman.domain.ai.call import get_provider, key_state, provider_name
+from mediaman.domain.ai.models import current_model
+from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
+from mediaman.domain.ai.options import option
+from mediaman.domain.ai.picks.personal import picks_people
+from mediaman.domain.ai.usage import month_usage
+from mediaman.domain.auth.middleware import resolve_admin_page_session
+from mediaman.domain.library.activity.last_active import active_people
+from mediaman.shared.settings_reader import ConfigDecryptError
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings
 from mediaman.web.routes.settings.ai_budget import router as ai_budget_router

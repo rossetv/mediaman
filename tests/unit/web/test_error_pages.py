@@ -6,7 +6,7 @@ import pytest
 from fastapi import Body, HTTPException
 from fastapi.testclient import TestClient
 
-from mediaman.app_factory import create_app
+from mediaman.app import create_app
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 
 _HTML = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}

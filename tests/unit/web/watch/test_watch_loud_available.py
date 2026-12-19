@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.services.media_meta import plex_stream
+from mediaman.domain.library.metadata import plex_stream
 from tests.unit.web.watch.test_watch_tracks_api import alice, app  # noqa: F401
 
 

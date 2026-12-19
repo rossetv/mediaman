@@ -8,9 +8,9 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.core.time import now_utc
-from mediaman.services.watch_catalog import LibraryIndex
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.catalog import LibraryIndex
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked, ratings, seen_titles
 from mediaman.web.repository.watch_progress import (

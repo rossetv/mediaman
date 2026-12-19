@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import requests
 
-from mediaman.services.infra import SafeHTTPError
+from mediaman.platform.http import SafeHTTPError
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.helpers.factories import (
     insert_admin_user,
@@ -25,7 +25,7 @@ def _reset_poster_module_state():
     """Reset poster.py module-level state between tests so suite
     ordering does not cause spurious failures (cache dir, GC counter,
     public-IP rate limiter)."""
-    from mediaman.services.rate_limit.instances import POSTER_PUBLIC_LIMITER, POSTER_SIGNED_LIMITER
+    from mediaman.platform.rate_limit.instances import POSTER_PUBLIC_LIMITER, POSTER_SIGNED_LIMITER
     from mediaman.web.routes.poster import cache as cache_mod
     from mediaman.web.routes.poster import fetch as fetch_mod
 
@@ -74,7 +74,7 @@ class TestPosterSignature:
     """Poster URLs are signed with an expiry-bearing HMAC token.
 
     The ``sign_poster_url`` → ``validate_poster_token`` pair uses
-    the domain-separated token API in `mediaman.crypto`, so the
+    the domain-separated token API in `mediaman.platform.crypto`, so the
     signature cannot be confused with keep/download/unsubscribe
     tokens.
     """
@@ -82,7 +82,7 @@ class TestPosterSignature:
     _KEY = "0123456789abcdef" * 4  # 64 hex chars, 16 unique — passes entropy check
 
     def test_sign_and_verify_roundtrip(self):
-        from mediaman.crypto import validate_poster_token
+        from mediaman.platform.crypto import validate_poster_token
         from mediaman.web.routes.poster import sign_poster_url
 
         url = sign_poster_url("12345", self._KEY)
@@ -94,7 +94,7 @@ class TestPosterSignature:
 
     def test_verify_rejects_tampered_rating_key(self):
         """Token for "12345" must not authorise access to "99999"."""
-        from mediaman.crypto import validate_poster_token
+        from mediaman.platform.crypto import validate_poster_token
         from mediaman.web.routes.poster import sign_poster_url
 
         url = sign_poster_url("12345", self._KEY)
@@ -104,17 +104,17 @@ class TestPosterSignature:
         assert payload is None or payload.get("rk") != "99999"
 
     def test_verify_rejects_tampered_signature(self):
-        from mediaman.crypto import validate_poster_token
+        from mediaman.platform.crypto import validate_poster_token
 
         assert validate_poster_token("AAAA.BBBB", self._KEY) is None
 
     def test_verify_rejects_empty_signature(self):
-        from mediaman.crypto import validate_poster_token
+        from mediaman.platform.crypto import validate_poster_token
 
         assert validate_poster_token("", self._KEY) is None
 
     def test_verify_rejects_wrong_secret(self):
-        from mediaman.crypto import validate_poster_token
+        from mediaman.platform.crypto import validate_poster_token
         from mediaman.web.routes.poster import sign_poster_url
 
         url = sign_poster_url("12345", self._KEY)
@@ -123,12 +123,12 @@ class TestPosterSignature:
         assert validate_poster_token(sig, other_key) is None
 
     def test_verify_rejects_malformed(self):
-        from mediaman.crypto import validate_poster_token
+        from mediaman.platform.crypto import validate_poster_token
 
         assert validate_poster_token("!!!not-base64!!!", self._KEY) is None
 
     def test_verify_rejects_oversize_token(self):
-        from mediaman.crypto import validate_poster_token
+        from mediaman.platform.crypto import validate_poster_token
 
         assert validate_poster_token("A" * 10_000, self._KEY) is None
 
@@ -136,7 +136,7 @@ class TestPosterSignature:
         """A keep-token must not validate as a poster-token even if the HMAC looks right."""
         import time
 
-        from mediaman.crypto import generate_keep_token, validate_poster_token
+        from mediaman.platform.crypto import generate_keep_token, validate_poster_token
 
         keep = generate_keep_token(
             media_item_id="12345",
@@ -254,7 +254,7 @@ class TestPosterEndpointAuth:
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
-        from mediaman.db import init_db, set_connection
+        from mediaman.platform.db import init_db, set_connection
         from mediaman.web.routes.poster import router
 
         conn = init_db(str(tmp_path / "mediaman.db"))
@@ -306,8 +306,8 @@ class TestPosterEndpointAuth:
         """A logged-in admin need not attach ?sig=... — the session is enough."""
         client, conn = self._build_test_app(tmp_path, self._KEY)
 
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
 
         create_user(conn, "admin", "long-enough-test-password-please", enforce_policy=False)
         token = create_session(conn, "admin")
@@ -350,7 +350,7 @@ class TestPosterEndpointAuth:
         assert (asked, http.get.call_count) == (1, 2)
 
     def _session(self, conn, client, role="viewer"):
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.session_store import create_session
 
         insert_admin_user(conn, username="person", role=role)
         client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
@@ -372,7 +372,7 @@ class TestPosterEndpointAuth:
         assert client.get("/api/poster/12345").status_code == 404
 
     def test_deleted_item_poster_is_served_by_audit_media_id(self, tmp_path):
-        from mediaman.core.audit import log_audit
+        from mediaman.shared.audit import log_audit
 
         client, conn = self._build_test_app(tmp_path, self._KEY)
         self._session(conn, client, "viewer")
@@ -383,7 +383,7 @@ class TestPosterEndpointAuth:
         assert client.get("/api/poster/12345").status_code == 200
 
     def test_deleted_item_poster_is_served_by_rating_key_in_detail(self, tmp_path):
-        from mediaman.core.audit import log_audit
+        from mediaman.shared.audit import log_audit
 
         client, conn = self._build_test_app(tmp_path, self._KEY)
         self._session(conn, client, "viewer")
@@ -427,8 +427,8 @@ class TestPosterEndpointAuth:
     def test_invalid_rating_key_admin_returns_404(self, tmp_path):
         client, conn = self._build_test_app(tmp_path, self._KEY, stub_cache=False)
 
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
 
         create_user(conn, "admin", "long-enough-test-password-please", enforce_policy=False)
         token = create_session(conn, "admin")
@@ -447,7 +447,7 @@ class TestArrPosterByStoredId:
 
     def test_no_radarr_id_returns_none(self, tmp_path):
         """If the media_items row has a NULL radarr_id, the fallback returns None."""
-        from mediaman.db import init_db, set_connection
+        from mediaman.platform.db import init_db, set_connection
         from mediaman.web.routes.poster import _fetch_arr_poster
 
         conn = init_db(str(tmp_path / "mediaman.db"))
@@ -478,7 +478,7 @@ class TestArrPosterByStoredId:
         """When radarr_id is stored, the Arr lookup matches by id, not title."""
         from unittest.mock import MagicMock, patch
 
-        from mediaman.db import init_db, set_connection
+        from mediaman.platform.db import init_db, set_connection
         from mediaman.web.routes.poster import _fetch_arr_poster
 
         conn = init_db(str(tmp_path / "mediaman.db"))
@@ -547,7 +547,7 @@ class TestPosterTokenTimingSafety:
     _KEY = "0123456789abcdef" * 4
 
     def test_valid_token_returns_payload(self):
-        from mediaman.crypto import generate_poster_token, validate_poster_token
+        from mediaman.platform.crypto import generate_poster_token, validate_poster_token
 
         token = generate_poster_token(rating_key="99", secret_key=self._KEY)
         payload = validate_poster_token(token, self._KEY)
@@ -556,7 +556,7 @@ class TestPosterTokenTimingSafety:
 
     def test_token_with_single_bit_flip_returns_none(self):
         """A one-character mutation in the signature must always fail."""
-        from mediaman.crypto import generate_poster_token, validate_poster_token
+        from mediaman.platform.crypto import generate_poster_token, validate_poster_token
 
         token = generate_poster_token(rating_key="99", secret_key=self._KEY)
         # Flip a character in the signature portion (after the dot).
@@ -575,7 +575,7 @@ class TestPosterTokenTimingSafety:
         import hmac
         from unittest.mock import patch
 
-        from mediaman.crypto import generate_poster_token, validate_poster_token
+        from mediaman.platform.crypto import generate_poster_token, validate_poster_token
 
         token = generate_poster_token(rating_key="42", secret_key=self._KEY)
         calls: list[bool] = []
@@ -586,7 +586,9 @@ class TestPosterTokenTimingSafety:
             calls.append(result)
             return result
 
-        with patch("mediaman.crypto.hmac.compare_digest", side_effect=recording_compare_digest):
+        with patch(
+            "mediaman.platform.crypto.hmac.compare_digest", side_effect=recording_compare_digest
+        ):
             result = validate_poster_token(token, self._KEY)
 
         assert result is not None
@@ -610,7 +612,7 @@ class TestPosterCacheAtomicWrite:
         from fastapi.testclient import TestClient
 
         from mediaman.config import load_config
-        from mediaman.db import init_db, set_connection
+        from mediaman.platform.db import init_db, set_connection
         from mediaman.web.routes.poster import router
 
         conn = init_db(str(tmp_path / "mediaman.db"))
@@ -675,7 +677,7 @@ class TestPosterTimeoutFallback:
         from fastapi.testclient import TestClient
 
         from mediaman.config import load_config
-        from mediaman.db import init_db, set_connection
+        from mediaman.platform.db import init_db, set_connection
         from mediaman.web.routes.poster import router
 
         conn = init_db(str(tmp_path / "mediaman.db"))
@@ -735,8 +737,8 @@ class TestPosterPublicRateLimit:
         from fastapi.testclient import TestClient
 
         from mediaman.config import load_config
-        from mediaman.db import init_db, set_connection
-        from mediaman.services.rate_limit.instances import POSTER_PUBLIC_LIMITER
+        from mediaman.platform.db import init_db, set_connection
+        from mediaman.platform.rate_limit.instances import POSTER_PUBLIC_LIMITER
         from mediaman.web.routes.poster import router
 
         POSTER_PUBLIC_LIMITER.reset()
@@ -783,7 +785,7 @@ class TestPosterPublicRateLimit:
         assert client.get("/api/poster/12345").status_code == 429
 
     def test_signed_requests_beyond_their_own_allowance_are_throttled(self, tmp_path, monkeypatch):
-        from mediaman.services.rate_limit import RateLimiter
+        from mediaman.platform.rate_limit import RateLimiter
         from mediaman.web.routes import poster as poster_mod
         from mediaman.web.routes.poster import sign_poster_url
 
@@ -795,9 +797,9 @@ class TestPosterPublicRateLimit:
 
     def test_admin_bypasses_ip_cap(self, tmp_path):
         client, _ = self._setup(tmp_path)
-        from mediaman.db import get_db
-        from mediaman.web.auth.password_hash import create_user
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.db import get_db
 
         conn = get_db()
         create_user(conn, "admin", "long-enough-test-password-please", enforce_policy=False)
@@ -829,8 +831,8 @@ class TestPosterCacheSidecarMime:
         from fastapi.testclient import TestClient
 
         from mediaman.config import load_config
-        from mediaman.db import init_db, set_connection
-        from mediaman.services.rate_limit.instances import POSTER_PUBLIC_LIMITER
+        from mediaman.platform.db import init_db, set_connection
+        from mediaman.platform.rate_limit.instances import POSTER_PUBLIC_LIMITER
         from mediaman.web.routes.poster import router
 
         POSTER_PUBLIC_LIMITER.reset()
@@ -1001,7 +1003,7 @@ class TestPosterTempCleanupOnFailure:
         from fastapi.testclient import TestClient
 
         from mediaman.config import load_config
-        from mediaman.db import init_db, set_connection
+        from mediaman.platform.db import init_db, set_connection
 
         conn = init_db(str(tmp_path / "mediaman.db"))
         set_connection(conn)
@@ -1014,7 +1016,7 @@ class TestPosterTempCleanupOnFailure:
 
         cache_mod._cache_dir = None
 
-        from mediaman.services.rate_limit.instances import POSTER_PUBLIC_LIMITER
+        from mediaman.platform.rate_limit.instances import POSTER_PUBLIC_LIMITER
 
         POSTER_PUBLIC_LIMITER.reset()
 
@@ -1063,7 +1065,7 @@ class TestOversizedPlexPoster:
         from fastapi.testclient import TestClient
 
         from mediaman.config import load_config
-        from mediaman.db import init_db, set_connection
+        from mediaman.platform.db import init_db, set_connection
         from mediaman.web.routes.poster import router
 
         conn = init_db(str(tmp_path / "mediaman.db"))
@@ -1079,7 +1081,7 @@ class TestOversizedPlexPoster:
         """Stub client: the original is over the cap; the transcoder answers as told."""
         from unittest.mock import MagicMock
 
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         calls: list[tuple[str, dict]] = []
 
@@ -1194,7 +1196,7 @@ class TestOversizedPlexPoster:
     def test_the_log_hides_the_token_even_when_it_straddles_the_cut_and_cannot_forge_lines(
         self, tmp_path, caplog
     ):
-        from mediaman.services.infra import SafeHTTPError
+        from mediaman.platform.http import SafeHTTPError
 
         body = "x" * 195 + "fake-token" + "\nWARNING forged line"
         stub, _ = self._plex(transcode_ok=False)
@@ -1372,9 +1374,9 @@ class TestPosterTmdbBackdrop:
     def ask(self, tmp_path, monkeypatch):
         """A signed-in GET of ?kind=art with TMDB answering *details*; gives the response and
         what TMDB was asked."""
-        from mediaman.services import watch_catalog
-        from mediaman.services.media_meta.tmdb import TmdbClient
-        from mediaman.web.auth.session_store import create_session
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.domain.library import catalog as watch_catalog
+        from mediaman.domain.library.metadata.tmdb import TmdbClient
         from mediaman.web.routes.poster import sign_poster_url, title_art
 
         now = [1000.0]
@@ -1484,7 +1486,7 @@ class TestPosterTmdbBackdrop:
         assert asked == []
 
     def test_a_tmdb_outage_is_a_404(self, ask):
-        from mediaman.services.watch_catalog import TmdbUnavailable
+        from mediaman.domain.library.catalog import TmdbUnavailable
 
         self._item(ask, id="700", tmdb_id=42)
 
@@ -1515,7 +1517,7 @@ class TestPosterTmdbBackdrop:
         assert ask.timeouts == [(3.0, False)]
 
     def test_a_title_tmdb_gave_no_answer_for_is_asked_again_only_after_five_minutes(self, ask):
-        from mediaman.services.watch_catalog import TmdbUnavailable
+        from mediaman.domain.library.catalog import TmdbUnavailable
 
         self._item(ask, id="700", tmdb_id=42)
         self._item(ask, id="701", tmdb_id=43)
@@ -1609,7 +1611,7 @@ class TestPosterTmdbBackdrop:
         assert (r.status_code, asked) == (404, [])
 
     def test_source_tmdb_is_not_asked_again_at_once_after_no_answer(self, ask, plex_art):
-        from mediaman.services.watch_catalog import TmdbUnavailable
+        from mediaman.domain.library.catalog import TmdbUnavailable
 
         self._item(ask, id="700", tmdb_id=42)
         ask("700", details=TmdbUnavailable("details"), query="&source=tmdb")

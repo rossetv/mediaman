@@ -19,19 +19,14 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from starlette.responses import Response
 
-from mediaman.core.format import format_day_month
-from mediaman.core.time import now_utc, parse_iso_strict_utc
-from mediaman.db import get_db, open_thread_connection
-from mediaman.services.ai.budget import resumes
-from mediaman.services.ai.call import key_state
-from mediaman.services.infra import get_bool_setting
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.client import OpenAIUnavailable
-from mediaman.services.openai.recommendations import personal, user_picks
-from mediaman.services.openai.recommendations.history_digest import NOTE_MAX_LEN, has_history
-from mediaman.services.openai.recommendations.pick_outcomes import record_open
-from mediaman.services.openai.recommendations.plays import person_plays
-from mediaman.services.openai.recommendations.styles import (
+from mediaman.domain.ai.budget import resumes
+from mediaman.domain.ai.call import key_state
+from mediaman.domain.ai.client import OpenAIUnavailable
+from mediaman.domain.ai.picks import personal, user_picks
+from mediaman.domain.ai.picks.history_digest import NOTE_MAX_LEN, has_history
+from mediaman.domain.ai.picks.pick_outcomes import record_open
+from mediaman.domain.ai.picks.plays import person_plays
+from mediaman.domain.ai.picks.styles import (
     KEY_MAX,
     KEY_PATTERN,
     POSTER_SIZE,
@@ -41,14 +36,14 @@ from mediaman.services.openai.recommendations.styles import (
     set_choice,
     slug,
 )
-from mediaman.services.openai.recommendations.taste_chat import (
+from mediaman.domain.ai.picks.taste_chat import (
     MESSAGE_MAX,
     add_exchange,
     answer_message,
     read_chat,
     tidy_message,
 )
-from mediaman.services.openai.recommendations.taste_portrait import (
+from mediaman.domain.ai.picks.taste_portrait import (
     Held,
     Lane,
     Offer,
@@ -66,10 +61,15 @@ from mediaman.services.openai.recommendations.taste_portrait import (
     update_owed,
     updating_by,
 )
-from mediaman.services.openai.recommendations.user_picks import RefreshState, refresh_state
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.watch_catalog import GENRES, library_titles, tmdb_image_url
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.ai.picks.user_picks import RefreshState, refresh_state
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library.catalog import GENRES, library_titles, tmdb_image_url
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db, open_thread_connection
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.format import format_day_month
+from mediaman.shared.settings_reader import get_bool_setting
+from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import search_assist as assist
 from mediaman.web.repository.search_assist import user_id_of

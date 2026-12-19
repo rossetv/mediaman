@@ -28,19 +28,18 @@ from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
-from mediaman.core.time import now_utc, parse_iso_strict_utc
-from mediaman.db import get_db
-from mediaman.services.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
-from mediaman.services.cast.tracks import Pick, Track
-from mediaman.services.media_meta import subtitle_files
-from mediaman.services.media_meta.plex_quality import (
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.session_store import session_idle_ended
+from mediaman.domain.library.metadata import subtitle_files
+from mediaman.domain.library.metadata.plex_quality import (
     ORIGINAL,
     QUALITY_PRESETS,
     Decodes,
     TvQuality,
     tv_copy,
 )
-from mediaman.services.media_meta.plex_stream import (
+from mediaman.domain.library.metadata.plex_stream import (
     ASK_DEADLINE_SECONDS,
     StreamGone,
     StreamInfo,
@@ -52,16 +51,17 @@ from mediaman.services.media_meta.plex_stream import (
     get_stream_manager,
     segment_type,
 )
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.library.metadata.plex_watch import (
     PlexError,
     PlexItem,
     PlexItemNotFound,
     is_in_libraries,
 )
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.session_store import session_idle_ended
+from mediaman.domain.tv.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
+from mediaman.domain.tv.cast.tracks import Pick, Track
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.cookies import require_session_token
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.tv import is_paired

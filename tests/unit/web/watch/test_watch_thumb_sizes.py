@@ -12,9 +12,9 @@ import pytest
 from fastapi import APIRouter, Request
 from fastapi.testclient import TestClient
 
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.plex_watch import PlexItemNotFound, PlexUnavailable
-from mediaman.web.auth.session_store import create_session
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.metadata.plex_watch import PlexItemNotFound, PlexUnavailable
+from mediaman.platform.storage import disk_cache
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import browse_api, pages
 from tests.helpers.factories import insert_admin_user, insert_settings

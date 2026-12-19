@@ -7,9 +7,9 @@ from typing import Any
 
 import pytest
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.core.time import now_utc
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.routes.watch.catalog_api import fill_evicted
 from tests.helpers.factories import insert_settings
