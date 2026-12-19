@@ -113,11 +113,22 @@ def test_code_behind_a_page_runs_that_pages_tests(changed, tests):
         f"{W}middleware/csrf.py",
         f"{E2E}conftest.py",
         f"{E2E}watch/states.py",
-        ".github/workflows/browser-tests.yml",
     ],
 )
 def test_a_shared_part_runs_everything(shared):
     assert select_e2e.select([f"{W}static/js/tv.js", shared]) == select_e2e.ALL
+
+
+@pytest.mark.parametrize(
+    ("changed", "tests"),
+    [
+        (".github/workflows/browser-tests.yml", [f"{E2E}watch/test_smoke.py"]),
+        (".github/workflows/ci.yml", []),
+        ("scripts/select_e2e.py", []),
+    ],
+)
+def test_a_ci_change_runs_only_what_it_touches(changed, tests):
+    assert select_e2e.select([changed]) == tests
 
 
 @pytest.mark.parametrize(
