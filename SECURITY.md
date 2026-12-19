@@ -2,41 +2,24 @@
 
 ## Reporting a vulnerability
 
-Please do **not** report security problems in a public pull request.
+Do **not** report security problems in a public pull request. Report them privately through GitHub's [private vulnerability reporting](https://github.com/rossetv/mediaman/security/advisories/new), or if you cannot, email the author listed under `authors` in `pyproject.toml`. Include what the issue is and its impact, steps to reproduce with any relevant configuration, and the commit or image tag (`sha-<commit>`) you ran.
 
-Report security issues privately through GitHub's [private vulnerability reporting](https://github.com/rossetv/mediaman/security/advisories/new). This routes the report to the maintainers without disclosing it publicly.
-
-If you cannot use GitHub's private advisory flow, email the author listed under `authors` in `pyproject.toml` instead. Please include:
-
-- A description of the issue and the impact you believe it has.
-- Steps to reproduce, including any relevant configuration.
-- The commit SHA or Docker image tag (`sha-<commit>`) you reproduced against.
-
-We aim to acknowledge reports within five working days and to coordinate a fix and disclosure timeline with you. Please give us a reasonable window to ship a fix before discussing the issue publicly.
+We aim to acknowledge reports within five working days and to agree a fix and disclosure timeline with you. Please give us time to ship a fix before talking about it publicly.
 
 ## Supported versions
 
-mediaman has no versioned releases. Security fixes land on `main`, and CI publishes each `main` build as the `ghcr.io/rossetv/mediaman:latest` Docker image. Only the latest image is supported; there are no long-term support branches.
+There are no versioned releases. Fixes land on `main`, and CI publishes each build as `ghcr.io/rossetv/mediaman:latest`. Only the latest image is supported.
 
 ## Scope
 
-Anything in this repository is in scope, including:
+In scope: authentication, sessions and password storage (`src/mediaman/web/auth/`); signing, encryption and key derivation (`src/mediaman/crypto/`, anything reading `MEDIAMAN_SECRET_KEY`); request handling and input validation (`src/mediaman/web/`); filesystem operations during deletion and scanning; and outbound integrations (Plex, Sonarr, Radarr, NZBGet, Mailgun, Amazon SES, SMTP, TMDB, OMDb, OpenAI, Anthropic).
 
-- Authentication, session handling, and password storage (`src/mediaman/web/auth/`).
-- Token signing, encryption, and key derivation (`src/mediaman/crypto/`, anything that consumes `MEDIAMAN_SECRET_KEY`).
-- Web request handling and route input validation (`src/mediaman/web/`).
-- Filesystem operations performed during deletion or scanning.
-- Outbound integrations (Plex, Sonarr, Radarr, NZBGet, Mailgun, Amazon SES, SMTP, TMDB, OMDb, OpenAI, Anthropic).
-
-Out of scope:
-
-- Self-inflicted misconfiguration (e.g. running with a weak `MEDIAMAN_SECRET_KEY`, exposing the admin port to the public internet without a reverse proxy, setting `MEDIAMAN_DELETE_ROOTS` wider than the media you want scheduled deletions to touch).
-- Vulnerabilities in third-party services we integrate with — please report those upstream.
+Out of scope: self-inflicted misconfiguration (a weak key, an exposed admin port, `MEDIAMAN_DELETE_ROOTS` wider than intended), and third-party services we integrate with.
 
 ## Known limitations
 
-These are by design, not findings:
+By design, not findings:
 
-- mediaman must run as a single process. It refuses to start when `MEDIAMAN_WORKERS`, `UVICORN_WORKERS` or `WORKERS` is above 1.
-- The Content Security Policy still allows inline `style` attributes (`style-src-attr 'unsafe-inline'`). Scripts are restricted to same-origin files and per-request nonces.
-- `MEDIAMAN_DELETE_ROOTS` bounds only scheduled deletions. Delete on Watch asks Radarr or Sonarr to delete the files through their own APIs, wherever they are.
+- One process only; `MEDIAMAN_WORKERS`, `UVICORN_WORKERS` or `WORKERS` above 1 stops the start.
+- The Content Security Policy still allows inline `style` attributes; scripts are same-origin files with per-request nonces.
+- `MEDIAMAN_DELETE_ROOTS` bounds eviction only. Delete on Watch asks Radarr or Sonarr to delete, wherever the files are.
