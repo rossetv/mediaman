@@ -171,6 +171,7 @@ jobs:
       tests: ${{ steps.select.outputs.tests }}
       shards: ${{ steps.select.outputs.shards }}
       code: ${{ steps.select.outputs.code }}
+      deps: ${{ steps.select.outputs.deps }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -204,8 +205,14 @@ jobs:
             else
               echo "code=false" >> "$GITHUB_OUTPUT"
             fi
+            # Only a change to what is installed needs the dependency review.
+            if grep -qE '^(requirements\.lock|pyproject\.toml|scripts/pin-lock\.sh)$' <<< "$changed"; then
+              echo "deps=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "deps=false" >> "$GITHUB_OUTPUT"
+            fi
           else
-            printf 'tests=all\nshards=[1, 2, 3, 4, 5, 6]\ncode=true\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'tests=all\nshards=[1, 2, 3, 4, 5, 6]\ncode=true\ndeps=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   e2e:
@@ -323,6 +330,29 @@ jobs:
         # than the actual install, and pip itself (a CI-runner tool, not a
         # mediaman dependency) stays out of scope.
         run: pip-audit -r requirements.lock --require-hashes
+
+  dependency-review:
+    name: Dependency review
+    needs: changes
+    # Only a pull request that changes what is installed: the lock, its inputs or pyproject.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.deps == 'true'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Review dependency changes
+        # Fails the pull request when a change adds a dependency with a known
+        # moderate-or-worse advisory. Free on public repositories.
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+        with:
+          fail-on-severity: moderate
 
   lock-up-to-date:
     name: requirements.lock up to date
