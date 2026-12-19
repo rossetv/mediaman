@@ -333,6 +333,46 @@ class TestPassingHold:
         assert map_queue_state([{**_HELD, "attention": said}]) == "needs_attention"
 
 
+class TestMapQueueStateOrder:
+    @staticmethod
+    def _both_orders(entries, expected):
+        for ordered in (entries, list(reversed(entries))):
+            assert map_queue_state(ordered) == expected
+
+    def test_a_pack_with_an_episode_still_downloading_reads_as_downloading_whichever_order(self):
+        downloading = {
+            "status": "downloading",
+            "tracked_state": "downloading",
+            "tracked_status": "ok",
+        }
+        importing = {
+            "status": "completed",
+            "tracked_state": "importPending",
+            "tracked_status": "ok",
+        }
+
+        self._both_orders([downloading, importing], "downloading")
+
+    def test_a_pack_with_a_held_episode_reads_as_needing_attention_whichever_order(self):
+        held = {**_HELD, "attention": "No files found are eligible for import"}
+        done = {"status": "completed", "tracked_state": "imported", "tracked_status": "ok"}
+
+        self._both_orders([held, done], "needs_attention")
+
+    def test_status_and_tracked_state_of_one_row_are_not_mixed(self):
+        downloading = {
+            "status": "downloading",
+            "tracked_state": "downloading",
+            "tracked_status": "ok",
+        }
+        importing = {"status": "completed", "tracked_state": "importing", "tracked_status": "ok"}
+        queued = {"status": "queued", "tracked_state": "queued", "tracked_status": "ok"}
+        failed = {"status": "failed", "tracked_state": "failed", "tracked_status": "ok"}
+
+        self._both_orders([downloading, importing], "downloading")
+        self._both_orders([queued, failed], "queued")
+
+
 def test_a_whole_season_file_is_another_copy_away_and_told_to_an_admin_to_import_by_hand():
     said = (
         "Single episode file contains all episodes in seasons. Review file name or manually import"

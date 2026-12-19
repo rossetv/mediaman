@@ -290,11 +290,11 @@ def maybe_trigger_search(
             return
         last = _last_search_trigger.get(dl_id, 0.0)
         previous_count = _search_count.get(dl_id, 0)
-        if last == 0.0 and persisted_epoch > 0.0:
-            # Not in memory but the DB says we've poked this dl_id
-            # before — warm the cache. Another worker that beat us to
-            # the lock may already have a fresher in-memory value, in
-            # which case we honour theirs.
+        if persisted_epoch > last:
+            # Another worker (or an earlier process) poked this dl_id more recently
+            # than our memory says — honour the newer persisted timestamp, while
+            # keeping an even fresher in-memory one. This also warms the cache on a
+            # cold start.
             last = persisted_epoch
             _last_search_trigger[dl_id] = persisted_epoch
         if persisted_count > previous_count:

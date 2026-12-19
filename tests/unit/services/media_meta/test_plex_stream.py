@@ -42,7 +42,12 @@ from mediaman.services.media_meta.plex_stream import (
     TooManyStreams,
     init_stream_manager,
 )
-from mediaman.services.media_meta.plex_watch import PlexError, PlexNotConfigured, PlexUnavailable
+from mediaman.services.media_meta.plex_watch import (
+    PlexError,
+    PlexItemNotFound,
+    PlexNotConfigured,
+    PlexUnavailable,
+)
 
 PLEX_URL = "http://plex.test:32400"
 TOKEN = "SECRET-TOKEN-123"
@@ -2700,6 +2705,44 @@ def test_an_add_plex_never_finishes_is_put_back_and_let_go_when_its_watch_ends(
     assert conn.execute(HELD).fetchall() == []
 
 
+def test_an_added_subtitle_not_put_back_is_tried_again_until_its_watch_ends(
+    no_poll_wait, clock, conn
+):
+    plex = AddingPlex(shows_after=None)
+    manager = _adder(plex, clock, conn)
+    assert manager.add_subtitle("123", "/sub/key/1") is None
+    plex.finish_late()
+    plex.fail_puts = 2
+
+    manager.watch_adds()
+
+    assert "123" in manager._adding
+    assert plex.selection == ("7", "11")
+
+    plex.fail_puts = 0
+    assert manager.watch_adds() == 1
+    assert manager._adding == {}
+    assert plex.selection == ("7", "9")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'<!DOCTYPE a [<!ENTITY b "c">]><MediaContainer>&b;</MediaContainer>',
+        b'<?xml version="1.0" encoding="nope"?><MediaContainer/>',
+    ],
+    ids=["entities", "unknown encoding"],
+)
+def test_metadata_xml_the_parser_refuses_is_item_not_found(clock, body):
+    class BadMetadata(FakePlex):
+        def metadata(self):
+            return body
+
+    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=BadMetadata(), clock=clock)
+    with pytest.raises(PlexItemNotFound):
+        manager.add_subtitle("123", "/sub/key/1")
+
+
 def test_a_track_plex_selected_before_an_add_ended_short_is_put_back_at_once(
     no_poll_wait, clock, conn
 ):
@@ -2916,12 +2959,12 @@ def test_a_stream_that_ends_keeps_nothing_of_its_levelling(levelling, clock, dro
     stream_id = _start(levelling, level=True)
     _segment(levelling, stream_id, "alice", "00000.ts")
     stream = levelling._streams[stream_id]
-    stream.levelling.add(7)
+    stream.levelling[7] = 1
     assert stream.tails
 
     drop(levelling, stream_id, clock)
 
-    assert stream.tails == {} and stream.levelling == set()
+    assert stream.tails == {} and stream.levelling == {}
 
 
 def test_a_segment_levelled_as_its_stream_ends_leaves_no_warm_up_behind(levelling, leveller):
@@ -2931,7 +2974,7 @@ def test_a_segment_levelled_as_its_stream_ends_leaves_no_warm_up_behind(levellin
 
     _segment(levelling, stream_id, "alice", "00000.ts")
 
-    assert stream.tails == {} and stream.levelling == set()
+    assert stream.tails == {} and stream.levelling == {}
 
 
 class FakeProcess:
@@ -3013,6 +3056,58 @@ def test_a_segment_waits_only_so_long_for_the_one_before_it(levelling, leveller,
 
     assert body == b"levelled segment 00001.ts"
     assert leveller.calls[1] == (b"segment 00001.ts", ())
+
+
+def test_two_reads_levelling_one_segment_keep_the_next_segment_waiting_until_both_finish(
+    plex, clock
+):
+    release = [threading.Event() for _ in range(3)]
+    entered = [threading.Event() for _ in range(3)]
+    counter, counter_lock = [0], threading.Lock()
+
+    class GatedLeveller(FakeLeveller):
+        def level(self, segment, warm_up=(), hold=None):
+            with counter_lock:
+                at = counter[0]
+                counter[0] += 1
+            entered[at].set()
+            assert release[at].wait(5)
+            return super().level(segment, warm_up, hold)
+
+    leveller = GatedLeveller()
+    manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock, leveller=leveller)
+    stream_id = _start(manager, level=True)
+    first = threading.Thread(
+        target=_segment, args=(manager, stream_id, "alice", "00000.ts"), daemon=True
+    )
+    second = threading.Thread(
+        target=_segment, args=(manager, stream_id, "alice", "00000.ts"), daemon=True
+    )
+    third = threading.Thread(
+        target=_segment, args=(manager, stream_id, "alice", "00001.ts"), daemon=True
+    )
+    try:
+        first.start()
+        assert entered[0].wait(5)
+        second.start()
+        assert entered[1].wait(5)
+        release[0].set()
+        first.join(5)
+        third.start()
+        assert not entered[2].wait(0.3), "the next segment did not wait for the second read"
+        release[1].set()
+        second.join(5)
+        assert entered[2].wait(5)
+        release[2].set()
+        third.join(5)
+    finally:
+        for gate in release:
+            gate.set()
+    assert [segment for segment, _warm in leveller.calls] == [
+        b"segment 00000.ts",
+        b"segment 00000.ts",
+        b"segment 00001.ts",
+    ]
 
 
 @pytest.mark.parametrize("container", ["mpegts", "mp4"])

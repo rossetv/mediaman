@@ -905,6 +905,32 @@ class TestLibraryIndex:
         assert self._index(library, finder).shows_by_tmdb == {77: "show-500"}
         assert finder.asked == []
 
+    def test_a_down_tmdb_is_not_asked_about_every_unknown_show(self, library, clock):
+        self.shows = [
+            SimpleNamespace(key=str(n), title=f"Show {n}", tvdb_id=5000 + n) for n in range(5)
+        ]
+        finder = Finder(_down())
+
+        self._index(library, finder)
+
+        assert finder.asked == [5000, 5001]
+        catalog.clear_library_index()
+        self._index(library, finder)
+        assert finder.asked == [5000, 5001]
+
+    def test_no_background_lookup_asks_tmdb_while_it_is_paused(self, library, clock):
+        from mediaman.services.watch_catalog import TmdbDown, gate
+
+        with gate.asking("t"):
+            pass
+        gate.note("t", TmdbDown("x"))
+        gate.note("t", TmdbDown("x"))
+        finder = Finder(77)
+
+        self._index(library, finder)
+
+        assert finder.asked == []
+
 
 class TestShapes:
     @pytest.mark.parametrize(

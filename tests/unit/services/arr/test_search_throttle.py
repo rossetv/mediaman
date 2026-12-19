@@ -191,6 +191,70 @@ class TestThrottleDbPersistence:
         count, _epoch = get_search_info("radarr:LongRunner")
         assert count == 6, "expected previous 5 + 1 new trigger, not a reset to 1"
 
+    def test_a_stale_in_memory_timestamp_yields_to_a_newer_persisted_one(
+        self, db_conn, monkeypatch
+    ):
+        from mediaman.services.arr import search_trigger as _st
+
+        calls: list = []
+        client = MagicMock()
+        client.search_movie.side_effect = lambda _: calls.append("searched")
+        monkeypatch.setattr(
+            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            lambda c, sk: client,
+        )
+        monkeypatch.setattr(
+            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            lambda c, sk: None,
+        )
+
+        now = time.time()
+        _st._last_search_trigger["radarr:Stale"] = now - 3600.0
+        _save_trigger_to_db(db_conn, "radarr:Stale", now - 30.0, 0)
+        item = {
+            "kind": "movie",
+            "dl_id": "radarr:Stale",
+            "arr_id": 12,
+            "is_upcoming": False,
+            "added_at": now - 600,
+        }
+        maybe_trigger_search(db_conn, item, matched_nzb=False, secret_key="key")
+
+        assert calls == []
+        assert _st._last_search_trigger["radarr:Stale"] > now - 60
+
+    def test_a_fresher_in_memory_timestamp_is_honoured_over_an_older_persisted_one(
+        self, db_conn, monkeypatch
+    ):
+        from mediaman.services.arr import search_trigger as _st
+
+        calls: list = []
+        client = MagicMock()
+        client.search_movie.side_effect = lambda _: calls.append("searched")
+        monkeypatch.setattr(
+            "mediaman.services.arr.search_trigger.build_radarr_from_db",
+            lambda c, sk: client,
+        )
+        monkeypatch.setattr(
+            "mediaman.services.arr.search_trigger.build_sonarr_from_db",
+            lambda c, sk: None,
+        )
+
+        now = time.time()
+        _st._last_search_trigger["radarr:Fresh"] = now - 30.0
+        _save_trigger_to_db(db_conn, "radarr:Fresh", now - 3600.0, 0)
+        item = {
+            "kind": "movie",
+            "dl_id": "radarr:Fresh",
+            "arr_id": 13,
+            "is_upcoming": False,
+            "added_at": now - 600,
+        }
+        maybe_trigger_search(db_conn, item, matched_nzb=False, secret_key="key")
+
+        assert calls == []
+        assert _st._last_search_trigger["radarr:Fresh"] > now - 60
+
     def test_clear_throttle_removes_db_row_and_memory_state(self, db_conn, monkeypatch):
         from mediaman.services.arr.search_trigger import (
             _last_search_trigger,

@@ -292,8 +292,13 @@ def unmark_watched(
     with write_transaction(conn):
         changes = [_change(r, None) for r in progress_of(conn, username, kind, key) if r.seen]
         conn.executemany(
+            # A row watched past its credits starts over too: it holds no credits column, but a
+            # played row under the watched mark with watched=1 was watched there (a mark dates
+            # marked_at at or after its last play).
             "UPDATE watch_progress SET watched = 0, seen_at = NULL, marked_at = NULL, position_s ="
-            " CASE WHEN duration_s > 0 AND position_s >= ? * duration_s THEN 0 ELSE position_s END"
+            " CASE WHEN duration_s > 0 AND (position_s >= ? * duration_s"
+            " OR (watched = 1 AND (marked_at IS NULL OR marked_at < updated_at)))"
+            " THEN 0 ELSE position_s END"
             " WHERE username = ? AND rating_key = ?",
             [(WATCHED_FRACTION, username, c.rating_key) for c in changes],
         )

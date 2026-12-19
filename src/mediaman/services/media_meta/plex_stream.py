@@ -556,8 +556,8 @@ class _Stream:
     sound_copied: str | None = None
     #: Segment number -> the last audio frames of that segment as levelled, to warm up the next.
     tails: dict[int, tuple[bytes, ...]] = field(default_factory=dict)
-    #: Numbers of the segments being levelled now.
-    levelling: set[int] = field(default_factory=set)
+    #: Numbers of the segments being levelled now -> how many reads are levelling each.
+    levelling: dict[int, int] = field(default_factory=dict)
     #: Levellings failed since the last that worked.
     level_failures: int = 0
     #: Kinds of levelling failure already logged for this stream.
@@ -1201,7 +1201,7 @@ class StreamManager:
             if stream.loud != "on":
                 return body
             warm_up = stream.tails.get(number - 1, ())
-            stream.levelling.add(number)
+            stream.levelling[number] = stream.levelling.get(number, 0) + 1
         try:
             levelled = self._leveller.level(body, warm_up, read.hold_process)
         # Whatever the leveller raises, the segment plays unlevelled rather than breaking the stream.
@@ -1239,7 +1239,11 @@ class StreamManager:
             return body
         finally:
             with self._levelled:
-                stream.levelling.discard(number)
+                remaining = stream.levelling.get(number, 0) - 1
+                if remaining > 0:
+                    stream.levelling[number] = remaining
+                else:
+                    stream.levelling.pop(number, None)
                 self._levelled.notify_all()
         with self._levelled:
             if stream.loud == "on":
@@ -1881,7 +1885,7 @@ class StreamManager:
         )
         try:
             return _part_selection(ET.fromstring(body).find("./*/Media/Part"))
-        except (ParseError, ValueError):
+        except (ParseError, ValueError, LookupError):
             return None
 
     def _hold(
@@ -2037,6 +2041,9 @@ class StreamManager:
                         )
                         if not (settled or over):
                             continue
+                    elif not over:
+                        # Could not put it back yet: keep watching for Plex's next chance.
+                        continue
             except PlexError as exc:
                 logger.warning(
                     "plex_stream: could not look at item %s's new subtitle (%s)", rating_key, exc
@@ -2086,7 +2093,7 @@ class StreamManager:
         )
         try:
             part = ET.fromstring(body).find("./*/Media/Part")
-        except ParseError:
+        except (ParseError, ValueError, LookupError):
             return None
         selection = _part_selection(part)
         if part is None or selection is None:
@@ -2416,7 +2423,7 @@ def _decided_streams(body: bytes) -> list[Element]:
     """The tracks of the version a decision chose; none when it cannot be read."""
     try:
         root = ET.fromstring(body)
-    except (ParseError, ValueError):
+    except (ParseError, ValueError, LookupError):
         return []
     media = list(root.iter("Media"))
     chosen = [m for m in media if m.get("selected") == "1"] or media
@@ -2467,7 +2474,7 @@ def _check_playable(body: bytes) -> None:
     """
     try:
         root = ET.fromstring(body)
-    except (ParseError, ValueError):
+    except (ParseError, ValueError, LookupError):
         return
     codes = {root.get("generalDecisionCode"), root.get("transcodeDecisionCode")}
     if not codes & _UNPLAYABLE_CODES or codes & _PASSING_CODES:

@@ -397,6 +397,33 @@ class TestRecordVerifiedCompletions:
         ).fetchall()
         assert len(rows) == 1
 
+    def test_sonarr_missing_tmdb_id_is_not_matched_by_title(self, conn, monkeypatch):
+        """A show removed from Sonarr is not the other show of the same name."""
+        mock_sonarr = MagicMock()
+        mock_sonarr.get_series.return_value = [
+            {"tmdbId": 20, "title": "Severance", "statistics": {"episodeFileCount": 5}},
+        ]
+        monkeypatch.setattr(
+            "mediaman.services.arr.build.build_sonarr_from_db",
+            lambda *a, **kw: mock_sonarr,
+        )
+
+        completed = [
+            {
+                "dl_id": "sonarr:Severance-removed",
+                "title": "Severance",
+                "media_type": "series",
+                "poster_url": "",
+                "tmdb_id": 10,
+            }
+        ]
+        record_verified_completions(conn, completed, SECRET_KEY)
+
+        rows = conn.execute(
+            "SELECT dl_id FROM recent_downloads WHERE dl_id = 'sonarr:Severance-removed'"
+        ).fetchall()
+        assert rows == []
+
     def test_logs_warning_on_title_only_fallback(self, conn, monkeypatch, caplog):
         """No ``tmdb_id`` on the completed item triggers a WARNING about the title fallback."""
         mock_radarr = MagicMock()
