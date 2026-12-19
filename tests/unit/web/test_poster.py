@@ -586,7 +586,9 @@ class TestPosterTokenTimingSafety:
             calls.append(result)
             return result
 
-        with patch("mediaman.platform.crypto.hmac.compare_digest", side_effect=recording_compare_digest):
+        with patch(
+            "mediaman.platform.crypto.hmac.compare_digest", side_effect=recording_compare_digest
+        ):
             result = validate_poster_token(token, self._KEY)
 
         assert result is not None

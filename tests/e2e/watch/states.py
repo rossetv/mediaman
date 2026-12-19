@@ -397,7 +397,6 @@ def _evict(conn: sqlite3.Connection, world: World, e: lib.Eviction, media_id: st
 def _seed_library(conn: sqlite3.Connection, world: World) -> None:
     from mediaman.shared.audit import log_audit
     from mediaman.shared.deleted_media import record_deleted_media
-
     from mediaman.web.repository.library_api import record_redownload
 
     for i, m in enumerate(lib.MOVIES):

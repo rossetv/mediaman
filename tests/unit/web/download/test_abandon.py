@@ -434,10 +434,12 @@ class TestAbandonEndpoint:
                     season.update(monitored=False, statistics={"episodeCount": 0})
 
         sonarr.unmonitor_seasons.side_effect = unmonitor_seasons
-        for module in ("domain.acquisition.build", "domain.acquisition.search_trigger", "domain.downloads.abandon"):
-            monkeypatch.setattr(
-                f"mediaman.{module}.build_sonarr_from_db", lambda *a: sonarr
-            )
+        for module in (
+            "domain.acquisition.build",
+            "domain.acquisition.search_trigger",
+            "domain.downloads.abandon",
+        ):
+            monkeypatch.setattr(f"mediaman.{module}.build_sonarr_from_db", lambda *a: sonarr)
 
         client = self._make_client(db_path, secret_key)
         client.get("/api/downloads")

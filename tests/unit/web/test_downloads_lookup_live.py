@@ -35,9 +35,7 @@ def radarr(monkeypatch):
     sonarr.get_series.return_value = []
     monkeypatch.setattr("mediaman.domain.acquisition.build.build_radarr_from_db", lambda *a: client)
     monkeypatch.setattr("mediaman.domain.acquisition.build.build_sonarr_from_db", lambda *a: sonarr)
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: None
-    )
+    monkeypatch.setattr("mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: None)
     yield client
     _reset_previous_queue()
 

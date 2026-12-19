@@ -44,7 +44,9 @@ class TestGetArrQueueEnrichment:
 
     def _patched_arr_queue(self, conn, mock_client):
         """Run _get_arr_queue with build_radarr_from_db patched."""
-        with patch("mediaman.domain.acquisition.build.build_radarr_from_db", return_value=mock_client):
+        with patch(
+            "mediaman.domain.acquisition.build.build_radarr_from_db", return_value=mock_client
+        ):
             return _get_arr_queue(conn, "test-secret-key-for-unit-tests-only")
 
     def test_upcoming_movie_is_included_regardless_of_added_date(self):

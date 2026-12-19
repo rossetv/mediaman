@@ -89,8 +89,14 @@ def test_a_service_that_answers_with_the_wrong_shape_is_unreachable(
     client, monkeypatch, services, fake_http, fake_response, service, answer
 ):
     broken = {
-        "Radarr": ("domain.acquisition.build.build_radarr_from_db", ArrClient(RADARR_SPEC, "http://r", "k")),
-        "Sonarr": ("domain.acquisition.build.build_sonarr_from_db", ArrClient(SONARR_SPEC, "http://s", "k")),
+        "Radarr": (
+            "domain.acquisition.build.build_radarr_from_db",
+            ArrClient(RADARR_SPEC, "http://r", "k"),
+        ),
+        "Sonarr": (
+            "domain.acquisition.build.build_sonarr_from_db",
+            ArrClient(SONARR_SPEC, "http://s", "k"),
+        ),
         "NZBGet": (
             "domain.downloads.queue.build_nzbget_from_db",
             NzbgetClient("http://n", "u", "p"),
@@ -394,9 +400,7 @@ def test_a_recent_show_lacking_an_aired_season_is_there_in_part_until_it_is_whol
 ):
     sonarr = services[1]
     clock = [1000.0]
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.queue.time.monotonic", lambda: clock[0]
-    )
+    monkeypatch.setattr("mediaman.domain.downloads.queue.time.monotonic", lambda: clock[0])
     with conn:
         conn.executemany(
             "INSERT INTO recent_downloads (dl_id, title, media_type) VALUES (?, ?, ?)",
@@ -456,9 +460,7 @@ def test_a_recent_show_is_not_called_ready_before_sonarr_has_told(
 ):
     sonarr = services[1]
     clock = [1000.0]
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.queue.time.monotonic", lambda: clock[0]
-    )
+    monkeypatch.setattr("mediaman.domain.downloads.queue.time.monotonic", lambda: clock[0])
     with conn:
         conn.execute(
             "INSERT INTO recent_downloads (dl_id, title, media_type, poster_url)"
@@ -491,9 +493,7 @@ def test_a_recent_show_added_since_sonarr_last_told_is_not_called_ready(
 ):
     sonarr = services[1]
     clock = [1000.0]
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.queue.time.monotonic", lambda: clock[0]
-    )
+    monkeypatch.setattr("mediaman.domain.downloads.queue.time.monotonic", lambda: clock[0])
     insert = "INSERT INTO recent_downloads (dl_id, title, media_type) VALUES (?, ?, 'series')"
     with conn:
         conn.execute(insert, ("sonarr:Whole", "Whole"))
@@ -538,9 +538,7 @@ def test_a_read_of_the_shows_that_failed_is_asked_again_sooner_than_one_that_ans
 ):
     sonarr = services[1]
     clock = [1000.0]
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.queue.time.monotonic", lambda: clock[0]
-    )
+    monkeypatch.setattr("mediaman.domain.downloads.queue.time.monotonic", lambda: clock[0])
     with conn:
         conn.execute(
             "INSERT INTO recent_downloads (dl_id, title, media_type, poster_url)"

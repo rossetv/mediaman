@@ -315,7 +315,9 @@ class TestTriggerPendingSearches:
         def boom(c, sk, steady):
             raise requests.ConnectionError("radarr down")
 
-        monkeypatch.setattr("mediaman.domain.acquisition.search_trigger.fetch_arr_queue_result", boom)
+        monkeypatch.setattr(
+            "mediaman.domain.acquisition.search_trigger.fetch_arr_queue_result", boom
+        )
         # Sonarr pass still runs — stub it out so the test is deterministic.
         monkeypatch.setattr(
             "mediaman.domain.acquisition.search_trigger.build_radarr_from_db",

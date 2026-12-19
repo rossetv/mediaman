@@ -99,7 +99,11 @@ def downloads(app_factory, conn, freezer, monkeypatch):
         "mediaman.domain.acquisition.auto_abandon._ABANDON_BUTTON_VISIBLE_AFTER_SECONDS", 0
     )
     radarr, sonarr = MagicMock(), MagicMock()
-    for module in ("domain.acquisition.build", "domain.acquisition.search_trigger", "domain.downloads.abandon"):
+    for module in (
+        "domain.acquisition.build",
+        "domain.acquisition.search_trigger",
+        "domain.downloads.abandon",
+    ):
         for name, client in (("radarr", radarr), ("sonarr", sonarr)):
             monkeypatch.setattr(
                 f"mediaman.{module}.build_{name}_from_db",

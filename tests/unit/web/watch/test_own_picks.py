@@ -472,7 +472,9 @@ class TestRefresh:
         monkeypatch.setattr(prompts, "ask", call)
         monkeypatch.setattr(mix, "ask", call)
         monkeypatch.setattr(fit_review, "ask", lambda *_a, **_k: [])
-        monkeypatch.setattr("mediaman.domain.library.metadata.omdb.fetch_ratings", lambda *_a, **_k: {})
+        monkeypatch.setattr(
+            "mediaman.domain.library.metadata.omdb.fetch_ratings", lambda *_a, **_k: {}
+        )
         monkeypatch.setattr(
             FakeTmdb,
             "search_results_or_raise",

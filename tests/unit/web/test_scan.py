@@ -81,7 +81,9 @@ class TestScanTrigger:
             scan_proceed.wait(timeout=5)
             return {}
 
-        with patch("mediaman.domain.library.scanner.runner.run_scan_from_db", side_effect=fake_scan):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_scan_from_db", side_effect=fake_scan
+        ):
             resp = client.post("/api/scan/trigger")
             assert resp.status_code == 200
 
@@ -204,7 +206,9 @@ class TestScanPlexFailure:
         import threading
 
         client = authed_client(_app(app_factory, conn, db_path), conn)
-        with patch("mediaman.domain.library.scanner.runner._build_plex_client", side_effect=raised()):
+        with patch(
+            "mediaman.domain.library.scanner.runner._build_plex_client", side_effect=raised()
+        ):
             client.post("/api/scan/trigger")
             for t in threading.enumerate():
                 if t.name == "manual-scan-worker":
@@ -429,7 +433,9 @@ class TestLibrarySync:
     def test_library_sync_calls_run_library_sync(self, app_factory, authed_client, conn, db_path):
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
-        with patch("mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 42}):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 42}
+        ):
             resp = client.post("/api/library/sync")
         assert resp.status_code == 200
         assert resp.json() == {"ok": True, "synced": 42, "errors": 0, "removed": 0}
@@ -539,7 +545,9 @@ class TestScanTriggerRateLimit:
 
         # The two siblings must still be reachable (not 429).
         assert client.post("/api/scan/clear-scheduled").status_code != 429
-        with patch("mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 0}):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 0}
+        ):
             assert client.post("/api/library/sync").status_code != 429
 
 
@@ -550,7 +558,9 @@ class TestSyncRateLimitWords:
         self, app_factory, authed_client, conn, db_path
     ):
         client = authed_client(_app(app_factory, conn, db_path), conn)
-        with patch("mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 0}):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 0}
+        ):
             for _ in range(3):
                 client.post("/api/library/sync")
             resp = client.post("/api/library/sync")
@@ -583,7 +593,9 @@ class TestLibrarySyncAuditLog:
     def test_sync_writes_security_event(self, app_factory, authed_client, conn, db_path):
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
-        with patch("mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 5}):
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 5}
+        ):
             resp = client.post("/api/library/sync")
         assert resp.status_code == 200
 

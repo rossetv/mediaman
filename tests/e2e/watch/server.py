@@ -683,8 +683,8 @@ def _people(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
 def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     from fastapi import HTTPException
     from fastapi.responses import JSONResponse
-    from mediaman.platform.db import open_thread_connection
 
+    from mediaman.platform.db import open_thread_connection
     from mediaman.web.routes import downloads_strip
 
     def run(do: Callable[[sqlite3.Connection], dict[str, Any]]) -> JSONResponse:
@@ -785,7 +785,6 @@ def _forget(app: FastAPI) -> None:
     from mediaman.domain.downloads import coming_up, strip
     from mediaman.domain.library import catalog as watch_catalog
     from mediaman.domain.library.activity.sampler import SAMPLER
-
     from mediaman.web.routes.download import drop_arr_cache
     from mediaman.web.routes.download.status import _reset_status_cache_for_tests
     from mediaman.web.routes.search.download import _reset_download_dedup_for_tests

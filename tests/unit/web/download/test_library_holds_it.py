@@ -44,11 +44,10 @@ def services(monkeypatch):
     built = {"radarr": radarr, "sonarr": sonarr}
     for name in ("radarr", "sonarr"):
         monkeypatch.setattr(
-            f"mediaman.domain.acquisition.build.build_{name}_from_db", lambda *a, name=name: built[name]
+            f"mediaman.domain.acquisition.build.build_{name}_from_db",
+            lambda *a, name=name: built[name],
         )
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: nzbget
-    )
+    monkeypatch.setattr("mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: nzbget)
     monkeypatch.setattr(
         "mediaman.web.routes.download.status.build_radarr_from_db", lambda *a: radarr
     )

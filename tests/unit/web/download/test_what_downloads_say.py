@@ -55,9 +55,7 @@ def services(monkeypatch):
             f"mediaman.domain.acquisition.build.build_{name}_from_db",
             lambda *a, name=name: built[name],
         )
-    monkeypatch.setattr(
-        "mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: nzbget
-    )
+    monkeypatch.setattr("mediaman.domain.downloads.queue.build_nzbget_from_db", lambda *a: nzbget)
     yield radarr, sonarr, nzbget, built
     _clear()
 

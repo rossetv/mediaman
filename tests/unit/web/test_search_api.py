@@ -62,6 +62,7 @@ def authed_client(app):
 def discover_disk_cache(tmp_path, monkeypatch):
     """A disk cache in a fresh data dir, as a running app has; refreshes run inline."""
     from mediaman.platform.storage import disk_cache
+
     monkeypatch.setattr(disk_cache, "_root", None)
     monkeypatch.setattr(disk_cache, "_failed", {})
     monkeypatch.setattr(disk_cache, "_inflight", {})
