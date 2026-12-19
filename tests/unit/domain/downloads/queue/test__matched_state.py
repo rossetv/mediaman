@@ -5,7 +5,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from mediaman.domain.acquisition.fetcher import _radarr, _sonarr
-from mediaman.domain.downloads.queue.queue import build_arr_items, parse_nzb_queue
+from mediaman.domain.downloads.queue.nzb import build_arr_items, parse_nzb_queue
 
 _MB = 1024 * 1024
 _MIB_PER_SEC = _MB

@@ -2,7 +2,7 @@
 
 Orchestrates fetching, matching, completion detection and hero selection, delegating to
 items (card builders, NZBGet matching, DownloadsResponse), classify (search hints,
-countdown bands, deep links) and queue (NZBGet parsing, Arr matching, unmatched-NZB
+countdown bands, deep links) and nzb (NZBGet parsing, Arr matching, unmatched-NZB
 accumulation).
 
 The module-level state (_previous_queue, _previous_initialised, _state_lock) lives here
@@ -47,13 +47,13 @@ from mediaman.domain.downloads.queue.items import (
     build_episode_dicts,
     nzb_matches_arr,
 )
-from mediaman.domain.downloads.queue.queue import (
+from mediaman.domain.downloads.queue.nzb import (
     add_unmatched_nzb_items as _add_unmatched_nzb_items,
 )
-from mediaman.domain.downloads.queue.queue import (
+from mediaman.domain.downloads.queue.nzb import (
     build_arr_items as _build_arr_items,
 )
-from mediaman.domain.downloads.queue.queue import (
+from mediaman.domain.downloads.queue.nzb import (
     parse_nzb_queue as _parse_nzb_queue,
 )
 from mediaman.platform.http import SafeHTTPError

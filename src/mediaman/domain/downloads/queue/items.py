@@ -95,7 +95,7 @@ def build_matched_item(
     minutes_left: int | None = None,
 ) -> DownloadItem:
     # The NZBGet matched-entry dict is constructed by ``parse_nzb_queue`` in
-    # queue.py with values typed as ``object``; coerce each field to its
+    # nzb.py with values typed as ``object``; coerce each field to its
     # expected runtime type at the boundary so downstream code stays typed.
     nzb_dl_id = matched_nzb["dl_id"] if isinstance(matched_nzb["dl_id"], str) else ""
     nzb_title = matched_nzb["title"] if isinstance(matched_nzb["title"], str) else ""

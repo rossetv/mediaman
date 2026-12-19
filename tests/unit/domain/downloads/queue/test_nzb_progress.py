@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.domain.downloads.queue.queue import parse_nzb_queue
+from mediaman.domain.downloads.queue.nzb import parse_nzb_queue
 
 
 @pytest.mark.parametrize(("size", "left", "pct"), [(1000, 4, 99), (1000, 0, 100), (1000, 500, 50)])

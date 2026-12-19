@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mediaman.domain.downloads.queue.items import nzb_matches_arr
-from mediaman.domain.downloads.queue.queue import (
+from mediaman.domain.downloads.queue.nzb import (
     add_unmatched_nzb_items,
     parse_nzb_queue,
 )

@@ -34,7 +34,7 @@ from mediaman.domain.downloads.format import (
 from mediaman.domain.downloads.format._types import DownloadItem
 from mediaman.domain.downloads.notifications import requested_tvdb_id
 from mediaman.domain.downloads.nzbget import NzbgetError
-from mediaman.domain.downloads.queue.queue import parse_nzb_queue, time_left_for
+from mediaman.domain.downloads.queue.nzb import parse_nzb_queue, time_left_for
 from mediaman.domain.downloads.strip import WAITING_LINE
 from mediaman.platform.crypto import generate_poll_token, validate_poll_token
 from mediaman.platform.db import get_db
