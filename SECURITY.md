@@ -16,7 +16,7 @@ We aim to acknowledge reports within five working days and to coordinate a fix a
 
 ## Supported versions
 
-mediaman has no versioned releases. Security fixes land on `main`, and CI publishes each `main` build as the `rossetv/mediaman:latest` Docker image. Only the latest image is supported; there are no long-term support branches.
+mediaman has no versioned releases. Security fixes land on `main`, and CI publishes each `main` build as the `ghcr.io/rossetv/mediaman:latest` Docker image. Only the latest image is supported; there are no long-term support branches.
 
 ## Scope
 

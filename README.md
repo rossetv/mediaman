@@ -103,7 +103,7 @@ In a new folder, make a `docker-compose.yml`, with your own folder in place of `
 ```yaml
 services:
   mediaman:
-    image: rossetv/mediaman
+    image: ghcr.io/rossetv/mediaman
     container_name: mediaman
     restart: unless-stopped
     ports:
@@ -120,7 +120,7 @@ volumes:
     name: mediaman-data
 ```
 
-Then start [`rossetv/mediaman`](https://hub.docker.com/r/rossetv/mediaman) and read its setup code:
+Then start [`ghcr.io/rossetv/mediaman`](https://github.com/rossetv/mediaman/pkgs/container/mediaman) and read its setup code:
 
 ```bash
 docker compose up -d
