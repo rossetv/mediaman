@@ -87,8 +87,8 @@ def _google_cast_allowed(request: Request) -> bool:
     path = request.url.path
     if path not in _CAST_PAGES and not path.startswith("/watch/"):
         return False
-    from mediaman.db import get_db
-    from mediaman.services.infra.settings_reader import get_setting
+    from mediaman.platform.db import get_db
+    from mediaman.shared.settings_reader import get_setting
 
     try:
         return get_setting(get_db(), GOOGLE_CAST_SETTING, default=False) is True

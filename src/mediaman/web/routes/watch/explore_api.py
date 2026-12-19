@@ -11,13 +11,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.acquisition.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok

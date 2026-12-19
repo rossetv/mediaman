@@ -12,7 +12,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
-from mediaman.db import write_transaction
+from mediaman.platform.db import write_transaction
 from mediaman.web.repository.ratings import RatedTitle
 from mediaman.web.repository.watch_progress import NEVER_PLAYED, WatchProgress
 

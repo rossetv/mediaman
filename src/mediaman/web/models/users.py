@@ -20,7 +20,7 @@ class UpdateEmailBody(BaseModel):
     ``ValueError`` on a malformed address).
 
     The 320-character cap matches RFC 5321 and the same cap enforced by
-    `mediaman.core.email_validation.validate_email_address` — a
+    `mediaman.shared.email_validation.validate_email_address` — a
     larger value would be rejected anyway, so the Pydantic field-level
     cap fails it earlier with a clearer error.
     """

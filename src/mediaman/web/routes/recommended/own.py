@@ -10,18 +10,19 @@ import requests
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db, open_thread_connection
-from mediaman.services.ai.budget import resumes
-from mediaman.services.ai.call import key_state, provider_name
-from mediaman.services.arr.build import build_plex_from_db
-from mediaman.services.infra import ConfigDecryptError, SSRFRefused, get_bool_setting
-from mediaman.services.openai.client import OpenAIUnavailable
-from mediaman.services.openai.recommendations import user_picks
-from mediaman.services.openai.recommendations.personal import has_enough_plays, make_picks
-from mediaman.services.openai.recommendations.user_picks import RefreshState
-from mediaman.services.plex_link.sync import read_plays
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.acquisition.build import build_plex_from_db
+from mediaman.domain.ai.budget import resumes
+from mediaman.domain.ai.call import key_state, provider_name
+from mediaman.domain.ai.client import OpenAIUnavailable
+from mediaman.domain.ai.picks import user_picks
+from mediaman.domain.ai.picks.personal import has_enough_plays, make_picks
+from mediaman.domain.ai.picks.user_picks import RefreshState
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library.plex_link.sync import read_plays
+from mediaman.platform.db import get_db, open_thread_connection
+from mediaman.platform.http import SSRFRefused
+from mediaman.shared.settings_reader import ConfigDecryptError, get_bool_setting
+from mediaman.shared.time import now_utc
 from mediaman.web.responses import respond_err, respond_ok
 
 logger = logging.getLogger(__name__)

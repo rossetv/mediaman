@@ -16,13 +16,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from mediaman.services.ai.options import option
-from mediaman.services.infra import get_int_setting
-from mediaman.services.openai.recommendations.taste import (
+from mediaman.domain.ai.options import option
+from mediaman.domain.ai.picks.taste import (
     recent_searches_at as recent_searches_at,
 )
-from mediaman.services.openai.recommendations.taste_portrait import portrait_prompt_block
-from mediaman.services.openai.search_assist import Taste
+from mediaman.domain.ai.picks.taste_portrait import portrait_prompt_block
+from mediaman.domain.ai.search import Taste
+from mediaman.shared.settings_reader import get_int_setting
 from mediaman.web.repository.library_query import ALL_SEASON_TYPES
 from mediaman.web.repository.seen_titles import covered_seasons
 from mediaman.web.repository.watch_progress import ContinueCard

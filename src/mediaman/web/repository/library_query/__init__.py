@@ -21,7 +21,7 @@ from the package, ``from mediaman.web.repository.library_query import X``.
 
 from __future__ import annotations
 
-from mediaman.core.evicted import NOT_EVICTED
+from mediaman.shared.evicted import NOT_EVICTED
 from mediaman.web.repository.library_query._display import (
     days_ago,
     protection_label,

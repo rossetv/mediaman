@@ -14,8 +14,8 @@ from urllib.parse import quote
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mediaman.core.scrub_filter import AccessLogFilter, is_routine_request
-from mediaman.services.rate_limit.ip_resolver import get_client_ip
+from mediaman.platform.rate_limit.ip_resolver import get_client_ip
+from mediaman.shared.scrub_filter import AccessLogFilter, is_routine_request
 
 logger = logging.getLogger(__name__)
 logger.addFilter(AccessLogFilter())

@@ -16,29 +16,27 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.title_path import title_path
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.infra import (
-    disk_cache,
+from mediaman.domain.ai.picks.reasons import pick_why
+from mediaman.domain.ai.picks.repository import (
+    SuggestionDetail,
+    fetch_suggestion_by_id,
 )
-from mediaman.services.media_meta.item_enrichment import tidy_summary
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.ai.picks.taste import disliked_titles
+from mediaman.domain.ai.picks.user_picks import fetch_pick
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.item_enrichment import tidy_summary
+from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
     PlexError,
     is_in_libraries,
 )
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.recommendations.reasons import pick_why
-from mediaman.services.openai.recommendations.repository import (
-    SuggestionDetail,
-    fetch_suggestion_by_id,
-)
-from mediaman.services.openai.recommendations.taste import disliked_titles
-from mediaman.services.openai.recommendations.user_picks import fetch_pick
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.title_path import title_path
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import get_progress, show_progress

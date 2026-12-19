@@ -26,7 +26,7 @@ import os
 import re
 from datetime import datetime
 
-from mediaman.services.rate_limit.ip_resolver import trusts_every_address
+from mediaman.platform.rate_limit.ip_resolver import trusts_every_address
 
 logger = logging.getLogger(__name__)
 

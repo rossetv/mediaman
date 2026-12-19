@@ -7,19 +7,19 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
-from mediaman.core.audit import security_event
-from mediaman.db import get_db
-from mediaman.services.rate_limit import get_client_ip
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.reauth import revoke_all_reauth_for, revoke_reauth
-from mediaman.web.auth.session_store import (
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.reauth import revoke_all_reauth_for, revoke_reauth
+from mediaman.domain.auth.session_store import (
     create_session,
     destroy_all_sessions_for,
     end_other_session,
     list_sessions_for,
     remembered_until,
 )
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import get_client_ip
+from mediaman.shared.audit import security_event
 from mediaman.web.cookies import (
     is_request_secure,
     read_session_token,

@@ -8,11 +8,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import build as arr_build
-from mediaman.services.arr.finding_copy import finding_seasons
-from mediaman.services.arr.seasons import ShowSeasons, is_refused_start, is_still_to_air
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.acquisition import build as arr_build
+from mediaman.domain.acquisition.finding_copy import finding_seasons
+from mediaman.domain.acquisition.seasons import ShowSeasons, is_refused_start, is_still_to_air
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.library import catalog
 from mediaman.web.repository.season_requests import (
     ShowIds,
     library_seasons,

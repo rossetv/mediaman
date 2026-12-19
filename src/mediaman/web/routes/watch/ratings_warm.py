@@ -11,8 +11,8 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import timedelta
 from typing import Any
 
-from mediaman.core.time import now_utc
-from mediaman.services.media_meta.omdb import get_omdb_key, is_key_refused, lookup_ratings
+from mediaman.domain.library.metadata.omdb import get_omdb_key, is_key_refused, lookup_ratings
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.search import fetch_ratings_cache, upsert_ratings_cache
 from mediaman.web.repository.seen_titles import TitleKey
 

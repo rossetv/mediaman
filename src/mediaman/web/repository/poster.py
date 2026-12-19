@@ -32,7 +32,7 @@ class StoredPlexCredentials:
 
     ``token_ciphertext`` is the on-disk value, which may be plaintext
     (``encrypted=False``) or AES-GCM ciphertext (``encrypted=True``).
-    The caller decrypts via ``mediaman.crypto.decrypt_value`` with the
+    The caller decrypts via ``mediaman.platform.crypto.decrypt_value`` with the
     appropriate per-key AAD.
     """
 

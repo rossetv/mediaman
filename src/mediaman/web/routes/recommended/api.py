@@ -11,31 +11,31 @@ import requests
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.audit import log_audit
-from mediaman.core.time import now_iso, now_utc
-from mediaman.db import get_db
-from mediaman.services import watch_catalog
-from mediaman.services.arr.add_outcome import movie_add_landed, series_add_landed
-from mediaman.services.arr.base import ArrError, SeasonsNotListed
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.arr.state import (
+from mediaman.domain.acquisition.add_outcome import movie_add_landed, series_add_landed
+from mediaman.domain.acquisition.base import ArrError, SeasonsNotListed
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.acquisition.state import (
     add_or_remonitor_movie,
     is_series_already_tracked,
     radarr_holds_movie,
     sonarr_tracks_series,
 )
-from mediaman.services.downloads import requested
-from mediaman.services.downloads.notifications import record_download_notification
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.openai.recommendations import user_picks
-from mediaman.services.openai.recommendations.repository import (
+from mediaman.domain.ai.picks import user_picks
+from mediaman.domain.ai.picks.repository import (
     SuggestionDetail,
     fetch_suggestion_by_id,
     mark_downloaded,
 )
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_email
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_email
+from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.audit import log_audit
+from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download.confirm import drop_arr_cache

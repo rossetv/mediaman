@@ -12,11 +12,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from mediaman.core.format import ensure_tz
-from mediaman.core.time import parse_iso_utc
-from mediaman.db import write_transaction
-from mediaman.services.last_active import mark_active
-from mediaman.services.openai.recommendations.plays import record_play
+from mediaman.domain.ai.picks.plays import record_play
+from mediaman.domain.library.activity.last_active import mark_active
+from mediaman.platform.db import write_transaction
+from mediaman.shared.format import ensure_tz
+from mediaman.shared.time import parse_iso_utc
 
 # Fraction of the duration past which an item counts as watched, or its credits' start if earlier.
 WATCHED_FRACTION = 0.9

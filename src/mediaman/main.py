@@ -1,8 +1,8 @@
 """Mediaman application entry point.
 
-Thin CLI wrapper around mediaman.app_factory. All application
+Thin CLI wrapper around mediaman.app. All application
 logic — ``create_app()``, ``lifespan()``, and the bootstrap helpers —
-lives in ``app_factory`` so this module stays a slim entry point that
+lives in ``app`` so this module stays a slim entry point that
 uvicorn and the ``mediaman`` console script target.
 """
 
@@ -14,10 +14,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from mediaman.app_factory import create_app
+from mediaman.app import create_app
 from mediaman.bootstrap.validators import enforce_single_worker, sanitise_trusted_proxies
 from mediaman.config import ConfigError, load_config
-from mediaman.db.connection import SchemaTooOldError, check_schema_version
+from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ _GIL_SWITCH_INTERVAL_SECONDS = 0.0005
 def cli_main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "create-user":
         sys.argv = sys.argv[1:]
-        from mediaman.web.auth.cli import create_user_cli
+        from mediaman.domain.auth.cli import create_user_cli
 
         create_user_cli()
         return

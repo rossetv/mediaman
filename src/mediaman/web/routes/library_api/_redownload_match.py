@@ -6,7 +6,7 @@ to avoid an import cycle with .redownload.
 
 from __future__ import annotations
 
-from mediaman.services.infra import SafeHTTPError
+from mediaman.platform.http import SafeHTTPError
 
 
 class AddRefused(Exception):

@@ -24,9 +24,8 @@ from pydantic import (
 )
 
 from mediaman.bootstrap.validators import validate_scan_day, validate_scan_time
-from mediaman.scanner.runner import DAY_SETTING_RANGES
-from mediaman.services.ai.budget import HIGHEST as AI_BUDGET_HIGHEST
-from mediaman.services.ai.models import (
+from mediaman.domain.ai.budget import HIGHEST as AI_BUDGET_HIGHEST
+from mediaman.domain.ai.models import (
     ANTHROPIC,
     ANTHROPIC_MODELS,
     EFFORT_LEVELS,
@@ -34,11 +33,12 @@ from mediaman.services.ai.models import (
     OPENAI_MODELS,
     current_model,
 )
-from mediaman.services.ai.options import OPTIONS as AI_OPTIONS
-from mediaman.services.ai.options import PICKS_EVERY_DAYS
-from mediaman.services.infra.url_safety import AWS_REGION_PATTERN
-from mediaman.services.mail.ses import ACCESS_KEY_ID_RE
-from mediaman.services.mail.smtp import SMTP_HOST_RE
+from mediaman.domain.ai.options import OPTIONS as AI_OPTIONS
+from mediaman.domain.ai.options import PICKS_EVERY_DAYS
+from mediaman.domain.library.scanner.runner import DAY_SETTING_RANGES
+from mediaman.domain.mail.ses import ACCESS_KEY_ID_RE
+from mediaman.domain.mail.smtp import SMTP_HOST_RE
+from mediaman.platform.http.url_safety import AWS_REGION_PATTERN
 from mediaman.web.repository.search_assist import DAILY_LIMITS
 
 from ._common import (
@@ -426,7 +426,7 @@ class SettingsUpdate(BaseModel):
         if v and v.strip():
             from email.utils import parseaddr
 
-            from mediaman.core.email_validation import validate_email_address
+            from mediaman.shared.email_validation import validate_email_address
 
             try:
                 validate_email_address(parseaddr(v)[1])

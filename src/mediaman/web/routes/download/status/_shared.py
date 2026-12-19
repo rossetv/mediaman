@@ -4,7 +4,7 @@ the database.
 
 from __future__ import annotations
 
-from mediaman.core.format import minutes_left, time_left, timeleft_seconds
+from mediaman.shared.format import minutes_left, time_left, timeleft_seconds
 
 
 def _timeleft_minutes(timeleft: object) -> int | None:

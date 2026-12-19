@@ -13,16 +13,16 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import answer_within
-from mediaman.services.arr.state import ACTION_QUEUED
-from mediaman.services.infra import get_bool_setting
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.recommendations import user_picks
-from mediaman.services.openai.recommendations.taste_portrait import updating_by
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.acquisition import answer_within
+from mediaman.domain.acquisition.state import ACTION_QUEUED
+from mediaman.domain.ai.picks import user_picks
+from mediaman.domain.ai.picks.taste_portrait import updating_by
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db
+from mediaman.shared.settings_reader import get_bool_setting
+from mediaman.shared.time import now_utc
 from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.recommended import (

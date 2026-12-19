@@ -8,10 +8,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from starlette.responses import Response
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services.ai.budget import dismiss_notice
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.domain.ai.budget import dismiss_notice
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.platform.db import get_db
+from mediaman.shared.time import now_utc
 from mediaman.web.responses import respond_ok
 
 router = APIRouter()

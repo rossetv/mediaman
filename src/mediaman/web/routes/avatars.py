@@ -13,11 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
-from mediaman.db import get_db
-from mediaman.services.avatars import drawn, files, photo
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.avatars import drawn, files, photo
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.repository import avatars
 from mediaman.web.repository.tv import shares_a_tv
 from mediaman.web.responses import respond_err, respond_ok

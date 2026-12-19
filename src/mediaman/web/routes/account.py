@@ -10,15 +10,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.core.format import format_day_month
-from mediaman.services.avatars import drawn
-from mediaman.services.mail.choices import Choices, user_choices
-from mediaman.services.plex_link import sync
-from mediaman.web.auth.email_change import cancel_email_change, pending_email_of
-from mediaman.web.auth.middleware import resolve_page_session
-from mediaman.web.auth.password_hash import get_user_email
-from mediaman.web.auth.password_hash._change_password import password_changed_at
-from mediaman.web.auth.reauth import reauth_seconds_left
+from mediaman.domain.auth.email_change import cancel_email_change, pending_email_of
+from mediaman.domain.auth.middleware import resolve_page_session
+from mediaman.domain.auth.password_hash import get_user_email
+from mediaman.domain.auth.password_hash._change_password import password_changed_at
+from mediaman.domain.auth.reauth import reauth_seconds_left
+from mediaman.domain.avatars import drawn
+from mediaman.domain.library.plex_link import sync
+from mediaman.domain.mail.choices import Choices, user_choices
+from mediaman.shared.format import format_day_month
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import search_assist as assist_repo

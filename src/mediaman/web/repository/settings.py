@@ -7,7 +7,7 @@ which means the encrypt-on-write / decrypt-on-read dance happens at the
 storage boundary as required.
 
 The scanner has its own reader at
-`mediaman.scanner.repository.settings` for the narrow keys it
+`mediaman.domain.library.scanner.repository.settings` for the narrow keys it
 consumes — that module deliberately stays small. This module is the
 counterpart for the settings UI, which writes the full key set and
 reads it back with secrets decrypted.
@@ -24,8 +24,8 @@ from typing import TypedDict
 
 from cryptography.exceptions import InvalidTag
 
-from mediaman.crypto import CryptoInputError, decrypt_value, encrypt_value
-from mediaman.services.infra import ConfigDecryptError
+from mediaman.platform.crypto import CryptoInputError, decrypt_value, encrypt_value
+from mediaman.shared.settings_reader import ConfigDecryptError
 
 #: Sentinel value displayed in the UI and sent back when a secret field is
 #: unchanged — never persisted to the database.
@@ -139,7 +139,7 @@ def load_settings(
 
 
 class _AuditKwargs(TypedDict, total=False):
-    """Keyword arguments forwarded to `mediaman.core.audit.security_event_or_raise`."""
+    """Keyword arguments forwarded to `mediaman.shared.audit.security_event_or_raise`."""
 
     event: str
     actor: str
@@ -168,7 +168,7 @@ def write_settings(
     settings write back — if the audit insert fails, the entire write rolls back.
 
     The shape of *audit* mirrors the keyword arguments of
-    `mediaman.core.audit.security_event_or_raise` (``event``, ``actor``,
+    `mediaman.shared.audit.security_event_or_raise` (``event``, ``actor``,
     ``ip``, ``detail``).
 
     Behaviour for each known key:
@@ -222,6 +222,6 @@ def write_settings(
                     (key, str_value, now),
                 )
         if audit is not None:
-            from mediaman.core.audit import security_event_or_raise
+            from mediaman.shared.audit import security_event_or_raise
 
             security_event_or_raise(conn, **audit)

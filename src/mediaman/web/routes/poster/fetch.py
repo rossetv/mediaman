@@ -26,18 +26,18 @@ import requests
 from fastapi.responses import Response
 
 from mediaman.config import Config
-from mediaman.core.format import log_snippet
-from mediaman.crypto import decrypt_value
-from mediaman.services.arr import ArrError
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.downloads.download_format import extract_poster_url
-from mediaman.services.infra import (
+from mediaman.domain.acquisition import ArrError
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.downloads.format import extract_poster_url
+from mediaman.platform.crypto import decrypt_value
+from mediaman.platform.http import (
     SafeHTTPClient,
     SafeHTTPError,
     allowed_outbound_hosts,
     is_safe_outbound_url,
     no_answer,
 )
+from mediaman.shared.format import log_snippet
 from mediaman.web.repository.poster import PosterArrIds, fetch_arr_ids, fetch_plex_credentials
 from mediaman.web.routes.poster.cache import ALLOWED_IMAGE_MIMES
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from mediaman.services.mail.choices import WEEKLY_SQL
+from mediaman.domain.mail.choices import WEEKLY_SQL
 
 
 def find_user_by_email(conn: sqlite3.Connection, email: str) -> str | None:

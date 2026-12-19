@@ -16,8 +16,8 @@ import sqlite3
 import threading
 import time
 
-from mediaman.core.time import now_iso as _now_iso
-from mediaman.crypto.tokens import DownloadTokenPayload
+from mediaman.platform.crypto.tokens import DownloadTokenPayload
+from mediaman.shared.time import now_iso as _now_iso
 from mediaman.web.repository.download import (
     claim_download_token,
     download_token_claimed,
@@ -56,7 +56,7 @@ def _get_db_or_none() -> sqlite3.Connection | None:
     fall back to memory-only mode).
     """
     try:
-        from mediaman.db import get_db
+        from mediaman.platform.db import get_db
     except ImportError:
         return None
     try:

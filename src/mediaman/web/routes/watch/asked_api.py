@@ -15,12 +15,9 @@ from typing import Any, Literal, cast, get_args
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc, parse_iso_strict_utc, parse_iso_utc
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import answer_within
-from mediaman.services.arr._types import RadarrMovie, SonarrSeries
-from mediaman.services.arr.state import (
+from mediaman.domain.acquisition import answer_within
+from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
+from mediaman.domain.acquisition.state import (
     ACTION_DOWNLOADING,
     ACTION_IN_LIBRARY,
     ACTION_NEEDS_ATTENTION,
@@ -30,10 +27,13 @@ from mediaman.services.arr.state import (
     series_still_to_air,
     waits_its_turn,
 )
-from mediaman.services.downloads.download_format import extract_poster_url, next_movie_release
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.downloads.format import extract_poster_url, next_movie_release
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.time import now_utc, parse_iso_strict_utc, parse_iso_utc
 from mediaman.web.repository import asked
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import TitleKey, person_marks

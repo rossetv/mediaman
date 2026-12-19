@@ -13,19 +13,6 @@ from typing import TYPE_CHECKING
 
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
-from mediaman.web.middleware.compress import CompressMiddleware
-from mediaman.web.middleware.csrf import CSRFOriginMiddleware
-from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
-from mediaman.web.middleware.known_device import KnownDeviceMiddleware
-from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMiddleware
-from mediaman.web.middleware.obscure_405 import Obscure405Middleware
-from mediaman.web.middleware.request_timing import RequestTimingMiddleware
-from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
-from mediaman.web.middleware.strict_session_cookie import StrictSessionCookieMiddleware
-from mediaman.web.middleware.tv_browser import TvBrowserMiddleware
-from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
-
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
@@ -69,6 +56,19 @@ def _parse_allowed_hosts(raw: str | None) -> list[str]:
 
 
 def register_security_middleware(app: FastAPI) -> None:
+    from mediaman.web.middleware.body_size import BodySizeLimitMiddleware
+    from mediaman.web.middleware.compress import CompressMiddleware
+    from mediaman.web.middleware.csrf import CSRFOriginMiddleware
+    from mediaman.web.middleware.force_password_change import ForcePasswordChangeMiddleware
+    from mediaman.web.middleware.known_device import KnownDeviceMiddleware
+    from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMiddleware
+    from mediaman.web.middleware.obscure_405 import Obscure405Middleware
+    from mediaman.web.middleware.request_timing import RequestTimingMiddleware
+    from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
+    from mediaman.web.middleware.strict_session_cookie import StrictSessionCookieMiddleware
+    from mediaman.web.middleware.tv_browser import TvBrowserMiddleware
+    from mediaman.web.middleware.viewer_guard import ViewerGuardMiddleware
+
     # Order matters: add_middleware is LIFO — the last call added is the
     # outermost middleware.  Execution order (outermost → innermost):
     #   RequestTiming: times the whole answer, refusals by the others included.

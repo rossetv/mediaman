@@ -12,7 +12,7 @@ from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from mediaman.services.watch_catalog import folder_year
+from mediaman.domain.library.catalog import folder_year
 
 STRONG_NO = -2
 

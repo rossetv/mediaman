@@ -11,17 +11,17 @@ import threading
 from fastapi import APIRouter, Depends, Request
 from starlette.responses import Response
 
-from mediaman.db import get_db
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.plex_stream import StreamGone, get_stream_manager
-from mediaman.services.media_meta.plex_watch import (
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library.metadata.plex_stream import StreamGone, get_stream_manager
+from mediaman.domain.library.metadata.plex_watch import (
     PlexError,
     PlexItemNotFound,
     PlexUnavailable,
     sized_image_path,
 )
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.poster.fetch import unreachable_response
 from mediaman.web.routes.watch.pages import open_plex

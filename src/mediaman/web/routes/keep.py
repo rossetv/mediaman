@@ -16,12 +16,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.core.format import normalise_media_type
-from mediaman.core.title_path import title_path
-from mediaman.crypto import sign_poster_url, validate_keep_token
-from mediaman.db import get_db
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth.middleware import get_current_admin, get_optional_user_from_token
+from mediaman.domain.auth.middleware import get_current_admin, get_optional_user_from_token
+from mediaman.platform.crypto import sign_poster_url, validate_keep_token
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.format import normalise_media_type
+from mediaman.shared.title_path import title_path
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.library_query import title_ref

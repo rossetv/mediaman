@@ -1,6 +1,6 @@
 """What the storage meter and the panel's Storage tab show, and the notices over them.
 
-Figures come from `mediaman.services.eviction.line`, so the meter, the panel, Settings and
+Figures come from `mediaman.domain.eviction.line`, so the meter, the panel, Settings and
 self-care all say the same Available. Reads of the database live in
 `mediaman.web.repository.dashboard`.
 """
@@ -16,26 +16,26 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from mediaman.core.format import format_bytes
-from mediaman.services.activity import SAMPLER
-from mediaman.services.activity.sources import PlexSession
-from mediaman.services.eviction.config import (
+from mediaman.domain.eviction.config import (
     EvictionConfig,
     arr_is_configured,
     read_eviction_config,
 )
-from mediaman.services.eviction.disks import (
+from mediaman.domain.eviction.disks import (
     LibraryDisk,
     disk_name,
     libraries_without_folder,
     library_disks,
 )
-from mediaman.services.eviction.line import GB, KINDS, Candidate, DiskFigures, Storage, available
-from mediaman.services.eviction.playing import playing_now
-from mediaman.services.infra import get_aggregate_disk_usage
-from mediaman.services.infra import get_media_path as _get_media_path
-from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.infra.storage.disk_reads import media_root_reads
+from mediaman.domain.eviction.line import GB, KINDS, Candidate, DiskFigures, Storage, available
+from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.library.activity import SAMPLER
+from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.platform.storage import get_aggregate_disk_usage
+from mediaman.platform.storage.disk_reads import media_root_reads
+from mediaman.shared.format import format_bytes
+from mediaman.shared.settings_reader import get_media_path as _get_media_path
+from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.repository.dashboard import (
     NoticeRow,
     fetch_deletions_called_off,

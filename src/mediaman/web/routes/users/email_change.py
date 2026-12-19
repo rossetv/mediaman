@@ -15,18 +15,18 @@ from fastapi import APIRouter, BackgroundTasks, Form, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from mediaman.crypto import (
+from mediaman.domain.auth.email_change import PendingChange, confirm_email_change, link_waiting
+from mediaman.domain.mail.email_change import send_changed_notice, send_confirm_link
+from mediaman.domain.mail.provider import load_mailer
+from mediaman.domain.mail.sending import MailSender
+from mediaman.platform.crypto import (
     EmailChangeTokenPayload,
     generate_email_change_token,
     validate_email_change_token,
 )
-from mediaman.db import get_db
-from mediaman.services.infra import get_string_setting
-from mediaman.services.mail.email_change import send_changed_notice, send_confirm_link
-from mediaman.services.mail.provider import load_mailer
-from mediaman.services.mail.sending import MailSender
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth.email_change import PendingChange, confirm_email_change, link_waiting
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.settings_reader import get_string_setting
 
 logger = logging.getLogger(__name__)
 

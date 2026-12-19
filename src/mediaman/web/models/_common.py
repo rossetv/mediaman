@@ -11,15 +11,15 @@ from __future__ import annotations
 
 import re
 
-# Action-type constants are canonical in mediaman.core.scheduled_action_kinds;
+# Action-type constants are canonical in mediaman.shared.scheduled_action_kinds;
 # re-exported here for importers of ``mediaman.web.models``.
-from mediaman.core.scheduled_action_kinds import (
+from mediaman.shared.scheduled_action_kinds import (
     ACTION_PROTECTED_FOREVER as ACTION_PROTECTED_FOREVER,
 )
-from mediaman.core.scheduled_action_kinds import (
+from mediaman.shared.scheduled_action_kinds import (
     ACTION_SCHEDULED_DELETION as ACTION_SCHEDULED_DELETION,
 )
-from mediaman.core.scheduled_action_kinds import (
+from mediaman.shared.scheduled_action_kinds import (
     ACTION_SNOOZED as ACTION_SNOOZED,
 )
 

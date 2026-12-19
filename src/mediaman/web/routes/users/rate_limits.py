@@ -37,7 +37,7 @@ import math
 
 from fastapi.responses import JSONResponse
 
-from mediaman.services.rate_limit import RateLimiter
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.responses import respond_err
 
 _USER_MGMT_LIMITER = RateLimiter(max_attempts=5, window_seconds=60, max_per_day=20, key="actor")

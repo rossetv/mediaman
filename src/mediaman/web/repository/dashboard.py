@@ -14,7 +14,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from mediaman.core.time import now_utc, parse_iso_utc
+from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository.watch_progress import set_aside_film_watches
 
 # The redownload index only needs the most-recent timestamp per title to

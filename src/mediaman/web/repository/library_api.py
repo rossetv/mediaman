@@ -17,17 +17,17 @@ import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.core.time import now_utc
-from mediaman.scanner.repository import (
+from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
     book_removed_files,
     is_protected,
     is_show_kept_pure,
 )
-from mediaman.services import watch_catalog
-from mediaman.services.downloads.notifications import record_download_notification
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.kept import KeepRow, fetch_keep, same_keep
 
 

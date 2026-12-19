@@ -8,9 +8,9 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Literal
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import DeletedMedia, redownload_tokens
-from mediaman.services.downloads.notifications import record_download_notification
+from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import DeletedMedia, redownload_tokens
 from mediaman.web.repository.watch_library import scanned_library_ids
 
 Refusal = Literal["leaving", "removed"]

@@ -16,7 +16,7 @@ from mediaman.bootstrap.validators import (
     validate_sync_interval,
 )
 from mediaman.config import Config
-from mediaman.scanner.scheduler import ScanSchedule
+from mediaman.domain.library.scanner.scheduler import ScanSchedule
 
 logger = logging.getLogger(__name__)
 
@@ -64,14 +64,14 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
     in are the bootstrap DB path (for the heartbeat) and the AES secret
     (forwarded to the scan runner so settings can be decrypted).
     """
-    from mediaman.db import (
+    from mediaman.domain.library.scanner.runner import run_scan_from_db, scan_end
+    from mediaman.platform.db import (
         finish_scan_run,
         get_db,
         heartbeat_scan_run,
         open_thread_connection,
         start_scan_run,
     )
-    from mediaman.scanner.runner import run_scan_from_db, scan_end
     from mediaman.web.repository.delete_intents import reconcile_before_scan
 
     db_conn = get_db()
@@ -122,8 +122,8 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
 
 
 def _run_library_sync_job(secret_key: str) -> None:
-    from mediaman.db import get_db
-    from mediaman.scanner.runner import run_library_sync
+    from mediaman.domain.library.scanner.runner import run_library_sync
+    from mediaman.platform.db import get_db
 
     db_conn = None
     try:
@@ -141,8 +141,8 @@ _EVICTION_WAITS_SECONDS = 600.0
 
 
 def _run_eviction_job(secret_key: str) -> None:
-    from mediaman.db import get_db
-    from mediaman.services.eviction.run import run_eviction
+    from mediaman.domain.eviction.run import run_eviction
+    from mediaman.platform.db import get_db
 
     db_conn = None
     try:
@@ -162,7 +162,7 @@ def _prepare_eviction_at_boot(conn: sqlite3.Connection) -> bool:
     eviction stopped on stays stopped until an admin checks it again.
     """
     try:
-        from mediaman.services.eviction.upgrade import run_upgrade
+        from mediaman.domain.eviction.upgrade import run_upgrade
 
         run_upgrade(conn)
     except Exception:  # rationale: cold-start; the web UI must come up to show what is wrong
@@ -185,7 +185,7 @@ def _recover_stuck_deletions_at_boot(conn: sqlite3.Connection) -> None:
     """
     global _stuck_deletion_failures
     try:
-        from mediaman.scanner.deletions import recover_stuck_deletions
+        from mediaman.domain.library.scanner.deletions import recover_stuck_deletions
 
         recover_stuck_deletions(conn, book=False)
         _stuck_deletion_failures = 0
@@ -212,7 +212,7 @@ def _read_scheduler_config(conn: sqlite3.Connection) -> ScanSchedule:
     bootstrap_scheduling's cold-start handler) rather than
     reaching APScheduler.
     """
-    from mediaman.services.infra import get_string_setting as _get_setting
+    from mediaman.shared.settings_reader import get_string_setting as _get_setting
 
     scan_day = validate_scan_day(_get_setting(conn, "scan_day", default="mon"))
     scan_time = _get_setting(conn, "scan_time", default="09:00")
@@ -264,7 +264,7 @@ def reschedule_scan_jobs(conn: sqlite3.Connection, db_path: str | None, secret_k
     False when no scheduler is running; raises ``ValueError`` when a stored
     value is malformed, leaving the current schedule in place.
     """
-    from mediaman.scanner import scheduler as sched
+    from mediaman.domain.library.scanner import scheduler as sched
 
     scan_callback, sync_callback = _build_scheduler_callbacks(db_path, secret_key)
     return sched.reschedule_scan_jobs(
@@ -273,7 +273,7 @@ def reschedule_scan_jobs(conn: sqlite3.Connection, db_path: str | None, secret_k
 
 
 def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
-    from mediaman.scanner.scheduler import start_scheduler
+    from mediaman.domain.library.scanner.scheduler import start_scheduler
 
     conn = app.state.db
     canary_ok = getattr(app.state, "canary_ok", False)  # fail-closed: unset → refuse to start
@@ -344,7 +344,7 @@ def bootstrap_scheduling(app: FastAPI, config: Config) -> bool:
 def shutdown_scheduling() -> None:
     """Stop the APScheduler jobs with a bounded wait.
 
-    Calls mediaman.scanner.scheduler.stop_scheduler from a worker
+    Calls mediaman.domain.library.scanner.scheduler.stop_scheduler from a worker
     thread and joins for at most _SHUTDOWN_TIMEOUT_SECONDS. The
     underlying call passes ``wait=False`` to APScheduler for fast
     shutdown of the scheduler thread itself, but jobs already executing
@@ -355,7 +355,7 @@ def shutdown_scheduling() -> None:
 
     Safe to call even when the scheduler was never started.
     """
-    from mediaman.scanner.scheduler import stop_scheduler
+    from mediaman.domain.library.scanner.scheduler import stop_scheduler
 
     done = threading.Event()
 

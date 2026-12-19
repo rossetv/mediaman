@@ -29,26 +29,31 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from starlette.responses import Response
 
-from mediaman.core.audit import security_event
-from mediaman.core.time import now_utc
-from mediaman.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
-from mediaman.db import close_db, get_db
-from mediaman.services.ai.call import key_state
-from mediaman.services.cast.tickets import TICKET_SECONDS
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta import plex_stream
-from mediaman.services.media_meta.plex_quality import ORIGINAL, Decodes, TvQuality
-from mediaman.services.media_meta.plex_stream import (
+from mediaman.domain.ai.call import key_state
+from mediaman.domain.auth import tv_viewer
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.middleware import get_current_admin, get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.auth.session_store import validate_session
+from mediaman.domain.auth.tv_viewer import Viewer, device_tv, device_viewer
+from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_quality import ORIGINAL, Decodes, TvQuality
+from mediaman.domain.library.metadata.plex_stream import (
     StreamGone,
     StreamInfo,
     StreamManager,
     StreamReplaced,
     get_stream_manager,
 )
-from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, PlexWatch, is_in_libraries
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.services.tv.codes import CODE_SECONDS, get_codes
-from mediaman.services.tv.players import (
+from mediaman.domain.library.metadata.plex_watch import (
+    PlexError,
+    PlexItem,
+    PlexWatch,
+    is_in_libraries,
+)
+from mediaman.domain.tv.cast.tickets import TICKET_SECONDS
+from mediaman.domain.tv.codes import CODE_SECONDS, get_codes
+from mediaman.domain.tv.players import (
     Broke,
     Choice,
     Claim,
@@ -63,12 +68,12 @@ from mediaman.services.tv.players import (
     TvOff,
     get_players,
 )
-from mediaman.web.auth import tv_viewer
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.middleware import get_current_admin, get_current_user
-from mediaman.web.auth.password_hash import get_user_role
-from mediaman.web.auth.session_store import validate_session
-from mediaman.web.auth.tv_viewer import Viewer, device_tv, device_viewer
+from mediaman.platform.crypto import generate_tv_resume_ticket, validate_tv_resume_ticket
+from mediaman.platform.db import close_db, get_db
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.audit import security_event
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository import avatars, track_choices
 from mediaman.web.repository import tv as repo

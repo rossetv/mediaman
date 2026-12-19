@@ -3,11 +3,11 @@
 Lives in ``web/`` because the decorator
 is inherently FastAPI-coupled: it extracts the ``Request`` object from the
 handler's arguments and calls ``mediaman.web.responses.respond_err`` to
-return a 429 JSON response.  Placing it in ``services/`` would break the
-rule that services may not import from ``web/``.
+return a 429 JSON response.  Placing it in ``platform/`` would break the
+rule that platform may not import from ``web/``.
 
 The non-FastAPI building blocks (``RateLimiter``,
-``get_client_ip``) remain in `mediaman.services.rate_limit` where they
+``get_client_ip``) remain in `mediaman.platform.rate_limit` where they
 can be used without any web-layer dependency.
 
 Wraps an endpoint function so that a limiter check runs before the
@@ -59,9 +59,9 @@ from typing import Any
 
 from fastapi import Request
 
-from mediaman.services.rate_limit.ip_resolver import get_client_ip
-from mediaman.services.rate_limit.limiters import RateLimiter
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.platform.rate_limit.ip_resolver import get_client_ip
+from mediaman.platform.rate_limit.limiters import RateLimiter
 from mediaman.web.responses import respond_err
 
 logger = logging.getLogger(__name__)
@@ -104,7 +104,7 @@ def rate_limit(
     """Decorate a FastAPI route handler with an inline rate-limit check.
 
     Args:
-        limiter: A `mediaman.services.rate_limit.limiters.RateLimiter`
+        limiter: A `mediaman.platform.rate_limit.limiters.RateLimiter`
                  instance to check before calling the handler.
         key:     ``"actor"`` (default) — keyed on the signed-in person: the
                  ``username`` parameter (``Depends(get_current_user)``) or,

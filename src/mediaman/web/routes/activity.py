@@ -8,10 +8,10 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.db import get_db
-from mediaman.services.activity import SAMPLER, history, live_payload
-from mediaman.services.activity.sampler import LIVE_EVERY, LIVE_SECONDS
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.library.activity import SAMPLER, history, live_payload
+from mediaman.domain.library.activity.sampler import LIVE_EVERY, LIVE_SECONDS
+from mediaman.platform.db import get_db
 from mediaman.web.responses import respond_err
 
 router = APIRouter()

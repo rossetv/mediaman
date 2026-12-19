@@ -10,9 +10,15 @@ from fastapi.responses import JSONResponse
 from plexapi.exceptions import PlexApiException
 from starlette.responses import Response
 
-from mediaman.core.audit import security_event
-from mediaman.core.time import now_utc, parse_iso_utc
-from mediaman.db import (
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.library.metadata._plex_session import _scrub_plex_token
+from mediaman.domain.library.scanner.runner import (
+    SCAN_EARLIER_REASONS,
+    SCAN_FAILURE_REASONS,
+    plex_failure,
+)
+from mediaman.platform.db import (
     finish_scan_run,
     get_db,
     heartbeat_scan_run,
@@ -20,15 +26,14 @@ from mediaman.db import (
     open_thread_connection,
     start_scan_run,
 )
-from mediaman.scanner.runner import SCAN_EARLIER_REASONS, SCAN_FAILURE_REASONS, plex_failure
-from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
-from mediaman.services.media_meta._plex_session import _scrub_plex_token
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.services.rate_limit.instances import (
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.platform.rate_limit.instances import (
     SCAN_TRIGGER_LIMITER as _SCAN_TRIGGER_LIMITER,
 )
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.shared.audit import security_event
+from mediaman.shared.settings_reader import ConfigDecryptError
+from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.repository.delete_intents import reconcile_before_scan
 from mediaman.web.responses import respond_err, respond_ok
@@ -105,7 +110,7 @@ def trigger_scan(
         thread_conn: sqlite3.Connection | None = None
         try:
             thread_conn = open_thread_connection(db_path)
-            from mediaman.scanner.runner import run_scan_from_db, scan_end
+            from mediaman.domain.library.scanner.runner import run_scan_from_db, scan_end
 
             reconcile_before_scan(thread_conn, secret_key)
             summary = run_scan_from_db(thread_conn, secret_key)
@@ -183,7 +188,7 @@ def _sync_failure_message(exc: Exception) -> str:
 
 @router.post("/api/library/sync")
 def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    from mediaman.scanner.runner import SyncBusy, run_library_sync
+    from mediaman.domain.library.scanner.runner import SyncBusy, run_library_sync
 
     if not _LIBRARY_SYNC_LIMITER.check(admin):
         logger.warning("library.sync_throttled user=%s", _sanitise_log_field(admin))

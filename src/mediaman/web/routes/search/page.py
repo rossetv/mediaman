@@ -14,12 +14,12 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.responses import Response
 
-from mediaman.db import get_db
-from mediaman.services import watch_catalog
-from mediaman.services.arr import answer_within
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_user, resolve_page_session
+from mediaman.domain.acquisition import answer_within
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_user, resolve_page_session
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.watch.pages import watch_shell

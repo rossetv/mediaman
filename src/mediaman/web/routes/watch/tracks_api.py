@@ -15,18 +15,18 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from starlette.responses import Response
 
-from mediaman.db import get_db
-from mediaman.services.cast.tracks import (
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItem, is_in_libraries
+from mediaman.domain.tv.cast.tracks import (
     LANGUAGES,
     NATIVE_NAMES,
     Remembered,
     Track,
     normalise_language,
 )
-from mediaman.services.media_meta import plex_stream
-from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, is_in_libraries
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import track_choices
 from mediaman.web.repository.track_choices import Defaults

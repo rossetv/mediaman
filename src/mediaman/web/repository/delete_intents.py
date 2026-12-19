@@ -6,7 +6,7 @@ at startup and before each scan.  The internal helpers here
 (`_record_delete_intent`, `_complete_delete_intent`,
 `_fail_delete_intent`) are used directly by the route layer in
 `mediaman.web.routes.library_api`; the startup reconciler and its
-`build_verify_gone` check are wired in `mediaman.app_factory`.
+`build_verify_gone` check are wired in `mediaman.app`.
 """
 
 from __future__ import annotations
@@ -17,12 +17,15 @@ import sqlite3
 from collections.abc import Callable
 from datetime import timedelta
 
-from mediaman.core.deleted_media import record_deleted_media
-from mediaman.core.time import now_utc
-from mediaman.scanner.repository import audit_lost_removals, read_delete_allowed_roots_setting
-from mediaman.services import watch_catalog
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.infra.storage.deletion import unavailable_folder
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.scanner.repository import (
+    audit_lost_removals,
+    read_delete_allowed_roots_setting,
+)
+from mediaman.platform.storage.deletion import unavailable_folder
+from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.library_api import _parse_tracked_files
 
 logger = logging.getLogger(__name__)
@@ -94,7 +97,7 @@ def _fail_delete_intent(
     never books the item as deleted: the Arr did not confirm it gone, so the
     media row and its scheduled actions stay for the operator to retry.
     """
-    from mediaman.core.audit import log_audit
+    from mediaman.shared.audit import log_audit
 
     with conn:
         closed = conn.execute(
@@ -219,7 +222,7 @@ def _reconcile_one_intent(
     delete_roots: list[str] | None = None,
 ) -> bool:
     """Reconcile a single pending intent.  Returns ``True`` on resolution."""
-    from mediaman.core.audit import log_audit
+    from mediaman.shared.audit import log_audit
 
     intent_id = intent["id"]
     media_item_id = intent["media_item_id"]

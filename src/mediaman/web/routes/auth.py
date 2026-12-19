@@ -11,33 +11,33 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.core.audit import security_event
-from mediaman.db import get_db
-from mediaman.services.cast.tickets import get_ticket_store
-from mediaman.services.rate_limit import (
-    RateLimiter,
-    get_client_ip,
-)
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.known_device import known_device, set_known_device
-from mediaman.web.auth.middleware import LANDING_PATH, get_optional_user_from_token
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.known_device import known_device, set_known_device
+from mediaman.domain.auth.middleware import LANDING_PATH, get_optional_user_from_token
+from mediaman.domain.auth.password_hash import (
     account_name,
     authenticate,
     set_must_change_password,
     user_must_change_password,
 )
-from mediaman.web.auth.password_policy import is_strong
-from mediaman.web.auth.reauth import grant_recent_reauth
-from mediaman.web.auth.return_path import safe_return_path
-from mediaman.web.auth.session_store import (
+from mediaman.domain.auth.password_policy import is_strong
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.return_path import safe_return_path
+from mediaman.domain.auth.session_store import (
     create_session,
     destroy_session,
     keep_signed_in,
     remembered_until,
     validate_session,
 )
+from mediaman.domain.tv.cast.tickets import get_ticket_store
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import (
+    RateLimiter,
+    get_client_ip,
+)
+from mediaman.shared.audit import security_event
 from mediaman.web.cookies import (
     clear_session_cookie,
     is_request_secure,
@@ -59,7 +59,7 @@ router = APIRouter()
 # the whole pool.  A 300-second window keeps the bucket large enough that
 # real users with fat-finger typos still get through while a credential-
 # stuffing burst from one network gets shut down within the first few
-# tries.  Per-actor lockout (see mediaman.web.auth.login_lockout)
+# tries.  Per-actor lockout (see mediaman.domain.auth.login_lockout)
 # handles slow grinding distinct from this fast-burst defence.
 #
 # CAPTCHA-after-N-failures gate (out of scope here): a follow-up could

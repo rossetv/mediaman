@@ -23,9 +23,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Match
 
-from mediaman.db import get_db
-from mediaman.web.auth.middleware import LANDING_PATH, resolve_cached_session
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.auth.middleware import LANDING_PATH, resolve_cached_session
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.platform.db import get_db
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 

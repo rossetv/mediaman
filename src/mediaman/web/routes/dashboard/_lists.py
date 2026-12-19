@@ -7,17 +7,17 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from mediaman.core.deleted_media import (
+from mediaman.domain.eviction.config import EvictionConfig
+from mediaman.domain.eviction.disks import library_disks
+from mediaman.domain.eviction.line import Candidate, DiskFigures, Storage
+from mediaman.shared.deleted_media import (
     DeletedMedia,
     redownload_tokens,
     was_redownloaded_after,
 )
-from mediaman.core.format import format_bytes, normalise_media_type
-from mediaman.core.time import now_utc, parse_iso_utc
-from mediaman.services.eviction.config import EvictionConfig
-from mediaman.services.eviction.disks import library_disks
-from mediaman.services.eviction.line import Candidate, DiskFigures, Storage
-from mediaman.services.infra import get_string_setting
+from mediaman.shared.format import format_bytes, normalise_media_type
+from mediaman.shared.settings_reader import get_string_setting
+from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository.dashboard import (
     EvictedRow,
     NoticeRow,

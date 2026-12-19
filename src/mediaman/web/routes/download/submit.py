@@ -18,18 +18,10 @@ import requests
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.audit import log_audit
-from mediaman.core.deleted_media import DeletedMedia, fill_show_tvdb_id
-from mediaman.core.evicted import still_evicted
-from mediaman.core.format import mask_email
-from mediaman.core.time import now_utc
-from mediaman.crypto import generate_poll_token, validate_download_token
-from mediaman.crypto.tokens import DownloadTokenPayload
-from mediaman.db import get_db
-from mediaman.services.arr.add_outcome import movie_add_landed, series_add_landed
-from mediaman.services.arr.base import ArrClient, ArrError
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.arr.state import (
+from mediaman.domain.acquisition.add_outcome import movie_add_landed, series_add_landed
+from mediaman.domain.acquisition.base import ArrClient, ArrError
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.acquisition.state import (
     ACTION_QUEUED,
     ExistingMovieError,
     add_or_remonitor_movie,
@@ -40,15 +32,23 @@ from mediaman.services.arr.state import (
     sonarr_fetches_series,
     sonarr_tracks_series,
 )
-from mediaman.services.downloads import requested
-from mediaman.services.downloads.notifications import (
+from mediaman.domain.auth.middleware import get_optional_user_from_token
+from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.notifications import (
     record_download_notification,
     record_notification_on_its_way,
     remember_tvdb_id,
 )
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth.middleware import get_optional_user_from_token
+from mediaman.platform.crypto import generate_poll_token, validate_download_token
+from mediaman.platform.crypto.tokens import DownloadTokenPayload
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.audit import log_audit
+from mediaman.shared.deleted_media import DeletedMedia, fill_show_tvdb_id
+from mediaman.shared.evicted import still_evicted
+from mediaman.shared.format import mask_email
+from mediaman.shared.time import now_utc
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure

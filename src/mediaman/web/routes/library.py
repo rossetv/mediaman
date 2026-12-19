@@ -2,7 +2,7 @@
 
 The JSON API lives in mediaman.web.routes.library_api. Query helpers and shared constants
 live in mediaman.web.repository.library_query so library_api can import them without a
-peer-route import; this module re-exports them for external importers (tests, app_factory).
+peer-route import; this module re-exports them for external importers (tests, app).
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 from starlette.responses import Response
 
-from mediaman.web.auth.middleware import resolve_admin_page_session
+from mediaman.domain.auth.middleware import resolve_admin_page_session
 from mediaman.web.repository.library_query import (
     ALL_SEASON_TYPES as ALL_SEASON_TYPES,
 )

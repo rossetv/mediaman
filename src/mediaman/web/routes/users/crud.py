@@ -9,20 +9,15 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
-from mediaman.core.audit import security_event
-from mediaman.db import get_db
-from mediaman.services.mail.sending import MailSender
-from mediaman.services.plex_link import repository as plex_links
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.email_change import (
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.email_change import (
     cancel_email_change,
     pending_email_of,
     start_email_change,
 )
-from mediaman.web.auth.login_lockout import admin_unlock_with_audit
-from mediaman.web.auth.middleware import get_current_admin, get_current_user
-from mediaman.web.auth.password_hash import (
+from mediaman.domain.auth.login_lockout import admin_unlock_with_audit
+from mediaman.domain.auth.middleware import get_current_admin, get_current_user
+from mediaman.domain.auth.password_hash import (
     EmailTakenError,
     LastAdminError,
     UserExistsError,
@@ -37,10 +32,15 @@ from mediaman.web.auth.password_hash import (
     set_user_email,
     set_user_role,
 )
-from mediaman.web.auth.password_hash._user_crud import EmailRequiredError
-from mediaman.web.auth.password_policy import password_issues
-from mediaman.web.auth.reauth import has_recent_reauth
-from mediaman.web.auth.user_crud import find_username_by_user_id
+from mediaman.domain.auth.password_hash._user_crud import EmailRequiredError
+from mediaman.domain.auth.password_policy import password_issues
+from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.auth.user_crud import find_username_by_user_id
+from mediaman.domain.library.plex_link import repository as plex_links
+from mediaman.domain.mail.sending import MailSender
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.audit import security_event
 from mediaman.web.cookies import read_session_token
 from mediaman.web.models.users import CreateUserBody, UpdateEmailBody
 from mediaman.web.repository.avatars import avatar_urls

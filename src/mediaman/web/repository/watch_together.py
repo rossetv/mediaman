@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
-from mediaman.db import write_transaction
+from mediaman.platform.db import write_transaction
 from mediaman.web.repository.watch_progress import _utc_iso
 
 _PAIRED = "tvs.kind = 'page'"

@@ -23,23 +23,23 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 from urllib3.exceptions import NewConnectionError
 
-from mediaman.core.audit import log_audit
-from mediaman.core.format import timeleft_seconds
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services import watch_catalog
-from mediaman.services.arr import ArrError
-from mediaman.services.arr.base import ArrClient
-from mediaman.services.arr.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.services.arr.fetcher._base import clamp_progress
-from mediaman.services.arr.releases import Copy, copies_with
-from mediaman.services.cast.tracks import LANGUAGES, NATIVE_NAMES, Track
-from mediaman.services.downloads import requested
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.media_meta.plex_stream import get_stream_manager
-from mediaman.services.media_meta.plex_watch import PlexError, PlexItem, SubtitleFound
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.acquisition import ArrError
+from mediaman.domain.acquisition.base import ArrClient
+from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.acquisition.fetcher._base import clamp_progress
+from mediaman.domain.acquisition.releases import Copy, copies_with
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.downloads import requested
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.metadata.plex_stream import get_stream_manager
+from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItem, SubtitleFound
+from mediaman.domain.tv.cast.tracks import LANGUAGES, NATIVE_NAMES, Track
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.audit import log_audit
+from mediaman.shared.format import timeleft_seconds
+from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import language_copies, track_choices
 from mediaman.web.repository.language_copies import Asked

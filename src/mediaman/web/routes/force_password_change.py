@@ -19,15 +19,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.core.audit import security_event
-from mediaman.db import get_db
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import LANDING_PATH, resolve_page_session
-from mediaman.web.auth.password_hash import change_password
-from mediaman.web.auth.password_hash._change_password import change_lock, is_same_password
-from mediaman.web.auth.password_policy import password_issues, policy_summary
-from mediaman.web.auth.session_store import remembered_until
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import LANDING_PATH, resolve_page_session
+from mediaman.domain.auth.password_hash import change_password
+from mediaman.domain.auth.password_hash._change_password import change_lock, is_same_password
+from mediaman.domain.auth.password_policy import password_issues, policy_summary
+from mediaman.domain.auth.session_store import remembered_until
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.audit import security_event
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
 from mediaman.web.repository import tv as tvs
 from mediaman.web.routes.tv import end_plays_of
@@ -174,7 +174,7 @@ def _rotate_and_reissue(
         return None
     end_plays_of(username, unpaired=paired)
 
-    from mediaman.web.auth.session_store import (
+    from mediaman.domain.auth.session_store import (
         create_session,  # late import: test patches the owning module
     )
 

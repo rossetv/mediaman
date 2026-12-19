@@ -9,13 +9,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from mediaman.db import get_db
-from mediaman.services.eviction.config import read_eviction_config
-from mediaman.services.eviction.disks import library_disks
-from mediaman.services.eviction.run import allow_more_today, check_again
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_admin
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.eviction.disks import library_disks
+from mediaman.domain.eviction.run import allow_more_today, check_again
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.repository.dashboard import mark_upgrade_notice_seen
 from mediaman.web.responses import respond_err, respond_ok

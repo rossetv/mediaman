@@ -26,20 +26,21 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db, open_thread_connection
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.ai.budget import AIPaused, resumes, until_text
-from mediaman.services.ai.call import key_state, provider_name
-from mediaman.services.infra import disk_cache, get_bool_setting
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai import search_assist as ai
-from mediaman.services.openai.client import OpenAIUnavailable
-from mediaman.services.openai.recommendations.plays import marked_titles, person_plays
-from mediaman.services.openai.search_assist import tonight
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.ai import search as ai
+from mediaman.domain.ai.budget import AIPaused, resumes, until_text
+from mediaman.domain.ai.call import key_state, provider_name
+from mediaman.domain.ai.client import OpenAIUnavailable
+from mediaman.domain.ai.picks.plays import marked_titles, person_plays
+from mediaman.domain.ai.search import tonight
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db, open_thread_connection
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.settings_reader import get_bool_setting
+from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import search_assist as repo
 from mediaman.web.repository import watch_library as lib

@@ -34,39 +34,37 @@ from pydantic import Field
 from starlette.responses import Response
 
 from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_jobs
-from mediaman.core.audit import security_event
-from mediaman.core.time import now_iso
-from mediaman.db import get_db
-from mediaman.scanner.repository import read_delete_allowed_roots_setting
-from mediaman.services.ai import claude
-from mediaman.services.ai.call import PROVIDER_NAMES, get_provider
-from mediaman.services.ai.models import current_model
-from mediaman.services.arr.base import ArrError
-from mediaman.services.arr.build import build_plex_from_db
-from mediaman.services.infra import (
-    ConfigDecryptError,
-    SafeHTTPError,
-    SSRFRefused,
+from mediaman.domain.acquisition.base import ArrError
+from mediaman.domain.acquisition.build import build_plex_from_db
+from mediaman.domain.ai import claude
+from mediaman.domain.ai import client as openai_client
+from mediaman.domain.ai.call import PROVIDER_NAMES, get_provider
+from mediaman.domain.ai.models import current_model
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError, SSRFRefused
+from mediaman.platform.rate_limit import get_client_ip
+from mediaman.platform.rate_limit.instances import (
+    SETTINGS_AUTO_TEST_LIMITER as _SETTINGS_AUTO_TEST_LIMITER,
+)
+from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER as _SETTINGS_TEST_LIMITER
+from mediaman.platform.rate_limit.instances import (
+    SETTINGS_UNTICKETED_LIMITER as _SETTINGS_UNTICKETED_LIMITER,
+)
+from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER as _SETTINGS_WRITE_LIMITER
+from mediaman.platform.storage import (
     disk_usage_allowed_roots,
     path_within_delete_roots,
     resolve_safe_readonly_path,
 )
-from mediaman.services.infra.settings_reader import get_setting
-from mediaman.services.infra.storage._delete_roots import DeletionRefused, _validate_delete_roots
-from mediaman.services.infra.storage.disk_reads import DiskReads, settings_disk_reads
-from mediaman.services.openai import client as openai_client
-from mediaman.services.rate_limit import get_client_ip
-from mediaman.services.rate_limit.instances import (
-    SETTINGS_AUTO_TEST_LIMITER as _SETTINGS_AUTO_TEST_LIMITER,
-)
-from mediaman.services.rate_limit.instances import SETTINGS_TEST_LIMITER as _SETTINGS_TEST_LIMITER
-from mediaman.services.rate_limit.instances import (
-    SETTINGS_UNTICKETED_LIMITER as _SETTINGS_UNTICKETED_LIMITER,
-)
-from mediaman.services.rate_limit.instances import SETTINGS_WRITE_LIMITER as _SETTINGS_WRITE_LIMITER
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_admin
-from mediaman.web.auth.reauth import has_recent_reauth
+from mediaman.platform.storage._delete_roots import DeletionRefused, _validate_delete_roots
+from mediaman.platform.storage.disk_reads import DiskReads, settings_disk_reads
+from mediaman.shared.audit import security_event
+from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
+from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.models import SettingsUpdate
 from mediaman.web.repository.settings import (

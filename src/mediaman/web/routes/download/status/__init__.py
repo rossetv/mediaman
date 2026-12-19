@@ -17,29 +17,30 @@ import requests
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.crypto import generate_poll_token, validate_poll_token
-from mediaman.db import get_db
-from mediaman.services.arr import ArrError, answer_within
-from mediaman.services.arr.build import (
+from mediaman.domain.acquisition import ArrError, answer_within
+from mediaman.domain.acquisition.build import (
     build_nzbget_from_db,
     build_radarr_from_db,
     build_sonarr_from_db,
 )
-from mediaman.services.arr.finding_copy import fixing_words, is_finding_copy
-from mediaman.services.downloads.download_format import (
+from mediaman.domain.acquisition.finding_copy import fixing_words, is_finding_copy
+from mediaman.domain.auth.middleware import get_optional_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads.format import (
     attention_reason,
     build_item,
     map_queue_state,
 )
-from mediaman.services.downloads.download_format._types import DownloadItem
-from mediaman.services.downloads.download_queue.queue import parse_nzb_queue, time_left_for
-from mediaman.services.downloads.notifications import requested_tvdb_id
-from mediaman.services.downloads.nzbget import NzbgetError
-from mediaman.services.downloads.strip import WAITING_LINE
-from mediaman.services.infra import ConfigDecryptError, SafeHTTPError
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth.middleware import get_optional_user
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.domain.downloads.notifications import requested_tvdb_id
+from mediaman.domain.downloads.nzbget import NzbgetError
+from mediaman.domain.downloads.queue.queue import parse_nzb_queue, time_left_for
+from mediaman.domain.downloads.strip import WAITING_LINE
+from mediaman.platform.crypto import generate_poll_token, validate_poll_token
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_err
 from mediaman.web.routes._ids import TMDB_ID_MAX

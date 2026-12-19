@@ -11,21 +11,21 @@ from typing import Any, cast
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc, parse_iso_utc
-from mediaman.core.title_path import title_path
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import answer_within
-from mediaman.services.arr.fetcher._base import is_film_id
-from mediaman.services.arr.finding_copy import fixing_words
-from mediaman.services.arr.import_retry import stopped_words
-from mediaman.services.downloads import requested, strip
-from mediaman.services.downloads.download_queue import build_downloads_response
-from mediaman.services.downloads.download_queue.items import DownloadsResponse
-from mediaman.services.downloads.strip import Answer, Strip, StripItem
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.acquisition import answer_within
+from mediaman.domain.acquisition.fetcher._base import is_film_id
+from mediaman.domain.acquisition.finding_copy import fixing_words
+from mediaman.domain.acquisition.import_retry import stopped_words
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads import requested, strip
+from mediaman.domain.downloads.queue import build_downloads_response
+from mediaman.domain.downloads.queue.items import DownloadsResponse
+from mediaman.domain.downloads.strip import Answer, Strip, StripItem
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db
+from mediaman.shared.time import now_utc, parse_iso_utc
+from mediaman.shared.title_path import title_path
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok

@@ -1,5 +1,5 @@
 """Downloads: unified NZBGet + Radarr/Sonarr queue. Merging, matching and state mapping
-live under mediaman.services; the routes only authenticate and hand the result over as JSON.
+live under mediaman.domain; the routes only authenticate and hand the result over as JSON.
 The /downloads address leads to Downloading on Watch.
 """
 
@@ -18,28 +18,32 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from mediaman.core.time import now_utc, parse_iso_utc
-from mediaman.core.title_path import title_path
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.arr import answer_within
-from mediaman.services.arr.build import build_nzbget_from_db
-from mediaman.services.arr.fetcher._base import is_film_id
-from mediaman.services.arr.import_retry import try_again
-from mediaman.services.downloads import coming_up, requested, strip
-from mediaman.services.downloads.abandon import abandon_movie, abandon_seasons, abandon_series
-from mediaman.services.downloads.download_queue import (
+from mediaman.domain.acquisition import answer_within
+from mediaman.domain.acquisition.build import build_nzbget_from_db
+from mediaman.domain.acquisition.fetcher._base import is_film_id
+from mediaman.domain.acquisition.import_retry import try_again
+from mediaman.domain.auth.middleware import (
+    get_current_admin,
+    get_current_user,
+    resolve_page_session,
+)
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.downloads import coming_up, requested, strip
+from mediaman.domain.downloads.abandon import abandon_movie, abandon_seasons, abandon_series
+from mediaman.domain.downloads.nzbget import NzbgetError
+from mediaman.domain.downloads.queue import (
     VIEWER_OUTAGE,
     build_downloads_response,
     downloads_subtitle,
 )
-from mediaman.services.downloads.download_queue.items import DownloadsResponse
-from mediaman.services.downloads.nzbget import NzbgetError
-from mediaman.services.infra import SafeHTTPError
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.services.watch_catalog import tmdb_image_url
-from mediaman.web.auth.middleware import get_current_admin, get_current_user, resolve_page_session
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.downloads.queue.items import DownloadsResponse
+from mediaman.domain.library import catalog
+from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.time import now_utc, parse_iso_utc
+from mediaman.shared.title_path import title_path
 from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.responses import respond_failure
 from mediaman.web.routes.download import drop_arr_cache

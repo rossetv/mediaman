@@ -12,9 +12,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.db import get_db
-from mediaman.services.infra import get_string_setting
-from mediaman.web.auth.middleware import resolve_page_session
+from mediaman.domain.auth.middleware import resolve_page_session
+from mediaman.platform.db import get_db
+from mediaman.shared.settings_reader import get_string_setting
 
 router = APIRouter()
 

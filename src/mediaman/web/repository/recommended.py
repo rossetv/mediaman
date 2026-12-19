@@ -7,13 +7,13 @@ from collections import OrderedDict
 from collections.abc import Container, Mapping
 from datetime import date
 
-from mediaman.services.openai.recommendations.user_picks import (
+from mediaman.domain.ai.picks.user_picks import (
     PICKS_LAST,
     POOL,
     fetch_picks,
     pool_of,
 )
-from mediaman.services.watch_catalog import normalise_title
+from mediaman.domain.library.catalog import normalise_title
 from mediaman.web.repository.ratings import suggestible
 
 _SUGGESTIONS_COLS = (

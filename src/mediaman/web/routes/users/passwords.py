@@ -7,19 +7,19 @@ from collections.abc import Iterable
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.audit import security_event
-from mediaman.core.time import now_utc, parse_iso_strict_utc
-from mediaman.db import get_db
-from mediaman.services.rate_limit import get_client_ip
-from mediaman.web.auth._password_hash_helpers import _sanitise_log_field
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import change_password
-from mediaman.web.auth.password_hash._change_password import (
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import change_password
+from mediaman.domain.auth.password_hash._change_password import (
     ChangeLock,
     change_lock,
     is_same_password,
 )
-from mediaman.web.auth.session_store import create_session, list_sessions_for, remembered_until
+from mediaman.domain.auth.session_store import create_session, list_sessions_for, remembered_until
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import get_client_ip
+from mediaman.shared.audit import security_event
+from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
 from mediaman.web.models.users import ChangePasswordBody
 from mediaman.web.repository import tv as tvs
@@ -117,7 +117,7 @@ def api_change_password(
             rules=["same"],
         )
 
-    from mediaman.web.auth.password_policy import password_issues
+    from mediaman.domain.auth.password_policy import password_issues
 
     issues = password_issues(new_password, username=username)
     if issues:

@@ -1,8 +1,7 @@
 """Mediaman — media lifecycle management for Plex.
 
 Top-level package. Exposes ``__version__`` and acts as the import root for all
-sub-packages: ``scanner``, ``services``, ``web``, ``crypto``, ``db``, and
-``bootstrap``.
+sub-packages: ``bootstrap``, ``cli``, ``domain``, ``platform``, ``shared`` and ``web``.
 
 Allowed dependencies: ``importlib.metadata`` only — this module must import
 cleanly in any environment without pulling in third-party packages.

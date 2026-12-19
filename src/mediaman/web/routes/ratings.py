@@ -15,15 +15,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.infra import disk_cache
-from mediaman.services.media_meta.tmdb import TmdbClient
-from mediaman.services.openai.recommendations.repository import fetch_suggestion_by_id
-from mediaman.services.openai.recommendations.user_picks import fetch_pick
-from mediaman.services.rate_limit import RateLimiter
-from mediaman.web.auth.middleware import get_current_user
+from mediaman.domain.ai.picks.repository import fetch_suggestion_by_id
+from mediaman.domain.ai.picks.user_picks import fetch_pick
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.storage import disk_cache
+from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import ratings
 from mediaman.web.repository import watch_library as lib

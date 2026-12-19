@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from mediaman.db import write_transaction
+from mediaman.platform.db import write_transaction
 
 # Visits closer together than this are one sitting: a pick new at its start stays new to its end.
 VISIT_GAP = timedelta(minutes=30)

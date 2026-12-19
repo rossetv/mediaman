@@ -9,13 +9,13 @@ from typing import Annotated, Any, cast
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.core.time import now_utc
-from mediaman.db import get_db
-from mediaman.scanner.scheduler import bring_library_sync_forward
-from mediaman.services import watch_catalog as catalog
-from mediaman.services.eviction.config import read_eviction_config
-from mediaman.web.auth.middleware import get_current_user
-from mediaman.web.auth.password_hash import get_user_role
+from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
+from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.library import catalog
+from mediaman.domain.library.scanner.scheduler import bring_library_sync_forward
+from mediaman.platform.db import get_db
+from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.watch import all_titles

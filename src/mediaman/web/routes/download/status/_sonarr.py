@@ -8,11 +8,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from mediaman.core.format import format_bytes, timeleft_seconds
-from mediaman.services.arr._types import ArrQueueItem, SonarrSeries
-from mediaman.services.arr.fetcher._base import clamp_progress
-from mediaman.services.arr.state import series_ready
-from mediaman.services.downloads.download_format import (
+from mediaman.domain.acquisition._types import ArrQueueItem, SonarrSeries
+from mediaman.domain.acquisition.fetcher._base import clamp_progress
+from mediaman.domain.acquisition.state import series_ready
+from mediaman.domain.downloads.format import (
     attention_reason,
     build_episode_summary,
     build_item,
@@ -20,13 +19,14 @@ from mediaman.services.downloads.download_format import (
     map_queue_state,
     queue_attention,
 )
-from mediaman.services.downloads.download_format._types import DownloadItem
-from mediaman.services.downloads.download_queue import build_episode_dicts
+from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.domain.downloads.queue import build_episode_dicts
+from mediaman.shared.format import format_bytes, timeleft_seconds
 
 from ._shared import _eta, _safe_int
 
 if TYPE_CHECKING:
-    from mediaman.services.arr.base import ArrClient
+    from mediaman.domain.acquisition.base import ArrClient
 
 
 class _SonarrEpEntry(TypedDict):

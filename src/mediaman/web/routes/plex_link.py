@@ -15,13 +15,13 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from mediaman.core.audit import security_event
-from mediaman.db import get_db
-from mediaman.services.infra import get_string_setting
-from mediaman.services.infra.settings_reader import plex_is_configured
-from mediaman.services.media_meta.plex_watch import PlexError, PlexNotConfigured
-from mediaman.services.plex_link import repository, sync
-from mediaman.services.plex_link.attempts import (
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.middleware import get_current_admin, get_current_user
+from mediaman.domain.auth.reauth import has_recent_reauth, reauth_seconds_left
+from mediaman.domain.auth.user_crud import find_username_by_user_id
+from mediaman.domain.library.metadata.plex_watch import PlexError, PlexNotConfigured
+from mediaman.domain.library.plex_link import repository, sync
+from mediaman.domain.library.plex_link.attempts import (
     Attempt,
     AttemptStore,
     TooManyAttempts,
@@ -29,12 +29,11 @@ from mediaman.services.plex_link.attempts import (
     create_pin,
     discard,
 )
-from mediaman.services.plex_link.plex_tv import PlexTv, PlexTvUnavailable
-from mediaman.services.rate_limit import RateLimiter, get_client_ip
-from mediaman.web.auth._token_hashing import hash_token
-from mediaman.web.auth.middleware import get_current_admin, get_current_user
-from mediaman.web.auth.reauth import has_recent_reauth, reauth_seconds_left
-from mediaman.web.auth.user_crud import find_username_by_user_id
+from mediaman.domain.library.plex_link.plex_tv import PlexTv, PlexTvUnavailable
+from mediaman.platform.db import get_db
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.audit import security_event
+from mediaman.shared.settings_reader import get_string_setting, plex_is_configured
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes._ids import RowId
