@@ -75,6 +75,9 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
     # The TV's own credential; the rest of auth gates every signed-in page.
     ((f"{AUTH}tv_viewer.py",), (*TV_TESTS, *SIGN_IN_TESTS)),
     ((f"{AUTH}*",), ALL),
+    # Cast serves the TV app only, so it runs no browser test; it must come before the tv row
+    # because ``*`` also crosses "/".
+    (("src/mediaman/domain/tv/cast/*",), ()),
     (
         (
             f"{W}templates/tv.html",

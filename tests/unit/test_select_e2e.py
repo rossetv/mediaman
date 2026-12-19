@@ -104,6 +104,17 @@ def test_code_behind_a_page_runs_that_pages_tests(changed, tests):
 
 
 @pytest.mark.parametrize(
+    "changed",
+    [
+        "src/mediaman/domain/tv/cast/tickets.py",
+        "src/mediaman/domain/tv/cast/tracks.py",
+    ],
+)
+def test_a_tv_cast_change_runs_no_browser_test(changed):
+    assert select_e2e.select([changed]) == []
+
+
+@pytest.mark.parametrize(
     "shared",
     [
         f"{W}templates/base.html",
