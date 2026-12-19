@@ -1,0 +1,239 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 529" width="830" height="529" role="img" aria-labelledby="t d">
+<title id="t">How the re-sorted package fits together</title>
+<desc id="d">Layered diagram: entry calls web, which calls domain, which uses platform; web, domain and platform use shared. Three animated stories show a usual request, a scheduled sync and a startup key check.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="mh" d="M1.5 1.5 L8.5 5 L1.5 8.5"/></marker></defs>
+<style>
+svg{--bg:#ffffff;--card:#ffffff;--surface:#f6f8fa;--border:#d1d9e0;--text:#1f2328;--quiet:#59636e;--line:#6e7781;--blue:#0969da;--tint:#ddf4ff;--fail:#cf222e}
+@media (prefers-color-scheme: dark){svg{--bg:#0d1117;--card:#0d1117;--surface:#151b23;--border:#3d444d;--text:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--blue:#4493f8;--tint:#121d2f;--fail:#f85149}}
+text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;fill:var(--text)}
+.title{font-size:20px;font-weight:700}
+.hnote{font-size:12px;fill:var(--quiet)}
+.st{font-size:13px;opacity:0}
+.st1{opacity:1}
+.story-still{display:none;font-size:13px}
+.boxtitle{font-size:14px;font-weight:600}
+.boxdesc{font-size:12px;fill:var(--quiet)}
+.cname{font-family:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;font-size:12px}
+.plabel{font-size:12px;font-weight:600;fill:var(--blue)}
+.arrowlabel{font-size:12px;fill:var(--quiet)}
+.box{stroke-width:1.2}
+.chip{stroke-width:1.1}
+.pill{stroke-width:1}
+.mh{fill:none;stroke:var(--line);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic{fill:var(--blue)}
+.ficon{fill:none;stroke:var(--blue);stroke-width:1.1;stroke-linejoin:round}
+.s-grey .box{fill:var(--card);stroke:var(--border)}
+.s-grey .chip{fill:var(--card);stroke:var(--border)}
+.s-grey .ic{fill:var(--quiet)}
+.s-grey .ficon{fill:none;stroke:var(--quiet);stroke-width:1.1;stroke-linejoin:round}
+.s-new .box{fill:var(--tint);stroke:var(--blue)}
+.s-new .chip{fill:var(--card);stroke:var(--blue)}
+.s-new .pill{fill:var(--tint);stroke:var(--blue)}
+.s-changed .box{fill:var(--card);stroke:var(--blue)}
+.s-changed .chip{fill:var(--card);stroke:var(--blue)}
+.s-changed .pill{fill:var(--card);stroke:var(--blue)}
+.arrow{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round}
+.hl{opacity:0;fill:var(--tint);fill-opacity:.45;stroke:var(--blue);stroke-width:2}
+.hl.fail{fill:var(--fail);fill-opacity:.15;stroke:var(--fail)}
+.dot{opacity:0;fill:var(--blue)}
+.dot.fail{fill:var(--fail)}
+@media (prefers-reduced-motion: reduce){svg *{animation:none!important}.st{display:none}.story-still{display:inline}}
+@keyframes web{0%{opacity:0}1.33%{opacity:0}2.13%{opacity:1}6.53%{opacity:1}7.33%{opacity:0}100%{opacity:0}}
+.a-web{animation:web 15s linear infinite}
+@keyframes domain{0%{opacity:0}9.33%{opacity:0}10.13%{opacity:1}20.53%{opacity:1}21.33%{opacity:0}48%{opacity:0}48.8%{opacity:1}60.53%{opacity:1}61.33%{opacity:0}100%{opacity:0}}
+.a-domain{animation:domain 15s linear infinite}
+@keyframes platform{0%{opacity:0}18.67%{opacity:0}19.47%{opacity:1}31.2%{opacity:1}32%{opacity:0}58.67%{opacity:0}59.47%{opacity:1}65.87%{opacity:1}66.67%{opacity:0}81.33%{opacity:0}82.13%{opacity:1}87.87%{opacity:1}88.67%{opacity:0}100%{opacity:0}}
+.a-platform{animation:platform 15s linear infinite}
+@keyframes bootstrap{0%{opacity:0}34%{opacity:0}34.8%{opacity:1}39.2%{opacity:1}40%{opacity:0}67.33%{opacity:0}68.13%{opacity:1}72.53%{opacity:1}73.33%{opacity:0}100%{opacity:0}}
+.a-bootstrap{animation:bootstrap 15s linear infinite}
+@keyframes library{0%{opacity:0}48%{opacity:0}48.8%{opacity:1}60.53%{opacity:1}61.33%{opacity:0}100%{opacity:0}}
+.a-library{animation:library 15s linear infinite}
+@keyframes eviction{0%{opacity:0}48%{opacity:0}48.8%{opacity:1}60.53%{opacity:1}61.33%{opacity:0}100%{opacity:0}}
+.a-eviction{animation:eviction 15s linear infinite}
+@keyframes db{0%{opacity:0}18.67%{opacity:0}19.47%{opacity:1}31.2%{opacity:1}32%{opacity:0}58.67%{opacity:0}59.47%{opacity:1}65.87%{opacity:1}66.67%{opacity:0}100%{opacity:0}}
+.a-db{animation:db 15s linear infinite}
+@keyframes storage{0%{opacity:0}58.67%{opacity:0}59.47%{opacity:1}65.87%{opacity:1}66.67%{opacity:0}100%{opacity:0}}
+.a-storage{animation:storage 15s linear infinite}
+@keyframes crypto{0%{opacity:0}18.67%{opacity:0}19.47%{opacity:1}31.2%{opacity:1}32%{opacity:0}81.33%{opacity:0}82.13%{opacity:1}87.87%{opacity:1}88.67%{opacity:0}100%{opacity:0}}
+.a-crypto{animation:crypto 15s linear infinite}
+@keyframes bootfail{0%{opacity:0}97.33%{opacity:0}98.13%{opacity:1}99.07%{opacity:1}99.87%{opacity:0}100%{opacity:0}}
+.a-bootfail{animation:bootfail 15s linear infinite}
+@keyframes s1a{0%{opacity:0;transform:translate(0px,0px)}3%{opacity:0;transform:translate(0px,0px)}3.33%{opacity:1;transform:translate(0px,0px)}9%{opacity:1;transform:translate(0px,32px)}9.33%{opacity:0;transform:translate(0px,32px)}100%{opacity:0;transform:translate(0px,32px)}}
+.a-s1a{animation:s1a 15s linear infinite}
+@keyframes s1b{0%{opacity:0;transform:translate(0px,0px)}11.67%{opacity:0;transform:translate(0px,0px)}12%{opacity:1;transform:translate(0px,0px)}18%{opacity:1;transform:translate(0px,32px)}18.33%{opacity:0;transform:translate(0px,32px)}100%{opacity:0;transform:translate(0px,32px)}}
+.a-s1b{animation:s1b 15s linear infinite}
+@keyframes s2a{0%{opacity:0;transform:translate(0px,0px)}37.67%{opacity:0;transform:translate(0px,0px)}38%{opacity:1;transform:translate(0px,0px)}40.67%{opacity:1;transform:translate(-24px,0px)}46.67%{opacity:1;transform:translate(-24px,177px)}48.33%{opacity:1;transform:translate(0px,177px)}48.67%{opacity:0;transform:translate(0px,177px)}100%{opacity:0;transform:translate(0px,177px)}}
+.a-s2a{animation:s2a 15s linear infinite}
+@keyframes s2b{0%{opacity:0;transform:translate(0px,0px)}51.67%{opacity:0;transform:translate(0px,0px)}52%{opacity:1;transform:translate(0px,0px)}58%{opacity:1;transform:translate(0px,32px)}58.33%{opacity:0;transform:translate(0px,32px)}100%{opacity:0;transform:translate(0px,32px)}}
+.a-s2b{animation:s2b 15s linear infinite}
+@keyframes s3a{0%{opacity:0;transform:translate(0px,0px)}71%{opacity:0;transform:translate(0px,0px)}71.33%{opacity:1;transform:translate(0px,0px)}74%{opacity:1;transform:translate(-56px,0px)}81.33%{opacity:1;transform:translate(-56px,325px)}83.33%{opacity:1;transform:translate(0px,325px)}83.67%{opacity:0;transform:translate(0px,325px)}100%{opacity:0;transform:translate(0px,325px)}}
+.a-s3a{animation:s3a 15s linear infinite}
+@keyframes s3r{0%{opacity:0;transform:translate(0px,0px)}88.33%{opacity:0;transform:translate(0px,0px)}88.67%{opacity:1;transform:translate(0px,0px)}90%{opacity:1;transform:translate(-56px,0px)}96%{opacity:1;transform:translate(-56px,-325px)}97.33%{opacity:1;transform:translate(0px,-325px)}97.67%{opacity:0;transform:translate(0px,-325px)}100%{opacity:0;transform:translate(0px,-325px)}}
+.a-s3r{animation:s3r 15s linear infinite}
+@keyframes st1{0%{opacity:1}33.2%{opacity:1}33.4%{opacity:0}100%{opacity:0}}
+@keyframes st2{0%{opacity:0}33.3%{opacity:0}33.5%{opacity:1}66.5%{opacity:1}66.7%{opacity:0}100%{opacity:0}}
+@keyframes st3{0%{opacity:0}66.6%{opacity:0}66.8%{opacity:1}100%{opacity:1}}
+.st1{animation:st1 15s linear infinite}
+.st2{animation:st2 15s linear infinite}
+.st3{animation:st3 15s linear infinite}
+</style>
+<rect x="0" y="0" width="830" height="529" fill="var(--bg)"/>
+<g class="s-grey"><rect class="box" x="100" y="92" width="500" height="92" rx="8"/></g>
+<g class="s-grey"><rect class="chip" x="112" y="126" width="76" height="22" rx="5"/>
+<path class="ficon" transform="translate(117 131.5) scale(0.9167)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+</g>
+<g class="s-changed"><rect class="chip" x="196" y="126" width="141" height="22" rx="5"/>
+<path class="ficon" transform="translate(201 131.5) scale(0.9167)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+</g>
+<g class="s-changed"><rect class="pill" x="264.5" y="128.5" width="68" height="17" rx="8.5"/></g>
+<g class="s-grey"><rect class="chip" x="345" y="126" width="91" height="22" rx="5"/>
+<path class="ficon" transform="translate(350 131.5) scale(0.9167)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+</g>
+<g class="s-grey"><rect class="chip" x="112" y="154" width="98" height="22" rx="5"/>
+<path class="ic" transform="translate(117 159.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-new"><rect class="chip" x="218" y="154" width="98" height="22" rx="5"/>
+<path class="ic" transform="translate(223 159.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-new"><rect class="pill" x="271.5" y="156.5" width="40" height="17" rx="8.5"/></g>
+<g class="s-grey"><rect class="box" x="100" y="216" width="500" height="44" rx="8"/></g>
+<g class="s-new"><rect class="box" x="100" y="292" width="500" height="95" rx="8"/></g>
+<g class="s-new"><rect class="pill" x="548" y="299" width="40" height="18" rx="9"/></g>
+<g class="s-changed"><rect class="chip" x="108" y="326" width="62" height="22" rx="5"/>
+<path class="ic" transform="translate(113 331.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="174" y="326" width="83" height="22" rx="5"/>
+<path class="ic" transform="translate(179 331.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="261" y="326" width="98" height="22" rx="5"/>
+<path class="ic" transform="translate(266 331.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="363" y="326" width="112" height="22" rx="5"/>
+<path class="ic" transform="translate(368 331.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="479" y="326" width="91" height="22" rx="5"/>
+<path class="ic" transform="translate(484 331.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="108" y="353" width="47" height="22" rx="5"/>
+<path class="ic" transform="translate(113 358.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="159" y="353" width="62" height="22" rx="5"/>
+<path class="ic" transform="translate(164 358.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="225" y="353" width="47" height="22" rx="5"/>
+<path class="ic" transform="translate(230 358.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="276" y="353" width="69" height="22" rx="5"/>
+<path class="ic" transform="translate(281 358.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="349" y="353" width="83" height="22" rx="5"/>
+<path class="ic" transform="translate(354 358.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="436" y="353" width="156" height="22" rx="5"/>
+<path class="ic" transform="translate(441 358.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-new"><rect class="box" x="100" y="419" width="500" height="86" rx="8"/></g>
+<g class="s-new"><rect class="pill" x="548" y="426" width="40" height="18" rx="9"/></g>
+<g class="s-changed"><rect class="chip" x="108" y="453" width="76" height="22" rx="5"/>
+<path class="ic" transform="translate(113 458.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="192" y="453" width="47" height="22" rx="5"/>
+<path class="ic" transform="translate(197 458.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="247" y="453" width="62" height="22" rx="5"/>
+<path class="ic" transform="translate(252 458.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="317" y="453" width="83" height="22" rx="5"/>
+<path class="ic" transform="translate(322 458.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="chip" x="408" y="453" width="105" height="22" rx="5"/>
+<path class="ic" transform="translate(413 458.5) scale(0.9167)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+</g>
+<g class="s-changed"><rect class="box" x="668" y="92" width="138" height="413" rx="8"/></g>
+<g class="s-changed"><rect class="pill" x="678" y="122" width="68" height="18" rx="9"/></g>
+<path class="arrow" d="M350 184 V216" marker-end="url(#ah)"/>
+<path class="arrow" d="M350 260 V292" marker-end="url(#ah)"/>
+<path class="arrow" d="M350 387 V419" marker-end="url(#ah)"/>
+<path class="arrow" d="M100 137 H50 Q44 137 44 143 V456 Q44 462 50 462 H100" marker-end="url(#ah)"/>
+<path class="arrow" d="M100 163 H82 Q76 163 76 169 V334 Q76 340 82 340 H100" marker-end="url(#ah)"/>
+<path class="arrow" d="M600 138 H668" marker-end="url(#ah)"/>
+<path class="arrow" d="M600 238 H668" marker-end="url(#ah)"/>
+<path class="arrow" d="M600 340 H668" marker-end="url(#ah)"/>
+<path class="arrow" d="M600 462 H668" marker-end="url(#ah)"/>
+<rect class="hl  a-web" x="100" y="216" width="500" height="44" rx="6"/>
+<rect class="hl  a-domain" x="100" y="292" width="500" height="95" rx="6"/>
+<rect class="hl  a-platform" x="100" y="419" width="500" height="86" rx="6"/>
+<rect class="hl  a-bootstrap" x="112" y="154" width="98" height="22" rx="6"/>
+<rect class="hl  a-library" x="174" y="326" width="83" height="22" rx="6"/>
+<rect class="hl  a-eviction" x="479" y="326" width="91" height="22" rx="6"/>
+<rect class="hl  a-db" x="192" y="453" width="47" height="22" rx="6"/>
+<rect class="hl  a-storage" x="317" y="453" width="83" height="22" rx="6"/>
+<rect class="hl  a-crypto" x="108" y="453" width="76" height="22" rx="6"/>
+<rect class="hl fail a-bootfail" x="112" y="154" width="98" height="22" rx="6"/>
+<circle class="dot a-s1a" cx="350" cy="260" r="3.5"/>
+<circle class="dot a-s1b" cx="350" cy="387" r="3.5"/>
+<circle class="dot a-s2a" cx="100" cy="163" r="3.5"/>
+<circle class="dot a-s2b" cx="350" cy="387" r="3.5"/>
+<circle class="dot a-s3a" cx="100" cy="137" r="3.5"/>
+<circle class="dot fail a-s3r" cx="100" cy="462" r="3.5"/>
+<text class="title" x="24" y="36" textLength="377.4" lengthAdjust="spacingAndGlyphs">How the re-sorted package fits together</text>
+<text class="hnote" x="594.7" y="36" textLength="211.3" lengthAdjust="spacingAndGlyphs">blue marks what this change touched</text>
+<text class="st st1" x="24" y="62" textLength="613.3" lengthAdjust="spacingAndGlyphs">Story 1 of 3 · Usual request: web joins the page with domain, which asks platform for data and crypto.</text>
+<text class="st st2" x="24" y="62" textLength="687.1" lengthAdjust="spacingAndGlyphs">Story 2 of 3 · Scheduled sync: bootstrap triggers library scanner and eviction, which use platform storage and db.</text>
+<text class="st st3" x="24" y="62" textLength="570.9" lengthAdjust="spacingAndGlyphs">Story 3 of 3 · Startup key check: bootstrap asks platform crypto canary; ok → start, no → stop.</text>
+<text class="story-still" x="24" y="62" textLength="388.2" lengthAdjust="spacingAndGlyphs">Stories: 1 usual request · 2 scheduled sync · 3 startup key check</text>
+<text class="boxtitle" x="112" y="114" textLength="36" lengthAdjust="spacingAndGlyphs">Entry</text>
+<text class="boxdesc" x="158" y="114" textLength="365" lengthAdjust="spacingAndGlyphs">starts the server, wires startup, runs the four console commands</text>
+<text class="cname" x="131" y="141" textLength="52" lengthAdjust="spacingAndGlyphs">main.py</text>
+<text class="cname" x="215" y="141" textLength="45" lengthAdjust="spacingAndGlyphs">app.py</text>
+<text class="plabel" x="269.5" y="141" textLength="51" lengthAdjust="spacingAndGlyphs">changed</text>
+<text class="cname" x="364" y="141" textLength="67" lengthAdjust="spacingAndGlyphs">config.py</text>
+<text class="cname" x="131" y="169" textLength="74" lengthAdjust="spacingAndGlyphs">bootstrap/</text>
+<text class="cname" x="237" y="169" textLength="30" lengthAdjust="spacingAndGlyphs">cli/</text>
+<text class="plabel" x="276.5" y="169" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<text class="boxtitle" x="112" y="243" textLength="32.4" lengthAdjust="spacingAndGlyphs">web/</text>
+<text class="boxdesc" x="154.4" y="243" textLength="373.8" lengthAdjust="spacingAndGlyphs">HTTP edge: routes, middleware, templates, static, request models</text>
+<text class="plabel" x="553" y="312" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<text class="boxtitle" x="112" y="314" textLength="54.3" lengthAdjust="spacingAndGlyphs">domain/</text>
+<text class="boxdesc" x="176.3" y="314" textLength="220.6" lengthAdjust="spacingAndGlyphs">the product — one folder per capability</text>
+<text class="cname" x="127" y="341" textLength="38" lengthAdjust="spacingAndGlyphs">auth/</text>
+<text class="cname" x="193" y="341" textLength="59" lengthAdjust="spacingAndGlyphs">library/</text>
+<text class="cname" x="280" y="341" textLength="74" lengthAdjust="spacingAndGlyphs">downloads/</text>
+<text class="cname" x="382" y="341" textLength="88" lengthAdjust="spacingAndGlyphs">acquisition/</text>
+<text class="cname" x="498" y="341" textLength="67" lengthAdjust="spacingAndGlyphs">eviction/</text>
+<text class="cname" x="127" y="368" textLength="23" lengthAdjust="spacingAndGlyphs">ai/</text>
+<text class="cname" x="178" y="368" textLength="38" lengthAdjust="spacingAndGlyphs">mail/</text>
+<text class="cname" x="244" y="368" textLength="23" lengthAdjust="spacingAndGlyphs">tv/</text>
+<text class="cname" x="295" y="368" textLength="45" lengthAdjust="spacingAndGlyphs">setup/</text>
+<text class="cname" x="368" y="368" textLength="59" lengthAdjust="spacingAndGlyphs">avatars/</text>
+<text class="cname" x="455" y="368" textLength="132" lengthAdjust="spacingAndGlyphs">scheduled_actions/</text>
+<text class="plabel" x="553" y="439" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+<text class="boxtitle" x="112" y="441" textLength="62.2" lengthAdjust="spacingAndGlyphs">platform/</text>
+<text class="boxdesc" x="184.2" y="441" textLength="198" lengthAdjust="spacingAndGlyphs">generic plumbing, no product rules</text>
+<text class="cname" x="127" y="468" textLength="52" lengthAdjust="spacingAndGlyphs">crypto/</text>
+<text class="cname" x="211" y="468" textLength="23" lengthAdjust="spacingAndGlyphs">db/</text>
+<text class="cname" x="266" y="468" textLength="38" lengthAdjust="spacingAndGlyphs">http/</text>
+<text class="cname" x="336" y="468" textLength="59" lengthAdjust="spacingAndGlyphs">storage/</text>
+<text class="cname" x="427" y="468" textLength="81" lengthAdjust="spacingAndGlyphs">rate_limit/</text>
+<text class="boxdesc" x="112" y="489" textLength="284.3" lengthAdjust="spacingAndGlyphs">crypto/ gained canary.py for the startup key check</text>
+<text class="boxtitle" x="678" y="114" textLength="50.8" lengthAdjust="spacingAndGlyphs">shared/</text>
+<text class="plabel" x="683" y="135" textLength="51" lengthAdjust="spacingAndGlyphs">changed</text>
+<text class="boxdesc" x="678" y="158" textLength="85.1" lengthAdjust="spacingAndGlyphs">shared records</text>
+<text class="boxdesc" x="678" y="175" textLength="66.2" lengthAdjust="spacingAndGlyphs">and helpers</text>
+<text class="boxdesc" x="678" y="192" textLength="74.5" lengthAdjust="spacingAndGlyphs">any area may</text>
+<text class="boxdesc" x="678" y="209" textLength="80" lengthAdjust="spacingAndGlyphs">use · renamed</text>
+<text class="boxdesc" x="678" y="226" textLength="58.4" lengthAdjust="spacingAndGlyphs">from core/</text>
+<text class="arrowlabel" x="358" y="205" textLength="158.8" lengthAdjust="spacingAndGlyphs">starts server, mounts routes</text>
+<text class="arrowlabel" x="83" y="205" textLength="195.2" lengthAdjust="spacingAndGlyphs">bootstrap wiring: db, scan jobs, tls</text>
+<text class="arrowlabel" x="358" y="281" textLength="202.4" lengthAdjust="spacingAndGlyphs">calls: pages, search, downloads, TV</text>
+<text class="arrowlabel" x="358" y="408" textLength="230.9" lengthAdjust="spacingAndGlyphs">uses: db, crypto, storage, http, rate_limit</text>
+<text class="arrowlabel" x="51" y="408" textLength="293" lengthAdjust="spacingAndGlyphs">bootstrap key check: crypto canary (ok / no → stop)</text>
+<text class="arrowlabel" x="612.4" y="131" textLength="43.1" lengthAdjust="spacingAndGlyphs">records</text>
+<text class="arrowlabel" x="613.1" y="155" textLength="41.9" lengthAdjust="spacingAndGlyphs">helpers</text>
+<text class="arrowlabel" x="612.4" y="231" textLength="43.1" lengthAdjust="spacingAndGlyphs">records</text>
+<text class="arrowlabel" x="613.1" y="255" textLength="41.9" lengthAdjust="spacingAndGlyphs">helpers</text>
+<text class="arrowlabel" x="612.4" y="333" textLength="43.1" lengthAdjust="spacingAndGlyphs">records</text>
+<text class="arrowlabel" x="613.1" y="357" textLength="41.9" lengthAdjust="spacingAndGlyphs">helpers</text>
+<text class="arrowlabel" x="612.4" y="455" textLength="43.1" lengthAdjust="spacingAndGlyphs">records</text>
+<text class="arrowlabel" x="613.1" y="479" textLength="41.9" lengthAdjust="spacingAndGlyphs">helpers</text>
+</svg>

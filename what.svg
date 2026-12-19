@@ -1,0 +1,418 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 1339" width="830" height="1339" role="img" aria-labelledby="t d">
+<title id="t">The package tree after the move</title>
+<desc id="d">Folder tree of src/mediaman/ after the restructure. New folders and files are marked new; moved, renamed or regrouped ones are marked changed; untouched ones are grey.</desc>
+<style>
+svg{--bg:#ffffff;--card:#ffffff;--surface:#f6f8fa;--border:#d1d9e0;--text:#1f2328;--quiet:#59636e;--line:#6e7781;--blue:#0969da;--tint:#ddf4ff}
+@media (prefers-color-scheme: dark){svg{--bg:#0d1117;--card:#0d1117;--surface:#151b23;--border:#3d444d;--text:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--blue:#4493f8;--tint:#121d2f}}
+text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;fill:var(--text)}
+.name{font-family:ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;font-size:12px}
+.rootname{font-weight:600}
+.label{font-size:12px;font-weight:600;fill:var(--blue)}
+.note{font-size:12px;fill:var(--quiet)}
+.title{font-size:20px;font-weight:700}
+.subtitle{font-size:13px;fill:var(--quiet)}
+.legendhead{font-size:12px;font-weight:600;fill:var(--quiet)}
+.legendtext{font-size:12px;fill:var(--quiet)}
+.chip{stroke-width:1}
+.s-grey .chip{fill:var(--card);stroke:var(--border)}
+.s-grey .ic{fill:var(--quiet)}
+.s-grey .ficon{fill:none;stroke:var(--quiet);stroke-width:1.2;stroke-linejoin:round}
+.s-new .chip{fill:var(--tint);stroke:var(--blue)}
+.s-new .ic{fill:var(--blue)}
+.s-new .ficon{fill:none;stroke:var(--blue);stroke-width:1.2;stroke-linejoin:round}
+.s-new .pill{fill:var(--tint);stroke:var(--blue);stroke-width:1}
+.s-changed .chip{fill:var(--card);stroke:var(--blue)}
+.s-changed .ic{fill:var(--blue)}
+.s-changed .ficon{fill:none;stroke:var(--blue);stroke-width:1.2;stroke-linejoin:round}
+.s-changed .pill{fill:var(--card);stroke:var(--blue);stroke-width:1}
+.conn{fill:none;stroke:var(--line);stroke-width:1.2;stroke-linecap:round}
+</style>
+<rect x="0" y="0" width="830" height="1339" fill="var(--bg)"/>
+<text class="title" x="24" y="38" textLength="303.2" lengthAdjust="spacingAndGlyphs">The package tree after the move</text>
+<text class="subtitle" x="24" y="62" textLength="597.3" lengthAdjust="spacingAndGlyphs">src/mediaman/ after the restructure. Blue marks what this change touched; grey was already there.</text>
+<text class="legendhead" x="24" y="101">Legend</text>
+<g class="s-new"><rect class="pill" x="84" y="88" width="42" height="18" rx="9"/><text class="label" x="90.0" y="101" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text></g>
+<text class="legendtext" x="133" y="101" textLength="121.6" lengthAdjust="spacingAndGlyphs">added by this change</text>
+<g class="s-changed"><rect class="pill" x="277" y="88" width="70" height="18" rx="9"/><text class="label" x="283.0" y="101" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text></g>
+<text class="legendtext" x="354" y="101" textLength="171.3" lengthAdjust="spacingAndGlyphs">moved, renamed or regrouped</text>
+<g class="s-grey"><rect class="chip" x="548" y="88" width="22" height="18" rx="4"/></g>
+<text class="legendtext" x="577" y="101" textLength="141.6" lengthAdjust="spacingAndGlyphs">already there, untouched</text>
+<path class="conn" d="M42 140 V704"/>
+<path class="conn" d="M42 148 Q42 154 48 154 H54"/>
+<path class="conn" d="M42 173 Q42 179 48 179 H54"/>
+<path class="conn" d="M42 198 Q42 204 48 204 H54"/>
+<path class="conn" d="M42 223 Q42 229 48 229 H54"/>
+<path class="conn" d="M42 248 Q42 254 48 254 H54"/>
+<path class="conn" d="M42 323 Q42 329 48 329 H54"/>
+<path class="conn" d="M42 498 Q42 504 48 504 H54"/>
+<path class="conn" d="M42 673 Q42 679 48 679 H54"/>
+<path class="conn" d="M42 698 Q42 704 48 704 H54"/>
+<path class="conn" d="M68 265 V304"/>
+<path class="conn" d="M68 273 Q68 279 74 279 H80"/>
+<path class="conn" d="M68 298 Q68 304 74 304 H80"/>
+<path class="conn" d="M68 340 V479"/>
+<path class="conn" d="M68 348 Q68 354 74 354 H80"/>
+<path class="conn" d="M68 373 Q68 379 74 379 H80"/>
+<path class="conn" d="M68 398 Q68 404 74 404 H80"/>
+<path class="conn" d="M68 423 Q68 429 74 429 H80"/>
+<path class="conn" d="M68 448 Q68 454 74 454 H80"/>
+<path class="conn" d="M68 473 Q68 479 74 479 H80"/>
+<path class="conn" d="M68 515 V654"/>
+<path class="conn" d="M68 523 Q68 529 74 529 H80"/>
+<path class="conn" d="M68 573 Q68 579 74 579 H80"/>
+<path class="conn" d="M68 598 Q68 604 74 604 H80"/>
+<path class="conn" d="M68 623 Q68 629 74 629 H80"/>
+<path class="conn" d="M68 648 Q68 654 74 654 H80"/>
+<path class="conn" d="M94 540 V554"/>
+<path class="conn" d="M94 548 Q94 554 100 554 H106"/>
+<path class="conn" d="M68 715 V1304"/>
+<path class="conn" d="M68 723 Q68 729 74 729 H80"/>
+<path class="conn" d="M68 748 Q68 754 74 754 H80"/>
+<path class="conn" d="M68 898 Q68 904 74 904 H80"/>
+<path class="conn" d="M68 998 Q68 1004 74 1004 H80"/>
+<path class="conn" d="M68 1023 Q68 1029 74 1029 H80"/>
+<path class="conn" d="M68 1048 Q68 1054 74 1054 H80"/>
+<path class="conn" d="M68 1123 Q68 1129 74 1129 H80"/>
+<path class="conn" d="M68 1198 Q68 1204 74 1204 H80"/>
+<path class="conn" d="M68 1248 Q68 1254 74 1254 H80"/>
+<path class="conn" d="M68 1273 Q68 1279 74 1279 H80"/>
+<path class="conn" d="M68 1298 Q68 1304 74 1304 H80"/>
+<path class="conn" d="M94 765 V879"/>
+<path class="conn" d="M94 773 Q94 779 100 779 H106"/>
+<path class="conn" d="M94 798 Q94 804 100 804 H106"/>
+<path class="conn" d="M94 823 Q94 829 100 829 H106"/>
+<path class="conn" d="M94 848 Q94 854 100 854 H106"/>
+<path class="conn" d="M94 873 Q94 879 100 879 H106"/>
+<path class="conn" d="M94 915 V979"/>
+<path class="conn" d="M94 923 Q94 929 100 929 H106"/>
+<path class="conn" d="M94 948 Q94 954 100 954 H106"/>
+<path class="conn" d="M94 973 Q94 979 100 979 H106"/>
+<path class="conn" d="M94 1065 V1104"/>
+<path class="conn" d="M94 1073 Q94 1079 100 1079 H106"/>
+<path class="conn" d="M94 1098 Q94 1104 100 1104 H106"/>
+<path class="conn" d="M94 1140 V1179"/>
+<path class="conn" d="M94 1148 Q94 1154 100 1154 H106"/>
+<path class="conn" d="M94 1173 Q94 1179 100 1179 H106"/>
+<path class="conn" d="M94 1215 V1229"/>
+<path class="conn" d="M94 1223 Q94 1229 100 1229 H106"/>
+<g class="s-grey">
+<rect class="chip" x="28" y="118" width="144.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(37 123)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name rootname" x="54.0" y="133.2" textLength="93.9" lengthAdjust="spacingAndGlyphs">src/mediaman/</text>
+</g>
+<g class="s-grey">
+<rect class="chip" x="54" y="143" width="87.0" height="22" rx="5"/>
+<path class="ficon ic" transform="translate(63 148)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+<text class="name" x="80.0" y="158.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">main.py</text>
+</g>
+<g class="s-grey">
+<rect class="chip" x="54" y="168" width="102.0" height="22" rx="5"/>
+<path class="ficon ic" transform="translate(63 173)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+<text class="name" x="80.0" y="183.2" textLength="65.0" lengthAdjust="spacingAndGlyphs">config.py</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="54" y="193" width="157.0" height="22" rx="5"/>
+<path class="ficon ic" transform="translate(63 198)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+<text class="name" x="80.0" y="208.2" textLength="43.3" lengthAdjust="spacingAndGlyphs">app.py</text>
+<rect class="pill" x="131.8" y="195.0" width="70" height="18" rx="9"/>
+<text class="label" x="137.8" y="208.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<text class="note" x="221.0" y="208.2" textLength="109.7" lengthAdjust="spacingAndGlyphs">was app_factory.py</text>
+<g class="s-grey">
+<rect class="chip" x="54" y="218" width="109.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(63 223)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="80.0" y="233.2" textLength="72.2" lengthAdjust="spacingAndGlyphs">bootstrap/</text>
+</g>
+<g class="s-new">
+<rect class="chip" x="54" y="243" width="114.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(63 248)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="80.0" y="258.2" textLength="28.9" lengthAdjust="spacingAndGlyphs">cli/</text>
+<rect class="pill" x="117.4" y="245.0" width="42" height="18" rx="9"/>
+<text class="label" x="123.4" y="258.0" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</g>
+<g class="s-new">
+<rect class="chip" x="80" y="268" width="165.0" height="22" rx="5"/>
+<path class="ficon ic" transform="translate(89 273)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+<text class="name" x="106.0" y="283.2" textLength="79.5" lengthAdjust="spacingAndGlyphs">accounts.py</text>
+<rect class="pill" x="194.0" y="270.0" width="42" height="18" rx="9"/>
+<text class="label" x="200.0" y="283.0" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="293" width="207.0" height="22" rx="5"/>
+<path class="ficon ic" transform="translate(89 298)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+<text class="name" x="106.0" y="308.2" textLength="93.9" lengthAdjust="spacingAndGlyphs">rotate_key.py</text>
+<rect class="pill" x="208.4" y="295.0" width="70" height="18" rx="9"/>
+<text class="label" x="214.4" y="308.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="54" y="318" width="143.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(63 323)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="80.0" y="333.2" textLength="28.9" lengthAdjust="spacingAndGlyphs">web/</text>
+<rect class="pill" x="117.4" y="320.0" width="70" height="18" rx="9"/>
+<text class="label" x="123.4" y="333.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<text class="note" x="207.0" y="333.2" textLength="242.5" lengthAdjust="spacingAndGlyphs">auth/ moved to domain/auth/ · the rest stay</text>
+<g class="s-grey">
+<rect class="chip" x="80" y="343" width="87.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 348)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="358.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">routes/</text>
+</g>
+<g class="s-grey">
+<rect class="chip" x="80" y="368" width="116.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 373)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="383.2" textLength="79.5" lengthAdjust="spacingAndGlyphs">middleware/</text>
+</g>
+<g class="s-grey">
+<rect class="chip" x="80" y="393" width="109.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 398)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="408.2" textLength="72.2" lengthAdjust="spacingAndGlyphs">templates/</text>
+</g>
+<g class="s-grey">
+<rect class="chip" x="80" y="418" width="87.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 423)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="433.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">static/</text>
+</g>
+<g class="s-grey">
+<rect class="chip" x="80" y="443" width="87.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 448)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="458.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">models/</text>
+</g>
+<g class="s-grey">
+<rect class="chip" x="80" y="468" width="116.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 473)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="483.2" textLength="79.5" lengthAdjust="spacingAndGlyphs">repository/</text>
+</g>
+<g class="s-new">
+<rect class="chip" x="54" y="493" width="151.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(63 498)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="80.0" y="508.2" textLength="65.0" lengthAdjust="spacingAndGlyphs">platform/</text>
+<rect class="pill" x="153.5" y="495.0" width="42" height="18" rx="9"/>
+<text class="label" x="159.5" y="508.0" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="518" width="164.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 523)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="533.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">crypto/</text>
+<rect class="pill" x="165.1" y="520.0" width="70" height="18" rx="9"/>
+<text class="label" x="171.1" y="533.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<text class="note" x="254.0" y="533.2" textLength="95.9" lengthAdjust="spacingAndGlyphs">gained canary.py</text>
+<g class="s-changed">
+<rect class="chip" x="106" y="543" width="179.0" height="22" rx="5"/>
+<path class="ficon ic" transform="translate(115 548)" d="M1.2 1.2 H7.4 L10.8 4.6 V10.8 H1.2 Z M7.4 1.2 V4.6 H10.8"/>
+<text class="name" x="132.0" y="558.2" textLength="65.0" lengthAdjust="spacingAndGlyphs">canary.py</text>
+<rect class="pill" x="205.5" y="545.0" width="70" height="18" rx="9"/>
+<text class="label" x="211.5" y="558.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="568" width="135.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 573)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="583.2" textLength="21.7" lengthAdjust="spacingAndGlyphs">db/</text>
+<rect class="pill" x="136.2" y="570.0" width="70" height="18" rx="9"/>
+<text class="label" x="142.2" y="583.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="593" width="150.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 598)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="608.2" textLength="36.1" lengthAdjust="spacingAndGlyphs">http/</text>
+<rect class="pill" x="150.6" y="595.0" width="70" height="18" rx="9"/>
+<text class="label" x="156.6" y="608.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="618" width="171.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 623)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="633.2" textLength="57.8" lengthAdjust="spacingAndGlyphs">storage/</text>
+<rect class="pill" x="172.3" y="620.0" width="70" height="18" rx="9"/>
+<text class="label" x="178.3" y="633.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="643" width="193.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 648)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="658.2" textLength="79.5" lengthAdjust="spacingAndGlyphs">rate_limit/</text>
+<rect class="pill" x="194.0" y="645.0" width="70" height="18" rx="9"/>
+<text class="label" x="200.0" y="658.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="54" y="668" width="164.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(63 673)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="80.0" y="683.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">shared/</text>
+<rect class="pill" x="139.1" y="670.0" width="70" height="18" rx="9"/>
+<text class="label" x="145.1" y="683.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<text class="note" x="228.0" y="683.2" textLength="180.7" lengthAdjust="spacingAndGlyphs">was core/ · + settings_reader.py</text>
+<g class="s-new">
+<rect class="chip" x="54" y="693" width="136.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(63 698)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="80.0" y="708.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">domain/</text>
+<rect class="pill" x="139.1" y="695.0" width="42" height="18" rx="9"/>
+<text class="label" x="145.1" y="708.0" textLength="24.2" lengthAdjust="spacingAndGlyphs">new</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="718" width="150.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 723)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="733.2" textLength="36.1" lengthAdjust="spacingAndGlyphs">auth/</text>
+<rect class="pill" x="150.6" y="720.0" width="70" height="18" rx="9"/>
+<text class="label" x="156.6" y="733.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="743" width="171.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 748)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="758.2" textLength="57.8" lengthAdjust="spacingAndGlyphs">library/</text>
+<rect class="pill" x="172.3" y="745.0" width="70" height="18" rx="9"/>
+<text class="label" x="178.3" y="758.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="768" width="171.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 773)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="783.2" textLength="57.8" lengthAdjust="spacingAndGlyphs">scanner/</text>
+<rect class="pill" x="198.3" y="770.0" width="70" height="18" rx="9"/>
+<text class="label" x="204.3" y="783.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="793" width="171.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 798)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="808.2" textLength="57.8" lengthAdjust="spacingAndGlyphs">catalog/</text>
+<rect class="pill" x="198.3" y="795.0" width="70" height="18" rx="9"/>
+<text class="label" x="204.3" y="808.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="818" width="179.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 823)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="833.2" textLength="65.0" lengthAdjust="spacingAndGlyphs">metadata/</text>
+<rect class="pill" x="205.5" y="820.0" width="70" height="18" rx="9"/>
+<text class="label" x="211.5" y="833.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="843" width="186.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 848)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="858.2" textLength="72.2" lengthAdjust="spacingAndGlyphs">plex_link/</text>
+<rect class="pill" x="212.7" y="845.0" width="70" height="18" rx="9"/>
+<text class="label" x="218.7" y="858.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="868" width="179.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 873)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="883.2" textLength="65.0" lengthAdjust="spacingAndGlyphs">activity/</text>
+<rect class="pill" x="205.5" y="870.0" width="70" height="18" rx="9"/>
+<text class="label" x="211.5" y="883.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="893" width="186.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 898)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="908.2" textLength="72.2" lengthAdjust="spacingAndGlyphs">downloads/</text>
+<rect class="pill" x="186.7" y="895.0" width="70" height="18" rx="9"/>
+<text class="label" x="192.7" y="908.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="918" width="164.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 923)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="933.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">format/</text>
+<rect class="pill" x="191.1" y="920.0" width="70" height="18" rx="9"/>
+<text class="label" x="197.1" y="933.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="943" width="157.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 948)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="958.2" textLength="43.3" lengthAdjust="spacingAndGlyphs">queue/</text>
+<rect class="pill" x="183.8" y="945.0" width="70" height="18" rx="9"/>
+<text class="label" x="189.8" y="958.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="968" width="186.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 973)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="983.2" textLength="72.2" lengthAdjust="spacingAndGlyphs">templates/</text>
+<rect class="pill" x="212.7" y="970.0" width="70" height="18" rx="9"/>
+<text class="label" x="218.7" y="983.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="993" width="200.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 998)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="1008.2" textLength="86.7" lengthAdjust="spacingAndGlyphs">acquisition/</text>
+<rect class="pill" x="201.2" y="995.0" width="70" height="18" rx="9"/>
+<text class="label" x="207.2" y="1008.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="1018" width="179.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 1023)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="1033.2" textLength="65.0" lengthAdjust="spacingAndGlyphs">eviction/</text>
+<rect class="pill" x="179.5" y="1020.0" width="70" height="18" rx="9"/>
+<text class="label" x="185.5" y="1033.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="1043" width="135.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 1048)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="1058.2" textLength="21.7" lengthAdjust="spacingAndGlyphs">ai/</text>
+<rect class="pill" x="136.2" y="1045.0" width="70" height="18" rx="9"/>
+<text class="label" x="142.2" y="1058.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="1068" width="157.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 1073)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="1083.2" textLength="43.3" lengthAdjust="spacingAndGlyphs">picks/</text>
+<rect class="pill" x="183.8" y="1070.0" width="70" height="18" rx="9"/>
+<text class="label" x="189.8" y="1083.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="1093" width="164.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 1098)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="1108.2" textLength="50.6" lengthAdjust="spacingAndGlyphs">search/</text>
+<rect class="pill" x="191.1" y="1095.0" width="70" height="18" rx="9"/>
+<text class="label" x="197.1" y="1108.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="1118" width="150.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 1123)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="1133.2" textLength="36.1" lengthAdjust="spacingAndGlyphs">mail/</text>
+<rect class="pill" x="150.6" y="1120.0" width="70" height="18" rx="9"/>
+<text class="label" x="156.6" y="1133.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="1143" width="193.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 1148)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="1158.2" textLength="79.5" lengthAdjust="spacingAndGlyphs">newsletter/</text>
+<rect class="pill" x="220.0" y="1145.0" width="70" height="18" rx="9"/>
+<text class="label" x="226.0" y="1158.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="1168" width="186.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 1173)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="1183.2" textLength="72.2" lengthAdjust="spacingAndGlyphs">templates/</text>
+<rect class="pill" x="212.7" y="1170.0" width="70" height="18" rx="9"/>
+<text class="label" x="218.7" y="1183.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="1193" width="135.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 1198)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="1208.2" textLength="21.7" lengthAdjust="spacingAndGlyphs">tv/</text>
+<rect class="pill" x="136.2" y="1195.0" width="70" height="18" rx="9"/>
+<text class="label" x="142.2" y="1208.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="106" y="1218" width="150.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(115 1223)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="132.0" y="1233.2" textLength="36.1" lengthAdjust="spacingAndGlyphs">cast/</text>
+<rect class="pill" x="176.6" y="1220.0" width="70" height="18" rx="9"/>
+<text class="label" x="182.6" y="1233.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="1243" width="157.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 1248)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="1258.2" textLength="43.3" lengthAdjust="spacingAndGlyphs">setup/</text>
+<rect class="pill" x="157.8" y="1245.0" width="70" height="18" rx="9"/>
+<text class="label" x="163.8" y="1258.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="1268" width="171.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 1273)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="1283.2" textLength="57.8" lengthAdjust="spacingAndGlyphs">avatars/</text>
+<rect class="pill" x="172.3" y="1270.0" width="70" height="18" rx="9"/>
+<text class="label" x="178.3" y="1283.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+<g class="s-changed">
+<rect class="chip" x="80" y="1293" width="244.0" height="22" rx="5"/>
+<path class="icon ic" transform="translate(89 1298)" d="M0 2.2 C0 1.5 .5 1 1.2 1 H4.3 L5.5 2.3 H10.8 C11.5 2.3 12 2.8 12 3.5 V9.8 C12 10.5 11.5 11 10.8 11 H1.2 C.5 11 0 10.5 0 9.8 Z"/>
+<text class="name" x="106.0" y="1308.2" textLength="130.0" lengthAdjust="spacingAndGlyphs">scheduled_actions/</text>
+<rect class="pill" x="244.5" y="1295.0" width="70" height="18" rx="9"/>
+<text class="label" x="250.5" y="1308.0" textLength="51.0" lengthAdjust="spacingAndGlyphs">changed</text>
+</g>
+</svg>
