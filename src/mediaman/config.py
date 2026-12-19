@@ -148,7 +148,7 @@ def _warn_if_key_file_readable(path: str) -> None:
 def _data_dir_key(data_dir: str) -> tuple[str, str, str]:
     """Return the key kept in *data_dir*, writing a new one on a fresh install.
 
-    A new key is written only while no ``mediaman.platform.db`` exists: an install
+    A new key is written only while no ``mediaman.db`` exists: an install
     whose key went missing must not start on a new one, or every secret it
     saved could no longer be read.
     """
