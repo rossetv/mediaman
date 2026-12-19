@@ -68,7 +68,7 @@ def test_the_meter(browser, watch_state, frames):
 
 The browser clock is the app's (12 Dec 2026, running on). Mail is rendered from the real templates elsewhere, not here.
 
-Two seams stand in for the machine: disk readings come from the state, and the delete-roots check is a name test (`line.path_within_delete_roots` is replaced in `server.py`) since the real one needs folders that exist, while the made-up library lives under `/media`, which a test cannot create. The real check is tested in `tests/unit/services/eviction`.
+Two seams stand in for the machine: disk readings come from the state, and the delete-roots check is a name test (`line.path_within_delete_roots` is replaced in `server.py`) since the real one needs folders that exist, while the made-up library lives under `/media`, which a test cannot create. The real check is tested in `tests/unit/domain/eviction`.
 
 ```sh
 .venv/bin/pytest -m e2e tests/e2e/watch -n 2

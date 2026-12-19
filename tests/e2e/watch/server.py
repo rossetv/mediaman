@@ -8,12 +8,12 @@ data dir. Any attempt to reach a host other than this machine is refused and wri
 
 Seams, all in this process and none in the app:
 
-- clock: ``mediaman.core.time.now_utc`` is replaced before the app is imported, so every
+- clock: ``mediaman.shared.time.now_utc`` is replaced before the app is imported, so every
   module reads the state's time (Sat 12 Dec 2026, running on). Code that calls
   ``datetime.now`` or SQLite's ``now`` itself still reads the machine's clock.
 - Plex: plexapi's session, as well as mediaman's own HTTP client, is answered by the fake
   Plex, so Settings' check of it and its list of libraries stay on this machine.
-- disks: ``services.eviction.disks._read`` answers each library folder's total and free bytes
+- disks: ``domain.eviction.disks._read`` answers each library folder's total and free bytes
   from the state, so /media/movies and /media/tv need not exist; and as nothing is ever
   removed, a title's path is checked against the delete folders by name alone.
 - setup: in the ``fresh`` states there is no account, and the setup code is fixed
@@ -74,7 +74,7 @@ _control = threading.Lock()
 
 
 def _install_clock() -> None:
-    import mediaman.core.time as clock
+    import mediaman.shared.time as clock
 
     clock.now_utc = world.now
 
@@ -82,7 +82,7 @@ def _install_clock() -> None:
 def _install_portrait_answer() -> None:
     import time
 
-    from mediaman.services.openai.recommendations import taste_portrait
+    from mediaman.domain.ai.picks import taste_portrait
 
     def ask(job: str, *_args: object, **_kwargs: object) -> list[dict[str, Any]]:
         if job != "portrait":
@@ -98,7 +98,7 @@ def _install_chat_answer() -> None:
     import re
     import time
 
-    from mediaman.services.openai.recommendations import taste_chat
+    from mediaman.domain.ai.picks import taste_chat
 
     def ask(_job: str, _instructions: str, prompt: str, *_a: object, **_k: object) -> list[Any]:
         time.sleep(1.0)  # long enough for the page to show mediaman typing
@@ -124,8 +124,8 @@ def _install_chat_answer() -> None:
 
 
 def _install_own_picks_answer() -> None:
-    from mediaman.services.openai.recommendations import personal
-    from mediaman.services.openai.recommendations.styles import read_choices
+    from mediaman.domain.ai.picks import personal
+    from mediaman.domain.ai.picks.styles import read_choices
 
     def made(conn: sqlite3.Connection, user_id: int, **_kwargs: object) -> bool:
         row = conn.execute("SELECT username FROM admin_users WHERE id = ?", (user_id,)).fetchone()
@@ -164,8 +164,8 @@ def _install_search_answer() -> None:
     """A question asked of the AI in search is answered at once, never by the model: films, TV
     and anime of the made-up TMDB, some the library holds, in rows of a style and one of
     something new, with the best five and other ways to ask. A chip keeps every other title."""
-    from mediaman.services.openai import search_assist
-    from mediaman.services.openai.search_assist import answers
+    from mediaman.domain.ai import search as search_assist
+    from mediaman.domain.ai.search import answers
 
     titles = {(kind, t.title): t for (kind, _), t in tmdb._titles().items()}
     films = [m.title for m in lib.MOVIES[:4]]
@@ -247,7 +247,7 @@ def _install_key_checks() -> None:
 
 
 def _install_disks() -> None:
-    from mediaman.services.eviction import disks, line
+    from mediaman.domain.eviction import disks, line
 
     devices: dict[str, int] = {}
 
@@ -593,8 +593,8 @@ def _json_line(value: object) -> str:
 
 
 def _install_fakes(log: Path) -> None:
-    from mediaman.services.infra.http.client import _core
-    from mediaman.services.media_meta import _plex_session, plex_stream
+    from mediaman.domain.library.metadata import _plex_session, plex_stream
+    from mediaman.platform.http.client import _core
 
     services = {"radarr.test:7878": "radarr", "sonarr.test:8989": "sonarr"}
 
@@ -665,8 +665,8 @@ def _install_fakes(log: Path) -> None:
 
 
 def _people(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
-    from mediaman.web.auth.password_hash import create_user
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.password_hash import create_user
+    from mediaman.domain.auth.session_store import create_session
 
     people = {}
     for name, role in ROLES.items():
@@ -683,8 +683,8 @@ def _people(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
 def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     from fastapi import HTTPException
     from fastapi.responses import JSONResponse
+    from mediaman.platform.db import open_thread_connection
 
-    from mediaman.db import open_thread_connection
     from mediaman.web.routes import downloads_strip
 
     def run(do: Callable[[sqlite3.Connection], dict[str, Any]]) -> JSONResponse:
@@ -702,7 +702,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
                 conn.close()
 
     def state(name: str, play: bool = False) -> JSONResponse:
-        from mediaman.services.watch_catalog import clear_library_index
+        from mediaman.domain.library.catalog import clear_library_index
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             if name in states.FRESH:
@@ -722,7 +722,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
         return run(lambda conn: {"did": states.step(conn, world), "left": len(world.steps)})
 
     def download(title: str, stage: str, percent: int = 0, seasons: str = "") -> JSONResponse:
-        from mediaman.services.watch_catalog import clear_library_index
+        from mediaman.domain.library.catalog import clear_library_index
 
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             asked = [int(n) for n in seasons.split(",")] if seasons else None
@@ -780,11 +780,12 @@ def _finish_portraits() -> None:
 def _forget(app: FastAPI) -> None:
     """Drop what the app holds of Radarr's and Sonarr's answers, so the next page reads the
     state as it now is."""
-    from mediaman.services import watch_catalog
-    from mediaman.services.activity.sampler import SAMPLER
-    from mediaman.services.arr import fetcher
-    from mediaman.services.arr.search_trigger import reset_search_triggers
-    from mediaman.services.downloads import coming_up, strip
+    from mediaman.domain.acquisition import fetcher
+    from mediaman.domain.acquisition.search_trigger import reset_search_triggers
+    from mediaman.domain.downloads import coming_up, strip
+    from mediaman.domain.library import catalog as watch_catalog
+    from mediaman.domain.library.activity.sampler import SAMPLER
+
     from mediaman.web.routes.download import drop_arr_cache
     from mediaman.web.routes.download.status import _reset_status_cache_for_tests
     from mediaman.web.routes.search.download import _reset_download_dedup_for_tests
@@ -809,7 +810,7 @@ def _play(app: FastAPI, db_path: str) -> None:
     """Take the state's timed steps one after another, as the real pass would."""
     import time
 
-    from mediaman.db import open_thread_connection
+    from mediaman.platform.db import open_thread_connection
 
     playing = world.state
     while True:
@@ -827,7 +828,7 @@ def _play(app: FastAPI, db_path: str) -> None:
 
 def _install_smtp() -> None:
     """The mail server at smtp.test answers; any other is checked as usual."""
-    from mediaman.services.mail.smtp import SmtpClient
+    from mediaman.domain.mail.smtp import SmtpClient
 
     check = SmtpClient.check_reachable
 
@@ -841,7 +842,7 @@ def _install_smtp() -> None:
 def _fix_setup_window(first: str) -> None:
     """Have the app open its setup window with a fixed code, then age or spend it as *first* says;
     the app opens the window as it starts, with no account."""
-    from mediaman.services.setup import code, guard
+    from mediaman.domain.setup import code, guard
 
     code._new_code = lambda: states.SETUP_CODE
     open_window = guard.open_window
@@ -888,8 +889,8 @@ def main() -> None:
     _install_key_checks()
     _install_search_answer()
 
-    from mediaman.crypto import is_canary_valid
-    from mediaman.db import init_db
+    from mediaman.platform.crypto import is_canary_valid
+    from mediaman.platform.db import init_db
 
     db_path = str(data_dir / "mediaman.db")
     conn = init_db(db_path)
@@ -902,13 +903,13 @@ def main() -> None:
 
     import uvicorn
 
-    from mediaman import app_factory
+    from mediaman import app as mediaman_app
 
     # No scans or jobs: the state is the library, and a scan would rewrite it.
     if first in states.FRESH:
         _fix_setup_window(first)
-    app_factory.bootstrap_scheduling = lambda _app, _config: False  # type: ignore[attr-defined,assignment]
-    app = app_factory.create_app()
+    mediaman_app.bootstrap_scheduling = lambda _app, _config: False  # type: ignore[attr-defined,assignment]
+    app = mediaman_app.create_app()
     app.add_middleware(base.ServingMarker)
     _routes(app, db_path, secret_key)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

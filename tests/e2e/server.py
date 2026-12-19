@@ -207,8 +207,8 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
 
 
 def _install_fakes(log: Path) -> None:
-    from mediaman.services.infra.http.client import _core
-    from mediaman.services.media_meta import plex_stream
+    from mediaman.domain.library.metadata import plex_stream
+    from mediaman.platform.http.client import _core
 
     def dispatch(_caller, method, url, *, params=None, **_kwargs):
         parts = urlsplit(url)
@@ -256,9 +256,9 @@ def _install_fakes(log: Path) -> None:
 
 
 def _seed(data_dir: Path, secret_key: str) -> dict[str, str]:
-    from mediaman.crypto import encrypt_value, is_canary_valid
-    from mediaman.db import init_db
-    from mediaman.web.auth.session_store import create_session
+    from mediaman.domain.auth.session_store import create_session
+    from mediaman.platform.crypto import encrypt_value, is_canary_valid
+    from mediaman.platform.db import init_db
 
     conn = init_db(str(data_dir / "mediaman.db"))
     # Seals the key check before any secret is stored, as a first start does.
@@ -346,11 +346,11 @@ def main() -> None:
 
     import uvicorn
 
-    from mediaman import app_factory
+    from mediaman import app as mediaman_app
 
     # No scans or jobs: the library is seeded, and they would only add requests to count.
-    app_factory.bootstrap_scheduling = lambda _app, _config: False
-    app = app_factory.create_app()
+    mediaman_app.bootstrap_scheduling = lambda _app, _config: False
+    app = mediaman_app.create_app()
     app.add_middleware(ServingMarker)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 

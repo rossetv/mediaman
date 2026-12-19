@@ -14,6 +14,7 @@ select_e2e = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(select_e2e)
 
 W = "src/mediaman/web/"
+AUTH = "src/mediaman/domain/auth/"
 E2E = "tests/e2e/"
 TV = [f"{E2E}test_tv.py", f"{E2E}test_tv_long_row.py"]
 SETUP = f"{E2E}test_setup.py"
@@ -28,7 +29,7 @@ SIGN_IN = [SETUP, f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py"]
 
 def test_a_backend_only_change_runs_no_browser_test():
     changed = [
-        "src/mediaman/services/mail/newsletter/weekly.py",
+        "src/mediaman/domain/mail/newsletter/weekly.py",
         f"{W}repository/newsletter.py",
         "tests/unit/web/test_tv_playback_js.py",
         "README.md",
@@ -92,10 +93,10 @@ def test_a_file_watch_features_share_runs_every_watch_test():
 @pytest.mark.parametrize(
     ("changed", "tests"),
     [
-        (f"{W}auth/tv_viewer.py", sorted([*TV, *SIGN_IN])),
+        (f"{AUTH}tv_viewer.py", sorted([*TV, *SIGN_IN])),
         (f"{W}models/settings.py", SETTINGS),
-        ("src/mediaman/services/tv/codes.py", TV),
-        ("src/mediaman/services/setup/code.py", [SETUP]),
+        ("src/mediaman/domain/tv/codes.py", TV),
+        ("src/mediaman/domain/setup/code.py", [SETUP]),
     ],
 )
 def test_code_behind_a_page_runs_that_pages_tests(changed, tests):
@@ -108,8 +109,9 @@ def test_code_behind_a_page_runs_that_pages_tests(changed, tests):
         f"{W}templates/base.html",
         f"{W}static/css/_tokens.css",
         f"{W}static/js/settings/savebar.js",
-        f"{W}auth/middleware.py",
-        f"{W}auth/reauth.py",
+        f"{AUTH}middleware.py",
+        f"{AUTH}reauth.py",
+        f"{AUTH}cli.py",
         f"{W}middleware/csrf.py",
         f"{E2E}conftest.py",
         f"{E2E}watch/states.py",
@@ -185,7 +187,7 @@ def test_the_output_names_the_files_and_their_slices():
 
 
 def test_the_output_says_none_and_all():
-    assert select_e2e.outputs(["src/mediaman/core/format.py"]) == "tests=none\nshards=[]\n"
+    assert select_e2e.outputs(["src/mediaman/shared/format.py"]) == "tests=none\nshards=[]\n"
     assert (
         select_e2e.outputs([f"{W}templates/base.html"]) == "tests=all\nshards=[1, 2, 3, 4, 5, 6]\n"
     )

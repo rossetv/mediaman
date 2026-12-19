@@ -113,8 +113,8 @@ ENV PATH="/opt/venv/bin:$PATH"
 RUN --mount=type=bind,source=tests/fixtures/level,target=/tmp/level \
     --mount=type=bind,source=tests/fixtures/subtitles,target=/tmp/subtitles \
     python -c "import pathlib, sys; \
-from mediaman.services.media_meta.plex_level import find_leveller; \
-from mediaman.services.media_meta.subtitle_files import _extract; \
+from mediaman.domain.library.metadata.plex_level import find_leveller; \
+from mediaman.domain.library.metadata.subtitle_files import _extract; \
 leveller = find_leveller() or sys.exit('no working ffmpeg'); \
 first, second = (pathlib.Path('/tmp/level', n).read_bytes() for n in ('00000.ts', '00001.ts')); \
 out = leveller.level(second, leveller.level(first).tail); \
