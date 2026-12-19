@@ -406,7 +406,7 @@ To update, back up, then:
 docker compose pull && docker compose up -d
 ```
 
-There are no version numbers: `latest` is the newest build, and each one is also tagged `sha-` and its full commit. To go back, set `image: ghcr.io/rossetv/mediaman:sha-<commit>`, put back both backup files from before the update, and run `docker compose up -d`.
+There are no version numbers: `latest` is the newest build, and each one is also tagged with the date it was built (`2026.12.19`) and `sha-` with its full commit. To go back, set `image: ghcr.io/rossetv/mediaman:sha-<commit>`, put back both backup files from before the update, and run `docker compose up -d`.
 
 mediaman does not start on a database too old for it. The error names the image to start once, or the two to start in order, to bring it up to date; they are for amd64 only.
 
