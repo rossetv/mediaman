@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 
-from mediaman.db import get_db, init_db, reset_connection, set_connection
+from mediaman.platform.db import get_db, init_db, reset_connection, set_connection
 
 
 def test_a_worker_thread_closes_its_connection_from_before_a_reset(tmp_path):

@@ -6,14 +6,14 @@ import sqlite3
 
 import pytest
 
-from mediaman.db import init_db
-from mediaman.scanner.repository import (
+from mediaman.domain.downloads._notification_claims import _claim_pending_notifications
+from mediaman.domain.library.scanner.repository import (
     carry_film_keeps,
     carry_last_watched,
     save_pruned_keeps,
     take_pruned_keeps,
 )
-from mediaman.services.downloads._notification_claims import _claim_pending_notifications
+from mediaman.platform.db import init_db
 from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
 
 _OLD_MEDIA_ITEMS = """
@@ -492,9 +492,9 @@ CREATE TABLE admin_sessions (
 def test_old_sessions_gain_remembered_unset_and_still_sign_in(tmp_path):
     from datetime import timedelta
 
-    from mediaman.core.time import now_utc
-    from mediaman.web.auth._token_hashing import hash_token
-    from mediaman.web.auth.session_store import validate_session
+    from mediaman.domain.auth._token_hashing import hash_token
+    from mediaman.domain.auth.session_store import validate_session
+    from mediaman.shared.time import now_utc
 
     path = str(tmp_path / "old.db")
     token = "ab" * 32

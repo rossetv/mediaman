@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from mediaman.db import init_db
+from mediaman.platform.db import init_db
 
 _OLD_ADMIN_USERS = """
 CREATE TABLE admin_users (

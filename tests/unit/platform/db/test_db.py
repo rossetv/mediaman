@@ -8,7 +8,7 @@ from datetime import UTC
 
 import pytest
 
-from mediaman.db import (
+from mediaman.platform.db import (
     close_db,
     get_db,
     init_db,
@@ -64,7 +64,7 @@ class TestInitDb:
         """
         import sqlite3 as _sqlite3
 
-        import mediaman.db.connection as _conn_module
+        import mediaman.platform.db.connection as _conn_module
 
         # Inject a broken DDL fragment so executescript raises sqlite3.OperationalError.
         monkeypatch.setattr(_conn_module, "SCHEMA", "THIS IS NOT VALID SQL !!!;")
@@ -260,13 +260,13 @@ class TestJobRunHelpers:
     """Tests for the scan_runs DB helper functions."""
 
     def test_is_scan_running_false_when_empty(self, db_path):
-        from mediaman.db import is_scan_running
+        from mediaman.platform.db import is_scan_running
 
         conn = init_db(str(db_path))
         assert is_scan_running(conn) is False
 
     def test_start_scan_run_returns_id(self, db_path):
-        from mediaman.db import start_scan_run
+        from mediaman.platform.db import start_scan_run
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
@@ -274,14 +274,14 @@ class TestJobRunHelpers:
         assert isinstance(run_id, int)
 
     def test_is_scan_running_true_after_start(self, db_path):
-        from mediaman.db import is_scan_running, start_scan_run
+        from mediaman.platform.db import is_scan_running, start_scan_run
 
         conn = init_db(str(db_path))
         start_scan_run(conn)
         assert is_scan_running(conn) is True
 
     def test_start_scan_run_returns_none_when_already_running(self, db_path):
-        from mediaman.db import start_scan_run
+        from mediaman.platform.db import start_scan_run
 
         conn = init_db(str(db_path))
         run_id_1 = start_scan_run(conn)
@@ -290,7 +290,7 @@ class TestJobRunHelpers:
         assert run_id_2 is None
 
     def test_finish_scan_run_releases_lock(self, db_path):
-        from mediaman.db import finish_scan_run, is_scan_running, start_scan_run
+        from mediaman.platform.db import finish_scan_run, is_scan_running, start_scan_run
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
@@ -300,7 +300,7 @@ class TestJobRunHelpers:
 
     def test_finish_scan_run_on_error_still_releases_lock(self, db_path):
         """A crashed run (finished with 'error') must release the lock."""
-        from mediaman.db import finish_scan_run, is_scan_running, start_scan_run
+        from mediaman.platform.db import finish_scan_run, is_scan_running, start_scan_run
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
@@ -311,7 +311,7 @@ class TestJobRunHelpers:
         """A row whose heartbeat lapsed beyond the stale window is treated as crashed."""
         from datetime import datetime, timedelta
 
-        from mediaman.db import is_scan_running
+        from mediaman.platform.db import is_scan_running
 
         conn = init_db(str(db_path))
         stale = (datetime.now(UTC) - timedelta(hours=3)).isoformat()
@@ -333,7 +333,7 @@ class TestJobRunHelpers:
         """
         from datetime import datetime, timedelta
 
-        from mediaman.db import heartbeat_scan_run, is_scan_running, start_scan_run
+        from mediaman.platform.db import heartbeat_scan_run, is_scan_running, start_scan_run
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
@@ -356,7 +356,7 @@ class TestJobRunHelpers:
         """A run whose heartbeat is older than the stale window is ignored."""
         from datetime import datetime, timedelta
 
-        from mediaman.db import is_scan_running, start_scan_run
+        from mediaman.platform.db import is_scan_running, start_scan_run
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)
@@ -375,7 +375,7 @@ class TestJobRunHelpers:
 
     def test_owner_id_is_recorded(self, db_path):
         """Every new run row carries a non-empty owner_id."""
-        from mediaman.db import start_scan_run
+        from mediaman.platform.db import start_scan_run
 
         conn = init_db(str(db_path))
         run_id = start_scan_run(conn)

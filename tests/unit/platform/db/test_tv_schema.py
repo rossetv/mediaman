@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from mediaman.db.schema_definition import SCHEMA
+from mediaman.platform.db.schema_definition import SCHEMA
 
 
 @pytest.fixture

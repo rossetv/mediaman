@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from mediaman.db import init_db
+from mediaman.platform.db import init_db
 
 _TABLES = {
     "eviction_days": {"disk_key", "day", "evicted_bytes", "allowed_bytes"},

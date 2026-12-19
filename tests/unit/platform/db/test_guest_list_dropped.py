@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import sqlite3
 
-from mediaman.db import connection
-from mediaman.services.mail.choices import user_choices
+from mediaman.domain.mail.choices import user_choices
+from mediaman.platform.db import connection
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 
 _T = "2026-05-10T10:00:00+00:00"
@@ -99,7 +99,7 @@ def test_dropping_the_list_logs_how_many_without_an_address(tmp_path, caplog):
     path = str(tmp_path / "old.db")
     _old_database(path)
 
-    with caplog.at_level("INFO", logger="mediaman.db.connection"):
+    with caplog.at_level("INFO", logger="mediaman.platform.db.connection"):
         connection.init_db(path)
 
     logged = " ".join(r.getMessage() for r in caplog.records)

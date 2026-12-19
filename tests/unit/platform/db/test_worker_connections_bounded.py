@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from mediaman.db import get_db, init_db, set_connection
+from mediaman.platform.db import get_db, init_db, set_connection
 
 pytestmark = pytest.mark.skipif(not os.path.isdir("/dev/fd"), reason="needs /dev/fd")
 

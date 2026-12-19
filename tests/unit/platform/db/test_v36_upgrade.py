@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.db import connection
+from mediaman.platform.db import connection
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
 
-_V36_SCHEMA = Path(__file__).parents[2] / "fixtures" / "db" / "schema_v36.sql"
+_V36_SCHEMA = Path(__file__).parents[3] / "fixtures" / "db" / "schema_v36.sql"
 _T = "2026-05-10T10:00:00+00:00"
 _F = "2026-06-10T10:00:00+00:00"
 # One or two rows in every v36 table, foreign keys pointing at real rows.
