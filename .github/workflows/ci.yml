@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Weekly rebuild and republish of main's latest commit, from scratch, so the
+  # image picks up base-image security fixes without waiting for a push.
+  schedule:
+    - cron: "37 4 * * 1"
 
 # A new run cancels the one in flight for the same pull request. Runs on main queue instead:
 # one cancelled between pushing the image's tags and signing them would leave an unsigned image.
@@ -438,7 +442,7 @@ jobs:
     # The PR build validates the Dockerfile alongside the checks; nothing publishes from a pull
     # request. A docs-only change builds nothing.
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.platform.runner }}
 
     permissions:
@@ -465,7 +469,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Login to GitHub Container Registry
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
@@ -491,7 +495,7 @@ jobs:
 
       - name: Build and push
         id: build
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           platforms: ${{ matrix.platform.target }}
@@ -505,14 +509,14 @@ jobs:
           sbom: false
 
       - name: Export digest
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           mkdir -p "${{ runner.temp }}/digests"
           digest="${{ steps.build.outputs.digest }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
 
       - name: Upload digest
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: digest-${{ matrix.platform.arch }}
@@ -529,7 +533,8 @@ jobs:
     # e2e (a change it doesn't reach) must not skip the publish through the implicit success() a
     # bare `if` carries, and a failed or cancelled check still stops it.
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && needs.docker-build.result == 'success'
+      ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+          && needs.docker-build.result == 'success'
           && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
 
