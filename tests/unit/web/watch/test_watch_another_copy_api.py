@@ -66,6 +66,7 @@ def services(monkeypatch, conn, radarr, sonarr):
     )
     monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(another_copy_api, "_SEARCH_LIMITER", RateLimiter(60, 60, key="actor"))
+    monkeypatch.setattr(another_copy_api, "_STATE_LIMITER", RateLimiter(60, 60, key="actor"))
     for module in (another_copy_api, swap):
         monkeypatch.setattr(module, "build_radarr_from_db", lambda conn, secret: radarr)
         monkeypatch.setattr(module, "build_sonarr_from_db", lambda conn, secret: sonarr)
@@ -276,3 +277,10 @@ def test_a_title_that_has_had_the_most_replacements_is_told_so_before_a_press(
     limit = alice.get("/api/watch/another-copy/401").json()
     assert limit["step"] == "limit"
     assert "twice" in limit["reason"]
+
+
+def test_where_a_swap_is_is_limited_per_person(alice, monkeypatch):
+    monkeypatch.setattr(another_copy_api, "_STATE_LIMITER", RateLimiter(1, 60, key="actor"))
+
+    assert _state(alice)[0] is None
+    assert alice.get("/api/watch/another-copy/401").status_code == 429

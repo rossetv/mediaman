@@ -124,6 +124,68 @@ def test_a_saved_mail_password_sent_to_a_new_mail_host_needs_the_password(
     assert seen == []
 
 
+@pytest.mark.parametrize(
+    ("saved", "typed", "secret", "aad"),
+    [
+        (
+            {"mail_provider": "smtp", "smtp_host": "mail.example.com", "smtp_port": "587"},
+            {"mail_provider": "smtp", "smtp_host": "mail.example.com", "smtp_port": "2525"},
+            "smtp_password",
+            "smtp_password",
+        ),
+        (
+            {"mail_provider": "smtp", "smtp_host": "mail.example.com", "smtp_security": "starttls"},
+            {"mail_provider": "smtp", "smtp_host": "mail.example.com", "smtp_security": "tls"},
+            "smtp_password",
+            "smtp_password",
+        ),
+        (
+            {"mail_provider": "ses", "ses_region": "eu-west-1"},
+            {"mail_provider": "ses", "ses_region": "us-east-1"},
+            "ses_secret_access_key",
+            "ses_secret_access_key",
+        ),
+    ],
+)
+def test_a_saved_mail_secret_sent_to_another_destination_needs_the_password(
+    app_factory, authed_client, conn, secret_key, seen, saved, typed, secret, aad
+):
+    insert_settings(conn, **saved)
+    insert_settings(
+        conn,
+        **{secret: encrypt_value("pw", secret_key, conn=conn, aad=aad.encode())},
+        encrypted=1,
+    )
+    client = _client(app_factory, authed_client, conn)
+    resp = client.post("/api/settings/test/email", json={**typed, secret: "****"})
+    assert resp.status_code == 403 and resp.json()["reauth_required"] is True
+    assert seen == []
+
+
+def test_a_typed_address_is_checked_only_after_the_rate_limit(
+    app_factory, authed_client, conn, seen, monkeypatch
+):
+    from mediaman.services.rate_limit import RateLimiter
+    from mediaman.web.routes.settings import api as settings_api
+
+    checked: list[dict[str, str]] = []
+
+    def record(typed: dict[str, str]):
+        checked.append(dict(typed))
+        return None
+
+    monkeypatch.setattr(settings_api, "_validate_url_fields", record)
+    monkeypatch.setattr(settings_api, "_SETTINGS_TEST_LIMITER", RateLimiter(1, 60, key="actor"))
+    client = _client(app_factory, authed_client, conn)
+    typed = {"plex_url": NEW_URL, "plex_token": "typed-token"}
+
+    assert client.post("/api/settings/test/plex", json=typed).status_code == 200
+    assert checked
+    checked.clear()
+    assert client.post("/api/settings/test/plex", json=typed).status_code == 429
+    assert checked == []
+
+
 def test_a_typed_url_the_save_would_refuse_is_refused_before_any_test(
     app_factory, authed_client, conn, seen
 ):

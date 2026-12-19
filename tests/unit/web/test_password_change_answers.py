@@ -239,7 +239,7 @@ class TestLastChanged:
     def test_profile_says_nothing_before_the_first_change(self, client, templates_stub):
         assert self._given(client, templates_stub) is None
 
-    @pytest.mark.parametrize("event", ["password.changed", "password.forced_changed"])
+    @pytest.mark.parametrize("event", ["password.changed", "password.force_changed"])
     def test_profile_gives_the_day_of_the_last_change(
         self, client, conn, freezer, templates_stub, event
     ):
@@ -254,6 +254,11 @@ class TestLastChanged:
             "at": "2026-04-02T08:00:00+00:00",
             "text": "2 April 2026",
         }
+
+    def test_the_forced_page_counts_as_the_last_change(self, page, conn, templates_stub):
+        assert _submit(page).status_code == 302
+
+        assert password_changed_at(conn, "viewer") is not None
 
     def test_a_refused_change_is_not_one(self, client, conn):
         _change(client, old="wrong")

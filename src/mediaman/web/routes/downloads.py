@@ -10,7 +10,7 @@ import logging
 import sqlite3
 import threading
 import time
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
@@ -372,6 +372,7 @@ def _for_viewer(payload: DownloadsResponse) -> None:
     items = [*payload["queue"], *payload["upcoming"]]
     if hero is not None:
         items.append(hero)
+    cast(dict[str, object], payload).pop("downloads_set_up", None)
     for item in items:
         item.update(
             abandon_visible=False,

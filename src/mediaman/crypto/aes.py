@@ -228,8 +228,9 @@ def is_canary_valid(
             aad=_CANARY_SETTING_KEY.encode(),
         )
         conn.execute(
-            "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at) "
-            "VALUES (?, ?, 1, ?)",
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 1, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value, encrypted = 1,"
+            " updated_at = excluded.updated_at",
             (_CANARY_SETTING_KEY, ciphertext, _now_iso()),
         )
         conn.commit()

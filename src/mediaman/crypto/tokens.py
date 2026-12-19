@@ -353,6 +353,7 @@ def _validate_signed(
     except (
         ValueError,
         TypeError,
+        OverflowError,
         binascii.Error,
         json.JSONDecodeError,
         KeyError,
@@ -501,7 +502,7 @@ def validate_download_token(token: str, secret_key: str) -> DownloadTokenPayload
 def download_token_expired(token: str, secret_key: str) -> bool:
     """True when *token* is a genuine download token whose time has run out."""
     payload = _validate_signed(token, secret_key, _TOKEN_PURPOSE_DOWNLOAD, allow_expired=True)
-    return payload is not None and cast(float, payload["exp"]) < time.time()
+    return payload is not None and cast(float, payload.get("exp", 0)) < time.time()
 
 
 def generate_unsubscribe_token(

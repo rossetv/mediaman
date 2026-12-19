@@ -11,7 +11,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from mediaman.core.audit import security_event_or_raise
 from mediaman.core.time import now_utc, parse_iso_utc
@@ -318,9 +318,17 @@ def remove(conn: sqlite3.Connection, tv: Tv, *, actor: str, ip: str) -> bool:
     return gone.rowcount > 0
 
 
-def leave(conn: sqlite3.Connection, tv: Tv, username: str, *, actor: str, ip: str) -> bool:
-    """Unpair *tv* from *username* alone, where others are paired with it too; False where they are
-    not, or it is no longer the TV it was."""
+LeaveOutcome = Literal["left", "last", "not_member"]
+
+
+def leave(conn: sqlite3.Connection, tv: Tv, username: str, *, actor: str, ip: str) -> LeaveOutcome:
+    """Unpair *tv* from *username* alone, where others are paired with it too.
+
+    Returns "left" where they were removed and others remain, "last" where they were its
+    only person (nothing changed), and "not_member" where they are not paired with it or it
+    is no longer the TV it was. The membership check and removal share one write lock, so
+    two people leaving at once cannot both be told the other is still there.
+    """
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         user = conn.execute(
@@ -329,8 +337,10 @@ def leave(conn: sqlite3.Connection, tv: Tv, username: str, *, actor: str, ip: st
             " AND tvs.token_hash IS ?",
             (tv.id, username, tv.token_hash),
         ).fetchone()
-        if user is None or len(people(conn, tv.id)) < 2:
-            return False
+        if user is None:
+            return "not_member"
+        if len(people(conn, tv.id)) < 2:
+            return "last"
         conn.execute(
             "DELETE FROM tv_people WHERE tv_id = ? AND user_id = ?", (tv.id, user["user_id"])
         )
@@ -342,7 +352,7 @@ def leave(conn: sqlite3.Connection, tv: Tv, username: str, *, actor: str, ip: st
         security_event_or_raise(
             conn, event="tv.left", actor=actor, ip=ip, detail=_which(tv.name, username)
         )
-    return True
+    return "left"
 
 
 def set_resume_play(

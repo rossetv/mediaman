@@ -15,6 +15,9 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+#: Conventional mount points in Docker deployments, resolved like configured roots.
+_CONVENTIONAL_ROOTS = ("/media", "/data")
+
 
 def parse_delete_roots_env(env_val: str, *, quiet: bool = False) -> list[str]:
     """Parse ``MEDIAMAN_DELETE_ROOTS`` using the canonical colon/comma rules.
@@ -76,8 +79,8 @@ def disk_usage_allowed_roots() -> list[Path]:
         _try_add(token)
 
     _try_add(os.environ.get("MEDIAMAN_DATA_DIR", ""))
-    roots.append(Path("/media"))
-    roots.append(Path("/data"))
+    for token in _CONVENTIONAL_ROOTS:
+        _try_add(token)
     return roots
 
 

@@ -77,7 +77,15 @@ def test_a_season_removed_under_its_show_s_tvdb_id_is_found_by_the_show_s_tmdb_i
 
 
 @pytest.mark.parametrize(
-    "query", ["movie=abc", "show=-1", "tvdb=1,,2", "movie=" + ",".join(["1"] * 201)]
+    "query",
+    [
+        "movie=abc",
+        "show=-1",
+        "tvdb=1,,2",
+        "movie=" + ",".join(["1"] * 201),
+        "movie=" + "9" * 5000,
+        "movie=" + "9" * 19,
+    ],
 )
 def test_ids_that_are_not_a_short_list_of_whole_numbers_are_refused(client, query):
     assert client.get("/api/watch/again?" + query).status_code == 400

@@ -34,6 +34,8 @@ router = APIRouter()
 
 # A press starts a search of every indexer.
 _SEARCH_LIMITER = RateLimiter(max_attempts=6, window_seconds=60, max_per_day=200, key="actor")
+# Per person: where the swap is asks Plex for a title with none.
+_STATE_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 
 def _height(item: PlexItem) -> int | None:
@@ -90,6 +92,8 @@ def another_copy_state(
     ``reason`` says it in a person's words; ``tried`` whether a swap was asked for. A press that
     waits behind a swap of the same file is told that swap's state. Plex is asked only of a
     title with no swap, as a swap is made only for a title Plex let a person see."""
+    if not _STATE_LIMITER.check(username):
+        return rate_limited(refusal(_STATE_LIMITER, username))
     if not _valid_key(rating_key):
         return respond_err("not_found", status=404)
     conn = get_db()

@@ -686,13 +686,12 @@ def _answer(
         return rate_limited(refusal(_ASK_LIMITER, username))
     run_id = repo.start_run(conn, user_id, kind, now_utc())
     if isinstance(run_id, repo.Refused):
+        # No run began, so nothing is spent; the page may ask again once the way is clear.
+        _ASK_LIMITER.release(username, reserved)
         going_id = run_id.run_id
         going = _asked.get(going_id) if going_id is not None else None
         if going_id is not None and going is not None and (going.kind, going.key) == (kind, key):
             return _running(conn, user_id, going_id)
-        if run_id.reason == "stopping":
-            # The page asks again until the stopped run has ended: waiting spends nothing.
-            _ASK_LIMITER.release(username, reserved)
         return _refused(run_id)
     with _asked_lock:
         while len(_asked) >= _ASKED_MAX:

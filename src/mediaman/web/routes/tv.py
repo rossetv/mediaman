@@ -517,7 +517,7 @@ def end_plays_of(username: str, *, by: str | None = None, unpaired: Sequence[rep
 def leave_every_tv(request: Request, username: str) -> None:
     """Unpair every TV from *username*, as they sign out everywhere: no TV goes on as them."""
     for held in repo.owned(get_db(), username):
-        if not _leave(request, held, username, actor=username):
+        if _leave(request, held, username, actor=username) == "last":
             _unpair(request, held, actor=username)
 
 
@@ -1983,11 +1983,16 @@ def remove_tv(request: Request, tv_id: _TvId, username: _Username) -> Response:
     if held is None:
         return _not_found()
     everyone = request.query_params.get("everyone") == "1"
-    if everyone and get_user_role(get_db(), username) != "admin":
+    is_admin = get_user_role(get_db(), username) == "admin"
+    if everyone and not is_admin:
         return respond_err("forbidden", status=403)
-    for_all = everyone or not repo.is_member(get_db(), held.id, username)
-    # The last of them unpairs it for good.
-    if for_all or not _leave(request, held, username, actor=username):
+    if everyone:
+        _unpair(request, held, actor=username)
+        return respond_ok()
+    # The last of them unpairs it for good; an admin may unpair any TV. A viewer whose leave
+    # lost a race to another's is no longer a member, and must leave the TV standing.
+    left = _leave(request, held, username, actor=username)
+    if left == "last" or (left == "not_member" and is_admin):
         _unpair(request, held, actor=username)
     return respond_ok()
 
@@ -2006,16 +2011,17 @@ def remove_person(
     held = repo.find(get_db(), tv_id)
     if held is None or not repo.is_member(get_db(), tv_id, person):
         return _not_found()
-    if not _leave(request, held, person, actor=admin):
+    if _leave(request, held, person, actor=admin) == "last":
         _unpair(request, held, actor=admin)
     return respond_ok()
 
 
-def _leave(request: Request, held: repo.Tv, username: str, *, actor: str) -> bool:
-    """Unpair *held* from *username* alone, and end what of theirs plays on it; False where nobody
-    else is paired with it."""
-    if not repo.leave(get_db(), held, username, actor=actor, ip=get_client_ip(request)):
-        return False
+def _leave(request: Request, held: repo.Tv, username: str, *, actor: str) -> repo.LeaveOutcome:
+    """Unpair *held* from *username* alone, and end what of theirs plays on it; "last" where
+    nobody else is paired with it, "not_member" where they are no longer one of its people."""
+    outcome = repo.leave(get_db(), held, username, actor=actor, ip=get_client_ip(request))
+    if outcome != "left":
+        return outcome
     players, key = get_players(), held.token_hash or ""
     stopped: str | None = None
     with contextlib.suppress(NotPlaying, Stale):
@@ -2029,7 +2035,7 @@ def _leave(request: Request, held: repo.Tv, username: str, *, actor: str) -> boo
         removed = actor != username
         about = _removal(actor if removed else None, held, stopped)
         players.mark_gone(user_id, held.id, "removed" if removed else "left", about)
-    return True
+    return "left"
 
 
 def _unpair(request: Request, held: repo.Tv, *, actor: str) -> None:

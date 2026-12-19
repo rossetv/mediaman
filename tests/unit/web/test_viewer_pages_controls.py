@@ -159,6 +159,13 @@ def test_the_downloads_api_still_lists_the_items_for_a_viewer(make_client):
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_the_downloads_api_tells_whether_downloads_are_set_up_to_an_admin_alone(make_client, role):
+    body = _get_downloads(make_client(downloads_router, role)).json()
+
+    assert ("downloads_set_up" in body) is (role == "admin")
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
 def test_the_downloads_api_tells_every_role_of_an_outage_and_never_all_caught_up(make_client, role):
     line = "Can’t reach Radarr and Sonarr"
     down = dict(_payload(), hero=None, queue=[], outage=line, subtitle=line)

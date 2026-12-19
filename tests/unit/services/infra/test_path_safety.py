@@ -59,3 +59,20 @@ class TestQuietParse:
     def test_default_still_warns_on_comma_separator(self, caplog):
         parse_delete_roots_env("/a,/b")
         assert any("deprecated" in r.message for r in caplog.records)
+
+
+def test_the_conventional_roots_are_resolved_like_configured_ones(monkeypatch, tmp_path):
+    from mediaman.services.infra import path_safety
+
+    real = tmp_path / "media"
+    real.mkdir()
+    link = tmp_path / "media-link"
+    link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setattr(path_safety, "_CONVENTIONAL_ROOTS", (str(link),))
+    monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS", raising=False)
+    monkeypatch.delenv("MEDIAMAN_DATA_DIR", raising=False)
+
+    roots = path_safety.disk_usage_allowed_roots()
+
+    assert real.resolve() in roots
+    assert link not in roots

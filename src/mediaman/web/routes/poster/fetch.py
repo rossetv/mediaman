@@ -166,6 +166,7 @@ def is_allowed_poster_host(url: str, *, allowed_hosts: frozenset[str]) -> bool:
     """
     try:
         parsed = urlparse(url)
+        port = parsed.port
     except ValueError:
         return False
     if parsed.scheme != "https":
@@ -175,8 +176,7 @@ def is_allowed_poster_host(url: str, *, allowed_hosts: frozenset[str]) -> bool:
         return False
     # Port must be the implicit/explicit HTTPS default; ``parsed.port`` is
     # None when the URL omits the port.
-    port = parsed.port if parsed.port is not None else _POSTER_ALLOWED_PORT
-    if port != _POSTER_ALLOWED_PORT:
+    if port is not None and port != _POSTER_ALLOWED_PORT:
         return False
     # Delegate host policy to the canonical allowlist (pinned CDNs +
     # configured integrations) instead of a bespoke second table.
@@ -193,6 +193,7 @@ def sanitise_plex_url(raw: str | None) -> str | None:
         return None
     try:
         parsed = urlparse(raw.strip())
+        port = parsed.port
     except ValueError:
         return None
     if parsed.scheme.lower() not in {"http", "https"}:
@@ -206,8 +207,8 @@ def sanitise_plex_url(raw: str | None) -> str | None:
     if not is_safe_outbound_url(raw):
         return None
     authority = parsed.hostname
-    if parsed.port is not None:
-        authority = f"{authority}:{parsed.port}"
+    if port is not None:
+        authority = f"{authority}:{port}"
     return f"{parsed.scheme.lower()}://{authority}"
 
 
