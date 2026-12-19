@@ -278,7 +278,7 @@ def build_arr_items(
     upcoming_items). Matched NZB entries are marked _matched=True in place.
 
     *trigger_search* is passed in from __init__.py so it resolves to the module-level
-    name there, letting a monkeypatch of download_queue.maybe_trigger_search intercept
+    name there, letting a monkeypatch of mediaman.domain.downloads.queue.maybe_trigger_search intercept
     calls.
 
     *remembered* are cards a service that did not answer gave before: one is listed only

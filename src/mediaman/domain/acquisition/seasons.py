@@ -100,7 +100,7 @@ def readable_queue(queue: Iterable[ArrQueueItem]) -> list[ArrQueueItem]:
 def queued_seasons(queue: Iterable[ArrQueueItem]) -> dict[tuple[int, int], QueueState]:
     """What the queue is bringing of each season; an entry that brings nothing is left out, as
     in the download state of a show."""
-    # Late import: download_format reaches back into this package.
+    # Late import: ``mediaman.domain.downloads.format`` reaches back into this package.
     from mediaman.domain.acquisition.fetcher._base import clamp_progress
     from mediaman.domain.downloads.format import map_episode_state
 

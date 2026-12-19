@@ -1,4 +1,4 @@
-"""download_format package — pure format, parse, and classification helpers.
+"""format package — pure format, parse, and classification helpers.
 
 All public symbols are re-exported from this ``__init__`` so imports such as
 ``from mediaman.domain.downloads.format import build_item`` work.

@@ -8,7 +8,8 @@ unsubscribe-token flow is threaded through from ``mediaman.platform.crypto`` so 
 never appears in server logs or query strings.
 
 Allowed dependencies: ``mediaman.platform.http``, ``mediaman.platform.crypto``,
-``mediaman.platform.db``; may use Jinja2 templates located outside this package.
+``mediaman.platform.db``; may use Jinja2 templates located in
+``domain/mail/templates`` and ``domain/mail/newsletter/templates``.
 
 Forbidden patterns: do not import from ``mediaman.web`` — mail dispatch runs as
 a background step inside the scanner pipeline.

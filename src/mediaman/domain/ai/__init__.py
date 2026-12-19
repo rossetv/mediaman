@@ -6,8 +6,9 @@ SDK), ``models`` (the models each provider offers, with their prices) and ``usag
 tokens and estimated cost of each call, logged). The OpenAI adapter is
 ``mediaman.domain.ai.client``.
 
-Nothing is imported here: ``openai.client`` reads ``models``, and ``call`` reads
-``openai.client``, so importing ``call`` from this package would import it in a circle.
+Nothing is imported here: ``mediaman.domain.ai.client`` reads ``models``, and ``call``
+reads ``mediaman.domain.ai.client``, so importing ``call`` from this package would
+import it in a circle.
 """
 
 from __future__ import annotations

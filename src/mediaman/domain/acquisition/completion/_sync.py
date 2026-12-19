@@ -47,7 +47,7 @@ def detect_completed(
     ``record_verified_completions`` uses to disambiguate two
     same-titled releases.  Callers that build the snapshot map should
     therefore enrich each entry with ``tmdb_id`` before stashing it —
-    see ``download_queue/__init__.py`` for the canonical enrichment.
+    see ``mediaman/domain/downloads/queue/__init__.py`` for the canonical enrichment.
     The ``ArrCard`` payload accepted here is duck-typed, so any
     dict carrying ``title``, ``kind``, ``poster_url`` and (optionally)
     ``tmdb_id`` works.

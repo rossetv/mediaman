@@ -1,7 +1,7 @@
 """NZBGet integration — download queue tracking, abandon logic, and notifications.
 
 Sub-modules: ``nzbget`` (queue fetch and history), ``notifications``
-(completion event dispatch), ``download_format`` (queue-item classification and
+(completion event dispatch), ``format`` (queue-item classification and
 format helpers shared with the download-status and submit routes).
 
 Allowed dependencies: ``mediaman.platform.http``, ``mediaman.platform.crypto``,

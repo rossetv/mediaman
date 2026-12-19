@@ -330,7 +330,7 @@ def maybe_trigger_search(
         triggered = True
         if searched is not None:
             searched.add((inputs.service, arr_id))
-        # Late import: ``_deep_links`` lives in the ``download_queue`` package
+        # Late import: ``_deep_links`` lives in the ``mediaman.domain.downloads.queue`` package
         # whose ``__init__`` imports ``maybe_trigger_search`` from this module,
         # so a top-level import here would cycle.
         from mediaman.domain.downloads.queue.classify import (

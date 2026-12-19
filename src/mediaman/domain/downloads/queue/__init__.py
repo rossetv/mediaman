@@ -464,7 +464,7 @@ def build_downloads_response(
 
     # 4. Match arr cards to NZBGet entries; collect upcoming separately.
     # Pass maybe_trigger_search explicitly so monkeypatching it at the
-    # download_queue module level is correctly intercepted by tests.
+    # mediaman.domain.downloads.queue module level is correctly intercepted by tests.
     remembered = _remembered_cards(arr_result)
     items, upcoming_items = _build_arr_items(
         conn,
