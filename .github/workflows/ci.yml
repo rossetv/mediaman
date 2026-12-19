@@ -19,6 +19,9 @@ permissions:
 jobs:
   tests:
     name: Tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    # The PR gate: main only publishes an image once these passed on its pull request.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
     runs-on: ubuntu-latest
     # Single supported version pinned directly (matches requires-python in
     # pyproject). To test multiple versions later (e.g. add 3.13), reintroduce
@@ -167,6 +170,7 @@ jobs:
     outputs:
       tests: ${{ steps.select.outputs.tests }}
       shards: ${{ steps.select.outputs.shards }}
+      code: ${{ steps.select.outputs.code }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -194,14 +198,22 @@ jobs:
           if [ -n "$base" ] && changed="$(git -c core.quotepath=false diff --no-renames --name-only "$base" HEAD)"; then
             echo "$changed"
             python3 scripts/select_e2e.py <<< "$changed" | tee -a "$GITHUB_OUTPUT"
+            # Documentation alone runs no code check.
+            if grep -qvE '^(docs/|.*\.md$|LICENSE$)' <<< "$changed"; then
+              echo "code=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "code=false" >> "$GITHUB_OUTPUT"
+            fi
           else
-            printf 'tests=all\nshards=[1, 2, 3, 4, 5, 6]\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'tests=all\nshards=[1, 2, 3, 4, 5, 6]\ncode=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   e2e:
     name: Browser tests
     needs: changes
-    if: needs.changes.outputs.tests != 'none'
+    if: >-
+      github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+      && needs.changes.outputs.tests != 'none'
     # Every engine, as Nightly, so a WebKit failure shows before the merge; never the tests that
     # judge motion frame by frame, which only Nightly runs.
     uses: ./.github/workflows/browser-tests.yml
@@ -211,6 +223,8 @@ jobs:
 
   lint:
     name: Lint (ruff)
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
     runs-on: ubuntu-latest
 
     steps:
@@ -234,6 +248,8 @@ jobs:
 
   typecheck:
     name: Type check (mypy)
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
     runs-on: ubuntu-latest
     # Full-tree mypy, hard-failing. ignore_missing_imports stays on for
     # third-party libs without stubs; warn_unused_ignores stops dead
@@ -259,6 +275,8 @@ jobs:
 
   security-scan:
     name: Security scan (bandit)
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
     runs-on: ubuntu-latest
 
     steps:
@@ -281,6 +299,8 @@ jobs:
 
   dependency-audit:
     name: Dependency audit (pip-audit)
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
     runs-on: ubuntu-latest
 
     steps:
@@ -306,6 +326,8 @@ jobs:
 
   lock-up-to-date:
     name: requirements.lock up to date
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    needs: changes
     runs-on: ubuntu-latest
     # Major/minor Dependabot bumps to pyproject.toml don't regenerate the
     # lock file. This job catches drift so a pyproject change can't merge
@@ -383,13 +405,10 @@ jobs:
   # arch leg re-runs them.
   docker-build:
     name: Build (${{ matrix.platform.arch }})
-    # Gate the image build on every check-job, not just tests. A lint or
-    # bandit regression is not an excuse to ship.
-    needs: [tests, coverage, changes, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
-    # A change the browser tests don't reach skips e2e; that skip must not skip the build. Any
-    # check that failed or was cancelled still stops it.
-    if: >-
-      ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    # The PR build validates the Dockerfile alongside the checks; nothing publishes from a pull
+    # request. A docs-only change builds nothing.
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.platform.runner }}
 
     permissions:
@@ -474,11 +493,13 @@ jobs:
   # attach the human tags. Cheap (no build) — just a registry-side manifest op.
   docker-merge:
     name: Docker manifest push
-    needs: docker-build
-    # docker-build already ran only when every check passed or was skipped; a skipped
-    # check (e2e on a change it doesn't reach) must not skip the publish through the
-    # implicit success() a bare `if` carries.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.docker-build.result == 'success' }}
+    needs: [docker-build, tests, coverage, changes, e2e, lint, typecheck, security-scan, dependency-audit, lock-up-to-date]
+    # Checks run on the pull request; on main they are skipped, which is not a failure. A skipped
+    # e2e (a change it doesn't reach) must not skip the publish through the implicit success() a
+    # bare `if` carries, and a failed or cancelled check still stops it.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && needs.docker-build.result == 'success'
+          && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
 
     permissions:

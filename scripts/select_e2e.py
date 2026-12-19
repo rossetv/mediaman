@@ -8,7 +8,8 @@ A changed browser test runs itself. A file in a bundle every page loads (web/bun
 everything. Any other path takes the first row of AREAS it matches. A path in the front end (the
 web app or the browser tests) that no row matches runs everything, so a new page or helper is
 never skipped; any other path runs none: the backend's services and data are the unit tests' to
-cover.
+cover. A change to the workflow that runs the browser tests runs only the smoke test; the
+selection script itself is the unit tests' to cover.
 """
 
 from __future__ import annotations
@@ -65,12 +66,11 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
             "pyproject.toml",
             "requirements.lock",
             "Dockerfile",
-            ".github/workflows/ci.yml",
-            ".github/workflows/browser-tests.yml",
-            "scripts/select_e2e.py",
         ),
         ALL,
     ),
+    # The workflow that runs the browser tests: the smoke test shows it still does.
+    ((".github/workflows/browser-tests.yml",), (f"{E2E}watch/test_smoke.py",)),
     # The TV's own credential; the rest of auth gates every signed-in page.
     ((f"{W}auth/tv_viewer.py",), (*TV_TESTS, *SIGN_IN_TESTS)),
     ((f"{W}auth/*",), ALL),
