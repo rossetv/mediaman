@@ -1,0 +1,145 @@
+"""Quality profile: what a library accepts, where upgrading stops and how releases are scored.
+
+Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
+Profiles/Qualities/QualityProfile.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
+
+A profile is one per library kind; a title may override single fields on top of it
+(``merged``). Quality positions are tiers of the kind's ladder, so WEBRip and WEB-DL count as
+the same step.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any
+
+from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.release.language import MULTI, UNKNOWN
+
+PREFERRED_LANGUAGE_SCORE = 100
+ORIGINAL_LANGUAGE_SCORE = 50
+DOLBY_VISION_SCORE = 1
+
+
+@dataclass(frozen=True)
+class QualityProfile:
+    kind: q.Kind
+    min_quality: q.Quality
+    max_quality: q.Quality
+    #: Upgrading stops once a file reaches this quality.
+    cutoff: q.Quality
+    upgrades_allowed: bool = True
+    #: Whether a proper or repack (a higher revision) replaces the same quality.
+    upgrade_revisions: bool = True
+    dolby_vision_allowed: bool = True
+    preferred_language: str | None = None
+    prefer_original_language: bool = False
+    refuse_without_preferred_language: bool = False
+    refused_terms: tuple[str, ...] = ()
+    min_mb_per_minute: float | None = None
+    max_mb_per_minute: float | None = None
+
+    def __post_init__(self) -> None:
+        low, mid, high = (
+            self._ladder_rank(x) for x in (self.min_quality, self.cutoff, self.max_quality)
+        )
+        if not low <= mid <= high:
+            raise ValueError("min <= cutoff <= max does not hold")
+
+    def _ladder_rank(self, quality: q.Quality) -> int:
+        rank = self.rank(quality)
+        if rank is None or quality.always_rejected:
+            raise ValueError("min, cutoff and max must be qualities on the ladder")
+        return rank
+
+    def rank(self, quality: q.Quality) -> int | None:
+        return q.rank(self.kind, quality)
+
+    @property
+    def cutoff_rank(self) -> int:
+        return self._ladder_rank(self.cutoff)
+
+    def allows(self, quality: q.Quality) -> bool:
+        rank = self.rank(quality)
+        if rank is None:
+            return False
+        return self._ladder_rank(self.min_quality) <= rank <= self._ladder_rank(self.max_quality)
+
+    def merged(self, override: Mapping[str, Any]) -> QualityProfile:
+        """This profile with every non-None field of a per-title ``override`` laid over it."""
+        return replace(self, **{k: v for k, v in override.items() if v is not None})
+
+    def language_score(self, languages: list[str], original_language: str | None = None) -> int:
+        score = 0
+        if self.preferred_language is not None:
+            has = _has_language(languages, self.preferred_language, original_language)
+            score += {True: PREFERRED_LANGUAGE_SCORE, False: -PREFERRED_LANGUAGE_SCORE, None: 0}[
+                has
+            ]
+        if (
+            self.prefer_original_language
+            and original_language is not None
+            and _has_language(languages, original_language, original_language)
+        ):
+            score += ORIGINAL_LANGUAGE_SCORE
+        return score
+
+    def score(
+        self, languages: list[str], dolby_vision: bool, original_language: str | None = None
+    ) -> int:
+        """Ranks releases of equal quality and revision: language first, Dolby Vision as a tie-break."""
+        dv = DOLBY_VISION_SCORE if dolby_vision and self.dolby_vision_allowed else 0
+        return self.language_score(languages, original_language) + dv
+
+    def rejection(
+        self,
+        name: str,
+        quality: q.Quality,
+        *,
+        languages: list[str],
+        dolby_vision: bool,
+        original_language: str | None = None,
+        size_mb: float | None = None,
+        runtime_minutes: float | None = None,
+    ) -> str | None:
+        """Why this profile will not take a release, or None when it will."""
+        if quality.always_rejected:
+            return f"{quality} is never taken"
+        if not self.allows(quality):
+            return f"{quality} is outside the allowed qualities"
+        if dolby_vision and not self.dolby_vision_allowed:
+            return "Dolby Vision is not allowed"
+        for term in self.refused_terms:
+            if _term_regex(term).search(name):
+                return f"contains the refused term {term!r}"
+        if self.refuse_without_preferred_language and self.preferred_language is not None:
+            has = _has_language(languages, self.preferred_language, original_language)
+            if has is False:
+                return f"not in {self.preferred_language}"
+        if size_mb is not None and runtime_minutes:
+            per_minute = size_mb / runtime_minutes
+            if self.min_mb_per_minute is not None and per_minute < self.min_mb_per_minute:
+                return "smaller than the minimum size"
+            if self.max_mb_per_minute is not None and per_minute > self.max_mb_per_minute:
+                return "larger than the maximum size"
+        return None
+
+
+def _has_language(languages: list[str], code: str, original: str | None) -> bool | None:
+    """Whether the release carries ``code`` audio; None when it does not say and cannot be inferred.
+
+    An untagged release is in the title's original language; a multi-audio one is taken to hold it.
+    """
+    if code in languages or MULTI in languages:
+        return True
+    if UNKNOWN in languages:
+        return None if original is None else original == code
+    return False
+
+
+def _term_regex(term: str) -> re.Pattern[str]:
+    words = [re.escape(w) for w in term.split()]
+    body = r"[\s._-]+".join(words) if words else r"(?!)"
+    return re.compile(rf"(?<![a-z0-9]){body}(?![a-z0-9])", re.IGNORECASE)
