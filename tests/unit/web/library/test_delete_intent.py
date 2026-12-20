@@ -11,6 +11,7 @@ import requests
 
 from mediaman.bootstrap import scan_jobs
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
+from mediaman.domain.media_actions import deletion as delete_route
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.scheduled_action_kinds import (
     ACTION_PROTECTED_FOREVER,
@@ -25,7 +26,6 @@ from mediaman.web.routes.library_api import (
     _record_delete_intent,
     reconcile_pending_delete_intents,
 )
-from mediaman.web.routes.library_api import delete as delete_route
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.scan import router as scan_router
 from tests.helpers.factories import insert_scheduled_action
@@ -317,7 +317,7 @@ class TestReconcilePendingDeleteIntents:
         with (
             patch(RADARR, return_value=_radarr()),
             patch(
-                "mediaman.web.routes.library_api.delete.finalise_delete_in_tx",
+                "mediaman.domain.media_actions.deletion.finalise_delete_in_tx",
                 side_effect=sqlite3.OperationalError("database is locked"),
             ),
             pytest.raises(sqlite3.OperationalError),
@@ -375,7 +375,7 @@ class TestReconcilePendingDeleteIntents:
         with (
             patch(SONARR, return_value=_sonarr()),
             patch(
-                "mediaman.web.routes.library_api.delete.finalise_delete_in_tx",
+                "mediaman.domain.media_actions.deletion.finalise_delete_in_tx",
                 side_effect=sqlite3.OperationalError("database is locked"),
             ),
             pytest.raises(sqlite3.OperationalError),
