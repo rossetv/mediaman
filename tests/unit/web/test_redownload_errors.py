@@ -15,8 +15,8 @@ from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER
 
-RADARR = "mediaman.web.routes.library_api.build_radarr_from_db"
-SONARR = "mediaman.web.routes.library_api.build_sonarr_from_db"
+RADARR = "mediaman.domain.media_actions.requests.build_radarr_from_db"
+SONARR = "mediaman.domain.media_actions.requests.build_sonarr_from_db"
 
 
 @pytest.fixture(autouse=True)

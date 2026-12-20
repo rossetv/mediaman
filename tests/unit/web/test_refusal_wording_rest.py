@@ -9,6 +9,7 @@ import pytest
 
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions import deletion
+from mediaman.domain.media_actions import requests as media_requests
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.routes import keep, library_api
 from mediaman.web.routes.download import status, submit
@@ -94,6 +95,9 @@ def test_a_request_over_its_limit_says_how_long_to_wait(
     limiter.check("admin" if key == "actor" else "testclient")
     # The delete limiter lives with the delete itself, not the route.
     home = deletion if name == "_DELETE_LIMITER" else module
+    # The download limiters are checked by the shared service, which holds them.
+    if name in ("_DOWNLOAD_ADMIN_LIMITER", "_DOWNLOAD_IP_LIMITER", "_REDOWNLOAD_LIMITER"):
+        home, name = media_requests, name.removeprefix("_")
     monkeypatch.setattr(home, name, limiter)
     client = authed_client(app_factory(module.router, conn=conn), conn)
 

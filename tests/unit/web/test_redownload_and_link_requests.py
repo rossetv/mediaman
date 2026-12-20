@@ -36,7 +36,7 @@ def test_a_film_downloaded_again_is_the_asker_s(app_factory, authed_client, conn
     radarr = MagicMock()
     radarr.get_movie_by_tmdb.return_value = None
     client = authed_client(app_factory(library_api_router, conn=conn), conn)
-    with patch("mediaman.web.routes.library_api.build_radarr_from_db", return_value=radarr):
+    with patch("mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=radarr):
         reply = client.post("/api/media/redownload", json={"title": "Dune", "tmdb_id": 42})
     assert reply.json()["ok"] is True
     assert _rows(conn) == [("admin", "movie", 42)]
@@ -54,7 +54,7 @@ def test_a_season_downloaded_again_is_the_asker_s_by_its_show(
         "seasons": [{"seasonNumber": 1, "statistics": {"episodeFileCount": 0}}],
     }
     client = authed_client(app_factory(library_api_router, conn=conn), conn)
-    with patch("mediaman.web.routes.library_api.build_sonarr_from_db", return_value=sonarr):
+    with patch("mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=sonarr):
         reply = client.post(
             "/api/media/redownload",
             json={"title": "Severance", "tvdb_id": 999, "season_number": 1},

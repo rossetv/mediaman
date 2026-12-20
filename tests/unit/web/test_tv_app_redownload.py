@@ -44,7 +44,7 @@ def _evict(conn, key: str = "201", tmdb_id: int = 77) -> None:
 def radarr():
     fake = MagicMock()
     fake.get_movie_by_tmdb.return_value = None
-    with patch("mediaman.web.routes.library_api.build_radarr_from_db", return_value=fake):
+    with patch("mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=fake):
         yield fake
 
 

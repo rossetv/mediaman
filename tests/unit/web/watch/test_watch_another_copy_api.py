@@ -11,11 +11,11 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.acquisition import swap
 from mediaman.domain.library.metadata.plex_watch import PlexItem, PlexMedia, PlexWatch
+from mediaman.domain.media_actions import requests as download
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
-from mediaman.web.routes.search import download
 from mediaman.web.routes.watch import another_copy_api
 from tests.unit.domain.acquisition.test_swap import FakePlex, FakeRadarr, FakeSonarr, _release
 
@@ -64,7 +64,7 @@ def services(monkeypatch, conn, radarr, sonarr):
     monkeypatch.setattr(
         PlexWatch, "_metadata", lambda self, key, query="": (None, ET.fromstring("<Video/>"))
     )
-    monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", RateLimiter(60, 60, key="actor"))
+    monkeypatch.setattr(download, "DOWNLOAD_ADMIN_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(another_copy_api, "_SEARCH_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(another_copy_api, "_STATE_LIMITER", RateLimiter(60, 60, key="actor"))
     for module in (another_copy_api, swap):

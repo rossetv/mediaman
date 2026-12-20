@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import sqlite3
 from itertools import count
 from unittest.mock import MagicMock, patch
@@ -21,13 +20,13 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_pending_unmonitors,
     was_requested_since,
 )
+from mediaman.domain.media_actions import seasons as _seasons
+from mediaman.domain.media_actions.seasons import REQUEST_SECONDS, add_to_tracked_show
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.history import _build_item
 from mediaman.web.routes.recommended import api as recommended_api
-from mediaman.web.routes.search import _seasons
-from mediaman.web.routes.search._seasons import REQUEST_SECONDS, add_to_tracked_show
 from tests.helpers.factories import (
     insert_audit_log,
     insert_media_item,
@@ -46,9 +45,7 @@ TVDB = 5500
 
 def test_the_answer_is_in_words_for_someone_who_knows_nothing_of_sonarr():
     results = {n: result for n, (result, *_) in enumerate(_seasons._SAID, 2)}
-    message = json.loads(_seasons._answer("Glass Coast", {1: "asked", **results}, [9]).body)[
-        "message"
-    ]
+    message = _seasons._answer("Glass Coast", {1: "asked", **results}, [9]).message
 
     assert message.startswith("Season 1 of 'Glass Coast' is asked for.")
     assert "Sonarr" not in message
@@ -143,8 +140,10 @@ def ask(db, request):
             url = "/api/search/download"
             body = {"media_type": "tv", "tmdb_id": 77, "title": "Glass Coast"}
         with (
-            patch("mediaman.web.routes.search.download.build_sonarr_from_db", return_value=sonarr),
-            patch("mediaman.web.routes.recommended.api.build_sonarr_from_db", return_value=sonarr),
+            patch("mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=sonarr),
+            patch(
+                "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=sonarr
+            ),
         ):
             return client.post(url, json={**body, "search_seasons": seasons, **more})
 
@@ -749,7 +748,7 @@ def test_a_slow_sonarr_ends_the_request_in_time(conn, fake_http, fake_response, 
         email=None,
     )
 
-    results = [s["result"] for s in json.loads(resp.body)["seasons"]]
+    results = [s["result"] for s in resp.extra["seasons"]]
     assert results[0] == "asked" and results[-1] == "failed"
     assert next(clock) < REQUEST_SECONDS * 2
 
@@ -789,7 +788,7 @@ def test_a_change_that_failed_though_it_landed_is_a_failure_with_no_line_and_no_
         email="amy@example.com",
     )
 
-    assert json.loads(resp.body)["seasons"] == [{"number": 3, "result": "failed"}]
+    assert resp.extra["seasons"] == [{"number": 3, "result": "failed"}]
     assert held["seasons"][0]["monitored"] is False
     assert (_audit(conn), _mails(conn)) == ([], [])
 
