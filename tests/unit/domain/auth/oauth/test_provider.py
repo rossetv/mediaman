@@ -203,9 +203,10 @@ class TestValidateAuthorize:
         assert exc.value.error == error and exc.value.redirect_uri == CALLBACK
 
     def test_touches_the_client(self, conn, client_id):
-        assert conn.execute("SELECT last_seen_at FROM oauth_clients").fetchone()[0] is None
+        conn.execute("UPDATE oauth_clients SET last_seen_at = '2000-01-01T00:00:00+00:00'")
         provider.validate_authorize(conn, _params(client_id), resource=RESOURCE)
-        assert conn.execute("SELECT last_seen_at FROM oauth_clients").fetchone()[0] is not None
+        seen = conn.execute("SELECT last_seen_at FROM oauth_clients").fetchone()[0]
+        assert seen > "2000-01-01T00:00:00+00:00"
 
 
 def _issue(conn, uid, client_id, resource=RESOURCE):

@@ -139,13 +139,15 @@ def register_client(conn: sqlite3.Connection, metadata: dict[str, Any]) -> str:
     stored = {k: v for k, v in metadata.items() if k not in ("client_secret", "client_id")}
     name = metadata.get("client_name")
     client_id = secrets.token_urlsafe(24)
+    now = _iso(_now())
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         evict_unapproved(conn, UNAPPROVED_CLIENT_CAP)
+        # Seen at registration, so a new client keeps its place until its first authorize.
         conn.execute(
-            "INSERT INTO oauth_clients (client_id, metadata, client_name, created_at)"
-            " VALUES (?, ?, ?, ?)",
-            (client_id, json.dumps(stored), name if isinstance(name, str) else None, _iso(_now())),
+            "INSERT INTO oauth_clients (client_id, metadata, client_name, created_at, last_seen_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (client_id, json.dumps(stored), name if isinstance(name, str) else None, now, now),
         )
     return client_id
 

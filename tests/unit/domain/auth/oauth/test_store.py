@@ -134,6 +134,16 @@ class TestRedirectAllowlist:
 
 
 class TestEviction:
+    def test_a_client_just_registered_is_not_evicted_before_its_first_authorize(
+        self, conn, monkeypatch
+    ):
+        monkeypatch.setattr(store, "UNAPPROVED_CLIENT_CAP", 2)
+        ids = [store.register_client(conn, {"redirect_uris": [CALLBACK]}) for _ in range(2)]
+        assert _refused(store.register_client, conn, {"redirect_uris": [CALLBACK]}) == (
+            "temporarily_unavailable"
+        )
+        assert all(store.get_client(conn, cid) for cid in ids)
+
     def test_oldest_unapproved_is_evicted_at_the_cap_and_approved_is_kept(
         self, conn, uid, clock, monkeypatch
     ):
@@ -142,7 +152,7 @@ class TestEviction:
         _exchange(conn, _code(conn, uid, approved), approved)
         ids = []
         for _ in range(4):
-            clock.advance(seconds=1)
+            clock.advance(minutes=11)
             ids.append(store.register_client(conn, {"redirect_uris": [CALLBACK]}))
         assert store.get_client(conn, ids[0]) is None
         assert all(store.get_client(conn, i) for i in ids[1:])
@@ -152,7 +162,7 @@ class TestEviction:
         monkeypatch.setattr(store, "UNAPPROVED_CLIENT_CAP", 3)
         ids = []
         for _ in range(3):
-            clock.advance(seconds=1)
+            clock.advance(minutes=11)
             ids.append(store.register_client(conn, {"redirect_uris": [CALLBACK]}))
         store.touch_client(conn, ids[0])  # the oldest is mid sign-in
         newest = store.register_client(conn, {"redirect_uris": [CALLBACK]})
