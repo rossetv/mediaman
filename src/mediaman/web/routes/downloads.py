@@ -10,7 +10,7 @@ import logging
 import sqlite3
 import threading
 import time
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
@@ -20,7 +20,6 @@ from starlette.responses import Response
 
 from mediaman.domain.acquisition import answer_within
 from mediaman.domain.acquisition.build import build_nzbget_from_db
-from mediaman.domain.acquisition.fetcher._base import is_film_id
 from mediaman.domain.acquisition.import_retry import try_again
 from mediaman.domain.auth.middleware import (
     get_current_admin,
@@ -28,17 +27,14 @@ from mediaman.domain.auth.middleware import (
     resolve_page_session,
 )
 from mediaman.domain.auth.password_hash import get_user_role
-from mediaman.domain.downloads import coming_up, requested, strip
+from mediaman.domain.downloads import coming_up, requested, strip  # noqa: F401  (patched by name)
 from mediaman.domain.downloads.abandon import abandon_movie, abandon_seasons, abandon_series
 from mediaman.domain.downloads.nzbget import NzbgetError
-from mediaman.domain.downloads.queue import (
-    VIEWER_OUTAGE,
-    build_downloads_response,
-    downloads_subtitle,
-)
+from mediaman.domain.downloads.queue import VIEWER_OUTAGE, build_downloads_response
 from mediaman.domain.downloads.queue.items import DownloadsResponse
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
@@ -301,97 +297,36 @@ def _page_payload(
     return page, _ring(conn, data, asked_at, index, username, admin=admin)
 
 
-def _former_id(item: dict[str, object]) -> str | None:
-    dl_id, title = str(item["id"]), str(item["title"])
-    return f"radarr:{title}" if is_film_id(dl_id, title) else None
+# The name the tests use for the shared piece.
+_for_viewer = jobs.for_viewer
+_STATUS = {
+    "not_allowed": 403,
+    "gone": 404,
+    "ambiguous": 409,
+    "unavailable": 503,
+    "invalid": 400,
+    "not_cancellable": 409,
+    "not_retryable": 409,
+    "failed": 502,
+}
 
 
-def _is_shown_as(item: dict[str, object], dl_id: str) -> bool:
-    """Whether *item* is the title a page showed as *dl_id*: a film by its TMDB id, which stays
-    with it when it is renamed, and anything else by its id. Radarr and Sonarr hand a number
-    out again once reinstalled, so that alone does not tell."""
-    item_id = str(item["id"])
-    _, has_number, tmdb_id = dl_id.rpartition("#")
-    if dl_id.startswith("radarr:") and has_number and tmdb_id.isdecimal():
-        return is_film_id(item_id, str(item["title"])) and item_id.endswith(f"#{tmdb_id}")
-    return item_id == dl_id
+def _http(exc: jobs.JobError) -> HTTPException:
+    return HTTPException(status_code=_STATUS[exc.code], detail=exc.message)
 
 
 def _lookup_dl_item(
     conn: sqlite3.Connection, secret_key: str, dl_id: str, arr_id: int | None = None
 ) -> dict[str, object] | None:
     """Find the queue item a page showed as *dl_id* in a freshly built response, never trusting
-    stale client-side state: with *arr_id*, the one of that number that is still the same title.
-    Without an arr_id it is the one with the dl_id, which of a film may be the one it had when
-    films had none of their own. Raises 409 when that is more than one title, and 503 when none
+    stale client-side state. Raises 409 when that is more than one title, and 503 when none
     is while a service is unreachable.
     """
     payload = build_downloads_response(conn, secret_key, steady=False)
-    items = [*payload.get("queue", []), *payload.get("upcoming", [])]
-    if hero := payload.get("hero"):
-        items.append(hero)
-    if arr_id:
-        found = [i for i in items if i.get("arr_id") == arr_id and _is_shown_as(i, dl_id)]
-    else:
-        found = [i for i in items if dl_id in (i["id"], _former_id(i))]
-    if len({item.get("arr_id") for item in found}) > 1:
-        raise HTTPException(
-            status_code=409,
-            detail="More than one title has this name. Reload the page and try again.",
-        )
-    if found:
-        return found[0]
-    if (outage := payload.get("outage")) and payload.get("refused"):
-        raise HTTPException(status_code=503, detail=f"{outage}. Check its details in Settings.")
-    if outage:
-        raise HTTPException(status_code=503, detail=f"{outage} right now. Try again later.")
-    return None
-
-
-def _own_only(payload: DownloadsResponse) -> None:
-    """Leave only the downloads the viewer asked for, as _mark_askers marked them, and say how
-    many in the words of downloads_subtitle, with no word of which service is down."""
-    hero = payload["hero"]
-    payload["hero"] = hero if hero and hero.get("mine") is True else None
-    payload["queue"] = [item for item in payload["queue"] if item.get("mine") is True]
-    payload["upcoming"] = [item for item in payload["upcoming"] if item.get("mine") is True]
-    # Who has had what lately is nobody else's business, and nothing a viewer reads uses it.
-    payload["recent"] = []
-    rows = (1 if payload["hero"] else 0) + len(payload["queue"])
-    coming = len(payload["upcoming"])
-    if not payload["outage"]:
-        payload["subtitle"] = downloads_subtitle(rows, coming)
-        return
-    soon = f"{coming} coming soon" if coming else ""
-    payload["subtitle"] = (
-        f"{downloads_subtitle(rows, coming)} · some may be missing" if rows else soon
-    )
-
-
-def _for_viewer(payload: DownloadsResponse) -> None:
-    """Clear what only an admin uses on every item: Abandon, where Radarr and Sonarr are and
-    what they say is wrong, the names of releases, and the ids and dates kept for the server's
-    own bookkeeping."""
-    hero = payload["hero"]
-    items = [*payload["queue"], *payload["upcoming"]]
-    if hero is not None:
-        items.append(hero)
-    cast(dict[str, object], payload).pop("downloads_set_up", None)
-    for item in items:
-        item.update(
-            abandon_visible=False,
-            arr_link="",
-            arr_source="",
-            arr_id=0,
-            attention="",
-            attention_hint="",
-        )
-        item.pop("tmdb_id", None)
-        item.pop("paused_ids", None)
-        item.pop("queued_since", None)
-        item.pop("searching_since", None)
-    for item in [*items, *payload["recent"]]:
-        item.update(strip.for_viewer(item))
+    try:
+        return jobs.find_item(payload, dl_id, arr_id)
+    except jobs.JobError as exc:
+        raise _http(exc) from exc
 
 
 @router.get("/downloads")
@@ -420,49 +355,16 @@ def downloads_api(
     is_admin = get_user_role(conn, username) == "admin"
     built = _built(request, conn, config.secret_key)
     data, ring = _page_payload(conn, config.secret_key, username, built, admin=is_admin)
-    _mark_askers(data, requested.askers(conn), username, admin=is_admin)
-    if not is_admin:
-        data.pop("rate", None)
-        _own_only(data)
-        _for_viewer(data)
+    jobs.scope(conn, data, username, admin=is_admin)
     return JSONResponse({**data, "strip": ring})
 
 
-def _mark_askers(
-    data: DownloadsResponse,
-    asked: dict[tuple[str, int], list[str]],
-    username: str,
-    *,
-    admin: bool,
-) -> None:
-    """Mark each download *username* asked for as theirs; an admin is told who else asked."""
-    hero = [data["hero"]] if data["hero"] else []
-    for item in [*hero, *data["queue"], *data["upcoming"]]:
-        tmdb_id = tmdb_id_of(item)
-        names = asked.get((kind_of(item), tmdb_id), []) if tmdb_id else []
-        item["mine"] = username in names
-        if admin:
-            item["asked_by"] = [name for name in names if name != username]
-
-
-_WAITING_STATES = frozenset({"queued", "finding_copy", "searching", "stuck"})
 # CSS px of a poster in the Coming up list, the only place it is drawn.
 _COMING_DRAWN_WIDTH = 30
 
 
 def _waiting_titles(conn: sqlite3.Connection, secret_key: str) -> set[tuple[str, int]]:
-    """The titles listed as waiting to download, which Coming up does not repeat: as the shared
-    answer of /api/downloads/strip has them, which the services are asked for only when it is
-    past its time."""
-    try:
-        items = current(conn, secret_key).strip.items
-    except strip.Unavailable:
-        return set()
-    return {
-        ("movie" if item.kind == "movie" else "tv", item.tmdb_id)
-        for item in items
-        if item.state in _WAITING_STATES and item.tmdb_id
-    }
+    return jobs.waiting_titles(conn, secret_key, current)
 
 
 @router.get("/api/downloads/coming-up")
@@ -475,18 +377,17 @@ def downloads_coming_up(
     conn = get_db()
     secret_key = request.app.state.config.secret_key
     admin = get_user_role(conn, username) == "admin"
-    asked = requested.askers(conn)
     index = library_of(conn, secret_key)
     held = catalog.held_arr_view()
     items: list[dict[str, object]] = []
-    waiting = _waiting_titles(conn, secret_key)
-    for coming in coming_up.soon(conn, secret_key, today=now_utc().date()):
-        if (coming.kind, coming.tmdb_id) in waiting:
-            continue
-        names = asked.get((coming.kind, coming.tmdb_id), [])
-        mine = username in names
-        if not admin and not mine:
-            continue
+    for coming, mine, others in jobs.visible_coming(
+        conn,
+        secret_key,
+        user=username,
+        admin=admin,
+        today=now_utc().date(),
+        waiting=_waiting_titles(conn, secret_key),
+    ):
         ref = title_ref(index, held, coming.kind, coming.tmdb_id, coming.title)
         year = known_year(coming.kind, coming.tmdb_id, held)
         item: dict[str, object] = {
@@ -509,7 +410,7 @@ def downloads_coming_up(
             "mine": mine,
         }
         if admin:
-            item["asked_by"] = [name for name in names if name != username]
+            item["asked_by"] = others
         items.append(item)
     return JSONResponse({"items": items})
 
@@ -532,13 +433,13 @@ def downloads_abandon(
     seasons on a series).
     """
     try:
-        return _abandon(request, body, dl_id)
+        return _abandon(request, body, dl_id, admin)
     except HTTPException as exc:
         words = str(exc.detail)
         return respond_failure(words, status=exc.status_code, detail=words)
 
 
-def _abandon(request: Request, body: AbandonRequest, dl_id: str) -> JSONResponse:
+def _abandon(request: Request, body: AbandonRequest, dl_id: str, admin: str) -> JSONResponse:
     conn = get_db()
     secret_key = request.app.state.config.secret_key
 
@@ -548,15 +449,10 @@ def _abandon(request: Request, body: AbandonRequest, dl_id: str) -> JSONResponse
 
     # What it is known by now, which a page that sent its arr_id may not have had.
     dl_id = str(item.get("id") or dl_id)
-    arr_id_raw = item.get("arr_id")
-    arr_id: int = int(arr_id_raw) if isinstance(arr_id_raw, int) else 0
-    if arr_id == 0:
-        raise HTTPException(status_code=400, detail="Radarr and Sonarr don’t track it.")
-    # A confirm left open while it started downloading must not unmonitor it.
-    if item.get("state") != "upcoming" and not item.get("abandon_visible"):
-        raise HTTPException(
-            status_code=409, detail="It’s no longer stuck searching. Reload and try again."
-        )
+    try:
+        arr_id = jobs.abandon_target(item)
+    except jobs.JobError as exc:
+        raise _http(exc) from exc
 
     if item.get("kind") == "movie":
         result = abandon_movie(conn, secret_key, arr_id=arr_id, dl_id=dl_id)
@@ -581,10 +477,8 @@ def _abandon(request: Request, body: AbandonRequest, dl_id: str) -> JSONResponse
     _forget_built(request)
     abandoned = {"kind": result.kind, "succeeded": result.succeeded, "failed": result.failed}
     if result.failed:
-        service = "Radarr" if result.kind == "movie" else "Sonarr"
-        done = "stop tracking" if item.get("state") == "upcoming" else "abandon"
-        words = f"{service} didn’t {done} it. Try again."
-        return respond_failure(words, status=502, abandoned=abandoned)
+        return respond_failure(jobs.failure_words(item, result), status=502, abandoned=abandoned)
+    jobs.record_cancel(conn, item, user=admin, via="web")
     return JSONResponse({"ok": True, "abandoned": abandoned})
 
 
