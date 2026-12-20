@@ -29,6 +29,9 @@ CHALLENGE = (
 )
 PASSWORD = "correct-password-99"
 HOST = "https://mm.example.test"
+LOOPBACK = "http://127.0.0.1:8123/callback"
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"
+MAC = "Mozilla/5.0 (Macintosh)"
 
 
 @pytest.fixture(autouse=True)
@@ -171,7 +174,7 @@ class TestDecision:
         assert query["tenant"] == ["a"]
         assert query["state"] == ["st 1&x"]
         assert "st%201%26x" in resp.headers["location"]
-        # the code is good for the signed-in user, and names the connection as Claude's
+        # the code is good for the signed-in user
         tokens = store.exchange_code(
             conn,
             code=query["code"][0],
@@ -180,8 +183,6 @@ class TestDecision:
             code_verifier=VERIFIER,
         )
         assert tokens
-        (row,) = conn.execute("SELECT display_name FROM mcp_connections").fetchall()
-        assert row["display_name"] == "Claude on the web"
 
     def test_the_code_is_issued_for_the_resource_asked_for(
         self, admin, conn, client_id, secret_key
@@ -232,31 +233,66 @@ class TestDecision:
         assert conn.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0] == 0
 
     @pytest.mark.parametrize(
-        ("agent", "client_name", "expected"),
+        ("agent", "client_name", "redirect", "expected"),
         [
+            (IPHONE, "Claude", CALLBACK, "Claude on iPhone"),
+            (MAC, "Claude Desktop", CALLBACK, "Claude on the web"),
+            (MAC, "Some Tool", CALLBACK, "Claude on the web"),
+            (IPHONE, "Claude", LOOPBACK, "App on this computer (Claude)"),
+            (MAC, "Claude Code", LOOPBACK, "App on this computer (Claude Code)"),
             (
-                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
-                "Claude",
-                "Claude on iPhone",
+                MAC,
+                "Tool\x00 \n  X " + "y" * 80,
+                LOOPBACK,
+                "App on this computer (Tool X " + "y" * 53 + ")",
             ),
-            ("Mozilla/5.0 (Macintosh)", "Claude Desktop", "Claude on the web"),
-            ("Mozilla/5.0 (Macintosh)", "Some Tool " + "x" * 80, ("Some Tool " + "x" * 80)[:60]),
+            (MAC, None, LOOPBACK, "App on this computer"),
         ],
     )
-    def test_the_connection_is_named_for_where_it_was_approved(
-        self, admin, conn, secret_key, agent, client_name, expected
+    def test_the_connection_is_named_from_the_registered_redirect(
+        self, admin, conn, secret_key, agent, client_name, redirect, expected
     ):
-        cid = store.register_client(conn, {"redirect_uris": [CALLBACK], "client_name": client_name})
-        resp = _post(admin, _req(secret_key, cid), "allow", **{"user-agent": agent})
+        meta = {"redirect_uris": [redirect]}
+        if client_name is not None:
+            meta["client_name"] = client_name
+        cid = store.register_client(conn, meta)
+        resp = _post(
+            admin, _req(secret_key, cid, redirect_uri=redirect), "allow", **{"user-agent": agent}
+        )
         store.exchange_code(
             conn,
             code=_location(resp)[1]["code"][0],
             client_id=cid,
-            redirect_uri=CALLBACK,
+            redirect_uri=redirect,
             code_verifier=VERIFIER,
         )
         (row,) = conn.execute("SELECT display_name FROM mcp_connections").fetchall()
         assert row["display_name"] == expected
+
+    def test_a_request_can_be_decided_only_once(self, admin, conn, client_id, secret_key):
+        req = _req(secret_key, client_id)
+        assert _post(admin, req, "allow").status_code == 303
+        replay = _post(admin, req, "allow")
+        assert replay.status_code == 410
+        assert "This link has expired" in replay.text
+        assert conn.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0] == 1
+
+    def test_a_denied_request_cannot_then_be_allowed(self, admin, conn, client_id, secret_key):
+        req = _req(secret_key, client_id)
+        assert _post(admin, req, "deny").status_code == 303
+        assert _post(admin, req, "allow").status_code == 410
+        assert conn.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0] == 0
+
+    def test_allow_for_a_client_removed_meanwhile_issues_nothing(
+        self, admin, conn, client_id, secret_key
+    ):
+        req = _req(secret_key, client_id)
+        conn.execute("DELETE FROM oauth_clients")
+        conn.commit()
+        resp = _post(admin, req, "allow")
+        assert resp.status_code == 400
+        assert "This connection was removed" in resp.text
+        assert conn.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0] == 0
 
 
 @pytest.fixture

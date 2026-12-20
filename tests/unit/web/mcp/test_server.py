@@ -117,6 +117,19 @@ def test_without_a_token_the_answer_is_401_with_the_discovery_link(conn, stubs):
     )
 
 
+@pytest.mark.parametrize("token", ["not-a-real-token", "x" * 600])
+def test_a_bad_token_is_told_it_is_invalid_beside_the_discovery_link(conn, stubs, token):
+    with TestClient(_app(), base_url=BASE) as client:
+        response = client.post(
+            "/mcp", headers={"Host": HOST, "Authorization": f"Bearer {token}"}, json={}
+        )
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == (
+        f'Bearer resource_metadata="{BASE}/.well-known/oauth-protected-resource/mcp",'
+        ' error="invalid_token"'
+    )
+
+
 def test_a_user_who_must_change_their_password_is_refused(conn, stubs):
     with TestClient(_app(), base_url=BASE) as client:
         token = connect(conn, "alice")

@@ -277,7 +277,7 @@ def test_an_admin_sees_what_claude_can_do_and_allow_hands_back_a_code_that_conne
         },
     )
     assert redeemed.status == 200 and redeemed.json()["access_token"]
-    assert _connections_of(app, "sam") == ["Claude on the web"]
+    assert _connections_of(app, "sam") == ["App on this computer (Claude)"]
     assert page.errors == []
 
 

@@ -223,12 +223,20 @@ class TestRegister:
         assert resp.status_code == 400
         assert resp.json()["error"] == "invalid_client_metadata"
 
-    def test_eleventh_in_an_hour_is_limited(self, client):
-        for _ in range(10):
+    def test_thirty_first_in_an_hour_is_limited(self, client):
+        for _ in range(30):
             assert client.post("/oauth/register", json=DCR_BODY).status_code == 201
         resp = client.post("/oauth/register", json=DCR_BODY)
         assert resp.status_code == 429
         assert int(resp.headers["retry-after"]) >= 1
+
+    def test_a_full_house_of_clients_mid_sign_in_refuses_with_503(self, client, monkeypatch):
+        monkeypatch.setattr(store, "UNAPPROVED_CLIENT_CAP", 1)
+        client_id = _register(client)
+        assert client.get("/oauth/authorize", params=_authorize_query(client_id)).status_code == 303
+        resp = client.post("/oauth/register", json=DCR_BODY)
+        assert resp.status_code == 503
+        assert resp.json()["error"] == "temporarily_unavailable"
 
 
 class TestAuthorize:
@@ -394,6 +402,21 @@ class TestTokenLimits:
         resp = client.post("/oauth/token", data={"client_id": "c1"})
         assert resp.status_code == 429
         assert client.post("/oauth/token", data={"client_id": "c2"}).status_code == 400
+
+    def test_another_address_cannot_spend_a_clients_budget(self, client, monkeypatch):
+        address = ["198.51.100.1"]
+        monkeypatch.setattr(oauth_routes, "get_client_ip", lambda request: address[0])
+        for _ in range(30):
+            assert client.post("/oauth/token", data={"client_id": "c1"}).status_code == 400
+        assert client.post("/oauth/token", data={"client_id": "c1"}).status_code == 429
+        address[0] = "198.51.100.2"
+        assert client.post("/oauth/token", data={"client_id": "c1"}).status_code == 400
+
+    def test_successful_exchanges_do_not_count_toward_the_client_budget(self, client, db):
+        client_id = _register(client)
+        for _ in range(31):
+            assert _exchange(client, client_id, _issue(db, client_id)).status_code == 200
+        assert _exchange(client, client_id, "wrong").status_code == 400
 
     def test_per_ip_301st_in_a_minute_is_limited(self, client):
         for i in range(300):

@@ -30,9 +30,13 @@ CODE_TTL = timedelta(minutes=5)
 CONFIRMATION_TTL = timedelta(minutes=5)
 #: How long the previous refresh token still answers after a rotation.
 REFRESH_GRACE = timedelta(seconds=60)
-#: Clients that never got an approval are purged after this long.
+#: Clients that never got an approval are purged after this long unseen.
 UNAPPROVED_CLIENT_TTL = timedelta(hours=24)
 UNAPPROVED_CLIENT_CAP = 500
+#: A client seen this recently is mid sign-in, and is never evicted to make room.
+UNAPPROVED_CLIENT_GRACE = timedelta(minutes=10)
+#: Live connections one user may hold; a new one drops their oldest.
+MAX_CONNECTIONS_PER_USER = 10
 #: Approved clients with no connection left are purged after this long.
 IDLE_CLIENT_TTL = timedelta(days=30)
 _TOUCH_INTERVAL = timedelta(minutes=1)
@@ -92,6 +96,10 @@ def _iso(moment: datetime) -> str:
     return moment.isoformat()
 
 
+def is_claude_callback(uri: str) -> bool:
+    return uri in _ALLOWED_CALLBACKS
+
+
 def valid_redirect_uri(uri: str) -> bool:
     """True for the two Claude callbacks and for loopback http on any port, path ``/callback``."""
     if uri in _ALLOWED_CALLBACKS:
@@ -116,7 +124,10 @@ def valid_redirect_uri(uri: str) -> bool:
 
 
 def register_client(conn: sqlite3.Connection, metadata: dict[str, Any]) -> str:
-    """Store a public client and return its id. Refuses any redirect URI off the allowlist."""
+    """Store a public client and return its id. Refuses any redirect URI off the allowlist.
+
+    Raises ``OAuthError("temporarily_unavailable")`` when no client can be evicted to make room.
+    """
     uris = metadata.get("redirect_uris")
     if not isinstance(uris, list) or not uris:
         raise OAuthError("invalid_redirect_uri", "redirect_uris is required")
@@ -152,9 +163,10 @@ def get_client(conn: sqlite3.Connection, client_id: str) -> dict[str, Any] | Non
 
 
 def evict_unapproved(conn: sqlite3.Connection, cap: int) -> None:
-    """Make room for one more unapproved client: drop the oldest ones past the cap. Never refuses.
+    """Make room for one more unapproved client: drop the oldest ones past the cap.
 
-    Does not commit. Approved clients are never touched.
+    Does not commit. Approved clients, and clients seen within `UNAPPROVED_CLIENT_GRACE`, are
+    never touched; raises ``OAuthError("temporarily_unavailable")`` when that leaves too few to drop.
     """
     over = (
         conn.execute("SELECT COUNT(*) FROM oauth_clients WHERE approved_at IS NULL").fetchone()[0]
@@ -162,12 +174,15 @@ def evict_unapproved(conn: sqlite3.Connection, cap: int) -> None:
         + 1
     )
     if over > 0:
-        conn.execute(
+        cur = conn.execute(
             "DELETE FROM oauth_clients WHERE client_id IN ("
             " SELECT client_id FROM oauth_clients WHERE approved_at IS NULL"
+            " AND (last_seen_at IS NULL OR last_seen_at <= ?)"
             " ORDER BY created_at, rowid LIMIT ?)",
-            (over,),
+            (_iso(_now() - UNAPPROVED_CLIENT_GRACE), over),
         )
+        if cur.rowcount < over:
+            raise OAuthError("temporarily_unavailable", "too many sign-ins are in progress")
 
 
 # --- codes and tokens ---------------------------------------------------------------------
@@ -293,6 +308,12 @@ def exchange_code(
             "UPDATE oauth_clients SET approved_at = COALESCE(approved_at, ?), last_seen_at = ?"
             " WHERE client_id = ?",
             (_iso(now), _iso(now), client_id),
+        )
+        conn.execute(
+            "DELETE FROM mcp_connections WHERE user_id = ? AND id NOT IN ("
+            " SELECT id FROM mcp_connections WHERE user_id = ?"
+            " ORDER BY created_at DESC, id DESC LIMIT ?)",
+            (row["user_id"], row["user_id"], MAX_CONNECTIONS_PER_USER),
         )
     return TokenPair(access, refresh, int(ACCESS_TOKEN_TTL.total_seconds()), public_id)
 
@@ -624,7 +645,8 @@ def sweep(conn: sqlite3.Connection) -> int:
                 _iso(now - IDLE_CLIENT_TTL),
             ),
             (
-                "DELETE FROM oauth_clients WHERE approved_at IS NULL AND created_at <= ?",
+                "DELETE FROM oauth_clients WHERE approved_at IS NULL"
+                " AND COALESCE(last_seen_at, created_at) <= ?",
                 _iso(now - UNAPPROVED_CLIENT_TTL),
             ),
         ):

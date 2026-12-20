@@ -19,7 +19,8 @@ FIELDS = {
 
 def test_round_trip() -> None:
     token = make_pending(SECRET, **FIELDS)
-    assert read_pending(SECRET, token) == Pending(**FIELDS)
+    got = read_pending(SECRET, token)
+    assert got == Pending(**FIELDS, nonce=got.nonce)
 
 
 def test_none_state_and_resource_survive() -> None:
@@ -54,3 +55,21 @@ def test_other_purpose_token_is_refused() -> None:
 
     forged = _encode_signed({"cid": "c", "uri": "u", "cc": "x", "exp": 2**40}, SECRET, b"other")
     assert read_pending(SECRET, forged) is None
+
+
+def test_a_request_can_be_spent_only_once() -> None:
+    got = read_pending(SECRET, make_pending(SECRET, **FIELDS))
+    assert got is not None
+    assert pending_mod.spend(got) is True
+    assert pending_mod.spend(got) is False
+    # a fresh request has its own nonce
+    again = read_pending(SECRET, make_pending(SECRET, **FIELDS))
+    assert again is not None and again.nonce != got.nonce
+    assert pending_mod.spend(again) is True
+
+
+def test_a_token_without_a_nonce_is_refused() -> None:
+    from mediaman.platform.crypto.tokens import _encode_signed
+
+    old = {"cid": "c", "uri": "u", "cc": "x" * 43, "exp": 2**40}
+    assert read_pending(SECRET, _encode_signed(old, SECRET, pending_mod._PURPOSE)) is None

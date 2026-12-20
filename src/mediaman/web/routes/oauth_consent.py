@@ -24,6 +24,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.shared.audit import security_event
 from mediaman.web.repository.search_assist import user_id_of
+from mediaman.web.routes.oauth import unknown_page
 from mediaman.web.routes.users.rate_limits import _REAUTH_LIMITER, _wait_text
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _NAME_MAX = 60
+_LOCAL_APP = "App on this computer"
 _IOS_RE = re.compile(r"iPhone|iPad|iPod|\biOS\b")
 
 
@@ -50,16 +52,19 @@ def _origin(uri: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def _display_name(conn: sqlite3.Connection, client_id: str, user_agent: str) -> str:
-    """What the person sees in their list of connected apps."""
-    if _IOS_RE.search(user_agent):
-        return "Claude on iPhone"
-    client = store.get_client(conn, client_id) or {}
-    name = client.get("client_name")
-    name = name.strip() if isinstance(name, str) else ""
-    if "claude" in name.lower():
-        return "Claude on the web"
-    return name[:_NAME_MAX] or "Claude"
+def _display_name(conn: sqlite3.Connection, asked: Pending, user_agent: str) -> str:
+    """What the person sees in their list of connected apps.
+
+    Named from the redirect the client registered, which it cannot fake: only Claude's own
+    callbacks are called Claude. Any other client is a program on the person's computer, and
+    is shown under the name it gave, never as Claude.
+    """
+    if store.is_claude_callback(asked.redirect_uri):
+        return "Claude on iPhone" if _IOS_RE.search(user_agent) else "Claude on the web"
+    name = (store.get_client(conn, asked.client_id) or {}).get("client_name")
+    name = name if isinstance(name, str) else ""
+    cleaned = " ".join("".join(c if c.isprintable() else " " for c in name).split())[:_NAME_MAX]
+    return f"{_LOCAL_APP} ({cleaned})" if cleaned else _LOCAL_APP
 
 
 def _redirect(pending_request: Pending, **params: str | None) -> RedirectResponse:
@@ -109,22 +114,24 @@ def consent_submit(
         return _done(request, "expired", status=410)
     request.state.extra_form_action = _origin(asked.redirect_uri)
 
+    if decision not in ("allow", "deny"):
+        return _done(request, "expired", status=400)
+    if not pending.spend(asked):
+        return _done(request, "expired", status=410)
     if decision == "deny":
         return _redirect(asked, error="access_denied", state=asked.state)
-    if decision != "allow":
-        return _done(request, "expired", status=400)
 
     user_id = user_id_of(conn, username)
     if user_id is None:
         return _done(request, "expired", status=410)
+    if store.get_client(conn, asked.client_id) is None:
+        return unknown_page(request, removed=True)
     try:
         code = store.issue_code(
             conn,
             client_id=asked.client_id,
             user_id=user_id,
-            display_name=_display_name(
-                conn, asked.client_id, request.headers.get("user-agent", "")
-            ),
+            display_name=_display_name(conn, asked, request.headers.get("user-agent", "")),
             redirect_uri=asked.redirect_uri,
             code_challenge=asked.code_challenge,
             resource=asked.resource,

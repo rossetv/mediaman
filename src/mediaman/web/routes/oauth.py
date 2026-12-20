@@ -28,7 +28,10 @@ logger = logging.getLogger(__name__)
 
 _MAX_REGISTER_BODY = 16 * 1024
 
-_register_limiter = RateLimiter(max_attempts=10, window_seconds=3600)
+# Claude's traffic all comes from a few addresses, so this is generous; the stored-client cap
+# is what bounds storage.
+_register_limiter = RateLimiter(max_attempts=30, window_seconds=3600)
+# Keyed on client and address, and only failed attempts stay counted.
 _token_client_limiter = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 _token_ip_limiter = RateLimiter(max_attempts=300, window_seconds=60)
 _authorize_limiter = RateLimiter(max_attempts=60, window_seconds=60)
@@ -125,14 +128,15 @@ def register(request: Request, raw: Annotated[bytes, Depends(_raw_body)]) -> Res
         client = provider.register(get_db(), body)
     except OAuthError as exc:
         _audit(request, "oauth.register_refused", error=exc.error)
-        return _error(400, exc.error, exc.description)
+        status = 503 if exc.error == "temporarily_unavailable" else 400
+        return _error(status, exc.error, exc.description)
     return JSONResponse(client, status_code=201, headers=_NO_STORE)
 
 
 # --- authorize ----------------------------------------------------------------------------
 
 
-def _unknown_page(request: Request, *, removed: bool) -> Response:
+def unknown_page(request: Request, *, removed: bool) -> Response:
     templates = cast(Jinja2Templates, request.app.state.templates)
     if removed:
         title = "This connection was removed"
@@ -154,7 +158,7 @@ def authorize(request: Request, base: Base) -> Response:
     try:
         req = provider.validate_authorize(get_db(), params, resource=provider.resource_for(base))
     except provider.UnknownClient as exc:
-        return _unknown_page(request, removed=exc.removed)
+        return unknown_page(request, removed=exc.removed)
     except provider.RedirectError as exc:
         query = {"error": exc.error, "error_description": exc.description}
         if exc.state is not None:
@@ -182,8 +186,10 @@ def token(request: Request, form: Annotated[dict[str, str], Depends(_form_fields
     if not _token_ip_limiter.check(ip):
         return _too_many(_token_ip_limiter, ip)
     client_id = form.get("client_id", "")
-    if client_id and not _token_client_limiter.check(client_id):
-        return _too_many(_token_client_limiter, client_id)
+    client_key = f"{client_id[:64]}|{ip}"
+    reserved = _token_client_limiter.reserve(client_key) if client_id else None
+    if client_id and reserved is None:
+        return _too_many(_token_client_limiter, client_key)
     try:
         pair = provider.token_request(get_db(), form)
     except OAuthError as exc:
@@ -195,6 +201,8 @@ def token(request: Request, form: Annotated[dict[str, str], Depends(_form_fields
             client_id=client_id[:64],
         )
         return _error(401 if exc.error == "invalid_client" else 400, exc.error, exc.description)
+    if reserved is not None:
+        _token_client_limiter.release(client_key, reserved)
     body: dict[str, Any] = {
         "access_token": pair.access_token,
         "token_type": "Bearer",

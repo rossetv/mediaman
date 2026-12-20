@@ -148,6 +148,59 @@ class TestEviction:
         assert all(store.get_client(conn, i) for i in ids[1:])
         assert store.get_client(conn, approved)["approved"] is True
 
+    def test_a_client_seen_in_the_last_ten_minutes_is_not_evicted(self, conn, clock, monkeypatch):
+        monkeypatch.setattr(store, "UNAPPROVED_CLIENT_CAP", 3)
+        ids = []
+        for _ in range(3):
+            clock.advance(seconds=1)
+            ids.append(store.register_client(conn, {"redirect_uris": [CALLBACK]}))
+        store.touch_client(conn, ids[0])  # the oldest is mid sign-in
+        newest = store.register_client(conn, {"redirect_uris": [CALLBACK]})
+        assert store.get_client(conn, ids[0]) is not None
+        assert store.get_client(conn, ids[1]) is None
+        assert store.get_client(conn, newest) is not None
+
+    def test_registration_is_refused_when_every_client_is_mid_sign_in(
+        self, conn, clock, monkeypatch
+    ):
+        monkeypatch.setattr(store, "UNAPPROVED_CLIENT_CAP", 2)
+        ids = [store.register_client(conn, {"redirect_uris": [CALLBACK]}) for _ in range(2)]
+        for cid in ids:
+            store.touch_client(conn, cid)
+        assert _refused(store.register_client, conn, {"redirect_uris": [CALLBACK]}) == (
+            "temporarily_unavailable"
+        )
+        assert all(store.get_client(conn, cid) for cid in ids)
+        assert conn.execute("SELECT COUNT(*) FROM oauth_clients").fetchone()[0] == 2
+        clock.advance(minutes=11)
+        assert store.register_client(conn, {"redirect_uris": [CALLBACK]})
+
+
+class TestConnectionCap:
+    def test_the_eleventh_connection_drops_the_users_oldest(self, conn, uid, client_id, clock):
+        first = _exchange(conn, _code(conn, uid, client_id), client_id)
+        for _ in range(9):
+            clock.advance(seconds=1)
+            _exchange(conn, _code(conn, uid, client_id), client_id)
+        assert len(store.list_connections(conn, uid)) == 10
+        assert store.connection_for_token(conn, first.access_token) is not None
+        clock.advance(seconds=1)
+        newest = _exchange(conn, _code(conn, uid, client_id), client_id)
+        kept = store.list_connections(conn, uid)
+        assert len(kept) == 10
+        assert first.connection_public_id not in {c["public_id"] for c in kept}
+        assert newest.connection_public_id in {c["public_id"] for c in kept}
+        assert store.connection_for_token(conn, first.access_token) is None
+
+    def test_another_users_connections_are_not_counted(self, conn, uid, client_id, clock):
+        create_user(conn, "bob", "correct-password-99", enforce_policy=False)
+        bob = conn.execute("SELECT id FROM admin_users WHERE username='bob'").fetchone()["id"]
+        _exchange(conn, _code(conn, bob, client_id), client_id)
+        for _ in range(11):
+            clock.advance(seconds=1)
+            _exchange(conn, _code(conn, uid, client_id), client_id)
+        assert len(store.list_connections(conn, bob)) == 1
+
 
 class TestExchange:
     def test_full_exchange_gives_a_working_token_and_approves_the_client(
@@ -468,6 +521,19 @@ class TestConfirmations:
 
 
 class TestSweep:
+    def test_an_unapproved_client_is_purged_a_day_after_it_was_last_seen_not_registered(
+        self, conn, clock
+    ):
+        cid = store.register_client(conn, {"redirect_uris": [CALLBACK]})
+        clock.advance(hours=20)
+        store.touch_client(conn, cid)
+        clock.advance(hours=20)
+        store.sweep(conn)
+        assert store.get_client(conn, cid) is not None
+        clock.advance(hours=5)
+        store.sweep(conn)
+        assert store.get_client(conn, cid) is None
+
     def test_sweep_removes_expired_rows_and_stale_unapproved_clients_only(
         self, conn, uid, client_id, pair, clock
     ):

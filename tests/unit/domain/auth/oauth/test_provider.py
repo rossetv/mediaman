@@ -80,6 +80,8 @@ class TestBaseUrl:
             ("", None),
             ("media.example.com", None),
             (f"{BASE}?x=1", None),
+            (f"{BASE}/mcp", None),
+            (f"{BASE}/a/b/", None),
         ],
     )
     def test_only_https_turns_it_on(self, conn, value, expected):

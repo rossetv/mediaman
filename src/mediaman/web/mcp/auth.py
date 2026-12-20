@@ -37,6 +37,11 @@ def _host_of(base: str) -> str:
     return urlsplit(base).netloc.lower().removesuffix(":443")
 
 
+def _presented(request: Request) -> bool:
+    """Whether the request offered a bearer token at all, usable or not."""
+    return request.headers.get("authorization", "").partition(" ")[0].lower() == "bearer"
+
+
 def _bearer(request: Request) -> str | None:
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     token = token.strip()
@@ -81,6 +86,8 @@ class BearerWrapper:
             challenge = (
                 f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"'
             )
+            if _presented(request):
+                challenge += ', error="invalid_token"'
             response = JSONResponse(
                 {"error": "invalid_token"},
                 status_code=401,
