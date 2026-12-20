@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mediaman.domain.engine.release import quality as q
-from mediaman.domain.engine.release.profile import QualityProfile
+from mediaman.domain.engine.release.profile import QualityProfile, validate_override
 
 
 def _tv(**kw: object) -> QualityProfile:
@@ -36,8 +36,8 @@ def test_range_is_inclusive_and_webrip_shares_webdl_tier() -> None:
 
 def test_always_rejected_and_out_of_range() -> None:
     p = _tv()
-    assert _reject(p, quality=q.RAWHD) is not None
-    assert _reject(p, quality=q.BRDISK) is not None
+    assert "never taken" in (_reject(p, quality=q.RAWHD) or "")
+    assert "never taken" in (_reject(p, quality=q.BRDISK) or "")
     assert _reject(p, quality=q.REMUX_2160P) is not None
     assert _reject(p, quality=q.WEBDL_1080P) is None
 
@@ -48,6 +48,9 @@ def test_always_rejected_and_out_of_range() -> None:
         ({"min_quality": q.BLURAY_1080P, "cutoff": q.SDTV}, "min <= cutoff"),
         ({"cutoff": q.REMUX_2160P}, "min <= cutoff"),
         ({"cutoff": q.CAM}, "on the ladder"),
+        ({"min_quality": q.UNKNOWN}, "Unknown"),
+        ({"cutoff": q.UNKNOWN, "min_quality": q.UNKNOWN}, "Unknown"),
+        ({"max_quality": q.UNKNOWN, "min_quality": q.UNKNOWN, "cutoff": q.UNKNOWN}, "Unknown"),
         ({"max_quality": q.RAWHD}, "on the ladder"),
     ],
 )
@@ -108,11 +111,11 @@ def test_no_preferred_language_never_refuses() -> None:
 
 
 def test_dolby_vision_adds_a_tie_break_only_when_allowed() -> None:
-    assert _tv().score(["unknown"], True) == 1
-    assert _tv(dolby_vision_allowed=False).score(["unknown"], True) == 0
-    assert _tv(preferred_language="en").score(["en"], True) > _tv(preferred_language="en").score(
-        ["fr"], True
-    )
+    assert _tv().ranking_score(["unknown"], True) == 1
+    assert _tv(dolby_vision_allowed=False).ranking_score(["unknown"], True) == 0
+    assert _tv(preferred_language="en").ranking_score(["en"], True) > _tv(
+        preferred_language="en"
+    ).ranking_score(["fr"], True)
 
 
 def test_size_limits_need_both_size_and_runtime() -> None:
@@ -126,15 +129,81 @@ def test_size_limits_need_both_size_and_runtime() -> None:
 
 def test_override_replaces_only_the_fields_it_sets() -> None:
     base = _tv(refused_terms=("hc",), dolby_vision_allowed=True)
-    merged = base.merged(
-        {"dolby_vision_allowed": False, "cutoff": None, "max_quality": q.BLURAY_1080P}
-    )
+    merged = base.merged({"dolby_vision_allowed": False, "max_quality": q.BLURAY_1080P})
     assert merged.dolby_vision_allowed is False
     assert merged.max_quality == q.BLURAY_1080P
     assert merged.cutoff == base.cutoff and merged.refused_terms == ("hc",)
     assert base.dolby_vision_allowed is True
 
 
+def test_override_none_clears_only_optional_fields() -> None:
+    base = _tv(preferred_language="en", min_mb_per_minute=5, max_mb_per_minute=50)
+    cleared = base.merged(
+        {"preferred_language": None, "min_mb_per_minute": None, "max_mb_per_minute": None}
+    )
+    assert cleared.preferred_language is None
+    assert cleared.min_mb_per_minute is None and cleared.max_mb_per_minute is None
+    with pytest.raises(ValueError, match="cutoff"):
+        base.merged({"cutoff": None})
+
+
+def test_override_refused_terms_add_to_the_library_terms() -> None:
+    merged = _tv(refused_terms=("hc", "cam")).merged({"refused_terms": ("sub", "hc")})
+    assert merged.refused_terms == ("hc", "cam", "sub")
+
+
+def test_override_with_an_unknown_key_is_a_value_error() -> None:
+    with pytest.raises(ValueError, match="colour"):
+        _tv().merged({"colour": 1})
+
+
 def test_override_that_breaks_the_ladder_is_refused() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="override"):
         _tv().merged({"max_quality": q.SDTV})
+
+
+def test_validate_override_accepts_a_good_one_and_refuses_a_bad_one() -> None:
+    validate_override(_tv(), {"dolby_vision_allowed": False})
+    with pytest.raises(ValueError):
+        validate_override(_tv(), {"max_quality": q.SDTV})
+    with pytest.raises(ValueError):
+        validate_override(_tv(), {"nope": 1})
+
+
+def test_dolby_vision_never_changes_the_language_score() -> None:
+    p = _tv(preferred_language="en")
+    assert p.language_score(["en"]) == 100
+    assert p.ranking_score(["en"], True) == 101 and p.ranking_score(["en"], True) == 101
+    assert p.ranking_score(["en"], False) == p.language_score(["en"])
+
+
+def test_original_language_bonus_only_when_asked_for() -> None:
+    assert _tv(prefer_original_language=False).language_score(["ja"], "ja") == 0
+
+
+def test_a_missing_language_is_not_refused_when_refusal_is_off() -> None:
+    p = _tv(preferred_language="en", refuse_without_preferred_language=False)
+    assert _reject(p, languages=["fr"]) is None
+
+
+def test_refused_term_boundaries() -> None:
+    p = _tv(refused_terms=("hc",))
+    for ok in ("Some.Show.Archchc.1080p", "Some.Show.ABChc", "Some.Show.hcx.1080p"):
+        assert _reject(p, ok) is None, ok
+    assert _reject(p, "Some.Show.x.hc.y") is not None
+    assert _reject(_tv(refused_terms=("",)), "Foo..bar") is None
+
+
+def test_size_limits_with_runtime_but_no_size_and_at_the_edges() -> None:
+    p = _tv(min_mb_per_minute=5, max_mb_per_minute=50)
+    assert _reject(p, runtime_minutes=60) is None
+    assert _reject(p, size_mb=300, runtime_minutes=60) is None
+    assert _reject(p, size_mb=3000, runtime_minutes=60) is None
+
+
+def test_min_equal_to_cutoff_is_accepted() -> None:
+    assert _tv(min_quality=q.WEBDL_1080P, cutoff=q.WEBDL_1080P).cutoff_rank > 0
+
+
+def test_multi_with_no_preferred_language_scores_zero() -> None:
+    assert _tv().language_score(["multi"], "ja") == 0

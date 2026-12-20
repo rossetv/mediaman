@@ -44,7 +44,7 @@ def test_no_current_file_takes_the_candidate() -> None:
         (_s(q.WEBDL_720P), _s(q.REMUX_2160P), True),
         # at or above the cutoff: nothing is wanted
         (_s(q.BLURAY_1080P), _s(q.REMUX_2160P), False),
-        (_s(q.BLURAY_1080P), _s(q.BLURAY_1080P, V2), False),
+        (_s(q.BLURAY_1080P), _s(q.BLURAY_1080P, V2), True),
         (_s(q.BLURAY_1080P), _s(q.BLURAY_1080P, score=100), False),
         (_s(q.REMUX_1080P), _s(q.REMUX_2160P), False),
         # unknown or off-ladder current counts as at the cutoff
@@ -72,11 +72,43 @@ def test_upgrade_table(current: Standing, candidate: Standing, expected: bool) -
     assert is_upgrade(_profile(), current, candidate) is expected
 
 
-def test_upgrades_off_means_no_upgrade_once_a_file_exists() -> None:
-    p = _profile(upgrades_allowed=False)
-    assert not is_upgrade(p, _s(q.SDTV), _s(q.REMUX_2160P))
-    assert not is_upgrade(p, _s(q.WEBDL_720P), _s(q.WEBDL_720P, V2))
+def test_upgrades_off_still_lifts_a_file_below_the_minimum() -> None:
+    p = _profile(upgrades_allowed=False, min_quality=q.WEBDL_720P)
+    assert is_upgrade(p, _s(q.SDTV), _s(q.WEBDL_720P))
+    assert is_upgrade(p, _s(q.SDTV), _s(q.REMUX_2160P))
+    assert not is_upgrade(p, _s(q.WEBDL_720P), _s(q.WEBDL_1080P))
     assert not is_upgrade(p, _s(q.WEBDL_720P), _s(q.WEBDL_720P, score=100))
+
+
+def test_upgrades_off_still_takes_a_higher_revision() -> None:
+    p = _profile(upgrades_allowed=False)
+    assert is_upgrade(p, _s(q.WEBDL_720P), _s(q.WEBDL_720P, V2))
+    assert not is_upgrade(
+        _profile(upgrades_allowed=False, upgrade_revisions=False),
+        _s(q.WEBDL_720P),
+        _s(q.WEBDL_720P, V2),
+    )
+
+
+def test_higher_revision_replaces_a_file_at_or_above_the_cutoff() -> None:
+    assert is_upgrade(_profile(), _s(q.BLURAY_1080P), _s(q.BLURAY_1080P, V2))
+    assert is_upgrade(_profile(), _s(q.REMUX_2160P), _s(q.REMUX_2160P, V2))
+    assert not is_upgrade(
+        _profile(upgrade_revisions=False), _s(q.BLURAY_1080P), _s(q.BLURAY_1080P, V2)
+    )
+
+
+def test_a_language_score_below_zero_is_replaced_at_the_cutoff() -> None:
+    cur = _s(q.BLURAY_2160P, score=-100)
+    p = _profile(cutoff=q.BLURAY_2160P)
+    assert is_upgrade(p, cur, _s(q.BLURAY_2160P, score=0))
+    assert not is_upgrade(p, cur, _s(q.BLURAY_2160P, score=-100))
+    assert not is_upgrade(p, _s(q.BLURAY_2160P, score=0), _s(q.BLURAY_2160P, score=150))
+    # a worse revision never wins on score, and upgrades off keeps the file
+    assert not is_upgrade(p, _s(q.BLURAY_2160P, V2, -100), _s(q.BLURAY_2160P, V1, 0))
+    assert not is_upgrade(
+        _profile(cutoff=q.BLURAY_2160P, upgrades_allowed=False), cur, _s(q.BLURAY_2160P, score=0)
+    )
 
 
 def test_revisions_can_be_turned_off_without_blocking_other_upgrades() -> None:
@@ -105,9 +137,25 @@ def test_anime_revision_only_from_the_same_group(
     assert is_upgrade(_profile(), cur, new, series_type="anime") is expected
 
 
-def test_standard_series_revision_ignores_the_group() -> None:
+def test_standard_series_proper_ignores_the_group() -> None:
     cur = _s(q.WEBDL_720P, V1, group="GrpA")
     assert is_upgrade(_profile(), cur, _s(q.WEBDL_720P, V2, group="GrpB"))
+
+
+REPACK = q.Revision(0, 2, is_repack=True)
+
+
+@pytest.mark.parametrize("series_type", ["standard", "anime", "daily"])
+@pytest.mark.parametrize(
+    ("current_group", "candidate_group", "expected"),
+    [("GrpA", "grpa", True), ("GrpA", "GrpB", False), (None, "GrpA", False), ("GrpA", None, False)],
+)
+def test_repack_only_from_the_same_group(
+    series_type: str, current_group: str | None, candidate_group: str | None, expected: bool
+) -> None:
+    cur = _s(q.WEBDL_720P, V1, group=current_group)
+    new = _s(q.WEBDL_720P, REPACK, group=candidate_group)
+    assert is_upgrade(_profile(), cur, new, series_type=series_type) is expected
 
 
 def test_anime_other_group_may_still_upgrade_quality_or_score() -> None:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from mediaman.domain.engine.release import quality as q
@@ -50,7 +50,9 @@ class QualityProfile:
 
     def _ladder_rank(self, quality: q.Quality) -> int:
         rank = self.rank(quality)
-        if rank is None or quality.always_rejected:
+        if quality == q.UNKNOWN:
+            raise ValueError("min, cutoff and max cannot be Unknown")
+        if rank is None:
             raise ValueError("min, cutoff and max must be qualities on the ladder")
         return rank
 
@@ -61,6 +63,10 @@ class QualityProfile:
     def cutoff_rank(self) -> int:
         return self._ladder_rank(self.cutoff)
 
+    @property
+    def min_rank(self) -> int:
+        return self._ladder_rank(self.min_quality)
+
     def allows(self, quality: q.Quality) -> bool:
         rank = self.rank(quality)
         if rank is None:
@@ -68,8 +74,28 @@ class QualityProfile:
         return self._ladder_rank(self.min_quality) <= rank <= self._ladder_rank(self.max_quality)
 
     def merged(self, override: Mapping[str, Any]) -> QualityProfile:
-        """This profile with every non-None field of a per-title ``override`` laid over it."""
-        return replace(self, **{k: v for k, v in override.items() if v is not None})
+        """This profile with a per-title ``override`` laid over it.
+
+        An absent key inherits; a key set to None clears an optional field; ``refused_terms`` are
+        added to the library's. Raises ValueError for an unknown key, a None on a required field,
+        or a result that is not a valid profile.
+        """
+        changes: dict[str, Any] = {}
+        for key, value in override.items():
+            if key not in _OVERRIDABLE:
+                raise ValueError(f"unknown profile override field {key!r}")
+            if value is None:
+                if key not in _OPTIONAL:
+                    raise ValueError(f"profile override cannot clear {key}")
+            elif key == "refused_terms":
+                value = (*self.refused_terms, *(t for t in value if t not in self.refused_terms))
+            changes[key] = value
+        try:
+            return replace(self, **changes)
+        except ValueError as exc:
+            raise ValueError(
+                f"the profile override does not fit the library profile: {exc}"
+            ) from exc
 
     def language_score(self, languages: list[str], original_language: str | None = None) -> int:
         score = 0
@@ -86,10 +112,13 @@ class QualityProfile:
             score += ORIGINAL_LANGUAGE_SCORE
         return score
 
-    def score(
+    def ranking_score(
         self, languages: list[str], dolby_vision: bool, original_language: str | None = None
     ) -> int:
-        """Ranks releases of equal quality and revision: language first, Dolby Vision as a tie-break."""
+        """Ranks candidates against each other: language first, Dolby Vision as a tie-break.
+
+        Never use it to decide whether a candidate replaces a file; ``language_score`` does that.
+        """
         dv = DOLBY_VISION_SCORE if dolby_vision and self.dolby_vision_allowed else 0
         return self.language_score(languages, original_language) + dv
 
@@ -125,6 +154,16 @@ class QualityProfile:
             if self.max_mb_per_minute is not None and per_minute > self.max_mb_per_minute:
                 return "larger than the maximum size"
         return None
+
+
+#: Fields an override may clear with None.
+_OPTIONAL = frozenset({"preferred_language", "min_mb_per_minute", "max_mb_per_minute"})
+_OVERRIDABLE = frozenset(f.name for f in fields(QualityProfile) if f.name != "kind")
+
+
+def validate_override(profile: QualityProfile, override: Mapping[str, Any]) -> None:
+    """Raise ValueError when ``override`` cannot be laid over ``profile``."""
+    profile.merged(override)
 
 
 def _has_language(languages: list[str], code: str, original: str | None) -> bool | None:

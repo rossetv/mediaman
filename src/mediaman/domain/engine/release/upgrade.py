@@ -5,8 +5,8 @@ DecisionEngine/Specifications/UpgradableSpecification.cs and UpgradeAllowedSpeci
 Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 
 A wrong answer here loses or churns a good file, so the rules are narrow: a replacement is only
-ever a strictly better quality, a higher revision, or at equal quality and revision a better score;
-and none once the file has reached the cutoff.
+ever a strictly better quality below the cutoff, a higher revision (at any quality), or at equal
+quality and revision a better language score while the file is below the cutoff or scores below zero.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ class Standing:
 
     quality: q.Quality
     revision: q.Revision = field(default_factory=q.Revision)
-    #: ``QualityProfile.score`` of the release.
+    #: ``QualityProfile.language_score`` of the release; Dolby Vision never counts here.
     score: int = 0
     release_group: str | None = None
 
@@ -38,22 +38,24 @@ def is_upgrade(
     """True when ``candidate`` should replace ``current``; the caller has checked it is acceptable."""
     if current is None:
         return True
-    if not profile.upgrades_allowed:
-        return False
     # A file of unknown quality, or one off the ladder, is never replaced.
     current_rank = profile.rank(current.quality)
-    if current_rank is None or current.quality == q.UNKNOWN or current_rank >= profile.cutoff_rank:
-        return False
     candidate_rank = profile.rank(candidate.quality)
-    if candidate_rank is None:
+    if current_rank is None or current.quality == q.UNKNOWN or candidate_rank is None:
         return False
+    # With upgrades off the profile's minimum is the cutoff: a file below it still climbs to it.
+    cutoff_rank = profile.cutoff_rank if profile.upgrades_allowed else profile.min_rank
+    below_cutoff = current_rank < cutoff_rank
     if candidate_rank != current_rank:
-        return candidate_rank > current_rank
+        return below_cutoff and candidate_rank > current_rank
     if candidate.revision != current.revision:
         return candidate.revision > current.revision and _revision_allowed(
             profile, current, candidate, series_type
         )
-    return candidate.score > current.score
+    if candidate.score <= current.score:
+        return False
+    # At the cutoff only a file that scores below zero (the wrong language) is worth replacing.
+    return below_cutoff or (profile.upgrades_allowed and current.score < 0)
 
 
 def _revision_allowed(
@@ -61,8 +63,9 @@ def _revision_allowed(
 ) -> bool:
     if not profile.upgrade_revisions:
         return False
-    if series_type == "anime":
-        # An anime v2 may be a different group's re-encode, not a fix of the same release.
-        a, b = current.release_group, candidate.release_group
-        return a is not None and b is not None and a.lower() == b.lower()
+    a, b = current.release_group, candidate.release_group
+    same_group = a is not None and b is not None and a.lower() == b.lower()
+    # A repack fixes the same group's release; an anime v2 may be another group's re-encode.
+    if candidate.revision.is_repack or series_type == "anime":
+        return same_group
     return True
