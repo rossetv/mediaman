@@ -490,7 +490,7 @@
 
     function empty() {
       list.textContent = '';
-      list.appendChild(el('div', 'empty yo-apps__empty', 'Nothing connected. Add mediaman in Claude to see it here.'));
+      list.appendChild(el('div', 'yo-apps__empty', 'Nothing connected. Add mediaman in Claude to see it here.'));
     }
 
     function fill(c) {
