@@ -46,6 +46,7 @@ import email.utils
 import logging
 import math
 import random
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -153,16 +154,18 @@ def _snippet(body: bytes) -> str:
 
 
 def _safe_path(url: str) -> str:
-    """Return ``host/path`` of *url* for log messages, never the query string.
+    """Return ``host/path`` of *url* for log messages and errors, never a credential.
 
-    Query strings on outbound URLs often contain API keys — never log them.
+    Query strings on outbound URLs often contain API keys. So do Newznab download links,
+    which put the key in the path after an ``&`` (``/getnzb/<guid>.nzb&i=1&r=<key>``), with
+    no ``?``; the path is cut at the first ``&`` or ``;`` as well.
     """
     try:
         parsed = urlparse(url)
-        host = parsed.hostname or "?"
-        return f"{host}{parsed.path or '/'}"
     except ValueError:
         return "?"
+    path = re.split(r"[&;]", parsed.path, maxsplit=1)[0]
+    return f"{parsed.hostname or '?'}{path or '/'}"
 
 
 def _compute_delay(

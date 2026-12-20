@@ -305,7 +305,10 @@ class SafeHTTPClient:
         """
         ensure_hook_installed()
         url = self._resolve_url(path_or_url)
-        origin = urlsplit(url)[:2]
+        try:
+            origin = urlsplit(url)[:2]
+        except ValueError:
+            raise SafeHTTPError(status_code=0, body_snippet="malformed URL", url=url) from None
         for hops in range(_MAX_REDIRECTS + 1):
             try:
                 return self._send(
@@ -334,8 +337,16 @@ class SafeHTTPClient:
                         body_snippet="too many redirects",
                         url=url,
                     ) from None
-                target = urljoin(url, redirect.location)
-                scheme = urlsplit(target).scheme
+                try:
+                    target = urljoin(url, redirect.location)
+                    scheme = urlsplit(target).scheme
+                    target_origin = urlsplit(target)[:2]
+                except ValueError:
+                    raise SafeHTTPError(
+                        status_code=redirect.status_code,
+                        body_snippet="redirect refused: malformed location",
+                        url=url,
+                    ) from None
                 if scheme not in ("http", "https") or (
                     urlsplit(url).scheme == "https" and scheme == "http"
                 ):
@@ -347,7 +358,7 @@ class SafeHTTPClient:
                 url = target
                 # The query is already in the redirect target; credentials stay with their origin.
                 params = None
-                if urlsplit(url)[:2] != origin:
+                if target_origin != origin:
                     headers, auth = None, None
         raise AssertionError("unreachable")  # pragma: no cover
 

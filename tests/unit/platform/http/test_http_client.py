@@ -8,6 +8,7 @@ module.
 
 from __future__ import annotations
 
+import logging
 import socket
 import threading
 from unittest.mock import MagicMock
@@ -527,6 +528,10 @@ class TestBufferedBodyReattached:
 
 
 class TestSafeHTTPErrorShape:
+    @pytest.fixture(autouse=True)
+    def _guard_allows(self, monkeypatch):
+        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+
     def test_carries_status_body_url(self, monkeypatch):
         monkeypatch.setattr(
             http_core,
@@ -564,6 +569,50 @@ class TestSafeHTTPErrorShape:
         # Host and path are preserved for debugging.
         assert exc.url == "example.com/api"
 
+    @pytest.mark.parametrize("status", [401, 429])
+    def test_a_key_in_the_path_after_an_ampersand_never_reaches_the_error(
+        self, monkeypatch, status
+    ):
+        """Newznab download links carry the key as ``/getnzb/<guid>.nzb&i=1&r=<key>``,
+        with no ``?``, so dropping the query alone leaves it in the path."""
+        monkeypatch.setattr(
+            http_core, "_dispatch", lambda *a, **kw: _response(status=status, body=b"no")
+        )
+        with pytest.raises(SafeHTTPError) as excinfo:
+            SafeHTTPClient().get(
+                "http://indexer.example/getnzb/abc.nzb&i=42&r=FAKEKEY123", retry=False
+            )
+        exc = excinfo.value
+        assert "FAKEKEY123" not in str(exc)
+        assert "FAKEKEY123" not in exc.url
+        assert exc.url == "indexer.example/getnzb/abc.nzb"
+
+    def test_a_key_after_a_semicolon_in_the_path_is_dropped_too(self, monkeypatch):
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: _response(status=500))
+        with pytest.raises(SafeHTTPError) as excinfo:
+            SafeHTTPClient().get("http://indexer.example/get;r=FAKEKEY123/abc.nzb", retry=False)
+        assert "FAKEKEY123" not in str(excinfo.value)
+
+    def test_a_transport_failure_does_not_log_a_key_in_the_path(self, monkeypatch, caplog):
+        def boom(*a, **kw):
+            raise requests.ConnectionError("refused")
+
+        monkeypatch.setattr(http_core, "_dispatch", boom)
+        with caplog.at_level(logging.DEBUG), pytest.raises(SafeHTTPError):
+            SafeHTTPClient().get(
+                "http://indexer.example/getnzb/a.nzb&i=1&r=FAKEKEY123", retry=False
+            )
+        assert caplog.records
+        assert "FAKEKEY123" not in caplog.text
+
+    def test_a_retried_429_does_not_log_a_key_in_the_path(self, monkeypatch, caplog):
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: _response(status=429))
+        monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
+        with caplog.at_level(logging.DEBUG), pytest.raises(SafeHTTPRateLimited):
+            SafeHTTPClient().get("http://indexer.example/getnzb/a.nzb&i=1&r=FAKEKEY123")
+        assert "retrying" in caplog.text
+        assert "FAKEKEY123" not in caplog.text
+
     def test_body_snippet_truncated(self, monkeypatch):
         big = b"A" * (_BODY_SNIPPET_BYTES * 3)
         monkeypatch.setattr(
@@ -574,6 +623,17 @@ class TestSafeHTTPErrorShape:
         with pytest.raises(SafeHTTPError) as excinfo:
             SafeHTTPClient().get("http://example.com/")
         assert len(excinfo.value.body_snippet) <= _BODY_SNIPPET_BYTES
+
+
+class TestScrubUrls:
+    def test_text_quoting_a_url_loses_its_query_and_path_key(self):
+        text = (
+            "bad header on http://indexer.example/api?apikey=FAKEKEY123&t=caps and "
+            "http://indexer.example/getnzb/a.nzb&i=1&r=FAKEKEY123 then r=FAKEKEY123 api_key=FAKEKEY123"
+        )
+        out = http_client.scrub_urls(text)
+        assert "FAKEKEY123" not in out
+        assert "indexer.example/api" in out and "indexer.example/getnzb/a.nzb" in out
 
 
 class TestDNSPinning:
@@ -1046,6 +1106,18 @@ class TestFollowRedirects:
         with pytest.raises(SafeHTTPError, match="downgraded"):
             SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
         assert len(hit) == 2
+
+    def test_a_malformed_redirect_location_is_a_typed_error(self, monkeypatch):
+        hit = _serve(monkeypatch, {"http://a.example.invalid/": _redirect("http://[::1")})
+        with pytest.raises(SafeHTTPError, match="malformed"):
+            SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
+        assert len(hit) == 1
+
+    def test_a_malformed_first_url_is_a_typed_error(self, monkeypatch):
+        hit = _serve(monkeypatch, {})
+        with pytest.raises(SafeHTTPError, match="malformed"):
+            SafeHTTPClient().get("http://[::1", follow_redirects=True)
+        assert hit == []
 
     def test_strict_egress_applies_to_the_first_url_and_every_hop(self, monkeypatch):
         modes: list = []
