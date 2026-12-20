@@ -168,13 +168,15 @@ def redact_secrets(text: str, secrets: Iterable[str]) -> str:
     return text
 
 
-def _safe_path(url: str) -> str:
+def _safe_path(url: str, secrets: Iterable[str] = ()) -> str:
     """Return ``host/path`` of *url* for log messages and errors, never a credential.
 
     Query strings on outbound URLs often contain API keys. So do Newznab download links,
     which put the key in the path after an ``&`` (``/getnzb/<guid>.nzb&i=1&r=<key>``), with
     no ``?``, and Prowlarr links, which make it a path segment. The path is percent-decoded,
     cut at the first ``&``, ``;`` or ``?``, and every long token-like segment is blanked.
+    Each of *secrets* is also redacted from the decoded path, since decoding can spell out a
+    key that was only partly (or lowercase) percent-encoded in the URL.
     """
     try:
         parsed = urlparse(url)
@@ -184,7 +186,7 @@ def _safe_path(url: str) -> str:
     path = "/".join(
         "***" if _TOKEN_SEGMENT.fullmatch(segment) else segment for segment in path.split("/")
     )
-    return f"{parsed.hostname or '?'}{path or '/'}"
+    return redact_secrets(f"{parsed.hostname or '?'}{path or '/'}", secrets)
 
 
 def _compute_delay(
@@ -239,6 +241,7 @@ def _handle_transport_error(
     retry_transport_error: Callable[[Exception], bool] | None,
     make_error: Callable[..., Exception],
     state: _LoopState,
+    secrets: Iterable[str] = (),
 ) -> None:
     """Handle a transport-layer exception raised by ``dispatch_fn``.
 
@@ -253,7 +256,7 @@ def _handle_transport_error(
         logging.DEBUG if expected is not None and expected() else logging.WARNING,
         "HTTP %s %s transport error: %s — %s",
         method,
-        _safe_path(url),
+        _safe_path(url, secrets),
         type(exc).__name__,
         "retrying" if retry else f"giving up on attempt {attempt + 1}",
     )
@@ -278,6 +281,7 @@ def _handle_retryable_status(
     attempts: int,
     jitter_strategy: Literal["fixed", "full"],
     state: _LoopState,
+    secrets: Iterable[str] = (),
 ) -> None:
     """Handle a retryable status code (429/5xx) when more attempts remain.
 
@@ -292,7 +296,7 @@ def _handle_retryable_status(
     logger.warning(
         "HTTP %s %s returned %s — retrying",
         method,
-        _safe_path(url),
+        _safe_path(url, secrets),
         response.status_code,
     )
     response.close()
@@ -342,6 +346,7 @@ def dispatch_loop(
     jitter_strategy: Literal["fixed", "full"] = "fixed",
     retryable_statuses: frozenset[int] | None = None,
     retry_transport_error: Callable[[Exception], bool] | None = None,
+    secrets: Iterable[str] = (),
 ) -> requests.Response:
     """Issue an HTTP request with transient-failure retry and backoff.
 
@@ -407,6 +412,7 @@ def dispatch_loop(
                 retry_transport_error=retry_transport_error,
                 make_error=make_error,
                 state=state,
+                secrets=secrets,
             )
             continue
 
@@ -438,6 +444,7 @@ def dispatch_loop(
                 retry_transport_error=retry_transport_error,
                 make_error=make_error,
                 state=state,
+                secrets=secrets,
             )
             continue
         except UnicodeDecodeError as exc:
@@ -476,19 +483,23 @@ def dispatch_loop(
                 attempts=attempts,
                 jitter_strategy=jitter_strategy,
                 state=state,
+                secrets=secrets,
             )
             continue
 
         if attempt:
             if 200 <= response.status_code < 300:
                 logger.info(
-                    "HTTP %s %s succeeded on attempt %d", method, _safe_path(url), attempt + 1
+                    "HTTP %s %s succeeded on attempt %d",
+                    method,
+                    _safe_path(url, secrets),
+                    attempt + 1,
                 )
             else:
                 logger.warning(
                     "HTTP %s %s returned %s on attempt %d — giving up",
                     method,
-                    _safe_path(url),
+                    _safe_path(url, secrets),
                     response.status_code,
                     attempt + 1,
                 )

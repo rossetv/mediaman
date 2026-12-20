@@ -9,6 +9,7 @@ most callers import it from.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from urllib.parse import unquote
 
 import requests
@@ -39,10 +40,12 @@ class SafeHTTPError(Exception):
     path are dropped so a logged exception cannot leak an ``?apikey=...`` credential.
     """
 
-    def __init__(self, status_code: int, body_snippet: str, url: str) -> None:
+    def __init__(
+        self, status_code: int, body_snippet: str, url: str, secrets: Iterable[str] = ()
+    ) -> None:
         self.status_code = status_code
         self.body_snippet = body_snippet
-        self.url = _safe_path(url)
+        self.url = _safe_path(url, secrets)
         super().__init__(f"HTTP {status_code} from {self.url}: {log_snippet(body_snippet, 120)}")
 
 
@@ -54,9 +57,14 @@ class SafeHTTPRateLimited(SafeHTTPError):
     """
 
     def __init__(
-        self, status_code: int, body_snippet: str, url: str, retry_after: float | None
+        self,
+        status_code: int,
+        body_snippet: str,
+        url: str,
+        retry_after: float | None,
+        secrets: Iterable[str] = (),
     ) -> None:
-        super().__init__(status_code, body_snippet, url)
+        super().__init__(status_code, body_snippet, url, secrets)
         self.retry_after = retry_after
 
 

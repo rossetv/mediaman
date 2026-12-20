@@ -452,8 +452,9 @@ class SafeHTTPClient:
                     body_snippet,
                     url,
                     _retry_after_seconds(last_retry_after[0], cap=None),
+                    secrets,
                 )
-            return SafeHTTPError(status_code, body_snippet, url)
+            return SafeHTTPError(status_code, body_snippet, url, secrets)
 
         def _read_fn(response: requests.Response) -> bytes:
             if on_event is not None and 200 <= response.status_code < 300:
@@ -477,4 +478,5 @@ class SafeHTTPClient:
                 jitter_strategy=jitter_strategy,
                 retryable_statuses=retryable_statuses,
                 retry_transport_error=retry_transport_error,
+                secrets=secrets,
             )

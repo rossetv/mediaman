@@ -613,6 +613,24 @@ class TestSafeHTTPErrorShape:
         assert "retrying" in caplog.text
         assert "FAKEKEY123" not in caplog.text
 
+    @pytest.mark.parametrize(
+        ("key", "encoded"),
+        [("abcd1234", "ab%63d1234"), ("a+b-key9", "a%2bb-key9")],
+        ids=["partly-encoded", "lowercase-escape"],
+    )
+    def test_a_key_that_only_decodes_to_the_secret_stays_out_of_the_429_and_its_log(
+        self, monkeypatch, caplog, key, encoded
+    ):
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: _response(status=429))
+        monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda u, **k: (True, None, None)
+        )
+        with caplog.at_level(logging.DEBUG), pytest.raises(SafeHTTPRateLimited) as e:
+            SafeHTTPClient().get(f"http://indexer.example/dl/{encoded}.nzb", redact=[key])
+        assert "retrying" in caplog.text
+        assert key not in f"{e.value!s} {e.value.url} {caplog.text}"
+
     def test_body_snippet_truncated(self, monkeypatch):
         big = b"A" * (_BODY_SNIPPET_BYTES * 3)
         monkeypatch.setattr(
