@@ -1,0 +1,243 @@
+"""NZBGet download client over JSON-RPC.
+
+Adapted from Sonarr (https://github.com/Sonarr/Sonarr), Copyright (c) Team
+Sonarr, GPL-3.0: the queue and history reading of
+``Download/Clients/Nzbget/Nzbget.cs`` (paused and queued detection, the par,
+unpack, move, script and delete status rules, the ``drone`` parameter that maps
+a job back to its request) and the append and remove calls of
+``NzbgetProxy.cs``. Two deliberate differences: a failure is never softened to a
+warning by a later check, and only NZBGet 16 and newer is supported.
+"""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+
+from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+
+from .base import (
+    ClientCategory,
+    DownloadClientError,
+    DownloadJob,
+    DownloadRefusedError,
+    JobStatus,
+)
+
+#: Largest reply read; a long history is far bigger than a status reply.
+_MAX_BYTES = 16 * 1024 * 1024
+
+#: The oldest NZBGet whose ``append`` takes the post-processing parameters.
+_MIN_MAJOR_VERSION = 16
+
+_OK = ("SUCCESS", "NONE")
+_DELETE_FAILED = ("HEALTH", "DUPE", "SCAN", "COPY", "BAD")
+
+
+@dataclass(frozen=True)
+class NzbgetConfig:
+    url: str
+    username: str
+    password: str
+
+
+def _int64(high: object, low: object) -> int:
+    hi = high if isinstance(high, int) else 0
+    lo = low if isinstance(low, int) else 0
+    return (hi << 32) | lo
+
+
+def _tracking_id(item: dict[str, object]) -> str | None:
+    params = item.get("Parameters")
+    if isinstance(params, list):
+        for p in params:
+            if isinstance(p, dict) and p.get("Name") == "drone":
+                return str(p.get("Value"))
+    return None
+
+
+class NzbgetClient:
+    def __init__(self, config: NzbgetConfig) -> None:
+        self._http = SafeHTTPClient(config.url.rstrip("/"))
+        self._auth = (config.username, config.password)
+
+    def _call(self, method: str, params: list[object] | None = None) -> object:
+        try:
+            resp = self._http.post(
+                "/jsonrpc",
+                json={"method": method, "params": params or []},
+                auth=self._auth,
+                max_bytes=_MAX_BYTES,
+            )
+            data = resp.json()
+        except (SafeHTTPError, ValueError) as exc:
+            raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
+        if not isinstance(data, dict):
+            raise DownloadClientError(f"NZBGet reply for '{method}' is not a JSON object")
+        if data.get("error"):
+            raise DownloadClientError(f"NZBGet error for '{method}': {data['error']}")
+        return data.get("result")
+
+    def _call_list(self, method: str) -> list[dict[str, object]]:
+        result = self._call(method)
+        if not isinstance(result, list) or not all(isinstance(r, dict) for r in result):
+            raise DownloadClientError(f"NZBGet reply for '{method}' is not a list of objects")
+        return result
+
+    def add_nzb(
+        self, content: bytes, name: str, category: str, priority: int, tracking_id: str
+    ) -> str:
+        filename = name if name.lower().endswith(".nzb") else f"{name}.nzb"
+        result = self._call(
+            "append",
+            [
+                filename,
+                base64.b64encode(content).decode("ascii"),
+                category,
+                priority,
+                False,  # AddToTop
+                False,  # AddPaused
+                "",  # DupeKey
+                0,  # DupeScore
+                "all",  # DupeMode
+                [["drone", tracking_id]],
+            ],
+        )
+        if not isinstance(result, int) or isinstance(result, bool) or result <= 0:
+            raise DownloadRefusedError("NZBGet refused the NZB")
+        return str(result)
+
+    def queue(self) -> list[DownloadJob]:
+        status = self._call("status")
+        globally_paused = isinstance(status, dict) and bool(status.get("DownloadPaused"))
+        jobs = []
+        for g in self._call_list("listgroups"):
+            total = _int64(g.get("FileSizeHi"), g.get("FileSizeLo"))
+            remaining = _int64(g.get("RemainingSizeHi"), g.get("RemainingSizeLo"))
+            paused = _int64(g.get("PausedSizeHi"), g.get("PausedSizeLo"))
+            if globally_paused or (remaining == paused and remaining != 0):
+                job_status = JobStatus.PAUSED
+            else:
+                remaining -= paused
+                idle = not g.get("ActiveDownloads") and remaining != 0
+                job_status = JobStatus.QUEUED if idle else JobStatus.DOWNLOADING
+            jobs.append(
+                DownloadJob(
+                    client_id=str(g.get("NZBID")),
+                    tracking_id=_tracking_id(g),
+                    name=str(g.get("NZBName", "")),
+                    status=job_status,
+                    category=str(g.get("Category", "")),
+                    total_bytes=total,
+                    remaining_bytes=remaining,
+                    in_history=False,
+                )
+            )
+        return jobs
+
+    def history(self) -> list[DownloadJob]:
+        jobs = []
+        for h in self._call_list("history"):
+            delete_status = str(h.get("DeleteStatus") or "")
+            if delete_status == "MANUAL" and h.get("MarkStatus") != "BAD":
+                continue  # deleted by hand from the history: not a result
+            status, message, our_fault = self._history_status(h, delete_status)
+            jobs.append(
+                DownloadJob(
+                    client_id=str(h.get("NZBID", h.get("ID"))),
+                    tracking_id=_tracking_id(h),
+                    name=str(h.get("Name", "")),
+                    status=status,
+                    category=str(h.get("Category", "")),
+                    total_bytes=_int64(h.get("FileSizeHi"), h.get("FileSizeLo")),
+                    remaining_bytes=0,
+                    in_history=True,
+                    output_path=str(h.get("FinalDir") or h.get("DestDir") or "") or None,
+                    message=message,
+                    our_fault=our_fault,
+                )
+            )
+        return jobs
+
+    @staticmethod
+    def _history_status(h: dict[str, object], delete_status: str) -> tuple[JobStatus, str, bool]:
+        failed: list[str] = []
+        warned: list[str] = []
+        space = False
+
+        def bad(field: str) -> bool:
+            return h.get(field) not in _OK
+
+        if delete_status == "MANUAL":  # marked bad by hand
+            failed.append("marked bad")
+        if bad("ParStatus"):
+            failed.append(f"par {h.get('ParStatus')}")
+        if h.get("UnpackStatus") == "SPACE":
+            space = True
+            warned.append("disk full")
+        elif bad("UnpackStatus"):
+            failed.append(f"unpack {h.get('UnpackStatus')}")
+        if bad("MoveStatus"):
+            warned.append(f"move {h.get('MoveStatus')}")
+        if bad("ScriptStatus"):
+            failed.append(f"script {h.get('ScriptStatus')}")
+        if delete_status and delete_status not in _OK and delete_status != "MANUAL":
+            (failed if delete_status in _DELETE_FAILED else warned).append(
+                f"deleted {delete_status}"
+            )
+        if failed:
+            return JobStatus.FAILED, "; ".join(failed + warned), False
+        if warned:
+            return JobStatus.WARNING, "; ".join(warned), space and warned == ["disk full"]
+        return JobStatus.COMPLETED, "", False
+
+    def remove(self, job: DownloadJob, delete_files: bool) -> None:
+        if job.in_history:
+            command = "HistoryFinalDelete" if delete_files else "HistoryDelete"
+        else:
+            command = "GroupFinalDelete" if delete_files else "GroupDelete"
+        if self._call("editqueue", [command, "", [int(job.client_id)]]) is not True:
+            raise DownloadClientError(f"NZBGet did not run {command}")
+
+    def version(self) -> str:
+        result = self._call("version")
+        if not isinstance(result, str):
+            raise DownloadClientError("NZBGet reply for 'version' is not a string")
+        return result
+
+    def _config(self) -> dict[str, str]:
+        return {
+            str(item["Name"]): str(item.get("Value", ""))
+            for item in self._call_list("config")
+            if "Name" in item
+        }
+
+    def categories(self) -> list[ClientCategory]:
+        config = self._config()
+        found = []
+        for i in range(1, 100):
+            name = config.get(f"Category{i}.Name")
+            if name is None:
+                break
+            dest = config.get(f"Category{i}.DestDir", "")
+            if not dest.strip():
+                dest = config.get("DestDir", "").replace("${MainDir}", config.get("MainDir", ""))
+                if config.get("AppendCategoryDir", "yes") == "yes":
+                    dest = f"{dest.rstrip('/')}/{name}"
+            found.append(ClientCategory(name, dest))
+        return found
+
+    def keep_history_days(self) -> int:
+        try:
+            return int(self._config().get("KeepHistory", ""))
+        except ValueError as exc:
+            raise DownloadClientError("NZBGet KeepHistory is not a number") from exc
+
+    def test(self) -> None:
+        version = self.version()
+        try:
+            major = int(version.split("-")[0].split(".")[0])
+        except ValueError as exc:
+            raise DownloadClientError(f"NZBGet version '{version}' is not readable") from exc
+        if major < _MIN_MAJOR_VERSION:
+            raise DownloadClientError(f"NZBGet {version} is too old, need {_MIN_MAJOR_VERSION}+")

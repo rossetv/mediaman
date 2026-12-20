@@ -1,0 +1,257 @@
+from __future__ import annotations
+
+import base64
+
+import pytest
+
+from mediaman.domain.engine.clients.base import (
+    DownloadClientError,
+    DownloadJob,
+    DownloadRefusedError,
+    JobStatus,
+)
+from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+
+
+class FakeNzbget:
+    """Answers JSON-RPC by method name and records each call."""
+
+    def __init__(self, fake_http, fake_response):
+        self.results: dict[str, object] = {}
+        self.calls: list[tuple[str, list, dict]] = []
+        self._resp = fake_response
+
+        def handler(method, url, **kwargs):
+            body = kwargs["json"]
+            self.calls.append((body["method"], body["params"], kwargs))
+            return self._resp(json_data={"result": self.results[body["method"]]})
+
+        fake_http.handler(handler)
+
+    def params(self, method):
+        return next(p for m, p, _ in self.calls if m == method)
+
+
+@pytest.fixture
+def rpc(fake_http, fake_response):
+    return FakeNzbget(fake_http, fake_response)
+
+
+@pytest.fixture
+def client():
+    return NzbgetClient(NzbgetConfig("http://nzbget.example.invalid:6789", "user", "pw"))
+
+
+def hist(**over):
+    base = {
+        "NZBID": 7,
+        "Name": "Show.S01E01",
+        "Category": "tv",
+        "FileSizeLo": 1000,
+        "FileSizeHi": 0,
+        "ParStatus": "SUCCESS",
+        "UnpackStatus": "SUCCESS",
+        "MoveStatus": "SUCCESS",
+        "ScriptStatus": "NONE",
+        "DeleteStatus": "NONE",
+        "MarkStatus": "NONE",
+        "DestDir": "/dl/intermediate/Show",
+        "FinalDir": "",
+        "Parameters": [],
+    }
+    return base | over
+
+
+def one_history(client, rpc, **over):
+    rpc.results["history"] = [hist(**over)]
+    return client.history()[0]
+
+
+class TestAdd:
+    def test_sends_base64_nzb_with_category_priority_and_tracking_parameter(self, client, rpc):
+        rpc.results["version"] = "21.1"
+        rpc.results["append"] = 42
+        job_id = client.add_nzb(b"<nzb/>", "My Show", "tv", 50, "abc123")
+        assert job_id == "42"
+        p = rpc.params("append")
+        assert p[0] == "My Show.nzb"
+        assert base64.b64decode(p[1]) == b"<nzb/>"
+        assert p[2:4] == ["tv", 50]
+        assert p[8] == "all"
+        assert p[9] == [["drone", "abc123"]]
+
+    def test_zero_or_negative_result_is_a_refusal(self, client, rpc):
+        rpc.results["append"] = 0
+        with pytest.raises(DownloadRefusedError):
+            client.add_nzb(b"x", "n", "tv", 0, "t")
+
+
+class TestQueue:
+    def group(self, **over):
+        return {
+            "NZBID": 3,
+            "NZBName": "Show.S01E02",
+            "Category": "tv",
+            "FileSizeLo": 0,
+            "FileSizeHi": 1,
+            "RemainingSizeLo": 0,
+            "RemainingSizeHi": 1,
+            "PausedSizeLo": 0,
+            "PausedSizeHi": 0,
+            "ActiveDownloads": 2,
+            "Parameters": [{"Name": "drone", "Value": "tid9"}],
+        } | over
+
+    def test_active_group_reports_sizes_over_32_bits_and_tracking_id(self, client, rpc):
+        rpc.results["status"] = {"DownloadPaused": False}
+        rpc.results["listgroups"] = [self.group(RemainingSizeHi=0, RemainingSizeLo=2**31)]
+        (job,) = client.queue()
+        assert job.status is JobStatus.DOWNLOADING
+        assert job.total_bytes == 2**32
+        assert job.remaining_bytes == 2**31
+        assert job.progress == 0.5
+        assert job.tracking_id == "tid9"
+        assert job.client_id == "3"
+        assert not job.in_history
+
+    def test_group_without_active_downloads_is_queued(self, client, rpc):
+        rpc.results["status"] = {"DownloadPaused": False}
+        rpc.results["listgroups"] = [self.group(ActiveDownloads=0)]
+        assert client.queue()[0].status is JobStatus.QUEUED
+
+    def test_global_pause_and_fully_paused_group_are_paused(self, client, rpc):
+        rpc.results["listgroups"] = [self.group(PausedSizeHi=1)]
+        rpc.results["status"] = {"DownloadPaused": False}
+        assert client.queue()[0].status is JobStatus.PAUSED
+        rpc.results["listgroups"] = [self.group()]
+        rpc.results["status"] = {"DownloadPaused": True}
+        assert client.queue()[0].status is JobStatus.PAUSED
+
+    def test_job_added_elsewhere_has_no_tracking_id(self, client, rpc):
+        rpc.results["status"] = {"DownloadPaused": False}
+        rpc.results["listgroups"] = [self.group(Parameters=[])]
+        assert client.queue()[0].tracking_id is None
+
+
+class TestHistory:
+    def test_clean_item_completes_with_final_dir_preferred(self, client, rpc):
+        job = one_history(
+            client,
+            rpc,
+            FinalDir="/dl/completed/Show",
+            Parameters=[{"Name": "drone", "Value": "tid"}],
+        )
+        assert job.status is JobStatus.COMPLETED
+        assert job.output_path == "/dl/completed/Show"
+        assert job.tracking_id == "tid"
+        assert job.in_history
+
+    def test_dest_dir_used_when_no_final_dir(self, client, rpc):
+        assert one_history(client, rpc).output_path == "/dl/intermediate/Show"
+
+    @pytest.mark.parametrize("field", ["ParStatus", "UnpackStatus", "ScriptStatus"])
+    def test_failed_par_unpack_or_script_fails_the_job(self, client, rpc, field):
+        job = one_history(client, rpc, **{field: "FAILURE"})
+        assert job.status is JobStatus.FAILED
+        assert not job.our_fault
+
+    def test_unpack_space_is_a_warning_that_is_our_fault(self, client, rpc):
+        job = one_history(client, rpc, UnpackStatus="SPACE")
+        assert job.status is JobStatus.WARNING
+        assert job.our_fault
+        assert "disk full" in job.message
+
+    def test_failed_par_is_not_softened_by_a_move_warning(self, client, rpc):
+        job = one_history(client, rpc, ParStatus="FAILURE", MoveStatus="FAILURE")
+        assert job.status is JobStatus.FAILED
+
+    def test_space_does_not_excuse_a_failed_par(self, client, rpc):
+        job = one_history(client, rpc, ParStatus="FAILURE", UnpackStatus="SPACE")
+        assert job.status is JobStatus.FAILED
+        assert not job.our_fault
+
+    def test_move_failure_is_a_warning(self, client, rpc):
+        job = one_history(client, rpc, MoveStatus="FAILURE")
+        assert job.status is JobStatus.WARNING
+        assert not job.our_fault
+
+    @pytest.mark.parametrize("status", ["HEALTH", "DUPE", "SCAN", "COPY", "BAD"])
+    def test_delete_reasons_fail_the_job(self, client, rpc, status):
+        assert one_history(client, rpc, DeleteStatus=status).status is JobStatus.FAILED
+
+    def test_other_delete_status_is_a_warning_and_blank_is_fine(self, client, rpc):
+        assert one_history(client, rpc, DeleteStatus="WHATEVER").status is JobStatus.WARNING
+        assert one_history(client, rpc, DeleteStatus="").status is JobStatus.COMPLETED
+
+    def test_manual_delete_is_ignored_unless_marked_bad(self, client, rpc):
+        rpc.results["history"] = [
+            hist(NZBID=1, DeleteStatus="MANUAL"),
+            hist(NZBID=2, DeleteStatus="MANUAL", MarkStatus="BAD"),
+        ]
+        jobs = client.history()
+        assert [(j.client_id, j.status) for j in jobs] == [("2", JobStatus.FAILED)]
+
+
+class TestRemove:
+    def job(self, in_history):
+        return DownloadJob("5", None, "n", JobStatus.QUEUED, "tv", 1, 1, in_history)
+
+    def test_queued_job_is_final_deleted_with_files(self, client, rpc):
+        rpc.results["editqueue"] = True
+        client.remove(self.job(False), delete_files=True)
+        assert rpc.params("editqueue") == ["GroupFinalDelete", "", [5]]
+
+    def test_history_job_is_final_deleted_with_files(self, client, rpc):
+        rpc.results["editqueue"] = True
+        client.remove(self.job(True), delete_files=True)
+        assert rpc.params("editqueue") == ["HistoryFinalDelete", "", [5]]
+
+    def test_files_are_kept_when_not_asked_to_delete(self, client, rpc):
+        rpc.results["editqueue"] = True
+        client.remove(self.job(True), delete_files=False)
+        assert rpc.params("editqueue")[0] == "HistoryDelete"
+        client.remove(self.job(False), delete_files=False)
+        assert rpc.calls[-1][1][0] == "GroupDelete"
+
+    def test_client_saying_no_is_an_error(self, client, rpc):
+        rpc.results["editqueue"] = False
+        with pytest.raises(DownloadClientError):
+            client.remove(self.job(True), delete_files=True)
+
+
+class TestConfigAndTest:
+    def test_categories_read_from_config_with_default_dest_dir(self, client, rpc):
+        rpc.results["config"] = [
+            {"Name": "MainDir", "Value": "/dl"},
+            {"Name": "DestDir", "Value": "${MainDir}/completed"},
+            {"Name": "AppendCategoryDir", "Value": "yes"},
+            {"Name": "Category1.Name", "Value": "tv"},
+            {"Name": "Category2.Name", "Value": "movies"},
+            {"Name": "Category2.DestDir", "Value": "/films"},
+        ]
+        cats = client.categories()
+        assert [(c.name, c.dest_dir) for c in cats] == [
+            ("tv", "/dl/completed/tv"),
+            ("movies", "/films"),
+        ]
+
+    def test_keep_history_days_and_version(self, client, rpc):
+        rpc.results["config"] = [{"Name": "KeepHistory", "Value": "30"}]
+        rpc.results["version"] = "21.1"
+        assert client.keep_history_days() == 30
+        assert client.version() == "21.1"
+
+    def test_test_rejects_a_client_older_than_12(self, client, rpc):
+        rpc.results["version"] = "15.0"
+        with pytest.raises(DownloadClientError):
+            client.test()
+
+    def test_test_accepts_a_current_client_with_a_suffixed_version(self, client, rpc):
+        rpc.results["version"] = "21.1-testing"
+        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
+        client.test()
+
+    def test_error_object_in_reply_is_a_client_error(self, client, fake_http, fake_response):
+        fake_http.default(fake_response(json_data={"error": {"message": "denied"}}))
+        with pytest.raises(DownloadClientError):
+            client.version()
