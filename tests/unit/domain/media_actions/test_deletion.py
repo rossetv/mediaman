@@ -252,11 +252,9 @@ def test_a_batch_bigger_than_the_slots_left_is_refused_at_preview_with_the_numbe
         _preview(conn, ["m1", "m2", "m3"], per_user=True, batch=True)
 
     assert refused.value.error == "reauth_required"
-    assert refused.value.extra == {
-        "reauth_required": True,
-        "allowance_left": 2,
-        "titles_needed": 3,
-    }
+    assert refused.value.extra["reauth_required"] is True
+    assert refused.value.extra["allowance_left"] == 2
+    assert refused.value.extra["titles_needed"] == 3
     assert _preview(conn, ["m1", "m2"], per_user=True, batch=True).allowance_left == 2
 
 
@@ -298,3 +296,50 @@ def test_without_batch_a_plan_stays_one_title(conn):
         _confirm(conn, radarr, ["m1", "m2"])
     with pytest.raises(DeleteRefused, match="same show"):
         _preview(conn, ["m1", "m2"])
+
+
+def test_reading_the_allowance_does_not_use_it_up(conn):
+    _films(conn, 1)
+    limiter = deletion._USER_DELETES_WITHOUT_PASSWORD
+    taken = []
+    original = limiter.reserve
+    limiter.reserve = lambda key: taken.append(key) or original(key)  # type: ignore[method-assign]
+
+    assert _preview(conn, ["m1"], per_user=True).allowance_left == 3
+
+    assert taken == []
+    assert limiter.remaining("admin") == 3
+
+
+def test_a_batch_that_stops_part_way_gives_back_the_slots_of_the_titles_it_never_reached(conn):
+    radarr = _films(conn, 3)
+    radarr.delete_movie.side_effect = [None, RuntimeError("down")]
+
+    with pytest.raises(Exception):  # noqa: B017 - only the slots matter here
+        _confirm(conn, radarr, ["m1", "m2", "m3"], per_user=True, batch=True)
+
+    # m1 and m2 were sent, so they keep their slots; m3 was never reached.
+    assert _preview(conn, ["m3"], per_user=True).allowance_left == 1
+
+
+def test_the_password_refusal_keeps_its_message_and_says_the_numbers_in_a_detail(conn):
+    _two_slots_left(conn)
+
+    with pytest.raises(DeleteRefused) as refused:
+        _preview(conn, ["m1", "m2", "m3"], per_user=True, batch=True)
+    assert refused.value.message == "Enter your password again to go on deleting."
+    assert refused.value.extra["detail"] == "3 titles would use 3 of the 2 deletes left today."
+
+    deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("admin")
+    with pytest.raises(DeleteRefused) as refused:
+        _preview(conn, ["m1", "m2"], per_user=True, batch=True)
+    assert refused.value.extra["detail"] == "2 titles would use 2 of the 1 delete left today."
+
+
+def test_an_empty_plan_is_refused_not_a_crash(conn):
+    radarr = _films(conn, 1)
+
+    with pytest.raises(DeleteRefused):
+        _confirm(conn, radarr, [], batch=True)
+    with pytest.raises(DeleteRefused):
+        _preview(conn, [], batch=True)

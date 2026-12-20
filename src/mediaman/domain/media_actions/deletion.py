@@ -685,10 +685,9 @@ def _digest_of_flagged(ids: list[str], statuses: dict[str, str]) -> str:
     return hashlib.sha256("\n".join(sorted(parts)).encode()).hexdigest()
 
 
-def _titles(conn: sqlite3.Connection, ids: list[str]) -> list[dict[str, object]]:
-    """The titles *ids* make up, in order: a movie is one, and the seasons of a show are one."""
+def _title_rows(conn: sqlite3.Connection, ids: list[str]) -> dict[str, sqlite3.Row]:
     marks = ",".join("?" * len(ids))
-    rows = {
+    return {
         row["id"]: row
         for row in conn.execute(
             "SELECT id, title, show_title, year, media_type, show_rating_key, season_number "
@@ -696,6 +695,27 @@ def _titles(conn: sqlite3.Connection, ids: list[str]) -> list[dict[str, object]]
             ids,
         )
     }
+
+
+def _title_key(each: str, row: sqlite3.Row | None) -> object:
+    """What names the title *each* belongs to: a movie is its own, the seasons of a show share one."""
+    if row is not None and row["media_type"] != "movie" and row["show_rating_key"]:
+        return ("show", row["show_rating_key"])
+    return each
+
+
+def _title_groups(conn: sqlite3.Connection, ids: list[str]) -> list[list[str]]:
+    """*ids* grouped by title, in order."""
+    rows = _title_rows(conn, ids)
+    groups: dict[object, list[str]] = {}
+    for each in ids:
+        groups.setdefault(_title_key(each, rows.get(each)), []).append(each)
+    return list(groups.values())
+
+
+def _titles(conn: sqlite3.Connection, ids: list[str]) -> list[dict[str, object]]:
+    """The titles *ids* make up, in order: a movie is one, and the seasons of a show are one."""
+    rows = _title_rows(conn, ids)
     titles: dict[object, dict[str, object]] = {}
     for each in ids:
         row = rows.get(each)
@@ -703,9 +723,8 @@ def _titles(conn: sqlite3.Connection, ids: list[str]) -> list[dict[str, object]]
             titles[each] = {"name": "", "year": None, "kind": "movie", "seasons": []}
             continue
         is_season = row["media_type"] != "movie"
-        key = ("show", row["show_rating_key"]) if is_season and row["show_rating_key"] else each
         title = titles.setdefault(
-            key,
+            _title_key(each, row),
             {
                 "name": (row["show_title"] if is_season and row["show_title"] else row["title"]),
                 "year": row["year"],
@@ -723,23 +742,19 @@ def _titles(conn: sqlite3.Connection, ids: list[str]) -> list[dict[str, object]]
 
 
 def _over_allowance(left: int, needed: int) -> DeleteRefused:
+    titles = f"{needed} title" if needed == 1 else f"{needed} titles"
+    deletes = f"{left} delete" if left == 1 else f"{left} deletes"
     return DeleteRefused(
-        f"Enter your password again to go on deleting: {needed} titles need {needed} of the "
-        f"{left} deletes left today.",
+        "Enter your password again to go on deleting.",
         status=403,
         error="reauth_required",
-        extra={"reauth_required": True, "allowance_left": left, "titles_needed": needed},
+        extra={
+            "reauth_required": True,
+            "allowance_left": left,
+            "titles_needed": needed,
+            "detail": f"{titles} would use {needed} of the {deletes} left today.",
+        },
     )
-
-
-def _allowance_left(limiter: RateLimiter, key: str) -> int:
-    """How many more deletes *key* may make without the password, without using any up."""
-    taken: list[float] = []
-    while (at := limiter.reserve(key)) is not None:
-        taken.append(at)
-    for at in taken:
-        limiter.release(key, at)
-    return len(taken)
 
 
 def _allowance_key(username: str, session_token: str | None, per_user: bool) -> str:
@@ -777,7 +792,7 @@ def delete_preview(
     _require_admin(role)
     ids = _ids(item_refs, seasons)
     if not ids:
-        raise DeleteRefused(None, status=403, error="forbidden")
+        raise DeleteRefused("Nothing to delete.")
     if len(ids) > MAX_SEASONS + 1:
         raise DeleteRefused("Too many seasons in one delete; nothing was deleted")
     found: list[tuple[str, MediaDeleteSnapshot]] = []
@@ -800,8 +815,8 @@ def delete_preview(
     if found and not kept and not running:
         plays = _playing(conn, secret_key, found)
     titles = _titles(conn, ids)
-    allowance = _allowance_left(
-        _allowance_limiter(per_user), _allowance_key(user, session_token, per_user)
+    allowance = _allowance_limiter(per_user).remaining(
+        _allowance_key(user, session_token, per_user)
     )
     if not (reauthed or kept or running) and len(titles) > allowance:
         raise _over_allowance(allowance, len(titles))
@@ -849,13 +864,16 @@ def delete_confirm(
     _require_admin(role)
     limiter = _allowance_limiter(per_user)
     key = _allowance_key(user, session_token, per_user)
+    if not plan.ids:
+        raise DeleteRefused("Nothing to delete.")
+    groups = _title_groups(conn, list(plan.ids))
     reserved: list[float] = []
     if not reauthed:
-        needed = len(_titles(conn, list(plan.ids)))
+        needed = len(groups)
         while len(reserved) < needed and (at := limiter.reserve(key)) is not None:
             reserved.append(at)
         if len(reserved) < needed:
-            left = len(reserved) + _allowance_left(limiter, key)
+            left = len(reserved) + limiter.remaining(key)
             for at in reserved:
                 limiter.release(key, at)
             logger.info("media.delete_needs_password user=%s", _sanitise_log_field(user))
@@ -864,9 +882,10 @@ def delete_confirm(
     try:
         return _delete_all(conn, plan, user, via, even_if_playing, secret_key, batch, sent)
     finally:
-        if not sent:
-            for at in reserved:
-                limiter.release(key, at)
+        # Titles the delete never reached give their slot back; one that was sent keeps it.
+        untouched = sum(1 for group in groups if not any(each in sent for each in group))
+        for at in reserved[len(reserved) - untouched :]:
+            limiter.release(key, at)
 
 
 def _delete_all(
