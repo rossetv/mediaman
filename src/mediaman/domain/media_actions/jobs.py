@@ -47,12 +47,13 @@ _WAITING_STATES = frozenset({"queued", "finding_copy", "searching", "stuck"})
 
 class JobError(Exception):
     """A job action that cannot be done. *code* is one of: not_allowed, gone, ambiguous,
-    unavailable, invalid, not_cancellable, not_retryable, failed."""
+    unavailable, invalid, changed, not_cancellable, not_retryable, failed."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, result: AbandonResult | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.result = result
 
 
 def _require_admin(role: str) -> None:
@@ -68,12 +69,18 @@ def _mint(item: dict[str, object]) -> str:
 def _open(job_ref: str) -> tuple[str, int]:
     try:
         body = job_ref.removeprefix("job_")
-        dl_id, arr_id = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        if isinstance(dl_id, str) and isinstance(arr_id, int):
-            return dl_id, arr_id
-    except ValueError:
-        pass
-    raise JobError("gone", "It’s no longer in the queue.")
+        parts = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except Exception:
+        parts = None
+    if (
+        isinstance(parts, list)
+        and len(parts) == 2
+        and isinstance(parts[0], str)
+        and isinstance(parts[1], int)
+        and not isinstance(parts[1], bool)
+    ):
+        return parts[0], parts[1]
+    raise JobError("invalid", "That is not a download this tool gave out.")
 
 
 def _former_id(item: dict[str, object]) -> str | None:
@@ -352,6 +359,11 @@ def _stuck_seasons(item: dict[str, object]) -> list[int]:
     ]
 
 
+def _digest(item: dict[str, object], arr_id: int, seasons: list[int]) -> str:
+    state = [str(item["id"]), arr_id, item.get("state"), item.get("kind"), seasons]
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
 def cancel_preview(
     conn: sqlite3.Connection, secret_key: str, job_ref: str, *, user: str, role: str
 ) -> dict[str, object]:
@@ -361,42 +373,76 @@ def cancel_preview(
     item = _lookup(conn, secret_key, job_ref)
     arr_id = abandon_target(item)
     seasons = [] if item.get("kind") == "movie" else _stuck_seasons(item)
-    state = [str(item["id"]), arr_id, item.get("state"), item.get("kind"), seasons]
     return {
         "job_ref": job_ref,
         "title": item["title"],
         "kind": kind_of(item),
         "state": item.get("state"),
         "seasons": seasons,
-        "digest": hashlib.sha256(json.dumps(state).encode()).hexdigest(),
+        "digest": _digest(item, arr_id, seasons),
     }
 
 
 def cancel(
-    conn: sqlite3.Connection, secret_key: str, job_ref: str, *, user: str, role: str, via: str
+    conn: sqlite3.Connection,
+    secret_key: str,
+    job_ref: str,
+    *,
+    user: str,
+    role: str,
+    via: str,
+    digest: str | None = None,
 ) -> dict[str, object]:
     """Stop Radarr or Sonarr tracking a download that is stuck searching, or has not come out
-    yet, and note who did it. Raises gone when it is no longer listed, not_cancellable when it
-    started downloading, failed when the service did not take it."""
+    yet, and note who did it. With the *digest* of a preview, only while it is still in the
+    state the preview read. Raises gone when it is no longer listed, changed when it is not in
+    that state, not_cancellable when it started downloading, failed when the service did not
+    take it."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
+    return cancel_item(conn, secret_key, item, user=user, via=via, digest=digest)
+
+
+def cancel_item(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    item: dict[str, object],
+    *,
+    user: str,
+    via: str,
+    digest: str | None = None,
+    seasons: list[int] | None = None,
+) -> dict[str, object]:
+    """Cancel *item*, a download already found in the queue, by the way of *via*. A series
+    that is stuck takes *seasons*, or all of its stuck seasons where none are given. The
+    caller has checked that the user may cancel."""
     arr_id = abandon_target(item)
     dl_id = str(item["id"])
+    stuck = _stuck_seasons(item)
+    if digest is not None and digest != _digest(
+        item, arr_id, [] if item.get("kind") == "movie" else stuck
+    ):
+        raise JobError("changed", "It has changed since you looked. Look again before cancelling.")
     if item.get("kind") == "movie":
         result = abandon_movie(conn, secret_key, arr_id=arr_id, dl_id=dl_id)
     elif item.get("state") == "upcoming":
         result = abandon_series(conn, secret_key, series_id=arr_id, dl_id=dl_id)
     else:
-        seasons = _stuck_seasons(item)
-        if not seasons:
+        chosen = stuck if seasons is None else seasons
+        if not chosen:
             raise JobError("invalid", "Choose at least one season.")
         result = abandon_seasons(
-            conn, secret_key, series_id=arr_id, season_numbers=seasons, dl_id=dl_id
+            conn, secret_key, series_id=arr_id, season_numbers=chosen, dl_id=dl_id
         )
     drop_arr_cache()
     if result.failed:
-        raise JobError("failed", failure_words(item, result))
-    record_cancel(conn, item, user=user, via=via)
+        raise JobError("failed", failure_words(item, result), result=result)
+    if via != "web":
+        # The service has already acted: a note that cannot be written must not undo that.
+        try:
+            record_cancel(conn, item, user=user, via=via)
+        except Exception:
+            logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", dl_id, via)
     return {"kind": result.kind, "succeeded": result.succeeded, "failed": result.failed}
 
 

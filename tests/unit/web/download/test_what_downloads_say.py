@@ -225,7 +225,7 @@ def test_stop_tracking_that_radarr_refuses_says_so_and_rebuilds_no_queue(service
     with (
         patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=item),
         patch(
-            "mediaman.web.routes.downloads.abandon_movie",
+            "mediaman.domain.media_actions.jobs.abandon_movie",
             return_value=AbandonResult(kind="movie", failed=[0], dl_id="radarr:Dune"),
         ),
     ):
@@ -257,7 +257,7 @@ def test_a_failed_abandon_says_abandon_and_only_one_coming_soon_says_stop_tracki
     with (
         patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=item),
         patch(
-            "mediaman.web.routes.downloads.abandon_movie",
+            "mediaman.domain.media_actions.jobs.abandon_movie",
             return_value=AbandonResult(kind="movie", failed=[0], dl_id="radarr:Dune"),
         ),
     ):

@@ -179,7 +179,7 @@ def _coming(app_factory, conn, me: str, waiting: list[StripItem] | None = None) 
     client = _client(app_factory, conn, me)
     shared = Answer(Strip(tuple(waiting or [])), 0.0)
     with (
-        patch("mediaman.web.routes.downloads.coming_up.soon", return_value=SOON),
+        patch("mediaman.domain.downloads.coming_up.soon", return_value=SOON),
         patch("mediaman.web.routes.downloads.current", return_value=shared),
         patch("mediaman.web.routes.downloads.build_downloads_response") as built,
     ):
@@ -363,7 +363,7 @@ def test_try_again_marks_the_item_pending_for_everyone_until_its_state_changes(
 ):
     monkeypatch.setattr("mediaman.web.routes.downloads._RETRY_PENDING", {})
     monkeypatch.setattr("mediaman.web.routes.downloads.with_retrying", lambda _c, data: data)
-    monkeypatch.setattr("mediaman.web.routes.downloads.try_again", lambda _c, _k: True)
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs.try_again", lambda _c, _k: True)
     admin = _client(app_factory, conn, "alex")
     insert_admin_user(conn, username="bo", role="admin")
     other = TestClient(admin.app, raise_server_exceptions=True)
