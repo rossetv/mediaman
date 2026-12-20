@@ -16,10 +16,11 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable
 from typing import Any, Literal
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
-from mediaman.platform.http.client._errors import SafeHTTPError
+from mediaman.platform.http.client._errors import SafeHTTPError, SafeHTTPRateLimited
 from mediaman.platform.http.client._request import (
     _DEFAULT_MAX_BYTES,
     _DEFAULT_TIMEOUT_SECONDS,
@@ -28,9 +29,22 @@ from mediaman.platform.http.client._request import (
     _resolve_outbound,
 )
 from mediaman.platform.http.dns_pinning import ensure_hook_installed, pin
-from mediaman.platform.http.retry import _RETRY_BACKOFFS, dispatch_loop
+from mediaman.platform.http.retry import _RETRY_BACKOFFS, _retry_after_seconds, dispatch_loop
 from mediaman.platform.http.streaming import _read_capped, _read_events
 from mediaman.platform.http.url_safety import resolve_safe_outbound_url
+
+#: Redirects ``follow_redirects`` will follow before refusing.
+_MAX_REDIRECTS = 3
+
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+class _Redirect(Exception):
+    """Internal: a redirect response the caller asked to follow."""
+
+    def __init__(self, status_code: int, location: str) -> None:
+        self.status_code = status_code
+        self.location = location
 
 
 class SafeHTTPClient:
@@ -102,8 +116,14 @@ class SafeHTTPClient:
         data: Any = None,
         auth: Any = None,
         expected_content_type: str | None = None,
+        follow_redirects: bool = False,
     ) -> requests.Response:
-        """Perform an SSRF-checked GET; retries 429/5xx by default."""
+        """Perform an SSRF-checked GET; retries 429/5xx by default.
+
+        With *follow_redirects*, up to ``_MAX_REDIRECTS`` redirects are followed, each
+        re-checked by the SSRF guard. A 429 that outlasts the retries raises
+        ``SafeHTTPRateLimited``.
+        """
         return self._request(
             "GET",
             path_or_url,
@@ -116,6 +136,7 @@ class SafeHTTPClient:
             data=data,
             auth=auth,
             expected_content_type=expected_content_type,
+            follow_redirects=follow_redirects,
         )
 
     def post(
@@ -250,6 +271,7 @@ class SafeHTTPClient:
         retryable_statuses: frozenset[int] | None = None,
         retry_transport_error: Callable[[Exception], bool] | None = None,
         on_event: Callable[[str], None] | None = None,
+        follow_redirects: bool = False,
     ) -> requests.Response:
         """Dispatch a single HTTP call with all the safety machinery.
 
@@ -267,10 +289,79 @@ class SafeHTTPClient:
                 parameter-stripped).  A mismatch raises ``SafeHTTPError``.
             on_event: When set, a 2xx body is read as server-sent events, each
                 event's data given to it as it arrives.
+            follow_redirects: When ``True``, follow up to ``_MAX_REDIRECTS``
+                redirects to http(s) URLs that pass the SSRF guard, never
+                from https down to http. Credentials and caller headers are
+                sent only to the origin they were meant for.
         """
         ensure_hook_installed()
         url = self._resolve_url(path_or_url)
+        origin = urlsplit(url)[:2]
+        for hops in range(_MAX_REDIRECTS + 1):
+            try:
+                return self._send(
+                    method,
+                    url,
+                    retry=retry,
+                    timeout=timeout,
+                    max_bytes=max_bytes,
+                    headers=headers,
+                    params=params,
+                    json=json,
+                    data=data,
+                    auth=auth,
+                    expected_content_type=expected_content_type,
+                    jitter_strategy=jitter_strategy,
+                    retryable_statuses=retryable_statuses,
+                    retry_transport_error=retry_transport_error,
+                    on_event=on_event,
+                    follow_redirects=follow_redirects,
+                )
+            except _Redirect as redirect:
+                if hops == _MAX_REDIRECTS:
+                    raise SafeHTTPError(
+                        status_code=redirect.status_code,
+                        body_snippet="too many redirects",
+                        url=url,
+                    ) from None
+                target = urljoin(url, redirect.location)
+                scheme = urlsplit(target).scheme
+                if scheme not in ("http", "https") or (
+                    urlsplit(url).scheme == "https" and scheme == "http"
+                ):
+                    raise SafeHTTPError(
+                        status_code=redirect.status_code,
+                        body_snippet="redirect refused: unsupported or downgraded scheme",
+                        url=url,
+                    ) from None
+                url = target
+                # The query is already in the redirect target; credentials stay with their origin.
+                params = None
+                if urlsplit(url)[:2] != origin:
+                    headers, auth = None, None
+        raise AssertionError("unreachable")  # pragma: no cover
 
+    def _send(
+        self,
+        method: str,
+        url: str,
+        *,
+        retry: bool,
+        timeout: tuple[float, float] | None,
+        max_bytes: int | None,
+        headers: dict[str, str] | None,
+        params: dict[str, Any] | None,
+        json: Any,
+        data: Any,
+        auth: Any,
+        expected_content_type: str | None,
+        jitter_strategy: Literal["fixed", "full"],
+        retryable_statuses: frozenset[int] | None,
+        retry_transport_error: Callable[[Exception], bool] | None,
+        on_event: Callable[[str], None] | None,
+        follow_redirects: bool,
+    ) -> requests.Response:
+        """One hop of ``_request``: SSRF check, dispatch with retries, capped read."""
         # SSRF re-validation on every call (re-resolves DNS — the rebind defence).
         safe, hostname, pinned_ips = _resolve_outbound(
             resolve_safe_outbound_url, url, self._allowed_hosts
@@ -286,9 +377,10 @@ class SafeHTTPClient:
         cap = max_bytes if max_bytes is not None else self._default_max_bytes
         caller = self._session
         attempts = 1 + (len(_RETRY_BACKOFFS) if retry else 0)
+        last_retry_after: list[str | None] = [None]
 
         def _dispatch_fn() -> requests.Response:
-            return _dispatch(
+            response = _dispatch(
                 caller,
                 method,
                 url,
@@ -299,6 +391,20 @@ class SafeHTTPClient:
                 auth=auth,
                 timeout=timeout,
             )
+            if response.status_code == 429:
+                last_retry_after[0] = response.headers.get("Retry-After")
+            location = response.headers.get("Location")
+            if follow_redirects and response.status_code in _REDIRECT_STATUSES and location:
+                response.close()
+                raise _Redirect(response.status_code, location)
+            return response
+
+        def _make_error(*, status_code: int, body_snippet: str, url: str) -> SafeHTTPError:
+            if status_code == 429:
+                return SafeHTTPRateLimited(
+                    status_code, body_snippet, url, _retry_after_seconds(last_retry_after[0])
+                )
+            return SafeHTTPError(status_code, body_snippet, url)
 
         def _read_fn(response: requests.Response) -> bytes:
             if on_event is not None and 200 <= response.status_code < 300:
@@ -313,7 +419,7 @@ class SafeHTTPClient:
                 method=method,
                 url=url,
                 attempts=attempts,
-                make_error=SafeHTTPError,
+                make_error=_make_error,
                 jitter_strategy=jitter_strategy,
                 retryable_statuses=retryable_statuses,
                 retry_transport_error=retry_transport_error,

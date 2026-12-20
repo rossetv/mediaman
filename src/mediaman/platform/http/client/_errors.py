@@ -51,6 +51,20 @@ class SafeHTTPError(Exception):
         super().__init__(f"HTTP {status_code} from {self.url}: {log_snippet(body_snippet, 120)}")
 
 
+class SafeHTTPRateLimited(SafeHTTPError):
+    """A 429 answer that outlasted the client's retries (or came with none allowed).
+
+    ``retry_after`` is the server's ``Retry-After`` in seconds (delta-seconds or HTTP-date;
+    values over a minute are capped at 60), or ``None`` when absent or unparseable.
+    """
+
+    def __init__(
+        self, status_code: int, body_snippet: str, url: str, retry_after: float | None
+    ) -> None:
+        super().__init__(status_code, body_snippet, url)
+        self.retry_after = retry_after
+
+
 # The retry loop reports a transport failure as a status-0 SafeHTTPError whose snippet names
 # the requests exception it gave up on.
 _NO_ANSWER_SNIPPET = re.compile(

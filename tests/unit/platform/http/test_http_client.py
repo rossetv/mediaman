@@ -26,6 +26,7 @@ from mediaman.platform.http import (
 from mediaman.platform.http import (
     dns_pinning as _dns_pinning,  # rationale: submodule object needed to monkeypatch getaddrinfo hook; not re-exported from infra top-level
 )
+from mediaman.platform.http.client import SafeHTTPRateLimited
 from mediaman.platform.http.client import (
     _core as http_core,  # rationale: the client reads its transport and SSRF guard from here, so tests patch them here
 )
@@ -915,3 +916,151 @@ class TestServerSentEvents:
             SafeHTTPClient().post("http://example.com/", on_event=heard.append)
         assert heard == []
         resp.close.assert_called()
+
+
+def _redirect(location: str, status: int = 302):
+    return _response(status=status, headers={"Location": location})
+
+
+def _serve(monkeypatch, routes: dict) -> list:
+    """Serve *routes* (url -> response) from the patched transport; return the urls hit."""
+    hit: list = []
+
+    def fake_dispatch(caller, method, url, **kwargs):
+        hit.append((url, kwargs.get("headers"), kwargs.get("auth")))
+        return routes[url]
+
+    monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
+    monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+    monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
+    return hit
+
+
+class TestFollowRedirects:
+    def test_off_by_default_a_redirect_is_an_error(self, monkeypatch):
+        hit = _serve(
+            monkeypatch, {"http://a.example.invalid/": _redirect("http://b.example.invalid/")}
+        )
+        with pytest.raises(SafeHTTPError) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/")
+        assert excinfo.value.status_code == 302
+        assert len(hit) == 1
+
+    def test_follows_relative_and_absolute_locations(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {
+                "https://a.example.invalid/x/y": _redirect("/z"),
+                "https://a.example.invalid/z": _redirect("https://b.example.invalid/end", 307),
+                "https://b.example.invalid/end": _response(body=b"ok"),
+            },
+        )
+        resp = SafeHTTPClient().get("https://a.example.invalid/x/y", follow_redirects=True)
+        assert resp.status_code == 200
+        assert [h[0] for h in hit][-1] == "https://b.example.invalid/end"
+
+    def test_fourth_redirect_is_refused(self, monkeypatch):
+        routes = {f"http://a.example.invalid/{i}": _redirect(f"/{i + 1}") for i in range(6)}
+        hit = _serve(monkeypatch, routes)
+        with pytest.raises(SafeHTTPError, match="too many redirects"):
+            SafeHTTPClient().get("http://a.example.invalid/0", follow_redirects=True)
+        assert len(hit) == 4
+
+    def test_three_redirects_are_followed(self, monkeypatch):
+        routes = {f"http://a.example.invalid/{i}": _redirect(f"/{i + 1}") for i in range(3)}
+        routes["http://a.example.invalid/3"] = _response(body=b"ok")
+        _serve(monkeypatch, routes)
+        assert SafeHTTPClient().get("http://a.example.invalid/0", follow_redirects=True)
+
+    def test_redirect_target_failing_the_ssrf_guard_is_refused(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {"http://a.example.invalid/": _redirect("http://169.254.169.254/latest")},
+        )
+        monkeypatch.setattr(
+            http_core,
+            "resolve_safe_outbound_url",
+            lambda url: (not url.startswith("http://169.254."), None, None),
+        )
+        with pytest.raises(SafeHTTPError, match="refused by SSRF guard"):
+            SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
+        assert len(hit) == 1
+
+    def test_https_to_http_downgrade_is_refused(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {"https://a.example.invalid/": _redirect("http://a.example.invalid/")},
+        )
+        with pytest.raises(SafeHTTPError, match="downgraded"):
+            SafeHTTPClient().get("https://a.example.invalid/", follow_redirects=True)
+        assert len(hit) == 1
+
+    def test_non_http_scheme_is_refused(self, monkeypatch):
+        _serve(monkeypatch, {"http://a.example.invalid/": _redirect("file:///etc/passwd")})
+        with pytest.raises(SafeHTTPError):
+            SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
+
+    def test_credentials_do_not_follow_a_redirect_to_another_host(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {
+                "http://a.example.invalid/": _redirect("/next"),
+                "http://a.example.invalid/next": _redirect("http://b.example.invalid/"),
+                "http://b.example.invalid/": _response(body=b"ok"),
+            },
+        )
+        SafeHTTPClient().get(
+            "http://a.example.invalid/",
+            headers={"X-Api-Key": "k"},
+            auth=("u", "p"),
+            follow_redirects=True,
+        )
+        assert hit[1][1:] == ({"X-Api-Key": "k"}, ("u", "p"))
+        assert hit[2][1:] == (None, None)
+
+
+class TestRateLimited:
+    def test_429_raises_typed_error_with_retry_after_seconds(self, monkeypatch):
+        _serve(
+            monkeypatch,
+            {"http://a.example.invalid/": _response(status=429, headers={"Retry-After": "7"})},
+        )
+        with pytest.raises(SafeHTTPRateLimited) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/", retry=False)
+        assert excinfo.value.retry_after == 7.0
+        assert isinstance(excinfo.value, SafeHTTPError)
+        assert excinfo.value.status_code == 429
+
+    def test_retry_after_http_date_is_parsed(self, monkeypatch):
+        from datetime import timedelta
+        from email.utils import format_datetime
+
+        from mediaman.shared.time import now_utc
+
+        when = format_datetime(now_utc() + timedelta(seconds=30), usegmt=True)
+        _serve(
+            monkeypatch,
+            {"http://a.example.invalid/": _response(status=429, headers={"Retry-After": when})},
+        )
+        with pytest.raises(SafeHTTPRateLimited) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/", retry=False)
+        assert 25 < excinfo.value.retry_after <= 30
+
+    def test_missing_retry_after_is_none(self, monkeypatch):
+        _serve(monkeypatch, {"http://a.example.invalid/": _response(status=429)})
+        with pytest.raises(SafeHTTPRateLimited) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/", retry=False)
+        assert excinfo.value.retry_after is None
+
+    def test_default_get_still_retries_a_429_then_succeeds(self, monkeypatch):
+        answers = iter([_response(status=429, headers={"Retry-After": "1"}), _response(body=b"{}")])
+        _serve(monkeypatch, {})
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: next(answers))
+        assert SafeHTTPClient().get("http://a.example.invalid/").status_code == 200
+
+    def test_max_bytes_overrides_the_default_for_one_call(self, monkeypatch):
+        _serve(monkeypatch, {"http://a.example.invalid/": _response(body=b"x" * 100)})
+        client = SafeHTTPClient(default_max_bytes=10)
+        with pytest.raises(SafeHTTPError):
+            client.get("http://a.example.invalid/")
+        assert client.get("http://a.example.invalid/", max_bytes=1000)
