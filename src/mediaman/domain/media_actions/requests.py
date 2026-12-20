@@ -384,6 +384,14 @@ def _submit_movie(
     return _added(title)
 
 
+def _tmdb_id_of(entry: Mapping[str, object]) -> int:
+    """The entry's TMDB id; 0 where it is missing, not a whole number or not above zero."""
+    try:
+        return max(int(str(entry.get("tmdbId", "")).strip()), 0)
+    except ValueError:
+        return 0
+
+
 def _resolve_tvdb_id(sonarr: ArrClient, tmdb_id: int) -> tuple[int | None, AddResult | None]:
     try:
         listed = sonarr.lookup_by_tmdb_id(tmdb_id, endpoint="/api/v3/series/lookup")
@@ -394,8 +402,8 @@ def _resolve_tvdb_id(sonarr: ArrClient, tmdb_id: int) -> tuple[int | None, AddRe
         return None, _no("refused", "refused", "Sonarr couldn’t look this show up.", 502)
     # Sonarr may list other shows first: the one whose TMDB id is asked for is the one.
     # A list that names no TMDB id at all is taken as it comes, its first entry the show.
-    if any(str(r.get("tmdbId", "")).strip() for r in listed):
-        lookup = next((r for r in listed if str(r.get("tmdbId", "")).strip() == str(tmdb_id)), None)
+    if any(_tmdb_id_of(r) for r in listed):
+        lookup = next((r for r in listed if _tmdb_id_of(r) == tmdb_id), None)
     else:
         lookup = listed[0] if listed else None
     if lookup is None:
@@ -624,7 +632,7 @@ def add_title(
         _drop_arr_cache()
     if limited and not result.ok:
         _release_download(user, tmdb_id, kind, token)
-    if result.ok or (ask_held and result.outcome == "already_there"):
+    if result.ok or (ask_held and result.status == 409):
         try:
             requested.record_ask(conn, user, kind, tmdb_id, now_utc(), via=via)
         except sqlite3.Error:

@@ -526,6 +526,17 @@ class TestSweep:
         store.sweep(conn)
         assert store.get_client(conn, client_id) is None
 
+    def test_a_code_exchange_counts_as_the_clients_use_for_the_sweep(
+        self, conn, uid, client_id, clock
+    ):
+        _exchange(conn, _code(conn, uid, client_id), client_id)
+        clock.advance(days=60)
+        _exchange(conn, _code(conn, uid, client_id), client_id)
+        clock.advance(days=1)
+        store.revoke_all_for_user(conn, uid)
+        store.sweep(conn)
+        assert store.get_client(conn, client_id)
+
     def test_sweep_keeps_an_idle_approved_client_that_has_an_unexpired_code(
         self, conn, uid, client_id, pair, clock
     ):

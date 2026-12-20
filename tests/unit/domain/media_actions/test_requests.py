@@ -169,6 +169,47 @@ def test_a_show_is_added_with_only_the_seasons_picked(conn, users):
     assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 1
 
 
+def test_a_season_ask_refused_with_a_409_is_still_the_askers(conn, users):
+    held = svc._no("refused", "seasons", "Every season is leaving.", 409)
+    with patch.object(svc, "_submit_tv", return_value=held):
+        result = _add(
+            conn,
+            kind="tv",
+            tmdb_id=136315,
+            title="Severance",
+            seasons=SeasonPicks(search_seasons=[1]),
+        )
+
+    assert result.status == 409
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 1
+
+
+def test_a_season_ask_refused_with_another_status_is_not_the_askers(conn, users):
+    refused = svc._no("refused", "seasons", "Nope.", 422)
+    with patch.object(svc, "_submit_tv", return_value=refused):
+        _add(
+            conn,
+            kind="tv",
+            tmdb_id=136315,
+            title="Severance",
+            seasons=SeasonPicks(search_seasons=[1]),
+        )
+
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("tmdb", [0, None, "", "abc", -3])
+def test_a_lookup_entry_with_no_usable_tmdb_id_counts_as_naming_none(conn, users, tmdb):
+    sonarr = MagicMock()
+    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": tmdb, "tvdbId": 5}]
+    sonarr.get_series_by_tvdb.return_value = None
+    with patch(_SONARR, return_value=sonarr):
+        result = _add(conn, kind="tv", tmdb_id=136315, title="Severance")
+
+    assert (result.outcome, result.ok) == ("added", True)
+    assert sonarr.add_series.call_args.args[0] == 5
+
+
 def test_a_show_whose_tmdb_id_sonarr_does_not_match_is_not_added(conn, users):
     sonarr = MagicMock()
     sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 11111, "tvdbId": 999}]
