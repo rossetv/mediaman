@@ -18,6 +18,8 @@ from .quality import Kind, Quality, Revision
 
 _I = re.IGNORECASE
 
+MAX_NAME_LENGTH = 512
+
 _SOURCE_COMMON_HEAD = (
     r"(?P<bluray>BluRay|Blu-Ray|HD-?DVD|BDMux|BD(?!$))",
     r"(?P<webdl>WEB[-_. ]DL(?:mux)?|WEBDL|AmazonHD|AmazonSD|iTunesHD|MaxdomeHD|NetflixU?HD|WebHD"
@@ -121,7 +123,13 @@ class ParsedQuality:
 
 
 def parse_quality(name: str, kind: Kind) -> ParsedQuality:
-    """The quality, revision and HDR flags of a release name."""
+    """The quality, revision and HDR flags of a release name.
+
+    A name over ``MAX_NAME_LENGTH`` characters is refused as unknown: indexer titles are
+    untrusted and some patterns here are quadratic on long input.
+    """
+    if len(name) > MAX_NAME_LENGTH:
+        return ParsedQuality(q.UNKNOWN, Revision(), hdr=False, dolby_vision=False)
     name = name.strip()
     flags = {"hdr": bool(_HDR.search(name)), "dolby_vision": bool(_DOLBY_VISION.search(name))}
     if not name:

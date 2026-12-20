@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from mediaman.domain.engine.release import quality as q
@@ -140,3 +142,28 @@ def test_hdr_and_dolby_vision_are_flags_not_tiers() -> None:
     assert (hdr.hdr, hdr.dolby_vision) == (True, False)
     assert (dv.hdr, dv.dolby_vision) == (True, True)
     assert dovi.dolby_vision is True
+
+
+def test_a_german_bluray_with_a_video_codec_is_a_remux_without_the_word() -> None:
+    name = "Some.Movie.2020.German.DL.1080p.BluRay.AVC-GRP"
+    assert parse_quality(name, "movie").quality == q.REMUX_1080P
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "expected"),
+    [
+        ("Some.Movie.2020.UHD.BluRay.x265-GRP", "movie", q.BLURAY_2160P),
+        ("Some.Show.S01E01.[4K].WEB-DL-GRP", "tv", q.WEBDL_2160P),
+    ],
+)
+def test_uhd_without_a_resolution_means_2160p(name: str, kind: str, expected: q.Quality) -> None:
+    assert parse_quality(name, kind).quality == expected
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_name_over_the_length_cap_is_refused_fast(kind: str) -> None:
+    hostile = "Title (" * 800
+    start = time.perf_counter()
+    parsed = parse_quality(hostile, kind)
+    assert time.perf_counter() - start < 0.1
+    assert parsed.quality == q.UNKNOWN
