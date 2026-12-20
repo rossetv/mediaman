@@ -484,7 +484,7 @@ def _release_group(name: str, tail_from: int, subgroup: str | None) -> str | Non
     for rx in (_GROUP_BRACKETED, _GROUP_EXACT):
         found = rx.findall(tail)
         if found:
-            return found[-1]
+            return str(found[-1])
     m = _GROUP_TAIL.search(tail)
     if not m:
         return None
