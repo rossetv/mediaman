@@ -279,7 +279,7 @@ def keep(
             user=caller.username,
             role=caller.role,
             via=_shared.via(),
-            guarded=code is not None,
+            guarded=True,
             read=read,
         )
     except KeepRefused as refused:
@@ -366,8 +366,12 @@ def _preview_delete(
         _DELETE,
         {
             "ids": list(preview.ids),
-            # A yes to "playing" covers only what was playing when it was given.
-            "even_if_playing": even_if_playing and (preview.playing_now or preview.plex_unreadable),
+            # A yes covers the titles that were playing when it was given, or all of them when
+            # Plex could not say, and nothing that starts playing after.
+            "yes_for": list(preview.ids if preview.plex_unreadable else preview.playing)
+            if even_if_playing
+            else [],
+            "yes_unreadable": even_if_playing and preview.plex_unreadable,
         },
         preview.digest,
         conn=conn,
@@ -388,10 +392,16 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
     again = _delete_preview(conn, caller, ids)
     if again.digest != pending.digest:
         return refusal("That has changed since the preview. Preview it again.")
-    allowed_to_play = bool(pending.payload.get("even_if_playing"))
-    if (again.playing_now or again.plex_unreadable) and not allowed_to_play:
+    yes_for = {str(each) for each in pending.payload.get("yes_for", [])}
+    yes_unreadable = bool(pending.payload.get("yes_unreadable"))
+    if newly := [title for each, title in again.playing.items() if each not in yes_for]:
         return refusal(
-            "A title here is playing now, or Plex could not say. Ask the user whether to delete "
+            f"{newly[0]} is playing now, and the yes was not for it. Ask the user whether to "
+            "delete it anyway, then preview again with even_if_playing true."
+        )
+    if again.plex_unreadable and not yes_unreadable:
+        return refusal(
+            "Plex could not say whether a title here is playing. Ask the user whether to delete "
             "it anyway, then preview again with even_if_playing true."
         )
     if _DELETE_LIMITER.remaining(caller.username) < 1:
@@ -404,7 +414,7 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
         role=caller.role,
         via=_shared.via(),
         reauthed=store.reauth_open(conn, caller.user_id, caller.public_id),
-        even_if_playing=allowed_to_play,
+        even_if_playing=bool(yes_for) or yes_unreadable,
         secret_key=_shared.config().secret_key,
         per_user=True,
         batch=True,

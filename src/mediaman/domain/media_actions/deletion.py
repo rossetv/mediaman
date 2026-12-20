@@ -583,6 +583,8 @@ class DeletePreview:
     bytes_freed: int
     playing_now: bool
     plex_unreadable: bool
+    #: Each id that plays now, with its title.
+    playing: dict[str, str]
     kept: bool
     deletion_running: bool
     #: More titles this user may delete today without entering the password again.
@@ -649,26 +651,32 @@ def _check_one_show(found: list[tuple[str, MediaDeleteSnapshot]]) -> None:
         )
 
 
+def _playing_ids(
+    conn: sqlite3.Connection, secret_key: str, found: list[tuple[str, MediaDeleteSnapshot]]
+) -> tuple[dict[str, str], bool]:
+    """The ids of *found* that play now, on mediaman or on Plex, each with its title, and
+    whether Plex could say what plays. Nothing plays on a Plex that is not set up."""
+    configured = plex_is_configured(conn)
+    playing = playing_now(conn, lambda: plex_sessions(conn, secret_key) if configured else [])
+    plays = {
+        each: snap.title
+        for each, snap in found
+        if each in playing.media_ids
+        or (snap.show_rating_key and snap.show_rating_key in playing.show_keys)
+    }
+    return plays, playing.readable
+
+
 def _playing(
     conn: sqlite3.Connection, secret_key: str, found: list[tuple[str, MediaDeleteSnapshot]]
 ) -> tuple[str, bool] | None:
     """Why *found* waits for a second yes, and whether that is only that Plex could not say
     what plays: the first of it plays now, on mediaman or on Plex; None when nothing of it
-    plays. Nothing plays on a Plex that is not set up."""
-    configured = plex_is_configured(conn)
-    playing = playing_now(conn, lambda: plex_sessions(conn, secret_key) if configured else [])
-    plays = next(
-        (
-            snap
-            for each, snap in found
-            if each in playing.media_ids
-            or (snap.show_rating_key and snap.show_rating_key in playing.show_keys)
-        ),
-        None,
-    )
-    if plays is not None:
-        return f"{plays.title} is playing now. Delete it anyway?", False
-    if not playing.readable:
+    plays."""
+    plays, readable = _playing_ids(conn, secret_key, found)
+    if plays:
+        return f"{next(iter(plays.values()))} is playing now. Delete it anyway?", False
+    if not readable:
         return (
             f"mediaman couldn’t check whether {found[0][1].title} is playing on Plex. "
             "Delete it anyway?",
@@ -814,9 +822,10 @@ def delete_preview(
         _check_one_show(found)
     kept = "kept" in statuses.values()
     running = "running" in statuses.values()
-    plays: tuple[str, bool] | None = None
+    playing: dict[str, str] = {}
+    readable = True
     if found and not kept and not running:
-        plays = _playing(conn, secret_key, found)
+        playing, readable = _playing_ids(conn, secret_key, found)
     titles = _titles(conn, ids)
     allowance = _allowance_limiter(per_user).remaining(_allowance_key(user, session_key, per_user))
     if not (reauthed or kept or running) and len(titles) > allowance:
@@ -826,8 +835,9 @@ def delete_preview(
         ids=tuple(ids),
         titles=titles,
         bytes_freed=sum(snap.file_size_bytes or 0 for _, snap in found),
-        playing_now=plays is not None and not plays[1],
-        plex_unreadable=plays is not None and plays[1],
+        playing_now=bool(playing),
+        plex_unreadable=not playing and not readable,
+        playing=playing,
         kept=kept,
         deletion_running=running,
         allowance_left=allowance,

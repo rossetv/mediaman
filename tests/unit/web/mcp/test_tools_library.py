@@ -503,6 +503,50 @@ def test_a_yes_to_playing_given_for_a_playing_title_still_deletes_it(conn, admin
     assert done.structured_content["deleted"] == ["m1"]
 
 
+def test_a_yes_for_one_playing_title_does_not_cover_another_that_starts_playing(conn, admin):
+    radarr = _films(conn, 2)
+    with _playing("m1"):
+        code = _delete(conn, radarr, items=["m1", "m2"], even_if_playing=True).structured_content[
+            "code"
+        ]
+
+    with _playing("m1", "m2"):
+        result = _delete(conn, radarr, code=code)
+
+    assert result.is_error and "Film 2" in _text(result)
+    assert _exists(conn, "m1") and _exists(conn, "m2")
+    with _playing("m1"):
+        done = _delete(conn, radarr, code=code)
+    assert done.structured_content["deleted"] == ["m1", "m2"]
+
+
+def test_a_yes_for_a_playing_title_does_not_cover_plex_later_not_saying(conn, admin):
+    radarr = _films(conn, 1)
+    with _playing("m1"):
+        code = _delete(conn, radarr, items=["m1"], even_if_playing=True).structured_content["code"]
+
+    with patch.object(
+        deletion, "playing_now", return_value=PlayingNow(frozenset(), frozenset(), False)
+    ):
+        result = _delete(conn, radarr, code=code)
+
+    assert result.is_error and _exists(conn, "m1")
+
+
+def test_a_yes_to_plex_not_saying_deletes_the_titles_it_was_given_for(conn, admin):
+    radarr = _films(conn, 2)
+    unsaid = PlayingNow(frozenset(), frozenset(), False)
+    with patch.object(deletion, "playing_now", return_value=unsaid):
+        held = _delete(conn, radarr, items=["m1", "m2"])
+        assert held.structured_content["plex_unreadable"] and "code" not in held.structured_content
+        code = _delete(conn, radarr, items=["m1", "m2"], even_if_playing=True).structured_content[
+            "code"
+        ]
+        done = _delete(conn, radarr, code=code)
+
+    assert done.structured_content["deleted"] == ["m1", "m2"]
+
+
 def test_a_plex_that_stops_answering_after_the_preview_refuses_and_keeps_the_code(conn, admin):
     radarr = _films(conn, 1)
     code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
@@ -623,6 +667,27 @@ def test_a_keep_changed_between_the_check_and_the_write_is_not_overwritten(conn,
 
     assert result.is_error
     assert conn.execute("SELECT action FROM scheduled_actions").fetchone()[0] == "snoozed"
+
+
+def test_a_timed_keep_does_not_overwrite_a_forever_keep_set_after_it_was_read(conn, admin):
+    _films(conn, 1)
+    real = library.keep_item
+
+    def another_admin_keeps_forever_first(conn_, item, duration, **kwargs):
+        conn_.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at, token_hash,"
+            " snoozed_at, snooze_duration) VALUES (?, 'protected_forever', '2026-01-01T00:00:00+00:00', NULL,"
+            " 'h', '2026-01-01T00:00:00+00:00', 'forever')",
+            (item,),
+        )
+        conn_.commit()
+        return real(conn_, item, duration, **kwargs)
+
+    with patch.object(library, "keep_item", side_effect=another_admin_keeps_forever_first):
+        result = library.keep(item="m1", duration="7 days")
+
+    assert result.is_error
+    assert conn.execute("SELECT action FROM scheduled_actions").fetchone()[0] == "protected_forever"
 
 
 # --- how the client is named -----------------------------------------------------------------
