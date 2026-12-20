@@ -44,6 +44,8 @@ class PathMapper:
             raise ValueError("remote path has '..' segments")
         for prefix, windows, local in self._rules:
             parts = _segments(remote_path, windows)
+            if ".." in parts:  # this rule may split on a separator the path's own style does not
+                raise ValueError("remote path has '..' segments")
             head = parts[: len(prefix)]
             if windows:
                 same = [p.lower() for p in head] == [p.lower() for p in prefix]

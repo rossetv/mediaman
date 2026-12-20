@@ -70,6 +70,12 @@ def test_a_remote_path_with_parent_segments_is_refused(remote):
         m.map(remote)
 
 
+def test_parent_segments_behind_a_mixed_separator_style_are_refused():
+    m = PathMapper([("\\data", "/mnt")])
+    with pytest.raises(ValueError):
+        m.map("/data/a\\..\\..\\etc")
+
+
 def test_a_posix_name_holding_a_backslash_is_kept_intact():
     m = PathMapper([("/data/tv", "/mnt/tv")])
     assert m.map("/data/tv/Show\\Name/ep.mkv") == "/mnt/tv/Show\\Name/ep.mkv"
