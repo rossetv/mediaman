@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 from functools import partial
 
@@ -111,10 +112,20 @@ def _cast_account(request: Request) -> str:
     return hmac.new(secret.encode(), text.encode(), hashlib.sha256).hexdigest()[:32]
 
 
-def _build_csp(nonce: str, *, google_cast: bool = False) -> str:
+# An origin and nothing else: it goes into a header, so no space, semicolon or path may pass.
+_ORIGIN_RE = re.compile(
+    r"https?://[A-Za-z0-9.\-]+(?::[0-9]{1,5})?|https?://\[[0-9A-Fa-f:]+\](?::[0-9]{1,5})?"
+)
+
+
+def _build_csp(
+    nonce: str, *, google_cast: bool = False, extra_form_action: str | None = None
+) -> str:
     """Return the per-request CSP header text with *nonce* threaded in.
 
     *google_cast* lets the page load Google's Cast sender script as well.
+    *extra_form_action* adds one origin a form may post to, which is the page of a client the
+    person is sent back to; anything that is not a plain origin is left out.
 
     ``script-src`` carries no ``'unsafe-inline'``: every
     page-level inline ``<script>`` lives in an external file, and the
@@ -139,11 +150,17 @@ def _build_csp(nonce: str, *, google_cast: bool = False) -> str:
     on 2026-05-03 against commit be509c1).
     """
     cast_scripts = f" {_CAST_SCRIPTS}" if google_cast else ""
+    # form-action is the last of the static directives, so an origin goes straight after it.
+    form_origin = (
+        f" {extra_form_action}"
+        if extra_form_action and _ORIGIN_RE.fullmatch(extra_form_action)
+        else ""
+    )
     return (
         f"script-src 'self' 'nonce-{nonce}'{cast_scripts}; "
         f"style-src 'self' 'nonce-{nonce}'; "
         f"style-src-attr 'unsafe-inline'; "
-        f"{_CSP_STATIC_DIRECTIVES}"
+        f"{_CSP_STATIC_DIRECTIVES}{form_origin}"
     )
 
 
@@ -269,7 +286,15 @@ def _secure(request: Request, headers: MutableHeaders, nonce: str, google_cast: 
         headers.setdefault("X-Robots-Tag", "noindex")
     for name, value in _STATIC_HEADERS.items():
         headers.setdefault(name, value)
-    headers.setdefault("Content-Security-Policy", _build_csp(nonce, google_cast=google_cast))
+    extra_form_action = getattr(request.state, "extra_form_action", None)
+    headers.setdefault(
+        "Content-Security-Policy",
+        _build_csp(
+            nonce,
+            google_cast=google_cast,
+            extra_form_action=extra_form_action if isinstance(extra_form_action, str) else None,
+        ),
+    )
     # Hide server banner (FastAPI/uvicorn leaks nothing sensitive,
     # but there's no reason to advertise). ``setdefault`` for
     # consistency with every other header here — a handler that

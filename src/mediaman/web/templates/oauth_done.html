@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{# What is left to say when there is no page of Claude's to go back to; state is connected, denied, expired or reauthed. #}
+{% set signed_out_page = true %}
+
+{% block title %}Claude · mediaman{% endblock %}
+
+{% block content %}
+<div class="login-page login-page--oauth">
+  <div class="login-card">
+    <div class="login-body oauth-done">
+      {% if state == "connected" or state == "reauthed" %}<div class="oauth-ok" aria-hidden="true">✓</div>{% endif %}
+      <h1 class="login-sub"><span class="sub-main">
+        {%- if state == "connected" %}Claude is connected
+        {%- elif state == "reauthed" %}Claude can carry on.
+        {%- elif state == "denied" %}Nothing was shared
+        {%- else %}This link has expired. Start again from Claude.{% endif -%}
+      </span></h1>
+      {% if state == "connected" %}
+      <p class="oauth-fine oauth-fine--lead">Head back to Claude. Try “find me a few films I'd like”.</p>
+      <div class="oauth-actions"><a class="btn btn--ghost" href="/account">See connected apps</a></div>
+      {% elif state == "denied" %}
+      <p class="oauth-fine oauth-fine--lead">Claude was not connected. You can close this tab.</p>
+      {% elif state == "reauthed" %}
+      <p class="oauth-fine oauth-fine--lead">Head back to Claude and ask again.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
