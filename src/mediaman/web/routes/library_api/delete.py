@@ -81,7 +81,7 @@ def api_media_delete(
             reauthed=has_recent_reauth(conn, session_token, username),
             even_if_playing=body.even_if_playing,
             secret_key=request.app.state.config.secret_key,
-            session_token=session_token,
+            session_key=session_token,
         )
     except DeleteRefused as refused:
         return _refusal_response(refused)

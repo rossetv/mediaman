@@ -757,10 +757,10 @@ def _over_allowance(left: int, needed: int) -> DeleteRefused:
     )
 
 
-def _allowance_key(username: str, session_token: str | None, per_user: bool) -> str:
+def _allowance_key(username: str, session_key: str | None, per_user: bool) -> str:
     if per_user:
         return username
-    return hash_token(session_token) if session_token else username
+    return hash_token(session_key) if session_key else username
 
 
 def _allowance_limiter(per_user: bool) -> RateLimiter:
@@ -776,7 +776,7 @@ def delete_preview(
     role: str,
     reauthed: bool,
     secret_key: str,
-    session_token: str | None = None,
+    session_key: str | None = None,
     per_user: bool = False,
     batch: bool = False,
 ) -> DeletePreview:
@@ -815,9 +815,7 @@ def delete_preview(
     if found and not kept and not running:
         plays = _playing(conn, secret_key, found)
     titles = _titles(conn, ids)
-    allowance = _allowance_limiter(per_user).remaining(
-        _allowance_key(user, session_token, per_user)
-    )
+    allowance = _allowance_limiter(per_user).remaining(_allowance_key(user, session_key, per_user))
     if not (reauthed or kept or running) and len(titles) > allowance:
         raise _over_allowance(allowance, len(titles))
     digest = _digest(found) if len(found) == len(ids) else _digest_of_flagged(ids, statuses)
@@ -844,7 +842,7 @@ def delete_confirm(
     reauthed: bool,
     even_if_playing: bool,
     secret_key: str,
-    session_token: str | None = None,
+    session_key: str | None = None,
     per_user: bool = False,
     batch: bool = False,
 ) -> DeleteResult:
@@ -863,7 +861,7 @@ def delete_confirm(
     """
     _require_admin(role)
     limiter = _allowance_limiter(per_user)
-    key = _allowance_key(user, session_token, per_user)
+    key = _allowance_key(user, session_key, per_user)
     if not plan.ids:
         raise DeleteRefused("Nothing to delete.")
     groups = _title_groups(conn, list(plan.ids))
