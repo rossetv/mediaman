@@ -81,7 +81,6 @@ class Sonarr(MagicMock):
         }
         found = [{"tmdbId": 77, "tvdbId": TVDB}]
         self.show = show
-        self.lookup_series_by_tmdb.return_value = found[0]
         self.lookup_by_tmdb_id.return_value = found
         self.get_series.side_effect = lambda: [copy.deepcopy(show)]
         self.get_series_by_tvdb.side_effect = lambda _tvdb: copy.deepcopy(show)
@@ -140,7 +139,9 @@ def ask(db, request):
             url = "/api/search/download"
             body = {"media_type": "tv", "tmdb_id": 77, "title": "Glass Coast"}
         with (
-            patch("mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=sonarr),
+            patch(
+                "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=sonarr
+            ),
             patch(
                 "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=sonarr
             ),

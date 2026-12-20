@@ -2436,7 +2436,7 @@ class TestDownloadForgetsHeldArrState:
         search_download._download_dedup.clear()
         assert self._state(library, admin, "tmdb-tv-77") is None
         arr.series = [{"tmdbId": 77, "tvdbId": 7700, "seasons": []}]
-        arr.lookup_series_by_tmdb = lambda _id: {"tvdbId": 7700}
+        arr.lookup_by_tmdb_id = lambda _id, **_k: [{"tmdbId": 77, "tvdbId": 7700}]
         self._arr_built(library, admin)
 
         resp = admin.post(

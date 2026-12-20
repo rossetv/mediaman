@@ -242,7 +242,7 @@ class TestDownloadRecommendationSuccess:
         rec_id = self._insert_tv_suggestion(conn)
 
         mock_sonarr = MagicMock()
-        mock_sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 1396, "tvdbId": 81189}
+        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 1396, "tvdbId": 81189}]
         mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.return_value = None
 
@@ -267,7 +267,9 @@ class TestDownloadRecommendationSuccess:
         conn = app.state.db
         rec_id = self._insert_movie_suggestion(conn)
 
-        with patch("mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=None):
+        with patch(
+            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=None
+        ):
             resp = authed_client.post(f"/api/recommended/{rec_id}/download")
 
         assert resp.status_code == 200
@@ -279,7 +281,9 @@ class TestDownloadRecommendationSuccess:
         conn = app.state.db
         rec_id = self._insert_tv_suggestion(conn)
 
-        with patch("mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=None):
+        with patch(
+            "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=None
+        ):
             resp = authed_client.post(f"/api/recommended/{rec_id}/download")
 
         assert resp.status_code == 200
@@ -328,7 +332,7 @@ class TestDownloadRecommendationSuccess:
         rec_id = self._insert_tv_suggestion(conn)
 
         mock_sonarr = MagicMock()
-        mock_sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 1396, "tvdbId": 81189}
+        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 1396, "tvdbId": 81189}]
         mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.side_effect = SafeHTTPError(
             status_code=409, body_snippet="already exists", url="http://sonarr/api/v3/series"
