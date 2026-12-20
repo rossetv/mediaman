@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit
 from xml.etree.ElementTree import Element, ParseError
 
 import requests
@@ -132,10 +133,37 @@ def _parse_xml(body: bytes) -> Element:
         raise NewznabIndexerError(f"unreadable response ({type(exc).__name__})") from None
 
 
+def _origin(url: str) -> tuple[str, int | None]:
+    """The host and effective port of *url*, or an empty host when it has none."""
+    parts = urlsplit(url)
+    try:
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:
+        return "", None
+    return (parts.hostname or "").lower(), port
+
+
+class _IndexerHTTPClient(SafeHTTPClient):
+    """Strict egress for a request, except to the indexer's own host and port.
+
+    A self-hosted indexer sits on the LAN, so a link it serves on its own host must
+    work; a link or redirect to any other host stays under strict egress.
+    """
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__(base_url)
+        self._own = _origin(base_url)
+
+    def _send(self, method: str, url: str, **kwargs: Any) -> requests.Response:
+        if kwargs.get("strict_egress") and self._own[0] and _origin(url) == self._own:
+            kwargs["strict_egress"] = False
+        return super()._send(method, url, **kwargs)
+
+
 class NewznabClient:
     def __init__(self, config: NewznabConfig, *, http: SafeHTTPClient | None = None) -> None:
         self._config = config
-        self._http = http or SafeHTTPClient(config.base_url.rstrip("/"))
+        self._http = http or _IndexerHTTPClient(config.base_url.rstrip("/"))
         self._caps: NewznabCaps | None = None
 
     def caps(self) -> NewznabCaps:
@@ -199,7 +227,7 @@ class NewznabClient:
 
     def fetch_nzb(self, url: str) -> bytes:
         # The link comes from the indexer's own answer, so it and its redirects may not
-        # point at this host's loopback or LAN.
+        # point at this host's loopback or LAN, bar the indexer's own host.
         body = self._get(
             url, max_bytes=_NZB_MAX_BYTES, follow_redirects=True, strict_egress=True
         ).content

@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from mediaman.domain.engine.indexers.newznab import (
     NewznabClient,
@@ -17,7 +18,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabUnsupportedSearchError,
     SearchKind,
 )
-from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited
+from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited, _core
 
 FIX = Path(__file__).parent / "fixtures"
 KEY = "sekrit-key-123"
@@ -273,3 +274,75 @@ def test_an_empty_api_key_does_not_blank_the_description() -> None:
     cfg = NewznabConfig("https://x.example.invalid", "", "X", 1)
     with pytest.raises(NewznabIndexerError, match="Request limit"):
         NewznabClient(cfg, http=http).caps()
+
+
+_NZB = b'<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>'
+_LAN_BASE = "http://10.0.0.5:9117"
+
+
+def _lan_transport(
+    monkeypatch: pytest.MonkeyPatch, routes: dict[str, requests.Response]
+) -> list[str]:
+    """Serve *routes* in place of the network, with the real egress guard; return the hits."""
+    hit: list[str] = []
+
+    def dispatch(caller, method, url, **kwargs):  # type: ignore[no-untyped-def]
+        hit.append(url)
+        return routes[url]
+
+    monkeypatch.setattr(_core, "_dispatch", dispatch)
+    return hit
+
+
+def _wire(body: bytes = b"", *, status: int = 200, location: str | None = None):  # type: ignore[no-untyped-def]
+    r = requests.Response()
+    r.status_code = status
+    if location:
+        r.headers["Location"] = location
+    r.iter_content = lambda chunk_size=65536: iter([body])  # type: ignore[method-assign]
+    r.close = MagicMock()  # type: ignore[method-assign]
+    return r
+
+
+def _lan_client() -> NewznabClient:
+    return NewznabClient(NewznabConfig(_LAN_BASE, KEY, "Home", 7))
+
+
+def test_a_lan_indexer_can_serve_its_own_nzb_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    link = f"{_LAN_BASE}/dl/a.nzb"
+    hit = _lan_transport(monkeypatch, {link: _wire(_NZB)})
+    assert _lan_client().fetch_nzb(link) == _NZB
+    assert hit == [link]
+
+
+@pytest.mark.parametrize("link", ["http://10.0.0.6:9117/dl/a.nzb", "http://10.0.0.5:9999/dl/a.nzb"])
+def test_a_link_to_another_lan_host_or_port_is_refused(
+    monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    hit = _lan_transport(monkeypatch, {link: _wire(_NZB)})
+    with pytest.raises(NewznabIndexerError):
+        _lan_client().fetch_nzb(link)
+    assert hit == []
+
+
+def test_a_redirect_from_the_indexer_to_another_lan_host_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    link = f"{_LAN_BASE}/dl/a.nzb"
+    other = "http://10.0.0.6:9117/steal.nzb"
+    hit = _lan_transport(monkeypatch, {link: _wire(status=302, location=other), other: _wire(_NZB)})
+    with pytest.raises(NewznabIndexerError):
+        _lan_client().fetch_nzb(link)
+    assert hit == [link]
+
+
+def test_a_redirect_within_the_indexers_own_host_is_followed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    link = f"{_LAN_BASE}/dl/a.nzb"
+    final = f"{_LAN_BASE}/files/a.nzb"
+    hit = _lan_transport(
+        monkeypatch, {link: _wire(status=302, location="/files/a.nzb"), final: _wire(_NZB)}
+    )
+    assert _lan_client().fetch_nzb(link) == _NZB
+    assert hit == [link, final]
