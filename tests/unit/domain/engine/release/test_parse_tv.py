@@ -1,0 +1,178 @@
+"""Corpus tests for the series release-name parser (made-up titles only)."""
+
+from __future__ import annotations
+
+import pytest
+
+from mediaman.domain.engine.release.parse_tv import (
+    normalize_title,
+    parse_series,
+)
+
+
+def _shape(name: str, series_type: str = "standard"):
+    p = parse_series(name, series_type)
+    return (p.title, p.seasons, p.episodes, p.absolute_episodes)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "Midnight.Harbor.S02E05.1080p.WEB-DL.DD5.1.H.264-NOVA",
+            ("Midnight Harbor", (2,), (5,), ()),
+        ),
+        ("Midnight Harbor - S02E05 - Tides [720p]", ("Midnight Harbor", (2,), (5,), ())),
+        ("Copper.Valley.S01E01E02.720p.HDTV.x264-LOL", ("Copper Valley", (1,), (1, 2), ())),
+        ("Copper.Valley.S01E01-E03.720p.HDTV.x264-LOL", ("Copper Valley", (1,), (1, 2, 3), ())),
+        ("Copper.Valley.S01E05-06.720p.HDTV.x264-LOL", ("Copper Valley", (1,), (5, 6), ())),
+        ("Copper.Valley.1x05.HDTV.x264-GRP", ("Copper Valley", (1,), (5,), ())),
+        ("Copper.Valley.105.720p.HDTV-GRP", ("Copper Valley", (1,), (5,), ())),
+        ("Copper.Valley.Season.2.Episode.4.720p.HDTV-GRP", ("Copper Valley", (2,), (4,), ())),
+        ("Copper.Valley.S01E03.720p.HDTV.x264-GRP.mkv", ("Copper Valley", (1,), (3,), ())),
+    ],
+)
+def test_episode_shapes(name, expected):
+    assert _shape(name) == expected
+
+
+def test_x264_after_an_episode_is_not_read_as_another_episode():
+    assert parse_series("Copper.Valley.S01E01.x264-GRP").episodes == (1,)
+
+
+def test_season_pack_has_no_episodes_and_is_full_season():
+    p = parse_series("Lantern.Bay.S01.1080p.BluRay.x264-GRP")
+    assert (p.title, p.seasons, p.episodes) == ("Lantern Bay", (1,), ())
+    assert p.is_full_season and not p.is_multi_season
+
+
+def test_long_form_season_pack():
+    p = parse_series("Lantern.Bay.Season.3.1080p.WEB-DL-GRP")
+    assert (p.seasons, p.is_full_season) == ((3,), True)
+
+
+def test_bracketed_season_pack():
+    p = parse_series("Lantern Bay (Season 2) [1080p]")
+    assert (p.title, p.seasons, p.is_full_season) == ("Lantern Bay", (2,), True)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Lantern.Bay.S01-S03.1080p.BluRay-GRP",
+        "Lantern.Bay.S01.S02.S03.1080p.BluRay-GRP",
+        "Lantern.Bay.Seasons.1-3.1080p.BluRay-GRP",
+    ],
+)
+def test_multi_season_pack(name):
+    p = parse_series(name)
+    assert p.seasons == (1, 2, 3)
+    assert p.is_multi_season and p.is_full_season and p.episodes == ()
+
+
+def test_season_zero_is_special():
+    p = parse_series("Lantern.Bay.S00E03.Holiday.720p.HDTV-GRP")
+    assert (p.seasons, p.episodes, p.is_special) == ((0,), (3,), True)
+
+
+def test_regular_episode_is_not_special():
+    assert not parse_series("Lantern.Bay.S01E03.720p.HDTV-GRP").is_special
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Harbor Lights 2015 S01E03 720p HDTV-GRP", "Harbor.Lights.(2015).S01E03.720p.HDTV-GRP"],
+)
+def test_year_is_split_from_title(name):
+    p = parse_series(name)
+    assert (p.title, p.year) == ("Harbor Lights", 2015)
+
+
+def test_release_group_taken_from_trailing_dash():
+    assert parse_series("Copper.Valley.S01E03.720p.HDTV.x264-GRP").release_group == "GRP"
+
+
+def test_web_dl_and_hyphenated_title_are_not_groups():
+    p = parse_series("Spider-Wasp.S01E03.1080p.WEB-DL")
+    assert p.release_group is None
+
+
+def test_no_group_when_name_has_none():
+    assert parse_series("Copper.Valley.S01E03.720p.HDTV.x264").release_group is None
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("[Aurora] Moon Tide - 05 [1080p][ABCD1234].mkv", ("Moon Tide", (), (), (5,))),
+        ("[Aurora] Moon Tide - 05v2 [1080p]", ("Moon Tide", (), (), (5,))),
+        ("[Aurora] Moon Tide - 112 [720p]", ("Moon Tide", (), (), (112,))),
+        ("[Aurora] Moon Tide - 05 ~ 06 [720p]", ("Moon Tide", (), (), (5, 6))),
+        ("[Aurora] Moon Tide (Season 2) - 05 [720p]", ("Moon Tide", (2,), (), (5,))),
+        ("[Aurora] Moon Tide S02E05 [1080p]", ("Moon Tide", (2,), (5,), ())),
+        ("[Aurora] Moon Tide Episode 07 [720p]", ("Moon Tide", (), (), (7,))),
+    ],
+)
+def test_anime_bracket_shapes(name, expected):
+    assert _shape(name, "anime") == expected
+    assert parse_series(name, "anime").release_group == "Aurora"
+
+
+def test_anime_names_still_parse_for_a_standard_series():
+    assert _shape("[Aurora] Moon Tide - 05 [1080p]") == ("Moon Tide", (), (), (5,))
+
+
+def test_anime_season_pack_and_multi_season():
+    p = parse_series("[Aurora] Moon Tide S01-S02 [1080p]", "anime")
+    assert (p.seasons, p.is_multi_season, p.is_full_season) == ((1, 2), True, True)
+    p = parse_series("[Aurora] Moon Tide S02 [BD 1080p]", "anime")
+    assert (p.seasons, p.is_full_season) == ((2,), True)
+
+
+def test_anime_ova_is_special():
+    p = parse_series("[Aurora] Moon Tide - OVA [BD 1080p]", "anime")
+    assert (p.title, p.is_special, p.unparsed) == ("Moon Tide", True, False)
+
+
+def test_series_type_decides_how_a_bare_three_digit_number_reads():
+    name = "Moon.Tide.105.1080p.WEB-DL-GRP"
+    assert _shape(name, "anime") == ("Moon Tide", (), (), (105,))
+    assert _shape(name, "standard") == ("Moon Tide", (1,), (5,), ())
+
+
+def test_anime_plain_dash_absolute_without_bracket_group():
+    assert _shape("Moon Tide - 12 [ABCD1234]", "anime") == ("Moon Tide", (), (), (12,))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+        "abc.xyz.1080p",
+        "Just a plain sentence with no episode",
+    ],
+)
+def test_hashed_or_unrecognised_names_are_unparsed(name):
+    p = parse_series(name)
+    assert p.unparsed and p.title == "" and p.episodes == ()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("The Quiet Orchard", "thequietorchard"),
+        ("Orchard & Moon", "orchardmoon"),
+        ("Orchard and the Moon", "orchardmoon"),
+        ("Café Noir", "cafenoir"),
+        ("Quiet.Orchard", "quietorchard"),
+        ("3% Rule", "3percentrule"),
+        ("1999", "1999"),
+    ],
+)
+def test_normalized_title_for_matching(raw, expected):
+    assert normalize_title(raw) == expected
+
+
+def test_parsed_result_carries_the_normalised_title():
+    assert parse_series("The.Quiet.Orchard.S01E01.720p-GRP").normalized_title == "thequietorchard"
