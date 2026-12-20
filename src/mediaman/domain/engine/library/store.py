@@ -338,6 +338,13 @@ def _find_episode(
     return None
 
 
+def _reissue_key(title: str | None, air_date: str | None) -> tuple[str, str] | None:
+    """What a reissued episode keeps: its title and air date. None when either is missing."""
+    name = normalise_alias(title or "")
+    day = (air_date or "")[:10]
+    return (name, day) if name and day else None
+
+
 def refresh_episodes(
     conn: sqlite3.Connection,
     series_id: int,
@@ -348,10 +355,18 @@ def refresh_episodes(
 
     Each item carries season_number, episode_number and a tmdb_episode_id or
     tvdb_episode_id; episodes are matched by those ids, never by number. An episode
-    with a file is never deleted or renumbered: it is flagged numbering_review (and
-    gone_from_source_at, when the source dropped it) for a person to look at.
+    the source no longer lists is deleted only when it is monitored, has no file and
+    no active grab; any other is kept with gone_from_source_at set (and flagged
+    numbering_review when it has a file). An episode with a file is never renumbered.
+    A new episode with the title and air date of a gone episode of an evicted season
+    is that episode reissued, and starts unmonitored.
+
+    An empty list changes nothing: it is more likely a failed lookup than a series
+    with no episodes left.
     """
     items = list(episodes)
+    if not items:
+        return
     for ep in items:
         if ep.get("tmdb_episode_id") is None and ep.get("tvdb_episode_id") is None:
             raise ValueError("a refreshed episode needs a tmdb or tvdb episode id")
@@ -367,25 +382,13 @@ def refresh_episodes(
             )
         }
         seen: set[int] = set()
+        new: list[Mapping[str, Any]] = []
         for ep in items:
             season, number = ep["season_number"], ep["episode_number"]
             fields = {f: ep[f] for f in _REFRESH_FIELDS if f in ep}
             row = _find_episode(conn, series_id, ep)
             if row is None:
-                air: str = ep.get("air_date_utc") or ""
-                policy = series["monitor_new"]
-                monitored = policy == "all" or (policy == "future" and air > now)
-                add_season(conn, series_id, season, policy != "none")
-                seen.add(
-                    add_episode(
-                        conn,
-                        series_id,
-                        season,
-                        number,
-                        monitored=int(monitored and season not in evicted),
-                        **fields,
-                    )
-                )
+                new.append(ep)
                 continue
             seen.add(row["id"])
             moved = (row["season_number"], row["episode_number"]) != (season, number)
@@ -399,17 +402,48 @@ def refresh_episodes(
                 f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
                 (*sets.values(), row["id"]),
             )
+        held = {
+            r[0]
+            for r in conn.execute(
+                "SELECT i.episode_id FROM engine_grab_items i"
+                " JOIN engine_episodes e ON e.id = i.episode_id"
+                " WHERE i.active = 1 AND e.series_id = ?",
+                (series_id,),
+            )
+        }
+        reissued: set[tuple[str, str]] = set()
         for row in list_episodes(conn, series_id):
             if row["id"] in seen:
                 continue
-            if row["file_id"] is None:
+            if row["file_id"] is None and row["monitored"] and row["id"] not in held:
                 conn.execute("DELETE FROM engine_episodes WHERE id = ?", (row["id"],))
-            else:
-                conn.execute(
-                    "UPDATE engine_episodes SET numbering_review = 1,"
-                    " gone_from_source_at = COALESCE(gone_from_source_at, ?) WHERE id = ?",
-                    (now, row["id"]),
-                )
+                continue
+            conn.execute(
+                "UPDATE engine_episodes SET numbering_review = ?,"
+                " gone_from_source_at = COALESCE(gone_from_source_at, ?) WHERE id = ?",
+                (int(row["file_id"] is not None or row["numbering_review"]), now, row["id"]),
+            )
+            key = _reissue_key(row["title"], row["air_date_utc"])
+            if row["season_number"] in evicted and key is not None:
+                reissued.add(key)
+        for ep in new:
+            season = ep["season_number"]
+            air: str = ep.get("air_date_utc") or ""
+            policy = series["monitor_new"]
+            monitored = (
+                (policy == "all" or (policy == "future" and air > now))
+                and season not in evicted
+                and _reissue_key(ep.get("title"), air) not in reissued
+            )
+            add_season(conn, series_id, season, policy != "none")
+            add_episode(
+                conn,
+                series_id,
+                season,
+                ep["episode_number"],
+                monitored=int(monitored),
+                **{f: ep[f] for f in _REFRESH_FIELDS if f in ep},
+            )
         conn.execute(
             "UPDATE engine_series SET last_refreshed_at = ? WHERE id = ?", (now, series_id)
         )

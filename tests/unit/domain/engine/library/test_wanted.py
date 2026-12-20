@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store, wanted
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -102,13 +105,28 @@ def test_eviction_unmonitors_and_clears_the_file_link_together(conn, series):
 
 def test_a_vanished_file_unmonitors_its_episode_and_movie(conn, series):
     ep = store.list_episodes(conn, series)[0]["id"]
-    store.add_episode_file(conn, ep, "a.mkv", NOW, quality_resolution=720)
+    ep_file = store.add_episode_file(conn, ep, "a.mkv", NOW, quality_resolution=720)
     mid = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW)
-    store.add_movie_file(conn, mid, "f.mkv", NOW, quality_resolution=720)
-    wanted.file_vanished(conn, "episode", ep)
-    wanted.file_vanished(conn, "movie", mid)
+    movie_file = store.add_movie_file(conn, mid, "f.mkv", NOW, quality_resolution=720)
+    wanted.file_vanished(conn, "episode", ep_file)
+    wanted.file_vanished(conn, "movie", movie_file)
     assert ep not in _ids(wanted.wanted_episodes(conn, _always))
     assert wanted.wanted_movies(conn, _always) == []
+
+
+def test_a_late_vanish_notice_for_a_replaced_file_keeps_the_new_file(conn, series):
+    mid = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW)
+    old = store.add_movie_file(conn, mid, "old.mkv", NOW, quality_resolution=720)
+    new = store.add_movie_file(conn, mid, "new.mkv", LATER, quality_resolution=2160)
+    wanted.file_vanished(conn, "movie", old)
+    movie = store.get_movie(conn, mid)
+    assert (movie["file_id"], movie["monitored"]) == (new, 1)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    old_ep = store.add_episode_file(conn, ep, "old.mkv", NOW, quality_resolution=720)
+    new_ep = store.add_episode_file(conn, ep, "new.mkv", LATER, quality_resolution=2160)
+    wanted.file_vanished(conn, "episode", old_ep)
+    row = store.get_episode(conn, ep)
+    assert (row["file_id"], row["monitored"]) == (new_ep, 1)
 
 
 def test_an_evicted_episode_renumbered_into_a_monitored_season_is_still_not_wanted(conn, series):
@@ -120,12 +138,75 @@ def test_an_evicted_episode_renumbered_into_a_monitored_season_is_still_not_want
 
 
 def test_only_a_redownload_clears_eviction(conn, series):
-    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    wanted.mark_evicted(conn, "series", series, 1, LATER, audit_id=42)
     store.refresh_episodes(conn, series, [_ep(10, 1, 1), _ep(11, 1, 2), _ep(20, 2, 1)], LATER)
     assert len(wanted.wanted_episodes(conn, _never)) == 1
-    wanted.redownload(conn, "series", series, 1)
+    wanted.redownload(conn, "series", series, 1, now=LATER)
     assert len(wanted.wanted_episodes(conn, _never)) == 3
-    assert all(s["evicted_at"] is None for s in store.get_seasons(conn, series))
+    seasons = store.get_seasons(conn, series)
+    assert all(s["evicted_at"] is None and s["evicted_by_audit_id"] is None for s in seasons)
+
+
+def test_an_eviction_records_its_audit_entry(conn, series):
+    mid = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW)
+    wanted.mark_evicted(conn, "series", series, 1, LATER, audit_id=42)
+    wanted.mark_evicted(conn, "movie", mid, None, LATER, audit_id=43)
+    season = next(s for s in store.get_seasons(conn, series) if s["season_number"] == 1)
+    assert season["evicted_by_audit_id"] == 42
+    assert store.get_movie(conn, mid)["evicted_by_audit_id"] == 43
+
+
+def test_a_redownload_monitors_the_series_again(conn, series):
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    conn.execute("UPDATE engine_series SET monitored = 0")
+    conn.commit()
+    wanted.redownload(conn, "series", series, 1, now=LATER)
+    assert [r["season_number"] for r in wanted.wanted_episodes(conn, _never)] == [1, 1, 2]
+
+
+def test_a_redownload_of_a_season_that_does_not_exist_is_refused(conn, series):
+    with pytest.raises(LookupError):
+        wanted.redownload(conn, "series", series, 7, now=LATER)
+    with pytest.raises(LookupError):
+        wanted.redownload(conn, "movie", 999, now=LATER)
+
+
+def test_a_redownload_searches_a_given_up_season_again(conn, series):
+    for _ in range(state.FAILURE_CAP):
+        state.record_failure(conn, "tv", series, NOW, season_number=1)
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    wanted.redownload(conn, "series", series, 1, now=LATER)
+    row = conn.execute(
+        "SELECT failures, gave_up_at FROM engine_wanted_attempts WHERE season_number = 1"
+    ).fetchone()
+    assert (row["failures"], row["gave_up_at"]) == (0, None)
+
+
+def test_a_redownload_leaves_episodes_the_source_dropped_unmonitored(conn, series):
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], LATER)
+    wanted.redownload(conn, "series", series, 1, now=LATER)
+    gone = next(r for r in store.list_episodes(conn, series) if r["tmdb_episode_id"] == 10)
+    assert gone["monitored"] == 0
+
+
+def test_an_eviction_reports_the_active_grabs_it_touches(conn, series):
+    s1, s1e2, s2 = (r["id"] for r in store.list_episodes(conn, series))
+    mid = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW)
+    g1 = _grab(conn, "t1", episode_ids=[s1])
+    _grab(conn, "t2", episode_ids=[s2])
+    done = _grab(conn, "t3", episode_ids=[s1e2])
+    state.set_grab_state(conn, done, "failed", NOW)
+    gm = _grab(conn, "t4", kind="movie", movie_id=mid)
+    assert wanted.mark_evicted(conn, "series", series, 1, LATER) == [g1]
+    assert wanted.mark_evicted(conn, "movie", mid, None, LATER) == [gm]
+
+
+def _grab(conn, tracking_id, kind="tv", **items):
+    return state.begin_grab(
+        conn, tracking_id=tracking_id, kind=kind, title_id=1, release_title="Example.Release",
+        origin="press", now=NOW, **items,
+    )  # fmt: skip
 
 
 def test_an_evicted_season_is_not_wanted_even_if_something_re_monitored_it(conn, series):
@@ -134,3 +215,128 @@ def test_an_evicted_season_is_not_wanted_even_if_something_re_monitored_it(conn,
     conn.execute("UPDATE engine_movies SET evicted_at = ? WHERE id = ?", (NOW, mid))
     assert [r["season_number"] for r in wanted.wanted_episodes(conn, _never)] == [2]
     assert wanted.wanted_movies(conn, _never) == []
+
+
+# === The profile below_cutoff is judged against ===
+
+
+def _profile(conn, pid, **cols):
+    conn.execute(
+        "INSERT INTO engine_quality_profiles (id, name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES (?, ?, 'tv', 'a', 'b', 'c')",
+        (pid, f"Example {pid}"),
+    )
+    if cols:
+        sets = ", ".join(f"{k} = ?" for k in cols)
+        conn.execute(
+            f"UPDATE engine_quality_profiles SET {sets} WHERE id = ?", (*cols.values(), pid)
+        )
+    conn.commit()
+
+
+def _profiles_seen(conn, which):
+    seen = []
+    fetch = wanted.wanted_episodes if which == "tv" else wanted.wanted_movies
+    fetch(conn, lambda f, p: seen.append(None if p is None else dict(p)) or False)
+    return seen
+
+
+def test_a_title_without_a_profile_is_judged_by_its_librarys(conn):
+    _profile(conn, 3)
+    conn.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id) VALUES ('L1', 'tv', 3)"
+    )
+    conn.commit()
+    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, plex_library_id="L1")
+    store.refresh_episodes(conn, sid, [_ep(10, 1, 1)], NOW)
+    store.add_episode_file(
+        conn, store.list_episodes(conn, sid)[0]["id"], "a.mkv", NOW, quality_resolution=480
+    )
+    mid = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW, plex_library_id="L1")
+    store.add_movie_file(conn, mid, "f.mkv", NOW, quality_resolution=480)
+    assert [p["id"] for p in _profiles_seen(conn, "tv")] == [3]
+    assert [p["id"] for p in _profiles_seen(conn, "movie")] == [3]
+
+
+def test_a_title_with_no_profile_anywhere_is_judged_with_none(conn):
+    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, plex_library_id="L9")
+    store.refresh_episodes(conn, sid, [_ep(10, 1, 1)], NOW)
+    store.add_episode_file(
+        conn, store.list_episodes(conn, sid)[0]["id"], "a.mkv", NOW, quality_resolution=480
+    )
+    assert _profiles_seen(conn, "tv") == [None]
+
+
+def test_a_titles_overrides_apply_on_top_of_its_profile(conn):
+    _profile(conn, 3, upgrades_allowed=1)
+    _profile(conn, 4)
+    conn.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id) VALUES ('L1', 'tv', 4)"
+    )
+    conn.commit()
+    overrides = '{"cutoff_quality": "c", "upgrades_allowed": false, "refused_terms": ["cam"]}'
+    sid = store.add_series(
+        conn, tmdb_id=1, title="Example Show", now=NOW, profile_id=3, profile_overrides=overrides,
+        plex_library_id="L1",
+    )  # fmt: skip
+    store.refresh_episodes(conn, sid, [_ep(10, 1, 1)], NOW)
+    store.add_episode_file(
+        conn, store.list_episodes(conn, sid)[0]["id"], "a.mkv", NOW, quality_resolution=480
+    )
+    (seen,) = _profiles_seen(conn, "tv")
+    assert (seen["id"], seen["cutoff_quality"], seen["min_quality"]) == (3, "c", "a")
+    assert (seen["upgrades_allowed"], seen["refused_terms"]) == (0, '["cam"]')
+
+
+def test_the_wanted_lists_take_the_same_queries_for_one_title_or_many(conn):
+    _profile(conn, 3)
+
+    def queries(n):
+        sid = store.add_series(conn, tmdb_id=100 + n, title="Example", now=NOW, profile_id=3)
+        store.refresh_episodes(conn, sid, [_ep(1000 * n + i, 1, i) for i in range(1, n + 1)], NOW)
+        for row in store.list_episodes(conn, sid):
+            store.add_episode_file(
+                conn, row["id"], f"e{row['id']}.mkv", NOW, quality_resolution=480
+            )
+        mid = store.add_movie(conn, tmdb_id=500 + n, title="Example", now=NOW, profile_id=3)
+        store.add_movie_file(conn, mid, "f.mkv", NOW, quality_resolution=480)
+        statements = []
+        conn.set_trace_callback(statements.append)
+        try:
+            wanted.wanted_episodes(conn, _always)
+            wanted.wanted_movies(conn, _always)
+        finally:
+            conn.set_trace_callback(None)
+        return len(statements)
+
+    assert queries(1) == queries(4)
+
+
+# === Intent first ===
+
+_WRITES = {
+    "mark_evicted": lambda c, s: wanted.mark_evicted(c, "series", s, 1, LATER),
+    "file_vanished": lambda c, s: wanted.file_vanished(c, "episode", 1),
+    "redownload": lambda c, s: wanted.redownload(c, "series", s, 1, now=LATER),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_WRITES))
+def test_a_wanted_write_refuses_to_join_a_transaction_the_caller_has_open(conn, series, name):
+    conn.execute("UPDATE engine_series SET title = 'Renamed'")
+    with pytest.raises(state.OpenTransactionError):
+        _WRITES[name](conn, series)
+    conn.rollback()
+
+
+def test_an_eviction_is_on_disk_for_another_connection_when_it_returns(conn, series, db_path):
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    other = sqlite3.connect(db_path)
+    try:
+        row = other.execute(
+            "SELECT evicted_at FROM engine_seasons WHERE series_id = ? AND season_number = 1",
+            (series,),
+        ).fetchone()
+        assert row == (LATER,)
+    finally:
+        other.close()

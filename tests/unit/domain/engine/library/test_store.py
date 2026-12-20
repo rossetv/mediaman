@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -121,23 +122,78 @@ def test_refresh_never_renumbers_an_episode_with_a_file(conn, series):
 
 
 def test_refresh_keeps_a_dropped_episode_that_has_a_file_and_flags_it(conn, series):
-    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
-    with_file, without = (r["id"] for r in store.list_episodes(conn, series))
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2), _ep(102, 1, 3)], NOW)
+    with_file, without, _ = (r["id"] for r in store.list_episodes(conn, series))
     store.add_episode_file(conn, with_file, "a.mkv", NOW)
-    store.refresh_episodes(conn, series, [], LATER)
+    store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATER)
     kept = store.get_episode(conn, with_file)
     assert kept["gone_from_source_at"] == LATER and kept["numbering_review"] == 1
     assert store.get_episode(conn, without) is None
 
 
 def test_a_returning_episode_clears_gone_from_source(conn, series):
-    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
     ep = store.list_episodes(conn, series)[0]["id"]
     store.add_episode_file(conn, ep, "a.mkv", NOW)
-    store.refresh_episodes(conn, series, [], LATER)
-    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], LATER)
+    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], LATER)
     row = store.get_episode(conn, ep)
     assert row["gone_from_source_at"] is None and row["numbering_review"] == 0
+
+
+def test_an_unmonitored_episode_dropped_by_the_source_is_kept_and_returns_unmonitored(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (ep,))
+    conn.commit()
+    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
+    assert store.get_episode(conn, ep)["gone_from_source_at"] == LATER
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], LATER)
+    row = store.get_episode(conn, ep)
+    assert row["monitored"] == 0 and row["gone_from_source_at"] is None
+
+
+def test_an_episode_with_an_active_grab_dropped_by_the_source_is_kept(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    gid = state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=series, release_title="Example.S01E01",
+        origin="press", now=NOW, episode_ids=[ep],
+    )  # fmt: skip
+    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
+    assert store.get_episode(conn, ep)["gone_from_source_at"] == LATER
+    items = conn.execute("SELECT active FROM engine_grab_items WHERE grab_id = ?", (gid,))
+    assert [r[0] for r in items] == [1]
+
+
+def test_an_empty_source_list_changes_nothing(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    store.refresh_episodes(conn, series, [], LATER)
+    assert [r["tmdb_episode_id"] for r in store.list_episodes(conn, series)] == [100]
+    assert store.get_series(conn, series)["last_refreshed_at"] == NOW
+
+
+def test_an_evicted_episode_reissued_under_new_ids_starts_unmonitored(conn, series):
+    first = [
+        _ep(100, 1, 1, title="The Pilot", air_date_utc="2020-01-01"),
+        _ep(101, 1, 2, title=None, air_date_utc="2020-01-08"),
+        _ep(200, 2, 1, title="Later", air_date_utc="2021-01-01"),
+    ]
+    store.refresh_episodes(conn, series, first, NOW)
+    conn.execute(
+        "UPDATE engine_seasons SET evicted_at = ?, monitored = 0 WHERE season_number = 1", (NOW,)
+    )
+    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE season_number = 1")
+    conn.commit()
+    reissued = [
+        _ep(900, 2, 2, title="the pilot!", air_date_utc="2020-01-01T00:00:00Z"),
+        _ep(901, 2, 3, title=None, air_date_utc="2020-01-08"),
+        _ep(902, 2, 4, title="The Pilot", air_date_utc="2020-02-01"),
+        _ep(200, 2, 1, title="Later", air_date_utc="2021-01-01"),
+    ]
+    store.refresh_episodes(conn, series, reissued, LATER)
+    monitored = {r["tmdb_episode_id"]: r["monitored"] for r in store.list_episodes(conn, series)}
+    assert (monitored[900], monitored[901], monitored[902], monitored[200]) == (0, 1, 1, 1)
 
 
 def test_new_episodes_follow_monitor_new_and_evicted_seasons(conn):
