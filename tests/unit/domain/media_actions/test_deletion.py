@@ -193,12 +193,14 @@ def test_the_per_user_allowance_stops_a_fourth_title_without_a_recent_password(c
     for number in (1, 2, 3):
         _confirm(conn, radarr, [f"m{number}"], per_user=True)
 
-    assert _preview(conn, ["m4"], per_user=True).allowance_left == 0
+    with pytest.raises(DeleteRefused) as refused:
+        _preview(conn, ["m4"], per_user=True)
+    assert refused.value.error == "reauth_required"
     with pytest.raises(DeleteRefused) as refused:
         _confirm(conn, radarr, ["m4"], per_user=True)
 
     assert refused.value.error == "reauth_required"
-    assert refused.value.extra == {"reauth_required": True}
+    assert refused.value.extra["reauth_required"] is True
     assert _exists(conn, "m4")
     # A password entered lately lets the fourth through, and does not count.
     assert _confirm(conn, radarr, ["m4"], per_user=True, reauthed=True).ids == ["m4"]
@@ -235,3 +237,64 @@ def test_a_confirm_that_deletes_nothing_gives_its_allowance_back(conn):
         assert refused.value.error == "kept"
 
     assert _preview(conn, ["m1"], per_user=True).allowance_left == 3
+
+
+def _two_slots_left(conn) -> MagicMock:
+    radarr = _films(conn, 4)
+    _confirm(conn, radarr, ["m4"], per_user=True)
+    return radarr
+
+
+def test_a_batch_bigger_than_the_slots_left_is_refused_at_preview_with_the_numbers(conn):
+    _two_slots_left(conn)
+
+    with pytest.raises(DeleteRefused) as refused:
+        _preview(conn, ["m1", "m2", "m3"], per_user=True, batch=True)
+
+    assert refused.value.error == "reauth_required"
+    assert refused.value.extra == {
+        "reauth_required": True,
+        "allowance_left": 2,
+        "titles_needed": 3,
+    }
+    assert _preview(conn, ["m1", "m2"], per_user=True, batch=True).allowance_left == 2
+
+
+def test_a_recent_password_lets_a_batch_past_the_allowance_at_preview(conn):
+    _two_slots_left(conn)
+
+    preview = _preview(conn, ["m1", "m2", "m3"], per_user=True, batch=True, reauthed=True)
+
+    assert [each["name"] for each in preview.titles] == ["Film 1", "Film 2", "Film 3"]
+    assert preview.allowance_left == 2
+
+
+def test_a_batch_bigger_than_the_slots_left_deletes_nothing_and_uses_no_slot(conn):
+    radarr = _two_slots_left(conn)
+
+    with pytest.raises(DeleteRefused) as refused:
+        _confirm(conn, radarr, ["m1", "m2", "m3"], per_user=True, batch=True)
+
+    assert refused.value.error == "reauth_required"
+    assert all(_exists(conn, f"m{number}") for number in (1, 2, 3))
+    assert _preview(conn, ["m1"], per_user=True).allowance_left == 2
+    # The same plan goes through once the password has been entered again.
+    result = _confirm(conn, radarr, ["m1", "m2", "m3"], per_user=True, batch=True, reauthed=True)
+    assert result.ids == ["m1", "m2", "m3"]
+
+
+def test_each_title_of_a_batch_uses_a_slot(conn):
+    radarr = _films(conn, 3)
+
+    _confirm(conn, radarr, ["m1", "m2"], per_user=True, batch=True)
+
+    assert _preview(conn, ["m3"], per_user=True).allowance_left == 1
+
+
+def test_without_batch_a_plan_stays_one_title(conn):
+    radarr = _films(conn, 2)
+
+    with pytest.raises(DeleteRefused, match="same show"):
+        _confirm(conn, radarr, ["m1", "m2"])
+    with pytest.raises(DeleteRefused, match="same show"):
+        _preview(conn, ["m1", "m2"])
