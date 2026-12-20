@@ -118,7 +118,7 @@ class _SlowSonarr(BaseHTTPRequestHandler):
     def _answer(self) -> None:
         time.sleep(_STEP_S)
         if "lookup" in self.path:
-            body: object = [{"tvdbId": 99, "title": "BB", "seasons": []}]
+            body: object = [{"tmdbId": 550, "tvdbId": 99, "title": "BB", "seasons": []}]
         elif "rootfolder" in self.path:
             body = [{"id": 1, "path": "/tv"}]
         elif "qualityprofile" in self.path:
@@ -175,7 +175,7 @@ class _HangsOnAdd(BaseHTTPRequestHandler):
             time.sleep(60)
             return
         if "lookup" in self.path:
-            body: object = [{"tvdbId": 99, "title": "BB", "seasons": []}]
+            body: object = [{"tmdbId": 550, "tvdbId": 99, "title": "BB", "seasons": []}]
         elif "rootfolder" in self.path:
             body = [{"id": 1, "path": "/media"}]
         elif "qualityprofile" in self.path:
