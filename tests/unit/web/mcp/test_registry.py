@@ -89,3 +89,19 @@ def test_paging_defaults_to_25_caps_at_100_and_names_the_next_page():
     assert (len(big), nxt) == (100, 2)
     last, nxt = registry.page_of(items, 2, 100)
     assert (len(last), nxt) == (30, None)
+
+
+def test_a_result_carries_its_data_as_compact_json_in_the_text_too():
+    result = registry.ok("Two found.", {"items": [{"code": "ab12"}], "next_page": None})
+
+    summary, body = result.content[0].text.split("\n")
+    assert summary == "Two found."
+    assert body == '{"items":[{"code":"ab12"}],"next_page":null}'
+    assert result.structured_content == {"items": [{"code": "ab12"}], "next_page": None}
+
+
+def test_a_count_takes_its_noun_in_the_right_number():
+    assert registry.plural(1, "entry", "entries") == "1 entry"
+    assert registry.plural(0, "entry", "entries") == "0 entries"
+    assert registry.plural(1, "title") == "1 title"
+    assert registry.plural(2, "title") == "2 titles"

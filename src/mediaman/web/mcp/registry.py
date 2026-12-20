@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -41,8 +42,15 @@ TOOLS: dict[str, ToolSpec] = {}
 
 
 def ok(summary: str, data: dict[str, Any]) -> CallToolResult:
-    """A result: structured *data* and a one-line *summary* for the reader."""
-    return CallToolResult(content=[TextContent(type="text", text=summary)], structured_content=data)
+    """A result: structured *data*, and as text the one-line *summary* then the data as compact
+    JSON, for a client that hands the model only the text."""
+    text = f"{summary}\n{json.dumps(data, separators=(',', ':'), default=str)}"
+    return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=data)
+
+
+def plural(count: int, one: str, many: str | None = None) -> str:
+    """*count* with its noun in the right number: ``1 entry``, ``2 entries``."""
+    return f"{count} {one if count == 1 else many or one + 's'}"
 
 
 def refusal(text: str = NOT_ALLOWED) -> CallToolResult:

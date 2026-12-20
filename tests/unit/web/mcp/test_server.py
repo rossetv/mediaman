@@ -87,7 +87,7 @@ def test_a_call_runs_as_the_connections_user_with_structured_content(conn, stubs
             client, connect(conn, "bob"), "tools/call", {"name": "whoami", "arguments": {}}
         ).json()["result"]
     assert result["structuredContent"] == {"user": "bob"}
-    assert result["content"][0]["text"] == "you are bob"
+    assert result["content"][0]["text"] == 'you are bob\n{"user":"bob"}'
 
 
 def test_a_viewer_calling_an_admin_tool_gets_a_tool_error_not_a_401(conn, stubs):
