@@ -59,18 +59,37 @@ _CODE_BY_TOKEN = {token: code for code, tokens in _ALIASES.items() for token in 
 _SUBTITLE_WORDS = frozenset({"sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "hc"})
 # Tags that are subtitles on their own, whatever the surrounding tokens.
 _SUBTITLE_ONLY = frozenset({"vostfr", "subfrench"})
-_MULTI_WORDS = frozenset({"multi", "multiaudio", "multilang", "multilingual", "dual", "dualaudio"})
+_MULTI_WORDS = frozenset({"multi", "multiaudio", "multilang", "multilingual", "dualaudio"})
+# Sonarr has no "dual" tag at all; here it counts only as "Dual Audio" or "Dual ENG SPA".
+_DUAL = "dual"
+_MAX_NAME_LENGTH = 512
 
 _TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
 
 
-def parse_languages(name: str) -> list[str]:
+def _is_dual_tag(tokens: list[str], i: int) -> bool:
+    nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+    return tokens[i] == _DUAL and (nxt == "audio" or nxt in _CODE_BY_TOKEN)
+
+
+def parse_languages(name: str, title_end: int = 0) -> list[str]:
     """The audio languages a release name tags, in the order named, without repeats.
 
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
     A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
+    Only the text from ``title_end`` on is read, so a title such as "The Chi" or "Dan Brown"
+    is not taken for a language; 0 reads the whole name. A name over 512 characters is
+    refused as untrusted and gives ``["unknown"]``.
     """
-    tokens = [t for t in _TOKEN_SPLIT.split(name.lower()) if t]
+    if len(name) > _MAX_NAME_LENGTH:
+        return [UNKNOWN]
+    tokens = [t for t in _TOKEN_SPLIT.split(name[title_end:].lower()) if t]
+    # "dual" is a tag only before an audio word: rewrite it to a multi word, drop it otherwise.
+    tokens = [
+        "dualaudio" if _is_dual_tag(tokens, i) else t
+        for i, t in enumerate(tokens)
+        if t != _DUAL or _is_dual_tag(tokens, i)
+    ]
     found: list[str] = []
     i = 0
     while i < len(tokens):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from mediaman.domain.engine.release import language
@@ -64,3 +66,25 @@ def test_a_language_word_inside_another_word_is_ignored() -> None:
 def test_every_code_is_one_mediaman_knows() -> None:
     codes = set(language._CODE_BY_TOKEN.values())
     assert codes <= set(LANGUAGES)
+
+
+def test_only_the_text_after_the_title_is_read() -> None:
+    name = "The.Chi.S01E01.720p"
+    assert parse_languages(name) == ["zh"]
+    assert parse_languages(name, name.index("S01")) == [UNKNOWN]
+    assert parse_languages("Fake.Movie.2020.GERMAN.1080p", len("Fake.Movie.2020")) == ["de"]
+
+
+@pytest.mark.parametrize(
+    "name", ["Fake.Movie.2020.Dual.1080p-GRP", "Fake.Movie.2020.Dual.Brown.1080p"]
+)
+def test_a_lone_dual_is_not_multi(name: str) -> None:
+    assert parse_languages(name) == [UNKNOWN]
+
+
+def test_a_name_over_the_length_cap_is_refused_fast() -> None:
+    hostile = "Title" + " " * 1600 + "German"
+    start = time.perf_counter()
+    result = parse_languages(hostile)
+    assert time.perf_counter() - start < 0.1
+    assert result == [UNKNOWN]
