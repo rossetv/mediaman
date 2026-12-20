@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -232,3 +233,63 @@ def test_coming_up_shows_a_viewer_only_what_they_asked_for(conn, people):
     assert [r["title"] for r in viewer] == ["Dune"] and "asked_by" not in viewer[0]
     assert [r["title"] for r in admin] == ["Dune", "Tenet"]
     assert admin[0]["asked_by"] == ["amy"]
+
+
+@pytest.mark.parametrize("ref", ["job_MQ", "job_bnVsbA", "job_!!!", "job_", "", "job_WzEsMl0"])
+def test_a_malformed_job_ref_is_refused_as_invalid_not_crashed(conn, people, ref):
+    with _built(_movie()), pytest.raises(JobError) as caught:
+        jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")
+    assert caught.value.code == "invalid"
+
+
+def test_a_cancel_with_the_digest_of_a_changed_state_is_refused_and_touches_nothing(conn, people):
+    ref = _ref(conn)
+    with _built(_movie()):
+        digest = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
+    with (
+        _built(_movie(state="stuck")),
+        patch.object(jobs, "abandon_movie") as abandon,
+        pytest.raises(JobError) as caught,
+    ):
+        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude", digest=digest)
+    assert caught.value.code == "changed"
+    abandon.assert_not_called()
+
+
+def test_a_cancel_with_the_digest_it_was_previewed_in_goes_through(conn, people):
+    ref = _ref(conn)
+    with _built(_movie()):
+        digest = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
+    with (
+        _built(_movie()),
+        patch.object(
+            jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
+        ),
+    ):
+        done = jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude", digest=digest)
+    assert done["succeeded"] == [0]
+
+
+def test_a_web_cancel_writes_no_audit_row(conn, people):
+    ref = _ref(conn)
+    with (
+        _built(_movie()),
+        patch.object(
+            jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
+        ),
+    ):
+        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="web")
+    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+
+
+def test_a_cancel_whose_audit_row_cannot_be_written_still_succeeds(conn, people):
+    ref = _ref(conn)
+    with (
+        _built(_movie()),
+        patch.object(
+            jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
+        ),
+        patch.object(jobs, "log_audit", side_effect=sqlite3.OperationalError("locked")),
+    ):
+        done = jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude")
+    assert done["succeeded"] == [0]

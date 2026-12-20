@@ -20,15 +20,13 @@ from starlette.responses import Response
 
 from mediaman.domain.acquisition import answer_within
 from mediaman.domain.acquisition.build import build_nzbget_from_db
-from mediaman.domain.acquisition.import_retry import try_again
 from mediaman.domain.auth.middleware import (
     get_current_admin,
     get_current_user,
     resolve_page_session,
 )
 from mediaman.domain.auth.password_hash import get_user_role
-from mediaman.domain.downloads import coming_up, requested, strip  # noqa: F401  (patched by name)
-from mediaman.domain.downloads.abandon import abandon_movie, abandon_seasons, abandon_series
+from mediaman.domain.downloads import requested, strip
 from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE, build_downloads_response
 from mediaman.domain.downloads.queue.items import DownloadsResponse
@@ -42,7 +40,6 @@ from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.web.middleware.rate_limit import rate_limit
 from mediaman.web.responses import respond_failure
-from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import (
     STRIP_DRAWN_WIDTH,
     coming_of,
@@ -305,6 +302,7 @@ _STATUS = {
     "ambiguous": 409,
     "unavailable": 503,
     "invalid": 400,
+    "changed": 409,
     "not_cancellable": 409,
     "not_retryable": 409,
     "failed": 502,
@@ -448,37 +446,20 @@ def _abandon(request: Request, body: AbandonRequest, dl_id: str, admin: str) -> 
         raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
 
     # What it is known by now, which a page that sent its arr_id may not have had.
-    dl_id = str(item.get("id") or dl_id)
+    item = {**item, "id": item.get("id") or dl_id}
     try:
-        arr_id = jobs.abandon_target(item)
+        done = jobs.cancel_item(conn, secret_key, item, user=admin, via="web", seasons=body.seasons)
     except jobs.JobError as exc:
-        raise _http(exc) from exc
-
-    if item.get("kind") == "movie":
-        result = abandon_movie(conn, secret_key, arr_id=arr_id, dl_id=dl_id)
-    elif item.get("state") == "upcoming":
-        # "Coming soon" series have no stuck-season rows; the user wants to
-        # stop tracking the whole show, so unmonitor every monitored season.
-        result = abandon_series(conn, secret_key, series_id=arr_id, dl_id=dl_id)
-    else:
-        if not body.seasons:
-            raise HTTPException(status_code=400, detail="Choose at least one season.")
-        result = abandon_seasons(
-            conn,
-            secret_key,
-            series_id=arr_id,
-            season_numbers=body.seasons,
-            dl_id=dl_id,
-        )
-
-    # The emailed page must not offer again what was just unmonitored; a failed abandon may
-    # have changed the Arr too.
-    drop_arr_cache()
+        if exc.code != "failed" or exc.result is None:
+            raise _http(exc) from exc
+        # The emailed page must not offer again what was just unmonitored; a failed abandon
+        # may have changed the Arr too.
+        _forget_built(request)
+        result = exc.result
+        failed = {"kind": result.kind, "succeeded": result.succeeded, "failed": result.failed}
+        return respond_failure(exc.message, status=502, abandoned=failed)
     _forget_built(request)
-    abandoned = {"kind": result.kind, "succeeded": result.succeeded, "failed": result.failed}
-    if result.failed:
-        return respond_failure(jobs.failure_words(item, result), status=502, abandoned=abandoned)
-    jobs.record_cancel(conn, item, user=admin, via="web")
+    abandoned = done
     return JSONResponse({"ok": True, "abandoned": abandoned})
 
 
@@ -537,9 +518,10 @@ def downloads_try_again(
         item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
-        key = item.get("retry_key")
-        if not isinstance(key, str) or not key or not try_again(conn, key):
-            raise HTTPException(status_code=409, detail="mediaman is still trying it.")
+        try:
+            key = jobs.retry_item(conn, item)
+        except jobs.JobError as exc:
+            raise _http(exc) from exc
     except HTTPException as exc:
         _forget_built(request)
         words = str(exc.detail)
