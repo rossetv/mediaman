@@ -8,6 +8,8 @@ import pytest
 
 from mediaman.config import Config
 from mediaman.domain.library import browse
+from mediaman.shared.audit import security_event
+from mediaman.web.mcp.audit import mcp_play_event
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, discover
 from mediaman.web.middleware.viewer_guard import _VIEWER_ROUTES
@@ -305,6 +307,76 @@ def test_a_viewer_is_refused_everyones_history_and_sees_none_of_it(conn, as_user
     assert result.is_error
     assert "admin" in result.content[0].text
     assert "Alice" not in json.dumps(_data(discover.history()))
+
+
+def _history(conn, who, action, detail, item="m1"):
+    conn.execute(
+        "INSERT INTO audit_log (media_item_id, action, detail, created_at, actor, actor_id)"
+        " VALUES (?, ?, ?, '2026-01-02T00:00:00+00:00', ?, ?)",
+        (item, action, detail, who, user_id(conn, who)),
+    )
+    conn.commit()
+
+
+def _lines(conn, as_user, who="bob"):
+    as_user(who)
+    return _data(discover.history())["items"]
+
+
+def test_a_tv_play_through_claude_names_the_title_and_the_tv(conn, as_user):
+    caller = McpCaller(user_id(conn, "bob"), "bob", "viewer", 1, "Claude")
+    mcp_play_event(conn, caller, title="Sample Film", device="Living Room TV")
+
+    (line,) = _lines(conn, as_user)
+
+    assert line["what"] == "played on a TV"
+    assert line["title"] == "Sample Film" and line["tv"] == "Living Room TV"
+
+
+@pytest.mark.parametrize(
+    ("action", "detail", "words"),
+    [
+        ("snoozed", "Kept for 30 days by admin (bob) via Claude (x)", "kept for 30 days"),
+        ("protected_forever", "Kept for forever by admin (bob)", "kept forever"),
+        ("deleted", "Deleted 'Sample Film' by bob", "deleted"),
+        ("re_downloaded", "Sample Film", "downloaded again"),
+    ],
+)
+def test_a_media_event_says_what_happened_in_words_and_names_its_title(
+    conn, as_user, action, detail, words
+):
+    insert_media_item(conn, id="m1", title="Sample Film")
+    _history(conn, "bob", action, detail)
+
+    (line,) = _lines(conn, as_user)
+
+    assert line["what"] == words
+    assert line["title"] == "Sample Film"
+
+
+def test_a_title_the_events_text_names_is_found_when_the_library_has_gone_on(conn, as_user):
+    _history(conn, "bob", "deleted", "Deleted 'Old Film' by bob", item="gone")
+
+    (line,) = _lines(conn, as_user)
+
+    assert line["title"] == "Old Film"
+
+
+def test_an_event_that_names_no_title_has_no_blank_one(conn, as_user):
+    _history(conn, "bob", "scanned", "", item="m9")
+
+    (line,) = _lines(conn, as_user)
+
+    assert "title" not in line and line["what"] == "scanned"
+
+
+def test_a_sign_in_is_listed_as_the_web_lists_it_in_plain_words(conn, as_user):
+    security_event(conn, event="login.success", actor="bob", ip="203.0.113.7")
+
+    (line,) = _lines(conn, as_user)
+
+    assert line["what"] == "signed in"
+    assert "203.0.113.7" not in json.dumps(line) and "sec:" not in json.dumps(line)
 
 
 def test_history_pages(conn, as_user):

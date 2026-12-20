@@ -218,6 +218,35 @@ def test_a_show_plays_what_is_next_or_the_episode_asked_for(
     assert tools.play_on_tv("s1", "tv", episode=2).is_error
 
 
+def test_playing_a_show_names_the_episode_that_started(
+    conn, tv, home, plex, amy, as_user, monkeypatch
+):
+    from mediaman.domain.tv import control
+
+    monkeypatch.setattr(control, "_title_key", lambda *args: "501")
+    _library(conn, "s1", "Season 1", "tv_season", show_key="9", show_title="Orchard")
+    as_user("amy")
+
+    result = tools.play_on_tv("s1", "tv")
+
+    assert _text(result) == "Playing Orchard S1E4 'The Knife' on TV."
+    assert result.structured_content["episode"] == {
+        "season": 1,
+        "episode": 4,
+        "title": "The Knife",
+    }
+
+
+def test_playing_a_film_names_no_episode(conn, tv, home, plex, amy, as_user):
+    _library(conn, "101", "Sample Film")
+    as_user("amy")
+
+    result = tools.play_on_tv("101", "tv")
+
+    assert _text(result) == "Playing Sample Film on TV."
+    assert "episode" not in result.structured_content
+
+
 def test_control_reaches_the_named_tv(conn, tv, home, plex, amy, as_user):
     _library(conn, "101", "Sample Film")
     as_user("amy")

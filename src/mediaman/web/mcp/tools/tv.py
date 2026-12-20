@@ -154,7 +154,7 @@ def play_on_tv(
             )
         if not movie and (episode is not None and season is None):
             return refusal("Give the season as well as the episode, or neither to carry on.")
-        control.play(
+        started = control.play(
             conn,
             _shared.config(),
             caller.username,
@@ -177,10 +177,16 @@ def play_on_tv(
         Exception
     ):  # rationale: the TV is already playing; a lost history row must not say it failed
         logger.exception("mcp.play_event_failed tv_id=%s", held["id"])
-    return ok(
-        f"Playing {title} on {held['name']}.",
-        {"tv_id": held["id"], "tv": held["name"], "title": title},
-    )
+    data: dict[str, Any] = {"tv_id": held["id"], "tv": held["name"], "title": title}
+    named = title
+    now = started.get("play") or {}
+    if not movie and now.get("season") is not None and now.get("episode") is not None:
+        shown = {"season": now["season"], "episode": now["episode"], "title": now["episode_title"]}
+        data["episode"] = shown
+        named = f"{title} S{shown['season']}E{shown['episode']}"
+        if shown["title"]:
+            named += f" '{shown['title']}'"
+    return ok(f"Playing {named} on {held['name']}.", data)
 
 
 @tool(role="any", twin="POST /api/tvs/{tv_id}/commands")

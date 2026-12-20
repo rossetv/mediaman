@@ -3,6 +3,7 @@ caller's own taste and picks, and their watch history."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from typing import Annotated, Any, Literal
@@ -11,15 +12,17 @@ from mcp_types import CallToolResult
 from pydantic import Field
 
 from mediaman.domain.library import browse, personal
+from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.platform.db import get_db
-from mediaman.web.history_text import event_title
+from mediaman.web.history_text import redact_text, scrub_control
 from mediaman.web.mcp.caller import current_caller
 from mediaman.web.mcp.registry import DEFAULT_PAGE_SIZE, ok, page_of, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.repository import history as repo
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.routes._history_view import shown_name
+from mediaman.web.routes._history_view import shown_name, split_security_body
+from mediaman.web.routes.history import _build_item
 
 Page = Annotated[int, Field(ge=1, description="Page number, from 1.")]
 PerPage = Annotated[int, Field(ge=1, le=100, description="Titles per page.")]
@@ -219,6 +222,53 @@ def _picks(items: object) -> Iterable[Mapping[str, object]]:
     return items if isinstance(items, list) else []
 
 
+_EVENT_WORDS = {
+    "re_downloaded": "downloaded again",
+    "scheduled": "scheduled for deletion",
+    "scheduled_deletion": "scheduled for deletion",
+}
+_KEEP_ACTIONS = ("snoozed", "protected", "protected_forever", "kept")
+
+
+def _lowered(words: str) -> str:
+    """*words* as a phrase in a sentence: its first letter lower case unless it is an acronym."""
+    return words if words[1:2].isupper() else words[:1].lower() + words[1:]
+
+
+def _tv_play(entry: AuditRow) -> dict[str, object]:
+    """The title and the TV of a play started through Claude, as its stored text says them."""
+    _, _, rest = split_security_body(scrub_control(entry.detail), entry.actor)
+    try:
+        body = json.loads(rest)
+    except ValueError:
+        return {}
+    if not isinstance(body, dict):
+        return {}
+    return {
+        shown: redact_text(body[stored])
+        for shown, stored in (("title", "title"), ("tv", "device"))
+        if isinstance(body.get(stored), str)
+    }
+
+
+def _event_words(entry: AuditRow) -> dict[str, object]:
+    """What an event says, as the History page says it: in words, naming its title."""
+    action = entry.action
+    if action == "sec:mcp.play":
+        return {"what": "played on a TV"} | _tv_play(entry)
+    item = _build_item(entry)
+    if action.startswith("sec:"):
+        return {"what": _lowered(str(item["title"]))}
+    shown: dict[str, object] = {}
+    if item["line_title"] != "Unknown":
+        shown["title"] = item["line_title"]
+    if action in _KEEP_ACTIONS:
+        how = str(item["summary"]).replace("for forever", "forever")
+        return {"what": _lowered(how) or "kept"} | shown
+    words = _EVENT_WORDS.get(action) or _lowered(str(item["action_label"]).replace("_", " "))
+    return {"what": words} | shown
+
+
 def _history_line(entry: repo.Entry, who: repo.Who | None) -> dict[str, object]:
     line: dict[str, object]
     if isinstance(entry, repo.Play):
@@ -232,12 +282,7 @@ def _history_line(entry: repo.Entry, who: repo.Who | None) -> dict[str, object]:
             "parts": len(entry.parts),
         }
     else:
-        line = {
-            "type": "event",
-            "what": entry.action.removeprefix("sec:"),
-            "title": event_title(entry.action, entry.media_item_id, entry.detail),
-            "when": entry.created_at,
-        }
+        line = {"type": "event", **_event_words(entry), "when": entry.created_at}
     return line | {"user": shown_name(who)} if who else line
 
 
