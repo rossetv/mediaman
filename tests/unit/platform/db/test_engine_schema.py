@@ -144,19 +144,13 @@ def test_tracking_id_is_unique(conn):
         _grab(conn, "same")
 
 
-def test_unknown_grab_state_is_refused(conn):
-    with pytest.raises(sqlite3.IntegrityError):
-        _grab(conn, "t1", state="exploded")
-
-
-def test_unknown_import_step_is_refused(conn):
-    g = _grab(conn, "t1")
-    with pytest.raises(sqlite3.IntegrityError):
-        conn.execute(
-            "INSERT INTO engine_import_steps (grab_id, source_path, step, updated_at)"
-            " VALUES (?, '/a', 'teleported', ?)",
-            (g, NOW),
-        )
+def test_grab_state_and_import_step_are_not_restricted_by_the_schema(conn):
+    g = _grab(conn, "t1", state="a_state_added_later")
+    conn.execute(
+        "INSERT INTO engine_import_steps (grab_id, source_path, step, updated_at)"
+        " VALUES (?, '/a', 'a_step_added_later', ?)",
+        (g, NOW),
+    )
 
 
 @pytest.mark.parametrize("cols", [(None, None), (1, 1)])
@@ -191,3 +185,148 @@ def test_series_tmdb_id_is_unique_but_episode_tmdb_ids_may_repeat(conn):
             " tmdb_episode_id) VALUES (?, 1, ?, 99)",
             (sid, n),
         )
+
+
+def test_inactive_grab_items_may_repeat_for_one_movie(conn):
+    mv = _movie(conn)
+    for tracking_id in ("t1", "t2"):
+        conn.execute(
+            "INSERT INTO engine_grab_items (grab_id, movie_id, active) VALUES (?, ?, 0)",
+            (_grab(conn, tracking_id), mv),
+        )
+    conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, movie_id) VALUES (?, ?)", (_grab(conn, "t3"), mv)
+    )
+
+
+def test_active_flag_must_be_zero_or_one(conn):
+    ep = _episode(conn, _series(conn))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO engine_grab_items (grab_id, episode_id, active) VALUES (?, ?, 2)",
+            (_grab(conn, "t1"), ep),
+        )
+
+
+def _movie_file(conn: sqlite3.Connection, movie_id: int, grab_id: int | None = None) -> int:
+    cur = conn.execute(
+        "INSERT INTO engine_movie_files (movie_id, relative_path, added_at, imported_from_grab_id)"
+        " VALUES (?, 'Film.mkv', ?, ?)",
+        (movie_id, NOW, grab_id),
+    )
+    return int(cur.lastrowid or 0)
+
+
+def _episode_file(conn: sqlite3.Connection, series_id: int, grab_id: int | None = None) -> int:
+    cur = conn.execute(
+        "INSERT INTO engine_episode_files (series_id, relative_path, added_at,"
+        " imported_from_grab_id) VALUES (?, 'S01E01.mkv', ?, ?)",
+        (series_id, NOW, grab_id),
+    )
+    return int(cur.lastrowid or 0)
+
+
+def _count(conn: sqlite3.Connection, table: str) -> int:
+    return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+
+def test_deleting_a_movie_whose_current_file_is_set_removes_it_and_its_files(conn):
+    mv = _movie(conn)
+    fid = _movie_file(conn, mv)
+    conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (fid, mv))
+    conn.execute("DELETE FROM engine_movies WHERE id = ?", (mv,))
+    assert _count(conn, "engine_movies") == 0
+    assert _count(conn, "engine_movie_files") == 0
+
+
+def test_deleting_a_movies_current_file_leaves_the_movie_without_one(conn):
+    mv = _movie(conn)
+    fid = _movie_file(conn, mv)
+    conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (fid, mv))
+    conn.execute("DELETE FROM engine_movie_files WHERE id = ?", (fid,))
+    assert (
+        conn.execute("SELECT file_id FROM engine_movies WHERE id = ?", (mv,)).fetchone()[0] is None
+    )
+
+
+def test_deleting_an_episodes_current_file_leaves_the_episode_without_one(conn):
+    sid = _series(conn)
+    ep = _episode(conn, sid)
+    fid = _episode_file(conn, sid)
+    conn.execute("UPDATE engine_episodes SET file_id = ? WHERE id = ?", (fid, ep))
+    conn.execute("DELETE FROM engine_episode_files WHERE id = ?", (fid,))
+    assert (
+        conn.execute("SELECT file_id FROM engine_episodes WHERE id = ?", (ep,)).fetchone()[0]
+        is None
+    )
+
+
+def test_deleting_a_grab_keeps_the_files_it_produced(conn):
+    sid = _series(conn)
+    mv = _movie(conn)
+    g = _grab(conn, "t1")
+    _episode_file(conn, sid, g)
+    _movie_file(conn, mv, g)
+    conn.execute("DELETE FROM engine_grabs WHERE id = ?", (g,))
+    assert _count(conn, "engine_episode_files") == 1
+    assert _count(conn, "engine_movie_files") == 1
+    for table in ("engine_episode_files", "engine_movie_files"):
+        assert conn.execute(f"SELECT imported_from_grab_id FROM {table}").fetchone()[0] is None
+
+
+def test_deleting_a_series_with_an_active_grab_item_removes_the_item_not_the_grab(conn):
+    sid = _series(conn)
+    ep = _episode(conn, sid)
+    g = _grab(conn, "t1")
+    conn.execute("INSERT INTO engine_grab_items (grab_id, episode_id) VALUES (?, ?)", (g, ep))
+    conn.execute("DELETE FROM engine_series WHERE id = ?", (sid,))
+    assert _count(conn, "engine_grab_items") == 0
+    assert _count(conn, "engine_grabs") == 1
+
+
+def _alias(conn, alias, season=None, source="tmdb", title_id=1):
+    conn.execute(
+        "INSERT INTO engine_title_aliases (kind, title_id, alias, alias_normalised,"
+        " season_number, source) VALUES ('series', ?, ?, ?, ?, ?)",
+        (title_id, alias, alias.lower(), season, source),
+    )
+
+
+@pytest.mark.parametrize("season", [None, 2])
+def test_the_same_alias_twice_for_one_title_and_source_is_refused(conn, season):
+    _alias(conn, "Show", season)
+    with pytest.raises(sqlite3.IntegrityError):
+        _alias(conn, "SHOW", season)
+
+
+def test_an_alias_may_repeat_across_seasons_sources_and_titles(conn):
+    _alias(conn, "Show")
+    _alias(conn, "Show", season=1)
+    _alias(conn, "Show", source="user")
+    _alias(conn, "Show", title_id=2)
+
+
+def test_a_refresh_can_upsert_an_alias(conn):
+    _alias(conn, "Show")
+    conn.execute(
+        "INSERT INTO engine_title_aliases (kind, title_id, alias, alias_normalised, source)"
+        " VALUES ('series', 1, 'SHOW', 'show', 'tmdb')"
+        " ON CONFLICT (kind, title_id, alias_normalised, COALESCE(season_number, -1), source)"
+        " DO UPDATE SET alias = excluded.alias"
+    )
+    assert [r[0] for r in conn.execute("SELECT alias FROM engine_title_aliases")] == ["SHOW"]
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("engine_grab_items", "episode_id"),
+        ("engine_grab_items", "movie_id"),
+        ("engine_episode_files", "imported_from_grab_id"),
+        ("engine_movie_files", "imported_from_grab_id"),
+        ("engine_movies", "file_id"),
+    ],
+)
+def test_looking_up_rows_by_a_foreign_key_uses_an_index(conn, table, column):
+    plan = conn.execute(f"EXPLAIN QUERY PLAN SELECT 1 FROM {table} WHERE {column} = 1").fetchall()
+    assert any("USING" in row[-1] and "INDEX" in row[-1] for row in plan), plan

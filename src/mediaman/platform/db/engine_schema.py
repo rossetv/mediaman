@@ -10,6 +10,10 @@ for the people who added or asked for something.
 from __future__ import annotations
 
 ENGINE_SCHEMA = """
+-- Value lists that will grow (states, steps, origins, reasons, sources) are checked in
+-- code, not here: CREATE TABLE IF NOT EXISTS never changes a table that already exists,
+-- so a CHECK list could not be widened on a live database.
+
 -- === Titles: where media lives and how it is judged ===
 
 -- A folder the engine may put media in, one per kind of media.
@@ -17,7 +21,6 @@ CREATE TABLE IF NOT EXISTS engine_root_folders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv', 'anime')),
     path TEXT NOT NULL UNIQUE,
-    plex_library_id TEXT,
     added_at TEXT NOT NULL
 );
 
@@ -29,12 +32,17 @@ CREATE TABLE IF NOT EXISTS engine_quality_profiles (
     min_quality TEXT NOT NULL,
     cutoff_quality TEXT NOT NULL,
     max_quality TEXT NOT NULL,
-    upgrades_allowed INTEGER NOT NULL DEFAULT 1,
-    upgrade_revisions INTEGER NOT NULL DEFAULT 1,
-    dolby_vision_allowed INTEGER NOT NULL DEFAULT 1,
+    upgrades_allowed INTEGER NOT NULL DEFAULT 1
+        CHECK (upgrades_allowed IN (0, 1)),
+    upgrade_revisions INTEGER NOT NULL DEFAULT 1
+        CHECK (upgrade_revisions IN (0, 1)),
+    dolby_vision_allowed INTEGER NOT NULL DEFAULT 1
+        CHECK (dolby_vision_allowed IN (0, 1)),
     preferred_language TEXT,
-    prefer_original_language INTEGER NOT NULL DEFAULT 0,
-    refuse_without_preferred INTEGER NOT NULL DEFAULT 0,
+    prefer_original_language INTEGER NOT NULL DEFAULT 0
+        CHECK (prefer_original_language IN (0, 1)),
+    refuse_without_preferred INTEGER NOT NULL DEFAULT 0
+        CHECK (refuse_without_preferred IN (0, 1)),
     -- JSON list of words that make a release unacceptable.
     refused_terms TEXT NOT NULL DEFAULT '[]',
     min_mb_per_min REAL,
@@ -42,6 +50,7 @@ CREATE TABLE IF NOT EXISTS engine_quality_profiles (
 );
 
 -- The profile, root folder and defaults a Plex library gives the titles added to it.
+-- This is the only link between a library and its root folder.
 CREATE TABLE IF NOT EXISTS engine_library_settings (
     plex_library_id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv', 'anime')),
@@ -73,7 +82,8 @@ CREATE TABLE IF NOT EXISTS engine_series (
     profile_id INTEGER REFERENCES engine_quality_profiles(id) ON DELETE SET NULL,
     -- JSON of per-title profile fields that differ from the profile.
     profile_overrides TEXT,
-    monitored INTEGER NOT NULL DEFAULT 1,
+    monitored INTEGER NOT NULL DEFAULT 1
+        CHECK (monitored IN (0, 1)),
     monitor_new TEXT NOT NULL DEFAULT 'all' CHECK (monitor_new IN ('all', 'future', 'none')),
     added_at TEXT NOT NULL,
     added_by INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
@@ -85,7 +95,8 @@ CREATE INDEX IF NOT EXISTS idx_engine_series_tvdb_id ON engine_series(tvdb_id);
 CREATE TABLE IF NOT EXISTS engine_seasons (
     series_id INTEGER NOT NULL REFERENCES engine_series(id) ON DELETE CASCADE,
     season_number INTEGER NOT NULL,
-    monitored INTEGER NOT NULL DEFAULT 1,
+    monitored INTEGER NOT NULL DEFAULT 1
+        CHECK (monitored IN (0, 1)),
     evicted_at TEXT,
     evicted_by_audit_id INTEGER,
     PRIMARY KEY (series_id, season_number)
@@ -103,10 +114,14 @@ CREATE TABLE IF NOT EXISTS engine_episode_files (
     quality_modifier TEXT,
     quality_name TEXT,
     revision_version INTEGER NOT NULL DEFAULT 1,
-    revision_real INTEGER NOT NULL DEFAULT 0,
-    quality_known INTEGER NOT NULL DEFAULT 1,
-    dolby_vision INTEGER NOT NULL DEFAULT 0,
-    hdr INTEGER NOT NULL DEFAULT 0,
+    revision_real INTEGER NOT NULL DEFAULT 0
+        CHECK (revision_real IN (0, 1)),
+    quality_known INTEGER NOT NULL DEFAULT 1
+        CHECK (quality_known IN (0, 1)),
+    dolby_vision INTEGER NOT NULL DEFAULT 0
+        CHECK (dolby_vision IN (0, 1)),
+    hdr INTEGER NOT NULL DEFAULT 0
+        CHECK (hdr IN (0, 1)),
     -- JSON list of language codes.
     languages TEXT NOT NULL DEFAULT '[]',
     release_group TEXT,
@@ -116,6 +131,8 @@ CREATE TABLE IF NOT EXISTS engine_episode_files (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_series_id
     ON engine_episode_files(series_id);
+CREATE INDEX IF NOT EXISTS idx_engine_episode_files_grab
+    ON engine_episode_files(imported_from_grab_id);
 
 -- One episode. The TMDB and TVDB episode ids are indexed but not unique: a frozen
 -- numbering can split or merge episodes so two rows share one id.
@@ -132,11 +149,13 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     tvdb_episode_id INTEGER,
     title TEXT,
     air_date_utc TEXT,
-    monitored INTEGER NOT NULL DEFAULT 1,
+    monitored INTEGER NOT NULL DEFAULT 1
+        CHECK (monitored IN (0, 1)),
     file_id INTEGER REFERENCES engine_episode_files(id) ON DELETE SET NULL,
     gone_from_source_at TEXT,
     -- 1 when a refresh could not place this episode and a person should look.
     numbering_review INTEGER NOT NULL DEFAULT 0
+        CHECK (numbering_review IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_engine_episodes_number
     ON engine_episodes(series_id, season_number, episode_number);
@@ -160,7 +179,8 @@ CREATE TABLE IF NOT EXISTS engine_movies (
     path TEXT,
     profile_id INTEGER REFERENCES engine_quality_profiles(id) ON DELETE SET NULL,
     profile_overrides TEXT,
-    monitored INTEGER NOT NULL DEFAULT 1,
+    monitored INTEGER NOT NULL DEFAULT 1
+        CHECK (monitored IN (0, 1)),
     evicted_at TEXT,
     evicted_by_audit_id INTEGER,
     file_id INTEGER REFERENCES engine_movie_files(id) ON DELETE SET NULL,
@@ -168,6 +188,7 @@ CREATE TABLE IF NOT EXISTS engine_movies (
     added_by INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
     last_refreshed_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_engine_movies_file_id ON engine_movies(file_id);
 
 -- A file of a movie, with the same quality columns as an episode's.
 CREATE TABLE IF NOT EXISTS engine_movie_files (
@@ -180,10 +201,14 @@ CREATE TABLE IF NOT EXISTS engine_movie_files (
     quality_modifier TEXT,
     quality_name TEXT,
     revision_version INTEGER NOT NULL DEFAULT 1,
-    revision_real INTEGER NOT NULL DEFAULT 0,
-    quality_known INTEGER NOT NULL DEFAULT 1,
-    dolby_vision INTEGER NOT NULL DEFAULT 0,
-    hdr INTEGER NOT NULL DEFAULT 0,
+    revision_real INTEGER NOT NULL DEFAULT 0
+        CHECK (revision_real IN (0, 1)),
+    quality_known INTEGER NOT NULL DEFAULT 1
+        CHECK (quality_known IN (0, 1)),
+    dolby_vision INTEGER NOT NULL DEFAULT 0
+        CHECK (dolby_vision IN (0, 1)),
+    hdr INTEGER NOT NULL DEFAULT 0
+        CHECK (hdr IN (0, 1)),
     languages TEXT NOT NULL DEFAULT '[]',
     release_group TEXT,
     release_title TEXT,
@@ -191,17 +216,23 @@ CREATE TABLE IF NOT EXISTS engine_movie_files (
     imported_from_grab_id INTEGER REFERENCES engine_grabs(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_movie_id ON engine_movie_files(movie_id);
+CREATE INDEX IF NOT EXISTS idx_engine_movie_files_grab
+    ON engine_movie_files(imported_from_grab_id);
 
 -- Another name a title is known by. A NULL season_number covers every season.
 -- title_id points at a series or a movie as kind says, so it has no foreign key.
+-- alias_normalised is the alias in the form it is matched by; the caller writes it.
 CREATE TABLE IF NOT EXISTS engine_title_aliases (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL CHECK (kind IN ('series', 'movie')),
     title_id INTEGER NOT NULL,
     alias TEXT NOT NULL,
+    alias_normalised TEXT NOT NULL,
     season_number INTEGER,
-    source TEXT NOT NULL CHECK (source IN ('tmdb', 'xem', 'migrated', 'user'))
+    source TEXT NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_engine_title_aliases_unique
+    ON engine_title_aliases(kind, title_id, alias_normalised, COALESCE(season_number, -1), source);
 CREATE INDEX IF NOT EXISTS idx_engine_title_aliases_title ON engine_title_aliases(kind, title_id);
 
 -- === Configuration: indexers and download clients ===
@@ -216,11 +247,14 @@ CREATE TABLE IF NOT EXISTS engine_indexers (
     -- JSON list of category ids.
     categories TEXT NOT NULL DEFAULT '[]',
     priority INTEGER NOT NULL DEFAULT 25,
-    rss_enabled INTEGER NOT NULL DEFAULT 1,
-    search_enabled INTEGER NOT NULL DEFAULT 1,
+    rss_enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (rss_enabled IN (0, 1)),
+    search_enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (search_enabled IN (0, 1)),
     daily_query_limit INTEGER,
     daily_grab_limit INTEGER,
-    enabled INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (enabled IN (0, 1)),
     added_at TEXT NOT NULL
 );
 
@@ -244,7 +278,7 @@ CREATE TABLE IF NOT EXISTS engine_indexer_status (
 -- A download client. password is stored encrypted.
 CREATE TABLE IF NOT EXISTS engine_download_clients (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('nzbget')),
+    kind TEXT NOT NULL,
     name TEXT NOT NULL,
     url TEXT NOT NULL,
     username TEXT,
@@ -255,6 +289,7 @@ CREATE TABLE IF NOT EXISTS engine_download_clients (
     priority_user INTEGER NOT NULL DEFAULT 0,
     priority_auto INTEGER NOT NULL DEFAULT 0,
     enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (enabled IN (0, 1))
 );
 
 -- How a path the client reports maps to the same place on this machine.
@@ -273,11 +308,10 @@ CREATE INDEX IF NOT EXISTS idx_engine_remote_path_mappings_client_id
 -- or a movie as kind says.
 CREATE TABLE IF NOT EXISTS engine_search_jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv')),
+    kind TEXT NOT NULL,
     title_id INTEGER NOT NULL,
     season_number INTEGER,
-    reason TEXT NOT NULL
-        CHECK (reason IN ('press', 'new_episode', 'cutoff', 'backlog', 'retry')),
+    reason TEXT NOT NULL,
     priority INTEGER NOT NULL DEFAULT 0,
     requested_by INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL,
@@ -286,6 +320,7 @@ CREATE TABLE IF NOT EXISTS engine_search_jobs (
     outcome TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_search_jobs_title ON engine_search_jobs(kind, title_id);
+CREATE INDEX IF NOT EXISTS idx_engine_search_jobs_created_at ON engine_search_jobs(created_at);
 
 -- A release a search found. rejection is NULL for an accepted one.
 CREATE TABLE IF NOT EXISTS engine_release_candidates (
@@ -325,16 +360,15 @@ CREATE TABLE IF NOT EXISTS engine_grabs (
     quality_modifier TEXT,
     quality_name TEXT,
     revision_version INTEGER NOT NULL DEFAULT 1,
-    revision_real INTEGER NOT NULL DEFAULT 0,
-    origin TEXT NOT NULL CHECK (origin IN ('press', 'rss', 'upgrade', 'backlog', 'retry')),
+    revision_real INTEGER NOT NULL DEFAULT 0
+        CHECK (revision_real IN (0, 1)),
+    origin TEXT NOT NULL,
     priority INTEGER NOT NULL DEFAULT 0,
     requested_by INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
-    state TEXT NOT NULL DEFAULT 'sending' CHECK (state IN (
-        'sending', 'queued', 'downloading', 'completed', 'importing',
-        'imported', 'failed', 'cancelled', 'held'
-    )),
+    state TEXT NOT NULL DEFAULT 'sending',
     -- 1 when the failure was ours, not the release's.
-    our_fault INTEGER NOT NULL DEFAULT 0,
+    our_fault INTEGER NOT NULL DEFAULT 0
+        CHECK (our_fault IN (0, 1)),
     last_error TEXT,
     attempt INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
@@ -342,6 +376,7 @@ CREATE TABLE IF NOT EXISTS engine_grabs (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_grabs_state ON engine_grabs(state);
 CREATE INDEX IF NOT EXISTS idx_engine_grabs_title ON engine_grabs(kind, title_id);
+CREATE INDEX IF NOT EXISTS idx_engine_grabs_created_at ON engine_grabs(created_at);
 
 -- The episode or movie a grab is for; exactly one of the two is set. While active,
 -- the partial unique indexes allow one grab per episode or movie.
@@ -349,10 +384,13 @@ CREATE TABLE IF NOT EXISTS engine_grab_items (
     grab_id INTEGER NOT NULL REFERENCES engine_grabs(id) ON DELETE CASCADE,
     episode_id INTEGER REFERENCES engine_episodes(id) ON DELETE CASCADE,
     movie_id INTEGER REFERENCES engine_movies(id) ON DELETE CASCADE,
-    active INTEGER NOT NULL DEFAULT 1,
+    active INTEGER NOT NULL DEFAULT 1
+        CHECK (active IN (0, 1)),
     CHECK ((episode_id IS NULL) != (movie_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_engine_grab_items_grab_id ON engine_grab_items(grab_id);
+CREATE INDEX IF NOT EXISTS idx_engine_grab_items_episode_id ON engine_grab_items(episode_id);
+CREATE INDEX IF NOT EXISTS idx_engine_grab_items_movie_id ON engine_grab_items(movie_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_engine_grab_items_active_episode
     ON engine_grab_items(episode_id) WHERE active = 1 AND episode_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_engine_grab_items_active_movie
@@ -367,9 +405,7 @@ CREATE TABLE IF NOT EXISTS engine_import_steps (
     target_path TEXT,
     -- The file this import replaces; an episode or a movie file as the grab's kind says.
     old_file_id INTEGER,
-    step TEXT NOT NULL DEFAULT 'planned' CHECK (step IN (
-        'planned', 'transferring', 'verified', 'recorded', 'old_removed', 'done', 'failed'
-    )),
+    step TEXT NOT NULL DEFAULT 'planned',
     error TEXT,
     updated_at TEXT NOT NULL
 );
@@ -414,7 +450,8 @@ CREATE TABLE IF NOT EXISTS engine_plex_scans (
     folder TEXT NOT NULL,
     requested_at TEXT NOT NULL,
     sent_at TEXT,
-    state TEXT NOT NULL DEFAULT 'planned' CHECK (state IN ('planned', 'sent', 'failed'))
+    state TEXT NOT NULL DEFAULT 'planned'
 );
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_state ON engine_plex_scans(state);
+CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_requested_at ON engine_plex_scans(requested_at);
 """
