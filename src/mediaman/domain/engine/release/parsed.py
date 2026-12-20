@@ -52,6 +52,8 @@ def _title_end(name: str, title: str) -> int:
 
 
 def parse_release(name: str, kind: Kind, series_type: str = "standard") -> ParsedRelease:
+    if kind == "anime":  # type: ignore[comparison-overlap]
+        kind, series_type = "tv", "anime"
     quality = parse_quality(name, kind)
     series = parse_series(name, series_type) if kind == "tv" else None
     movie = None if kind == "tv" else parse_movie(name)

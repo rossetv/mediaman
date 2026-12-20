@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Literal
 
-from mediaman.domain.library.metadata.anime_detect import _JP_STUDIOS
+from mediaman.domain.library.metadata.anime_detect import JP_STUDIOS
 
 SeriesType = Literal["standard", "anime"]
 SERIES_TYPES: tuple[SeriesType, ...] = ("standard", "anime")
@@ -32,7 +32,7 @@ def suggest_series_type(
     studio), also counting Animation plus Japanese as the original language. An anime
     library makes everything in it anime; a film library has no series type.
     """
-    if library_kind == "movie":
+    if library_kind in ("movie", "movies"):
         return "standard"
     if library_kind == "anime":
         return "anime"
@@ -40,7 +40,7 @@ def suggest_series_type(
     if "anime" in tags:
         return "anime"
     if "animation" in tags and (
-        (studio or "").lower() in _JP_STUDIOS or (original_language or "").lower() == "ja"
+        (studio or "").lower() in JP_STUDIOS or (original_language or "").lower() == "ja"
     ):
         return "anime"
     return "standard"

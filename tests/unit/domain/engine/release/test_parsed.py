@@ -28,3 +28,19 @@ def test_an_unparsed_name_is_scanned_whole():
     parsed = parse_release("0123456789abcdef0123456789abcdef.FRENCH", "movie")
     assert parsed.unparsed
     assert parsed.languages == ["fr"]
+
+
+def test_a_movie_with_no_release_group_gives_none():
+    assert parse_release("Some.Movie.2019.1080p.BluRay.x264", "movie").release_group is None
+
+
+def test_the_series_type_reaches_the_tv_parser():
+    parsed = parse_release("[Grp] Quiet Orchard - 105 [1080p]", "tv", "anime")
+    assert parsed.series is not None and not parsed.unparsed
+    assert parsed.series.absolute_episodes == (105,)
+
+
+def test_kind_anime_is_read_as_tv():
+    parsed = parse_release("[Grp] Quiet Orchard - 105 [1080p]", "anime")  # type: ignore[arg-type]
+    assert parsed.kind == "tv" and parsed.series is not None and parsed.movie is None
+    assert parsed.series.absolute_episodes == (105,)

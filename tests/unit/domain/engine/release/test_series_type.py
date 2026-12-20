@@ -26,11 +26,13 @@ def test_resolve(override: str | None, default: str, expected: str) -> None:
     [
         ({"library_kind": "anime"}, "anime"),
         ({"library_kind": "movie", "genres": ["Anime"]}, "standard"),
+        ({"library_kind": "movies", "genres": ["Anime"]}, "standard"),
         ({"library_kind": "tv", "genres": ["Drama"]}, "standard"),
         ({"library_kind": "tv", "genres": ["Anime"]}, "anime"),
         ({"library_kind": "tv", "genres": ["animation"]}, "standard"),
         ({"library_kind": "tv", "genres": ["Animation"], "original_language": "en"}, "standard"),
         ({"library_kind": "tv", "genres": ["Animation"], "original_language": "ja"}, "anime"),
+        ({"library_kind": "tv", "genres": ["Animation"], "original_language": "JA"}, "anime"),
         ({"library_kind": "tv", "genres": ["Animation"], "studio": "Madhouse"}, "anime"),
         ({"library_kind": "tv", "genres": ["Drama"], "original_language": "ja"}, "standard"),
     ],
