@@ -147,7 +147,7 @@ def add_profile(
     marks = ", ".join("?" * len(fields))
     with write_transaction(conn):
         cur = conn.execute(
-            f"INSERT INTO engine_quality_profiles ({cols}) VALUES ({marks})",  # noqa: S608
+            f"INSERT INTO engine_quality_profiles ({cols}) VALUES ({marks})",
             tuple(fields.values()),
         )
     assert cur.lastrowid is not None
@@ -223,7 +223,7 @@ def _seal(
     conn: sqlite3.Connection, secret_key: str, table: str, column: str, row_id: int, value: str
 ) -> None:
     token = encrypt_value(value, secret_key, conn=conn, aad=_aad(table, column, row_id))
-    cur = conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (token, row_id))  # noqa: S608
+    cur = conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (token, row_id))
     if cur.rowcount == 0:
         raise KeyError(row_id)
 
@@ -264,7 +264,7 @@ def add_indexer(
     # The ciphertext is bound to the row id, which exists only after the insert.
     with write_transaction(conn):
         cur = conn.execute(
-            f"INSERT INTO engine_indexers ({cols}) VALUES ({marks})",  # noqa: S608
+            f"INSERT INTO engine_indexers ({cols}) VALUES ({marks})",
             (*fields.values(), "", now),
         )
         assert cur.lastrowid is not None
@@ -334,7 +334,7 @@ def put_indexer_status(conn: sqlite3.Connection, indexer_id: int, **status: Any)
     marks = ", ".join("?" * len(values))
     with write_transaction(conn):
         conn.execute(
-            f"INSERT OR REPLACE INTO engine_indexer_status (indexer_id, {cols})"  # noqa: S608
+            f"INSERT OR REPLACE INTO engine_indexer_status (indexer_id, {cols})"
             f" VALUES (?, {marks})",
             (indexer_id, *values.values()),
         )
@@ -361,7 +361,7 @@ def add_client(
     marks = ", ".join("?" * len(fields))
     with write_transaction(conn):
         cur = conn.execute(
-            f"INSERT INTO engine_download_clients ({cols}) VALUES ({marks})",  # noqa: S608
+            f"INSERT INTO engine_download_clients ({cols}) VALUES ({marks})",
             tuple(fields.values()),
         )
         assert cur.lastrowid is not None
