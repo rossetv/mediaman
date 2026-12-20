@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from mediaman.domain.engine import state
@@ -85,11 +87,45 @@ def test_a_grab_walks_to_imported_and_not_backwards(conn, eps):
         state.set_grab_state(conn, gid, "queued", LATER)
 
 
-def test_a_grab_cannot_skip_to_completed(conn, eps):
+def test_a_grab_cannot_skip_from_queued_to_importing(conn, eps):
     gid = _grab(conn, episodes=eps)
+    state.set_grab_state(conn, gid, "queued", LATER)
     with pytest.raises(ValueError):
-        state.set_grab_state(conn, gid, "completed", LATER)
-    assert state.get_grab(conn, gid)["state"] == "sending"
+        state.set_grab_state(conn, gid, "importing", LATER)
+    assert state.get_grab(conn, gid)["state"] == "queued"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [("queued", "completed"), ("downloading",), ("completed",)],
+    ids=["queued-completed", "sending-downloading", "sending-completed"],
+)
+def test_a_client_report_found_after_a_crash_moves_the_grab_on(conn, eps, path):
+    gid = _grab(conn, episodes=eps)
+    for step in path:
+        state.set_grab_state(conn, gid, step, LATER)
+    assert state.get_grab(conn, gid)["state"] == path[-1]
+
+
+@pytest.mark.parametrize(
+    "before", [("queued", "downloading"), ("completed",), ("completed", "importing")]
+)
+def test_an_import_failure_of_ours_holds_the_grab_with_its_items_and_can_resume(conn, eps, before):
+    gid = _grab(conn, episodes=eps)
+    for step in before:
+        state.set_grab_state(conn, gid, step, NOW)
+    state.set_grab_state(conn, gid, "held", LATER, error="disk full", our_fault=True)
+    row = state.get_grab(conn, gid)
+    assert (row["state"], row["state_since"]) == ("held", LATER)
+    assert _active(conn, gid) == [1, 1]
+    state.set_grab_state(conn, gid, "importing", LATER)
+
+
+def test_state_since_follows_each_change_of_state(conn, eps):
+    gid = _grab(conn, episodes=eps)
+    assert state.get_grab(conn, gid)["state_since"] == NOW
+    state.set_grab_state(conn, gid, "queued", LATER)
+    assert state.get_grab(conn, gid)["state_since"] == LATER
 
 
 def test_unknown_values_are_refused(conn, eps):
@@ -123,19 +159,70 @@ def test_import_steps_only_go_forward_or_to_failed(conn, eps):
         state.advance_import_step(conn, sid, "done", LATER)
 
 
-def test_the_blocklist_matches_by_guid_or_title_indexer_and_time(conn):
-    state.add_blocklist(conn, "tv", 1, "Rel.A", NOW, guid="g1", published_at="p1")
-    state.add_blocklist(conn, "tv", 1, "Rel.B", NOW, indexer_id=None, published_at="p2")
-    assert state.is_blocklisted(conn, "Other", guid="g1")
-    assert state.is_blocklisted(conn, "Rel.B", published_at="p2")
-    assert not state.is_blocklisted(conn, "Rel.B", published_at="p3")
-    assert not state.is_blocklisted(conn, "Rel.A", guid="g2", published_at="p9")
-    assert not state.is_blocklisted(conn, "Unknown")
+def test_an_import_step_cannot_be_skipped_and_done_cannot_fail(conn, eps):
+    gid = _grab(conn, episodes=eps)
+    sid = state.begin_import_step(conn, gid, "/dl/a.mkv", NOW)
+    with pytest.raises(ValueError):
+        state.advance_import_step(conn, sid, "verified", LATER)
+    for step in state.IMPORT_STEPS[1:]:
+        state.advance_import_step(conn, sid, step, LATER)
+    with pytest.raises(ValueError):
+        state.advance_import_step(conn, sid, "failed", LATER)
+
+
+T0 = "2026-01-01T10:00:00+00:00"
+
+
+@pytest.fixture
+def indexers(conn):
+    conn.executemany(
+        "INSERT INTO engine_indexers (id, name, base_url, api_key, added_at)"
+        " VALUES (?, 'Example', 'https://example.invalid', 'k', ?)",
+        [(4, NOW), (5, NOW)],
+    )
+    conn.commit()
+
+
+def test_the_blocklist_matches_the_same_guid(conn):
+    state.add_blocklist(conn, "tv", 1, "Rel.A", NOW, guid="g1")
+    assert state.is_blocklisted(conn, "tv", "Other", guid="g1")
+    assert not state.is_blocklisted(conn, "tv", "Rel.A", guid="g2")
+
+
+def test_the_blocklist_matches_title_and_indexer_within_two_minutes_in_any_time_form(
+    conn, indexers
+):
+    state.add_blocklist(conn, "tv", 1, "Rel.B", NOW, indexer_id=4, published_at=T0)
+    assert state.is_blocklisted(
+        conn, "tv", "Rel.B", indexer_id=4, published_at="2026-01-01T10:00:00Z"
+    )
+    assert state.is_blocklisted(
+        conn, "tv", "Rel.B", indexer_id=4, published_at="2026-01-01T10:01:59Z"
+    )
+    assert state.is_blocklisted(
+        conn, "tv", "Rel.B", indexer_id=4, published_at="2026-01-01T11:00:00+01:00"
+    )
+    assert not state.is_blocklisted(
+        conn, "tv", "Rel.B", indexer_id=4, published_at="2026-01-01T10:02:01Z"
+    )
+    assert not state.is_blocklisted(conn, "tv", "Rel.B", indexer_id=5, published_at=T0)
+    assert not state.is_blocklisted(conn, "tv", "Rel.B", published_at=T0)
+
+
+def test_the_blocklist_is_scoped_by_kind(conn, indexers):
+    state.add_blocklist(conn, "movie", 1, "Rel.C", NOW, guid="g3", indexer_id=4, published_at=T0)
+    assert not state.is_blocklisted(conn, "tv", "Rel.C", guid="g3")
+    assert not state.is_blocklisted(conn, "tv", "Rel.C", indexer_id=4, published_at=T0)
+
+
+def test_an_entry_with_nothing_but_a_title_blocks_no_other_release(conn):
+    state.add_blocklist(conn, "tv", 1, "Rel.D", NOW)
+    assert not state.is_blocklisted(conn, "tv", "Rel.D")
 
 
 def test_the_eighth_failure_reports_the_cap_and_a_reset_clears_it(conn):
-    results = [state.record_failure(conn, "tv", 1, NOW, season_number=2) for _ in range(8)]
-    assert results == [False] * 7 + [True]
+    results = [state.record_failure(conn, "tv", 1, NOW, season_number=2) for _ in range(10)]
+    assert results == [False] * 7 + [True, False, False]
     assert not state.record_failure(conn, "tv", 1, NOW, season_number=3)
     state.reset_attempts(conn, "tv", 1, LATER, season_number=2)
     row = conn.execute(
@@ -143,6 +230,14 @@ def test_the_eighth_failure_reports_the_cap_and_a_reset_clears_it(conn):
     ).fetchone()
     assert (row["failures"], row["gave_up_at"], row["reset_at"]) == (0, None, LATER)
     assert not state.record_failure(conn, "tv", 1, NOW, season_number=2)
+    again = [state.record_failure(conn, "tv", 1, NOW, season_number=2) for _ in range(7)]
+    assert again[-1] is True
+
+
+def test_a_reset_with_no_failures_recorded_is_kept(conn):
+    state.reset_attempts(conn, "movie", 7, LATER)
+    row = conn.execute("SELECT failures, reset_at FROM engine_wanted_attempts").fetchone()
+    assert (row["failures"], row["reset_at"]) == (0, LATER)
 
 
 def test_a_movie_failure_counts_under_season_minus_one(conn):
@@ -154,8 +249,28 @@ def test_a_scan_request_for_a_planned_folder_is_coalesced(conn):
     a = state.plan_scan(conn, "1", "/tv/Show", NOW)
     assert state.plan_scan(conn, "1", "/tv/Show", LATER) == a
     assert state.plan_scan(conn, "2", "/tv/Show", NOW) != a
+
+
+def test_a_request_during_a_send_plans_a_new_scan(conn):
+    a = state.plan_scan(conn, "1", "/tv/Show", NOW)
+    assert state.claim_scan(conn, a)
+    b = state.plan_scan(conn, "1", "/tv/Show", LATER)
+    assert b != a
     state.set_scan_state(conn, a, "sent", LATER)
-    assert state.plan_scan(conn, "1", "/tv/Show", LATER) != a
+    assert (
+        conn.execute("SELECT state FROM engine_plex_scans WHERE id = ?", (b,)).fetchone()[0]
+        == "planned"
+    )
+
+
+def test_a_scan_is_claimed_once_and_sent_only_after_a_claim(conn):
+    a = state.plan_scan(conn, "1", "/tv/Show", NOW)
+    with pytest.raises(ValueError):
+        state.set_scan_state(conn, a, "sent", LATER)
+    assert state.claim_scan(conn, a)
+    assert not state.claim_scan(conn, a)
+    state.set_scan_state(conn, a, "planned", LATER)
+    assert state.claim_scan(conn, a)
 
 
 def test_candidates_are_stored_and_expire(conn):
@@ -172,3 +287,65 @@ def test_candidates_are_stored_and_expire(conn):
     assert n == 2
     assert state.purge_expired_candidates(conn, NOW) == 0
     assert state.purge_expired_candidates(conn, LATER) == 2
+
+
+# === Intent first: each write lands before it returns ===
+
+_WRITES = {
+    "open_search_job": lambda c: state.open_search_job(c, "tv", 1, "press", NOW),
+    "finish_search_job": lambda c: state.finish_search_job(c, 1, "none", NOW),
+    "record_candidates": lambda c: state.record_candidates(c, 1, [], NOW),
+    "purge_expired_candidates": lambda c: state.purge_expired_candidates(c, NOW),
+    "begin_grab": lambda c: _grab(c, "tx", movie=1),
+    "set_grab_state": lambda c: state.set_grab_state(c, 1, "queued", NOW),
+    "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
+    "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
+    "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
+    "record_failure": lambda c: state.record_failure(c, "tv", 1, NOW),
+    "reset_attempts": lambda c: state.reset_attempts(c, "tv", 1, NOW),
+    "plan_scan": lambda c: state.plan_scan(c, "1", "/tv", NOW),
+    "claim_scan": lambda c: state.claim_scan(c, 1),
+    "set_scan_state": lambda c: state.set_scan_state(c, 1, "failed", NOW),
+}
+
+
+def test_every_write_of_the_state_store_is_guarded():
+    readers = {"get_grab", "is_blocklisted", "own_transaction"}
+    public = {
+        name
+        for name, value in vars(state).items()
+        if callable(value)
+        and not name.startswith("_")
+        and getattr(value, "__module__", "") == state.__name__
+        and not isinstance(value, type)
+    }
+    assert public - readers == set(_WRITES)
+
+
+@pytest.mark.parametrize("name", sorted(_WRITES))
+def test_a_write_refuses_to_join_a_transaction_the_caller_has_open(conn, name):
+    conn.execute("INSERT INTO settings (key, value, updated_at) VALUES ('k', 'v', ?)", (NOW,))
+    assert conn.in_transaction
+    with pytest.raises(state.OpenTransactionError):
+        _WRITES[name](conn)
+    conn.rollback()
+
+
+def test_a_grab_is_on_disk_for_another_connection_when_begin_grab_returns(conn, eps, db_path):
+    gid = _grab(conn, episodes=eps)
+    other = sqlite3.connect(db_path)
+    try:
+        assert other.execute("SELECT state FROM engine_grabs WHERE id = ?", (gid,)).fetchone() == (
+            "sending",
+        )
+    finally:
+        other.close()
+
+
+def test_a_refused_grab_inside_a_caller_transaction_leaves_no_grab_behind(conn, eps):
+    _grab(conn, "t1", episodes=[eps[0]])
+    conn.execute("UPDATE engine_series SET title = 'Renamed'")
+    with pytest.raises((state.GrabRefused, state.OpenTransactionError)):
+        _grab(conn, "t2", episodes=[eps[0]])
+    conn.commit()
+    assert [r[0] for r in conn.execute("SELECT tracking_id FROM engine_grabs")] == ["t1"]

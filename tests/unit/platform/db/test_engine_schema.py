@@ -7,6 +7,7 @@ import sqlite3
 import pytest
 
 from mediaman.platform.db import init_db
+from mediaman.platform.db.engine_schema import ENGINE_SCHEMA_VERSION, EngineSchemaChangedError
 from mediaman.platform.db.schema_definition import SCHEMA
 
 ENGINE_TABLES = {
@@ -32,6 +33,7 @@ ENGINE_TABLES = {
     "engine_blocklist",
     "engine_wanted_attempts",
     "engine_plex_scans",
+    "engine_meta",
 }
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -69,8 +71,9 @@ def _movie(conn: sqlite3.Connection, tmdb_id: int = 10) -> int:
 def _grab(conn: sqlite3.Connection, tracking_id: str, state: str = "sending") -> int:
     cur = conn.execute(
         "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin,"
-        " state, created_at, updated_at) VALUES (?, 'tv', 1, 'Show.S01E01', 'press', ?, ?, ?)",
-        (tracking_id, state, NOW, NOW),
+        " state, state_since, created_at, updated_at)"
+        " VALUES (?, 'tv', 1, 'Show.S01E01', 'press', ?, ?, ?, ?)",
+        (tracking_id, state, NOW, NOW, NOW),
     )
     return int(cur.lastrowid or 0)
 
@@ -325,8 +328,119 @@ def test_a_refresh_can_upsert_an_alias(conn):
         ("engine_episode_files", "imported_from_grab_id"),
         ("engine_movie_files", "imported_from_grab_id"),
         ("engine_movies", "file_id"),
+        ("engine_blocklist", "release_title"),
     ],
 )
 def test_looking_up_rows_by_a_foreign_key_uses_an_index(conn, table, column):
     plan = conn.execute(f"EXPLAIN QUERY PLAN SELECT 1 FROM {table} WHERE {column} = 1").fetchall()
     assert any("USING" in row[-1] and "INDEX" in row[-1] for row in plan), plan
+
+
+# === Schema version ===
+
+
+def _engine_rows_with_links(conn: sqlite3.Connection) -> None:
+    sid = _series(conn)
+    ep = _episode(conn, sid)
+    mv = _movie(conn)
+    g = _grab(conn, "t1")
+    conn.execute("INSERT INTO engine_grab_items (grab_id, episode_id) VALUES (?, ?)", (g, ep))
+    fid = conn.execute(
+        "INSERT INTO engine_movie_files (movie_id, relative_path, added_at) VALUES (?, 'f.mkv', ?)",
+        (mv, NOW),
+    ).lastrowid
+    conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (fid, mv))
+
+
+def _older_engine_db(db_path) -> None:
+    """A database whose engine tables were built by a schema with no version stamp."""
+    old = sqlite3.connect(db_path)
+    old.executescript(SCHEMA)
+    old.executescript(
+        "CREATE TABLE engine_series (id INTEGER PRIMARY KEY, tmdb_id INTEGER, title TEXT,"
+        " added_at TEXT, retired_column TEXT);"
+        "INSERT INTO engine_series (tmdb_id, title, added_at) VALUES (1, 'Old', 'x');"
+        "CREATE TABLE engine_plex_scans (id INTEGER PRIMARY KEY, folder TEXT);"
+        "CREATE TABLE engine_retired_table (id INTEGER PRIMARY KEY);"
+    )
+    old.execute("INSERT INTO settings (key, value, updated_at) VALUES ('k', 'v', ?)", (NOW,))
+    old.commit()
+    old.close()
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def test_engine_tables_from_an_unversioned_schema_are_rebuilt(db_path):
+    _older_engine_db(db_path)
+    conn = init_db(str(db_path))
+    try:
+        assert "retired_column" not in _columns(conn, "engine_series")
+        assert "section_id" in _columns(conn, "engine_plex_scans")
+        assert "engine_retired_table" not in _tables(conn)
+        assert _count(conn, "engine_series") == 0
+        assert conn.execute("SELECT value FROM settings WHERE key='k'").fetchone()[0] == "v"
+        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+    finally:
+        conn.close()
+
+
+def _meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
+    return None if row is None else row[0]
+
+
+def test_a_version_change_before_switch_on_rebuilds_tables_with_linked_rows(db_path):
+    conn = init_db(str(db_path))
+    _engine_rows_with_links(conn)
+    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        for table in ("engine_series", "engine_grabs", "engine_grab_items", "engine_movies"):
+            assert _count(conn, table) == 0
+        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+    finally:
+        conn.close()
+
+
+def test_a_version_change_after_switch_on_is_refused_and_keeps_every_row(db_path):
+    conn = init_db(str(db_path))
+    _engine_rows_with_links(conn)
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', ?)", (NOW,))
+    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(EngineSchemaChangedError, match="migration"):
+        init_db(str(db_path))
+
+    check = sqlite3.connect(db_path)
+    try:
+        assert _count(check, "engine_series") == 1
+        assert _count(check, "engine_grab_items") == 1
+        assert _meta(check, "schema_version") == "0"
+    finally:
+        check.close()
+
+
+def test_a_switched_on_database_at_the_current_version_opens_and_keeps_rows(db_path):
+    conn = init_db(str(db_path))
+    _engine_rows_with_links(conn)
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', ?)", (NOW,))
+    conn.commit()
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        assert _count(conn, "engine_series") == 1
+    finally:
+        conn.close()
+
+
+def test_a_fresh_database_is_stamped_with_the_engine_version(conn):
+    assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+    assert _meta(conn, "switched_on_at") is None

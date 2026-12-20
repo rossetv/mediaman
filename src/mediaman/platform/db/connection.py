@@ -29,7 +29,7 @@ from pathlib import Path
 
 from mediaman.shared.time import now_iso, now_utc
 
-from .engine_schema import ENGINE_SCHEMA
+from .engine_schema import apply_engine_schema
 from .schema_definition import SCHEMA
 
 logger = logging.getLogger(__name__)
@@ -344,7 +344,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _configure_connection(conn)
         _set_db_path(db_path)
         conn.executescript(SCHEMA)
-        conn.executescript(ENGINE_SCHEMA)
+        apply_engine_schema(conn)
         _add_missing_columns(conn)
         conn.executescript(_ADDED_INDEXES)
         _fill_first_listed(conn)

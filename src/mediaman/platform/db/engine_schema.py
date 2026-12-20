@@ -1,18 +1,42 @@
 """Schema of the built-in download engine's tables.
 
-Kept apart from ``schema_definition`` and applied right after it by
-mediaman.platform.db.init_db on every open. Every table is prefixed ``engine_``
-and made with ``CREATE … IF NOT EXISTS``, so an already-populated database is
-left as it is. Foreign keys run only between engine tables, plus ``admin_users``
-for the people who added or asked for something.
+Applied by mediaman.platform.db.init_db right after ``schema_definition`` on every
+open, through apply_engine_schema. Every table is prefixed ``engine_``. Foreign keys
+run only between engine tables, plus ``admin_users`` for the people who added or
+asked for something.
+
+``CREATE … IF NOT EXISTS`` never changes a table that already exists, so the tables
+carry a version in ``engine_meta``. While the engine has never been switched on its
+tables hold nothing worth keeping, and a database at another version has them
+dropped and made again. Once switched on, a version change needs a written
+migration step, and opening the database is refused until one exists.
 """
 
 from __future__ import annotations
 
+import sqlite3
+
+# Raise whenever ENGINE_SCHEMA changes.
+ENGINE_SCHEMA_VERSION = 1
+_VERSION_KEY = "schema_version"
+# Set by the code that first switches the engine on; read here, never written.
+SWITCHED_ON_KEY = "switched_on_at"
+
+
+class EngineSchemaChangedError(RuntimeError):
+    """The engine has been switched on and its tables are at another schema version."""
+
+
 ENGINE_SCHEMA = """
 -- Value lists that will grow (states, steps, origins, reasons, sources) are checked in
--- code, not here: CREATE TABLE IF NOT EXISTS never changes a table that already exists,
--- so a CHECK list could not be widened on a live database.
+-- code, not here, so widening one needs no table rebuild.
+
+-- Key/value facts about the engine itself: the schema version, and when the engine
+-- was first switched on.
+CREATE TABLE IF NOT EXISTS engine_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 
 -- === Titles: where media lives and how it is judged ===
 
@@ -366,6 +390,8 @@ CREATE TABLE IF NOT EXISTS engine_grabs (
     priority INTEGER NOT NULL DEFAULT 0,
     requested_by INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
     state TEXT NOT NULL DEFAULT 'sending',
+    -- When the grab entered its current state, such as the start of a hold.
+    state_since TEXT NOT NULL,
     -- 1 when the failure was ours, not the release's.
     our_fault INTEGER NOT NULL DEFAULT 0
         CHECK (our_fault IN (0, 1)),
@@ -426,6 +452,7 @@ CREATE TABLE IF NOT EXISTS engine_blocklist (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_blocklist_guid ON engine_blocklist(guid);
 CREATE INDEX IF NOT EXISTS idx_engine_blocklist_title ON engine_blocklist(kind, title_id);
+CREATE INDEX IF NOT EXISTS idx_engine_blocklist_release_title ON engine_blocklist(release_title);
 
 -- How often searching for a title or season has failed and when to try next.
 -- season_number is -1 for a movie.
@@ -455,3 +482,60 @@ CREATE TABLE IF NOT EXISTS engine_plex_scans (
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_state ON engine_plex_scans(state);
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_requested_at ON engine_plex_scans(requested_at);
 """
+
+
+def _engine_tables(conn: sqlite3.Connection) -> list[str]:
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'engine\\_%' ESCAPE '\\'"
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+def _meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def apply_engine_schema(conn: sqlite3.Connection) -> None:
+    """Create the engine tables at ENGINE_SCHEMA_VERSION, rebuilding them if allowed.
+
+    Raises:
+        EngineSchemaChangedError: The engine was switched on and its tables are at
+            another version. Nothing is written then.
+    """
+    tables = _engine_tables(conn)
+    version = switched_on = None
+    if "engine_meta" in tables:
+        version = _meta(conn, _VERSION_KEY)
+        switched_on = _meta(conn, SWITCHED_ON_KEY)
+    if tables and version != str(ENGINE_SCHEMA_VERSION):
+        if switched_on is not None:
+            raise EngineSchemaChangedError(
+                f"the engine tables are at schema version {version} and this release needs"
+                f" {ENGINE_SCHEMA_VERSION}; the engine is switched on, so its data is kept and"
+                " a written migration step from that version is needed before it can open"
+            )
+        _drop(conn, tables)
+    conn.executescript(ENGINE_SCHEMA)
+    if version != str(ENGINE_SCHEMA_VERSION):
+        with conn:
+            conn.execute(
+                "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+                " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (_VERSION_KEY, str(ENGINE_SCHEMA_VERSION)),
+            )
+
+
+def _drop(conn: sqlite3.Connection, tables: list[str]) -> None:
+    # The engine tables reference each other in a cycle, so no drop order satisfies
+    # the foreign keys; they are switched off for the drop. The pragma is ignored
+    # inside a transaction, hence the commit first.
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for table in tables:
+                conn.execute(f'DROP TABLE "{table}"')
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")

@@ -2,32 +2,49 @@
 
 Each write commits before it returns, so a caller can record its intent, then do
 the outside effect (send to the client, delete a file) and never lose the record
-to a crash. The schema has no CHECK on value lists, so this module is the one
+to a crash. A write called while the connection already has a transaction open
+raises OpenTransactionError: it would join that transaction and its record would
+land only when the caller commits, after the outside effect. The schema has no CHECK on value lists, so this module is the one
 place that validates them.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from datetime import timedelta
 from typing import Any
 
 from mediaman.platform.db import write_transaction
+from mediaman.shared.time import parse_iso_utc
 
 GRAB_ORIGINS = frozenset({"press", "rss", "upgrade", "backlog", "retry"})
 SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"})
 IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
 IMPORT_FAILED = "failed"
-SCAN_STATES = frozenset({"planned", "sent", "failed"})
+# 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
+# A claim left by a crash goes back to 'planned'.
+SCAN_TRANSITIONS: dict[str, frozenset[str]] = {
+    "planned": frozenset({"sending", "failed"}),
+    "sending": frozenset({"sent", "failed", "planned"}),
+    "sent": frozenset(),
+    "failed": frozenset(),
+}
+SCAN_STATES = frozenset(SCAN_TRANSITIONS)
 
+# After a crash the client may already be further on than the row: a 'sending' grab
+# can be found downloading or done, a 'queued' one done. 'held' is a failure of ours
+# (disk full, permissions, a path mapping, an unmounted folder); it keeps the items
+# and goes back to the state it can retry from.
 GRAB_TRANSITIONS: dict[str, frozenset[str]] = {
-    "sending": frozenset({"queued", "failed", "held"}),
-    "queued": frozenset({"downloading", "failed", "cancelled"}),
-    "downloading": frozenset({"completed", "failed", "cancelled"}),
-    "completed": frozenset({"importing"}),
-    "importing": frozenset({"imported", "failed"}),
-    "held": frozenset({"sending", "cancelled"}),
+    "sending": frozenset({"queued", "downloading", "completed", "failed", "held"}),
+    "queued": frozenset({"downloading", "completed", "failed", "cancelled"}),
+    "downloading": frozenset({"completed", "failed", "cancelled", "held"}),
+    "completed": frozenset({"importing", "held"}),
+    "importing": frozenset({"imported", "failed", "held"}),
+    "held": frozenset({"sending", "downloading", "completed", "importing", "cancelled"}),
     "imported": frozenset(),
     "failed": frozenset(),
     "cancelled": frozenset(),
@@ -37,6 +54,7 @@ GRAB_STATES = frozenset(GRAB_TRANSITIONS)
 _FINISHED = frozenset({"imported", "failed", "cancelled"})
 
 FAILURE_CAP = 8
+BLOCKLIST_TIME_SLACK = timedelta(minutes=2)
 _KINDS = frozenset({"movie", "tv"})
 _GRAB_COLUMNS = frozenset(
     {
@@ -49,6 +67,21 @@ _GRAB_COLUMNS = frozenset(
 
 class GrabRefused(Exception):
     """An episode or movie of the grab already has an active grab."""
+
+
+class OpenTransactionError(RuntimeError):
+    """A write was called while the connection had a transaction open."""
+
+
+@contextlib.contextmanager
+def own_transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    """A write transaction that is committed when the block ends, never the caller's."""
+    if conn.in_transaction:
+        raise OpenTransactionError(
+            "this write commits on its own before it returns; commit or roll back first"
+        )
+    with write_transaction(conn):
+        yield
 
 
 def _check(value: str, allowed: Iterable[str], what: str) -> str:
@@ -79,7 +112,7 @@ def open_search_job(
     """Record that a search is starting and return its id."""
     _check(kind, _KINDS, "kind")
     _check(reason, SEARCH_REASONS, "search reason")
-    with write_transaction(conn):
+    with own_transaction(conn):
         cur = conn.execute(
             "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
             " requested_by, created_at, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -89,7 +122,7 @@ def open_search_job(
 
 
 def finish_search_job(conn: sqlite3.Connection, job_id: int, outcome: str, now: str) -> None:
-    with write_transaction(conn):
+    with own_transaction(conn):
         conn.execute(
             "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
             (now, outcome, job_id),
@@ -118,7 +151,7 @@ def record_candidates(
         )
         for c in candidates
     ]
-    with write_transaction(conn):
+    with own_transaction(conn):
         conn.executemany(
             "INSERT INTO engine_release_candidates (search_job_id, guid, indexer_id,"
             " release_title, size_bytes, published_at, parsed, rank, rejection, expires_at)"
@@ -129,7 +162,7 @@ def record_candidates(
 
 
 def purge_expired_candidates(conn: sqlite3.Connection, now: str) -> int:
-    with write_transaction(conn):
+    with own_transaction(conn):
         cur = conn.execute("DELETE FROM engine_release_candidates WHERE expires_at <= ?", (now,))
     return cur.rowcount
 
@@ -162,13 +195,15 @@ def begin_grab(
     episodes = list(episode_ids)
     if (kind == "movie") != (movie_id is not None) or (kind == "movie") == bool(episodes):
         raise ValueError("a movie grab needs a movie id and a tv grab needs episode ids")
-    names = ["tracking_id", "kind", "title_id", "release_title", "origin", "created_at"]
+    names = ["tracking_id", "kind", "title_id", "release_title", "origin", "state_since"]
     values = [tracking_id, kind, title_id, release_title, origin, now]
+    names += ["created_at"]
+    values += [now]
     names += ["updated_at", *columns]
     values += [now, *columns.values()]
     marks = ", ".join("?" * len(names))
     try:
-        with write_transaction(conn):
+        with own_transaction(conn):
             grab_id = int(
                 conn.execute(
                     f"INSERT INTO engine_grabs ({', '.join(names)}) VALUES ({marks})", values
@@ -207,18 +242,19 @@ def set_grab_state(
 ) -> None:
     """Move a grab along an allowed transition; leaving the active states frees its items."""
     _check(new_state, GRAB_STATES, "grab state")
-    with write_transaction(conn):
+    with own_transaction(conn):
         row = _one(conn, "SELECT state FROM engine_grabs WHERE id = ?", grab_id)
         if row is None:
             raise LookupError(f"no grab {grab_id}")
         if new_state not in GRAB_TRANSITIONS[row["state"]]:
             raise ValueError(f"a grab cannot go from {row['state']} to {new_state}")
         conn.execute(
-            "UPDATE engine_grabs SET state = ?, updated_at = ?,"
+            "UPDATE engine_grabs SET state = ?, state_since = ?, updated_at = ?,"
             " last_error = COALESCE(?, last_error), our_fault = COALESCE(?, our_fault),"
             " client_job_id = COALESCE(?, client_job_id) WHERE id = ?",
             (
                 new_state,
+                now,
                 now,
                 error,
                 None if our_fault is None else int(our_fault),
@@ -244,7 +280,7 @@ def begin_import_step(
     old_file_id: int | None = None,
 ) -> int:
     """Record the plan for one import, before any file is touched."""
-    with write_transaction(conn):
+    with own_transaction(conn):
         cur = conn.execute(
             "INSERT INTO engine_import_steps (grab_id, source_path, temp_path, target_path,"
             " old_file_id, step, updated_at) VALUES (?, ?, ?, ?, ?, 'planned', ?)",
@@ -256,16 +292,17 @@ def begin_import_step(
 def advance_import_step(
     conn: sqlite3.Connection, step_id: int, step: str, now: str, *, error: str | None = None
 ) -> None:
-    """Move an import forward, or to ``failed``; going back or standing still is refused."""
+    """Move an import to its next step, or to ``failed``; nothing else, and nothing after done."""
     _check(step, (*IMPORT_STEPS, IMPORT_FAILED), "import step")
-    with write_transaction(conn):
+    with own_transaction(conn):
         row = _one(conn, "SELECT step FROM engine_import_steps WHERE id = ?", step_id)
         if row is None:
             raise LookupError(f"no import step {step_id}")
         current = row["step"]
-        if current not in IMPORT_STEPS or (
-            step != IMPORT_FAILED and IMPORT_STEPS.index(step) <= IMPORT_STEPS.index(current)
-        ):
+        allowed: set[str] = set()
+        if current in IMPORT_STEPS[:-1]:
+            allowed = {IMPORT_STEPS[IMPORT_STEPS.index(current) + 1], IMPORT_FAILED}
+        if step not in allowed:
             raise ValueError(f"an import cannot go from {current} to {step}")
         conn.execute(
             "UPDATE engine_import_steps SET step = ?, error = ?, updated_at = ? WHERE id = ?",
@@ -290,7 +327,7 @@ def add_blocklist(
     reason: str | None = None,
 ) -> int:
     _check(kind, _KINDS, "kind")
-    with write_transaction(conn):
+    with own_transaction(conn):
         cur = conn.execute(
             "INSERT INTO engine_blocklist (kind, title_id, release_title, guid, indexer_id,"
             " published_at, size_bytes, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -311,24 +348,37 @@ def add_blocklist(
 
 def is_blocklisted(
     conn: sqlite3.Connection,
+    kind: str,
     release_title: str,
     *,
     guid: str | None = None,
     indexer_id: int | None = None,
     published_at: str | None = None,
 ) -> bool:
-    """True for the same guid, or the same title from the same indexer at the same time."""
-    row = _one(
-        conn,
-        "SELECT 1 FROM engine_blocklist WHERE (? IS NOT NULL AND guid = ?)"
-        " OR (release_title = ? AND indexer_id IS ? AND published_at IS ?) LIMIT 1",
-        guid,
-        guid,
-        release_title,
-        indexer_id,
-        published_at,
-    )
-    return row is not None
+    """True for an entry of this kind with the same guid, or the same release title
+    from the same indexer published within BLOCKLIST_TIME_SLACK of it.
+
+    Matching on the title needs the indexer and a readable time on both sides, so an
+    entry without them blocks only its own guid.
+    """
+    _check(kind, _KINDS, "kind")
+    if guid is not None and _one(
+        conn, "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? LIMIT 1", kind, guid
+    ):
+        return True
+    published = parse_iso_utc(published_at)
+    if indexer_id is None or published is None:
+        return False
+    rows = conn.execute(
+        "SELECT published_at FROM engine_blocklist"
+        " WHERE kind = ? AND release_title = ? AND indexer_id = ? AND published_at IS NOT NULL",
+        (kind, release_title, indexer_id),
+    ).fetchall()
+    for row in rows:
+        listed = parse_iso_utc(row["published_at"])
+        if listed is not None and abs(listed - published) <= BLOCKLIST_TIME_SLACK:
+            return True
+    return False
 
 
 # === Search failures ===
@@ -343,9 +393,9 @@ def record_failure(
     season_number: int = -1,
     next_search_at: str | None = None,
 ) -> bool:
-    """Count a failed search; True once the cap is reached and the title is given up on."""
+    """Count a failed search; True only on the call that reaches the cap and gives up."""
     _check(kind, _KINDS, "kind")
-    with write_transaction(conn):
+    with own_transaction(conn):
         conn.execute(
             "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
             " last_search_at, next_search_at) VALUES (?, ?, ?, 1, ?, ?)"
@@ -354,35 +404,30 @@ def record_failure(
             " next_search_at = excluded.next_search_at",
             (kind, title_id, season_number, now, next_search_at),
         )
-        row = _one(
-            conn,
-            "SELECT failures FROM engine_wanted_attempts"
-            " WHERE kind = ? AND title_id = ? AND season_number = ?",
-            kind,
-            title_id,
-            season_number,
+        cur = conn.execute(
+            "UPDATE engine_wanted_attempts SET gave_up_at = ?"
+            " WHERE kind = ? AND title_id = ? AND season_number = ?"
+            " AND failures >= ? AND gave_up_at IS NULL",
+            (now, kind, title_id, season_number, FAILURE_CAP),
         )
-        capped = row is not None and row["failures"] >= FAILURE_CAP
-        if capped:
-            conn.execute(
-                "UPDATE engine_wanted_attempts SET gave_up_at = COALESCE(gave_up_at, ?)"
-                " WHERE kind = ? AND title_id = ? AND season_number = ?",
-                (now, kind, title_id, season_number),
-            )
-    return capped
+    return cur.rowcount == 1
 
 
 def reset_attempts(
     conn: sqlite3.Connection, kind: str, title_id: int, now: str, *, season_number: int = -1
 ) -> None:
     """Forget the failures, so the title is searched for again."""
-    with write_transaction(conn):
-        conn.execute(
-            "UPDATE engine_wanted_attempts SET failures = 0, gave_up_at = NULL,"
-            " next_search_at = NULL, reset_at = ?"
-            " WHERE kind = ? AND title_id = ? AND season_number = ?",
-            (now, kind, title_id, season_number),
-        )
+    _check(kind, _KINDS, "kind")
+    with own_transaction(conn):
+        conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season_number, now))
+
+
+# Shared with redownload, which resets inside its own transaction.
+RESET_ATTEMPTS_SQL = (
+    "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures, reset_at)"
+    " VALUES (?, ?, ?, 0, ?) ON CONFLICT (kind, title_id, season_number) DO UPDATE SET"
+    " failures = 0, gave_up_at = NULL, next_search_at = NULL, reset_at = excluded.reset_at"
+)
 
 
 # === Plex scans ===
@@ -390,7 +435,7 @@ def reset_attempts(
 
 def plan_scan(conn: sqlite3.Connection, section_id: str, folder: str, now: str) -> int:
     """Ask for a scan of a folder; a request for one still planned is the same request."""
-    with write_transaction(conn):
+    with own_transaction(conn):
         row = _one(
             conn,
             "SELECT id FROM engine_plex_scans WHERE section_id = ? AND folder = ?"
@@ -408,9 +453,25 @@ def plan_scan(conn: sqlite3.Connection, section_id: str, folder: str, now: str) 
     return int(cur.lastrowid or 0)
 
 
+def claim_scan(conn: sqlite3.Connection, scan_id: int) -> bool:
+    """Mark a planned scan as being sent; False when it is not planned (another sender won)."""
+    with own_transaction(conn):
+        cur = conn.execute(
+            "UPDATE engine_plex_scans SET state = 'sending' WHERE id = ? AND state = 'planned'",
+            (scan_id,),
+        )
+    return cur.rowcount == 1
+
+
 def set_scan_state(conn: sqlite3.Connection, scan_id: int, state: str, now: str) -> None:
+    """Move a scan along an allowed transition; 'sent' only follows a claim."""
     _check(state, SCAN_STATES, "scan state")
-    with write_transaction(conn):
+    with own_transaction(conn):
+        row = _one(conn, "SELECT state FROM engine_plex_scans WHERE id = ?", scan_id)
+        if row is None:
+            raise LookupError(f"no scan {scan_id}")
+        if state not in SCAN_TRANSITIONS[row["state"]]:
+            raise ValueError(f"a scan cannot go from {row['state']} to {state}")
         conn.execute(
             "UPDATE engine_plex_scans SET state = ?, sent_at = CASE WHEN ? = 'sent' THEN ?"
             " ELSE sent_at END WHERE id = ?",
