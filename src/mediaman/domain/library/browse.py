@@ -14,7 +14,6 @@ import logging
 import sqlite3
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
-from types import ModuleType
 from typing import Any, Literal
 from typing import cast as _cast
 
@@ -25,21 +24,9 @@ from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import watch_library as lib
+from mediaman.web.routes.search import _enrichment, detail
 
 logger = logging.getLogger(__name__)
-
-
-def _search_helpers() -> ModuleType:
-    # Imported on first use: the search routes import this module back.
-    from mediaman.web.routes.search import _enrichment
-
-    return _enrichment
-
-
-def _search_detail() -> ModuleType:
-    from mediaman.web.routes.search import detail
-
-    return detail
 
 
 LIBRARY_PAGE_SIZE = 40
@@ -68,7 +55,7 @@ class BrowseError(Exception):
 
 def _admit(user: str, throttled_log: str | None = None) -> None:
     """Spend one of *user*'s TMDB-backed lookups, or refuse."""
-    limiter = _search_helpers()._QUERY_LIMITER
+    limiter = _enrichment._QUERY_LIMITER
     if not limiter.check(user):
         if throttled_log:
             logger.warning("%s user=%s", throttled_log, _sanitise_log_field(user))
@@ -77,7 +64,7 @@ def _admit(user: str, throttled_log: str | None = None) -> None:
 
 def _client(conn: sqlite3.Connection, config: Config) -> TmdbClient:
     client = TmdbClient.from_db(
-        conn, config.secret_key, timeout=_search_helpers()._TMDB_TIMEOUT_S, retry=False
+        conn, config.secret_key, timeout=_enrichment._TMDB_TIMEOUT_S, retry=False
     )
     if client is None:
         raise BrowseError("tmdb_not_configured")
@@ -88,7 +75,7 @@ def _shelf(raw: Iterable[dict[str, object]], limit: int) -> list[dict[str, objec
     """Normalise raw TMDB items and cap the result at limit. The slice applies after filtering
     out unusable items, so the cap counts usable results, not raw API entries.
     """
-    normalised = (_search_helpers()._normalise_tmdb_item(tmdb_item) for tmdb_item in raw)
+    normalised = (_enrichment._normalise_tmdb_item(tmdb_item) for tmdb_item in raw)
     rows = [item for item in normalised if item is not None][:limit]
     for row in rows:
         row["kind"] = row["media_type"]
@@ -98,7 +85,7 @@ def _shelf(raw: Iterable[dict[str, object]], limit: int) -> list[dict[str, objec
 def _decorate(rows: list[dict[str, object]], conn: sqlite3.Connection, config: Config) -> None:
     """Stamp each row's download state ("in library", "requested", "downloading") and ratings."""
     annotate_download_states(rows, conn, config.secret_key)
-    _search_helpers().stamp_omdb_ratings(rows, conn, config.secret_key)
+    _enrichment.stamp_omdb_ratings(rows, conn, config.secret_key)
 
 
 def search(
@@ -117,7 +104,7 @@ def search(
     _admit(user, "search.query_throttled")
     if len(q) < _MIN_QUERY_LEN:
         return []
-    q = q[: _search_helpers()._MAX_QUERY_LEN]
+    q = q[: _enrichment._MAX_QUERY_LEN]
     client = _client(conn, config)
     pages = (1, 2) if page is None else (page,)
     try:
@@ -159,9 +146,7 @@ def discover(conn: sqlite3.Connection, config: Config, *, user: str) -> dict[str
         with ThreadPoolExecutor(max_workers=6) as pool:
             pages = [
                 [
-                    pool.submit(
-                        _search_helpers()._fetch_discover_shelf, key, fetch, media, n, may_ask
-                    )
+                    pool.submit(_enrichment._fetch_discover_shelf, key, fetch, media, n, may_ask)
                     for n in (1, 2)
                 ]
                 for key, fetch, media in shelves
@@ -205,9 +190,7 @@ def title_detail(
     data = _cast(dict[str, Any], raw_data)
     if data.get("adult"):
         raise BrowseError("not_found")
-    card: dict[str, object] = _search_detail().build_card(
-        conn, config.secret_key, kind, tmdb_id, data
-    )
+    card: dict[str, object] = detail.build_card(conn, config.secret_key, kind, tmdb_id, data)
     card["kind"] = kind
     return card
 
@@ -246,7 +229,7 @@ def watch_library(
     if page < 1:
         raise BrowseError("bad_request", "page must be 1 or more")
     libraries = lib.scanned_library_ids(conn)
-    term = (q or "").strip()[: _search_helpers()._MAX_QUERY_LEN]
+    term = (q or "").strip()[: _enrichment._MAX_QUERY_LEN]
     if term:
         found, _ = lib.search_library(conn, libraries, term, 10**9)
     else:

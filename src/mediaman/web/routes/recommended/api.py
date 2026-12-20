@@ -107,6 +107,7 @@ def _download(
             secret_key=request.app.state.config.secret_key,
             # The caller's own limiter has run already.
             limited=False,
+            ask_held=False,
             mark=mark,
         )
     except SafeHTTPError as exc:

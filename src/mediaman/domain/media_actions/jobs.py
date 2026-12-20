@@ -482,7 +482,7 @@ def retry(
 def _resume(conn: sqlite3.Connection, secret_key: str, ids: list[int]) -> None:
     client = build_nzbget_from_db(conn, secret_key)
     if client is None:
-        raise JobError("invalid", "NZBGet isn’t set up.")
+        raise JobError("unavailable", "NZBGet isn’t set up.")
     try:
         client.resume_groups(ids)
     except (SafeHTTPError, requests.RequestException, NzbgetError) as exc:
