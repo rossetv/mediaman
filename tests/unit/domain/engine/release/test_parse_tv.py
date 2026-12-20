@@ -207,3 +207,86 @@ def test_a_name_over_the_length_cap_is_refused_fast(series_type):
     parsed = parse_series(hostile, series_type)
     assert time.perf_counter() - start < 0.1
     assert parsed.unparsed
+
+
+@pytest.mark.parametrize("series_type", ["standard", "anime"])
+def test_season_word_followed_by_dash_number_is_an_episode_not_a_pack(series_type):
+    p = parse_series("Quiet Orchard Season 2 - 05 [1080p]", series_type)
+    assert not p.is_full_season
+    assert p.absolute_episodes == (5,) or p.unparsed
+
+
+def test_bracketed_anime_season_word_dash_number_is_absolute_episode_five():
+    p = parse_series("[Grp] Quiet Orchard Season 2 - 05 [1080p]", "anime")
+    assert (p.title, p.seasons, p.absolute_episodes, p.is_full_season) == (
+        "Quiet Orchard",
+        (2,),
+        (5,),
+        False,
+    )
+
+
+@pytest.mark.parametrize("series_type", ["standard", "anime"])
+def test_season_dot_ep_is_a_single_episode(series_type):
+    assert _shape("Quiet.Orchard.S01.Ep01.720p-GRP", series_type) == (
+        "Quiet Orchard",
+        (1,),
+        (1,),
+        (),
+    )
+    assert not parse_series("Quiet.Orchard.S01.Ep01.720p-GRP", series_type).is_full_season
+
+
+@pytest.mark.parametrize(
+    ("name", "episodes"),
+    [
+        ("Quiet.Orchard.1x05-1x06.720p-GRP", (5, 6)),
+        ("Quiet.Orchard.S01E05.S01E06.720p-GRP", (5, 6)),
+        ("Quiet.Orchard.S01E05-S01E06.720p-GRP", (5, 6)),
+        ("Quiet.Orchard.S01E05.E06.720p-GRP", (5, 6)),
+        ("Quiet.Orchard.S01E05-E06.720p-GRP", (5, 6)),
+        ("Quiet.Orchard.S01E05-2HD", (5,)),
+        ("Quiet.Orchard.S01E05-2HD.mkv", (5,)),
+        ("Quiet.Orchard.S01E05a.720p-GRP", (5,)),
+        ("Quiet.Orchard.s01.05.720p-GRP", (5,)),
+        ("Quiet Orchard - [02x01] - Pilot", (1,)),
+        ("Quiet Orchard - [02x01x02] - Pilot", (1, 2)),
+        ("Quiet Orchard [S01E11E12] 720p", (11, 12)),
+        ("Quiet Orchard (S01E11-12) 720p", (11, 12)),
+    ],
+)
+def test_episode_chains_and_extra_markers(name, episodes):
+    p = parse_series(name)
+    assert (p.title, p.episodes) == ("Quiet Orchard", episodes)
+    assert not p.is_full_season
+
+
+def test_bracketed_episode_season_numbers():
+    assert parse_series("Quiet Orchard - [02x01] - Pilot").seasons == (2,)
+    assert parse_series("Quiet.Orchard.1x05-1x06.720p-GRP").seasons == (1,)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["[Grp] Quiet Orchard (01-12) [BD]", "[Grp] Quiet Orchard - 01 - 12"],
+)
+def test_anime_batch_range_is_every_absolute_episode(name):
+    p = parse_series(name, "anime")
+    assert (p.title, p.absolute_episodes) == ("Quiet Orchard", tuple(range(1, 13)))
+
+
+@pytest.mark.parametrize(
+    ("name", "group"),
+    [
+        ("Quiet.Orchard.S01E01.1080p.WEB-DL.H264.Fight-BB.mkv", "Fight-BB"),
+        ("Quiet.Orchard.S01E05.1080p.WEB-DL.DDP5.1.H264-BEN.THE.MEN", "BEN.THE.MEN"),
+        ("Quiet Orchard S02E05 2160p WEB-DL H265 MP4-BEN THE MEN", "BEN THE MEN"),
+        ("Quiet.Orchard.S01.1080p.BluRay.DTS5.1.x264-D-Z0N3", "D-Z0N3"),
+        ("Quiet Orchard (2008) S05E01 (1080p BDRip DDP2.0 x265) - Vialle", "Vialle"),
+        ("Quiet Orchard (2022) S01 (1080p Webrip x265 10bit - Ainz)[TAoE]", "TAoE"),
+        ("Quiet Orchard (2020) - S02E03 - Tides (1080p WEB-DL x265 t3nzin)", "t3nzin"),
+        ("Quiet.Orchard.S01E01.1080p.WEB-DL-GRP", "GRP"),
+    ],
+)
+def test_release_group_exceptions(name, group):
+    assert parse_series(name).release_group == group
