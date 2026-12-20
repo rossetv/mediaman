@@ -12,6 +12,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import sqlite3
 from dataclasses import dataclass
@@ -32,7 +33,10 @@ REFRESH_GRACE = timedelta(seconds=60)
 #: Clients that never got an approval are purged after this long.
 UNAPPROVED_CLIENT_TTL = timedelta(hours=24)
 UNAPPROVED_CLIENT_CAP = 500
+#: Approved clients with no connection left are purged after this long.
+IDLE_CLIENT_TTL = timedelta(days=30)
 _TOUCH_INTERVAL = timedelta(minutes=1)
+_CHALLENGE_RE = re.compile(r"[A-Za-z0-9_-]{43,128}")
 
 _ALLOWED_CALLBACKS = frozenset(
     {
@@ -111,9 +115,7 @@ def valid_redirect_uri(uri: str) -> bool:
 # --- clients ------------------------------------------------------------------------------
 
 
-def register_client(
-    conn: sqlite3.Connection, metadata: dict[str, Any], client_id: str | None = None
-) -> str:
+def register_client(conn: sqlite3.Connection, metadata: dict[str, Any]) -> str:
     """Store a public client and return its id. Refuses any redirect URI off the allowlist."""
     uris = metadata.get("redirect_uris")
     if not isinstance(uris, list) or not uris:
@@ -125,7 +127,7 @@ def register_client(
         raise OAuthError("invalid_client_metadata", "only public clients are supported")
     stored = {k: v for k, v in metadata.items() if k not in ("client_secret", "client_id")}
     name = metadata.get("client_name")
-    client_id = client_id or secrets.token_urlsafe(24)
+    client_id = secrets.token_urlsafe(24)
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         evict_unapproved(conn, UNAPPROVED_CLIENT_CAP)
@@ -181,7 +183,12 @@ def issue_code(
     code_challenge: str,
     resource: str | None = None,
 ) -> str:
-    """Store an authorisation code and return it. Only its hash is kept."""
+    """Store an authorisation code and return it. Only its hash is kept.
+
+    Raises ``OAuthError("invalid_request")`` unless the challenge is 43 to 128 base64url characters.
+    """
+    if not _CHALLENGE_RE.fullmatch(code_challenge):
+        raise OAuthError("invalid_request", "code_challenge is not a valid S256 challenge")
     code = secrets.token_urlsafe(32)
     with conn:
         conn.execute(
@@ -202,9 +209,9 @@ def issue_code(
 
 
 def _pkce_matches(verifier: str, challenge: str) -> bool:
-    digest = hashlib.sha256(verifier.encode()).digest()
-    expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
-    return hmac.compare_digest(expected, challenge)
+    digest = hashlib.sha256(verifier.encode(errors="replace")).digest()
+    expected = base64.urlsafe_b64encode(digest).rstrip(b"=")
+    return hmac.compare_digest(expected, challenge.encode(errors="replace"))
 
 
 def _must_change(conn: sqlite3.Connection, user_id: int) -> bool:
@@ -230,12 +237,14 @@ def exchange_code(
     client_id: str,
     redirect_uri: str,
     code_verifier: str,
+    resource: str | None = None,
 ) -> TokenPair:
     """Trade a code for a connection and its first token pair.
 
     The code is spent by the first attempt, right or wrong. Raises ``OAuthError("invalid_grant")``
-    on a spent, expired or mismatched code, a PKCE mismatch, or a user who must change their
-    password.
+    on a spent, expired or mismatched code, a PKCE mismatch, a resource other than the one the
+    code was issued for, or a user who must change their password; ``invalid_client`` when the
+    client is gone.
     """
     now = _now()
     with conn:
@@ -249,9 +258,13 @@ def exchange_code(
         row = conn.execute(
             "SELECT * FROM oauth_codes WHERE code_hash = ?", (hash_token(code),)
         ).fetchone()
+        if get_client(conn, client_id) is None:
+            conn.commit()
+            raise OAuthError("invalid_client", "unknown client")
         if (
             row["client_id"] != client_id
             or row["redirect_uri"] != redirect_uri
+            or (resource is not None and resource != row["resource"])
             or not _pkce_matches(code_verifier, row["code_challenge"])
         ):
             conn.commit()  # keep the spent flag
@@ -263,7 +276,7 @@ def exchange_code(
         public_id = secrets.token_urlsafe(12)
         cur = conn.execute(
             "INSERT INTO mcp_connections (public_id, user_id, client_id, display_name, created_at,"
-            " refresh_hash, refresh_expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            " refresh_hash, refresh_expires, resource) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 public_id,
                 row["user_id"],
@@ -272,6 +285,7 @@ def exchange_code(
                 _iso(now),
                 hash_token(refresh),
                 _iso(now + REFRESH_TOKEN_TTL),
+                row["resource"],
             ),
         )
         access = _mint_access_token(conn, int(cur.lastrowid or 0), now)
@@ -290,7 +304,7 @@ def connection_for_token(conn: sqlite3.Connection, access_token: str) -> Caller 
         " FROM oauth_access_tokens t"
         " JOIN mcp_connections c ON c.id = t.connection_id"
         " JOIN admin_users u ON u.id = c.user_id"
-        " WHERE t.token_hash = ? AND t.expires_at > ?",
+        " WHERE t.token_hash = ? AND t.expires_at > ? AND u.must_change_password = 0",
         (hash_token(access_token), _iso(_now())),
     ).fetchone()
     if row is None:
@@ -324,12 +338,19 @@ def _unseal(blob: str, previous_token: str) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
-def refresh(conn: sqlite3.Connection, *, refresh_token: str, client_id: str) -> TokenPair:
+def refresh(
+    conn: sqlite3.Connection,
+    *,
+    refresh_token: str,
+    client_id: str,
+    resource: str | None = None,
+) -> TokenPair:
     """Rotate a refresh token.
 
     The previous token still answers for `REFRESH_GRACE` after a rotation and gets the current
-    pair back without a third being minted. An older token revokes the connection. Raises
-    ``OAuthError("invalid_grant")`` on any refusal.
+    pair back without a third being minted. Any older token the connection ever spent revokes it.
+    Raises ``OAuthError("invalid_grant")`` on any refusal, including a ``resource`` other than the
+    one the connection was granted.
     """
     now = _now()
     token_hash = hash_token(refresh_token)
@@ -339,9 +360,22 @@ def refresh(conn: sqlite3.Connection, *, refresh_token: str, client_id: str) -> 
             "SELECT * FROM mcp_connections WHERE refresh_hash = ? OR prev_refresh_hash = ?",
             (token_hash, token_hash),
         ).fetchone()
-        if row is None or row["client_id"] != client_id:
+        if row is None:
+            spent = conn.execute(
+                "SELECT connection_id FROM mcp_spent_refresh WHERE token_hash = ? AND expires_at > ?",
+                (token_hash, _iso(now)),
+            ).fetchone()
+            if spent is not None:
+                conn.execute("DELETE FROM mcp_connections WHERE id = ?", (spent["connection_id"],))
+                conn.commit()
+                raise OAuthError("invalid_grant", "refresh token was already used")
             raise OAuthError("invalid_grant", "refresh token is invalid")
-        if row["refresh_expires"] <= _iso(now) or _must_change(conn, row["user_id"]):
+        if (
+            row["client_id"] != client_id
+            or (resource is not None and resource != row["resource"])
+            or row["refresh_expires"] <= _iso(now)
+            or _must_change(conn, row["user_id"])
+        ):
             raise OAuthError("invalid_grant", "refresh token is invalid")
         if row["refresh_hash"] == token_hash:
             raw = secrets.token_bytes(32)
@@ -361,6 +395,11 @@ def refresh(conn: sqlite3.Connection, *, refresh_token: str, client_id: str) -> 
             )
             if cur.rowcount != 1:
                 raise OAuthError("invalid_grant", "refresh token is invalid")
+            conn.execute(
+                "INSERT OR IGNORE INTO mcp_spent_refresh (token_hash, connection_id, expires_at)"
+                " VALUES (?, ?, ?)",
+                (token_hash, row["id"], _iso(now + REFRESH_TOKEN_TTL)),
+            )
         else:
             rotated = row["rotated_at"]
             if (
@@ -529,7 +568,7 @@ def confirmation_take(
 
 
 def sweep(conn: sqlite3.Connection) -> int:
-    """Delete what has expired and clients never approved. Returns the rows removed."""
+    """Delete what has expired, stale clients and spent graces. Returns the rows changed."""
     now = _now()
     stamp = _iso(now)
     removed = 0
@@ -539,6 +578,20 @@ def sweep(conn: sqlite3.Connection) -> int:
             ("DELETE FROM oauth_access_tokens WHERE expires_at <= ?", stamp),
             ("DELETE FROM mcp_confirmations WHERE expires_at <= ?", stamp),
             ("DELETE FROM mcp_connections WHERE refresh_expires <= ?", stamp),
+            ("DELETE FROM mcp_spent_refresh WHERE expires_at <= ?", stamp),
+            (
+                "UPDATE mcp_connections SET grace_blob = NULL"
+                " WHERE grace_blob IS NOT NULL AND rotated_at < ?",
+                _iso(now - REFRESH_GRACE),
+            ),
+            (
+                "DELETE FROM oauth_clients WHERE approved_at IS NOT NULL AND approved_at < ?"
+                " AND NOT EXISTS (SELECT 1 FROM mcp_connections c"
+                "                 WHERE c.client_id = oauth_clients.client_id)"
+                " AND NOT EXISTS (SELECT 1 FROM oauth_codes k"
+                "                 WHERE k.client_id = oauth_clients.client_id)",
+                _iso(now - IDLE_CLIENT_TTL),
+            ),
             (
                 "DELETE FROM oauth_clients WHERE approved_at IS NULL AND created_at <= ?",
                 _iso(now - UNAPPROVED_CLIENT_TTL),

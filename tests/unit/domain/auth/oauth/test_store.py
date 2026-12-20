@@ -7,7 +7,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.auth.oauth import store
-from mediaman.domain.auth.password_hash import change_password, create_user, reset_password
+from mediaman.domain.auth.password_hash import (
+    change_password,
+    create_user,
+    reset_password,
+    set_must_change_password,
+)
 from mediaman.domain.auth.session_store import destroy_all_sessions_for
 from mediaman.platform.db import init_db
 
@@ -51,7 +56,7 @@ def client_id(conn):
     return store.register_client(conn, {"redirect_uris": [CALLBACK], "client_name": "Claude"})
 
 
-def _code(conn, uid, client_id, challenge=CHALLENGE):
+def _code(conn, uid, client_id, challenge=CHALLENGE, resource=None):
     return store.issue_code(
         conn,
         client_id=client_id,
@@ -59,12 +64,18 @@ def _code(conn, uid, client_id, challenge=CHALLENGE):
         display_name="Claude on iPhone",
         redirect_uri=CALLBACK,
         code_challenge=challenge,
+        resource=resource,
     )
 
 
-def _exchange(conn, code, client_id, verifier=VERIFIER):
+def _exchange(conn, code, client_id, verifier=VERIFIER, resource=None):
     return store.exchange_code(
-        conn, code=code, client_id=client_id, redirect_uri=CALLBACK, code_verifier=verifier
+        conn,
+        code=code,
+        client_id=client_id,
+        redirect_uri=CALLBACK,
+        code_verifier=verifier,
+        resource=resource,
     )
 
 
@@ -188,6 +199,23 @@ class TestExchange:
         clock.advance(minutes=6)
         assert _refused(_exchange, conn, code, client_id) == "invalid_grant"
 
+    @pytest.mark.parametrize(
+        "challenge", ["short", "a" * 42, "a" * 129, "é" * 43, "a" * 42 + "=", "a" * 43 + "\n"]
+    )
+    def test_a_malformed_challenge_is_refused_at_issue(self, conn, uid, client_id, challenge):
+        assert _refused(_code, conn, uid, client_id, challenge) == "invalid_request"
+
+    def test_non_ascii_verifier_is_a_plain_mismatch(self, conn, uid, client_id):
+        code = _code(conn, uid, client_id)
+        assert _refused(_exchange, conn, code, client_id, "é" * 50) == "invalid_grant"
+
+    def test_a_client_that_was_deleted_is_refused(self, conn, uid, client_id):
+        code = _code(conn, uid, client_id)
+        conn.execute("DELETE FROM oauth_clients WHERE client_id = ?", (client_id,))
+        conn.commit()
+        assert _refused(_exchange, conn, code, client_id) == "invalid_client"
+        assert store.list_connections(conn, uid) == []
+
     def test_user_who_must_change_password_is_refused(self, conn, uid, client_id):
         code = _code(conn, uid, client_id)
         conn.execute("UPDATE admin_users SET must_change_password=1 WHERE id=?", (uid,))
@@ -239,6 +267,62 @@ class TestRefresh:
         conn.commit()
         assert _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id=client_id)
 
+    def test_replaying_any_spent_token_revokes_the_connection(
+        self, conn, uid, client_id, pair, clock
+    ):
+        t1 = store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        clock.advance(minutes=5)
+        t2 = store.refresh(conn, refresh_token=t1.refresh_token, client_id=client_id)
+        clock.advance(minutes=5)
+        assert (
+            _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id=client_id)
+            == "invalid_grant"
+        )
+        assert store.list_connections(conn, uid) == []
+        assert store.connection_for_token(conn, t2.access_token) is None
+
+    def test_a_second_rotation_inside_the_grace_keeps_the_newest_token_answering(
+        self, conn, uid, client_id, pair, clock
+    ):
+        t1 = store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        clock.advance(seconds=10)
+        t2 = store.refresh(conn, refresh_token=t1.refresh_token, client_id=client_id)
+        clock.advance(seconds=10)
+        again = store.refresh(conn, refresh_token=t1.refresh_token, client_id=client_id)
+        assert again.refresh_token == t2.refresh_token
+        assert len(store.list_connections(conn, uid)) == 1
+
+    def test_grace_is_not_unsealed_after_it_ends_even_if_the_sweep_has_not_run(
+        self, conn, uid, client_id, pair, clock
+    ):
+        store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        clock.advance(seconds=61)
+        assert _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id=client_id)
+        assert store.list_connections(conn, uid) == []
+
+    def test_resource_must_match_the_one_granted(self, conn, uid, client_id):
+        code = _code(conn, uid, client_id, resource="https://mm.example/mcp")
+        assert (
+            _refused(_exchange, conn, code, client_id, resource="https://other.example/mcp")
+            == "invalid_grant"
+        )
+        code = _code(conn, uid, client_id, resource="https://mm.example/mcp")
+        got = _exchange(conn, code, client_id, resource="https://mm.example/mcp")
+        assert _refused(
+            store.refresh,
+            conn,
+            refresh_token=got.refresh_token,
+            client_id=client_id,
+            resource="https://other.example/mcp",
+        )
+        ok = store.refresh(
+            conn,
+            refresh_token=got.refresh_token,
+            client_id=client_id,
+            resource="https://mm.example/mcp",
+        )
+        assert ok.refresh_token != got.refresh_token
+
     def test_refresh_token_expires_after_thirty_days(self, conn, client_id, pair, clock):
         clock.advance(days=31)
         assert _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id=client_id)
@@ -260,7 +344,7 @@ class TestRevocation:
         conn.rollback()
         assert store.connection_for_token(conn, pair.access_token)
         assert conn.execute("SELECT COUNT(*) FROM oauth_codes WHERE used=0").fetchone()[0] == 1
-        assert code
+        assert _exchange(conn, code, client_id).access_token
 
     def test_password_change_removes_connections_codes_and_tokens(self, conn, uid, client_id, pair):
         _code(conn, uid, client_id)
@@ -270,6 +354,40 @@ class TestRevocation:
         assert store.connection_for_token(conn, pair.access_token) is None
         assert store.list_connections(conn, uid) == []
         assert conn.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0] == 0
+
+    def test_the_weak_password_flag_ends_connections_codes_and_tokens(
+        self, conn, uid, client_id, pair
+    ):
+        cid, conf = TestConfirmations()._put(conn, uid, pair)
+        _code(conn, uid, client_id)
+        set_must_change_password(conn, "alice", True)
+        assert store.connection_for_token(conn, pair.access_token) is None
+        for table in ("mcp_connections", "oauth_access_tokens", "oauth_codes", "mcp_confirmations"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
+
+    def test_clearing_the_flag_ends_nothing(self, conn, uid, pair):
+        set_must_change_password(conn, "alice", False)
+        assert store.connection_for_token(conn, pair.access_token)
+
+    def test_a_token_is_dead_while_the_flag_is_set_even_without_the_trigger(self, conn, uid, pair):
+        conn.execute("DROP TRIGGER mcp_end_with_password")
+        conn.execute("UPDATE admin_users SET must_change_password=1 WHERE id=?", (uid,))
+        conn.commit()
+        assert store.connection_for_token(conn, pair.access_token) is None
+
+    def test_deleting_the_user_removes_connections_and_tokens(self, conn, uid, pair):
+        conn.execute("DELETE FROM admin_users WHERE id=?", (uid,))
+        conn.commit()
+        assert conn.execute("SELECT COUNT(*) FROM mcp_connections").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM oauth_access_tokens").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM mcp_spent_refresh").fetchone()[0] == 0
+
+    def test_revoke_all_clears_confirmations(self, conn, uid, pair):
+        TestConfirmations()._put(conn, uid, pair)
+        assert conn.execute("SELECT COUNT(*) FROM mcp_confirmations").fetchone()[0] == 1
+        with conn:
+            store.revoke_all_for_user(conn, uid)
+        assert conn.execute("SELECT COUNT(*) FROM mcp_confirmations").fetchone()[0] == 0
 
     def test_admin_reset_removes_connections(self, conn, uid, pair):
         assert reset_password(conn, "alice", "another-password-77", audit_actor="root")
@@ -360,4 +478,42 @@ class TestSweep:
         assert store.get_client(conn, stale) is None
         assert store.get_client(conn, young) is None
         assert store.get_client(conn, client_id)["approved"] is True
-        assert fresh_code and conf
+        assert _refused(_exchange, conn, fresh_code, client_id) == "invalid_grant"
+        assert (
+            store.confirmation_take(
+                conn, code=conf, connection_id=cid, user_id=uid, action="delete"
+            )
+            is None
+        )
+
+    def test_sweep_drops_an_idle_approved_client_but_not_one_in_use(
+        self, conn, uid, client_id, pair, clock
+    ):
+        idle = store.register_client(conn, {"redirect_uris": [CALLBACK]})
+        _exchange(conn, _code(conn, uid, idle), idle)
+        store.revoke_connection(conn, uid, store.list_connections(conn, uid)[-1]["public_id"])
+        clock.advance(days=29)
+        store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        store.sweep(conn)
+        assert store.get_client(conn, idle)
+        clock.advance(days=2)
+        store.sweep(conn)
+        assert store.get_client(conn, idle) is None
+        assert store.get_client(conn, client_id)
+
+    def test_sweep_clears_the_grace_blob_once_the_grace_is_over(self, conn, client_id, pair, clock):
+        store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        store.sweep(conn)
+        assert conn.execute("SELECT grace_blob FROM mcp_connections").fetchone()[0] is not None
+        clock.advance(seconds=61)
+        store.sweep(conn)
+        assert conn.execute("SELECT grace_blob FROM mcp_connections").fetchone()[0] is None
+        assert conn.execute("SELECT prev_refresh_hash FROM mcp_connections").fetchone()[0]
+
+    def test_sweep_drops_spent_refresh_hashes_with_their_connection(
+        self, conn, client_id, pair, clock
+    ):
+        store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        clock.advance(days=31)
+        store.sweep(conn)
+        assert conn.execute("SELECT COUNT(*) FROM mcp_spent_refresh").fetchone()[0] == 0
