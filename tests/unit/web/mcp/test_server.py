@@ -1,0 +1,169 @@
+"""The /mcp endpoint end to end: bearer in, per-user tool list and calls out."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from mediaman.domain.auth.oauth import store
+from mediaman.web.mcp import registry, server
+from mediaman.web.mcp.caller import current_caller
+from tests.unit.web.mcp.conftest import BASE, connect
+
+HOST = "media.example.test"
+
+
+@pytest.fixture
+def stubs():
+    @registry.tool(role="any", twin="GET /x", read_only=True)
+    async def whoami() -> registry.CallToolResult:
+        """Say who is calling."""
+        caller = current_caller()
+        return registry.ok(f"you are {caller.username}", {"user": caller.username})
+
+    @registry.tool(role="admin", twin="GET /x", destructive=True)
+    async def wipe() -> registry.CallToolResult:
+        """Admin only."""
+        return registry.ok("wiped", {})
+
+
+def _app(*, start: bool = True) -> FastAPI:
+    @contextlib.asynccontextmanager
+    async def life(app):
+        stack = await server.start(app) if start else contextlib.AsyncExitStack()
+        yield
+        await stack.aclose()
+
+    app = FastAPI(lifespan=life)
+    server.mount(app)
+    return app
+
+
+def _rpc(client, token, method, params=None, *, host=HOST):
+    return client.post(
+        "/mcp",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Host": host,
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+            "MCP-Protocol-Version": "2025-06-18",
+        },
+        content=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}),
+    )
+
+
+def test_post_to_mcp_is_answered_not_redirected(conn, stubs):
+    with TestClient(_app(), base_url=BASE, follow_redirects=False) as client:
+        response = _rpc(client, connect(conn, "alice"), "tools/list")
+    assert response.status_code == 200, response.text
+
+
+def test_each_role_lists_only_its_tools(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        admin = _rpc(client, connect(conn, "alice"), "tools/list").json()["result"]["tools"]
+        viewer = _rpc(client, connect(conn, "bob"), "tools/list").json()["result"]["tools"]
+    assert {t["name"] for t in admin} == {"whoami", "wipe"}
+    assert {t["name"] for t in viewer} == {"whoami"}
+
+
+def test_hints_tell_claude_which_tools_read_and_which_destroy(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        tools = _rpc(client, connect(conn, "alice"), "tools/list").json()["result"]["tools"]
+    by_name = {t["name"]: t["annotations"] for t in tools}
+    assert by_name["whoami"]["readOnlyHint"] is True
+    assert by_name["wipe"]["destructiveHint"] is True
+
+
+def test_a_call_runs_as_the_connections_user_with_structured_content(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        result = _rpc(
+            client, connect(conn, "bob"), "tools/call", {"name": "whoami", "arguments": {}}
+        ).json()["result"]
+    assert result["structuredContent"] == {"user": "bob"}
+    assert result["content"][0]["text"] == "you are bob"
+
+
+def test_a_viewer_calling_an_admin_tool_gets_a_tool_error_not_a_401(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        response = _rpc(
+            client, connect(conn, "bob"), "tools/call", {"name": "wipe", "arguments": {}}
+        )
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == "not allowed for your account"
+
+
+def test_a_role_change_applies_on_the_next_call(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        token = connect(conn, "alice")
+        conn.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'alice'")
+        conn.commit()
+        tools = _rpc(client, token, "tools/list").json()["result"]["tools"]
+    assert {t["name"] for t in tools} == {"whoami"}
+
+
+def test_without_a_token_the_answer_is_401_with_the_discovery_link(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        response = client.post("/mcp", headers={"Host": HOST}, json={})
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == (
+        f'Bearer resource_metadata="{BASE}/.well-known/oauth-protected-resource/mcp"'
+    )
+
+
+def test_a_user_who_must_change_their_password_is_refused(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        token = connect(conn, "alice")
+        conn.execute("UPDATE admin_users SET must_change_password = 1 WHERE username = 'alice'")
+        conn.commit()
+        assert _rpc(client, token, "tools/list").status_code == 401
+
+
+def test_a_revoked_connection_stops_on_its_next_call(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        token = connect(conn, "alice")
+        assert _rpc(client, token, "tools/list").status_code == 200
+        store.revoke_all_for_user(conn, 1)
+        conn.commit()
+        assert _rpc(client, token, "tools/list").status_code == 401
+
+
+@pytest.mark.parametrize("base", ["", "http://media.example.test"])
+def test_the_feature_is_off_when_the_base_url_is_empty_or_not_https(conn, stubs, base):
+    conn.execute("UPDATE settings SET value = ? WHERE key = 'base_url'", (json.dumps(base),))
+    conn.commit()
+    with TestClient(_app(), base_url=BASE) as client:
+        response = _rpc(client, connect(conn, "alice"), "tools/list")
+    assert response.status_code == 404
+
+
+def test_a_request_for_another_host_is_refused(conn, stubs):
+    with TestClient(_app(), base_url=BASE) as client:
+        response = _rpc(client, connect(conn, "alice"), "tools/list", host="evil.example.test")
+    assert response.status_code == 421
+
+
+def test_a_session_manager_that_will_not_start_turns_off_only_mcp(conn, stubs, monkeypatch, caplog):
+    app = _app()
+    sub = app.state.mcp_app
+
+    @contextlib.asynccontextmanager
+    async def broken(_):
+        raise RuntimeError("no")
+        yield
+
+    monkeypatch.setattr(sub.router, "lifespan_context", broken)
+    with TestClient(app, base_url=BASE) as client:
+        assert _rpc(client, connect(conn, "alice"), "tools/list").status_code == 503
+    assert "session manager failed to start" in caplog.text
+
+
+def test_before_the_session_manager_runs_mcp_answers_503(conn, stubs):
+    with TestClient(_app(start=False), base_url=BASE) as client:
+        assert _rpc(client, connect(conn, "alice"), "tools/list").status_code == 503

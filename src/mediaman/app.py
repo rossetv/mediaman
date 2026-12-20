@@ -59,6 +59,8 @@ from mediaman.shared.scrub_filter import install_root_filter
 from mediaman.shared.time import now_utc
 from mediaman.web.bundles import build_bundles, minify, preload_link
 from mediaman.web.encoding import best_coding
+from mediaman.web.mcp.server import mount as mount_mcp
+from mediaman.web.mcp.server import start as start_mcp
 
 logger = logging.getLogger(__name__)
 
@@ -541,6 +543,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
        state, after the scheduler is up.
     6. Watch streams — the stream manager and its reaper. At shutdown the
        places of what plays on TVs are saved first, then the reaper is stopped.
+    7. MCP — its session manager runs last and stops first; if it cannot start, only
+       ``/mcp`` is off.
 
     Fatal startup errors are converted into a single clean log line
     followed by ``sys.exit(1)`` rather than allowed to surface as an
@@ -588,9 +592,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     stop_stream_reaper = _start_watch_streams(config.secret_key)
 
+    mcp_stack = await start_mcp(app)
+
     logger.info("Mediaman started on port %s", config.port)
     yield
 
+    try:
+        await mcp_stack.aclose()
+    except Exception:  # rationale: a failing MCP stop must not skip the rest of the shutdown
+        logger.exception("MCP session manager failed to stop")
     stop_stream_reaper()
     _shutdown(app, scheduler_started)
 
@@ -604,6 +614,7 @@ def _register_routers(app: FastAPI) -> None:
     keeps import cost low.
     """
     from mediaman.web.routes.account import router as account_router
+    from mediaman.web.routes.account_connections import router as account_connections_router
     from mediaman.web.routes.activity import router as activity_router
     from mediaman.web.routes.auth import router as auth_router
     from mediaman.web.routes.avatars import router as avatars_router
@@ -619,6 +630,8 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.library import router as library_router
     from mediaman.web.routes.library_api import router as library_api_router
     from mediaman.web.routes.newsletter import router as newsletter_router
+    from mediaman.web.routes.oauth import router as oauth_router
+    from mediaman.web.routes.oauth_consent import router as oauth_consent_router
     from mediaman.web.routes.plex_link import router as plex_link_router
     from mediaman.web.routes.poster import router as poster_router
     from mediaman.web.routes.ratings import router as ratings_router
@@ -677,6 +690,9 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(recommended_router)
     app.include_router(users_router)
     app.include_router(account_router)
+    app.include_router(account_connections_router)
+    app.include_router(oauth_router)
+    app.include_router(oauth_consent_router)
     app.include_router(taste_router)
     app.include_router(avatars_router)
     app.include_router(plex_link_router)
@@ -824,6 +840,7 @@ def create_app() -> FastAPI:
     app.state.templates.env.globals["ai_options"] = AI_OPTIONS
 
     _register_routers(app)
+    mount_mcp(app)
     _register_probes(app)
 
     return app

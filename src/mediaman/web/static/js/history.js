@@ -88,6 +88,7 @@
     'plex.link_failed': 'couldn’t link Plex', 'session.destroy': 'ended a session',
     'user.password_reset': 'reset the password of',
     'tv.app.play': 'played', 'tv.app.keep': 'kept', 'tv.app.request': 'asked for',
+    'mcp.play': 'played on a TV via Claude',
     'tv.app.viewer': 'was picked as who is watching', 'tv.play_replaced': 'played over a title on a TV'
   };
   var NAMED = ['user.created', 'user.deleted', 'user.role_changed', 'user.email_updated', 'user.password_reset'];

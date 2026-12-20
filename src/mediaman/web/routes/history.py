@@ -248,6 +248,7 @@ SECURITY_EVENT_LABELS = {
     "tv.app.viewer": "Picked as who is watching on a TV",
     "tv.app.keep": "Kept from a TV",
     "tv.app.request": "Asked for from a TV",
+    "mcp.play": "Played on a TV via Claude",
     "settings.write": "Settings changed",
     "settings.write.throttled": "Settings changes throttled",
     "scan.triggered": "Scan started",

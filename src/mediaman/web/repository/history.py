@@ -59,6 +59,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "sec:reauth.",
         "sec:plex.",
         "sec:tv.",
+        "sec:mcp.",
     ),
     "people": ("sec:user.",),
     "settings": ("sec:settings.", "sec:aes."),
