@@ -277,7 +277,7 @@ class TestSonarrTmdbIdFiltering:
         from mediaman.domain.media_actions import requests as media_requests
 
         mock_client = MagicMock()
-        mock_client.lookup_series_by_tmdb.return_value = lookup
+        mock_client.lookup_by_tmdb_id.return_value = lookup
         mock_client.get_series_by_tvdb.return_value = None
         with patch(
             "mediaman.domain.media_actions.requests.build_sonarr_from_db",
@@ -297,21 +297,30 @@ class TestSonarrTmdbIdFiltering:
         return result, mock_client
 
     def test_sonarr_lookup_returns_wrong_tmdb_id_is_rejected(self, conn):
-        result, client = self._add(conn, {"tmdbId": 11111, "tvdbId": 54321})
+        result, client = self._add(conn, [{"tmdbId": 11111, "tvdbId": 54321}])
 
         assert result.ok is False
         client.add_series.assert_not_called()
 
+    def test_the_entry_with_the_asked_tmdb_id_is_used_when_another_show_is_listed_first(self, conn):
+        result, client = self._add(
+            conn,
+            [{"tmdbId": 11111, "tvdbId": 10001}, {"tmdbId": 99999, "tvdbId": 77777}],
+        )
+
+        assert result.ok is True
+        client.add_series.assert_called_once_with(77777, "Test Show")
+
     def test_string_tvdb_id_is_coerced_to_int_for_add_series(self, conn):
         """Sonarr may return ``tvdbId`` as a string; it must be coerced to an int before
         reaching ``add_series``."""
-        result, client = self._add(conn, {"tmdbId": 99999, "tvdbId": "77777"})
+        result, client = self._add(conn, [{"tmdbId": 99999, "tvdbId": "77777"}])
 
         assert result.ok is True
         client.add_series.assert_called_once_with(77777, "Test Show")
 
     def test_non_integer_tvdb_id_is_rejected_without_500(self, conn):
-        result, client = self._add(conn, {"tmdbId": 99999, "tvdbId": "not-a-number"})
+        result, client = self._add(conn, [{"tmdbId": 99999, "tvdbId": "not-a-number"}])
 
         assert result.ok is False
         client.add_series.assert_not_called()

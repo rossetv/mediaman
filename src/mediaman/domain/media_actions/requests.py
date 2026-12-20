@@ -386,15 +386,15 @@ def _submit_movie(
 
 def _resolve_tvdb_id(sonarr: ArrClient, tmdb_id: int) -> tuple[int | None, AddResult | None]:
     try:
-        lookup = sonarr.lookup_series_by_tmdb(tmdb_id)
+        listed = sonarr.lookup_by_tmdb_id(tmdb_id, endpoint="/api/v3/series/lookup")
     except (SafeHTTPError, _requests.RequestException, ArrError) as exc:
         logger.exception("Sonarr lookup failed")
         if _unanswered(exc):
             return None, _not_answering("Sonarr")
         return None, _no("refused", "refused", "Sonarr couldn’t look this show up.", 502)
-    # Sonarr may list other shows too: the one whose TMDB id is asked for is the one.
-    found = str(lookup.get("tmdbId", "")).strip() if lookup else ""
-    if not lookup or (found and found != str(tmdb_id)):
+    # Sonarr may list other shows first: the one whose TMDB id is asked for is the one.
+    lookup = next((r for r in listed if str(r.get("tmdbId", "")).strip() == str(tmdb_id)), None)
+    if lookup is None:
         return None, _no(
             "refused", "not_found", "The download service doesn’t know this show.", 404
         )
@@ -618,9 +618,7 @@ def add_title(
         _drop_arr_cache()
     if limited and not result.ok:
         _release_download(user, tmdb_id, kind, token)
-    # A 409 says the title is on its way already: it is theirs to follow too, and the held
-    # view may not yet show it.
-    if result.ok or result.status == 409:
+    if result.ok:
         try:
             requested.record_ask(conn, user, kind, tmdb_id, now_utc(), via=via)
         except sqlite3.Error:

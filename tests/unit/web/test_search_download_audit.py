@@ -143,7 +143,7 @@ class TestSubmitTvAudit:
         body = self._body()
 
         mock_sonarr = MagicMock()
-        mock_sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 5678}
+        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 200, "tvdbId": 5678}]
         mock_sonarr.get_series_by_tvdb.return_value = None
 
         with (
@@ -165,7 +165,7 @@ class TestSubmitTvAudit:
         body = self._body()
 
         mock_sonarr = MagicMock()
-        mock_sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 5678}
+        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 200, "tvdbId": 5678}]
 
         with (
             patch(f"{_MODULE}.build_sonarr_from_db", return_value=mock_sonarr),
@@ -188,7 +188,7 @@ class TestSubmitTvAudit:
         body = self._body()
 
         mock_sonarr = MagicMock()
-        mock_sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 5678}
+        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 200, "tvdbId": 5678}]
 
         with (
             patch(f"{_MODULE}.build_sonarr_from_db", return_value=mock_sonarr),
@@ -243,7 +243,7 @@ class TestSubmitTvTransaction:
 
     def _submit(self, conn):
         sonarr = MagicMock()
-        sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 5678}
+        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 200, "tvdbId": 5678}]
         with (
             patch(f"{_MODULE}.build_sonarr_from_db", return_value=sonarr),
             patch(f"{_MODULE}.is_series_already_tracked", return_value=False),
