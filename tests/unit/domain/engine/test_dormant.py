@@ -3,16 +3,34 @@
 import importlib
 import pkgutil
 import socket
+import sys
 import threading
 
 import pytest
 
 import mediaman.domain.engine as engine_pkg
 
+_ENGINE = "mediaman.domain.engine"
+_GATE = _ENGINE + ".gate"
+
 
 @pytest.fixture(autouse=True)
 def _gate_unset(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _own_engine_modules():
+    """Start with no engine submodule loaded, so earlier tests cannot hide or fake an import."""
+    held = {
+        name: sys.modules.pop(name)
+        for name in list(sys.modules)
+        if name.startswith(_ENGINE + ".") and name != _GATE
+    }
+    yield
+    for name in [n for n in sys.modules if n.startswith(_ENGINE + ".") and n != _GATE]:
+        del sys.modules[name]
+    sys.modules.update(held)
 
 
 def test_importing_every_engine_module_starts_no_thread_and_no_connection(monkeypatch):
@@ -27,20 +45,48 @@ def test_importing_every_engine_module_starts_no_thread_and_no_connection(monkey
     assert set(threading.enumerate()) <= before
 
 
-def test_the_app_registers_no_engine_route():
-    from mediaman.main import create_app
-
-    paths = [getattr(r, "path", "") for r in create_app().routes]
-    assert not [p for p in paths if p.startswith(("/api/engine", "/engine"))]
+def _engine_extras():
+    return sorted(name for name in sys.modules if name.startswith(_ENGINE + ".") and name != _GATE)
 
 
-def test_the_scheduler_registers_no_engine_job():
+def _functions_under_engine(functions):
+    found = []
+    for fn in functions:
+        while hasattr(fn, "func"):  # functools.partial
+            fn = fn.func
+        if getattr(fn, "__module__", "").startswith(_ENGINE):
+            found.append(fn)
+    return found
+
+
+def test_a_started_app_with_the_gate_unset_loads_and_wires_no_engine_code(db_path):
+    from mediaman.bootstrap.scan_jobs import bootstrap_scheduling
     from mediaman.domain.library.scanner import scheduler as sched
+    from mediaman.main import create_app
+    from mediaman.platform.db import init_db
 
-    started = sched.start_scheduler(scan_fn=lambda: None, secret_key="x" * 64)
+    class _State:
+        pass
+
+    class _App:
+        state = _State()
+
+    class _Config:
+        secret_key = "0123456789abcdef" * 4
+
+    stub = _App()
+    stub.state.db = init_db(str(db_path))
+    stub.state.canary_ok = True
+
+    app = create_app()
     try:
-        ids = [job.id for job in started.get_jobs()]
+        assert bootstrap_scheduling(stub, _Config()) is True
+        jobs = sched._scheduler.get_jobs()
     finally:
         sched.stop_scheduler()
-    assert ids
-    assert not [i for i in ids if i.startswith("engine")]
+
+    assert jobs
+    assert _engine_extras() == []
+    endpoints = [getattr(route, "endpoint", None) for route in app.routes]
+    assert _functions_under_engine(e for e in endpoints if e is not None) == []
+    assert _functions_under_engine(job.func for job in jobs) == []

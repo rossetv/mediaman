@@ -18,16 +18,23 @@ EngineMode = Literal["off", "shadow", "on"]
 _MODES = ("off", "shadow", "on")
 
 
+_warned: set[str] = set()
+
+
 def engine_mode() -> EngineMode:
     """Return ``MEDIAMAN_ENGINE``: ``off`` (default), ``shadow`` or ``on``.
 
     ``shadow`` decides and runs admin tests without grabbing for real.
-    An unknown value counts as ``off`` and logs a warning.
+    The value is trimmed and read in any case; empty counts as unset. An
+    unknown value counts as ``off`` and logs a warning once per distinct value.
     """
     raw = os.environ.get("MEDIAMAN_ENGINE")
-    if raw is None:
+    value = (raw or "").strip().lower()
+    if not value:
         return "off"
-    if raw in _MODES:
-        return cast(EngineMode, raw)
-    logger.warning("MEDIAMAN_ENGINE=%r is not off, shadow or on; the engine stays off", raw)
+    if value in _MODES:
+        return cast(EngineMode, value)
+    if value not in _warned:
+        _warned.add(value)
+        logger.warning("MEDIAMAN_ENGINE=%r is not off, shadow or on; the engine stays off", raw)
     return "off"
