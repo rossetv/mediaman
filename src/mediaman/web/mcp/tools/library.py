@@ -13,6 +13,7 @@ from mcp_types import CallToolResult
 from pydantic import Field
 
 from mediaman.domain.auth.oauth import store
+from mediaman.domain.auth.reauth import reauth_window_seconds
 from mediaman.domain.library import browse, personal
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions import requests as media_requests
@@ -23,13 +24,14 @@ from mediaman.shared.format import format_bytes
 from mediaman.web.mcp import confirm
 from mediaman.web.mcp.auth import configured_base
 from mediaman.web.mcp.caller import McpCaller, current_caller
-from mediaman.web.mcp.registry import ok, refusal, tool
+from mediaman.web.mcp.registry import ok, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.middleware.rate_limit import refusal as wait_words
 from mediaman.web.repository.kept import KeepRow, fetch_keep, fetch_seasons_for_show
 from mediaman.web.repository.library_query import VALID_SORTS, VALID_TYPES
 from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
 from mediaman.web.routes.library_api import _DELETE_LIMITER, _KEEP_LIMITER
+from mediaman.web.routes.users.rate_limits import _wait_text
 
 _DELETE = "delete"
 _KEEP = "keep"
@@ -53,12 +55,27 @@ def _reauth_link(caller: McpCaller) -> str:
 
 def _reauth_needed(caller: McpCaller, extra: dict[str, object]) -> CallToolResult:
     left = extra.get("allowance_left")
-    cap = deletion._USER_DELETES_WITHOUT_PASSWORD.max_attempts
-    used = cap - left if isinstance(left, int) else cap
+    needed = extra.get("titles_needed")
+    if isinstance(left, int) and isinstance(needed, int) and left > 0:
+        why = (
+            f"That needs {plural(needed, 'title')} but only {left} more can be deleted today "
+            "without your password."
+        )
+    else:
+        why = "No more titles can be deleted today without your password."
     return refusal(
-        f"You've deleted {used} title{'s' if used != 1 else ''} today through Claude, and "
-        f"mediaman lets it delete {cap} without your password again. Re-enter your password at "
-        f"this link to go on, then ask again: {_reauth_link(caller)}"
+        f"{why} Re-enter your password at this link to go on, then ask again: "
+        f"{_reauth_link(caller)}"
+    )
+
+
+def _lift_words(reauthed: bool) -> str:
+    """What a recent password changes for a delete, and how long it lasts."""
+    if not reauthed:
+        return ""
+    return (
+        " The user's password was entered lately, so the daily limit is lifted for "
+        f"{_wait_text(reauth_window_seconds())} after they entered it."
     )
 
 
@@ -109,7 +126,7 @@ def watch_library(
     total = int(found["total"])  # type: ignore[call-overload]
     more = page * browse.LIBRARY_PAGE_SIZE < total
     return ok(
-        f"{total} titles in the library" + (f", page {page}" if total else ""),
+        f"{plural(total, 'title')} in the library" + (f", page {page}" if total else ""),
         {"items": items, "total": total, "page": page, "next_page": page + 1 if more else None},
     )
 
@@ -225,7 +242,8 @@ def library_list(
     page = max(1, page)
     more = page * per_page < total
     return ok(
-        f"{total} titles match" + (f", page {page}" if total else ""),
+        f"{plural(total, 'title')} {'matches' if total == 1 else 'match'}"
+        + (f", page {page}" if total else ""),
         {"items": items, "total": total, "page": page, "next_page": page + 1 if more else None},
     )
 
@@ -349,7 +367,7 @@ def _seasons_text(seasons: list[int]) -> str:
 def _named(title: dict[str, Any]) -> str:
     """A title as the preview names it: a film with its year, a show with the seasons that go."""
     year = f"{title['year']}" if title.get("year") else ""
-    if title["kind"] != "show":
+    if title["kind"] != "tv":
         return f"{title['name']} ({year})" if year else str(title["name"])
     seasons = title["seasons"]
     inside = ", ".join(part for part in (year, _seasons_text(seasons) if seasons else "") if part)
@@ -432,14 +450,23 @@ def _preview_delete(
         "deletes_left_today": None if reauthed else preview.allowance_left,
         "daily_limit_lifted": reauthed,
     }
+    one = len(preview.titles) == 1
     if preview.kept:
-        return ok("Not deleted: a title here is kept. Remove its keep first.", data)
+        return ok(
+            f"Not deleted: {'it is' if one else 'a title here is'} kept. Remove its keep first.",
+            data,
+        )
     if preview.deletion_running:
-        return ok("Not deleted: one of these is already being deleted.", data)
+        return ok(
+            "Not deleted: it is already being deleted."
+            if one
+            else "Not deleted: one of these is already being deleted.",
+            data,
+        )
     if (preview.playing_now or preview.plex_unreadable) and not even_if_playing:
         why = "is playing now" if preview.playing_now else "may be playing (Plex could not say)"
         return ok(
-            f"A title here {why}. Ask the user whether to delete it anyway, then preview "
+            f"{'It' if one else 'A title here'} {why}. Ask the user whether to delete it anyway, then preview "
             "again with even_if_playing true.",
             data,
         )
@@ -460,7 +487,7 @@ def _preview_delete(
     return ok(
         f"Delete {_names(preview.titles)}, freeing "
         f"{format_bytes(preview.bytes_freed)}? Get a clear yes from the user, then call again "
-        "with this code.",
+        "with this code." + _lift_words(reauthed),
         {**data, "code": new_code},
     )
 

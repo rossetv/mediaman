@@ -504,6 +504,7 @@ def test_the_preview_names_each_title_and_the_seasons_of_a_show(conn, admin):
     result = _delete(conn, radarr, items=["m1", "s1", "s2", "s3", "s5"])
 
     assert "Film 1 (2020) and Adventure Time (seasons 1-3, 5)" in _text(result)
+    assert [t["kind"] for t in result.structured_content["titles"]] == ["movie", "tv"]
     assert "freeing" in _text(result)
 
 
@@ -511,7 +512,7 @@ def test_a_long_preview_names_ten_titles_and_counts_the_rest(conn, admin):
     radarr = _films(conn, 12)
     assert store.grant_reauth(conn, admin.user_id, admin.public_id)
 
-    text = _text(_delete(conn, radarr, items=[f"m{n}" for n in range(1, 13)]))
+    text = _text(_delete(conn, radarr, items=[f"m{n}" for n in range(1, 13)])).splitlines()[0]
 
     assert "Film 10 (2020)" in text and "Film 11" not in text and "and 2 more" in text
 
@@ -556,17 +557,54 @@ def test_a_confirmed_batch_says_which_films_went_not_seasons_of_the_first(conn, 
     assert "seasons of" not in _text(done) and "Sonarr" not in _text(done)
 
 
-def test_the_over_the_limit_refusal_says_how_many_went_and_why_a_password_is_asked(conn, admin):
+def test_the_over_the_limit_refusal_says_what_the_request_needs_and_what_is_left(conn, admin):
+    radarr = _films(conn, 3)
+    deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
+
+    refused = _delete(conn, radarr, items=["m1", "m2", "m3"])
+
+    text = _text(refused)
+    assert refused.is_error and text.startswith(
+        "That needs 3 titles but only 2 more can be deleted today without your password."
+    )
+    assert f"/oauth/reauth?c={admin.public_id}" in text and "then ask again" in text
+
+
+def test_the_refusal_with_none_left_says_so_plainly(conn, admin):
     radarr = _films(conn, 1)
     for _ in range(3):
         deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
 
-    refused = _delete(conn, radarr, items=["m1"])
+    text = _text(_delete(conn, radarr, items=["m1"]))
 
-    text = _text(refused)
-    assert refused.is_error and "You've deleted 3 titles today through Claude" in text
-    assert f"/oauth/reauth?c={admin.public_id}" in text and "then ask again" in text
-    assert " me " not in f" {text} "
+    assert text.startswith("No more titles can be deleted today without your password.")
+    assert f"/oauth/reauth?c={admin.public_id}" in text
+
+
+def test_after_the_password_the_preview_says_how_long_the_limit_is_lifted(conn, admin):
+    radarr = _films(conn, 1)
+    assert store.grant_reauth(conn, admin.user_id, admin.public_id)
+
+    text = _text(_delete(conn, radarr, items=["m1"])).splitlines()[0]
+
+    assert "daily limit is lifted for 5 minutes after they entered it" in text
+
+
+def test_a_preview_without_a_recent_password_says_nothing_of_a_lift(conn, admin):
+    radarr = _films(conn, 1)
+
+    assert "lifted" not in _text(_delete(conn, radarr, items=["m1"])).splitlines()[0]
+
+
+def test_a_kept_film_alone_is_refused_as_it_and_a_batch_as_a_title_here(conn, admin):
+    radarr = _films(conn, 2)
+    library.keep(item="m1", duration="30 days")
+
+    one = _text(_delete(conn, radarr, items=["m1"])).splitlines()[0]
+    many = _text(_delete(conn, radarr, items=["m1", "m2"])).splitlines()[0]
+
+    assert one.startswith("Not deleted: it is kept.")
+    assert many.startswith("Not deleted: a title here is kept.")
 
 
 def test_after_the_password_the_preview_is_not_limited_instead_of_saying_zero_left(conn, admin):
@@ -594,7 +632,7 @@ def test_keep_forever_reads_without_for(conn, admin):
     result = library.keep(item="m1", duration="forever")
     done = library.keep(item="m1", duration="forever", code=result.structured_content["code"])
 
-    assert _text(done) == "Kept Film 1 forever."
+    assert _text(done).splitlines()[0] == "Kept Film 1 forever."
     assert "for forever" not in _text(library.keep(item="m1", duration="30 days"))
 
 

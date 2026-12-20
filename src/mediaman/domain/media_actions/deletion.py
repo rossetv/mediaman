@@ -739,7 +739,7 @@ def _titles(conn: sqlite3.Connection, ids: list[str]) -> list[dict[str, object]]
             {
                 "name": (row["show_title"] if is_season and row["show_title"] else row["title"]),
                 "year": row["year"],
-                "kind": "show" if is_season else "movie",
+                "kind": "tv" if is_season else "movie",
                 "seasons": [],
             },
         )

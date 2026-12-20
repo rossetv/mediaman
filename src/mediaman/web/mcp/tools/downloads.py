@@ -16,7 +16,7 @@ from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 from mediaman.web.mcp import confirm
 from mediaman.web.mcp.caller import current_caller
-from mediaman.web.mcp.registry import ok, page_of, refusal, tool
+from mediaman.web.mcp.registry import ok, page_of, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.routes._ids import TMDB_ID_MAX
 from mediaman.web.routes.downloads import _ITEM_ACTION_LIMITER
@@ -74,7 +74,7 @@ def queue(page: int = 1, per_page: int = 25) -> CallToolResult:
     ]
     chunk, next_page = page_of(items, page, per_page)
     outage = data["outage"]
-    summary = f"{len(items)} downloads" + (f"; {outage}" if outage else "")
+    summary = plural(len(items), "download") + (f"; {outage}" if outage else "")
     return ok(
         summary,
         {

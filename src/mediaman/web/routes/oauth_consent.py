@@ -19,7 +19,7 @@ from mediaman.domain.auth.middleware import resolve_page_session
 from mediaman.domain.auth.oauth import pending, provider, store
 from mediaman.domain.auth.oauth.pending import Pending
 from mediaman.domain.auth.password_hash import get_user_role
-from mediaman.domain.auth.reauth import verify_reauth_password
+from mediaman.domain.auth.reauth import reauth_window_seconds, verify_reauth_password
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.shared.audit import security_event
@@ -41,8 +41,8 @@ def _render(request: Request, template: str, /, **context: object) -> HTMLRespon
     return templates.TemplateResponse(request, template, context)
 
 
-def _done(request: Request, state: str, *, status: int = 200) -> HTMLResponse:
-    response = _render(request, "oauth_done.html", state=state)
+def _done(request: Request, state: str, *, status: int = 200, **context: object) -> HTMLResponse:
+    response = _render(request, "oauth_done.html", state=state, **context)
     response.status_code = status
     return response
 
@@ -203,4 +203,4 @@ def reauth_submit(
 
     store.grant_reauth(conn, user_id, c)
     security_event(conn, event="reauth.granted", actor=username, ip=ip, detail={"via": "claude"})
-    return _done(request, "reauthed")
+    return _done(request, "reauthed", lift=_wait_text(reauth_window_seconds()))

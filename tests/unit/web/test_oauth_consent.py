@@ -336,6 +336,7 @@ class TestReauth:
         resp = _reauth(admin, connection["public_id"], PASSWORD)
         assert resp.status_code == 200
         assert "Claude can carry on." in resp.text
+        assert "For the next 5 minutes, it can delete past the daily limit." in resp.text
         assert store.reauth_open(conn, connection["user_id"], connection["public_id"])
 
     def test_a_wrong_password_opens_nothing_and_is_a_security_event(self, admin, conn, connection):
