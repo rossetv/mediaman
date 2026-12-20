@@ -17,7 +17,6 @@ import requests
 
 from mediaman.domain.acquisition import _library_hold
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
-from mediaman.shared.deadline import PAGE_SECONDS as PAGE_SECONDS
 from mediaman.shared.deadline import _deadline as _deadline
 from mediaman.shared.deadline import _due as _due
 from mediaman.shared.deadline import _time_left as _time_left
