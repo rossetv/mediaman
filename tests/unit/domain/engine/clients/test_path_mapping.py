@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 
 
@@ -56,3 +58,24 @@ def test_root_prefix_maps_every_absolute_path():
 def test_windows_local_prefix_gets_backslashes():
     m = PathMapper([("/data/tv", "E:\\Media\\TV")])
     assert m.map("/data/tv/Show/ep.mkv") == "E:\\Media\\TV\\Show\\ep.mkv"
+
+
+@pytest.mark.parametrize(
+    "remote",
+    ["/data/tv/../../etc/passwd", "/data/tv/..", "D:\\Downloads\\TV\\..\\..\\x"],
+)
+def test_a_remote_path_with_parent_segments_is_refused(remote):
+    m = PathMapper([("/data/tv", "/mnt/tv"), ("D:\\Downloads\\TV", "/mnt/win")])
+    with pytest.raises(ValueError):
+        m.map(remote)
+
+
+def test_a_posix_name_holding_a_backslash_is_kept_intact():
+    m = PathMapper([("/data/tv", "/mnt/tv")])
+    assert m.map("/data/tv/Show\\Name/ep.mkv") == "/mnt/tv/Show\\Name/ep.mkv"
+    assert m.map("/data/tv/a\\..\\b") == "/mnt/tv/a\\..\\b"
+
+
+def test_a_backslash_prefixed_remote_is_windows_style():
+    m = PathMapper([("\\\\nas\\share", "/mnt/share")])
+    assert m.map("\\\\NAS\\Share\\Show") == "/mnt/share/Show"

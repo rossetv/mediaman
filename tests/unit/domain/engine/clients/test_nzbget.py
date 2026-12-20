@@ -3,10 +3,13 @@ from __future__ import annotations
 import base64
 
 import pytest
+import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadJob,
+    DownloadNoAnswerError,
     DownloadRefusedError,
     JobStatus,
 )
@@ -80,10 +83,45 @@ class TestAdd:
         assert p[8] == "all"
         assert p[9] == [["drone", "abc123"]]
 
-    def test_zero_or_negative_result_is_a_refusal(self, client, rpc):
-        rpc.results["append"] = 0
+    @pytest.mark.parametrize("result", [0, -1, True, "7", None])
+    def test_a_non_positive_or_non_integer_result_is_a_refusal(self, client, rpc, result):
+        rpc.results["append"] = result
         with pytest.raises(DownloadRefusedError):
             client.add_nzb(b"x", "n", "tv", 0, "t")
+
+
+def test_the_password_is_not_in_the_config_repr():
+    assert "hunter2" not in repr(NzbgetConfig("http://nzbget.example.invalid", "user", "hunter2"))
+
+
+class TestAddNoAnswer:
+    def _fail_with(self, client, fake_http, exc):
+        def handler(method, url, **kwargs):
+            raise exc
+
+        fake_http.handler(handler)
+        with pytest.raises(DownloadClientError) as raised:
+            client.add_nzb(b"x", "n", "tv", 0, "t")
+        return raised.value
+
+    def test_a_read_timeout_after_sending_may_have_been_added(self, client, fake_http):
+        err = self._fail_with(client, fake_http, requests.ReadTimeout("slow"))
+        assert isinstance(err, DownloadNoAnswerError)
+
+    def test_a_dropped_connection_after_sending_may_have_been_added(self, client, fake_http):
+        err = self._fail_with(client, fake_http, requests.ConnectionError("reset by peer"))
+        assert isinstance(err, DownloadNoAnswerError)
+
+    def test_a_refused_connection_was_never_sent(self, client, fake_http):
+        refused = requests.ConnectionError(
+            MaxRetryError(None, "/jsonrpc", reason=NewConnectionError(None, "refused"))
+        )
+        err = self._fail_with(client, fake_http, refused)
+        assert not isinstance(err, DownloadNoAnswerError)
+
+    def test_a_connect_timeout_was_never_sent(self, client, fake_http):
+        err = self._fail_with(client, fake_http, requests.ConnectTimeout("no route"))
+        assert not isinstance(err, DownloadNoAnswerError)
 
 
 class TestQueue:
@@ -113,6 +151,16 @@ class TestQueue:
         assert job.tracking_id == "tid9"
         assert job.client_id == "3"
         assert not job.in_history
+
+    def test_paused_bytes_are_not_counted_as_remaining(self, client, rpc):
+        rpc.results["status"] = {"DownloadPaused": False}
+        rpc.results["listgroups"] = [
+            self.group(FileSizeHi=0, FileSizeLo=100, RemainingSizeHi=0, RemainingSizeLo=100)
+            | {"PausedSizeLo": 40}
+        ]
+        (job,) = client.queue()
+        assert job.status is JobStatus.DOWNLOADING
+        assert job.remaining_bytes == 60
 
     def test_group_without_active_downloads_is_queued(self, client, rpc):
         rpc.results["status"] = {"DownloadPaused": False}
@@ -170,6 +218,17 @@ class TestHistory:
         assert job.status is JobStatus.FAILED
         assert not job.our_fault
 
+    def test_space_with_a_move_warning_is_not_our_fault(self, client, rpc):
+        job = one_history(client, rpc, UnpackStatus="SPACE", MoveStatus="FAILURE")
+        assert job.status is JobStatus.WARNING
+        assert not job.our_fault
+
+    @pytest.mark.parametrize("delete_status", ["NONE", "", "MANUAL"])
+    def test_marked_bad_fails_the_job_whatever_the_delete_status(self, client, rpc, delete_status):
+        job = one_history(client, rpc, MarkStatus="BAD", DeleteStatus=delete_status)
+        assert job.status is JobStatus.FAILED
+        assert "marked bad" in job.message
+
     def test_move_failure_is_a_warning(self, client, rpc):
         job = one_history(client, rpc, MoveStatus="FAILURE")
         assert job.status is JobStatus.WARNING
@@ -196,27 +255,25 @@ class TestRemove:
     def job(self, in_history):
         return DownloadJob("5", None, "n", JobStatus.QUEUED, "tv", 1, 1, in_history)
 
-    def test_queued_job_is_final_deleted_with_files(self, client, rpc):
+    def test_queued_job_is_final_deleted_with_the_four_argument_form(self, client, rpc):
         rpc.results["editqueue"] = True
-        client.remove(self.job(False), delete_files=True)
-        assert rpc.params("editqueue") == ["GroupFinalDelete", "", [5]]
+        client.remove(self.job(False))
+        assert rpc.params("editqueue") == ["GroupFinalDelete", 0, "", [5]]
 
-    def test_history_job_is_final_deleted_with_files(self, client, rpc):
+    def test_history_job_is_final_deleted_with_the_four_argument_form(self, client, rpc):
         rpc.results["editqueue"] = True
-        client.remove(self.job(True), delete_files=True)
-        assert rpc.params("editqueue") == ["HistoryFinalDelete", "", [5]]
+        client.remove(self.job(True))
+        assert rpc.params("editqueue") == ["HistoryFinalDelete", 0, "", [5]]
 
-    def test_files_are_kept_when_not_asked_to_delete(self, client, rpc):
+    def test_remove_takes_no_delete_files_option(self, client, rpc):
         rpc.results["editqueue"] = True
-        client.remove(self.job(True), delete_files=False)
-        assert rpc.params("editqueue")[0] == "HistoryDelete"
-        client.remove(self.job(False), delete_files=False)
-        assert rpc.calls[-1][1][0] == "GroupDelete"
+        with pytest.raises(TypeError):
+            client.remove(self.job(True), delete_files=True)  # type: ignore[call-arg]
 
     def test_client_saying_no_is_an_error(self, client, rpc):
         rpc.results["editqueue"] = False
         with pytest.raises(DownloadClientError):
-            client.remove(self.job(True), delete_files=True)
+            client.remove(self.job(True))
 
 
 class TestConfigAndTest:
@@ -241,7 +298,7 @@ class TestConfigAndTest:
         assert client.keep_history_days() == 30
         assert client.version() == "21.1"
 
-    def test_test_rejects_a_client_older_than_12(self, client, rpc):
+    def test_test_rejects_a_client_older_than_16(self, client, rpc):
         rpc.results["version"] = "15.0"
         with pytest.raises(DownloadClientError):
             client.test()

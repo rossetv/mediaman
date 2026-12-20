@@ -12,7 +12,10 @@ warning by a later check, and only NZBGet 16 and newer is supported.
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+import requests
+from urllib3.exceptions import NewConnectionError
 
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 
@@ -20,6 +23,7 @@ from .base import (
     ClientCategory,
     DownloadClientError,
     DownloadJob,
+    DownloadNoAnswerError,
     DownloadRefusedError,
     JobStatus,
 )
@@ -38,7 +42,24 @@ _DELETE_FAILED = ("HEALTH", "DUPE", "SCAN", "COPY", "BAD")
 class NzbgetConfig:
     url: str
     username: str
-    password: str
+    password: str = field(repr=False)
+
+
+def _answer_lost(exc: SafeHTTPError) -> bool:
+    """True when the request was sent but no answer came back: a read timeout or a
+    connection that dropped. A refused or timed-out connect never sent anything."""
+    seen: list[BaseException] = []
+    pending: list[BaseException] = [exc]
+    while pending:
+        e = pending.pop()
+        if e in seen:
+            continue
+        seen.append(e)
+        pending += [x for x in (e.__cause__, e.__context__, getattr(e, "reason", None)) if x]
+        pending += [a for a in e.args if isinstance(a, BaseException)]
+    if any(isinstance(e, requests.ConnectTimeout | NewConnectionError) for e in seen):
+        return False
+    return any(isinstance(e, requests.ReadTimeout | requests.ConnectionError) for e in seen)
 
 
 def _int64(high: object, low: object) -> int:
@@ -70,7 +91,11 @@ class NzbgetClient:
                 max_bytes=_MAX_BYTES,
             )
             data = resp.json()
-        except (SafeHTTPError, ValueError) as exc:
+        except SafeHTTPError as exc:
+            if _answer_lost(exc):
+                raise DownloadNoAnswerError(f"NZBGet call '{method}' got no answer: {exc}") from exc
+            raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
+        except ValueError as exc:
             raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
         if not isinstance(data, dict):
             raise DownloadClientError(f"NZBGet reply for '{method}' is not a JSON object")
@@ -87,6 +112,8 @@ class NzbgetClient:
     def add_nzb(
         self, content: bytes, name: str, category: str, priority: int, tracking_id: str
     ) -> str:
+        """Append the NZB. Never retry this blindly: DownloadNoAnswerError means it may have
+        been added, so look for *tracking_id* in the queue and history first."""
         filename = name if name.lower().endswith(".nzb") else f"{name}.nzb"
         result = self._call(
             "append",
@@ -168,7 +195,7 @@ class NzbgetClient:
         def bad(field: str) -> bool:
             return h.get(field) not in _OK
 
-        if delete_status == "MANUAL":  # marked bad by hand
+        if h.get("MarkStatus") == "BAD":
             failed.append("marked bad")
         if bad("ParStatus"):
             failed.append(f"par {h.get('ParStatus')}")
@@ -191,12 +218,12 @@ class NzbgetClient:
             return JobStatus.WARNING, "; ".join(warned), space and warned == ["disk full"]
         return JobStatus.COMPLETED, "", False
 
-    def remove(self, job: DownloadJob, delete_files: bool) -> None:
-        if job.in_history:
-            command = "HistoryFinalDelete" if delete_files else "HistoryDelete"
-        else:
-            command = "GroupFinalDelete" if delete_files else "GroupDelete"
-        if self._call("editqueue", [command, "", [int(job.client_id)]]) is not True:
+    def remove(self, job: DownloadJob) -> None:
+        """Delete the job from the queue or history. NZBGet's history commands never delete
+        files and a group's file cleanup follows its own setting, so files on disk are the
+        caller's to remove."""
+        command = "HistoryFinalDelete" if job.in_history else "GroupFinalDelete"
+        if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadClientError(f"NZBGet did not run {command}")
 
     def version(self) -> str:

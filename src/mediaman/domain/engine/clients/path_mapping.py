@@ -5,36 +5,45 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-_WINDOWS = re.compile(r"^[A-Za-z]:|\\")
+_WINDOWS = re.compile(r"^(?:[A-Za-z]:|\\)")
 
 
 def _is_windows(path: str) -> bool:
     return bool(_WINDOWS.search(path))
 
 
-def _segments(path: str) -> list[str]:
-    return [s for s in re.split(r"[\\/]+", path) if s]
+def _segments(path: str, windows: bool) -> list[str]:
+    # A backslash separates segments only in a Windows-style path; in a POSIX one it is
+    # part of a name.
+    return [s for s in re.split(r"[\\/]+" if windows else r"/+", path) if s]
 
 
 class PathMapper:
     """Maps remote path prefixes to local ones. Pure: no filesystem access.
 
     A prefix matches whole path segments only, so ``/data/tv`` never matches
-    ``/data/tv2``. Windows-style remote paths (a drive letter or backslashes)
-    match case-insensitively. The longest matching prefix wins; a path that
-    matches none comes back unchanged.
+    ``/data/tv2``. Windows-style remote paths (a drive letter, or a leading backslash)
+    match case-insensitively; only they treat a backslash as a separator. A remote
+    path with ``..`` segments raises ValueError rather than map outside the local
+    root. The longest matching prefix wins; a path that matches none comes back
+    unchanged.
     """
 
     def __init__(self, mappings: Iterable[tuple[str, str]]) -> None:
         self._rules = sorted(
-            ((_segments(remote), _is_windows(remote), local) for remote, local in mappings),
+            (
+                (_segments(remote, _is_windows(remote)), _is_windows(remote), local)
+                for remote, local in mappings
+            ),
             key=lambda rule: len(rule[0]),
             reverse=True,
         )
 
     def map(self, remote_path: str) -> str:
-        parts = _segments(remote_path)
+        if ".." in _segments(remote_path, _is_windows(remote_path)):
+            raise ValueError("remote path has '..' segments")
         for prefix, windows, local in self._rules:
+            parts = _segments(remote_path, windows)
             head = parts[: len(prefix)]
             if windows:
                 same = [p.lower() for p in head] == [p.lower() for p in prefix]

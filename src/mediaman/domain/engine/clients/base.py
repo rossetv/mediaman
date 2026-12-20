@@ -11,6 +11,12 @@ class DownloadClientError(Exception):
     """The client could not be reached, answered badly, or refused a request."""
 
 
+class DownloadNoAnswerError(DownloadClientError):
+    """The request may have reached the client but no answer came back (a read timeout or a
+    dropped connection). An add may have succeeded: check the queue for the tracking id
+    before trying again."""
+
+
 class DownloadRefusedError(DownloadClientError):
     """The client was reachable but would not take the download."""
 
@@ -66,14 +72,24 @@ class DownloadClient(Protocol):
     def add_nzb(
         self, content: bytes, name: str, category: str, priority: int, tracking_id: str
     ) -> str:
-        """Hand an NZB to the client; return its job id. Raises DownloadRefusedError."""
+        """Hand an NZB to the client; return its job id. Raises DownloadRefusedError.
+
+        Raises DownloadNoAnswerError when the NZB may have been added without an answer;
+        the caller must never blindly retry an add, but look for *tracking_id* in the
+        queue and history first. A plain DownloadClientError means nothing was sent.
+        """
         ...
 
     def queue(self) -> list[DownloadJob]: ...
 
     def history(self) -> list[DownloadJob]: ...
 
-    def remove(self, job: DownloadJob, delete_files: bool) -> None: ...
+    def remove(self, job: DownloadJob) -> None:
+        """Delete the job from the client's queue or history.
+
+        Files on disk are the caller's job: the client does not promise to delete them.
+        """
+        ...
 
     def version(self) -> str: ...
 
