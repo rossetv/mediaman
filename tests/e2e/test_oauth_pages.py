@@ -450,6 +450,7 @@ def test_two_connected_apps_are_listed_and_each_is_revoked_with_the_list_ending_
     empty = page.locator(".yo-apps__empty")
     empty.wait_for(state="visible")
     assert "Nothing connected" in empty.inner_text()
+    assert empty.evaluate("e => getComputedStyle(e).borderTopStyle") == "dashed"
     assert _connections_of(app, "sam") == []
     assert not _sideways(page, width)
     section.scroll_into_view_if_needed()
@@ -462,7 +463,9 @@ def test_a_person_with_no_connection_sees_the_empty_note(
 ) -> None:
     page = open_as("jo", width)
     _open_profile(page, app)
-    page.locator(".yo-apps__empty").wait_for(state="visible")
+    empty = page.locator(".yo-apps__empty")
+    empty.wait_for(state="visible")
+    assert empty.evaluate("e => getComputedStyle(e).borderTopStyle") == "dashed"
     assert _revoke_buttons(page).count() == 0
 
 

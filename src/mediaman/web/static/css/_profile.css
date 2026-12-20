@@ -247,7 +247,8 @@
 /* The panel lifts red text to a pink for glass; Revoke sits on the group's own fill, so it keeps the
    page's red (the value of --danger-text outside the panel). */
 .yo-apps .btn--danger { --danger-text: var(--danger-text-flat); }
-.yo-apps__empty { padding: 18px 14px; text-align: left; font-size: 14px; color: var(--t3); }
+/* The same dashed box as the app's other empty states, left-aligned to match the rows. */
+.yo-apps__empty { padding: 18px 14px; text-align: left; font-size: 14px; color: var(--t3); background: var(--s1); border: 1px dashed var(--hair); border-radius: var(--r-lg); }
 /* A finger's 44px, reached past the 32px drawn, so the row keeps its look. */
 @media (pointer: coarse) {
   .nt-wait .yo-link { position: relative; }
