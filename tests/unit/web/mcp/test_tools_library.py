@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from mcp.server.mcpserver.exceptions import ToolError
 
 from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import create_user
@@ -19,7 +18,7 @@ from mediaman.domain.media_actions import deletion
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.format import rk_from_audit_detail
-from mediaman.web.mcp import registry
+from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, library
 from mediaman.web.routes.library_api import _KEEP_LIMITER
@@ -127,6 +126,11 @@ def _exists(conn, media_id: str) -> bool:
     return (
         conn.execute("SELECT 1 FROM media_items WHERE id = ?", (media_id,)).fetchone() is not None
     )
+
+
+def _spent(result) -> bool:
+    """Whether *result* is the plain refusal for a code that is spent, expired or not the caller's."""
+    return result.is_error and _text(result) == confirm.INVALID_CODE
 
 
 def _through_the_server(name, **args):
@@ -295,8 +299,7 @@ def test_keep_forever_keeps_nothing_until_the_code_comes_back(conn, admin):
     second = library.keep(item="m1", duration="forever", code=code)
     assert not second.is_error
     assert conn.execute("SELECT action FROM scheduled_actions").fetchone()[0] == "protected_forever"
-    with pytest.raises(ToolError):
-        library.keep(item="m1", duration="forever", code=code)
+    assert _spent(library.keep(item="m1", duration="forever", code=code))
 
 
 def test_a_keep_forever_code_is_for_the_title_it_was_shown_for(conn, admin):
@@ -353,8 +356,7 @@ def test_the_code_deletes_once_and_is_recorded_through_claude(conn, admin):
     assert done.structured_content["deleted"] == ["m1"] and not _exists(conn, "m1")
     audit = conn.execute("SELECT actor, detail FROM audit_log WHERE action='deleted'").fetchone()
     assert audit["actor"] == "alice" and f"via Claude ({CLIENT})" in audit["detail"]
-    with pytest.raises(ToolError):
-        _delete(conn, radarr, code=code)
+    assert _spent(_delete(conn, radarr, code=code))
 
 
 def test_a_preview_alone_asks_for_nothing_it_does_not_show(conn, admin):
@@ -368,8 +370,7 @@ def test_another_admins_code_does_not_delete(conn, admin):
     create_user(conn, "carol", "correct-password-99", enforce_policy=False, role="admin")
     _, undo = _as(conn, "carol")
     try:
-        with pytest.raises(ToolError):
-            _delete(conn, radarr, code=code)
+        assert _spent(_delete(conn, radarr, code=code))
     finally:
         undo()
     assert _exists(conn, "m1")
@@ -385,8 +386,7 @@ def test_a_code_of_another_connection_of_the_same_user_does_not_delete(conn, adm
     )
     marker = set_caller(elsewhere)
     try:
-        with pytest.raises(ToolError):
-            _delete(conn, radarr, code=code)
+        assert _spent(_delete(conn, radarr, code=code))
     finally:
         reset_caller(marker)
     assert _exists(conn, "m1")
@@ -398,8 +398,7 @@ def test_an_expired_code_does_not_delete(conn, admin):
     conn.execute("UPDATE mcp_confirmations SET expires_at = '2000-01-01T00:00:00+00:00'")
     conn.commit()
 
-    with pytest.raises(ToolError):
-        _delete(conn, radarr, code=code)
+    assert _spent(_delete(conn, radarr, code=code))
     assert _exists(conn, "m1")
 
 
@@ -486,6 +485,117 @@ def test_a_preview_over_the_allowance_gives_the_link_and_no_code(conn, admin):
 
     assert result.is_error and "/oauth/reauth?c=" in _text(result)
     assert conn.execute("SELECT COUNT(*) FROM mcp_confirmations").fetchone()[0] == 0
+
+
+def test_the_preview_names_each_title_and_the_seasons_of_a_show(conn, admin):
+    radarr = _films(conn, 1)
+    for number in (1, 2, 3, 5):
+        insert_media_item(
+            conn,
+            id=f"s{number}",
+            title="Adventure Time",
+            media_type="tv_season",
+            show_title="Adventure Time",
+            season_number=number,
+            show_rating_key="show9",
+            file_size_bytes=10,
+        )
+
+    result = _delete(conn, radarr, items=["m1", "s1", "s2", "s3", "s5"])
+
+    assert "Film 1 (2020) and Adventure Time (seasons 1-3, 5)" in _text(result)
+    assert "freeing" in _text(result)
+
+
+def test_a_long_preview_names_ten_titles_and_counts_the_rest(conn, admin):
+    radarr = _films(conn, 12)
+    assert store.grant_reauth(conn, admin.user_id, admin.public_id)
+
+    text = _text(_delete(conn, radarr, items=[f"m{n}" for n in range(1, 13)]))
+
+    assert "Film 10 (2020)" in text and "Film 11" not in text and "and 2 more" in text
+
+
+def test_a_show_with_more_seasons_than_the_batch_cap_is_one_title_and_previews(conn, admin):
+    radarr = _films(conn, 1)
+    seasons = deletion._DELETE_LIMITER.max_attempts + 2
+    for number in range(1, seasons + 1):
+        insert_media_item(
+            conn,
+            id=f"s{number}",
+            title="Long Show",
+            media_type="tv_season",
+            show_title="Long Show",
+            season_number=number,
+            show_rating_key="show9",
+            file_size_bytes=10,
+        )
+
+    result = _delete(conn, radarr, items=[f"s{n}" for n in range(1, seasons + 1)])
+
+    assert not result.is_error and result.structured_content["code"]
+    assert f"Long Show (seasons 1-{seasons})" in _text(result)
+
+
+def test_a_batch_of_more_titles_than_the_limit_is_still_refused_when_seasons_are_few(conn, admin):
+    per_minute = deletion._DELETE_LIMITER.max_attempts
+    radarr = _films(conn, per_minute + 1)
+
+    result = _delete(conn, radarr, items=[f"m{n}" for n in range(1, per_minute + 2)])
+
+    assert result.is_error and f"at most {per_minute} titles" in _text(result)
+
+
+def test_a_confirmed_batch_says_which_films_went_not_seasons_of_the_first(conn, admin):
+    radarr = _films(conn, 2)
+    code = _delete(conn, radarr, items=["m1", "m2"]).structured_content["code"]
+
+    done = _delete(conn, radarr, code=code)
+
+    assert "Film 1" in _text(done) and "Film 2" in _text(done)
+    assert "seasons of" not in _text(done) and "Sonarr" not in _text(done)
+
+
+def test_the_over_the_limit_refusal_says_how_many_went_and_why_a_password_is_asked(conn, admin):
+    radarr = _films(conn, 1)
+    for _ in range(3):
+        deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
+
+    refused = _delete(conn, radarr, items=["m1"])
+
+    text = _text(refused)
+    assert refused.is_error and "You've deleted 3 titles today through Claude" in text
+    assert f"/oauth/reauth?c={admin.public_id}" in text and "then ask again" in text
+    assert " me " not in f" {text} "
+
+
+def test_after_the_password_the_preview_is_not_limited_instead_of_saying_zero_left(conn, admin):
+    radarr = _films(conn, 1)
+    for _ in range(3):
+        deletion._USER_DELETES_WITHOUT_PASSWORD.reserve("alice")
+    assert store.grant_reauth(conn, admin.user_id, admin.public_id)
+
+    data = _delete(conn, radarr, items=["m1"]).structured_content
+
+    assert data["deletes_left_today"] is None and data["daily_limit_lifted"] is True
+
+
+def test_without_a_password_the_preview_still_counts_what_is_left(conn, admin):
+    radarr = _films(conn, 1)
+
+    data = _delete(conn, radarr, items=["m1"]).structured_content
+
+    assert data["deletes_left_today"] == 3 and data["daily_limit_lifted"] is False
+
+
+def test_keep_forever_reads_without_for(conn, admin):
+    _films(conn, 1)
+
+    result = library.keep(item="m1", duration="forever")
+    done = library.keep(item="m1", duration="forever", code=result.structured_content["code"])
+
+    assert _text(done) == "Kept Film 1 forever."
+    assert "for forever" not in _text(library.keep(item="m1", duration="30 days"))
 
 
 # --- nothing secret ------------------------------------------------------------------------

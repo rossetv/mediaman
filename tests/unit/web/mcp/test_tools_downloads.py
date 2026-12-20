@@ -17,7 +17,7 @@ from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.shared.format import rk_from_audit_detail
 from mediaman.shared.time import now_utc
-from mediaman.web.mcp import registry
+from mediaman.web.mcp import confirm, registry
 from mediaman.web.mcp.tools import _shared, downloads
 from mediaman.web.routes.downloads import _ITEM_ACTION_LIMITER
 from tests.unit.web.mcp.conftest import BASE, connect
@@ -255,6 +255,7 @@ def test_a_code_cancels_once(conn, client):
         call(client, token, "cancel_download", code=code)
         again = call(client, token, "cancel_download", code=code)
     assert again["isError"] is True
+    assert again["content"][0]["text"] == confirm.INVALID_CODE
     assert abandon.call_count == 1
 
 

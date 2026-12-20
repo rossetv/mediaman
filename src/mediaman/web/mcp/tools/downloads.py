@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult
 from pydantic import Field
 
@@ -129,7 +130,10 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
                 "with this code.",
                 {"preview": preview, "code": new_code},
             )
-        pending = confirm.confirm(_CANCEL, code)
+        try:
+            pending = confirm.confirm(_CANCEL, code)
+        except ToolError as spent:
+            return refusal(str(spent))
         if (limited := _shared.over_limit(_ITEM_ACTION_LIMITER)) is not None:
             return limited
         # The code is spent only once the cancel has passed every check that can refuse it.
@@ -144,6 +148,8 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
             before=pending.take,
         )
         title = pending.payload["title"]
+    except ToolError as spent:
+        return refusal(str(spent))
     except JobError as exc:
         if exc.code == "changed":
             return refusal("That download has changed since the preview. Preview it again.")

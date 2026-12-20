@@ -8,6 +8,7 @@ import sqlite3
 from datetime import date
 from typing import Annotated, Any, Literal
 
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult
 from pydantic import Field
 
@@ -50,10 +51,14 @@ def _reauth_link(caller: McpCaller) -> str:
     return f"{configured_base()}/oauth/reauth?c={caller.public_id}"
 
 
-def _reauth_needed(caller: McpCaller) -> CallToolResult:
+def _reauth_needed(caller: McpCaller, extra: dict[str, object]) -> CallToolResult:
+    left = extra.get("allowance_left")
+    cap = deletion._USER_DELETES_WITHOUT_PASSWORD.max_attempts
+    used = cap - left if isinstance(left, int) else cap
     return refusal(
-        "Re-enter your password at this link to let Claude delete more today, then ask me "
-        f"again: {_reauth_link(caller)}"
+        f"You've deleted {used} title{'s' if used != 1 else ''} today through Claude, and "
+        f"mediaman lets it delete {cap} without your password again. Re-enter your password at "
+        f"this link to go on, then ask again: {_reauth_link(caller)}"
     )
 
 
@@ -62,7 +67,7 @@ _GONE = "A title in that preview is no longer in the library. Preview it again."
 
 def _delete_refusal(refused: DeleteRefused) -> CallToolResult:
     if refused.error == "reauth_required":
-        return _reauth_needed(current_caller())
+        return _reauth_needed(current_caller(), refused.extra)
     if refused.error == "forbidden" and refused.message is None:
         return refusal(
             "No such title in the library. Use the item ids from library_list, "
@@ -268,6 +273,7 @@ def keep(
             return refusal(_GONE)
         return refusal("No such title in the library. Use an item id from library_list.")
     name = f"{shown['title']}" + (f" season {shown['season']}" if "season" in shown else "")
+    until = "forever" if duration == "forever" else f"for {duration}"
     read = fetch_keep(conn, item)
     shortens = duration != "forever" and read is not None and read.action == "protected_forever"
     try:
@@ -278,7 +284,7 @@ def keep(
                     _KEEP, {"item": item, "duration": duration}, state, conn=conn
                 )
                 question = (
-                    f"Keep {name} for {duration}, ending its keep forever?"
+                    f"Keep {name} {until}, ending its keep forever?"
                     if shortens
                     else f"Keep {name} forever?"
                 )
@@ -286,14 +292,20 @@ def keep(
                     f"{question} Get a clear yes from the user, then call again with this code.",
                     {"preview": shown, "duration": duration, "code": new_code},
                 )
-            pending = confirm.confirm(_KEEP, code, conn=conn)
+            try:
+                pending = confirm.confirm(_KEEP, code, conn=conn)
+            except ToolError as spent:
+                return refusal(str(spent))
             if pending.payload.get("item") != item or pending.payload.get("duration") != duration:
                 return refusal("That code is for another keep. Preview this one again.")
             if pending.digest != state:
                 return refusal("That title has changed since the preview. Preview it again.")
             if (limited := _shared.over_limit(_KEEP_LIMITER)) is not None:
                 return limited
-            pending.take()
+            try:
+                pending.take()
+            except ToolError as spent:
+                return refusal(str(spent))
         elif (limited := _shared.over_limit(_KEEP_LIMITER)) is not None:
             return limited
         done = keep_item(
@@ -312,13 +324,49 @@ def keep(
         " It was already being deleted, so its files may be gone." if done.deletion_running else ""
     )
     return ok(
-        f"Kept {name} for {duration}.{note}",
+        f"Kept {name} {until}.{note}",
         {"item": shown, "duration": duration, "ends": done.execute_at},
     )
 
 
+_NAMED_MAX = 10
+
+
+def _seasons_text(seasons: list[int]) -> str:
+    """Seasons as a person reads them: 1-3, 5."""
+    runs: list[list[int]] = []
+    for number in sorted(seasons):
+        if runs and number == runs[-1][-1] + 1:
+            runs[-1].append(number)
+        else:
+            runs.append([number])
+    parts = [
+        f"{run[0]}-{run[-1]}" if len(run) > 2 else ", ".join(str(n) for n in run) for run in runs
+    ]
+    return ("season " if len(seasons) == 1 else "seasons ") + ", ".join(parts)
+
+
+def _named(title: dict[str, Any]) -> str:
+    """A title as the preview names it: a film with its year, a show with the seasons that go."""
+    year = f"{title['year']}" if title.get("year") else ""
+    if title["kind"] != "show":
+        return f"{title['name']} ({year})" if year else str(title["name"])
+    seasons = title["seasons"]
+    inside = ", ".join(part for part in (year, _seasons_text(seasons) if seasons else "") if part)
+    return f"{title['name']} ({inside})" if inside else str(title["name"])
+
+
+def _names(titles: list[dict[str, Any]]) -> str:
+    """Up to ten titles by name, then how many more."""
+    named = [_named(t) for t in titles[:_NAMED_MAX]]
+    if len(titles) > _NAMED_MAX:
+        named.append(f"and {len(titles) - _NAMED_MAX} more")
+        return ", ".join(named)
+    return ", ".join(named[:-1]) + f" and {named[-1]}" if len(named) > 1 else named[0]
+
+
 def _delete_preview(
-    conn: sqlite3.Connection, caller: McpCaller, ids: list[str]
+    conn: sqlite3.Connection, caller: McpCaller, ids: list[str], reauthed: bool
 ) -> deletion.DeletePreview:
     return deletion.delete_preview(
         conn,
@@ -326,7 +374,7 @@ def _delete_preview(
         [],
         user=caller.username,
         role=caller.role,
-        reauthed=store.reauth_open(conn, caller.user_id, caller.public_id),
+        reauthed=reauthed,
         secret_key=_shared.config().secret_key,
         per_user=True,
         batch=True,
@@ -364,11 +412,13 @@ def _preview_delete(
         return refusal("Say which titles to delete: item ids from library_list.")
     ids = list(dict.fromkeys(items))
     per_minute = deletion._DELETE_LIMITER.max_attempts
-    if len(ids) > per_minute:
+    # The limiter counts titles, and a show's seasons are one.
+    if len(deletion._title_groups(conn, ids)) > per_minute:
         return refusal(
             f"Delete at most {per_minute} titles at a time; split the rest into another go."
         )
-    preview = _delete_preview(conn, caller, ids)
+    reauthed = store.reauth_open(conn, caller.user_id, caller.public_id)
+    preview = _delete_preview(conn, caller, ids, reauthed)
     data: dict[str, Any] = {
         "items": list(preview.ids),
         "titles": preview.titles,
@@ -378,7 +428,9 @@ def _preview_delete(
         "playing_now": preview.playing_now,
         "plex_unreadable": preview.plex_unreadable,
         "deletion_running": preview.deletion_running,
-        "deletes_left_today": preview.allowance_left,
+        # A recent password lifts the daily count, whatever the count says.
+        "deletes_left_today": None if reauthed else preview.allowance_left,
+        "daily_limit_lifted": reauthed,
     }
     if preview.kept:
         return ok("Not deleted: a title here is kept. Remove its keep first.", data)
@@ -405,9 +457,8 @@ def _preview_delete(
         preview.digest,
         conn=conn,
     )
-    count = len(preview.titles)
     return ok(
-        f"Delete {count} title{'s' if count != 1 else ''}, freeing "
+        f"Delete {_names(preview.titles)}, freeing "
         f"{format_bytes(preview.bytes_freed)}? Get a clear yes from the user, then call again "
         "with this code.",
         {**data, "code": new_code},
@@ -415,11 +466,15 @@ def _preview_delete(
 
 
 def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> CallToolResult:
-    pending = confirm.confirm(_DELETE, code, conn=conn)
+    try:
+        pending = confirm.confirm(_DELETE, code, conn=conn)
+    except ToolError as spent:
+        return refusal(str(spent))
     ids = [str(each) for each in pending.payload["ids"]]
+    reauthed = store.reauth_open(conn, caller.user_id, caller.public_id)
     # A refusal here, for a password, a changed state or a limit, leaves the code unspent.
     try:
-        again = _delete_preview(conn, caller, ids)
+        again = _delete_preview(conn, caller, ids, reauthed)
     except DeleteRefused as refused:
         if refused.error == "forbidden" and refused.message is None:
             return refusal(_GONE)
@@ -440,19 +495,22 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
         )
     if _DELETE_LIMITER.remaining(caller.username) < len(again.titles):
         return refusal(wait_words(_DELETE_LIMITER, caller.username))
-    result = deletion.delete_confirm(
-        conn,
-        DeletePlan(ids=tuple(ids), digest=pending.digest),
-        user=caller.username,
-        role=caller.role,
-        via=_shared.via(),
-        reauthed=store.reauth_open(conn, caller.user_id, caller.public_id),
-        even_if_playing=bool(yes_for) or yes_unreadable,
-        secret_key=_shared.config().secret_key,
-        per_user=True,
-        batch=True,
-        before=pending.take,
-    )
+    try:
+        result = deletion.delete_confirm(
+            conn,
+            DeletePlan(ids=tuple(ids), digest=pending.digest),
+            user=caller.username,
+            role=caller.role,
+            via=_shared.via(),
+            reauthed=reauthed,
+            even_if_playing=bool(yes_for) or yes_unreadable,
+            secret_key=_shared.config().secret_key,
+            per_user=True,
+            batch=True,
+            before=pending.take,
+        )
+    except ToolError as spent:
+        return refusal(str(spent))
     return ok(result.message, {"deleted": result.ids})
 
 
