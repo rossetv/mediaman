@@ -543,10 +543,12 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         episodes = _numbers(groups["eps"])[0] if groups.get("eps") else []
         if groups.get("rep"):
             episodes = [int(n) for n in _REPEATED_EPISODE.findall(groups["rep"])]
-            # Sonarr refuses a name whose first episode is above its last, and one that
-            # runs across seasons ("S01E10-S02E01"): the next pattern gets a try.
+            # A chain that runs backwards or across seasons ("S01E10-S02E01") is a pack of
+            # several episodes: refuse it. Sonarr lets the next pattern read it as one
+            # episode, which files a multi-episode release in the wrong place; a missed
+            # release costs less.
             if episodes[0] > episodes[-1] or len(set(_REPEATED_SEASON.findall(groups["rep"]))) > 1:
-                continue
+                return _unparsed()
             # "S01E01-S01E03" spans the episodes between its ends, as Sonarr reads it.
             if len(episodes) > 1 and 0 < episodes[-1] - episodes[0] < 100:
                 episodes = list(range(episodes[0], episodes[-1] + 1))

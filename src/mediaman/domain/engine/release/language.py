@@ -84,12 +84,43 @@ _EPISODE_TITLE_END = re.compile(
     r"|hdtv|pdtv|sdtv|bluray|bdrip|brrip|dvdrip|dvd|hdrip|remux|x26[45]|h26[45]|hevc|avc|xvid"
 )
 
-_TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
+_TOKEN = re.compile(r"[a-z0-9]+")
+
+# Words that are release tags, never part of an episode title. When one follows a language
+# tag, the language is audio.
+_TECHNICAL_WORDS = frozenset(
+    {
+        # audio
+        "ac3", "ac3d", "aac", "dts", "dd", "ddp", "eac3", "truehd", "atmos", "flac", "opus",
+        "mp3", "ws", "dubbed", "dub", "dual", "audio", "dl", "multi",
+        # picture
+        "hdr", "hdr10", "hdr10plus", "hlg", "dv", "dovi", "sdr", "uhd", "fhd", "hd", "sd",
+        "10bit", "8bit", "hq", "hybrid", "imax", "ntsc", "pal",
+        # streaming services
+        "nf", "amzn", "dsnp", "hmax", "atvp", "hulu", "pcok", "pmtp", "it", "max", "cr",
+        # release flags
+        "proper", "repack", "rerip", "internal", "real", "complete", "extended", "uncut",
+        "remastered", "limited", "retail", "readnfo", "nfofix", "dirfix", "subforced",
+        "sample", "web", "webdl", "webrip", "hdtv", "bluray", "bdrip", "dvdrip", "remux",
+    }
+)  # fmt: skip
 
 
 def _is_dual_tag(tokens: list[str], i: int) -> bool:
     nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
     return tokens[i] == _DUAL and (nxt == "audio" or nxt in _CODE_BY_TOKEN)
+
+
+def _is_plain_word(token: str) -> bool:
+    """An ordinary word: letters only, and neither a language, a subtitle tag nor a release tag."""
+    return (
+        token.isalpha()
+        and token.isascii()
+        and token not in _CODE_BY_TOKEN
+        and token not in _MULTI_WORDS
+        and token not in _SUBTITLE_WORDS
+        and token not in _TECHNICAL_WORDS
+    )
 
 
 def _episode_title_span(tokens: list[str]) -> tuple[int, int]:
@@ -113,21 +144,24 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
     A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
     A lone German tag with ``DL`` adds ``"unknown"``: the original audio is on the release too.
-    Between an episode marker and the first technical tag a language counts only when it
-    ends that stretch (``S01E04.GERMAN.1080p``), not inside an episode title.
+    Between an episode marker and the first technical tag a language word is read as part of
+    an episode title only when an ordinary word follows it, and that word is neither the
+    last nor the group (``S01E04.Japanese.Week.1080p``). When unsure it counts: a wrong
+    count refuses a good release, a missed dub grabs the wrong one.
     Only the text from ``title_end`` on is read, so a title such as "Quiet Chi Orchard"
     is not taken for a language; 0 reads the whole name. A name over 512 characters is
     refused as untrusted and gives ``["unknown"]``.
     """
     if len(name) > _MAX_NAME_LENGTH:
         return [UNKNOWN]
-    tokens = [t for t in _TOKEN_SPLIT.split(name[title_end:].lower()) if t]
+    text = name[title_end:].lower()
+    matches = list(_TOKEN.finditer(text))
+    raw = [m.group() for m in matches]
     # "dual" is a tag only before an audio word: rewrite it to a multi word, drop it otherwise.
-    tokens = [
-        "dualaudio" if _is_dual_tag(tokens, i) else t
-        for i, t in enumerate(tokens)
-        if t != _DUAL or _is_dual_tag(tokens, i)
-    ]
+    keep = [i for i, t in enumerate(raw) if t != _DUAL or _is_dual_tag(raw, i)]
+    tokens = ["dualaudio" if raw[i] == _DUAL else raw[i] for i in keep]
+    # A token written after a hyphen is the release group, not a word of an episode title.
+    after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
     title_start, title_stop = _episode_title_span(tokens)
     found: list[str] = []
     i = 0
@@ -146,7 +180,13 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
             and tokens[end] in _SUBTITLE_WORDS
             and not (end + 1 < len(tokens) and tokens[end + 1] in _CODE_BY_TOKEN)
         )
-        in_episode_title = title_start <= i and end < title_stop
+        in_episode_title = (
+            title_start <= i
+            and end < title_stop
+            and end < len(tokens) - 1
+            and not after_hyphen[end]
+            and _is_plain_word(tokens[end])
+        )
         if not is_subs and not in_episode_title:
             for token in tokens[i:end]:
                 if token in _SUBTITLE_ONLY:

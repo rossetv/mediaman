@@ -325,12 +325,13 @@ def test_a_number_after_the_season_that_is_not_a_year_is_not_a_pack():
         "Quiet.Orchard.S01E03-S01E01.720p-GRP",
         "Quiet.Orchard.S01E10-S02E01.720p-GRP",
         "Quiet.Orchard.1x03-1x01.720p-GRP",
+        "Quiet.Orchard.S01E01-S02E05.720p-GRP",
     ],
 )
-def test_reversed_and_cross_season_chains_are_not_read_as_that_range(name):
+def test_reversed_and_cross_season_chains_are_refused(name):
     p = parse_series(name)
-    assert p.episodes in ((), (3,), (10,))
-    assert len(p.seasons) <= 1
+    assert p.unparsed is True
+    assert (p.title, p.seasons, p.episodes) == ("", (), ())
 
 
 def test_a_repeated_chain_fills_the_range_only_under_a_hundred_episodes_apart():

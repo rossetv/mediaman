@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from mediaman.domain.engine.release.entities import unescape_entities
 from mediaman.domain.engine.release.language import parse_languages
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, parse_movie
-from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
+from mediaman.domain.engine.release.parse_tv import MAX_NAME_LENGTH, ParsedSeries, parse_series
 from mediaman.domain.engine.release.quality import Kind, Quality, Revision
 from mediaman.domain.engine.release.quality_parse import parse_quality
 
@@ -53,7 +53,9 @@ def _title_end(name: str, title: str) -> int:
 
 
 def parse_release(name: str, kind: Kind, series_type: str = "standard") -> ParsedRelease:
-    name = unescape_entities(name)
+    # Over the cap the parsers refuse the name; decoding it first would only cost time.
+    if len(name) <= MAX_NAME_LENGTH:
+        name = unescape_entities(name)
     if kind == "anime":  # type: ignore[comparison-overlap]
         kind, series_type = "tv", "anime"
     quality = parse_quality(name, kind)

@@ -138,3 +138,43 @@ def test_a_language_word_inside_an_episode_title_is_not_audio(
     name: str, expected: list[str]
 ) -> None:
     assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Made.Up.Show.S01E01.GERMAN.AC3.DL.1080p.WEB.x264-GRP", ["de", UNKNOWN]),
+        ("Made.Up.Show.S01E01.GERMAN.DUBBED.720p.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.AC3.WS.DVDRip.XviD-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.FRENCH.AC3.HDTV.x264-GRP", ["fr"]),
+        ("Made.Up.Show.S01E01.ITA.ENG.AC3.1080p.WEB-DL-GRP", ["it", "en"]),
+        ("Made.Up.Show.S01E01.GERMAN-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.AAC.1080p.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.DTS.1080p.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.DD5.1.1080p.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.HDR.1080p.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.UHD.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.10bit.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.NF.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.AMZN.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.READNFO.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.SUBFORCED.WEB-GRP", ["de"]),
+        ("Made.Up.Show.S01E01.GERMAN.ENGLISH.1080p.WEB-GRP", ["de", "en"]),
+    ],
+)
+def test_a_language_tag_followed_by_any_release_tag_is_still_audio(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Made.Up.Show.S01E01.Japanese.Week.1080p.WEB-GRP",
+        "Made.Up.Show.S01E01.The.German.Job.720p.WEB-GRP",
+    ],
+)
+def test_a_language_word_before_an_ordinary_word_stays_an_episode_title(name: str) -> None:
+    assert parse_languages(name) == [UNKNOWN]

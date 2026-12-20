@@ -174,6 +174,6 @@ def test_a_title_with_an_abbreviation_has_no_double_space():
 
 def test_html_entities_in_a_movie_title_are_decoded():
     assert (
-        parse_movie("Fake Tom &amp;amp; Jerry 2020 1080p BluRay x264-GRP").title
-        == "Fake Tom & Jerry"
+        parse_movie("Made Up Tom &amp;amp; Jerry 2020 1080p BluRay x264-GRP").title
+        == "Made Up Tom & Jerry"
     )

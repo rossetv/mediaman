@@ -52,3 +52,13 @@ def test_kind_anime_is_read_as_tv_of_the_anime_series_type():
 def test_entities_are_decoded_before_the_title_is_skipped_for_languages():
     parsed = parse_release("Quiet.Orchard.&amp;.Brook.S02E09.1080p.WEB-DL.GERMAN-GRP", "tv")
     assert (parsed.title, parsed.languages) == ("Quiet Orchard & Brook", ["de"])
+
+
+def test_the_parsed_name_is_the_decoded_name():
+    parsed = parse_release("Quiet.Orchard.&amp;.Brook.S02E09.1080p-GRP", "tv")
+    assert parsed.name == "Quiet.Orchard.&.Brook.S02E09.1080p-GRP"
+
+
+def test_a_name_over_the_length_cap_is_not_decoded():
+    name = "Quiet.Orchard.&amp;." + "x" * 600 + ".S02E09.1080p-GRP"
+    assert parse_release(name, "tv").name == name
