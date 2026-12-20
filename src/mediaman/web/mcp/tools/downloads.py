@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from mcp_types import CallToolResult
-from pydantic import Field, ValidationError
+from pydantic import Field
 
-from mediaman.config import load_config
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions.jobs import JobError
@@ -17,17 +16,11 @@ from mediaman.shared.time import now_utc
 from mediaman.web.mcp import confirm
 from mediaman.web.mcp.caller import current_caller
 from mediaman.web.mcp.registry import ok, page_of, refusal, tool
+from mediaman.web.mcp.tools import _shared
 from mediaman.web.routes._ids import TMDB_ID_MAX
+from mediaman.web.routes.downloads import _ITEM_ACTION_LIMITER
 
 _CANCEL = "cancel_download"
-
-
-def _via() -> str:
-    return f"Claude ({current_caller().client_name})"
-
-
-def _secret_key() -> str:
-    return load_config().secret_key
 
 
 @tool(role="any", twin="POST /api/search/download")
@@ -47,10 +40,7 @@ def request(
     caller = current_caller()
     if kind == "movie" and seasons:
         return refusal("Seasons only apply to shows. Ask again without seasons.")
-    try:
-        picks = SeasonPicks(monitored_seasons=seasons, search_seasons=seasons)
-    except ValidationError:
-        return refusal("Those seasons cannot be used. Give season numbers, or leave them out.")
+    picks = SeasonPicks(monitored_seasons=seasons, search_seasons=seasons)
     clean = media_requests.sanitise_title(title)
     if not clean:
         return refusal("A title is needed to ask for it.")
@@ -60,9 +50,9 @@ def request(
         tmdb_id=tmdb_id,
         seasons=picks,
         user=caller.username,
-        via=_via(),
+        via=_shared.via(),
         title=clean,
-        secret_key=_secret_key(),
+        secret_key=_shared.config().secret_key,
     )
     data = {"outcome": result.outcome, "kind": kind, "tmdb_id": tmdb_id, "title": clean}
     if result.ok or result.outcome == "already_there":
@@ -76,7 +66,7 @@ def queue(page: int = 1, per_page: int = 25) -> CallToolResult:
     ready yet". An admin sees every download, each with a job_ref for cancel_download and
     retry_download; anyone else sees only their own, with no job_ref."""
     caller = current_caller()
-    data = jobs.queue(get_db(), _secret_key(), user=caller.username, role=caller.role)
+    data = jobs.queue(get_db(), _shared.config().secret_key, user=caller.username, role=caller.role)
     items: list[dict[str, Any]] = [
         {k: v for k, v in item.items() if not (k == "job_ref" and v is None)}
         for item in data["items"]  # type: ignore[attr-defined]
@@ -97,7 +87,7 @@ def coming_up(page: int = 1, per_page: int = 25) -> CallToolResult:
     caller = current_caller()
     rows = jobs.coming_up(
         get_db(),
-        _secret_key(),
+        _shared.config().secret_key,
         user=caller.username,
         role=caller.role,
         today=now_utc().date(),
@@ -113,7 +103,7 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
     user and get a clear yes in the chat; only then call again with the code (and no job_ref)."""
     caller = current_caller()
     conn = get_db()
-    secret_key = _secret_key()
+    secret_key = _shared.config().secret_key
     try:
         if code is None:
             if not job_ref:
@@ -135,6 +125,8 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
         )
         if again["digest"] != pending.digest:
             return refusal("That download has changed since the preview. Preview it again.")
+        if (limited := _shared.over_limit(_ITEM_ACTION_LIMITER)) is not None:
+            return limited
         pending.take()
         done = jobs.cancel(
             conn,
@@ -142,7 +134,7 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
             stored_ref,
             user=caller.username,
             role=caller.role,
-            via=_via(),
+            via=_shared.via(),
             digest=str(again["digest"]),
         )
     except JobError as exc:
@@ -155,14 +147,16 @@ def retry_download(job_ref: str) -> CallToolResult:
     """Try a stuck download again, or resume a paused one (admin). Use the job_ref from the
     queue."""
     caller = current_caller()
+    if (limited := _shared.over_limit(_ITEM_ACTION_LIMITER)) is not None:
+        return limited
     try:
         done = jobs.retry(
             get_db(),
             job_ref,
             user=caller.username,
             role=caller.role,
-            via=_via(),
-            secret_key=_secret_key(),
+            via=_shared.via(),
+            secret_key=_shared.config().secret_key,
         )
     except JobError as exc:
         return refusal(exc.message)

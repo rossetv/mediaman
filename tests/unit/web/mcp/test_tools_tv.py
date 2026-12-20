@@ -9,12 +9,11 @@ import json
 
 import pytest
 
-from mediaman.web.mcp import registry
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
+from mediaman.web.mcp.tools import _shared
 from mediaman.web.mcp.tools import tv as tools
 from mediaman.web.repository import tv as repo
 from mediaman.web.routes import tv as tv_routes
-from tests.unit.web.mcp.twins import TWINS
 from tests.unit.web.test_tv import (  # noqa: F401
     Tv,
     _restart,
@@ -34,7 +33,7 @@ from tests.unit.web.test_tv import (  # noqa: F401
 @pytest.fixture(autouse=True)
 def _tools(monkeypatch, app):
     """The tool module registers its tools on import; the test's registry starts empty."""
-    monkeypatch.setattr(tools, "_config", lambda: app.state.config)
+    monkeypatch.setattr(_shared, "config", lambda: app.state.config)
     token = None
 
     def as_user(name):
@@ -122,18 +121,18 @@ def test_another_users_tv_is_never_matched_or_mentioned(conn, tv, home, amy, bob
     conn.execute("UPDATE tvs SET name = 'Garage Cinema' WHERE id = ?", (home,))
     conn.commit()
     as_user("bob")
-    refused = tools.play_on_tv("garage cinema", "101")
+    refused = tools.play_on_tv("101", "garage cinema")
     assert refused.is_error
     assert "Garage" not in _text(refused)
     assert "no TVs" in _text(refused)
-    controlled = tools.tv_control("garage", "pause")
+    controlled = tools.tv_control("pause", "garage")
     assert controlled.is_error and "Garage" not in _text(controlled)
 
 
 def test_a_play_starts_records_history_and_leaks_no_url(conn, tv, home, plex, amy, as_user):
     _library(conn, "101", "Sample Film")
     as_user("amy")
-    result = tools.play_on_tv("tv", "101")
+    result = tools.play_on_tv("101", "tv")
     assert not result.is_error
     assert result.structured_content["title"] == "Sample Film"
     blob = json.dumps(result.structured_content) + _text(result)
@@ -152,7 +151,7 @@ def test_a_play_started_here_is_picked_up_after_a_restart(
 ):
     _library(conn, "101", "Sample Film")
     as_user("amy")
-    tools.play_on_tv("tv", "101")
+    tools.play_on_tv("101", "tv")
     lost = tv.poll("playing", 900, 700)["play"]["play_id"]
     _restart(monkeypatch, plex, clock)
     assert tv.poll()["play"] is None
@@ -164,9 +163,9 @@ def test_a_title_not_in_the_library_says_so_and_suggests_a_request(conn, tv, hom
     for key in ("999", "301"):
         if key == "301":
             _library(conn, "301", "Elsewhere")
-        refused = tools.play_on_tv("tv", key)
+        refused = tools.play_on_tv(key, "tv")
         assert refused.is_error
-        assert "request" in _text(refused)
+        assert "`request`" in _text(refused)
     assert conn.execute("SELECT 1 FROM audit_log WHERE action = 'sec:mcp.play'").fetchone() is None
 
 
@@ -184,27 +183,59 @@ def test_a_show_plays_what_is_next_or_the_episode_asked_for(
     monkeypatch.setattr(control, "_title_key", picked)
     _library(conn, "s1", "Season 1", "tv_season", show_key="9", show_title="Orchard")
     as_user("amy")
-    result = tools.play_on_tv("tv", "s1")
+    result = tools.play_on_tv("s1", "tv")
     assert not result.is_error, _text(result)
     assert "Orchard" in _text(result)
-    tools.play_on_tv("tv", "s1", season=2, episode=2)
+    tools.play_on_tv("s1", "tv", season=2, episode=2)
     assert asked == [("9", None, None, True), ("9", 2, 2, False)]
-    assert tools.play_on_tv("tv", "s1", episode=2).is_error
+    assert tools.play_on_tv("s1", "tv", episode=2).is_error
 
 
 def test_control_reaches_the_named_tv(conn, tv, home, plex, amy, as_user):
     _library(conn, "101", "Sample Film")
     as_user("amy")
-    tools.play_on_tv("tv", "101")
+    tools.play_on_tv("101", "tv")
     tv.poll("playing", 10, 10)
-    result = tools.tv_control("tv", "pause")
+    result = tools.tv_control("pause", "tv")
     assert not result.is_error
     assert [c["kind"] for c in tv.poll()["commands"]] == ["pause"]
-    tools.tv_control("tv", "resume")
+    tools.tv_control("resume", "tv")
     assert [c["kind"] for c in tv.poll()["commands"]] == ["play"]
 
 
-def test_the_twin_map_names_every_tool():
-    assert set(TWINS) >= {"my_tvs", "play_on_tv", "tv_control"}
-    assert TWINS["play_on_tv"] == "POST /api/tvs/{tv_id}/play"
-    assert registry.NOT_ALLOWED
+def test_a_film_is_refused_a_season_or_episode_and_nothing_starts(
+    conn, tv, home, plex, amy, as_user
+):
+    _library(conn, "101", "Sample Film")
+    as_user("amy")
+    for extra in ({"season": 1}, {"episode": 2}, {"season": 1, "episode": 2}):
+        refused = tools.play_on_tv("101", "tv", **extra)
+        assert refused.is_error and "film" in _text(refused)
+    assert conn.execute("SELECT 1 FROM audit_log WHERE action = 'sec:mcp.play'").fetchone() is None
+
+
+def test_two_tvs_of_one_name_are_told_apart_by_tv_id(conn, app, tv, plex, amy, as_user):
+    first = tv.pair(amy)
+    other = Tv(app)
+    second = other.pair(amy)
+    conn.execute("UPDATE tvs SET name = 'Living Room'")
+    conn.commit()
+    as_user("amy")
+
+    asked = tools.tv_control("pause", "living room")
+    assert asked.is_error and f"tv_id {first}" in _text(asked) and f"tv_id {second}" in _text(asked)
+
+    _library(conn, "101", "Sample Film")
+    assert not tools.play_on_tv("101", tv_id=second).is_error
+    other.poll("playing", 10, 10)
+    done = tools.tv_control("pause", tv_id=second)
+    assert not done.is_error and done.structured_content["tv_id"] == second
+    assert [c["kind"] for c in other.poll()["commands"]] == ["pause"]
+    assert tv.poll()["commands"] == []
+
+
+def test_a_tv_id_of_another_users_tv_is_not_found_and_not_named(conn, tv, home, amy, bob, as_user):
+    as_user("bob")
+    refused = tools.tv_control("pause", tv_id=home)
+    assert refused.is_error and str(home) not in _text(refused)
+    assert tools.play_on_tv("101", tv_id=home).is_error

@@ -2,26 +2,30 @@
 
 from __future__ import annotations
 
-import functools
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp_types import CallToolResult
+from pydantic import Field
 
-from mediaman.config import Config, load_config
 from mediaman.domain.tv import control
 from mediaman.platform.db import get_db
 from mediaman.web.mcp.audit import mcp_play_event
 from mediaman.web.mcp.caller import current_caller
 from mediaman.web.mcp.registry import ok, refusal, tool
+from mediaman.web.mcp.tools import _shared
 
 _ACTIONS = {"pause": "pause", "resume": "play", "stop": "stop", "next": "next"}
 
 _NOT_ALLOWED_HINT = "ask the person to try again from the TV's remote in mediaman"
 
+_NOT_IN_LIBRARY = (
+    "That title is not in the library. Use the `request` tool to ask for it, "
+    "then play it once it has arrived."
+)
 
-@functools.cache
-def _config() -> Config:
-    return load_config()
+TvId = Annotated[
+    int | None, Field(ge=1, description="The TV's tv_id from my_tvs, for two TVs of one name.")
+]
 
 
 def _summary(held: dict[str, Any]) -> dict[str, Any]:
@@ -38,19 +42,25 @@ def _summary(held: dict[str, Any]) -> dict[str, Any]:
 
 
 def _names(tvs: list[dict[str, Any]]) -> str:
-    return ", ".join(t["name"] for t in tvs) or "none paired"
+    return ", ".join(f"{t['name']} (tv_id {t['id']})" for t in tvs) or "none paired"
 
 
-def _own(name: str | None, tvs: list[dict[str, Any]]) -> dict[str, Any] | CallToolResult:
-    """The caller's TV that *name* means, or the refusal that says which names there are.
+def _own(
+    name: str | None, tvs: list[dict[str, Any]], tv_id: int | None = None
+) -> dict[str, Any] | CallToolResult:
+    """The caller's TV that *tv_id*, or else *name*, means, or the refusal that says which there are.
 
-    An exact name, ignoring case, wins; otherwise a part of exactly one name. Only the caller's
-    own TVs are looked at, so nothing tells of a TV that is someone else's.
+    A tv_id is exact. A name matches exactly, ignoring case, or else as a part of exactly one
+    name. Only the caller's own TVs are looked at, so nothing tells of a TV that is someone else's.
     """
+    if tv_id is not None:
+        found = [t for t in tvs if t["id"] == tv_id]
+        if found:
+            return found[0]
     asked = (name or "").strip().casefold()
-    if not asked and len(tvs) == 1:
+    if tv_id is None and not asked and len(tvs) == 1:
         return tvs[0]
-    if asked:
+    if tv_id is None and asked:
         exact = [t for t in tvs if str(t["name"]).casefold() == asked]
         near = exact or [t for t in tvs if asked in str(t["name"]).casefold()]
         if len(near) == 1:
@@ -58,10 +68,12 @@ def _own(name: str | None, tvs: list[dict[str, Any]]) -> dict[str, Any] | CallTo
         if near:
             return refusal(
                 f"Which one? {len(near)} TVs match '{name}': {_names(near)}. "
-                "Call again with the full name."
+                "Call again with that TV's tv_id."
             )
     if not tvs:
         return refusal("You have no TVs paired. Pair one in mediaman first.")
+    if tv_id is None and not asked:
+        return refusal(f"Which TV? Give its name or tv_id. Your TVs: {_names(tvs)}.")
     return refusal(f"No such TV. Your TVs: {_names(tvs)}.")
 
 
@@ -79,10 +91,7 @@ def _failed(exc: control.TvError) -> CallToolResult:
     if isinstance(exc, control.InUse):
         return refusal("Someone else is playing on that TV, so nothing was started.")
     if isinstance(exc, control.NotInLibrary):
-        return refusal(
-            "That title is not in the library. Use the request tool to ask for it, "
-            "then play it once it has arrived."
-        )
+        return refusal(_NOT_IN_LIBRARY)
     if isinstance(exc, control.RateLimited):
         return refusal("Too many TV commands just now. Wait a moment and try again.")
     return refusal(f"The TV could not do that ({exc.code}); {_NOT_ALLOWED_HINT}.")
@@ -106,38 +115,40 @@ def my_tvs() -> CallToolResult:
 
 @tool(role="any", twin="POST /api/tvs/{tv_id}/play")
 def play_on_tv(
-    tv: str,
     item_key: str,
+    tv: str | None = None,
+    tv_id: TvId = None,
     season: int | None = None,
     episode: int | None = None,
 ) -> CallToolResult:
     """Play a movie, or a show, on one of my TVs, e.g. "play Adventure Time on the Living Room TV".
 
-    tv is the TV's name in words ("living room"). item_key is the library item key from the
-    discover or library tools. For a show give season and episode for one episode, or neither to
-    carry on from where I am up to. A title that is not in the library cannot be played; request
-    it first.
+    tv is the TV's name in words ("living room"); give tv_id (from my_tvs) instead when two TVs
+    share a name. item_key is the library item key from the discover or library tools. For a show
+    give season and episode for one episode, or neither to carry on from where I am up to. A
+    title that is not in the library cannot be played; ask for it first with the `request` tool.
     """
     caller = current_caller()
     conn = get_db()
     try:
         tvs = control.list_tvs(conn, caller.username)
-        held = _own(tv, tvs)
+        held = _own(tv, tvs, tv_id)
         if isinstance(held, CallToolResult):
             return held
         row = _library_row(conn, item_key)
         if row is None:
-            return refusal(
-                "That title is not in the library. Use the request tool to ask for it, "
-                "then play it once it has arrived."
-            )
+            return refusal(_NOT_IN_LIBRARY)
         movie = row["media_type"] == "movie"
         ref = row["id"] if movie else (row["show_rating_key"] or row["id"])
+        if movie and (season is not None or episode is not None):
+            return refusal(
+                "That is a film, so it has no seasons or episodes. Ask again without them."
+            )
         if not movie and (episode is not None and season is None):
             return refusal("Give the season as well as the episode, or neither to carry on.")
         control.play(
             conn,
-            _config(),
+            _shared.config(),
             caller.username,
             held["id"],
             str(ref),
@@ -160,17 +171,22 @@ def play_on_tv(
 
 
 @tool(role="any", twin="POST /api/tvs/{tv_id}/commands")
-def tv_control(tv: str, action: Literal["pause", "resume", "stop", "next"]) -> CallToolResult:
+def tv_control(
+    action: Literal["pause", "resume", "stop", "next"],
+    tv: str | None = None,
+    tv_id: TvId = None,
+) -> CallToolResult:
     """Pause, resume, stop or skip to the next episode on one of my TVs.
 
-    tv is the TV's name in words ("living room")."""
+    tv is the TV's name in words ("living room"); give tv_id (from my_tvs) instead when two TVs
+    share a name."""
     caller = current_caller()
     conn = get_db()
     try:
-        held = _own(tv, control.list_tvs(conn, caller.username))
+        held = _own(tv, control.list_tvs(conn, caller.username), tv_id)
         if isinstance(held, CallToolResult):
             return held
-        control.command(conn, _config(), caller.username, held["id"], _ACTIONS[action])
+        control.command(conn, _shared.config(), caller.username, held["id"], _ACTIONS[action])
     except control.TvError as exc:
         return _failed(exc)
     return ok(f"Sent {action} to {held['name']}.", {"tv_id": held["id"], "tv": held["name"]})

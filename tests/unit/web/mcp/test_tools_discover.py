@@ -9,7 +9,7 @@ import pytest
 from mediaman.config import Config
 from mediaman.domain.library import browse
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
-from mediaman.web.mcp.tools import discover
+from mediaman.web.mcp.tools import _shared, discover
 from mediaman.web.middleware.viewer_guard import _VIEWER_ROUTES
 from mediaman.web.routes.search import _enrichment
 from tests.helpers.factories import insert_media_item, insert_settings, insert_user_pick
@@ -94,7 +94,7 @@ def tmdb(conn, monkeypatch, secret_key):
             {**item, "media_type": item.get("media_type", media)} for item in fetch(page)
         ],
     )
-    monkeypatch.setattr(discover, "_config", lambda: Config(secret_key=secret_key))
+    monkeypatch.setattr(_shared, "config", lambda: Config(secret_key=secret_key))
     monkeypatch.setattr(browse.watch_catalog.gate, "asking", lambda token: _nullcontext())
     _enrichment._QUERY_LIMITER.reset()
     return fake
@@ -156,7 +156,7 @@ def test_search_refuses_in_words_when_the_lookup_is_not_set_up(
     conn, as_user, monkeypatch, secret_key
 ):
     monkeypatch.setattr(browse.TmdbClient, "from_db", lambda *_a, **_k: None)
-    monkeypatch.setattr(discover, "_config", lambda: Config(secret_key=secret_key))
+    monkeypatch.setattr(_shared, "config", lambda: Config(secret_key=secret_key))
     as_user("bob")
     result = discover.search("robot")
     assert result.is_error
@@ -239,6 +239,36 @@ def test_recommendations_are_the_callers_own_and_page(conn, as_user):
     assert sorted(titles) == ["Bob Pick 0", "Bob Pick 1", "Bob Pick 2"]
     assert rest["next_page"] is None
     assert first["items"][0]["kind"] == "movie"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: discover.search("robot", per_page=2),
+        lambda: discover.discover(per_page=2),
+        lambda: discover.my_recommendations(per_page=2),
+    ],
+    ids=["search", "discover", "my_recommendations"],
+)
+def test_only_the_titles_of_the_page_are_looked_up_in_the_library(
+    conn, tmdb, as_user, monkeypatch, call
+):
+    for n in range(5):
+        insert_user_pick(conn, "bob", title=f"Bob Pick {n}", tmdb_id=500 + n)
+    real = discover.seen_titles.library_refs
+    looked_up = []
+
+    def spy(*args):
+        looked_up.append(args[-1])
+        return real(*args)
+
+    monkeypatch.setattr(discover.seen_titles, "library_refs", spy)
+    as_user("bob")
+
+    got = _data(call())
+
+    assert got["total"] > 2 and len(got["items"]) == 2
+    assert len(looked_up) == 2
 
 
 def _event(conn, name, action="downloaded", detail='"Some Film"'):

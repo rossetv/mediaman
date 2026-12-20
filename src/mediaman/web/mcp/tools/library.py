@@ -11,7 +11,6 @@ from typing import Annotated, Any, Literal
 from mcp_types import CallToolResult
 from pydantic import Field
 
-from mediaman.config import Config, load_config
 from mediaman.domain.auth.oauth import store
 from mediaman.domain.library import browse, personal
 from mediaman.domain.media_actions import deletion
@@ -24,21 +23,23 @@ from mediaman.web.mcp import confirm
 from mediaman.web.mcp.auth import configured_base
 from mediaman.web.mcp.caller import McpCaller, current_caller
 from mediaman.web.mcp.registry import ok, refusal, tool
-from mediaman.web.repository.kept import fetch_keep, fetch_seasons_for_show
+from mediaman.web.mcp.tools import _shared
+from mediaman.web.middleware.rate_limit import refusal as wait_words
+from mediaman.web.repository.kept import KeepRow, fetch_keep, fetch_seasons_for_show
 from mediaman.web.repository.library_query import VALID_SORTS, VALID_TYPES
 from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
+from mediaman.web.routes.library_api import _DELETE_LIMITER, _KEEP_LIMITER
 
 _DELETE = "delete"
-_KEEP_FOREVER = "keep_forever"
+_KEEP = "keep"
 _MAX_ITEMS = deletion.MAX_SEASONS + 1
+_MAX_PAGE = 10_000
+# A size far past any disk, so that bytes still fit the database's integers.
+_MAX_GB = 1_000_000
 
-
-def _via() -> str:
-    return f"Claude ({current_caller().client_name})"
-
-
-def _config() -> Config:
-    return load_config()
+Page = Annotated[int, Field(ge=1, le=_MAX_PAGE)]
+Year = Annotated[int | None, Field(ge=0, le=9999)]
+Gigabytes = Annotated[float | None, Field(ge=0, le=_MAX_GB)]
 
 
 def _digest(*parts: object) -> str:
@@ -74,7 +75,7 @@ def _delete_refusal(refused: DeleteRefused) -> CallToolResult:
 def watch_library(
     q: Annotated[str, Field(max_length=200)] = "",
     kind: Literal["movie", "show"] | None = None,
-    page: int = 1,
+    page: Page = 1,
 ) -> CallToolResult:
     """Browse or search what is in the library, as the Watch page shows it. Use it for "what
     movies do we have", "is Adventure Time in the library" or "show me what was added lately".
@@ -83,7 +84,7 @@ def watch_library(
     caller = current_caller()
     try:
         found = browse.watch_library(
-            get_db(), _config(), user=caller.username, q=q or None, kind=kind, page=page
+            get_db(), _shared.config(), user=caller.username, q=q or None, kind=kind, page=page
         )
     except browse.BrowseError as exc:
         return refusal(exc.message or "That search could not be run. Check kind and page.")
@@ -131,14 +132,14 @@ def _day(value: str | None, name: str) -> str | None:
 def library_list(
     q: Annotated[str, Field(max_length=200)] = "",
     kind: Literal["movie", "tv", "anime", "kept"] | None = None,
-    year_from: int | None = None,
-    year_to: int | None = None,
-    min_gb: Annotated[float | None, Field(ge=0)] = None,
-    max_gb: Annotated[float | None, Field(ge=0)] = None,
+    year_from: Year = None,
+    year_to: Year = None,
+    min_gb: Gigabytes = None,
+    max_gb: Gigabytes = None,
     added_after: str | None = None,
     added_before: str | None = None,
     sort: str = "added_desc",
-    page: int = 1,
+    page: Page = 1,
     per_page: int = 25,
 ) -> CallToolResult:
     """List the library with filters, as the Library page does (admin). Use it for "clean up
@@ -221,8 +222,7 @@ def _title_of(conn: sqlite3.Connection, item: str) -> dict[str, Any] | None:
     return shown
 
 
-def _keep_state(conn: sqlite3.Connection, item: str) -> str:
-    current = fetch_keep(conn, item)
+def _keep_state(item: str, current: KeepRow | None) -> str:
     return _digest(item, current.action, current.execute_at) if current else _digest(item, None)
 
 
@@ -234,30 +234,54 @@ def keep(
 ) -> CallToolResult:
     """Keep a title so it is never cleaned up, for 7 days, 30 days, 90 days or forever (admin).
     Use it for "keep this" or "don't delete that". item is the id from library_list. Keeping for
-    7, 30 or 90 days happens at once. Keeping forever takes two calls: the first returns a
-    preview and a code; show it to the user, get a clear yes in the chat, then call again with
-    the same item and duration and that code."""
+    7, 30 or 90 days happens at once, unless it would end a keep forever. Keeping forever, or
+    ending a keep forever, takes two calls: the first returns a preview and a code; show it to
+    the user, get a clear yes in the chat, then call again with the same item and duration and
+    that code."""
     caller = current_caller()
     conn = get_db()
     shown = _title_of(conn, item)
     if shown is None:
         return refusal("No such title in the library. Use an item id from library_list.")
     name = f"{shown['title']}" + (f" season {shown['season']}" if "season" in shown else "")
+    read = fetch_keep(conn, item)
+    shortens = duration != "forever" and read is not None and read.action == "protected_forever"
     try:
-        if duration == "forever":
-            state = _keep_state(conn, item)
+        if duration == "forever" or shortens:
+            state = _keep_state(item, read)
             if code is None:
-                new_code = confirm.preview(_KEEP_FOREVER, {"item": item}, state, conn=conn)
+                new_code = confirm.preview(
+                    _KEEP, {"item": item, "duration": duration}, state, conn=conn
+                )
+                question = (
+                    f"Keep {name} for {duration}, ending its keep forever?"
+                    if shortens
+                    else f"Keep {name} forever?"
+                )
                 return ok(
-                    f"Keep {name} forever? Get a clear yes from the user, then call again "
-                    "with this code.",
+                    f"{question} Get a clear yes from the user, then call again with this code.",
                     {"preview": shown, "duration": duration, "code": new_code},
                 )
-            pending = confirm.confirm(_KEEP_FOREVER, code, conn=conn)
-            if pending.payload.get("item") != item or pending.digest != state:
+            pending = confirm.confirm(_KEEP, code, conn=conn)
+            if pending.payload.get("item") != item or pending.payload.get("duration") != duration:
+                return refusal("That code is for another keep. Preview this one again.")
+            if pending.digest != state:
                 return refusal("That title has changed since the preview. Preview it again.")
+            if (limited := _shared.over_limit(_KEEP_LIMITER)) is not None:
+                return limited
             pending.take()
-        done = keep_item(conn, item, duration, user=caller.username, role=caller.role, via=_via())
+        elif (limited := _shared.over_limit(_KEEP_LIMITER)) is not None:
+            return limited
+        done = keep_item(
+            conn,
+            item,
+            duration,
+            user=caller.username,
+            role=caller.role,
+            via=_shared.via(),
+            guarded=code is not None,
+            read=read,
+        )
     except KeepRefused as refused:
         return refusal(refused.message)
     note = (
@@ -279,7 +303,7 @@ def _delete_preview(
         user=caller.username,
         role=caller.role,
         reauthed=store.reauth_open(conn, caller.user_id, caller.public_id),
-        secret_key=_config().secret_key,
+        secret_key=_shared.config().secret_key,
         per_user=True,
         batch=True,
     )
@@ -340,7 +364,11 @@ def _preview_delete(
         )
     new_code = confirm.preview(
         _DELETE,
-        {"ids": list(preview.ids), "even_if_playing": even_if_playing},
+        {
+            "ids": list(preview.ids),
+            # A yes to "playing" covers only what was playing when it was given.
+            "even_if_playing": even_if_playing and (preview.playing_now or preview.plex_unreadable),
+        },
         preview.digest,
         conn=conn,
     )
@@ -356,20 +384,28 @@ def _preview_delete(
 def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> CallToolResult:
     pending = confirm.confirm(_DELETE, code, conn=conn)
     ids = [str(each) for each in pending.payload["ids"]]
-    # A refusal here, for a password or a changed state, leaves the code unspent.
+    # A refusal here, for a password, a changed state or a limit, leaves the code unspent.
     again = _delete_preview(conn, caller, ids)
     if again.digest != pending.digest:
         return refusal("That has changed since the preview. Preview it again.")
+    allowed_to_play = bool(pending.payload.get("even_if_playing"))
+    if (again.playing_now or again.plex_unreadable) and not allowed_to_play:
+        return refusal(
+            "A title here is playing now, or Plex could not say. Ask the user whether to delete "
+            "it anyway, then preview again with even_if_playing true."
+        )
+    if _DELETE_LIMITER.remaining(caller.username) < 1:
+        return refusal(wait_words(_DELETE_LIMITER, caller.username))
     pending.take()
     result = deletion.delete_confirm(
         conn,
         DeletePlan(ids=tuple(ids), digest=pending.digest),
         user=caller.username,
         role=caller.role,
-        via=_via(),
+        via=_shared.via(),
         reauthed=store.reauth_open(conn, caller.user_id, caller.public_id),
-        even_if_playing=bool(pending.payload.get("even_if_playing")),
-        secret_key=_config().secret_key,
+        even_if_playing=allowed_to_play,
+        secret_key=_shared.config().secret_key,
         per_user=True,
         batch=True,
     )
@@ -396,8 +432,8 @@ def fresh_copy(
         ),
         user=caller.username,
         role=caller.role,
-        via=_via(),
-        secret_key=_config().secret_key,
+        via=_shared.via(),
+        secret_key=_shared.config().secret_key,
     )
     if result.ok:
         return ok(result.message, {"title": title, "tmdb_id": tmdb_id, "tvdb_id": tvdb_id})

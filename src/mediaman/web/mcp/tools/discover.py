@@ -4,18 +4,18 @@ caller's own taste and picks, and their watch history."""
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Annotated, Any, Literal
 
 from mcp_types import CallToolResult
 from pydantic import Field
 
-from mediaman.config import Config, load_config
 from mediaman.domain.library import browse, personal
 from mediaman.platform.db import get_db
 from mediaman.web.history_text import event_title
 from mediaman.web.mcp.caller import current_caller
 from mediaman.web.mcp.registry import DEFAULT_PAGE_SIZE, ok, page_of, refusal, tool
+from mediaman.web.mcp.tools import _shared
 from mediaman.web.repository import history as repo
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
@@ -32,10 +32,6 @@ _BROWSE_REFUSALS: dict[str, str] = {
     "bad_kind": "kind must be 'movie' or 'tv'.",
     "bad_request": "That request was not valid.",
 }
-
-
-def _config() -> Config:
-    return load_config()
 
 
 def _browse_refusal(exc: browse.BrowseError) -> CallToolResult:
@@ -70,13 +66,25 @@ def _title(held: _Held, row: Mapping[str, object], **extra: object) -> dict[str,
     return shown | {k: v for k, v in extra.items() if v is not None}
 
 
-def _paged(
-    summary: str, items: list[dict[str, object]], page: int, per_page: int, **more: object
+def _paged[T](
+    summary: str,
+    rows: list[T],
+    page: int,
+    per_page: int,
+    shown: Callable[[T], dict[str, object]],
+    **more: object,
 ) -> CallToolResult:
-    chunk, next_page = page_of(items, page, per_page)
+    """One page of *rows*, each turned into a title by *shown* only once it is on the page."""
+    chunk, next_page = page_of(rows, page, per_page)
     return ok(
-        f"{summary}: {len(items)} found, showing {len(chunk)} on page {page}.",
-        {"items": chunk, "total": len(items), "page": page, "next_page": next_page, **more},
+        f"{summary}: {len(rows)} found, showing {len(chunk)} on page {page}.",
+        {
+            "items": [shown(row) for row in chunk],
+            "total": len(rows),
+            "page": page,
+            "next_page": next_page,
+            **more,
+        },
     )
 
 
@@ -87,12 +95,17 @@ def search(query: str, page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) ->
     caller = current_caller()
     conn = get_db()
     try:
-        rows = browse.search(conn, _config(), query, user=caller.username)
+        rows = browse.search(conn, _shared.config(), query, user=caller.username)
     except browse.BrowseError as exc:
         return _browse_refusal(exc)
     held = _Held(conn)
-    items = [_title(held, r, state=r.get("download_state"), rating=r.get("rating")) for r in rows]
-    return _paged(f"Search for {query!r}", items, page, per_page)
+    return _paged(
+        f"Search for {query!r}",
+        rows,
+        page,
+        per_page,
+        lambda r: _title(held, r, state=r.get("download_state"), rating=r.get("rating")),
+    )
 
 
 @tool(role="any", twin="GET /api/search/discover", read_only=True)
@@ -102,16 +115,24 @@ def discover(page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) -> CallToolR
     caller = current_caller()
     conn = get_db()
     try:
-        shelves = browse.discover(conn, _config(), user=caller.username)
+        shelves = browse.discover(conn, _shared.config(), user=caller.username)
     except browse.BrowseError as exc:
         return _browse_refusal(exc)
     held = _Held(conn)
-    items = [
-        _title(held, r, shelf=shelf, state=r.get("download_state"), rating=r.get("rating"))
-        for shelf, rows in shelves.items()
-        for r in rows
-    ]
-    return _paged("New and popular", items, page, per_page)
+    rows = [(shelf, r) for shelf, shelf_rows in shelves.items() for r in shelf_rows]
+    return _paged(
+        "New and popular",
+        rows,
+        page,
+        per_page,
+        lambda row: _title(
+            held,
+            row[1],
+            shelf=row[0],
+            state=row[1].get("download_state"),
+            rating=row[1].get("rating"),
+        ),
+    )
 
 
 @tool(role="any", twin="GET /api/search/detail/{media_type}/{tmdb_id}", read_only=True)
@@ -123,7 +144,7 @@ def title_detail(
     caller = current_caller()
     conn = get_db()
     try:
-        card = browse.title_detail(conn, _config(), kind, tmdb_id, user=caller.username)
+        card = browse.title_detail(conn, _shared.config(), kind, tmdb_id, user=caller.username)
     except browse.BrowseError as exc:
         return _browse_refusal(exc)
     cast = card.get("cast")
@@ -184,12 +205,14 @@ def my_recommendations(page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) ->
     conn = get_db()
     held = _Held(conn)
     batches = personal.recommendations(conn, current_caller().username)
-    items = [
-        _title(held, p, reason=p.get("reason"), batch=b["id"])
-        for b in batches
-        for p in _picks(b["items"])
-    ]
-    return _paged("Your picks", items, page, per_page)
+    picks = [(b["id"], p) for b in batches for p in _picks(b["items"])]
+    return _paged(
+        "Your picks",
+        picks,
+        page,
+        per_page,
+        lambda pick: _title(held, pick[1], reason=pick[1].get("reason"), batch=pick[0]),
+    )
 
 
 def _picks(items: object) -> Iterable[Mapping[str, object]]:

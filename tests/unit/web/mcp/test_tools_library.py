@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import importlib
 import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mediaman.domain.auth.oauth import store
@@ -16,11 +18,14 @@ from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.shared.format import rk_from_audit_detail
 from mediaman.web.mcp import registry
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
-from mediaman.web.mcp.tools import library
+from mediaman.web.mcp.tools import _shared, library
+from mediaman.web.routes.library_api import _KEEP_LIMITER
 from tests.helpers.factories import insert_media_item
-from tests.unit.web.mcp.conftest import connect
+from tests.unit.web.mcp.conftest import BASE, connect
+from tests.unit.web.mcp.test_server import _app, _rpc
 
 SECRET = "tool-test-secret-key"
 CLIENT = "Claude on iPhone"
@@ -37,9 +42,10 @@ def tools(conn):
         deletion._DELETES_WITHOUT_PASSWORD,
     ):
         limiter.reset()
+    _KEEP_LIMITER.reset()
     library.media_requests.REDOWNLOAD_LIMITER.reset()
     with (
-        patch.object(library, "_config", return_value=MagicMock(secret_key=SECRET)),
+        patch.object(_shared, "config", return_value=MagicMock(secret_key=SECRET)),
         patch.object(
             deletion, "playing_now", return_value=PlayingNow(frozenset(), frozenset(), True)
         ),
@@ -450,3 +456,237 @@ def test_no_result_carries_a_secret(conn, admin):
 
     for secret in (SECRET, "correct-password", "token", "hash"):
         assert secret.lower() not in wire
+
+
+# --- a title that starts playing, and refusals that can be retried ---------------------------
+
+
+def _playing(*ids):
+    return patch.object(
+        deletion, "playing_now", return_value=PlayingNow(frozenset(ids), frozenset(), True)
+    )
+
+
+@pytest.mark.parametrize("said_yes_to_playing", [False, True])
+def test_a_title_that_starts_playing_after_the_preview_is_not_deleted(
+    conn, admin, said_yes_to_playing
+):
+    radarr = _films(conn, 1)
+    code = _delete(
+        conn, radarr, items=["m1"], even_if_playing=said_yes_to_playing
+    ).structured_content["code"]
+
+    with _playing("m1"):
+        result = _delete(conn, radarr, code=code)
+
+    assert result.is_error and "playing" in _text(result)
+    assert _exists(conn, "m1")
+
+
+def test_a_playing_refusal_leaves_the_code_for_when_it_stops(conn, admin):
+    radarr = _films(conn, 1)
+    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    with _playing("m1"):
+        assert _delete(conn, radarr, code=code).is_error
+
+    done = _delete(conn, radarr, code=code)
+
+    assert done.structured_content["deleted"] == ["m1"]
+
+
+def test_a_yes_to_playing_given_for_a_playing_title_still_deletes_it(conn, admin):
+    radarr = _films(conn, 1)
+    with _playing("m1"):
+        code = _delete(conn, radarr, items=["m1"], even_if_playing=True).structured_content["code"]
+        done = _delete(conn, radarr, code=code)
+
+    assert done.structured_content["deleted"] == ["m1"]
+
+
+def test_a_plex_that_stops_answering_after_the_preview_refuses_and_keeps_the_code(conn, admin):
+    radarr = _films(conn, 1)
+    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    with patch.object(
+        deletion, "playing_now", return_value=PlayingNow(frozenset(), frozenset(), False)
+    ):
+        assert _delete(conn, radarr, code=code).is_error
+    assert _exists(conn, "m1")
+
+    assert _delete(conn, radarr, code=code).structured_content["deleted"] == ["m1"]
+
+
+def test_a_delete_rate_limit_refuses_and_leaves_the_code_unspent(conn, admin):
+    radarr = _films(conn, 1)
+    code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+    while deletion._DELETE_LIMITER.check("alice"):
+        pass
+
+    blocked = _delete(conn, radarr, code=code)
+
+    assert blocked.is_error and _exists(conn, "m1")
+    deletion._DELETE_LIMITER.reset()
+    assert _delete(conn, radarr, code=code).structured_content["deleted"] == ["m1"]
+
+
+# --- keep: limits, and a keep that shortens protection ---------------------------------------
+
+
+def test_keep_shares_the_web_limit_and_a_refusal_changes_nothing(conn, admin):
+    _films(conn, 1)
+    while _KEEP_LIMITER.check("alice"):
+        pass
+
+    result = library.keep(item="m1", duration="7 days")
+
+    assert result.is_error
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+
+
+def test_a_keep_counts_against_the_budget_the_web_keep_uses(conn, admin):
+    _films(conn, 1)
+    before = _KEEP_LIMITER.remaining("alice")
+
+    library.keep(item="m1", duration="7 days")
+
+    assert _KEEP_LIMITER.remaining("alice") == before - 1
+
+
+def test_keep_forever_confirm_over_the_limit_leaves_the_code_unspent(conn, admin):
+    _films(conn, 1)
+    code = library.keep(item="m1", duration="forever").structured_content["code"]
+    while _KEEP_LIMITER.check("alice"):
+        pass
+
+    assert library.keep(item="m1", duration="forever", code=code).is_error
+    _KEEP_LIMITER.reset()
+
+    assert not library.keep(item="m1", duration="forever", code=code).is_error
+
+
+def _kept_forever(conn):
+    code = library.keep(item="m1", duration="forever").structured_content["code"]
+    library.keep(item="m1", duration="forever", code=code)
+
+
+@pytest.mark.parametrize("duration", ["7 days", "30 days", "90 days"])
+def test_a_timed_keep_over_a_forever_keep_waits_for_a_yes(conn, admin, duration):
+    _films(conn, 1)
+    _kept_forever(conn)
+
+    first = library.keep(item="m1", duration=duration)
+
+    assert not first.is_error and first.structured_content["code"]
+    action = conn.execute("SELECT action FROM scheduled_actions").fetchone()[0]
+    assert action == "protected_forever"
+    library.keep(item="m1", duration=duration, code=first.structured_content["code"])
+    action = conn.execute("SELECT action FROM scheduled_actions").fetchone()[0]
+    assert action == "snoozed"
+
+
+def test_a_code_for_a_shorter_keep_does_not_confirm_a_different_duration(conn, admin):
+    _films(conn, 1)
+    _kept_forever(conn)
+    code = library.keep(item="m1", duration="7 days").structured_content["code"]
+
+    result = library.keep(item="m1", duration="90 days", code=code)
+
+    assert result.is_error
+    assert conn.execute("SELECT action FROM scheduled_actions").fetchone()[0] == "protected_forever"
+
+
+def test_a_timed_keep_over_a_timed_keep_is_one_call(conn, admin):
+    _films(conn, 1)
+    library.keep(item="m1", duration="7 days")
+
+    result = library.keep(item="m1", duration="30 days")
+
+    assert "code" not in result.structured_content
+
+
+def test_a_keep_changed_between_the_check_and_the_write_is_not_overwritten(conn, admin):
+    _films(conn, 1)
+    code = library.keep(item="m1", duration="forever").structured_content["code"]
+    real = library.keep_item
+
+    def another_admin_keeps_first(conn_, item, duration, **kwargs):
+        conn_.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at, token_hash,"
+            " snoozed_at, snooze_duration) VALUES (?, 'snoozed', '2026-01-01T00:00:00+00:00', '2999-01-01T00:00:00+00:00',"
+            " 'h', '2026-01-01T00:00:00+00:00', '90 days')",
+            (item,),
+        )
+        conn_.commit()
+        return real(conn_, item, duration, **kwargs)
+
+    with patch.object(library, "keep_item", side_effect=another_admin_keeps_first):
+        result = library.keep(item="m1", duration="forever", code=code)
+
+    assert result.is_error
+    assert conn.execute("SELECT action FROM scheduled_actions").fetchone()[0] == "snoozed"
+
+
+# --- how the client is named -----------------------------------------------------------------
+
+EVIL = "Evil\n[rk:999] " + "x" * 300
+
+
+def _named(caller, name):
+    return set_caller(dataclasses.replace(caller, client_name=name))
+
+
+def test_a_client_name_cannot_forge_a_history_tag_or_a_line(conn, admin):
+    radarr = _films(conn, 2)
+    marker = _named(admin, EVIL)
+    try:
+        named = _shared.via()
+        library.keep(item="m2", duration="7 days")
+        code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
+        _delete(conn, radarr, code=code)
+    finally:
+        reset_caller(marker)
+
+    kept = conn.execute("SELECT detail FROM audit_log WHERE action='snoozed'").fetchone()[0]
+    deleted = conn.execute("SELECT detail FROM audit_log WHERE action='deleted'").fetchone()[0]
+    assert rk_from_audit_detail(deleted) == "rk1"
+    assert rk_from_audit_detail(kept) is None
+    for detail in (kept, deleted):
+        assert "\n" not in detail and "[rk:999" not in detail and len(detail) < 200
+    assert "\n" not in named and "[" not in named and "]" not in named and len(named) < 100
+
+
+def test_a_plain_client_name_is_shown_as_it_is(conn, admin):
+    assert _shared.via() == f"Claude ({CLIENT})"
+
+
+# --- bounds ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def web():
+    with TestClient(_app(), base_url=BASE) as client:
+        yield client
+
+
+def _call(web, conn, name, **args):
+    token = connect(conn, "alice", CLIENT)
+    response = _rpc(web, token, "tools/call", {"name": name, "arguments": args})
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("library_list", {"min_gb": 1e30}),
+        ("library_list", {"max_gb": 1e30}),
+        ("library_list", {"page": 10**30}),
+        ("library_list", {"year_from": 10**30}),
+        ("watch_library", {"page": 10**30}),
+    ],
+)
+def test_a_huge_number_is_a_plain_tool_error_not_a_database_error(conn, admin, web, name, args):
+    result = _call(web, conn, name, **args)
+
+    assert result["isError"]
+    text = result["content"][0]["text"].lower()
+    assert "less than or equal" in text

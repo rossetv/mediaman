@@ -14,9 +14,11 @@ from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.abandon import AbandonResult
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
+from mediaman.shared.format import rk_from_audit_detail
 from mediaman.shared.time import now_utc
 from mediaman.web.mcp import registry
-from mediaman.web.mcp.tools import downloads
+from mediaman.web.mcp.tools import _shared, downloads
+from mediaman.web.routes.downloads import _ITEM_ACTION_LIMITER
 from tests.unit.web.mcp.conftest import BASE, connect
 from tests.unit.web.mcp.test_server import _app, _rpc
 from tests.unit.web.mcp.twins_downloads import TWINS
@@ -48,7 +50,8 @@ def _movie(**over):
 def tools(conn, monkeypatch):
     """The downloads tools registered afresh, over a queue the test controls."""
     importlib.reload(downloads)
-    monkeypatch.setattr(downloads, "_secret_key", lambda: KEY)
+    monkeypatch.setattr(_shared, "config", lambda: MagicMock(secret_key=KEY))
+    _ITEM_ACTION_LIMITER.reset()
     QUEUE[:] = [_movie()]
     media_requests.DOWNLOAD_ADMIN_LIMITER.reset()
     media_requests._reset_download_dedup_for_tests()
@@ -268,6 +271,72 @@ def test_a_retry_tries_a_stopped_download_again(conn, client):
     with patch.object(jobs, "try_again", return_value=True):
         result = call(client, connect(conn, "alice"), "retry_download", job_ref=ref)
     assert result["structuredContent"] == {"action": "retried"}
+
+
+def _used_up():
+    while _ITEM_ACTION_LIMITER.check("alice"):
+        pass
+
+
+def test_cancel_and_retry_draw_on_the_budget_the_web_actions_use(conn, client):
+    token = connect(conn, "alice")
+    code = _preview(client, conn, token)
+    before = _ITEM_ACTION_LIMITER.remaining("alice")
+    with patch.object(
+        jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
+    ):
+        call(client, token, "cancel_download", code=code)
+    assert _ITEM_ACTION_LIMITER.remaining("alice") == before - 1
+
+    QUEUE[0] = _movie(state="needs_attention", retry_key="radarr:7")
+    ref = _ref(client, conn)
+    with patch.object(jobs, "try_again", return_value=True):
+        call(client, token, "retry_download", job_ref=ref)
+    assert _ITEM_ACTION_LIMITER.remaining("alice") == before - 2
+
+
+def test_a_cancel_over_the_limit_is_refused_and_the_code_is_kept(conn, client):
+    token = connect(conn, "alice")
+    code = _preview(client, conn, token)
+    _used_up()
+    with patch.object(jobs, "abandon_movie") as abandon:
+        result = call(client, token, "cancel_download", code=code)
+    assert result["isError"] is True
+    abandon.assert_not_called()
+
+    _ITEM_ACTION_LIMITER.reset()
+    with patch.object(
+        jobs, "abandon_movie", return_value=AbandonResult(kind="movie", succeeded=[0])
+    ):
+        assert not call(client, token, "cancel_download", code=code).get("isError")
+
+
+def test_a_retry_over_the_limit_is_refused(conn, client):
+    QUEUE[0] = _movie(state="needs_attention", retry_key="radarr:7")
+    ref = _ref(client, conn)
+    _used_up()
+    with patch.object(jobs, "try_again", return_value=True) as again:
+        result = call(client, connect(conn, "alice"), "retry_download", job_ref=ref)
+    assert result["isError"] is True
+    again.assert_not_called()
+
+
+def test_a_client_name_cannot_forge_a_history_tag_in_a_request(conn, client):
+    radarr = MagicMock()
+    radarr.get_movie_by_tmdb.return_value = None
+    with patch(_RADARR, return_value=radarr):
+        call(
+            client,
+            connect(conn, "bob", "Evil\n[rk:999] x"),
+            "request",
+            kind="movie",
+            tmdb_id=27205,
+            title="Inception",
+        )
+
+    detail = conn.execute("SELECT detail FROM audit_log WHERE action='downloaded'").fetchone()[0]
+    assert "[rk" not in detail and "\n" not in detail
+    assert rk_from_audit_detail(detail) is None
 
 
 # twins
