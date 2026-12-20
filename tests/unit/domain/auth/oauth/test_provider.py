@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -164,11 +165,23 @@ class TestValidateAuthorize:
             )
         assert not exc.value.removed
 
-    def test_an_authorize_touches_the_client_at_most_once_a_minute(self, conn, client_id):
+    def test_an_authorize_touches_the_client_at_most_once_a_minute(
+        self, conn, client_id, monkeypatch
+    ):
+        now = [datetime(2030, 1, 1, 12, 0, tzinfo=UTC)]
+        monkeypatch.setattr(store, "_now", lambda: now[0])
+
+        def seen():
+            return conn.execute("SELECT last_seen_at FROM oauth_clients").fetchone()[0]
+
         provider.validate_authorize(conn, _params(client_id), resource=RESOURCE)
-        first = conn.execute("SELECT last_seen_at FROM oauth_clients").fetchone()[0]
+        first = seen()
+        now[0] += timedelta(seconds=30)
         provider.validate_authorize(conn, _params(client_id), resource=RESOURCE)
-        assert conn.execute("SELECT last_seen_at FROM oauth_clients").fetchone()[0] == first
+        assert seen() == first
+        now[0] += timedelta(minutes=2)
+        provider.validate_authorize(conn, _params(client_id), resource=RESOURCE)
+        assert seen() != first
 
     @pytest.mark.parametrize(
         ("over", "error"),

@@ -72,6 +72,8 @@ def oauth_base_url(conn: sqlite3.Connection) -> str | None:
         return None
     if parts.scheme != "https" or not parts.hostname or parts.query or parts.fragment:
         return None
+    if "@" in parts.netloc:
+        return None
     return raw.rstrip("/")
 
 

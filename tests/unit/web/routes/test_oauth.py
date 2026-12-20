@@ -174,7 +174,13 @@ class TestDiscovery:
 
 class TestFeatureSwitch:
     @pytest.mark.parametrize(
-        "value", ["", "http://media.example.com", "https://media.example.com/?x=1"]
+        "value",
+        [
+            "",
+            "http://media.example.com",
+            "https://media.example.com/?x=1",
+            "https://bob@media.example.com",
+        ],
     )
     def test_everything_is_404_unless_base_is_https(self, client, db, value):
         _set_base(db, value)
