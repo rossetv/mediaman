@@ -9,6 +9,7 @@ most callers import it from.
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 import requests
 
@@ -23,7 +24,8 @@ def scrub_urls(text: str) -> str:
     """Return *text* with each URL cut down to ``host/path`` (no query, no ``&r=<key>`` tail)
     and any other ``apikey=``, ``api_key=`` or ``r=`` value blanked, for error text that
     may quote a URL."""
-    return _KEY_PARAM.sub(r"\1=***", _URL.sub(lambda m: _safe_path(m.group()), text))
+    cut = _URL.sub(lambda m: _safe_path(m.group()), text)
+    return _KEY_PARAM.sub(r"\1=***", unquote(cut))
 
 
 class SafeHTTPError(Exception):

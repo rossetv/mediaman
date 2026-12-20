@@ -426,3 +426,82 @@ def test_a_search_gives_the_http_call_the_timeout_it_was_given() -> None:
     c, http = _client(_fix("caps.xml"), _fix("results.xml"))
     c.search(SearchKind.TV, ids={"tvdbid": 1}, timeout=3.0)
     assert [call.kwargs["timeout"] for call in http.get.call_args_list] == [(3.0, 3.0)] * 2
+
+
+_GUID = "0123456789abcdef0123456789abcdef"
+_PATH_KEY = "fedcba9876543210fedcba9876543210"
+_PROWLARR_LINK = f"{_LAN_BASE}/fetch/{_GUID}/{_PATH_KEY}"
+
+
+def _chain(exc: BaseException | None) -> str:
+    """Every exception reachable through __cause__ and __context__, as text."""
+    seen: list[str] = []
+    while exc is not None and len(seen) < 10:
+        seen.append(f"{exc!s} {exc!r} {getattr(exc, 'url', '')}")
+        exc = exc.__cause__ or exc.__context__
+    return " ".join(seen)
+
+
+def _no_key(exc: BaseException, caplog: pytest.LogCaptureFixture, *keys: str) -> None:
+    text = f"{_chain(exc)} {caplog.text}"
+    for key in keys:
+        assert key not in text
+
+
+def test_a_path_segment_key_is_not_in_a_429(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _lan_transport(monkeypatch, {_PROWLARR_LINK: _wire(status=429)})
+    with caplog.at_level("DEBUG"), pytest.raises(SafeHTTPRateLimited) as e:
+        _lan_client().fetch_nzb(_PROWLARR_LINK)
+    _no_key(e.value, caplog, _PATH_KEY)
+
+
+def test_a_path_segment_key_is_not_in_the_transport_error_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(*a: object, **k: object) -> None:
+        raise requests.ConnectionError(f"Max retries exceeded with url: {_PROWLARR_LINK}")
+
+    monkeypatch.setattr(_core, "_dispatch", refuse)
+    with caplog.at_level("DEBUG"), pytest.raises(NewznabIndexerError) as e:
+        _lan_client().fetch_nzb(_PROWLARR_LINK)
+    assert "transport error" in caplog.text
+    _no_key(e.value, caplog, _PATH_KEY)
+
+
+def test_a_path_segment_key_is_not_in_a_404_or_its_chain(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _lan_transport(monkeypatch, {_PROWLARR_LINK: _wire(b"gone", status=404)})
+    with caplog.at_level("DEBUG"), pytest.raises(NewznabIndexerError) as e:
+        _lan_client().fetch_nzb(_PROWLARR_LINK)
+    assert e.value.__cause__ is None and e.value.__context__ is None
+    _no_key(e.value, caplog, _PATH_KEY)
+
+
+def test_the_configured_key_is_redacted_wherever_it_sits_in_the_link(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Not hex, not after a known segment: only knowing the key can hide it.
+    link = f"{_LAN_BASE}/dl/{KEY}.nzb"
+    _lan_transport(monkeypatch, {link: _wire(status=429)})
+    with caplog.at_level("DEBUG"), pytest.raises(SafeHTTPRateLimited) as e:
+        _lan_client().fetch_nzb(link)
+    _no_key(e.value, caplog, KEY)
+
+
+def test_a_percent_encoded_key_tail_is_not_leaked(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    link = f"{_LAN_BASE}/getnzb/abc.nzb%26i=1%26r=FAKEKEY123"
+    _lan_transport(monkeypatch, {link: _wire(status=429)})
+    with caplog.at_level("DEBUG"), pytest.raises(SafeHTTPRateLimited) as e:
+        _lan_client().fetch_nzb(link)
+    _no_key(e.value, caplog, "FAKEKEY123")
+
+
+def test_a_search_gives_the_http_call_a_total_read_deadline() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, timeout=3.0)
+    assert [call.kwargs["total_timeout"] for call in http.get.call_args_list] == [3.0] * 2

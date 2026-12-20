@@ -49,11 +49,11 @@ import random
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import requests
 
@@ -153,18 +153,37 @@ def _snippet(body: bytes) -> str:
     return body[:_BODY_SNIPPET_BYTES].decode("utf-8", errors="replace")
 
 
+# A path segment long enough to be a token or a hash (Prowlarr links are
+# ``/fetch/<32 hex>/<32 hex key>``) is never worth logging.
+_TOKEN_SEGMENT = re.compile(r"[0-9A-Za-z]{32,}")
+
+
+def redact_secrets(text: str, secrets: Iterable[str]) -> str:
+    """Return *text* with each of *secrets*, plain or percent-encoded, replaced by ``***``."""
+    for secret in secrets:
+        if not secret:
+            continue
+        for form in {secret, quote(secret), quote(secret, safe="")}:
+            text = text.replace(form, "***")
+    return text
+
+
 def _safe_path(url: str) -> str:
     """Return ``host/path`` of *url* for log messages and errors, never a credential.
 
     Query strings on outbound URLs often contain API keys. So do Newznab download links,
     which put the key in the path after an ``&`` (``/getnzb/<guid>.nzb&i=1&r=<key>``), with
-    no ``?``; the path is cut at the first ``&`` or ``;`` as well.
+    no ``?``, and Prowlarr links, which make it a path segment. The path is percent-decoded,
+    cut at the first ``&``, ``;`` or ``?``, and every long token-like segment is blanked.
     """
     try:
         parsed = urlparse(url)
     except ValueError:
         return "?"
-    path = re.split(r"[&;]", parsed.path, maxsplit=1)[0]
+    path = re.split(r"[&;?]", unquote(parsed.path), maxsplit=1)[0]
+    path = "/".join(
+        "***" if _TOKEN_SEGMENT.fullmatch(segment) else segment for segment in path.split("/")
+    )
     return f"{parsed.hostname or '?'}{path or '/'}"
 
 

@@ -1223,3 +1223,57 @@ class TestRateLimited:
         with pytest.raises(SafeHTTPError):
             client.get("http://a.example.invalid/")
         assert client.get("http://a.example.invalid/", max_bytes=1000)
+
+
+class TestTotalReadDeadline:
+    def test_a_server_dripping_bytes_is_cut_off_at_the_deadline_as_a_read_timeout(self):
+        from mediaman.platform.http.streaming import _read_capped
+
+        now = [0.0]
+
+        def drip(chunk_size=65536):
+            for _ in range(100):
+                now[0] += 1.0  # each byte takes a second to arrive
+                yield b"x"
+
+        resp = _response(headers={})
+        resp.iter_content = drip
+        with pytest.raises(requests.ReadTimeout):
+            _read_capped(resp, 1024, total_timeout=5.0, clock=lambda: now[0])
+        assert now[0] < 10  # stopped near the deadline, not after the whole drip
+
+    def test_a_body_that_arrives_in_time_is_read_whole(self):
+        from mediaman.platform.http.streaming import _read_capped
+
+        now = [0.0]
+
+        def fast(chunk_size=65536):
+            for part in (b"ab", b"cd"):
+                now[0] += 1.0
+                yield part
+
+        resp = _response(headers={})
+        resp.iter_content = fast
+        assert _read_capped(resp, 1024, total_timeout=5.0, clock=lambda: now[0]) == b"abcd"
+
+
+class TestSecretRedaction:
+    def test_scrub_urls_hides_a_prowlarr_path_key_and_a_percent_encoded_tail(self):
+        guid, key = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+        out = http_client.scrub_urls(
+            f"see https://i.example.invalid/fetch/{guid}/{key} and "
+            "https://i.example.invalid/g/a.nzb%26r=FAKEKEY123 r%3DFAKEKEY123"
+        )
+        assert key not in out and "FAKEKEY123" not in out
+
+    def test_a_redacted_secret_is_gone_from_the_error_and_its_url(self, monkeypatch):
+        url = "https://i.example.invalid/dl/SECRET-TOKEN.nzb"
+        monkeypatch.setattr(
+            http_core, "_dispatch", lambda *a, **k: _response(status=404, body=b"no SECRET-TOKEN")
+        )
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda u, **k: (True, None, None)
+        )
+        with pytest.raises(SafeHTTPError) as e:
+            SafeHTTPClient().get(url, retry=False, redact=["SECRET-TOKEN"])
+        assert "SECRET-TOKEN" not in f"{e.value!s} {e.value.url} {e.value.body_snippet}"

@@ -297,6 +297,7 @@ class NewznabClient:
             self._config.api_path,
             params={**params, "apikey": self._config.api_key},
             timeout=_http_timeout(timeout),
+            total_timeout=timeout,
         )
         root = _parse_xml(resp.content)
         self._raise_if_error(root)
@@ -306,19 +307,23 @@ class NewznabClient:
         """One attempt, so a 429 or a timeout surfaces at once; an HTTP error that carries
         Newznab error XML raises the typed error, any other is an indexer error. A 429 is
         left as ``SafeHTTPRateLimited``."""
+        key = [self._config.api_key] if self._config.api_key else []
         try:
-            return self._http.get(path_or_url, retry=False, **kwargs)
+            return self._http.get(path_or_url, retry=False, redact=key, **kwargs)
         except SafeHTTPRateLimited:
             raise
         except SafeHTTPError as exc:
-            root = None
-            with contextlib.suppress(NewznabIndexerError):
-                root = _parse_xml(exc.body_snippet.encode())
-            if root is not None:
-                self._raise_if_error(root)
-            raise NewznabIndexerError(
-                f"{self._config.name}: HTTP {exc.status_code} from the indexer", exc.status_code
-            ) from None
+            failure = exc
+        # Raised outside the handler, so the failed request is not left in __context__.
+        root = None
+        with contextlib.suppress(NewznabIndexerError):
+            root = _parse_xml(failure.body_snippet.encode())
+        if root is not None:
+            self._raise_if_error(root)
+        raise NewznabIndexerError(
+            f"{self._config.name}: HTTP {failure.status_code} from the indexer",
+            failure.status_code,
+        )
 
     def _raise_if_error(self, root: Element) -> None:
         if root.tag != "error":

@@ -14,7 +14,7 @@ globals on every call, so tests patch them here.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
 
@@ -29,7 +29,12 @@ from mediaman.platform.http.client._request import (
     _resolve_outbound,
 )
 from mediaman.platform.http.dns_pinning import ensure_hook_installed, pin
-from mediaman.platform.http.retry import _RETRY_BACKOFFS, _retry_after_seconds, dispatch_loop
+from mediaman.platform.http.retry import (
+    _RETRY_BACKOFFS,
+    _retry_after_seconds,
+    dispatch_loop,
+    redact_secrets,
+)
 from mediaman.platform.http.streaming import _read_capped, _read_events
 from mediaman.platform.http.url_safety import resolve_safe_outbound_url
 
@@ -118,13 +123,17 @@ class SafeHTTPClient:
         expected_content_type: str | None = None,
         follow_redirects: bool = False,
         strict_egress: bool = False,
+        redact: Iterable[str] = (),
+        total_timeout: float | None = None,
     ) -> requests.Response:
         """Perform an SSRF-checked GET; retries 429/5xx by default.
 
         With *follow_redirects*, up to ``_MAX_REDIRECTS`` redirects are followed, each
         re-checked by the SSRF guard. A 429 that outlasts the retries raises
         ``SafeHTTPRateLimited``. With *strict_egress*, the first URL and every
-        redirect hop also refuse loopback, LAN and link-local targets.
+        redirect hop also refuse loopback, LAN and link-local targets. Each string in
+        *redact* is kept out of every log line and error the call produces, wherever it
+        sits in the URL. *total_timeout* bounds the whole body read, in seconds.
         """
         return self._request(
             "GET",
@@ -140,6 +149,8 @@ class SafeHTTPClient:
             expected_content_type=expected_content_type,
             follow_redirects=follow_redirects,
             strict_egress=strict_egress,
+            redact=redact,
+            total_timeout=total_timeout,
         )
 
     def post(
@@ -278,6 +289,8 @@ class SafeHTTPClient:
         on_event: Callable[[str], None] | None = None,
         follow_redirects: bool = False,
         strict_egress: bool = False,
+        redact: Iterable[str] = (),
+        total_timeout: float | None = None,
     ) -> requests.Response:
         """Dispatch a single HTTP call with all the safety machinery.
 
@@ -302,13 +315,18 @@ class SafeHTTPClient:
             strict_egress: When ``True``, the first URL and every redirect hop
                 must also pass the guard's strict mode (no loopback, LAN or
                 link-local targets).
+            redact: Strings (an api key) kept out of logs and errors for this call.
+            total_timeout: Seconds the whole body read may take, not just each chunk.
         """
         ensure_hook_installed()
+        secrets = tuple(redact)
         url = self._resolve_url(path_or_url)
         try:
             origin = urlsplit(url)[:2]
         except ValueError:
-            raise SafeHTTPError(status_code=0, body_snippet="malformed URL", url=url) from None
+            raise SafeHTTPError(
+                status_code=0, body_snippet="malformed URL", url=redact_secrets(url, secrets)
+            ) from None
         for hops in range(_MAX_REDIRECTS + 1):
             try:
                 return self._send(
@@ -329,13 +347,15 @@ class SafeHTTPClient:
                     on_event=on_event,
                     follow_redirects=follow_redirects,
                     strict_egress=strict_egress,
+                    secrets=secrets,
+                    total_timeout=total_timeout,
                 )
             except _Redirect as redirect:
                 if hops == _MAX_REDIRECTS:
                     raise SafeHTTPError(
                         status_code=redirect.status_code,
                         body_snippet="too many redirects",
-                        url=url,
+                        url=redact_secrets(url, secrets),
                     ) from None
                 try:
                     target = urljoin(url, redirect.location)
@@ -345,7 +365,7 @@ class SafeHTTPClient:
                     raise SafeHTTPError(
                         status_code=redirect.status_code,
                         body_snippet="redirect refused: malformed location",
-                        url=url,
+                        url=redact_secrets(url, secrets),
                     ) from None
                 if scheme not in ("http", "https") or (
                     urlsplit(url).scheme == "https" and scheme == "http"
@@ -353,7 +373,7 @@ class SafeHTTPClient:
                     raise SafeHTTPError(
                         status_code=redirect.status_code,
                         body_snippet="redirect refused: unsupported or downgraded scheme",
-                        url=url,
+                        url=redact_secrets(url, secrets),
                     ) from None
                 url = target
                 # The query is already in the redirect target; credentials stay with their origin.
@@ -382,17 +402,20 @@ class SafeHTTPClient:
         on_event: Callable[[str], None] | None,
         follow_redirects: bool,
         strict_egress: bool,
+        secrets: tuple[str, ...] = (),
+        total_timeout: float | None = None,
     ) -> requests.Response:
         """One hop of ``_request``: SSRF check, dispatch with retries, capped read."""
         # SSRF re-validation on every call (re-resolves DNS — the rebind defence).
         safe, hostname, pinned_ips = _resolve_outbound(
             resolve_safe_outbound_url, url, self._allowed_hosts, strict_egress
         )
+        shown = redact_secrets(url, secrets)
         if not safe:
             raise SafeHTTPError(
                 status_code=0,
                 body_snippet="refused by SSRF guard",
-                url=url,
+                url=shown,
             )
 
         timeout = timeout or self._default_timeout
@@ -422,6 +445,7 @@ class SafeHTTPClient:
             return response
 
         def _make_error(*, status_code: int, body_snippet: str, url: str) -> SafeHTTPError:
+            body_snippet = redact_secrets(body_snippet, secrets)
             if status_code == 429:
                 return SafeHTTPRateLimited(
                     status_code,
@@ -434,7 +458,12 @@ class SafeHTTPClient:
         def _read_fn(response: requests.Response) -> bytes:
             if on_event is not None and 200 <= response.status_code < 300:
                 return _read_events(response, cap, on_event)
-            return _read_capped(response, cap, expected_content_type=expected_content_type)
+            return _read_capped(
+                response,
+                cap,
+                expected_content_type=expected_content_type,
+                total_timeout=total_timeout,
+            )
 
         ctx = pin(hostname, pinned_ips) if (hostname and pinned_ips) else contextlib.nullcontext()
         with ctx:
@@ -442,7 +471,7 @@ class SafeHTTPClient:
                 dispatch_fn=_dispatch_fn,
                 read_fn=_read_fn,
                 method=method,
-                url=url,
+                url=shown,
                 attempts=attempts,
                 make_error=_make_error,
                 jitter_strategy=jitter_strategy,
