@@ -69,7 +69,7 @@ def test_every_code_is_one_mediaman_knows() -> None:
 
 
 def test_only_the_text_after_the_title_is_read() -> None:
-    name = "The.Chi.S01E01.720p"
+    name = "Quiet.Chi.Orchard.S01E01.720p"
     assert parse_languages(name) == ["zh"]
     assert parse_languages(name, name.index("S01")) == [UNKNOWN]
     assert parse_languages("Fake.Movie.2020.GERMAN.1080p", len("Fake.Movie.2020")) == ["de"]

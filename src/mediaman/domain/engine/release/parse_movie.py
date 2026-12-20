@@ -161,7 +161,7 @@ _CLEAN_GROUP_RE = re.compile(
 )
 _EXCEPTION_GROUP_RE = re.compile(
     r"\b(?P<g>KRaLiMaRKo|E\.N\.D|D\-Z0N3|Koten_Gars|BluDragon|ZØNEHD|HQMUX|VARYG|YIFY"
-    r"|YTS(.(MX|LT|AG))?|TMd|Eml HDTeam|LMain|DarQ|BEN THE MEN|TAoE|QxR|126811)\b",
+    r"|YTS(.(MX|LT|AG))?|TMd|Eml[. ]HDTeam|LMain|DarQ|BEN[. ]THE[. ]MEN|TAoE|QxR|126811)\b",
     _I,
 )
 
@@ -268,7 +268,7 @@ def _clean_name(raw: str) -> str:
                 out += " "
                 previous_acronym = False
             out += part + " "
-    return out.strip(" ")
+    return re.sub(r" {2,}", " ", out).strip(" ")
 
 
 def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:

@@ -152,3 +152,21 @@ def test_a_name_over_the_length_cap_is_refused_fast():
     parsed = parse_movie(hostile)
     assert time.perf_counter() - start < 0.1
     assert parsed.unparsed
+
+
+@pytest.mark.parametrize(
+    ("name", "group"),
+    [
+        ("Quiet.Orchard.2019.1080p.BluRay.x264-BEN.THE.MEN", "BEN.THE.MEN"),
+        ("Quiet Orchard 2019 1080p BluRay x264-BEN THE MEN", "BEN THE MEN"),
+        ("Quiet.Orchard.2019.1080p.BluRay.x264-Fight-BB", "Fight-BB"),
+        ("Quiet.Orchard.2019.1080p.BluRay.x264-D-Z0N3", "D-Z0N3"),
+    ],
+)
+def test_listed_groups_match_with_dots_or_spaces(name, group):
+    assert parse_movie(name).release_group == group
+
+
+def test_a_title_with_an_abbreviation_has_no_double_space():
+    parsed = parse_movie("Mr. Quiet's Orchard 2019 1080p")
+    assert parsed.title == "Mr Quiet's Orchard"

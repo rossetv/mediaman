@@ -154,6 +154,7 @@ def test_a_german_bluray_with_a_video_codec_is_a_remux_without_the_word() -> Non
     [
         ("Some.Movie.2020.UHD.BluRay.x265-GRP", "movie", q.BLURAY_2160P),
         ("Some.Show.S01E01.[4K].WEB-DL-GRP", "tv", q.WEBDL_2160P),
+        ("Quiet.Orchard.2019.4K.WEB-DL-GRP", "movie", q.WEBDL_2160P),
     ],
 )
 def test_uhd_without_a_resolution_means_2160p(name: str, kind: str, expected: q.Quality) -> None:

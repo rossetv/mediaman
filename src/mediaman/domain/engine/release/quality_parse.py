@@ -83,8 +83,8 @@ _RESOLUTION = re.compile(
     r"|(?P<r2160>2160p|3840x2160|4k[-_. ](?:UHD|HEVC|BD|H\.?26[56])|(?:UHD|HEVC|BD|H\.?26[56])[-_. ]4k))\b",
     _I,
 )
-# No resolution in the name: UHD means 2160p.
-_RESOLUTION_ALT = re.compile(r"\bUHD\b|\[4K\]", _I)
+# No resolution in the name: UHD or a bare 4K means 2160p.
+_RESOLUTION_ALT = re.compile(r"\bUHD\b|\b4K\b", _I)
 _CODEC = re.compile(r"\b(?:(?P<x264>x264)|(?P<xvid>X-?vid)|(?P<divx>divx))\b", _I)
 _OTHER_SOURCE = re.compile(r"(?P<hdtv>HD[-_. ]TV)|(?P<sdtv>SD[-_. ]TV)", _I)
 _ANIME_BLURAY = re.compile(r"bd(?:720|1080|2160)|(?<=[-_. (\[])bd(?=[-_. )\]])", _I)

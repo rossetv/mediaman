@@ -72,12 +72,42 @@ def _is_dual_tag(tokens: list[str], i: int) -> bool:
     return tokens[i] == _DUAL and (nxt == "audio" or nxt in _CODE_BY_TOKEN)
 
 
+_EPISODE_MARKER = re.compile(
+    r"\bS\d{1,3}[ ._-]?E\d{1,4}(?:[-E]\d{1,4})*\b|\b\d{1,2}x\d{1,3}\b", re.I
+)
+_QUALITY_TOKEN = re.compile(
+    r"(?<![^\W_])(?:360|480|540|576|720|1080|2160)[pi]|(?<![^\W_])(?:WEB[-. _]?DL|WEB[-. _]?Rip|WEB"
+    r"|HDTV|PDTV|SDTV|DVDRip|BDRip|Blu[-. _]?Ray|Remux|[xh][-. _]?26[45]|HEVC|AVC)(?![^\W_])",
+    re.I,
+)
+
+
+def tags_start(name: str, title_end: int) -> int:
+    """Where a TV name's language tags can begin: after the episode title.
+
+    The words between the episode marker and the first quality token are an episode title
+    ("S01E05.French.Toast.1080p"), unless they are all language or subtitle tags
+    ("S01E05.FRENCH.1080p"). With no quality token the words after the marker are read.
+    """
+    marker = _EPISODE_MARKER.search(name, title_end)
+    if not marker:
+        return title_end
+    quality = _QUALITY_TOKEN.search(name, marker.end())
+    if not quality:
+        return marker.end()
+    tags = _CODE_BY_TOKEN.keys() | _MULTI_WORDS | _SUBTITLE_WORDS | {_DUAL, "audio"}
+    words = [t for t in re.split(r"[^A-Za-z0-9]+", name[marker.end() : quality.start()]) if t]
+    # A short code only counts as a tag in capitals: "Dan" is a name, "DAN" a language.
+    is_tags = all(w.lower() in tags and (len(w) > 3 or w.isupper()) for w in words)
+    return marker.end() if is_tags else quality.start()
+
+
 def parse_languages(name: str, title_end: int = 0) -> list[str]:
     """The audio languages a release name tags, in the order named, without repeats.
 
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
     A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
-    Only the text from ``title_end`` on is read, so a title such as "The Chi" or "Dan Brown"
+    Only the text from ``title_end`` on is read, so a title such as "Quiet Chi Orchard"
     is not taken for a language; 0 reads the whole name. A name over 512 characters is
     refused as untrusted and gives ``["unknown"]``.
     """
