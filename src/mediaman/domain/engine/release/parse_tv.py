@@ -47,6 +47,8 @@ class _Pattern(NamedTuple):
 
 _I = re.IGNORECASE
 
+MAX_NAME_LENGTH = 512
+
 # ---- shared fragments -------------------------------------------------------
 _TITLE = r"(?P<title>.+?)"
 _SEP = r"(?:[-_\W](?<![()\[!]))+"
@@ -253,7 +255,10 @@ _COMPACT = (
 )
 
 _STANDARD_ORDER = _BRACKET + _EXPLICIT + _PACKS + _COMPACT
-_ANIME_ORDER = _BRACKET + _ABSOLUTE_DASH + _EXPLICIT + _PACKS + _ABSOLUTE_BARE + _COMPACT
+# An explicit SxxExx token wins over a dash-number: "S01E05-E07" is episodes, not absolute 7.
+_ANIME_ORDER = (
+    _BRACKET + _EXPLICIT[:1] + _ABSOLUTE_DASH + _EXPLICIT[1:] + _PACKS + _ABSOLUTE_BARE + _COMPACT
+)
 
 # ---- clean-up and rejection -------------------------------------------------
 _EXTENSION = re.compile(
@@ -374,8 +379,13 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
     """Parse a release (or file/folder) name for a series.
 
     ``series_type`` is ``"anime"`` or ``"standard"``; anime tries the
-    absolute-numbering patterns ahead of the season/episode ones.
+    absolute-numbering patterns ahead of the season/episode ones, except where
+    the name carries an SxxExx token. Names over ``MAX_NAME_LENGTH`` characters
+    come back unparsed: indexer titles are untrusted and some patterns are
+    quadratic on long input.
     """
+    if len(name) > MAX_NAME_LENGTH:
+        return _unparsed()
     name = _EXTENSION.sub("", name.strip().replace("【", "[").replace("】", "]"))
     if not name or any(rx.search(name) for rx in _HASHED):
         return _unparsed()

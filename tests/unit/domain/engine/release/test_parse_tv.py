@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from mediaman.domain.engine.release.parse_tv import (
@@ -176,3 +178,32 @@ def test_normalized_title_for_matching(raw, expected):
 
 def test_parsed_result_carries_the_normalised_title():
     assert parse_series("The.Quiet.Orchard.S01E01.720p-GRP").normalized_title == "thequietorchard"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "Quiet.Orchard.S01E05-E07.1080p.WEB.H264-GRP",
+            ("Quiet Orchard", (1,), (5, 6, 7), ()),
+        ),
+        ("Quiet.Orchard.S01E01-E03.720p-GRP", ("Quiet Orchard", (1,), (1, 2, 3), ())),
+        ("Show.Name.S01.E01.720p-GRP", ("Show Name", (1,), (1,), ())),
+    ],
+)
+def test_anime_mode_reads_an_explicit_season_episode_token_like_standard_mode(name, expected):
+    assert _shape(name, "anime") == expected
+    assert _shape(name, "anime") == _shape(name)
+
+
+def test_anime_mode_still_reads_a_dash_number_as_absolute():
+    assert _shape("Quiet Orchard - 105", "anime") == ("Quiet Orchard", (), (), (105,))
+
+
+@pytest.mark.parametrize("series_type", ["standard", "anime"])
+def test_a_name_over_the_length_cap_is_refused_fast(series_type):
+    hostile = "Title" + " " * 1600 + "x"
+    start = time.perf_counter()
+    parsed = parse_series(hostile, series_type)
+    assert time.perf_counter() - start < 0.1
+    assert parsed.unparsed
