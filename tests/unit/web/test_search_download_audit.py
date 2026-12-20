@@ -13,9 +13,47 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.web.routes.search.download import _submit_movie, _submit_tv
+from mediaman.domain.media_actions import requests as _svc
+from mediaman.domain.media_actions.seasons import SeasonPicks
 
-_MODULE = "mediaman.web.routes.search.download"
+_MODULE = "mediaman.domain.media_actions.requests"
+
+
+def _picked(body, name):
+    picked = getattr(body, name, None)
+    return picked if isinstance(picked, list) else None
+
+
+def _submit_movie(conn, key, body, email, actor):
+    return _svc._submit_movie(
+        conn,
+        key,
+        title=body.title,
+        tmdb_id=body.tmdb_id,
+        notify_email=email,
+        actor=actor,
+        role="admin",
+        via="web",
+        mark=None,
+    )
+
+
+def _submit_tv(conn, key, body, email, actor):
+    return _svc._submit_tv(
+        conn,
+        key,
+        title=body.title,
+        tmdb_id=body.tmdb_id,
+        picks=SeasonPicks(
+            monitored_seasons=_picked(body, "monitored_seasons"),
+            search_seasons=_picked(body, "search_seasons"),
+        ),
+        notify_email=email,
+        actor=actor,
+        role="admin",
+        via="web",
+        mark=None,
+    )
 
 
 class TestSubmitMovieAudit:
@@ -40,7 +78,7 @@ class TestSubmitMovieAudit:
         ):
             resp = _submit_movie(conn, "secret", body, "admin@example.com", "admin")
 
-        assert resp.status_code == 200
+        assert resp.status == 200
 
         # Verify the audit row was actually written to the DB.
         row = conn.execute(
@@ -82,7 +120,7 @@ class TestSubmitMovieAudit:
         with patch(f"{_MODULE}.build_radarr_from_db", return_value=mock_radarr):
             resp = _submit_movie(conn, "secret", body, None, "admin")
 
-        assert resp.status_code == 502
+        assert resp.status == 502
 
         # No audit row should have been committed.
         row = conn.execute("SELECT id FROM audit_log WHERE actor = 'admin'").fetchone()
@@ -115,7 +153,7 @@ class TestSubmitTvAudit:
         ):
             resp = _submit_tv(conn, "secret", body, "admin@example.com", "admin")
 
-        assert resp.status_code == 200
+        assert resp.status == 200
 
         # Verify the audit row is actually in the DB.
         row = conn.execute("SELECT actor FROM audit_log WHERE actor = 'admin'").fetchone()
@@ -138,7 +176,7 @@ class TestSubmitTvAudit:
         ):
             resp = _submit_tv(conn, "secret", body, None, "admin")
 
-        assert resp.status_code == 503
+        assert resp.status == 503
 
         # No audit row should have been committed.
         row = conn.execute("SELECT id FROM audit_log WHERE actor = 'admin'").fetchone()
@@ -161,7 +199,7 @@ class TestSubmitTvAudit:
         ):
             resp = _submit_tv(conn, "secret", body, None, "admin")
 
-        assert resp.status_code == 503
+        assert resp.status == 503
         mock_sonarr.add_series.assert_not_called()
         mock_sonarr.add_series_with_seasons.assert_not_called()
 
@@ -219,7 +257,7 @@ class TestSubmitTvTransaction:
         )
 
         # Sonarr took the add, so the answer still says it was asked for.
-        assert self._submit(conn).status_code == 200
+        assert self._submit(conn).status == 200
 
         assert not conn.in_transaction
         assert self._seen_elsewhere(db_path, "download_notifications") == 0
@@ -227,7 +265,7 @@ class TestSubmitTvTransaction:
     def test_the_notification_and_audit_rows_are_committed_for_other_connections(
         self, conn, db_path
     ):
-        assert self._submit(conn).status_code == 200
+        assert self._submit(conn).status == 200
 
         assert not conn.in_transaction
         assert self._seen_elsewhere(db_path, "download_notifications") == 1

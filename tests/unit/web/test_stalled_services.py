@@ -54,7 +54,7 @@ def client(conn, stalled, monkeypatch, app_factory, authed_client):
     conn.commit()
     monkeypatch.setattr("mediaman.domain.library.metadata.tmdb._BASE", f"{stalled}/3")
     monkeypatch.setattr(_transport, "PAGE_SECONDS", _BUDGET_S)
-    monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _BUDGET_S)
+    monkeypatch.setattr("mediaman.domain.media_actions.requests.ASK_SECONDS", _BUDGET_S)
     film = Request("movie", "Fight Club", 550, None, None, datetime(2026, 1, 1, tzinfo=UTC), False)
     monkeypatch.setattr("mediaman.web.routes.watch.asked_api.asked.requests_of", lambda *_a: [film])
     monkeypatch.setattr(held_arr, "_memo", {})
@@ -157,7 +157,7 @@ def slow_sonarr(conn):
 def test_an_ask_of_a_sonarr_slow_at_each_step_ends_within_its_one_time(
     client, slow_sonarr, monkeypatch
 ):
-    monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _ASK_S)
+    monkeypatch.setattr("mediaman.domain.media_actions.requests.ASK_SECONDS", _ASK_S)
     monkeypatch.setattr(_transport, "PAGE_SECONDS", _ASK_S)
     body = {"media_type": "tv", "tmdb_id": 550, "title": "BB"}
     _resp, took = _timed(client, "POST", "/api/search/download", body)
@@ -210,7 +210,7 @@ def test_an_ask_whose_add_gets_no_answer_ends_near_its_time(
         (f"http://127.0.0.1:{server.server_port}", f"{service}_url"),
     )
     conn.commit()
-    monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _ASK_S)
+    monkeypatch.setattr("mediaman.domain.media_actions.requests.ASK_SECONDS", _ASK_S)
     body = {"media_type": kind, "tmdb_id": 550, "title": "BB"}
     try:
         resp, took = _timed(client, "POST", "/api/search/download", body)

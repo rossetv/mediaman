@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from mediaman.web.routes.search.download import _submit_movie, _submit_tv
 from tests.helpers.factories import insert_suggestion
 from tests.unit.web.test_recommended_api import _make_rec_app
+from tests.unit.web.test_search_download_audit import _submit_movie, _submit_tv
 
-_SEARCH = "mediaman.web.routes.search.download"
-_REC = "mediaman.web.routes.recommended.api"
+_SEARCH = "mediaman.domain.media_actions.requests"
+_REC = "mediaman.domain.media_actions.requests"
 
 
 def _audit(conn):
@@ -50,7 +50,7 @@ def test_search_tv_detail_names_the_requester(conn):
         patch(f"{_SEARCH}._resolve_tvdb_id", return_value=(5, None)),
     ):
         resp = _submit_tv(conn, "secret", body, None, "alice")
-    assert resp.status_code == 200
+    assert resp.status == 200
     (row,) = _audit(conn)
     assert row["detail"] == "Added 'Dune' to Sonarr by alice"
     assert row["actor"] == "alice"
@@ -65,14 +65,14 @@ def test_recommended_movie_writes_audit_row_naming_the_requester(conn):
         assert client.post(f"/api/recommended/{sid}/download").status_code == 200
     (row,) = _audit(conn)
     assert (row["action"], row["actor"]) == ("downloaded", "admin")
-    assert row["detail"] == "Added 'Inception' to Radarr by admin"
+    assert row["detail"] == "Added 'Inception' to Radarr by admin [tmdb:27205]"
 
 
 def test_recommended_tv_writes_audit_row_naming_the_requester(conn):
     sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type="tv")
     client = _make_rec_app(conn)
     sonarr = MagicMock()
-    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+    sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
     sonarr.get_series_by_tvdb.return_value = None
     with patch(f"{_REC}.build_sonarr_from_db", return_value=sonarr):
         assert client.post(f"/api/recommended/{sid}/download").status_code == 200

@@ -57,7 +57,7 @@ class TestDownloadRecommendationAdminEmail:
         mock_radarr.add_movie.return_value = None
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_radarr_from_db",
+            "mediaman.domain.media_actions.requests.build_radarr_from_db",
             return_value=mock_radarr,
         ):
             resp = client.post(f"/api/recommended/{sid}/download")
@@ -79,7 +79,7 @@ class TestDownloadRecommendationAdminEmail:
         radarr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": False}
         radarr.remonitor_movie.side_effect = SearchUnanswered("no answer")
 
-        with patch("mediaman.web.routes.recommended.api.build_radarr_from_db", return_value=radarr):
+        with patch("mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=radarr):
             resp = _make_rec_app(conn).post(f"/api/recommended/{sid}/download")
 
         assert resp.status_code == 200
@@ -98,7 +98,7 @@ class TestDownloadRecommendationAdminEmail:
         mock_radarr.add_movie.return_value = None
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_radarr_from_db",
+            "mediaman.domain.media_actions.requests.build_radarr_from_db",
             return_value=mock_radarr,
         ):
             resp = client.post(f"/api/recommended/{sid}/download")
@@ -115,12 +115,12 @@ class TestDownloadRecommendationAdminEmail:
         sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type="tv")
         client = _make_rec_app(conn)
         mock_sonarr = MagicMock()
-        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        mock_sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
         mock_sonarr.add_series.return_value = None
         mock_sonarr.get_series_by_tvdb.return_value = None
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db",
+            "mediaman.domain.media_actions.requests.build_sonarr_from_db",
             return_value=mock_sonarr,
         ):
             resp = client.post(f"/api/recommended/{sid}/download")
@@ -139,12 +139,12 @@ class TestDownloadRecommendationAdminEmail:
         sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type="tv")
         client = _make_rec_app(conn)
         mock_sonarr = MagicMock()
-        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        mock_sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
         mock_sonarr.add_series.return_value = None
         mock_sonarr.get_series_by_tvdb.return_value = None
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db",
+            "mediaman.domain.media_actions.requests.build_sonarr_from_db",
             return_value=mock_sonarr,
         ):
             resp = client.post(f"/api/recommended/{sid}/download")
@@ -167,7 +167,7 @@ class TestDownloadRecommendationAlreadyThere:
         mock_radarr.add_movie.side_effect = SafeHTTPError(409, "exists", "radarr/api/v3/movie")
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_radarr_from_db",
+            "mediaman.domain.media_actions.requests.build_radarr_from_db",
             return_value=mock_radarr,
         ):
             resp = client.post(f"/api/recommended/{sid}/download")
@@ -180,12 +180,12 @@ class TestDownloadRecommendationAlreadyThere:
         sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type="tv")
         client = _make_rec_app(conn)
         mock_sonarr = MagicMock()
-        mock_sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        mock_sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
         mock_sonarr.get_series_by_tvdb.return_value = None
         mock_sonarr.add_series.side_effect = SafeHTTPError(409, "exists", "sonarr/api/v3/series")
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db",
+            "mediaman.domain.media_actions.requests.build_sonarr_from_db",
             return_value=mock_sonarr,
         ):
             resp = client.post(f"/api/recommended/{sid}/download")
@@ -204,7 +204,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         title = "Inception" if kind == "movie" else "Severance"
         sid = insert_suggestion(conn, title=title, tmdb_id=tmdb_id, media_type=kind)
         builder = "build_radarr_from_db" if kind == "movie" else "build_sonarr_from_db"
-        with patch(f"mediaman.web.routes.recommended.api.{builder}", return_value=arr):
+        with patch(f"mediaman.domain.media_actions.requests.{builder}", return_value=arr):
             return _make_rec_app(conn).post(f"/api/recommended/{sid}/download")
 
     def test_a_movie_radarr_holds_is_already_there_without_an_add(self, conn):
@@ -219,7 +219,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
 
     def test_a_series_sonarr_tracks_is_already_there_without_an_add(self, conn):
         sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
         sonarr.get_series_by_tvdb.return_value = {"tvdbId": 999}
 
         resp = self._post(conn, "tv", 136315, sonarr)
@@ -240,7 +240,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
 
     def test_a_series_add_that_races_with_a_400_ends_as_already_there(self, conn):
         sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
         sonarr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999}]
         sonarr.add_series.side_effect = SafeHTTPError(400, "has already been added", "sonarr/s")
 
@@ -273,7 +273,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
         row = conn.execute("SELECT downloaded_at FROM suggestions").fetchone()
         assert row["downloaded_at"] is not None
         audit = conn.execute("SELECT detail FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
-        assert audit["detail"] == "Added 'Inception' to Radarr by admin"
+        assert audit["detail"] == "Added 'Inception' to Radarr by admin [tmdb:27205]"
         note = conn.execute("SELECT email, service FROM download_notifications").fetchone()
         assert (note["email"], note["service"]) == ("admin@example.com", "radarr")
 
@@ -311,7 +311,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
 
     def test_a_refused_read_of_sonarr_is_not_read_as_already_there(self, conn):
         sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
         sonarr.get_series_by_tvdb.side_effect = SafeHTTPError(409, "refused", "sonarr/s")
 
         resp = self._post(conn, "tv", 136315, sonarr)
@@ -322,7 +322,7 @@ class TestDownloadRecommendationAsksTheArrFirst:
     def test_an_add_with_no_answer_that_landed_is_a_success_and_mails_the_person(self, conn, kind):
         arr = MagicMock()
         arr.get_movie_by_tmdb.side_effect = [None, {"id": 4, "monitored": True}]
-        arr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        arr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
         arr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999, "monitored": True}]
         arr.add_movie.side_effect = arr.add_series.side_effect = SafeHTTPError(0, "timeout", "a/b")
         create_user(conn, "admin", "password1234", enforce_policy=False)
@@ -370,13 +370,13 @@ class TestDownloadSeasonsOfARecommendation:
     def _post(conn, sonarr, kind="tv", builder="build_sonarr_from_db", **request):
         create_user(conn, "admin", "password1234", enforce_policy=False)
         sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type=kind)
-        with patch(f"mediaman.web.routes.recommended.api.{builder}", return_value=sonarr):
+        with patch(f"mediaman.domain.media_actions.requests.{builder}", return_value=sonarr):
             return _make_rec_app(conn).post(f"/api/recommended/{sid}/download", **request)
 
     @staticmethod
     def _sonarr():
         sonarr = MagicMock()
-        sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+        sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
         sonarr.get_series_by_tvdb.return_value = None
         return sonarr
 
@@ -442,36 +442,27 @@ class TestDownloadSeasonsOfARecommendation:
         radarr.add_movie.assert_called_once_with(136315, "Severance")
 
 
-@pytest.mark.parametrize(
-    ("kind", "said"),
-    [
-        ("radarr", "There’s no TMDB id for this film."),
-        ("sonarr", "There’s no TMDB id for this show."),
-    ],
-)
-def test_a_suggestion_with_no_tmdb_id_says_so_as_a_sentence(kind: str, said: str) -> None:
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_suggestion_with_no_tmdb_id_says_so_as_a_sentence(kind: str) -> None:
     from types import SimpleNamespace
 
     from mediaman.web.routes.recommended import api
 
-    add = getattr(api, f"_add_rec_to_{kind}")
-    with patch.object(api, f"build_{kind}_from_db", return_value=MagicMock()):
-        resp = add(
-            MagicMock(),
-            notify_email=None,
-            actor="admin",
-            row=SimpleNamespace(tmdb_id=None, title="X"),
-            mark=lambda: None,
-            secret_key="k",
-            picks=None,
-        )
-    assert json.loads(resp.body)["error"] == said
+    resp = api._download(
+        MagicMock(),
+        MagicMock(),
+        "admin",
+        SimpleNamespace(tmdb_id=None, title="X", media_type=kind),
+        lambda: None,
+        api.SeasonPicks(),
+    )
+    assert json.loads(resp.body)["error"] == "Can’t download this: it has no TMDB match."
 
 
 def _arr(kind: str, *, holds: bool) -> MagicMock:
     arr = MagicMock()
     arr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": True} if holds else None
-    arr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
+    arr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
     arr.get_series_by_tvdb.return_value = {"tvdbId": 999} if holds else None
     return arr
 
@@ -480,7 +471,7 @@ def _post_rec(conn, kind: str, arr: MagicMock):
     create_user(conn, "admin", "password1234", enforce_policy=False)
     sid = insert_suggestion(conn, title="Severance", tmdb_id=136315, media_type=kind)
     builder = "build_radarr_from_db" if kind == "movie" else "build_sonarr_from_db"
-    with patch(f"mediaman.web.routes.recommended.api.{builder}", return_value=arr):
+    with patch(f"mediaman.domain.media_actions.requests.{builder}", return_value=arr):
         return _make_rec_app(conn).post(f"/api/recommended/{sid}/download")
 
 
@@ -511,7 +502,7 @@ class TestAWriteThatFailsAfterTheAdd:
     @pytest.mark.parametrize("kind", ["movie", "tv"])
     def test_a_failed_record_after_the_add_still_answers_that_it_was_asked_for(self, conn, kind):
         with patch(
-            "mediaman.web.routes.recommended.api.log_audit",
+            "mediaman.domain.media_actions.requests.log_audit",
             side_effect=sqlite3.OperationalError("database is locked"),
         ):
             resp = _post_rec(conn, kind, _arr(kind, holds=False))
