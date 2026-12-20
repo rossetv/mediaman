@@ -444,8 +444,8 @@ class TestDownloadSeasonsOfARecommendation:
         radarr.add_movie.assert_called_once_with(136315, "Severance")
 
 
-@pytest.mark.parametrize("kind", ["movie", "tv"])
-def test_a_suggestion_with_no_tmdb_id_says_so_as_a_sentence(kind: str) -> None:
+@pytest.mark.parametrize(("kind", "noun"), [("movie", "film"), ("tv", "show")])
+def test_a_suggestion_with_no_tmdb_id_says_so_as_a_sentence(kind: str, noun: str) -> None:
     from types import SimpleNamespace
 
     from mediaman.web.routes.recommended import api
@@ -458,7 +458,7 @@ def test_a_suggestion_with_no_tmdb_id_says_so_as_a_sentence(kind: str) -> None:
         lambda: None,
         api.SeasonPicks(),
     )
-    assert json.loads(resp.body)["error"] == "Can’t download this: it has no TMDB match."
+    assert json.loads(resp.body)["error"] == f"There’s no TMDB id for this {noun}."
 
 
 def _arr(kind: str, *, holds: bool) -> MagicMock:

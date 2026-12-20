@@ -93,7 +93,8 @@ def _download(
         return respond_failure("Recommendation not found", status=404)
 
     if not row.tmdb_id:
-        return respond_failure("Can’t download this: it has no TMDB match.", status=200)
+        noun = "film" if row.media_type == "movie" else "show"
+        return respond_failure(f"There’s no TMDB id for this {noun}.", status=200)
 
     try:
         result = media_requests.add_title(
