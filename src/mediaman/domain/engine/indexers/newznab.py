@@ -1,0 +1,326 @@
+"""Newznab indexer client over ``SafeHTTPClient``.
+
+Adapted from Sonarr and Radarr (https://github.com/Sonarr/Sonarr,
+https://github.com/Radarr/Radarr), Copyright (c) Team Sonarr and Team Radarr,
+GPL-3.0: the choice of search mode and id parameters from the indexer's
+capabilities (``NewznabRequestGenerator.cs``), the IMDb id sent without its
+``tt`` prefix, and season 0 sent as ``00``. Deliberate differences: one id is
+sent per search rather than an aggregate, and a search the indexer cannot answer
+raises instead of returning nothing.
+
+Nothing here logs the api key or puts it in an exception message.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from enum import Enum
+from xml.etree.ElementTree import Element, ParseError
+
+from defusedxml import DefusedXmlException
+from defusedxml import ElementTree as SafeET
+
+from mediaman.platform.http import SafeHTTPClient
+
+#: Largest NZB read; a very large release is still well under this.
+_NZB_MAX_BYTES = 50 * 1024 * 1024
+_NZB_SNIFF_BYTES = 4096
+
+_NS_NEWZNAB = "{http://www.newznab.com/DTD/2010/feeds/attributes/}"
+
+_TV_CATEGORIES = (5000, 5010, 5020, 5030, 5040, 5045, 5050, 5060, 5090)
+_MOVIE_CATEGORIES = (2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080)
+_ANIME_CATEGORIES = (5070,)
+
+# Id parameters to try, most trusted first; one is sent per search.
+_TV_ID_ORDER = ("tvdbid", "tvmazeid", "imdbid", "tmdbid")
+_MOVIE_ID_ORDER = ("imdbid", "tmdbid")
+
+
+class NewznabError(Exception):
+    """Base of every error this module raises (rate limits aside)."""
+
+
+class NewznabCredentialsError(NewznabError):
+    """The indexer refused the api key (Newznab codes 100-199)."""
+
+
+class NewznabIndexerError(NewznabError):
+    """The indexer reported an error, or answered with something unreadable."""
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class NewznabNotNzbError(NewznabError):
+    """A download that was meant to be an NZB was something else."""
+
+
+class NewznabUnsupportedSearchError(NewznabError):
+    """The indexer supports no way to run the search that was asked for."""
+
+
+class SearchKind(Enum):
+    TV = "tv"
+    ANIME = "anime"
+    MOVIE = "movie"
+
+
+@dataclass(frozen=True)
+class NewznabConfig:
+    base_url: str
+    api_key: str = field(repr=False)
+    name: str
+    id: int
+    api_path: str = "/api"
+
+
+@dataclass(frozen=True)
+class NewznabCategory:
+    id: int
+    name: str
+    subcats: tuple[NewznabCategory, ...] = ()
+
+
+@dataclass(frozen=True)
+class NewznabCaps:
+    """Search modes with their supported parameters; a mode that is absent or
+    unavailable is an empty set."""
+
+    search: frozenset[str]
+    tv_search: frozenset[str]
+    movie_search: frozenset[str]
+    categories: tuple[NewznabCategory, ...]
+
+
+@dataclass(frozen=True)
+class NewznabItem:
+    title: str
+    guid: str
+    link: str
+    size: int | None
+    pubdate: datetime | None
+    indexer_id: int
+    categories: tuple[int, ...]
+    grabs: int | None
+    tvdbid: int | None
+    imdbid: str | None
+    tmdbid: int | None
+    tvmazeid: int | None
+    attrs: dict[str, list[str]]
+
+
+def _int(value: str | None) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def _parse_xml(body: bytes) -> Element:
+    try:
+        root: Element = SafeET.fromstring(body)
+        return root
+    except (ParseError, DefusedXmlException, ValueError) as exc:
+        raise NewznabIndexerError(f"unreadable response ({type(exc).__name__})") from None
+
+
+class NewznabClient:
+    def __init__(self, config: NewznabConfig, *, http: SafeHTTPClient | None = None) -> None:
+        self._config = config
+        self._http = http or SafeHTTPClient(config.base_url.rstrip("/"))
+        self._caps: NewznabCaps | None = None
+
+    def caps(self) -> NewznabCaps:
+        if self._caps is None:
+            root = self._get_xml({"t": "caps"})
+            self._caps = _parse_caps(root)
+        return self._caps
+
+    def search(
+        self,
+        kind: SearchKind,
+        *,
+        ids: dict[str, int | str] | None = None,
+        season: int | None = None,
+        episode: int | None = None,
+        query: str | None = None,
+        categories: list[int] | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> list[NewznabItem]:
+        caps = self.caps()
+        ids = {k: v for k, v in (ids or {}).items() if v not in (None, "", 0)}
+        movie = kind is SearchKind.MOVIE
+        mode = caps.movie_search if movie else caps.tv_search
+        params: dict[str, str] = {}
+
+        usable = next(
+            (k for k in (_MOVIE_ID_ORDER if movie else _TV_ID_ORDER) if k in ids and k in mode),
+            None,
+        )
+        if usable is not None:
+            params["t"] = "movie" if movie else "tvsearch"
+            value = str(ids[usable])
+            params[usable] = value[2:] if usable == "imdbid" and value.startswith("tt") else value
+        elif query and "q" in mode:
+            params["t"] = "movie" if movie else "tvsearch"
+            params["q"] = query
+        elif query:
+            params["t"] = "search"
+            params["q"] = query
+            if not movie and season is not None:
+                params["q"] += f" S{season:02d}" + (
+                    f"E{episode:02d}" if episode is not None else ""
+                )
+        else:
+            raise NewznabUnsupportedSearchError(
+                f"{self._config.name}: no usable id and no query for this search"
+            )
+
+        if params["t"] == "tvsearch" and season is not None and "season" in mode:
+            params["season"] = "00" if season == 0 else str(season)
+            if episode is not None and "ep" in mode:
+                params["ep"] = str(episode)
+
+        return self._items(params, kind, categories, offset, limit)
+
+    def rss(self, categories: list[int] | None = None, *, limit: int = 100) -> list[NewznabItem]:
+        items = self._items({"t": "search"}, SearchKind.TV, categories, 0, limit)
+        epoch = datetime.min.replace(tzinfo=UTC)
+        return sorted(items, key=lambda i: i.pubdate or epoch, reverse=True)
+
+    def fetch_nzb(self, url: str) -> bytes:
+        body = self._http.get(url, max_bytes=_NZB_MAX_BYTES, follow_redirects=True).content
+        head = body[:_NZB_SNIFF_BYTES]
+        if b"<nzb" in head.lower():
+            return body
+        if b"<error" in head.lower():
+            self._raise_if_error(_parse_xml(body))
+        raise NewznabNotNzbError(f"{self._config.name}: download was not an NZB")
+
+    def _items(
+        self,
+        params: dict[str, str],
+        kind: SearchKind,
+        categories: list[int] | None,
+        offset: int,
+        limit: int,
+    ) -> list[NewznabItem]:
+        if categories is None:
+            categories = list(
+                {
+                    SearchKind.TV: _TV_CATEGORIES,
+                    SearchKind.ANIME: _ANIME_CATEGORIES,
+                    SearchKind.MOVIE: _MOVIE_CATEGORIES,
+                }[kind]
+            )
+        params = {
+            **params,
+            "cat": ",".join(str(c) for c in categories),
+            "offset": str(offset),
+            "limit": str(limit),
+            "extended": "1",
+        }
+        root = self._get_xml(params)
+        return [self._parse_item(el) for el in root.iter("item")]
+
+    def _get_xml(self, params: dict[str, str]) -> Element:
+        resp = self._http.get(
+            self._config.api_path, params={**params, "apikey": self._config.api_key}
+        )
+        root = _parse_xml(resp.content)
+        self._raise_if_error(root)
+        return root
+
+    def _raise_if_error(self, root: Element) -> None:
+        if root.tag != "error":
+            return
+        code = _int(root.get("code"))
+        desc = (root.get("description") or "").replace(self._config.api_key, "***")
+        message = f"{self._config.name}: indexer error {code}: {desc}"
+        if code is not None and 100 <= code <= 199:
+            raise NewznabCredentialsError(message)
+        raise NewznabIndexerError(message, code)
+
+    def _parse_item(self, el: Element) -> NewznabItem:
+        attrs: dict[str, list[str]] = {}
+        for a in el.iter(f"{_NS_NEWZNAB}attr"):
+            name, value = a.get("name"), a.get("value")
+            if name and value is not None:
+                attrs.setdefault(name, []).append(value)
+
+        def first(name: str) -> str | None:
+            return attrs[name][0] if name in attrs else None
+
+        enclosure = el.find("enclosure")
+        size = _int(enclosure.get("length") if enclosure is not None else None)
+        if not size:
+            size = _int(first("size"))
+        return NewznabItem(
+            title=el.findtext("title") or "",
+            guid=el.findtext("guid") or "",
+            link=el.findtext("link")
+            or (enclosure.get("url") if enclosure is not None else "")
+            or "",
+            size=size,
+            pubdate=_pubdate(el.findtext("pubDate")),
+            indexer_id=self._config.id,
+            categories=tuple(
+                c for c in (_int(v) for v in attrs.get("category", [])) if c is not None
+            ),
+            grabs=_int(first("grabs")),
+            tvdbid=_int(first("tvdbid")),
+            imdbid=first("imdbid"),
+            tmdbid=_int(first("tmdbid")),
+            tvmazeid=_int(first("tvmazeid")),
+            attrs=attrs,
+        )
+
+
+def _pubdate(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    try:
+        parsed = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _parse_caps(root: Element) -> NewznabCaps:
+    def mode(tag: str) -> frozenset[str]:
+        el = root.find(f"searching/{tag}")
+        if el is None or el.get("available") != "yes":
+            return frozenset()
+        return frozenset(
+            p.strip() for p in (el.get("supportedParams") or "").split(",") if p.strip()
+        )
+
+    def category(el: Element) -> NewznabCategory | None:
+        cid = _int(el.get("id"))
+        if cid is None:
+            return None
+        subs = tuple(s for s in (category(c) for c in el.findall("subcat")) if s is not None)
+        return NewznabCategory(cid, el.get("name") or "", subs)
+
+    cats = tuple(c for c in (category(e) for e in root.findall("categories/category")) if c)
+    return NewznabCaps(mode("search"), mode("tv-search"), mode("movie-search"), cats)
+
+
+__all__ = [
+    "NewznabCaps",
+    "NewznabCategory",
+    "NewznabClient",
+    "NewznabConfig",
+    "NewznabCredentialsError",
+    "NewznabError",
+    "NewznabIndexerError",
+    "NewznabItem",
+    "NewznabNotNzbError",
+    "NewznabUnsupportedSearchError",
+    "SearchKind",
+]

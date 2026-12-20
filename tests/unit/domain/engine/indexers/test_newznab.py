@@ -1,0 +1,219 @@
+"""Newznab client: caps, search routing, result parsing, errors and NZB fetch."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabClient,
+    NewznabConfig,
+    NewznabCredentialsError,
+    NewznabIndexerError,
+    NewznabNotNzbError,
+    NewznabUnsupportedSearchError,
+    SearchKind,
+)
+from mediaman.platform.http.client import SafeHTTPRateLimited
+
+FIX = Path(__file__).parent / "fixtures"
+KEY = "sekrit-key-123"
+
+
+def _resp(body: bytes | str) -> MagicMock:
+    r = MagicMock()
+    r.content = body.encode() if isinstance(body, str) else body
+    return r
+
+
+def _fix(name: str) -> bytes:
+    return (FIX / name).read_bytes()
+
+
+def _client(*bodies: bytes | str) -> tuple[NewznabClient, MagicMock]:
+    http = MagicMock()
+    http.get.side_effect = [_resp(b) for b in bodies]
+    cfg = NewznabConfig(
+        base_url="https://indexer.example.invalid", api_key=KEY, name="Example", id=4
+    )
+    return NewznabClient(cfg, http=http), http
+
+
+def _params(http: MagicMock, call: int = -1) -> dict:
+    return http.get.call_args_list[call].kwargs["params"]
+
+
+def test_caps_parse_modes_and_categories() -> None:
+    c, _ = _client(_fix("caps.xml"))
+    caps = c.caps()
+    assert caps.tv_search == frozenset({"q", "season", "ep", "tvdbid", "imdbid"})
+    assert caps.movie_search == frozenset({"q", "imdbid"})
+    assert caps.search == frozenset({"q"})
+    tv = next(cat for cat in caps.categories if cat.id == 5000)
+    assert [s.id for s in tv.subcats] == [5030, 5040]
+
+
+def test_caps_cached_per_client() -> None:
+    c, http = _client(_fix("caps.xml"))
+    c.caps()
+    c.caps()
+    assert http.get.call_count == 1
+
+
+def test_tv_search_uses_only_supported_ids_and_strips_tt() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    items = c.search(
+        SearchKind.TV,
+        ids={"tvdbid": 81189, "imdbid": "tt0903747", "tmdbid": 1, "tvmazeid": 2},
+        season=1,
+        episode=2,
+    )
+    p = _params(http)
+    assert p["t"] == "tvsearch"
+    assert p["tvdbid"] == "81189"
+    assert "tmdbid" not in p and "tvmazeid" not in p
+    assert p["season"] == "1" and p["ep"] == "2"
+    assert "5030" in p["cat"].split(",")
+    assert len(items) == 2
+
+
+def test_imdb_only_is_sent_without_tt_prefix() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.MOVIE, ids={"imdbid": "tt0137523", "tmdbid": 550})
+    p = _params(http)
+    assert p["t"] == "movie"
+    assert p["imdbid"] == "0137523"
+    assert "tmdbid" not in p
+
+
+def test_season_zero_is_sent_as_00() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, season=0)
+    assert _params(http)["season"] == "00"
+
+
+def test_falls_back_to_plain_search_when_mode_unsupported() -> None:
+    c, http = _client(_fix("caps_minimal.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, query="Show", season=1, episode=2)
+    p = _params(http)
+    assert p["t"] == "search"
+    assert p["q"] == "Show S01E02"
+    assert "tvdbid" not in p
+
+
+def test_falls_back_to_q_when_no_usable_id() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.MOVIE, ids={"tmdbid": 550}, query="Fight Club")
+    p = _params(http)
+    assert p["t"] == "movie" and p["q"] == "Fight Club" and "tmdbid" not in p
+
+
+def test_no_id_and_no_query_is_refused() -> None:
+    c, _ = _client(_fix("caps.xml"))
+    with pytest.raises(NewznabUnsupportedSearchError):
+        c.search(SearchKind.MOVIE, ids={"tmdbid": 550})
+
+
+def test_anime_defaults_to_anime_category() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.ANIME, ids={"tvdbid": 1})
+    assert _params(http)["cat"] == "5070"
+
+
+def test_paging_params_are_sent() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, offset=100, limit=50, categories=[5040])
+    p = _params(http)
+    assert (p["offset"], p["limit"], p["cat"]) == ("100", "50", "5040")
+
+
+def test_items_are_parsed() -> None:
+    c, _ = _client(_fix("caps.xml"), _fix("results.xml"))
+    tv, movie = c.search(SearchKind.TV, ids={"tvdbid": 1})
+    assert tv.title == "Show.S01E02.1080p"
+    assert tv.guid == "abc123"
+    assert tv.size == 1500
+    assert tv.pubdate == datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
+    assert tv.indexer_id == 4
+    assert tv.categories == (5000, 5040)
+    assert tv.grabs == 7
+    assert tv.tvdbid == 81189 and tv.imdbid == "0903747"
+    assert tv.attrs["grabs"] == ["7"]
+    assert movie.size == 9000 and movie.tmdbid == 550 and movie.grabs is None
+
+
+def test_rss_has_no_query_and_is_newest_first() -> None:
+    c, http = _client(_fix("results.xml"))
+    items = c.rss()
+    p = _params(http)
+    assert p["t"] == "search" and "q" not in p
+    assert [i.guid for i in items] == ["def456", "abc123"]
+
+
+def test_credentials_error_codes() -> None:
+    err = '<error code="100" description="Incorrect user credentials"/>'
+    c, _ = _client(err)
+    with pytest.raises(NewznabCredentialsError):
+        c.caps()
+
+
+def test_other_error_codes_are_indexer_errors() -> None:
+    c, _ = _client('<error code="500" description="Request limit reached"/>')
+    with pytest.raises(NewznabIndexerError) as e:
+        c.caps()
+    assert not isinstance(e.value, NewznabCredentialsError)
+    assert e.value.code == 500
+
+
+def test_rate_limit_passes_through() -> None:
+    http = MagicMock()
+    http.get.side_effect = SafeHTTPRateLimited(429, "", "https://x.example.invalid/api", 12.0)
+    c = NewznabClient(NewznabConfig("https://x.example.invalid", KEY, "X", 1), http=http)
+    with pytest.raises(SafeHTTPRateLimited) as e:
+        c.caps()
+    assert e.value.retry_after == 12.0
+
+
+def test_api_key_never_in_errors_or_repr() -> None:
+    cfg = NewznabConfig("https://x.example.invalid", KEY, "X", 1)
+    assert KEY not in repr(cfg)
+    c, _ = _client(f'<error code="500" description="bad key {KEY}"/>')
+    with pytest.raises(NewznabIndexerError) as e:
+        c.caps()
+    assert KEY not in str(e.value)
+
+
+def test_malformed_xml_is_indexer_error() -> None:
+    c, _ = _client("<caps><unclosed>")
+    with pytest.raises(NewznabIndexerError):
+        c.caps()
+
+
+def test_xml_entity_bombs_are_refused() -> None:
+    bomb = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><caps>&a;</caps>'
+    c, _ = _client(bomb)
+    with pytest.raises(NewznabIndexerError):
+        c.caps()
+
+
+def test_fetch_nzb_returns_bytes_and_follows_redirects() -> None:
+    nzb = b'<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>'
+    c, http = _client(nzb)
+    assert c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb") == nzb
+    kw = http.get.call_args.kwargs
+    assert kw["follow_redirects"] is True and kw["max_bytes"] == 50 * 1024 * 1024
+
+
+def test_fetch_nzb_refuses_html() -> None:
+    c, _ = _client(b"<html><body>Please log in</body></html>")
+    with pytest.raises(NewznabNotNzbError):
+        c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+
+
+def test_fetch_nzb_surfaces_error_xml() -> None:
+    c, _ = _client('<error code="101" description="Account suspended"/>')
+    with pytest.raises(NewznabCredentialsError):
+        c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")

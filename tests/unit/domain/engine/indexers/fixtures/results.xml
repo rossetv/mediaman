@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+  <channel>
+    <item>
+      <title>Show.S01E02.1080p</title>
+      <guid isPermaLink="false">abc123</guid>
+      <link>https://indexer.example.invalid/getnzb/abc123.nzb</link>
+      <pubDate>Mon, 14 Dec 2026 10:00:00 +0000</pubDate>
+      <enclosure url="https://indexer.example.invalid/getnzb/abc123.nzb" length="1500" type="application/x-nzb"/>
+      <newznab:attr name="category" value="5000"/>
+      <newznab:attr name="category" value="5040"/>
+      <newznab:attr name="grabs" value="7"/>
+      <newznab:attr name="tvdbid" value="81189"/>
+      <newznab:attr name="imdbid" value="0903747"/>
+    </item>
+    <item>
+      <title>Movie.2020.2160p</title>
+      <guid>def456</guid>
+      <link>https://indexer.example.invalid/getnzb/def456.nzb</link>
+      <pubDate>Tue, 15 Dec 2026 10:00:00 +0000</pubDate>
+      <newznab:attr name="size" value="9000"/>
+      <newznab:attr name="category" value="2040"/>
+      <newznab:attr name="tmdbid" value="550"/>
+    </item>
+  </channel>
+</rss>
