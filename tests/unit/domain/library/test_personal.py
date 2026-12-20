@@ -160,3 +160,30 @@ def test_a_show_meets_the_bounds_as_a_whole(db):
     assert _library(db, min_bytes=800)[1] == 0
     assert _library(db, year_to=2010)[1] == 1
     assert _library(db, year_from=2011)[1] == 0
+
+
+# --- paging bounds ---
+
+
+def test_a_zero_or_negative_page_and_size_read_the_first_page_of_one(db):
+    ids = [_event(db, "ana", m) for m in range(3)]
+    got = history(db, viewer_for(db, "ana"), page=0, per_page=-1)
+    assert got.page == 1
+    assert [e.id for e in got.entries] == [ids[2]]
+
+
+def test_history_and_library_sizes_are_cut_to_a_hundred(db):
+    for m in range(101):
+        _movie(db, f"m{m}", 2000, 1, "2026-01-01T00:00:00+00:00")
+    db.commit()
+    assert len(admin_library(db, role="admin", per_page=500)[0]) == 100
+    assert len(admin_library(db, role="admin", per_page=-1)[0]) == 1
+    assert admin_library(db, role="admin", page=-4)[1] == 101
+
+
+def test_a_cancelled_download_has_a_history_label_in_the_downloads_group():
+    from mediaman.web.repository.history import GROUPS
+    from mediaman.web.routes.history import ACTION_LABELS
+
+    assert ACTION_LABELS["download_cancelled"].lower() == "download cancelled"
+    assert "download_cancelled" in GROUPS["downloads"]

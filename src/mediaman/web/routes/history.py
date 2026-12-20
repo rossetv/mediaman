@@ -22,7 +22,7 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.eviction.playing import own_plays
-from mediaman.domain.library.personal import Listing, pages, read_page
+from mediaman.domain.library.personal import history, pages
 from mediaman.domain.library.plex_link import sync
 from mediaman.domain.library.scanner.repository.audit import (
     AuditRow,
@@ -133,6 +133,7 @@ ACTION_BADGE_CLASS = {
     "import_stopped": "badge-action-deleted",
     "import_not_upgrade": "badge-action-scanned",
     "search_stopped": "badge-action-deleted",
+    "download_cancelled": "badge-action-deleted",
     "unkept": "badge-action-unprotected",
     "unprotected": "badge-action-unprotected",
     "kept_show": "badge-action-protected",
@@ -203,6 +204,7 @@ ACTION_LABELS = {
     "import_stopped": "stopped trying to download",
     "import_not_upgrade": "skipped, not an upgrade",
     "search_stopped": "stopped searching for",
+    "download_cancelled": "download cancelled",
 }
 
 # What a waiting deletion waits for, by the first of these its stored text has.
@@ -364,53 +366,6 @@ def _fetch_security_events(
     return [_build_item(r) for r in rows], count_audit_rows(conn, "security")
 
 
-def _page_of_event(
-    conn: sqlite3.Connection,
-    viewer: repo.Viewer,
-    filters: repo.Filters,
-    event_id: int,
-    per_page: int,
-) -> int | None:
-    """The page that holds *event_id*; None when *viewer* may not see it or a filter hides it."""
-    event = repo.event_for(conn, viewer, event_id)
-    if event is None:
-        return None
-    since = repo.parse_filters(since=event.created_at).since
-    if since is None:
-        return None
-    from_then = replace(filters, since=since)
-    before = repo.history_page(conn, viewer, from_then, per_page=1).total or 0
-    # Less what shares the event's moment and is listed from it on.
-    cursor: str | None = repo.cursor_of(event)
-    while cursor:
-        rest = repo.history_page(conn, viewer, from_then, cursor=cursor, per_page=repo.PER_PAGE_MAX)
-        before -= len(rest.entries)
-        cursor = rest.next_cursor
-    return before // per_page + 1
-
-
-def _read(
-    conn: sqlite3.Connection,
-    viewer: repo.Viewer,
-    filters: repo.Filters,
-    *,
-    page: int,
-    per_page: int,
-    event: str,
-) -> Listing:
-    """The page asked for, or the one that holds *event* when there is such a one. A page past
-    the end reads the last."""
-    event_id = int(event) if event.isdecimal() and len(event) < 19 else None
-    held = event_id and _page_of_event(conn, viewer, filters, event_id, per_page)
-    if held:
-        listing = read_page(conn, viewer, filters, held, per_page)
-        if any(not isinstance(e, repo.Play) and e.id == event_id for e in listing.entries):
-            return replace(listing, open_id=event_id)
-    listing = read_page(conn, viewer, filters, page, per_page)
-    last = pages(listing.total, per_page)
-    return read_page(conn, viewer, filters, last, per_page) if listing.page > last else listing
-
-
 def _filters(
     viewer: repo.Viewer, *, q: str, user: str, action: str, title: str, since: str, until: str
 ) -> repo.Filters:
@@ -554,7 +509,7 @@ def history_page(request: Request) -> Response:
 
     per_page = _PER_PAGE_DEFAULT
     event = params.get("event", "")
-    listing = _read(conn, viewer, filters, page=page, per_page=per_page, event=event)
+    listing = history(conn, viewer, page=page, per_page=per_page, filters=filters, event=event)
     total_pages = pages(listing.total, per_page)
 
     avatars = _avatars(conn, viewer)
@@ -621,7 +576,7 @@ def api_history(
         entries, next_cursor = after.entries, after.next_cursor
         place: dict[str, object] = dict.fromkeys(("page", "total", "total_pages", "open_id"))
     else:
-        listing = _read(conn, viewer, filters, page=page, per_page=per_page, event=event)
+        listing = history(conn, viewer, page=page, per_page=per_page, filters=filters, event=event)
         entries, next_cursor = listing.entries, listing.next_cursor
         place = {
             "page": listing.page,
