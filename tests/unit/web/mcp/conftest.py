@@ -10,6 +10,7 @@ from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.mcp import registry
+from mediaman.web.mcp.tools import load_all
 
 BASE = "https://media.example.test"
 CALLBACK = "https://claude.ai/api/mcp/auth_callback"
@@ -21,7 +22,12 @@ CHALLENGE = (
 
 @pytest.fixture(autouse=True)
 def clean_registry(monkeypatch):
-    """Each test starts with no tools and leaves none behind."""
+    """Each test starts with no tools and leaves none behind.
+
+    The real tools are registered first: a tool module registers only on its first import, so
+    one first imported while the registry is swapped out would never reach the real one.
+    """
+    load_all()
     monkeypatch.setattr(registry, "TOOLS", {})
 
 
