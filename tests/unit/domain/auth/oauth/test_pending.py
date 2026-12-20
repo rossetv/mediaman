@@ -73,3 +73,19 @@ def test_a_token_without_a_nonce_is_refused() -> None:
 
     old = {"cid": "c", "uri": "u", "cc": "x" * 43, "exp": 2**40}
     assert read_pending(SECRET, _encode_signed(old, SECRET, pending_mod._PURPOSE)) is None
+
+
+def test_spent_nonces_are_dropped_once_their_request_has_expired() -> None:
+    def fresh() -> Pending:
+        got = read_pending(SECRET, make_pending(SECRET, **FIELDS))
+        assert got is not None
+        return got
+
+    old = [fresh() for _ in range(5)]
+    assert all(pending_mod.spend(r) for r in old)
+    real = pending_mod.time.time()
+    with patch.object(
+        pending_mod.time, "time", return_value=real + pending_mod.PENDING_TTL_SECONDS + 1
+    ):
+        assert pending_mod.spend(fresh()) is True
+    assert not any(r.nonce in pending_mod._spent for r in old)
