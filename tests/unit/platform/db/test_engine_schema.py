@@ -6,8 +6,14 @@ import sqlite3
 
 import pytest
 
-from mediaman.platform.db import init_db
-from mediaman.platform.db.engine_schema import ENGINE_SCHEMA_VERSION, EngineSchemaChangedError
+from mediaman.platform.db import engine_schema, init_db
+from mediaman.platform.db.engine_schema import (
+    ENGINE_CONFIG_TABLES,
+    ENGINE_SCHEMA_HASHES,
+    ENGINE_SCHEMA_VERSION,
+    EngineSchemaChangedError,
+    engine_schema_hash,
+)
 from mediaman.platform.db.schema_definition import SCHEMA
 
 ENGINE_TABLES = {
@@ -444,3 +450,110 @@ def test_a_switched_on_database_at_the_current_version_opens_and_keeps_rows(db_p
 def test_a_fresh_database_is_stamped_with_the_engine_version(conn):
     assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
     assert _meta(conn, "switched_on_at") is None
+
+
+def _count_all(path, tables) -> dict[str, int]:
+    check = sqlite3.connect(path)
+    try:
+        return {t: _count(check, t) for t in tables}
+    finally:
+        check.close()
+
+
+def _downgrade_version(conn: sqlite3.Connection) -> None:
+    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
+    conn.commit()
+
+
+def test_a_version_change_with_an_indexer_row_is_refused_and_keeps_every_row(db_path):
+    conn = init_db(str(db_path))
+    conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
+        (NOW,),
+    )
+    _series(conn)
+    _downgrade_version(conn)
+    conn.close()
+    before = _count_all(db_path, ("engine_indexers", "engine_series"))
+
+    with pytest.raises(EngineSchemaChangedError, match="migration"):
+        init_db(str(db_path))
+
+    assert _count_all(db_path, ("engine_indexers", "engine_series")) == before
+    assert before["engine_indexers"] == 1
+
+
+@pytest.mark.parametrize("table", sorted(ENGINE_CONFIG_TABLES))
+def test_a_row_in_any_config_table_counts_as_set_up(db_path, table):
+    conn = init_db(str(db_path))
+    conn.execute("PRAGMA foreign_keys=OFF")
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})") if r[3] and r[4] is None]
+    values = {"kind": "movie", "min_quality": "a", "cutoff_quality": "a", "max_quality": "a"}
+    row = [values.get(c, "1" if c != "id" else None) for c in cols if c != "id"]
+    names = [c for c in cols if c != "id"]
+    conn.execute(
+        f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' for _ in names)})", row
+    )
+    _downgrade_version(conn)
+    conn.close()
+
+    with pytest.raises(EngineSchemaChangedError):
+        init_db(str(db_path))
+
+
+def test_a_version_change_with_only_state_rows_rebuilds(db_path):
+    conn = init_db(str(db_path))
+    _engine_rows_with_links(conn)
+    _downgrade_version(conn)
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        assert _count(conn, "engine_series") == 0
+        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+    finally:
+        conn.close()
+
+
+def test_a_version_change_with_every_table_empty_rebuilds(db_path):
+    conn = init_db(str(db_path))
+    _downgrade_version(conn)
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+    finally:
+        conn.close()
+
+
+def test_the_engine_ddl_matches_the_hash_recorded_for_its_version():
+    assert engine_schema_hash() == ENGINE_SCHEMA_HASHES.get(ENGINE_SCHEMA_VERSION), (
+        "ENGINE_SCHEMA changed. Bump ENGINE_SCHEMA_VERSION and record the new hash"
+        f" ({engine_schema_hash()}) in ENGINE_SCHEMA_HASHES. If the engine may already be"
+        " switched on or configured, also write a migration step from the old version."
+    )
+
+
+def test_adding_a_column_without_a_bump_changes_the_hash(monkeypatch):
+    before = engine_schema_hash()
+    monkeypatch.setattr(
+        engine_schema,
+        "ENGINE_SCHEMA",
+        engine_schema.ENGINE_SCHEMA.replace(
+            "path TEXT NOT NULL UNIQUE,", "path TEXT NOT NULL UNIQUE,\n    note TEXT,", 1
+        ),
+    )
+    assert engine_schema_hash() != before
+    assert engine_schema_hash() != ENGINE_SCHEMA_HASHES[ENGINE_SCHEMA_VERSION]
+
+
+def test_editing_only_whitespace_or_comments_keeps_the_hash(monkeypatch):
+    before = engine_schema_hash()
+    monkeypatch.setattr(
+        engine_schema,
+        "ENGINE_SCHEMA",
+        engine_schema.ENGINE_SCHEMA.replace("(\n    key TEXT", "(  -- a note\n\n  key   TEXT", 1),
+    )
+    assert engine_schema_hash() == before

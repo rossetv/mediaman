@@ -7,6 +7,7 @@ takes the connection first and uses ``sqlite3.Row`` rows; writes run in one tran
 
 from __future__ import annotations
 
+import json
 import posixpath
 import re
 import sqlite3
@@ -48,6 +49,30 @@ def _table(kind: str) -> str:
         return _TITLE_TABLES[kind]
     except KeyError:
         raise ValueError(f"unknown title kind: {kind!r}") from None
+
+
+_FIXED_PROFILE_FIELDS = frozenset({"id", "name", "kind"})
+
+
+def check_profile_overrides(conn: sqlite3.Connection, overrides: str | None) -> str | None:
+    """Return *overrides* if it is empty or a JSON object of profile fields, else raise ValueError.
+
+    The same rules the wanted-list read applies: an object, naming only profile fields
+    other than id, name and kind.
+    """
+    if not overrides:
+        return overrides
+    try:
+        changes = json.loads(overrides)
+    except (TypeError, ValueError):
+        raise ValueError(f"profile overrides are not valid JSON: {overrides!r}") from None
+    if not isinstance(changes, dict):
+        raise ValueError(f"profile overrides must be an object: {overrides!r}")
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(engine_quality_profiles)")}
+    unknown = set(changes) - (columns - _FIXED_PROFILE_FIELDS)
+    if unknown:
+        raise ValueError(f"unknown profile override fields: {sorted(unknown)}")
+    return overrides
 
 
 def _one(conn: sqlite3.Connection, sql: str, *params: Any) -> sqlite3.Row | None:
@@ -137,6 +162,7 @@ def add_series(
     """Add a series; *fields* may hold tvdb_id, imdb_id, year, profile_id and the like."""
     _check(series_type, SERIES_TYPES, "series type")
     _check(monitor_new, MONITOR_NEW, "monitor_new")
+    check_profile_overrides(conn, fields.get("profile_overrides"))
     values = {
         **fields,
         "tmdb_id": tmdb_id,
@@ -205,6 +231,7 @@ def list_episodes(conn: sqlite3.Connection, series_id: int) -> list[sqlite3.Row]
 def add_movie(
     conn: sqlite3.Connection, *, tmdb_id: int, title: str, now: str, **fields: Any
 ) -> int:
+    check_profile_overrides(conn, fields.get("profile_overrides"))
     values = {**fields, "tmdb_id": tmdb_id, "title": title, "added_at": now}
     with write_transaction(conn):
         return _insert(conn, "engine_movies", values)

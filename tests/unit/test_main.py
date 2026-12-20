@@ -134,3 +134,29 @@ def test_startup_shortens_the_gil_switch_interval(data_dir, uvicorn_run, monkeyp
     assert len(uvicorn_run) == 1
     assert len(intervals) == 1
     assert intervals[0] < 0.005
+
+
+def test_a_configured_engine_at_another_schema_version_stops_startup_with_no_traceback(
+    data_dir, uvicorn_run, capsys
+):
+    from mediaman.platform.db import init_db
+
+    conn = init_db(str(data_dir / "mediaman.db"))
+    conn.execute(
+        "INSERT INTO engine_root_folders (kind, path, added_at) VALUES ('movie', '/media/films', 'x')"
+    )
+    conn.execute("UPDATE engine_meta SET value = '0' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(SystemExit) as excinfo:
+        main.cli_main()
+
+    assert excinfo.value.code == 1
+    assert uvicorn_run == []
+    err = capsys.readouterr().err
+    assert "engine schema changed" in err and "migration" in err
+    assert "Traceback" not in err
+    check = sqlite3.connect(data_dir / "mediaman.db")
+    assert check.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 1
+    check.close()

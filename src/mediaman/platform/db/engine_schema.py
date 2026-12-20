@@ -8,16 +8,38 @@ asked for something.
 ``CREATE … IF NOT EXISTS`` never changes a table that already exists, so the tables
 carry a version in ``engine_meta``. While the engine has never been switched on its
 tables hold nothing worth keeping, and a database at another version has them
-dropped and made again. Once switched on, a version change needs a written
-migration step, and opening the database is refused until one exists.
+dropped and made again. The engine counts as switched on once switched_on_at is set
+or any table the owner fills through settings (ENGINE_CONFIG_TABLES) has a row; from
+then on a version change needs a written migration step, and opening the database is
+refused until one exists.
 """
 
 from __future__ import annotations
 
+import hashlib
+import re
 import sqlite3
 
-# Raise whenever ENGINE_SCHEMA changes.
+# Raise whenever ENGINE_SCHEMA changes, record the new hash in ENGINE_SCHEMA_HASHES, and
+# write a migration step if an engine may already be switched on or configured.
 ENGINE_SCHEMA_VERSION = 1
+# The ENGINE_SCHEMA hash (see engine_schema_hash) each version was released with.
+ENGINE_SCHEMA_HASHES = {
+    1: "bc396bebb1cfbf885b00af6aa91c41502aae5eb35423578ec10c3170d4325901",
+}
+# Every table the owner fills through settings, as opposed to engine state (titles,
+# grabs, jobs, scans, blocklist, files). A row in any of them is owner data that a
+# rebuild would lose.
+ENGINE_CONFIG_TABLES = frozenset(
+    {
+        "engine_root_folders",
+        "engine_quality_profiles",
+        "engine_library_settings",
+        "engine_indexers",
+        "engine_download_clients",
+        "engine_remote_path_mappings",
+    }
+)
 _VERSION_KEY = "schema_version"
 # Set by the code that first switches the engine on; read here, never written.
 SWITCHED_ON_KEY = "switched_on_at"
@@ -496,25 +518,45 @@ def _meta(conn: sqlite3.Connection, key: str) -> str | None:
     return None if row is None else str(row[0])
 
 
+def engine_schema_hash() -> str:
+    """SHA-256 of ENGINE_SCHEMA with comments dropped and whitespace normalised."""
+    code = re.sub(r"--[^\n]*", "", ENGINE_SCHEMA)
+    return hashlib.sha256(" ".join(code.split()).encode()).hexdigest()
+
+
+def _is_switched_on(conn: sqlite3.Connection, tables: list[str]) -> bool:
+    if "engine_meta" in tables and _meta(conn, SWITCHED_ON_KEY) is not None:
+        return True
+    return any(
+        conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone() is not None
+        for table in sorted(ENGINE_CONFIG_TABLES & set(tables))
+    )
+
+
+def check_engine_schema(conn: sqlite3.Connection) -> None:
+    """Raise EngineSchemaChangedError if apply_engine_schema would refuse; writes nothing."""
+    tables = _engine_tables(conn)
+    version = _meta(conn, _VERSION_KEY) if "engine_meta" in tables else None
+    if tables and version != str(ENGINE_SCHEMA_VERSION) and _is_switched_on(conn, tables):
+        raise EngineSchemaChangedError(
+            f"the engine schema changed after the engine was set up (tables at version"
+            f" {version}, this release needs {ENGINE_SCHEMA_VERSION}); its settings and data"
+            " are kept untouched, and this needs a migration step or restoring the backup"
+            " taken before the upgrade"
+        )
+
+
 def apply_engine_schema(conn: sqlite3.Connection) -> None:
     """Create the engine tables at ENGINE_SCHEMA_VERSION, rebuilding them if allowed.
 
     Raises:
-        EngineSchemaChangedError: The engine was switched on and its tables are at
-            another version. Nothing is written then.
+        EngineSchemaChangedError: The engine is switched on (see the module note) and
+            its tables are at another version. Nothing is written then.
     """
+    check_engine_schema(conn)
     tables = _engine_tables(conn)
-    version = switched_on = None
-    if "engine_meta" in tables:
-        version = _meta(conn, _VERSION_KEY)
-        switched_on = _meta(conn, SWITCHED_ON_KEY)
+    version = _meta(conn, _VERSION_KEY) if "engine_meta" in tables else None
     if tables and version != str(ENGINE_SCHEMA_VERSION):
-        if switched_on is not None:
-            raise EngineSchemaChangedError(
-                f"the engine tables are at schema version {version} and this release needs"
-                f" {ENGINE_SCHEMA_VERSION}; the engine is switched on, so its data is kept and"
-                " a written migration step from that version is needed before it can open"
-            )
         _drop(conn, tables)
     conn.executescript(ENGINE_SCHEMA)
     if version != str(ENGINE_SCHEMA_VERSION):

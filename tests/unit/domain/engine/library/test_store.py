@@ -222,3 +222,35 @@ def test_new_episodes_follow_monitor_new_and_evicted_seasons(conn):
 def test_refresh_needs_an_episode_id(conn, series):
     with pytest.raises(ValueError):
         store.refresh_episodes(conn, series, [{"season_number": 1, "episode_number": 1}], NOW)
+
+
+@pytest.fixture
+def profile(conn):
+    conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality, max_quality)"
+        " VALUES ('HD', 'tv', 'a', 'b', 'c')"
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize(
+    "overrides", ["not json", "[1, 2]", '{"no_such_field": 1}', '{"name": "other"}']
+)
+def test_a_title_with_bad_profile_overrides_is_refused_and_not_stored(conn, profile, overrides):
+    with pytest.raises(ValueError, match="profile overrides|override fields"):
+        store.add_series(
+            conn, tmdb_id=1, title="Example Show", now=NOW, profile_overrides=overrides
+        )
+    with pytest.raises(ValueError, match="profile overrides|override fields"):
+        store.add_movie(conn, tmdb_id=1, title="Example Film", now=NOW, profile_overrides=overrides)
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+
+
+def test_valid_profile_overrides_are_stored(conn, profile):
+    sid = store.add_series(
+        conn, tmdb_id=1, title="Example Show", now=NOW, profile_overrides='{"max_quality": "x"}'
+    )
+    mid = store.add_movie(conn, tmdb_id=2, title="Example Film", now=NOW, profile_overrides=None)
+    assert store.get_series(conn, sid)["profile_overrides"] == '{"max_quality": "x"}'
+    assert store.get_movie(conn, mid)["profile_overrides"] is None

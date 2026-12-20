@@ -18,6 +18,7 @@ from mediaman.app import create_app
 from mediaman.bootstrap.validators import enforce_single_worker, sanitise_trusted_proxies
 from mediaman.config import ConfigError, load_config
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
+from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def cli_main() -> None:
     # SystemExit into a ~180-line traceback; refuse here, before uvicorn.
     try:
         check_schema_version(str(Path(config.data_dir) / "mediaman.db"))
-    except SchemaTooOldError as exc:
+    except (SchemaTooOldError, EngineSchemaChangedError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
     except sqlite3.Error:
