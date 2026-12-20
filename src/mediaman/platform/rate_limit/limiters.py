@@ -110,6 +110,11 @@ class RateLimiter:
         self._calls_since_prune = 0
         _LIMITER_REGISTRY.add(self)
 
+    @property
+    def max_attempts(self) -> int:
+        """How many tries one key may make in a window."""
+        return self._max_attempts
+
     def _bucket(self, key: str) -> str:
         return _bucket_key(key) if self._by_network else key
 

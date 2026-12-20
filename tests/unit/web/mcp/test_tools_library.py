@@ -435,7 +435,7 @@ def test_a_kept_title_gets_no_code_and_a_playing_one_waits_for_a_yes(conn, admin
 
 
 def test_a_preview_of_more_titles_than_the_delete_limit_allows_is_refused_up_front(conn, admin):
-    per_minute = deletion._DELETE_LIMITER.remaining("nobody-yet")
+    per_minute = deletion._DELETE_LIMITER.max_attempts
     radarr = _films(conn, per_minute + 1)
 
     result = _delete(conn, radarr, items=[f"m{n}" for n in range(1, per_minute + 2)])
