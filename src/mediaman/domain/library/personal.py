@@ -76,23 +76,42 @@ def portrait_shown(
     }
 
 
+def _names(
+    conn: sqlite3.Connection, user_id: int | None
+) -> dict[tuple[str, int], tuple[object, object]]:
+    """The title and year stored with each of a person's ratings and marks, by type and TMDB id."""
+    if user_id is None:
+        return {}
+    rows = conn.execute(
+        "SELECT media_type, tmdb_id, title, year FROM user_seen_titles WHERE user_id = :id"
+        " UNION ALL SELECT media_type, tmdb_id, title, year FROM user_ratings WHERE user_id = :id",
+        {"id": user_id},
+    )
+    return {(r["media_type"], r["tmdb_id"]): (r["title"], r["year"]) for r in rows if r["title"]}
+
+
 def taste(conn: sqlite3.Connection, username: str) -> dict[str, object]:
     """*username*'s own taste portrait, ratings and seen list."""
     stored = read_portrait(conn, username)
     user_id = user_id_of(conn, username)
     levels = levels_for(conn, user_id) if user_id is not None else {}
     marks = person_marks(conn, username)
+    names = _names(conn, user_id)
+
+    def named(kind: str, tmdb_id: int) -> dict[str, object]:
+        found = names.get((kind, tmdb_id))
+        shown: dict[str, object] = {"media_type": kind, "tmdb_id": tmdb_id}
+        return shown | {"title": found[0], "year": found[1]} if found else shown
+
     return {
         "portrait": portrait_shown(conn, username, stored),
         "note": stored.note,
         "ratings": [
-            {"media_type": kind, "tmdb_id": tmdb_id, "level": level}
-            for (kind, tmdb_id), level in levels.items()
+            {**named(kind, tmdb_id), "level": level} for (kind, tmdb_id), level in levels.items()
         ],
         "seen": [
             {
-                "media_type": kind,
-                "tmdb_id": tmdb_id,
+                **named(kind, tmdb_id),
                 "through_season": through,
                 "partly": (kind, tmdb_id) in marks.partly,
             }

@@ -1,1 +1,258 @@
-"""Tools for finding and asking for titles."""
+"""Tools for finding titles: search, what is new and popular, one title's details, the
+caller's own taste and picks, and their watch history."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable, Mapping
+from typing import Annotated, Any, Literal
+
+from mcp_types import CallToolResult
+from pydantic import Field
+
+from mediaman.config import Config, load_config
+from mediaman.domain.library import browse, personal
+from mediaman.platform.db import get_db
+from mediaman.web.history_text import event_title
+from mediaman.web.mcp.caller import current_caller
+from mediaman.web.mcp.registry import DEFAULT_PAGE_SIZE, ok, page_of, refusal, tool
+from mediaman.web.repository import history as repo
+from mediaman.web.repository import seen_titles
+from mediaman.web.repository import watch_library as lib
+from mediaman.web.routes._history_view import shown_name
+
+Page = Annotated[int, Field(ge=1, description="Page number, from 1.")]
+PerPage = Annotated[int, Field(ge=1, le=100, description="Titles per page.")]
+
+_BROWSE_REFUSALS: dict[str, str] = {
+    "too_many_requests": "Too many lookups just now. Wait a minute and try again.",
+    "tmdb_not_configured": "Title lookup is not set up on this server, so it cannot search.",
+    "tmdb_request_failed": "The title lookup service did not answer. Try again shortly.",
+    "not_found": "That title was not found.",
+    "bad_kind": "kind must be 'movie' or 'tv'.",
+    "bad_request": "That request was not valid.",
+}
+
+
+def _config() -> Config:
+    return load_config()
+
+
+def _browse_refusal(exc: browse.BrowseError) -> CallToolResult:
+    return refusal(exc.message or _BROWSE_REFUSALS.get(exc.code, "The lookup failed."))
+
+
+class _Held:
+    """The library's own key for a title it holds, by TMDB kind and id."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+        self._libraries = lib.scanned_library_ids(conn)
+
+    def key(self, kind: object, tmdb_id: object) -> str | None:
+        if kind not in ("movie", "tv") or not isinstance(tmdb_id, int):
+            return None
+        refs = seen_titles.library_refs(self._conn, self._libraries, (str(kind), tmdb_id))
+        return refs[0].partition("-")[2] if refs else None
+
+
+def _title(held: _Held, row: Mapping[str, object], **extra: object) -> dict[str, object]:
+    """A title as every tool names it: kind, TMDB id, name and year, plus its library key."""
+    kind = row.get("kind") or row.get("media_type")
+    shown: dict[str, object] = {
+        "kind": kind,
+        "tmdb_id": row.get("tmdb_id"),
+        "title": row.get("title"),
+        "year": row.get("year"),
+    }
+    if key := held.key(kind, row.get("tmdb_id")):
+        shown["library_item"] = key
+    return shown | {k: v for k, v in extra.items() if v is not None}
+
+
+def _paged(
+    summary: str, items: list[dict[str, object]], page: int, per_page: int, **more: object
+) -> CallToolResult:
+    chunk, next_page = page_of(items, page, per_page)
+    return ok(
+        f"{summary}: {len(items)} found, showing {len(chunk)} on page {page}.",
+        {"items": chunk, "total": len(items), "page": page, "next_page": next_page, **more},
+    )
+
+
+@tool(role="any", twin="GET /api/search", read_only=True)
+def search(query: str, page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) -> CallToolResult:
+    """Find movies and TV shows by title or words, such as "that space movie with the robot".
+    Each result says whether it is in the library, requested or downloading."""
+    caller = current_caller()
+    conn = get_db()
+    try:
+        rows = browse.search(conn, _config(), query, user=caller.username)
+    except browse.BrowseError as exc:
+        return _browse_refusal(exc)
+    held = _Held(conn)
+    items = [_title(held, r, state=r.get("download_state"), rating=r.get("rating")) for r in rows]
+    return _paged(f"Search for {query!r}", items, page, per_page)
+
+
+@tool(role="any", twin="GET /api/search/discover", read_only=True)
+def discover(page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) -> CallToolResult:
+    """What is new and popular right now: trending, popular movies and popular TV, for when
+    someone asks what to watch or download."""
+    caller = current_caller()
+    conn = get_db()
+    try:
+        shelves = browse.discover(conn, _config(), user=caller.username)
+    except browse.BrowseError as exc:
+        return _browse_refusal(exc)
+    held = _Held(conn)
+    items = [
+        _title(held, r, shelf=shelf, state=r.get("download_state"), rating=r.get("rating"))
+        for shelf, rows in shelves.items()
+        for r in rows
+    ]
+    return _paged("New and popular", items, page, per_page)
+
+
+@tool(role="any", twin="GET /api/search/detail/{media_type}/{tmdb_id}", read_only=True)
+def title_detail(
+    kind: Literal["movie", "tv"], tmdb_id: Annotated[int, Field(ge=1)]
+) -> CallToolResult:
+    """Everything about one title: summary, cast, ratings, seasons and whether it is in the
+    library. Use the kind and tmdb_id from a search or discover result."""
+    caller = current_caller()
+    conn = get_db()
+    try:
+        card = browse.title_detail(conn, _config(), kind, tmdb_id, user=caller.username)
+    except browse.BrowseError as exc:
+        return _browse_refusal(exc)
+    cast = card.get("cast")
+    keep = (
+        "tagline",
+        "description",
+        "runtime",
+        "genres",
+        "director",
+        "rating_tmdb",
+        "rating_imdb",
+        "rating_rt",
+        "rating_metascore",
+        "sonarr_tracked",
+        "seasons",
+    )
+    data = _title(_Held(conn), card, state=card.get("download_state"))
+    data |= {k: card[k] for k in keep if card.get(k) is not None}
+    if isinstance(cast, list):
+        data["cast"] = cast[:10]
+    return ok(f"{data['title']} ({data['year']}), {kind}.", data)
+
+
+@tool(role="any", twin="GET /api/account/taste/portrait", read_only=True)
+def my_taste() -> CallToolResult:
+    """Your own taste: the portrait of what you like, the titles you rated and the ones you
+    marked watched. Only ever yours."""
+    caller = current_caller()
+    found = personal.taste(get_db(), caller.username)
+    portrait = found["portrait"]
+    shown: dict[str, object] | None = None
+    if isinstance(portrait, dict):
+        shown = {
+            "summary": portrait["summary"],
+            "lanes": [
+                {"name": s["name"], "share": s["share"], "loves": s["loves"]}
+                for s in portrait["lanes"]
+            ],
+            "offers": [s["name"] for s in portrait["offers"]],
+            "avoid": portrait["avoid"],
+            "stretch": portrait["stretch"],
+        }
+    data = {
+        "portrait": shown,
+        "note": found["note"],
+        "ratings": found["ratings"],
+        "seen": found["seen"],
+    }
+    return ok(
+        f"Your taste: {len(found['ratings'])} ratings, {len(found['seen'])} watched.",  # type: ignore[arg-type]
+        data,
+    )
+
+
+@tool(role="any", twin="GET /api/watch/recommended", read_only=True)
+def my_recommendations(page: Page = 1, per_page: PerPage = DEFAULT_PAGE_SIZE) -> CallToolResult:
+    """Picks chosen for you, newest first, leaving out what you rated down or marked watched."""
+    conn = get_db()
+    held = _Held(conn)
+    batches = personal.recommendations(conn, current_caller().username)
+    items = [
+        _title(held, p, reason=p.get("reason"), batch=b["id"])
+        for b in batches
+        for p in _picks(b["items"])
+    ]
+    return _paged("Your picks", items, page, per_page)
+
+
+def _picks(items: object) -> Iterable[Mapping[str, object]]:
+    return items if isinstance(items, list) else []
+
+
+def _history_line(entry: repo.Entry, who: repo.Who | None) -> dict[str, object]:
+    line: dict[str, object]
+    if isinstance(entry, repo.Play):
+        line = {
+            "type": "play",
+            "kind": entry.media_type,
+            "title": entry.title,
+            "year": entry.year,
+            "when": entry.started_at,
+            "finished": entry.finished,
+            "parts": len(entry.parts),
+        }
+    else:
+        line = {
+            "type": "event",
+            "what": entry.action.removeprefix("sec:"),
+            "title": event_title(entry.action, entry.media_item_id, entry.detail),
+            "when": entry.created_at,
+        }
+    return line | {"user": shown_name(who)} if who else line
+
+
+@tool(role="any", twin="GET /api/history", read_only=True)
+def history(
+    page: Page = 1,
+    per_page: PerPage = DEFAULT_PAGE_SIZE,
+    everyone: Annotated[
+        bool, Field(description="Admins only: everyone's history, not just yours.")
+    ] = False,
+) -> CallToolResult:
+    """What you watched and did lately, newest first. An admin can ask for everyone's."""
+    caller = current_caller()
+    conn = get_db()
+    viewer = repo.viewer_for(conn, caller.username)
+    if viewer is None:
+        return refusal()
+    try:
+        listing = personal.history(
+            conn,
+            viewer,
+            page=page,
+            per_page=per_page,
+            scope="everyone" if everyone else "own",
+        )
+    except personal.NotAllowed:
+        return refusal("Only an admin can read everyone's history. Ask for your own instead.")
+    whose = repo.whose(conn, listing.entries) if everyone else {}
+    items = [
+        _history_line(e, whose.get(e.ref if isinstance(e, repo.Play) else e.id))
+        for e in listing.entries
+    ]
+    last = personal.pages(listing.total, per_page)
+    data: dict[str, Any] = {
+        "items": items,
+        "total": listing.total,
+        "page": listing.page,
+        "next_page": listing.page + 1 if listing.page < last else None,
+    }
+    scope = "Everyone's history" if everyone else "Your history"
+    return ok(f"{scope}: {listing.total} entries, page {listing.page} of {last}.", data)
