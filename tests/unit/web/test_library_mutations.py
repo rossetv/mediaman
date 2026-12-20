@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.acquisition.base import SeasonsNotListed
 from mediaman.domain.auth.password_hash import set_user_email
+from mediaman.domain.media_actions import deletion as delete_route
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.web.repository.delete_intents import reconcile_pending_delete_intents
 from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import _DELETE_LIMITER, _KEEP_LIMITER
-from mediaman.web.routes.library_api import delete as delete_route
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
@@ -29,8 +29,10 @@ SEASON_FILES = [
     {"path": f"{SEASON_DIR}/The Show - S01E01.mkv", "size": 500},
     {"path": f"{SEASON_DIR}/The Show - S01E02.mkv", "size": 600},
 ]
-RADARR = "mediaman.web.routes.library_api.build_radarr_from_db"
-SONARR = "mediaman.web.routes.library_api.build_sonarr_from_db"
+RADARR = "mediaman.domain.media_actions.deletion.build_radarr_from_db"
+SONARR = "mediaman.domain.media_actions.deletion.build_sonarr_from_db"
+REDOWNLOAD_RADARR = "mediaman.domain.media_actions.requests.build_radarr_from_db"
+REDOWNLOAD_SONARR = "mediaman.domain.media_actions.requests.build_sonarr_from_db"
 
 
 def _set_ids(conn, media_id: str, **fields) -> None:
@@ -1502,7 +1504,10 @@ class TestMediaRedownload:
         client = authed_client(_app(app_factory, conn), conn)
 
         def send(payload, *, radarr=None, sonarr=None):
-            with patch(RADARR, return_value=radarr), patch(SONARR, return_value=sonarr):
+            with (
+                patch(REDOWNLOAD_RADARR, return_value=radarr),
+                patch(REDOWNLOAD_SONARR, return_value=sonarr),
+            ):
                 return client.post("/api/media/redownload", json=payload)
 
         return send
@@ -1689,7 +1694,7 @@ class TestRedownloadAlreadyAdded:
         radarr.get_movie_by_tmdb.return_value = None
         radarr.add_movie.side_effect = error
         client = authed_client(_app(app_factory, conn), conn)
-        with patch(RADARR, return_value=radarr):
+        with patch(REDOWNLOAD_RADARR, return_value=radarr):
             return client.post("/api/media/redownload", json={"title": "Dune", "tmdb_id": 42})
 
     @pytest.mark.parametrize(
@@ -1718,7 +1723,7 @@ class TestRedownloadAlreadyAdded:
             url="http://sonarr/api/v3/series",
         )
         client = authed_client(_app(app_factory, conn), conn)
-        with patch(SONARR, return_value=sonarr):
+        with patch(REDOWNLOAD_SONARR, return_value=sonarr):
             resp = client.post(
                 "/api/media/redownload",
                 json={"title": "Severance", "tvdb_id": 999, "season_number": 1},

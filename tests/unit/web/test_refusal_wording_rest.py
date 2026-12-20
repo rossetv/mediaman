@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.media_actions import deletion
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.routes import keep, library_api
 from mediaman.web.routes.download import status, submit
@@ -91,7 +92,9 @@ def test_a_request_over_its_limit_says_how_long_to_wait(
 ):
     limiter = RateLimiter(max_attempts=1, window_seconds=60, key=key)
     limiter.check("admin" if key == "actor" else "testclient")
-    monkeypatch.setattr(module, name, limiter)
+    # The delete limiter lives with the delete itself, not the route.
+    home = deletion if name == "_DELETE_LIMITER" else module
+    monkeypatch.setattr(home, name, limiter)
     client = authed_client(app_factory(module.router, conn=conn), conn)
 
     resp = client.request(method, path, **sent)
