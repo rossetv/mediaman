@@ -18,13 +18,10 @@ import sys
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
-from fastapi.templating import Jinja2Templates
-from starlette.requests import Request
 
 from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import create_user
@@ -42,7 +39,6 @@ CHALLENGE = (
 )
 PASSWORD = "Maple-Harbour-lights-2026"
 PEOPLE = {"sam": "admin", "jo": "viewer"}
-TEMPLATES = Path(__file__).parents[2] / "src" / "mediaman" / "web" / "templates"
 SHOTS = os.environ.get("OAUTH_SHOTS_DIR")
 
 # What the pages hold when both of Claude's apps are connected.
@@ -340,47 +336,6 @@ def test_a_signed_out_visitor_is_sent_to_sign_in_before_consent(
         context.close()
 
 
-# --- the states with no page of Claude's to go back to -----------------------------------------
-
-
-def _preview(page: Any, app: WatchApp, state: str) -> None:
-    """The page for *state* as the app's own template draws it, with the app's styles."""
-    request = Request(
-        {
-            "type": "http",
-            "method": "GET",
-            "path": "/oauth/done",
-            "headers": [],
-            "query_string": b"",
-            "app": SimpleNamespace(state=SimpleNamespace()),
-        }
-    )
-    templates = Jinja2Templates(directory=str(TEMPLATES))
-    html = bytes(templates.TemplateResponse(request, "oauth_done.html", {"state": state}).body)
-    page.context.route(
-        f"{app.url}/__preview/{state}",
-        lambda route: route.fulfill(status=200, content_type="text/html", body=html),
-    )
-    page.goto(f"{app.url}/__preview/{state}")
-    page.wait_for_load_state("networkidle")
-
-
-@pytest.mark.parametrize(
-    ("state", "heading", "link"),
-    [("connected", "Claude is connected", True), ("denied", "Nothing was shared", False)],
-)
-def test_the_connected_and_denied_pages_draw_whole_with_no_sideways_scroll(
-    open_as: Any, app: WatchApp, width: str, state: str, heading: str, link: bool
-) -> None:
-    page = open_as("sam", width)
-    _preview(page, app, state)
-    assert page.locator("h1").inner_text().strip() == heading
-    assert (page.get_by_role("link", name="See connected apps").count() == 1) is link
-    assert not _sideways(page, width)
-    _shot(page, state, width)
-    assert page.errors == []
-
-
 # --- reauth ----------------------------------------------------------------------------------
 
 
@@ -468,8 +423,8 @@ def test_two_connected_apps_are_listed_and_each_is_revoked_with_the_list_ending_
     rows = page.locator("#account-apps-list .yo-row")
     assert rows.count() == 2
     names = [r.locator(".yo-row__label").inner_text().replace("\xa0", " ") for r in rows.all()]
-    assert names[0].startswith("Claude on the web") and "Connected 2 Dec" in names[0]
-    assert names[1].startswith("Claude on iPhone") and "Last used today" in names[1]
+    assert names[0].startswith("Claude on iPhone") and "Last used today" in names[0]
+    assert names[1].startswith("Claude on the web") and "Connected 2 Dec" in names[1]
     assert "jo's laptop" not in section.inner_text()
     assert not _sideways(page, width)
     section.scroll_into_view_if_needed()

@@ -73,6 +73,20 @@ def test_the_list_holds_only_the_signed_in_persons_connections(mine, conn):
     assert [c["display_name"] for c in body["connections"]] == ["Claude on iPhone"]
 
 
+def test_the_newest_connection_is_listed_first(mine, conn):
+    for name, day in (("Claude on the web", "2026-12-02"), ("Claude on iPhone", "2026-12-08")):
+        _connect(conn, "amy", name)
+        with conn:
+            conn.execute(
+                "UPDATE mcp_connections SET created_at = ? WHERE display_name = ?",
+                (f"{day}T09:00:00+00:00", name),
+            )
+
+    names = [c["display_name"] for c in mine.get("/api/account/connections").json()["connections"]]
+
+    assert names == ["Claude on iPhone", "Claude on the web"]
+
+
 def test_the_list_never_shows_ids_or_tokens(mine, conn):
     pair = _connect(conn, "amy", "Claude on iPhone")
 

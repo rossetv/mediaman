@@ -499,7 +499,7 @@ class TestSweep:
     ):
         idle = store.register_client(conn, {"redirect_uris": [CALLBACK]})
         _exchange(conn, _code(conn, uid, idle), idle)
-        store.revoke_connection(conn, uid, store.list_connections(conn, uid)[-1]["public_id"])
+        store.revoke_connection(conn, uid, store.list_connections(conn, uid)[0]["public_id"])
         clock.advance(days=29)
         store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
         store.sweep(conn)

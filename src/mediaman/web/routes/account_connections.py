@@ -31,7 +31,7 @@ def _user_id(username: str) -> int | None:
 
 @router.get("/api/account/connections")
 def api_list_connections(username: str = Depends(get_current_user)) -> Response:
-    """The connections of the signed-in person, oldest first."""
+    """The connections of the signed-in person, newest first."""
     user_id = _user_id(username)
     rows = [] if user_id is None else store.list_connections(get_db(), user_id)
     return JSONResponse({"connections": [{k: row[k] for k in _SAFE_KEYS} for row in rows]})

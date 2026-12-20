@@ -497,9 +497,10 @@ def revoke_all_for_username(conn: sqlite3.Connection, username: str) -> None:
 
 
 def list_connections(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+    """The user's connections, the newest approved first."""
     rows = conn.execute(
         "SELECT public_id, client_id, display_name, created_at, last_used_at"
-        " FROM mcp_connections WHERE user_id = ? ORDER BY created_at, id",
+        " FROM mcp_connections WHERE user_id = ? ORDER BY created_at DESC, id DESC",
         (user_id,),
     ).fetchall()
     return [dict(r) for r in rows]

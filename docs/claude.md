@@ -41,4 +41,4 @@ Delete, cancel and keep forever are two steps: Claude shows what would change an
 
 ## Disconnect
 
-Profile → Connected apps → **Revoke**, then confirm with your password. It stops at the next call; Claude has to ask you to sign in again. Changing your password or signing out everywhere ends every connection too.
+Profile → Connected apps → **Revoke**. It stops at the next call; Claude has to ask you to sign in again. Changing your password or signing out everywhere ends every connection too.
