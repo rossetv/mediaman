@@ -112,8 +112,9 @@ def _retry_after_seconds(
 
     Accepts both the integer-seconds form (``"30"``) and the HTTP-date form
     (RFC 7231 §7.1.1.1).  Returns the delay capped to
-    *cap* (``_RETRY_AFTER_MAX_SECONDS`` by default; ``None`` leaves it uncapped).  Returns ``None`` for missing or
-    unparseable values, including ``nan``; ``inf`` is capped like any large value.
+    *cap* (``_RETRY_AFTER_MAX_SECONDS`` by default).  With ``cap=None`` nothing is capped,
+    so ``inf`` comes back as ``inf``: the caller must bound it.  Returns ``None`` for
+    missing or unparseable values, including ``nan``.
     """
     if not value:
         return None

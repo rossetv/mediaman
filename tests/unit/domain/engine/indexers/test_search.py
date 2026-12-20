@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -12,10 +13,15 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabIndexerError,
     NewznabItem,
+    NewznabUnsupportedSearchError,
     SearchKind,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_all
-from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.indexers.status import (
+    IndexerStatus,
+    IndexerStatusService,
+    InMemoryStatusStore,
+)
 from mediaman.platform.http.client import SafeHTTPRateLimited
 
 NOON = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -157,3 +163,61 @@ def test_all_indexers_run_in_parallel(n: int) -> None:
     t0 = time.monotonic()
     search_all(slots, REQ)
     assert time.monotonic() - t0 < 1.0
+
+
+@pytest.mark.parametrize("retry_after", [float("inf"), 1e12])
+def test_an_absurd_retry_after_keeps_the_other_indexers_results(retry_after: float) -> None:
+    status = _status()
+    limited = Fake(SafeHTTPRateLimited(429, "", "https://example.invalid/api", retry_after))
+    res = search_all([_slot(1, limited), _slot(2, Fake([_item("ok", 2)]))], REQ, status=status)
+    assert [h.item.title for h in res.hits] == ["ok"]
+    assert [o.status for o in res.outcomes] == ["rate_limited", "ok"]
+    assert status.get(1).disabled_until == NOON + timedelta(hours=24)
+
+
+def test_an_unsupported_search_is_skipped_and_leaves_the_indexer_status_alone() -> None:
+    status = _status()
+    unsupported = Fake(NewznabUnsupportedSearchError("Idx: no usable id and no query"))
+    res = search_all([_slot(1, unsupported), _slot(2, Fake([_item("ok", 2)]))], REQ, status=status)
+    assert [o.status for o in res.outcomes] == ["skipped", "ok"]
+    assert "not support" in (res.outcomes[0].error or "")
+    st = status.get(1)
+    assert (st.escalation_level, st.failure_count, st.disabled_until) == (0, 0, None)
+    assert not status.is_blocked(1)
+
+
+def test_a_good_answer_steps_the_indexer_back_down_the_backoff_ladder() -> None:
+    now = [NOON]
+    status = IndexerStatusService(InMemoryStatusStore(), lambda: now[0])
+    status.record_failure(1, "boom")
+    now[0] += timedelta(minutes=2)
+    search_all([_slot(1, Fake([_item("a", 1)]))], REQ, status=status)
+    st = status.get(1)
+    assert (st.escalation_level, st.failure_count) == (0, 0)
+
+
+class _SlowStore(InMemoryStatusStore):
+    """Reads take a moment, so two unsynchronised searches overlap between check and count."""
+
+    def get(self, indexer_id: int) -> IndexerStatus | None:
+        time.sleep(0.005)
+        return super().get(indexer_id)
+
+
+def test_concurrent_searches_never_exceed_the_daily_query_limit() -> None:
+    status = IndexerStatusService(_SlowStore(), lambda: NOON)
+    fake = Fake([])
+    slot = _slot(1, fake, daily_query_limit=3)
+    start = threading.Barrier(10)
+
+    def run() -> None:
+        start.wait()
+        search_all([slot], REQ, status=status)
+
+    threads = [threading.Thread(target=run) for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert fake.calls == 3
+    assert status.get(1).query_count == 3

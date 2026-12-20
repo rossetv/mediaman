@@ -25,6 +25,8 @@ _MAX_LEVEL = len(BACKOFF_PERIODS) - 1
 #: network may simply not be up yet.
 _STARTUP_GRACE = timedelta(minutes=15)
 _STARTUP_MAX_BACKOFF = timedelta(seconds=BACKOFF_PERIODS[2])
+#: The longest a server's ``Retry-After`` can hold an indexer: the top of the ladder.
+_MAX_RATE_LIMIT_HOLD = timedelta(seconds=BACKOFF_PERIODS[-1])
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,27 @@ class IndexerStatusService:
         grab_limit: int | None = None,
     ) -> bool:
         """True while backing off, or once a daily limit is used up today."""
+        return self._blocked(indexer_id, query_limit, grab_limit)
+
+    def begin_query(
+        self,
+        indexer_id: int,
+        *,
+        query_limit: int | None = None,
+        grab_limit: int | None = None,
+    ) -> bool:
+        """Count a search against today's limit, unless the indexer is blocked.
+
+        The check and the count are one locked step, so concurrent searches cannot
+        overshoot a daily limit. Returns False, counting nothing, when blocked.
+        """
+        with self._lock:
+            if self._blocked(indexer_id, query_limit, grab_limit):
+                return False
+            self._count_query(indexer_id)
+            return True
+
+    def _blocked(self, indexer_id: int, query_limit: int | None, grab_limit: int | None) -> bool:
         now = self._clock()
         st = self.get(indexer_id)
         if st.disabled_until is not None and st.disabled_until > now:
@@ -146,17 +169,27 @@ class IndexerStatusService:
             )
 
     def record_rate_limited(self, indexer_id: int, retry_after: float | None) -> None:
-        """Hold the indexer for at least the server's ``retry_after``, however long."""
-        hold = timedelta(seconds=retry_after) if retry_after and retry_after > 0 else timedelta(0)
+        """Hold the indexer for at least the server's ``retry_after``, up to 24 hours.
+
+        An infinite or absurdly long ask is held for the 24 hours; a negative or missing
+        one is an ordinary failure.
+        """
+        if retry_after is None or retry_after < 0:
+            hold = timedelta(0)
+        elif retry_after < _MAX_RATE_LIMIT_HOLD.total_seconds():
+            hold = timedelta(seconds=retry_after)
+        else:  # also inf and nan
+            hold = _MAX_RATE_LIMIT_HOLD
         self.record_failure(indexer_id, "rate limited", minimum_backoff=hold)
 
     def record_query(self, indexer_id: int) -> None:
         with self._lock:
-            now = self._clock()
-            st = self._today(indexer_id, now)
-            self._store.put(
-                indexer_id, replace(st, query_count=st.query_count + 1, last_search_at=now)
-            )
+            self._count_query(indexer_id)
+
+    def _count_query(self, indexer_id: int) -> None:
+        now = self._clock()
+        st = self._today(indexer_id, now)
+        self._store.put(indexer_id, replace(st, query_count=st.query_count + 1, last_search_at=now))
 
     def record_grab(self, indexer_id: int) -> None:
         with self._lock:

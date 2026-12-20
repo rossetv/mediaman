@@ -14,6 +14,7 @@ from typing import Protocol
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabItem,
+    NewznabUnsupportedSearchError,
     SearchKind,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -89,11 +90,12 @@ class SearchResult:
 
 
 def _skip_reason(slot: IndexerSlot, status: IndexerStatusService | None) -> str | None:
+    """Why the slot is not searched, counting the search against its daily limit if it is."""
     if not slot.enabled:
         return "disabled"
     if not slot.search_enabled:
         return "search disabled"
-    if status is not None and status.is_blocked(
+    if status is not None and not status.begin_query(
         slot.id, query_limit=slot.daily_query_limit, grab_limit=slot.daily_grab_limit
     ):
         return "backing off or over a daily limit"
@@ -142,8 +144,6 @@ def search_all(
         try:
             futures: dict[Future[tuple[list[NewznabItem], float]], IndexerSlot] = {}
             for slot in runnable:
-                if status is not None:
-                    status.record_query(slot.id)
                 futures[pool.submit(_timed, slot, request)] = slot
             done, _ = wait(futures, timeout=min(deadline_s, per_indexer_s))
             for fut, slot in futures.items():
@@ -184,6 +184,11 @@ def _settle(
             status.record_rate_limited(slot.id, exc.retry_after)
         return IndexerOutcome(
             slot.id, slot.name, "rate_limited", retry_after=exc.retry_after, error="rate limited"
+        )
+    except NewznabUnsupportedSearchError:
+        # The indexer cannot run this search at all; that is no fault of its own.
+        return IndexerOutcome(
+            slot.id, slot.name, "skipped", error="search not supported by this indexer"
         )
     except NewznabCredentialsError as exc:
         if status is not None:

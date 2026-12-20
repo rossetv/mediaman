@@ -171,3 +171,40 @@ def test_a_high_stored_level_is_held_to_five_minutes_just_after_start(clock: Clo
     s = IndexerStatusService(store, clock)
     s.record_failure(1, "x")
     assert s.get(1).disabled_until == clock() + timedelta(seconds=300)
+
+
+@pytest.mark.parametrize("retry_after", [float("inf"), 1e12])
+def test_an_absurd_retry_after_holds_for_24_hours_and_does_not_raise(
+    svc: IndexerStatusService, clock: Clock, retry_after: float
+) -> None:
+    svc.record_rate_limited(1, retry_after)
+    assert svc.get(1).disabled_until == clock() + timedelta(hours=24)
+
+
+def test_a_negative_retry_after_is_an_ordinary_failure(
+    svc: IndexerStatusService, clock: Clock
+) -> None:
+    svc.record_rate_limited(1, -30.0)
+    assert svc.get(1).disabled_until == clock() + timedelta(seconds=60)
+
+
+def test_a_minimum_backoff_longer_than_the_ladder_is_still_honoured(
+    svc: IndexerStatusService, clock: Clock
+) -> None:
+    svc.record_failure(1, "x", minimum_backoff=timedelta(hours=30))
+    assert svc.get(1).disabled_until == clock() + timedelta(hours=30)
+
+
+def test_a_minimum_backoff_lifts_the_level_to_the_next_ladder_step(
+    svc: IndexerStatusService,
+) -> None:
+    svc.record_failure(1, "x", minimum_backoff=timedelta(hours=4))
+    assert BACKOFF_PERIODS[svc.get(1).escalation_level] == 6 * 3600
+
+
+def test_a_hold_in_place_is_not_shortened_by_a_later_failure(clock: Clock) -> None:
+    # In the start-up window a plain failure is held to five minutes; the rate-limit hold stays.
+    s = IndexerStatusService(InMemoryStatusStore(), clock)
+    s.record_rate_limited(1, 2 * 3600)
+    s.record_failure(1, "again")
+    assert s.get(1).disabled_until >= clock() + timedelta(hours=2)
