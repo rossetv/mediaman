@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from mediaman.web.mcp.audit import mcp_audit, mcp_play_event
+from mediaman.web.mcp.audit import mcp_play_event, via_claude
 from mediaman.web.mcp.caller import McpCaller
 
 CALLER = McpCaller(
@@ -10,24 +10,14 @@ CALLER = McpCaller(
 )
 
 
-def test_an_audit_row_is_under_the_users_name_and_marked_via_claude(conn):
-    mcp_audit(conn, CALLER, "kept", "item-1", "kept forever")
-    conn.commit()
-
-    row = conn.execute("SELECT action, actor, detail FROM audit_log").fetchone()
-    assert row["actor"] == "alice"
-    assert row["detail"] == "via Claude (Claude on iPhone): kept forever"
-
-
-def test_a_clients_own_name_cannot_forge_or_break_up_an_audit_line(conn):
+def test_a_clients_own_name_cannot_forge_or_break_up_a_history_line():
     hostile = McpCaller(1, "alice", "admin", 1, "evil\n[rk:999]  " + "x" * 200, "pub")
 
-    mcp_audit(conn, hostile, "kept", "item-1", "kept forever")
+    name = via_claude(hostile).removeprefix("via Claude (").removesuffix(")")
 
-    detail = conn.execute("SELECT detail FROM audit_log WHERE action = 'kept'").fetchone()["detail"]
-    name = detail.removeprefix("via Claude (").removesuffix("): kept forever")
     assert "\n" not in name and "[" not in name and "]" not in name
     assert name.startswith("evil rk:999 x") and len(name) <= 60
+    assert via_claude(CALLER) == "via Claude (Claude on iPhone)"
 
 
 def test_a_clients_own_name_is_stored_cleaned_in_the_play_event(conn):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any, Literal
 
 from mcp_types import CallToolResult
@@ -13,6 +14,8 @@ from mediaman.web.mcp.audit import mcp_play_event
 from mediaman.web.mcp.caller import current_caller
 from mediaman.web.mcp.registry import ok, refusal, tool
 from mediaman.web.mcp.tools import _shared
+
+logger = logging.getLogger(__name__)
 
 _ACTIONS = {"pause": "pause", "resume": "play", "stop": "stop", "next": "next"}
 
@@ -50,8 +53,9 @@ def _own(
 ) -> dict[str, Any] | CallToolResult:
     """The caller's TV that *tv_id*, or else *name*, means, or the refusal that says which there are.
 
-    A tv_id is exact. A name matches exactly, ignoring case, or else as a part of exactly one
-    name. Only the caller's own TVs are looked at, so nothing tells of a TV that is someone else's.
+    A tv_id is exact. A name matches exactly, ignoring case; a part of a name only suggests the
+    TVs it could mean, as nothing should start on a guess. Only the caller's own TVs are looked
+    at, so nothing tells of a TV that is someone else's.
     """
     if tv_id is not None:
         found = [t for t in tvs if t["id"] == tv_id]
@@ -62,13 +66,17 @@ def _own(
         return tvs[0]
     if tv_id is None and asked:
         exact = [t for t in tvs if str(t["name"]).casefold() == asked]
-        near = exact or [t for t in tvs if asked in str(t["name"]).casefold()]
-        if len(near) == 1:
-            return near[0]
-        if near:
+        if len(exact) == 1:
+            return exact[0]
+        if exact:
             return refusal(
-                f"Which one? {len(near)} TVs match '{name}': {_names(near)}. "
+                f"Which one? {len(exact)} TVs are called '{name}': {_names(exact)}. "
                 "Call again with that TV's tv_id."
+            )
+        if near := [t for t in tvs if asked in str(t["name"]).casefold()]:
+            return refusal(
+                f"No TV is called '{name}'. Did you mean {_names(near)}? "
+                "Ask the user, then call again with that TV's exact name or tv_id."
             )
     if not tvs:
         return refusal("You have no TVs paired. Pair one in mediaman first.")
@@ -123,8 +131,8 @@ def play_on_tv(
 ) -> CallToolResult:
     """Play a movie, or a show, on one of my TVs, e.g. "play Adventure Time on the Living Room TV".
 
-    tv is the TV's name in words ("living room"); give tv_id (from my_tvs) instead when two TVs
-    share a name. item_key is the library item key from the discover or library tools. For a show
+    tv is the TV's name as my_tvs gives it; a part of a name only gets a "Did you mean" back.
+    Give tv_id (from my_tvs) instead when two TVs share a name. item_key is the library item key from the discover or library tools. For a show
     give season and episode for one episode, or neither to carry on from where I am up to. A
     title that is not in the library cannot be played; ask for it first with the `request` tool.
     """
@@ -162,8 +170,13 @@ def play_on_tv(
     except control.TvError as exc:
         return _failed(exc)
     title = row["show_title"] or row["title"]
-    mcp_play_event(conn, caller, title=title, device=held["name"])
-    conn.commit()
+    try:
+        mcp_play_event(conn, caller, title=title, device=held["name"])
+        conn.commit()
+    except (
+        Exception
+    ):  # rationale: the TV is already playing; a lost history row must not say it failed
+        logger.exception("mcp.play_event_failed tv_id=%s", held["id"])
     return ok(
         f"Playing {title} on {held['name']}.",
         {"tv_id": held["id"], "tv": held["name"], "title": title},
@@ -178,8 +191,8 @@ def tv_control(
 ) -> CallToolResult:
     """Pause, resume, stop or skip to the next episode on one of my TVs.
 
-    tv is the TV's name in words ("living room"); give tv_id (from my_tvs) instead when two TVs
-    share a name."""
+    tv is the TV's name as my_tvs gives it; a part of a name only gets a "Did you mean" back.
+    Give tv_id (from my_tvs) instead when two TVs share a name."""
     caller = current_caller()
     conn = get_db()
     try:

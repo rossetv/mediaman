@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import pytest
 
+from mediaman.domain.tv.players import NotPlaying
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.mcp.tools import tv as tools
@@ -99,14 +101,22 @@ def _two_tvs(conn, app, tv, amy):
     return first, second
 
 
-def test_a_part_of_one_name_matches_and_a_part_of_two_asks_which(conn, app, tv, amy, as_user):
-    first, _ = _two_tvs(conn, app, tv, amy)
+def test_a_part_of_a_name_asks_did_you_mean_and_plays_nothing(conn, app, tv, plex, amy, as_user):
+    first, second = _two_tvs(conn, app, tv, amy)
     tvs = control_list(conn, "amy")
     assert tools._own("living room tv", tvs)["id"] == first
-    assert tools._own("annex", tvs)["name"] == "Living Room Annex"
-    ambiguous = tools._own("living room", tvs)
-    assert ambiguous.is_error
-    assert "Living Room TV" in _text(ambiguous) and "Living Room Annex" in _text(ambiguous)
+    _library(conn, "101", "Sample Film")
+    as_user("amy")
+
+    asked = tools.play_on_tv("101", "annex")
+
+    assert asked.is_error and "Did you mean" in _text(asked)
+    assert f"tv_id {second}" in _text(asked) and "Living Room TV" not in _text(asked)
+    with pytest.raises(NotPlaying):
+        tv_routes.get_players().current(repo.find(conn, second).token_hash)
+    assert conn.execute("SELECT 1 FROM audit_log WHERE action = 'sec:mcp.play'").fetchone() is None
+    both = tools.tv_control("pause", "living room")
+    assert both.is_error and "Living Room TV" in _text(both) and "Living Room Annex" in _text(both)
 
 
 def test_an_unknown_name_gives_no_such_tv_with_the_callers_own_list(conn, app, tv, amy, as_user):
@@ -144,6 +154,23 @@ def test_a_play_starts_records_history_and_leaks_no_url(conn, tv, home, plex, am
     ).fetchone()
     assert row["actor"] == "amy"
     assert "Sample Film" in row["detail"] and "Claude" in row["detail"]
+
+
+def test_a_play_that_started_still_succeeds_when_its_history_row_cannot_be_written(
+    conn, tv, home, plex, amy, as_user, monkeypatch, caplog
+):
+    def broken(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(tools, "mcp_play_event", broken)
+    _library(conn, "101", "Sample Film")
+    as_user("amy")
+
+    result = tools.play_on_tv("101", "tv")
+
+    assert not result.is_error and result.structured_content["title"] == "Sample Film"
+    assert tv_routes.get_players().current(repo.find(conn, home).token_hash).rating_key == "101"
+    assert "mcp.play_event_failed" in caplog.text
 
 
 def test_a_play_started_here_is_picked_up_after_a_restart(
