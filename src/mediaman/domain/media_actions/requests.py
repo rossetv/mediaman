@@ -393,7 +393,11 @@ def _resolve_tvdb_id(sonarr: ArrClient, tmdb_id: int) -> tuple[int | None, AddRe
             return None, _not_answering("Sonarr")
         return None, _no("refused", "refused", "Sonarr couldn’t look this show up.", 502)
     # Sonarr may list other shows first: the one whose TMDB id is asked for is the one.
-    lookup = next((r for r in listed if str(r.get("tmdbId", "")).strip() == str(tmdb_id)), None)
+    # A list that names no TMDB id at all is taken as it comes, its first entry the show.
+    if any(str(r.get("tmdbId", "")).strip() for r in listed):
+        lookup = next((r for r in listed if str(r.get("tmdbId", "")).strip() == str(tmdb_id)), None)
+    else:
+        lookup = listed[0] if listed else None
     if lookup is None:
         return None, _no(
             "refused", "not_found", "The download service doesn’t know this show.", 404
@@ -551,6 +555,7 @@ def add_title(
     client_ip: str | None = None,
     limited: bool = True,
     mark: Callable[[], None] | None = None,
+    ask_held: bool = True,
 ) -> AddResult:
     """Ask Radarr (a "movie") or Sonarr (a "tv" show, or the seasons *seasons* names) for a
     title on behalf of *user*, and record it: the notification, the audit row, who asked and
@@ -559,7 +564,8 @@ def add_title(
     *limited* applies the per-person limit (and the per-address one, with *client_ip*) and
     suppresses the same ask sent twice at once; a caller with limits of its own passes False.
     *mark* is called, in the transaction that records an add, to note the ask elsewhere, and
-    for a title the service already held.
+    for a title the service already held. With *ask_held* a title the service already holds
+    is noted as the asker's too; a caller that answers it differently passes False.
     """
     picks = seasons or SeasonPicks()
     token = _seasons_dedup_token(picks.monitored_seasons, picks.search_seasons)
@@ -618,7 +624,7 @@ def add_title(
         _drop_arr_cache()
     if limited and not result.ok:
         _release_download(user, tmdb_id, kind, token)
-    if result.ok:
+    if result.ok or (ask_held and result.outcome == "already_there"):
         try:
             requested.record_ask(conn, user, kind, tmdb_id, now_utc(), via=via)
         except sqlite3.Error:

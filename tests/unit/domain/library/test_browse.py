@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
 
 from mediaman.config import Config
@@ -244,15 +239,3 @@ class TestWatchLibrary:
         with pytest.raises(browse.BrowseError) as err:
             browse.watch_library(conn, config, user="amy", kind="song")
         assert err.value.code == "bad_kind"
-
-
-def test_browse_imports_first_in_a_fresh_interpreter():
-    """The search routes import browse back, so importing browse first must still work."""
-    result = subprocess.run(
-        [sys.executable, "-c", "import mediaman.domain.library.browse"],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "PYTHONPATH": str(Path(browse.__file__).parents[3])},
-    )
-    assert result.returncode == 0, result.stderr

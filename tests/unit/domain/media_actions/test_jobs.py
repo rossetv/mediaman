@@ -204,6 +204,18 @@ def test_a_retry_tries_a_stopped_download_again_and_resumes_a_paused_one(conn, p
     assert done == {"action": "resumed"} and resumed == [5, 6]
 
 
+def test_resuming_without_nzbget_set_up_is_unavailable_not_invalid(conn, people):
+    paused = _movie(state="paused", paused_ids=[5])
+    ref = _ref(conn, paused)
+    with (
+        _built(paused),
+        patch.object(jobs, "build_nzbget_from_db", return_value=None),
+        pytest.raises(JobError) as caught,
+    ):
+        jobs.retry(conn, ref, user="root", role="admin", via="web", secret_key=KEY)
+    assert caught.value.code == "unavailable"
+
+
 def test_a_retry_that_mediaman_had_not_stopped_on_is_refused(conn, people):
     stuck = _movie(state="needs_attention", retry_key="radarr:7")
     ref = _ref(conn, stuck)

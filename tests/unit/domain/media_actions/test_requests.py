@@ -76,7 +76,43 @@ def test_a_title_the_service_holds_is_already_there_and_nothing_is_added(conn, u
     assert (result.outcome, result.ok, result.status) == ("already_there", False, 409)
     radarr.add_movie.assert_not_called()
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+
+
+def test_asking_for_a_held_title_makes_it_the_askers_too(conn, users):
+    radarr = _movie_radarr()
+    radarr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": True}
+    with patch(_RADARR, return_value=radarr):
+        _add(conn)
+
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 1
+
+
+def test_a_held_title_is_not_the_askers_when_the_caller_opts_out(conn, users):
+    radarr = _movie_radarr()
+    radarr.get_movie_by_tmdb.return_value = {"id": 4, "monitored": True}
+    with patch(_RADARR, return_value=radarr):
+        _add(conn, ask_held=False)
+
     assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+
+
+def test_a_refusal_for_a_missing_service_is_not_noted_as_asked(conn, users):
+    with patch(_RADARR, return_value=None):
+        _add(conn)
+
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+
+
+def test_a_lookup_list_naming_no_tmdb_id_falls_back_to_its_first_entry(conn, users):
+    sonarr = MagicMock()
+    sonarr.lookup_by_tmdb_id.return_value = [{"tvdbId": 999}, {"tvdbId": 5}]
+    sonarr.get_series_by_tvdb.return_value = None
+    with patch(_SONARR, return_value=sonarr):
+        result = _add(conn, kind="tv", tmdb_id=136315, title="Severance")
+
+    assert (result.outcome, result.ok) == ("added", True)
+    sonarr.add_series.assert_called_once()
+    assert sonarr.add_series.call_args.args[0] == 999
 
 
 def test_the_same_ask_twice_at_once_is_already_requested(conn, users):

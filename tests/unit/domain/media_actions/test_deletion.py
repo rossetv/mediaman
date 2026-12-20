@@ -298,12 +298,12 @@ def test_without_batch_a_plan_stays_one_title(conn):
         _preview(conn, ["m1", "m2"])
 
 
-def test_reading_the_allowance_does_not_use_it_up(conn):
+def test_reading_the_allowance_does_not_use_it_up(conn, monkeypatch):
     _films(conn, 1)
     limiter = deletion._USER_DELETES_WITHOUT_PASSWORD
     taken = []
     original = limiter.reserve
-    limiter.reserve = lambda key: taken.append(key) or original(key)  # type: ignore[method-assign]
+    monkeypatch.setattr(limiter, "reserve", lambda key: taken.append(key) or original(key))
 
     assert _preview(conn, ["m1"], per_user=True).allowance_left == 3
 
