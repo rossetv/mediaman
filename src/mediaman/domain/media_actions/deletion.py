@@ -904,6 +904,32 @@ def delete_confirm(
             limiter.release(key, at)
 
 
+def _batch_summary(done: list[MediaDeleteSnapshot]) -> str:
+    """What a batch deleted, by name: the films through Radarr, the shows with their seasons
+    through Sonarr."""
+    films = [snap.title for snap in done if snap.media_type == "movie"]
+    shows: dict[str, tuple[str, list[int]]] = {}
+    for snap in done:
+        if snap.media_type != "movie":
+            name, seasons = shows.setdefault(snap.show_rating_key or snap.title, (snap.title, []))
+            if snap.season_number is not None:
+                seasons.append(snap.season_number)
+    show_names = []
+    for name, seasons in shows.values():
+        word = "season" if len(seasons) == 1 else "seasons"
+        which = f" ({word} {', '.join(str(n) for n in sorted(seasons))})" if seasons else ""
+        show_names.append(f"{name}{which}")
+    count = len(films) + len(shows)
+    if not shows:
+        return f"Deleted {count} titles through Radarr: {', '.join(films)}."
+    if not films:
+        return f"Deleted {count} titles through Sonarr: {', '.join(show_names)}."
+    return (
+        f"Deleted {count} titles: {', '.join(films)} through Radarr; "
+        f"{', '.join(show_names)} through Sonarr."
+    )
+
+
 def _delete_all(
     conn: sqlite3.Connection,
     plan: DeletePlan,
@@ -945,7 +971,13 @@ def _delete_all(
         raise DeleteRefused(message, error="playing", extra=extra)
 
     if before is not None:
-        before()
+        try:
+            before()
+        except Exception:
+            # Nothing was sent, so the request's slots are not spent.
+            for earlier in taken:
+                _DELETE_LIMITER.release(username, earlier)
+            raise
     deleted: list[str] = []
     outcome: str | DeleteRefused = ""
     for each, snapshot in found:
@@ -971,5 +1003,9 @@ def _delete_all(
         )
         deleted.append(each)
     if len(deleted) > 1:
-        outcome = f"{len(deleted)} seasons of {found[0][1].title} deleted through Sonarr"
+        outcome = (
+            _batch_summary([snap for _, snap in found])
+            if batch and titles > 1
+            else f"{len(deleted)} seasons of {found[0][1].title} deleted through Sonarr"
+        )
     return DeleteResult(id=plan.ids[0], ids=deleted, message=str(outcome))

@@ -16,6 +16,7 @@ from mediaman.domain.media_actions.deletion import (
     delete_confirm,
     delete_preview,
 )
+from mediaman.web.repository.library_api import MediaDeleteSnapshot
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 
 SECRET = "test-secret"
@@ -397,3 +398,65 @@ def test_an_empty_plan_is_refused_not_a_crash(conn):
         _confirm(conn, radarr, [], batch=True)
     with pytest.raises(DeleteRefused):
         _preview(conn, [], batch=True)
+
+
+def test_a_batch_of_films_names_each_film_and_says_radarr_not_sonarr(conn):
+    radarr = _films(conn, 2)
+
+    done = _confirm(conn, radarr, ["m1", "m2"], per_user=True, batch=True)
+
+    assert done.message == "Deleted 2 titles through Radarr: Film 1, Film 2."
+
+
+def _snapshot(title, media_type, season=None, show_key=None):
+    return MediaDeleteSnapshot(
+        title=title,
+        media_type=media_type,
+        file_path=None,
+        file_size_bytes=None,
+        radarr_id=None,
+        sonarr_id=None,
+        season_number=season,
+        plex_rating_key=None,
+        show_rating_key=show_key,
+        tmdb_id=None,
+        tvdb_id=None,
+        tracked_files=None,
+    )
+
+
+def test_a_mixed_batch_says_which_service_took_each_title_and_which_seasons():
+    done = [
+        _snapshot("Film 1", "movie"),
+        _snapshot("Adventure Time", "tv_season", 1, "9"),
+        _snapshot("Adventure Time", "tv_season", 2, "9"),
+        _snapshot("Film 2", "movie"),
+    ]
+
+    assert deletion._batch_summary(done) == (
+        "Deleted 3 titles: Film 1, Film 2 through Radarr; "
+        "Adventure Time (seasons 1, 2) through Sonarr."
+    )
+
+
+def test_a_batch_of_shows_names_them_with_their_seasons_through_sonarr():
+    done = [_snapshot("Show A", "tv_season", 3, "1"), _snapshot("Show B", "tv_season", 1, "2")]
+
+    assert deletion._batch_summary(done) == (
+        "Deleted 2 titles through Sonarr: Show A (season 3), Show B (season 1)."
+    )
+
+
+def test_a_before_step_that_fails_gives_the_rate_limit_slots_back(conn):
+    radarr = _films(conn, 2)
+    limiter = deletion._DELETE_LIMITER
+    before = limiter.remaining("admin")
+
+    def spent():
+        raise RuntimeError("the code was spent meanwhile")
+
+    with pytest.raises(RuntimeError):
+        _confirm(conn, radarr, ["m1", "m2"], per_user=True, batch=True, reauthed=True, before=spent)
+
+    assert limiter.remaining("admin") == before
+    assert _exists(conn, "m1") and _exists(conn, "m2")
