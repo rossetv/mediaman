@@ -209,22 +209,22 @@ def test_the_per_user_allowance_stops_a_fourth_title_without_a_recent_password(c
 def test_the_per_user_count_follows_the_user_not_the_session(conn):
     radarr = _films(conn, 4)
     for number in (1, 2, 3):
-        _confirm(conn, radarr, [f"m{number}"], per_user=True, session_token=f"s{number}")
+        _confirm(conn, radarr, [f"m{number}"], per_user=True, session_key=f"s{number}")
 
     with pytest.raises(DeleteRefused):
-        _confirm(conn, radarr, ["m4"], per_user=True, session_token="s4")
+        _confirm(conn, radarr, ["m4"], per_user=True, session_key="s4")
 
 
 def test_the_web_count_stays_per_session(conn):
     radarr = _films(conn, 4)
     for number in (1, 2, 3):
-        _confirm(conn, radarr, [f"m{number}"], session_token="session-a")
+        _confirm(conn, radarr, [f"m{number}"], session_key="session-a")
 
     with pytest.raises(DeleteRefused) as refused:
-        _confirm(conn, radarr, ["m4"], session_token="session-a")
+        _confirm(conn, radarr, ["m4"], session_key="session-a")
     assert refused.value.error == "reauth_required"
     # Another session of the same admin has its own count, as on the web.
-    assert _confirm(conn, radarr, ["m4"], session_token="session-b").ids == ["m4"]
+    assert _confirm(conn, radarr, ["m4"], session_key="session-b").ids == ["m4"]
 
 
 def test_a_confirm_that_deletes_nothing_gives_its_allowance_back(conn):
