@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from cryptography.exceptions import InvalidTag
@@ -160,11 +161,37 @@ def test_indexer_status_defaults_then_round_trips(conn):
     assert cs.get_indexer_status(conn, iid)["failure_count"] == 0
     cs.put_indexer_status(conn, iid, failure_count=3, disabled_until=NOW, query_count=5)
     got = cs.get_indexer_status(conn, iid)
-    assert (got["failure_count"], got["disabled_until"], got["query_count"]) == (3, NOW, 5)
+    assert (got["failure_count"], got["disabled_until"], got["query_count"]) == (
+        3,
+        datetime(2026, 1, 1, 12, tzinfo=UTC),
+        5,
+    )
     cs.put_indexer_status(conn, iid, grab_count=1)
     assert cs.get_indexer_status(conn, iid)["failure_count"] == 0
     with pytest.raises(ValueError):
         cs.put_indexer_status(conn, iid, bogus=1)
+
+
+def test_indexer_status_times_are_stored_as_utc_iso_text_and_read_back_as_times(conn):
+    iid = _indexer(conn)
+    local = datetime(2026, 3, 4, 15, 30, tzinfo=timezone(timedelta(hours=2)))
+    cs.put_indexer_status(
+        conn,
+        iid,
+        disabled_until=local,
+        last_rss_at=datetime(2026, 3, 4, 1, 2, 3),
+        count_day=date(2026, 3, 4),
+    )
+    raw = conn.execute(
+        "SELECT disabled_until, last_rss_at, count_day FROM engine_indexer_status"
+    ).fetchone()
+    assert tuple(raw) == ("2026-03-04T13:30:00+00:00", "2026-03-04T01:02:03+00:00", "2026-03-04")
+    got = cs.get_indexer_status(conn, iid)
+    assert got["disabled_until"] == local
+    assert got["disabled_until"].utcoffset() == timedelta(0)
+    assert got["last_rss_at"] == datetime(2026, 3, 4, 1, 2, 3, tzinfo=UTC)
+    assert got["count_day"] == date(2026, 3, 4) and not isinstance(got["count_day"], datetime)
+    assert got["last_search_at"] is None
 
 
 # --- download clients and mappings ---

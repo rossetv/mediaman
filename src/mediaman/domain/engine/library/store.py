@@ -20,6 +20,30 @@ ROOT_KINDS = frozenset({"movie", "tv", "anime"})
 SERIES_TYPES = frozenset({"standard", "anime"})
 MONITOR_NEW = frozenset({"all", "future", "none"})
 
+ALIAS_SOURCES = frozenset({"tmdb", "xem", "migrated", "user"})
+# The kinds of root folder a title of each kind may live under.
+_ROOT_KINDS_FOR = {"series": frozenset({"tv", "anime"}), "movie": frozenset({"movie"})}
+
+_SERIES_FIELDS = frozenset(
+    {
+        "tvdb_id", "imdb_id", "tvmaze_id", "sort_title", "year", "original_language", "status",
+        "numbering_source", "plex_library_id", "root_folder_id", "path", "profile_id",
+        "profile_overrides", "monitored", "added_by",
+    }
+)  # fmt: skip
+_MOVIE_FIELDS = frozenset(
+    {
+        "imdb_id", "sort_title", "year", "original_language", "plex_library_id", "root_folder_id",
+        "path", "profile_id", "profile_overrides", "monitored", "added_by",
+    }
+)  # fmt: skip
+_EPISODE_FIELDS = frozenset(
+    {
+        "absolute_number", "scene_season", "scene_episode", "scene_absolute", "tmdb_episode_id",
+        "tvdb_episode_id", "title", "air_date_utc", "monitored",
+    }
+)  # fmt: skip
+
 _TITLE_TABLES = {"series": "engine_series", "movie": "engine_movies"}
 _QUALITY_FIELDS = (
     "quality_source",
@@ -75,6 +99,12 @@ def check_profile_overrides(conn: sqlite3.Connection, overrides: str | None) -> 
     return overrides
 
 
+def _only(fields: Mapping[str, Any], allowed: frozenset[str]) -> None:
+    unknown = set(fields) - allowed
+    if unknown:
+        raise ValueError(f"unknown fields: {sorted(unknown)}")
+
+
 def _one(conn: sqlite3.Connection, sql: str, *params: Any) -> sqlite3.Row | None:
     row: sqlite3.Row | None = conn.execute(sql, params).fetchone()
     return row
@@ -90,9 +120,13 @@ def _insert(conn: sqlite3.Connection, table: str, values: Mapping[str, Any]) -> 
 # --- Paths ---------------------------------------------------------------
 
 
+def _has_control(text: str) -> bool:
+    return any(ord(c) < 32 or ord(c) == 127 for c in text)
+
+
 def clean_relative_path(relative: str) -> str:
     """Return *relative* normalised, or raise ValueError if it could leave its root."""
-    if not relative or "\x00" in relative or "\\" in relative:
+    if not relative or "\\" in relative or _has_control(relative):
         raise ValueError(f"bad title path: {relative!r}")
     if relative.startswith("/") or re.match(r"^[A-Za-z]:", relative):
         raise ValueError(f"title path must be relative: {relative!r}")
@@ -104,14 +138,33 @@ def clean_relative_path(relative: str) -> str:
 
 def add_root_folder(conn: sqlite3.Connection, kind: str, path: str, now: str) -> int:
     _check(kind, ROOT_KINDS, "root folder kind")
-    if not posixpath.isabs(path) or ".." in path.split("/"):
+    if not path.startswith("/") or _has_control(path) or ".." in path.split("/"):
         raise ValueError(f"root folder must be an absolute path: {path!r}")
+    clean = "/" + "/".join(p for p in path.split("/") if p not in ("", "."))
+    inside = clean.rstrip("/") + "/"
     with write_transaction(conn):
-        return _insert(
-            conn,
-            "engine_root_folders",
-            {"kind": kind, "path": path.rstrip("/") or "/", "added_at": now},
-        )
+        for (other,) in conn.execute("SELECT path FROM engine_root_folders"):
+            around = other.rstrip("/") + "/"
+            if inside.startswith(around) or around.startswith(inside):
+                raise ValueError(f"root folder {clean!r} overlaps the root folder {other!r}")
+        return _insert(conn, "engine_root_folders", {"kind": kind, "path": clean, "added_at": now})
+
+
+def _check_root(conn: sqlite3.Connection, kind: str, root_folder_id: int) -> None:
+    row = _one(conn, "SELECT kind FROM engine_root_folders WHERE id = ?", root_folder_id)
+    if row is None:
+        raise ValueError(f"no root folder {root_folder_id}")
+    if row["kind"] not in _ROOT_KINDS_FOR[kind]:
+        raise ValueError(f"a {kind} cannot live under a {row['kind']} root folder")
+
+
+def _check_location(conn: sqlite3.Connection, kind: str, values: dict[str, Any]) -> None:
+    """Check a new title's root folder and path, and store the path cleaned."""
+    root = values.get("root_folder_id")
+    if root is not None:
+        _check_root(conn, kind, root)
+    if values.get("path") is not None:
+        values["path"] = clean_relative_path(values["path"])
 
 
 def set_title_path(
@@ -121,17 +174,13 @@ def set_title_path(
     table = _table(kind)
     clean = clean_relative_path(relative)
     with write_transaction(conn):
-        if (
-            conn.execute(
-                "SELECT 1 FROM engine_root_folders WHERE id = ?", (root_folder_id,)
-            ).fetchone()
-            is None
-        ):
-            raise ValueError(f"no root folder {root_folder_id}")
-        conn.execute(
+        _check_root(conn, kind, root_folder_id)
+        cur = conn.execute(
             f"UPDATE {table} SET root_folder_id = ?, path = ? WHERE id = ?",
             (root_folder_id, clean, title_id),
         )
+        if cur.rowcount == 0:
+            raise LookupError(f"no {kind} {title_id}")
 
 
 def get_title_path(conn: sqlite3.Connection, kind: str, title_id: int) -> str | None:
@@ -162,6 +211,7 @@ def add_series(
     """Add a series; *fields* may hold tvdb_id, imdb_id, year, profile_id and the like."""
     _check(series_type, SERIES_TYPES, "series type")
     _check(monitor_new, MONITOR_NEW, "monitor_new")
+    _only(fields, _SERIES_FIELDS)
     check_profile_overrides(conn, fields.get("profile_overrides"))
     values = {
         **fields,
@@ -172,6 +222,7 @@ def add_series(
         "added_at": now,
     }
     with write_transaction(conn):
+        _check_location(conn, "series", values)
         return _insert(conn, "engine_series", values)
 
 
@@ -204,6 +255,7 @@ def add_episode(
     **fields: Any,
 ) -> int:
     """Add an episode; *fields* may hold tmdb_episode_id, tvdb_episode_id, title, monitored…"""
+    _only(fields, _EPISODE_FIELDS)
     values = {
         **fields,
         "series_id": series_id,
@@ -211,6 +263,9 @@ def add_episode(
         "episode_number": episode_number,
     }
     with write_transaction(conn):
+        if get_series(conn, series_id) is None:
+            raise LookupError(f"no series {series_id}")
+        add_season(conn, series_id, season_number)
         return _insert(conn, "engine_episodes", values)
 
 
@@ -231,9 +286,11 @@ def list_episodes(conn: sqlite3.Connection, series_id: int) -> list[sqlite3.Row]
 def add_movie(
     conn: sqlite3.Connection, *, tmdb_id: int, title: str, now: str, **fields: Any
 ) -> int:
+    _only(fields, _MOVIE_FIELDS)
     check_profile_overrides(conn, fields.get("profile_overrides"))
     values = {**fields, "tmdb_id": tmdb_id, "title": title, "added_at": now}
     with write_transaction(conn):
+        _check_location(conn, "movie", values)
         return _insert(conn, "engine_movies", values)
 
 
@@ -272,7 +329,7 @@ def add_episode_file(
     with write_transaction(conn):
         episode = get_episode(conn, episode_id)
         if episode is None:
-            raise ValueError(f"no episode {episode_id}")
+            raise LookupError(f"no episode {episode_id}")
         values = _file_values(relative_path, now, quality)
         file_id = _insert(
             conn, "engine_episode_files", {**values, "series_id": episode["series_id"]}
@@ -286,6 +343,8 @@ def add_movie_file(
 ) -> int:
     """Store a file for the movie and make it the movie's current file."""
     with write_transaction(conn):
+        if get_movie(conn, movie_id) is None:
+            raise LookupError(f"no movie {movie_id}")
         values = _file_values(relative_path, now, quality)
         file_id = _insert(conn, "engine_movie_files", {**values, "movie_id": movie_id})
         conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (file_id, movie_id))
@@ -298,6 +357,24 @@ def get_episode_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | No
 
 def get_movie_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None:
     return _one(conn, "SELECT * FROM engine_movie_files WHERE id = ?", file_id)
+
+
+def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
+    """Delete a file row (kind ``"episode"`` or ``"movie"``) once it is no longer current.
+
+    A replaced file's row stays until the import has deleted the file on disk; this is
+    the call that then drops the row. A file still linked as current is refused.
+    """
+    if kind == "episode":
+        files, titles = "engine_episode_files", "engine_episodes"
+    elif kind == "movie":
+        files, titles = "engine_movie_files", "engine_movies"
+    else:
+        raise ValueError(f"unknown file kind: {kind!r}")
+    with write_transaction(conn):
+        if conn.execute(f"SELECT 1 FROM {titles} WHERE file_id = ?", (file_id,)).fetchone():
+            raise ValueError(f"file {file_id} is still the current file")
+        conn.execute(f"DELETE FROM {files} WHERE id = ?", (file_id,))
 
 
 def unknown_quality_at_cutoff(file_row: sqlite3.Row) -> bool:
@@ -322,11 +399,14 @@ def add_alias(
     season_number: int | None = None,
 ) -> None:
     """Add an alias for a series or movie; the same alias twice is kept once."""
-    _table(kind)
+    table = _table(kind)
+    _check(source, ALIAS_SOURCES, "alias source")
     normalised = normalise_alias(alias)
     if not normalised:
         raise ValueError(f"alias has nothing to match on: {alias!r}")
     with write_transaction(conn):
+        if _one(conn, f"SELECT 1 FROM {table} WHERE id = ?", title_id) is None:
+            raise LookupError(f"no {kind} {title_id}")
         conn.execute(
             "INSERT OR IGNORE INTO engine_title_aliases"
             " (kind, title_id, alias, alias_normalised, season_number, source)"
@@ -337,32 +417,70 @@ def add_alias(
 
 # --- Refresh -------------------------------------------------------------
 
-_REFRESH_FIELDS = (
+# What a source says about an episode's place in the numbering; locked for an episode
+# with a file, and for every episode of a frozen series.
+_NUMBER_FIELDS = (
     "absolute_number",
     "scene_season",
     "scene_episode",
     "scene_absolute",
-    "tvdb_episode_id",
-    "tmdb_episode_id",
-    "title",
-    "air_date_utc",
 )
+_INFO_FIELDS = ("title", "air_date_utc")
+_ID_FIELDS = ("tvdb_episode_id", "tmdb_episode_id")
+_ID_COLUMNS = ("tmdb_episode_id", "tvdb_episode_id")
 
 
-def _find_episode(
-    conn: sqlite3.Connection, series_id: int, ep: Mapping[str, Any]
-) -> sqlite3.Row | None:
-    for column in ("tmdb_episode_id", "tvdb_episode_id"):
-        if ep.get(column) is not None:
-            row = _one(
-                conn,
-                f"SELECT * FROM engine_episodes WHERE series_id = ? AND {column} = ? ORDER BY id",
-                series_id,
-                ep[column],
-            )
-            if row is not None:
-                return row
-    return None
+def _place(row: sqlite3.Row) -> tuple[int, int]:
+    return row["season_number"], row["episode_number"]
+
+
+def _match_episodes(
+    rows: list[sqlite3.Row], items: list[Mapping[str, Any]]
+) -> tuple[list[tuple[sqlite3.Row, Mapping[str, Any]]], list[Mapping[str, Any]], set[int]]:
+    """Pair each source item with a row by episode id; return (pairs, new items, ambiguous ids).
+
+    Rows sharing an id are told apart by their season and episode number. A row that
+    cannot be told apart from another, or that shares an id the source lists for
+    another row, is ambiguous: it is flagged for review and left as it is.
+    """
+    claimed: set[int] = set()
+    pairs: list[tuple[sqlite3.Row, Mapping[str, Any]]] = []
+    done: set[int] = set()
+
+    def with_id(ep: Mapping[str, Any]) -> list[sqlite3.Row]:
+        found = []
+        for column in _ID_COLUMNS:
+            if ep.get(column) is not None:
+                found += [r for r in rows if r[column] == ep[column] and r["id"] not in claimed]
+                if found:
+                    break
+        return found
+
+    for n, ep in enumerate(items):
+        same = [r for r in with_id(ep) if _place(r) == (ep["season_number"], ep["episode_number"])]
+        if same:
+            claimed.add(same[0]["id"])
+            pairs.append((same[0], ep))
+            done.add(n)
+    new: list[Mapping[str, Any]] = []
+    ambiguous: set[int] = set()
+    for n, ep in enumerate(items):
+        if n in done:
+            continue
+        found = with_id(ep)
+        if not found:
+            new.append(ep)
+        elif len(found) == 1:
+            claimed.add(found[0]["id"])
+            pairs.append((found[0], ep))
+        else:
+            claimed.update(r["id"] for r in found)
+            ambiguous.update(r["id"] for r in found)
+    listed = {(c, ep[c]) for ep in items for c in _ID_COLUMNS if ep.get(c) is not None}
+    for row in rows:
+        if row["id"] not in claimed and any((c, row[c]) in listed for c in _ID_COLUMNS):
+            ambiguous.add(row["id"])
+    return pairs, new, ambiguous
 
 
 def _reissue_key(title: str | None, air_date: str | None) -> tuple[str, str] | None:
@@ -370,6 +488,11 @@ def _reissue_key(title: str | None, air_date: str | None) -> tuple[str, str] | N
     name = normalise_alias(title or "")
     day = (air_date or "")[:10]
     return (name, day) if name and day else None
+
+
+def _given(ep: Mapping[str, Any], names: Iterable[str]) -> dict[str, Any]:
+    """The fields the source gave a value for; a None never overwrites a stored value."""
+    return {f: ep[f] for f in names if ep.get(f) is not None}
 
 
 def refresh_episodes(
@@ -381,12 +504,20 @@ def refresh_episodes(
     """Bring the series' episodes in line with the source's list.
 
     Each item carries season_number, episode_number and a tmdb_episode_id or
-    tvdb_episode_id; episodes are matched by those ids, never by number. An episode
-    the source no longer lists is deleted only when it is monitored, has no file and
-    no active grab; any other is kept with gone_from_source_at set (and flagged
-    numbering_review when it has a file). An episode with a file is never renumbered.
-    A new episode with the title and air date of a gone episode of an evicted season
-    is that episode reissued, and starts unmonitored.
+    tvdb_episode_id; episodes are matched by those ids, never by number, except that
+    rows sharing an id are told apart by number. Rows that still cannot be told apart
+    are flagged numbering_review and otherwise left alone: nothing is merged or deleted
+    for them. A value the source leaves as None never replaces a stored one.
+
+    Numbers (season, episode, absolute, scene) of an episode with a file never change,
+    and a moved one is flagged numbering_review. A frozen series' numbers never change
+    at all; only titles and air dates follow the source. A flag a refresh set is cleared
+    by a later refresh that resolves it, one set otherwise is not.
+
+    An episode the source no longer lists is deleted only when it is monitored, has no
+    file and no active grab; any other is kept with gone_from_source_at set (and flagged
+    when it has a file). A new episode with the title and air date of a gone episode of
+    an evicted season is that episode reissued, and starts unmonitored.
 
     An empty list changes nothing: it is more likely a failed lookup than a series
     with no episodes left.
@@ -401,6 +532,7 @@ def refresh_episodes(
         series = get_series(conn, series_id)
         if series is None:
             raise ValueError(f"no series {series_id}")
+        frozen = series["numbering_source"] == "frozen"
         evicted = {
             r["season_number"]
             for r in conn.execute(
@@ -408,26 +540,36 @@ def refresh_episodes(
                 (series_id,),
             )
         }
-        seen: set[int] = set()
-        new: list[Mapping[str, Any]] = []
-        for ep in items:
+        rows = list_episodes(conn, series_id)
+        pairs, new, ambiguous = _match_episodes(rows, items)
+        seen = {row["id"] for row, _ in pairs} | ambiguous
+        for row, ep in pairs:
             season, number = ep["season_number"], ep["episode_number"]
-            fields = {f: ep[f] for f in _REFRESH_FIELDS if f in ep}
-            row = _find_episode(conn, series_id, ep)
-            if row is None:
-                new.append(ep)
-                continue
-            seen.add(row["id"])
-            moved = (row["season_number"], row["episode_number"]) != (season, number)
-            if row["file_id"] is not None and moved:
-                sets: dict[str, Any] = {"numbering_review": 1}
-            else:
-                sets = {"season_number": season, "episode_number": number, "numbering_review": 0}
-                add_season(conn, series_id, season, series["monitor_new"] != "none")
-            sets = {**fields, **sets, "gone_from_source_at": None}
+            moved = _place(row) != (season, number)
+            sets: dict[str, Any] = _given(ep, _INFO_FIELDS)
+            flagged = False
+            if not frozen:
+                sets |= _given(ep, _ID_FIELDS)
+                if row["file_id"] is None:
+                    sets |= _given(ep, _NUMBER_FIELDS)
+                    sets |= {"season_number": season, "episode_number": number}
+                    add_season(conn, series_id, season, series["monitor_new"] != "none")
+                elif moved:
+                    sets |= {"numbering_review": 1, "review_set_by_refresh": 1}
+                    flagged = True
+            if row["review_set_by_refresh"] and not flagged:
+                sets |= {"numbering_review": 0, "review_set_by_refresh": 0}
+            sets["gone_from_source_at"] = None
             conn.execute(
                 f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
                 (*sets.values(), row["id"]),
+            )
+        for row_id in ambiguous:
+            conn.execute(
+                "UPDATE engine_episodes SET review_set_by_refresh ="
+                " CASE WHEN numbering_review = 0 THEN 1 ELSE review_set_by_refresh END,"
+                " numbering_review = 1 WHERE id = ?",
+                (row_id,),
             )
         held = {
             r[0]
@@ -439,16 +581,18 @@ def refresh_episodes(
             )
         }
         reissued: set[tuple[str, str]] = set()
-        for row in list_episodes(conn, series_id):
+        for row in rows:
             if row["id"] in seen:
                 continue
             if row["file_id"] is None and row["monitored"] and row["id"] not in held:
                 conn.execute("DELETE FROM engine_episodes WHERE id = ?", (row["id"],))
                 continue
             conn.execute(
-                "UPDATE engine_episodes SET numbering_review = ?,"
-                " gone_from_source_at = COALESCE(gone_from_source_at, ?) WHERE id = ?",
-                (int(row["file_id"] is not None or row["numbering_review"]), now, row["id"]),
+                "UPDATE engine_episodes SET gone_from_source_at = COALESCE(gone_from_source_at, ?),"
+                " review_set_by_refresh = CASE WHEN numbering_review = 0 AND ? THEN 1"
+                " ELSE review_set_by_refresh END,"
+                " numbering_review = CASE WHEN ? THEN 1 ELSE numbering_review END WHERE id = ?",
+                (now, row["file_id"] is not None, row["file_id"] is not None, row["id"]),
             )
             key = _reissue_key(row["title"], row["air_date_utc"])
             if row["season_number"] in evicted and key is not None:
@@ -469,7 +613,7 @@ def refresh_episodes(
                 season,
                 ep["episode_number"],
                 monitored=int(monitored),
-                **{f: ep[f] for f in _REFRESH_FIELDS if f in ep},
+                **_given(ep, (*_NUMBER_FIELDS, *_ID_FIELDS, *_INFO_FIELDS)),
             )
         conn.execute(
             "UPDATE engine_series SET last_refreshed_at = ? WHERE id = ?", (now, series_id)

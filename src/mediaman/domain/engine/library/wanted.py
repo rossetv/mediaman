@@ -75,6 +75,8 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
+    # A search under a number the source has dropped or disputed would grab the wrong episode.
+    " AND e.numbering_review = 0 AND e.gone_from_source_at IS NULL"
 )
 _MOVIES_FROM = " FROM engine_movies m"
 _MOVIES_WHERE = " WHERE m.monitored = 1 AND m.evicted_at IS NULL"
@@ -162,17 +164,21 @@ def mark_evicted(
         raise ValueError("evicting a series needs a season")
     with own_transaction(conn):
         if kind == "movie":
-            conn.execute(
+            cur = conn.execute(
                 "UPDATE engine_movies SET evicted_at = ?, evicted_by_audit_id = ?, monitored = 0,"
                 " file_id = NULL WHERE id = ?",
                 (now, audit_id, title_id),
             )
+            if cur.rowcount == 0:
+                raise LookupError(f"no movie {title_id}")
             grabs = conn.execute(
                 "SELECT DISTINCT grab_id FROM engine_grab_items"
                 " WHERE active = 1 AND movie_id = ? ORDER BY grab_id",
                 (title_id,),
             ).fetchall()
             return [r[0] for r in grabs]
+        if conn.execute("SELECT 1 FROM engine_series WHERE id = ?", (title_id,)).fetchone() is None:
+            raise LookupError(f"no series {title_id}")
         conn.execute(
             "INSERT OR IGNORE INTO engine_seasons (series_id, season_number) VALUES (?, ?)",
             (title_id, season),

@@ -340,3 +340,17 @@ def test_an_eviction_is_on_disk_for_another_connection_when_it_returns(conn, ser
         assert row == (LATER,)
     finally:
         other.close()
+
+
+def test_an_episode_flagged_for_numbering_review_or_gone_from_source_is_not_wanted(conn, series):
+    first, second, third = _ids(store.list_episodes(conn, series))
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (first,))
+    conn.execute("UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (NOW, second))
+    assert _ids(wanted.wanted_episodes(conn, _always)) == [third]
+
+
+def test_evicting_a_missing_title_raises_lookup_error(conn):
+    with pytest.raises(LookupError):
+        wanted.mark_evicted(conn, "movie", 99, None, NOW)
+    with pytest.raises(LookupError):
+        wanted.mark_evicted(conn, "series", 99, 1, NOW)

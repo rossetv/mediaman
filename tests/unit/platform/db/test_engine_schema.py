@@ -557,3 +557,20 @@ def test_editing_only_whitespace_or_comments_keeps_the_hash(monkeypatch):
         engine_schema.ENGINE_SCHEMA.replace("(\n    key TEXT", "(  -- a note\n\n  key   TEXT", 1),
     )
     assert engine_schema_hash() == before
+
+
+def test_every_set_null_foreign_key_column_has_an_index(conn):
+    missing = []
+    for (table,) in conn.execute(
+        "SELECT name FROM sqlite_master WHERE name LIKE 'engine\\_%' ESCAPE '\\' AND type = 'table'"
+    ).fetchall():
+        for fk in conn.execute(f"PRAGMA foreign_key_list({table})").fetchall():
+            if fk["on_delete"] != "SET NULL":
+                continue
+            indexed = any(
+                conn.execute(f"PRAGMA index_info({ix['name']})").fetchall()[0]["name"] == fk["from"]
+                for ix in conn.execute(f"PRAGMA index_list({table})").fetchall()
+            )
+            if not indexed:
+                missing.append((table, fk["from"]))
+    assert missing == []

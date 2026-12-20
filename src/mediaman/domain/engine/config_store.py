@@ -9,13 +9,16 @@ has no CHECK on value lists, so this module validates them.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
+from datetime import UTC, date, datetime
 from typing import Any
 
 from mediaman.platform.crypto import decrypt_value, encrypt_value
 from mediaman.platform.db import write_transaction
+from mediaman.shared.time import parse_iso_utc
 
 PROFILE_KINDS = frozenset({"movie", "tv"})
 LIBRARY_KINDS = frozenset({"movie", "tv", "anime"})
@@ -318,18 +321,44 @@ def delete_indexer(conn: sqlite3.Connection, indexer_id: int) -> None:
 # === Indexer status ===
 
 
+_STATUS_DATES = frozenset({"count_day"})
+_STATUS_TIMES = frozenset(STATUS_FIELDS) & {
+    "initial_failure", "most_recent_failure", "disabled_until", "last_rss_at", "last_search_at",
+}  # fmt: skip
+
+
+def _status_text(value: Any) -> Any:
+    """A datetime as UTC ISO text, a date as ISO text; anything else as it is."""
+    if isinstance(value, datetime):
+        return (
+            value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+        ).isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
 def get_indexer_status(conn: sqlite3.Connection, indexer_id: int) -> dict[str, Any]:
-    """The indexer's status record; a clean one if none was stored."""
+    """The indexer's status record, times as UTC datetimes and count_day as a date.
+
+    A clean record if none was stored.
+    """
     row = _row(conn, "SELECT * FROM engine_indexer_status WHERE indexer_id = ?", indexer_id)
     if row is None:
         return {"indexer_id": indexer_id, **STATUS_FIELDS}
+    for name in _STATUS_TIMES:
+        if row[name] is not None:
+            row[name] = parse_iso_utc(row[name]) or row[name]
+    if row["count_day"] is not None:
+        with contextlib.suppress(ValueError):
+            row["count_day"] = date.fromisoformat(row["count_day"])
     return row
 
 
 def put_indexer_status(conn: sqlite3.Connection, indexer_id: int, **status: Any) -> None:
     """Store the whole status record; a field not given goes back to its default."""
     _unknown(status, frozenset(STATUS_FIELDS))
-    values = {**STATUS_FIELDS, **status}
+    values = {name: _status_text(v) for name, v in {**STATUS_FIELDS, **status}.items()}
     cols = ", ".join(values)
     marks = ", ".join("?" * len(values))
     with write_transaction(conn):

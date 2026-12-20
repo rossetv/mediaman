@@ -22,10 +22,11 @@ import sqlite3
 
 # Raise whenever ENGINE_SCHEMA changes, record the new hash in ENGINE_SCHEMA_HASHES, and
 # write a migration step if an engine may already be switched on or configured.
-ENGINE_SCHEMA_VERSION = 1
+ENGINE_SCHEMA_VERSION = 2
 # The ENGINE_SCHEMA hash (see engine_schema_hash) each version was released with.
 ENGINE_SCHEMA_HASHES = {
     1: "bc396bebb1cfbf885b00af6aa91c41502aae5eb35423578ec10c3170d4325901",
+    2: "faac89e1a7a703efaa86f9e0780f33b71650ca7ac7a82f24545e6e7efd851c14",
 }
 # Every table the owner fills through settings, as opposed to engine state (titles,
 # grabs, jobs, scans, blocklist, files). A row in any of them is owner data that a
@@ -106,6 +107,10 @@ CREATE TABLE IF NOT EXISTS engine_library_settings (
         CHECK (series_type_default IN ('standard', 'anime')),
     monitor_new TEXT NOT NULL DEFAULT 'all' CHECK (monitor_new IN ('all', 'future', 'none'))
 );
+CREATE INDEX IF NOT EXISTS idx_engine_library_settings_profile_id
+    ON engine_library_settings(profile_id);
+CREATE INDEX IF NOT EXISTS idx_engine_library_settings_root_folder_id
+    ON engine_library_settings(root_folder_id);
 
 -- A series the engine tracks. numbering_source is 'tmdb', 'tmdb_group:<id>' or 'frozen'.
 -- path is stored once, relative to the root folder. A NULL profile_id means the library's.
@@ -136,6 +141,9 @@ CREATE TABLE IF NOT EXISTS engine_series (
     last_refreshed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_series_tvdb_id ON engine_series(tvdb_id);
+CREATE INDEX IF NOT EXISTS idx_engine_series_profile_id ON engine_series(profile_id);
+CREATE INDEX IF NOT EXISTS idx_engine_series_root_folder_id ON engine_series(root_folder_id);
+CREATE INDEX IF NOT EXISTS idx_engine_series_added_by ON engine_series(added_by);
 
 -- One season of a series. evicted_at is set while its files were removed on purpose.
 CREATE TABLE IF NOT EXISTS engine_seasons (
@@ -201,7 +209,10 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     gone_from_source_at TEXT,
     -- 1 when a refresh could not place this episode and a person should look.
     numbering_review INTEGER NOT NULL DEFAULT 0
-        CHECK (numbering_review IN (0, 1))
+        CHECK (numbering_review IN (0, 1)),
+    -- 1 when a refresh set numbering_review, so a later refresh may clear it.
+    review_set_by_refresh INTEGER NOT NULL DEFAULT 0
+        CHECK (review_set_by_refresh IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_engine_episodes_number
     ON engine_episodes(series_id, season_number, episode_number);
@@ -235,6 +246,9 @@ CREATE TABLE IF NOT EXISTS engine_movies (
     last_refreshed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_movies_file_id ON engine_movies(file_id);
+CREATE INDEX IF NOT EXISTS idx_engine_movies_profile_id ON engine_movies(profile_id);
+CREATE INDEX IF NOT EXISTS idx_engine_movies_root_folder_id ON engine_movies(root_folder_id);
+CREATE INDEX IF NOT EXISTS idx_engine_movies_added_by ON engine_movies(added_by);
 
 -- A file of a movie, with the same quality columns as an episode's.
 CREATE TABLE IF NOT EXISTS engine_movie_files (
@@ -367,6 +381,7 @@ CREATE TABLE IF NOT EXISTS engine_search_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_search_jobs_title ON engine_search_jobs(kind, title_id);
 CREATE INDEX IF NOT EXISTS idx_engine_search_jobs_created_at ON engine_search_jobs(created_at);
+CREATE INDEX IF NOT EXISTS idx_engine_search_jobs_requested_by ON engine_search_jobs(requested_by);
 
 -- A release a search found. rejection is NULL for an accepted one.
 CREATE TABLE IF NOT EXISTS engine_release_candidates (
@@ -383,6 +398,8 @@ CREATE TABLE IF NOT EXISTS engine_release_candidates (
     rejection TEXT,
     expires_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_engine_release_candidates_indexer_id
+    ON engine_release_candidates(indexer_id);
 CREATE INDEX IF NOT EXISTS idx_engine_release_candidates_job
     ON engine_release_candidates(search_job_id);
 CREATE INDEX IF NOT EXISTS idx_engine_release_candidates_expires_at
@@ -425,6 +442,9 @@ CREATE TABLE IF NOT EXISTS engine_grabs (
 CREATE INDEX IF NOT EXISTS idx_engine_grabs_state ON engine_grabs(state);
 CREATE INDEX IF NOT EXISTS idx_engine_grabs_title ON engine_grabs(kind, title_id);
 CREATE INDEX IF NOT EXISTS idx_engine_grabs_created_at ON engine_grabs(created_at);
+CREATE INDEX IF NOT EXISTS idx_engine_grabs_indexer_id ON engine_grabs(indexer_id);
+CREATE INDEX IF NOT EXISTS idx_engine_grabs_client_id ON engine_grabs(client_id);
+CREATE INDEX IF NOT EXISTS idx_engine_grabs_requested_by ON engine_grabs(requested_by);
 
 -- The episode or movie a grab is for; exactly one of the two is set. While active,
 -- the partial unique indexes allow one grab per episode or movie.
@@ -473,6 +493,7 @@ CREATE TABLE IF NOT EXISTS engine_blocklist (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_engine_blocklist_guid ON engine_blocklist(guid);
+CREATE INDEX IF NOT EXISTS idx_engine_blocklist_indexer_id ON engine_blocklist(indexer_id);
 CREATE INDEX IF NOT EXISTS idx_engine_blocklist_title ON engine_blocklist(kind, title_id);
 CREATE INDEX IF NOT EXISTS idx_engine_blocklist_release_title ON engine_blocklist(release_title);
 

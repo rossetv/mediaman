@@ -254,3 +254,271 @@ def test_valid_profile_overrides_are_stored(conn, profile):
     mid = store.add_movie(conn, tmdb_id=2, title="Example Film", now=NOW, profile_overrides=None)
     assert store.get_series(conn, sid)["profile_overrides"] == '{"max_quality": "x"}'
     assert store.get_movie(conn, mid)["profile_overrides"] is None
+
+
+# --- shared episode ids, frozen numbering, None values ---------------------
+
+
+def _shared_pair(conn, series):
+    """Two episodes that share one tmdb id, as a frozen numbering leaves them."""
+    a = store.add_episode(conn, series, 1, 1, tmdb_episode_id=100)
+    b = store.add_episode(conn, series, 1, 2, tmdb_episode_id=100)
+    return a, b
+
+
+def _numbers(conn, *ids):
+    return [
+        (r["season_number"], r["episode_number"]) for r in (store.get_episode(conn, i) for i in ids)
+    ]
+
+
+@pytest.mark.parametrize("with_files", [False, True])
+def test_two_rows_sharing_an_id_both_listed_each_keep_their_own_number(conn, series, with_files):
+    a, b = _shared_pair(conn, series)
+    if with_files:
+        store.add_episode_file(conn, a, "a.mkv", NOW)
+        store.add_episode_file(conn, b, "b.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, title="One"), _ep(100, 1, 2)], LATER)
+    assert _numbers(conn, a, b) == [(1, 1), (1, 2)]
+    assert store.get_episode(conn, a)["title"] == "One"
+    assert len(store.list_episodes(conn, series)) == 2
+
+
+@pytest.mark.parametrize("with_files", [False, True])
+def test_two_rows_sharing_an_id_listed_once_are_both_kept_and_the_extra_flagged(
+    conn, series, with_files
+):
+    a, b = _shared_pair(conn, series)
+    if with_files:
+        store.add_episode_file(conn, a, "a.mkv", NOW)
+        store.add_episode_file(conn, b, "b.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 2)], LATER)
+    assert _numbers(conn, a, b) == [(1, 1), (1, 2)]
+    assert store.get_episode(conn, a)["numbering_review"] == 1
+    assert store.get_episode(conn, b)["numbering_review"] == 0
+
+
+@pytest.mark.parametrize("with_files", [False, True])
+def test_two_rows_sharing_an_id_that_match_no_listed_number_are_flagged_not_merged(
+    conn, series, with_files
+):
+    a, b = _shared_pair(conn, series)
+    if with_files:
+        store.add_episode_file(conn, a, "a.mkv", NOW)
+        store.add_episode_file(conn, b, "b.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 3, 3)], LATER)
+    assert _numbers(conn, a, b) == [(1, 1), (1, 2)]
+    assert [store.get_episode(conn, i)["numbering_review"] for i in (a, b)] == [1, 1]
+
+
+def test_a_source_listing_one_id_twice_does_not_collapse_one_row_onto_the_other(conn, series):
+    ep = store.add_episode(conn, series, 1, 2, tmdb_episode_id=100)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(100, 1, 2)], LATER)
+    rows = store.list_episodes(conn, series)
+    assert [(r["season_number"], r["episode_number"]) for r in rows] == [(1, 1), (1, 2)]
+    assert store.get_episode(conn, ep)["episode_number"] == 2
+
+
+def test_a_review_flag_a_refresh_set_is_cleared_when_it_resolves(conn, series):
+    a, b = _shared_pair(conn, series)
+    store.refresh_episodes(conn, series, [_ep(100, 3, 3)], LATER)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(100, 1, 2)], LATER)
+    assert [store.get_episode(conn, i)["numbering_review"] for i in (a, b)] == [0, 0]
+
+
+def test_a_review_flag_a_person_set_is_not_cleared_by_a_refresh(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (ep,))
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], LATER)
+    assert store.get_episode(conn, ep)["numbering_review"] == 1
+
+
+def test_refresh_never_blanks_a_stored_value_with_none(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, tvdb_episode_id=7, title="Pilot")], NOW)
+    store.refresh_episodes(
+        conn, series, [_ep(100, 1, 1, tvdb_episode_id=None, title=None, air_date_utc=None)], LATER
+    )
+    row = store.list_episodes(conn, series)[0]
+    assert (row["tvdb_episode_id"], row["title"]) == (7, "Pilot")
+
+
+def test_a_frozen_series_refresh_changes_only_title_and_air_date(conn):
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
+    ep = store.add_episode(
+        conn, sid, 1, 1, tmdb_episode_id=100, absolute_number=1, scene_season=1, scene_episode=1
+    )
+    store.refresh_episodes(
+        conn,
+        sid,
+        [_ep(100, 2, 9, title="New", air_date_utc="2020-05-05", absolute_number=44,
+             scene_season=5, scene_episode=6, scene_absolute=7, tvdb_episode_id=8)],
+        LATER,
+    )  # fmt: skip
+    row = store.get_episode(conn, ep)
+    assert (row["season_number"], row["episode_number"], row["absolute_number"]) == (1, 1, 1)
+    assert (row["scene_season"], row["scene_episode"], row["scene_absolute"]) == (1, 1, None)
+    assert (row["title"], row["air_date_utc"]) == ("New", "2020-05-05")
+    assert row["numbering_review"] == 0
+
+
+def test_an_episode_with_a_file_keeps_every_number_on_any_series(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, absolute_number=1, scene_season=1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    store.refresh_episodes(
+        conn, series, [_ep(100, 1, 1, absolute_number=50, scene_season=9, scene_episode=2)], LATER
+    )
+    row = store.get_episode(conn, ep)
+    assert (row["absolute_number"], row["scene_season"], row["scene_episode"]) == (1, 1, None)
+
+
+# --- paths, fields, missing titles -------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["a\nb", "a\tb", "a\x7fb", "../x", "/abs"])
+def test_a_title_path_given_to_add_series_and_add_movie_is_checked(conn, bad):
+    root_tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    root_mv = store.add_root_folder(conn, "movie", "/media/movies", NOW)
+    with pytest.raises(ValueError):
+        store.add_series(conn, tmdb_id=1, title="S", now=NOW, root_folder_id=root_tv, path=bad)
+    with pytest.raises(ValueError):
+        store.add_movie(conn, tmdb_id=1, title="M", now=NOW, root_folder_id=root_mv, path=bad)
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+
+
+def test_add_series_and_add_movie_store_the_path_cleaned(conn):
+    root_tv = store.add_root_folder(conn, "anime", "/media/anime", NOW)
+    root_mv = store.add_root_folder(conn, "movie", "/media/movies", NOW)
+    sid = store.add_series(
+        conn, tmdb_id=1, title="S", now=NOW, root_folder_id=root_tv, path="a//b/"
+    )
+    mid = store.add_movie(conn, tmdb_id=1, title="M", now=NOW, root_folder_id=root_mv, path="./m")
+    assert store.get_series(conn, sid)["path"] == "a/b"
+    assert store.get_movie(conn, mid)["path"] == "m"
+
+
+def test_a_title_cannot_use_a_missing_root_or_one_of_the_wrong_kind(conn, series):
+    tv = store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    movies = store.add_root_folder(conn, "movie", "/media/movies", NOW)
+    with pytest.raises(ValueError):
+        store.add_series(conn, tmdb_id=2, title="S", now=NOW, root_folder_id=999)
+    with pytest.raises(ValueError):
+        store.add_series(conn, tmdb_id=2, title="S", now=NOW, root_folder_id=movies)
+    with pytest.raises(ValueError):
+        store.add_movie(conn, tmdb_id=2, title="M", now=NOW, root_folder_id=tv)
+    with pytest.raises(ValueError):
+        store.set_title_path(conn, "series", series, movies, "x")
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+
+
+def test_an_escaping_file_path_is_refused_and_leaves_no_file(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    mid = store.add_movie(conn, tmdb_id=9, title="M", now=NOW)
+    for bad in ("../x.mkv", "/etc/x.mkv", "a\nb.mkv"):
+        with pytest.raises(ValueError):
+            store.add_episode_file(conn, ep, bad, NOW)
+        with pytest.raises(ValueError):
+            store.add_movie_file(conn, mid, bad, NOW)
+    assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM engine_movie_files").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("path", ["/media//tv/./shows/", "/media/tv"])
+def test_a_root_folder_is_stored_normalised(conn, path):
+    rid = store.add_root_folder(conn, "tv", path, NOW)
+    stored = conn.execute("SELECT path FROM engine_root_folders WHERE id = ?", (rid,)).fetchone()[0]
+    assert stored == ("/media/tv/shows" if "shows" in path else "/media/tv")
+
+
+@pytest.mark.parametrize("bad", ["/media/a\x00b", "/media/a\nb", "/media/a\tb", "/media/../x"])
+def test_a_root_folder_with_control_characters_or_dots_is_refused(conn, bad):
+    with pytest.raises(ValueError):
+        store.add_root_folder(conn, "tv", bad, NOW)
+
+
+@pytest.mark.parametrize("second", ["/media/tv/sub", "/media", "/media/tv/", "/"])
+def test_a_root_folder_inside_or_around_another_is_refused(conn, second):
+    store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    with pytest.raises(ValueError):
+        store.add_root_folder(conn, "movie", second, NOW)
+
+
+def test_a_root_folder_beside_another_is_accepted(conn):
+    store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    store.add_root_folder(conn, "movie", "/media/tv2", NOW)
+
+
+def test_unknown_field_names_are_refused(conn, series):
+    with pytest.raises(ValueError):
+        store.add_series(conn, tmdb_id=2, title="S", now=NOW, bogus=1)
+    with pytest.raises(ValueError):
+        store.add_series(conn, tmdb_id=2, title="S", now=NOW, **{"title) VALUES (1); --": 1})
+    with pytest.raises(ValueError):
+        store.add_movie(conn, tmdb_id=2, title="M", now=NOW, bogus=1)
+    with pytest.raises(ValueError):
+        store.add_episode(conn, series, 1, 1, file_id=5)
+    assert conn.execute("SELECT COUNT(*) FROM engine_episodes").fetchone()[0] == 0
+
+
+def test_a_missing_title_raises_lookup_error_everywhere(conn):
+    root = store.add_root_folder(conn, "tv", "/media/tv", NOW)
+    with pytest.raises(LookupError):
+        store.set_title_path(conn, "series", 99, root, "x")
+    movies = store.add_root_folder(conn, "movie", "/media/movies", NOW)
+    with pytest.raises(LookupError):
+        store.set_title_path(conn, "movie", 99, movies, "x")
+    with pytest.raises(LookupError):
+        store.add_episode(conn, 99, 1, 1)
+    with pytest.raises(LookupError):
+        store.add_episode_file(conn, 99, "a.mkv", NOW)
+    with pytest.raises(LookupError):
+        store.add_movie_file(conn, 99, "a.mkv", NOW)
+    with pytest.raises(LookupError):
+        store.add_alias(conn, "series", 99, "X", "tmdb")
+    with pytest.raises(LookupError):
+        store.add_alias(conn, "movie", 99, "X", "tmdb")
+
+
+def test_an_alias_source_must_be_a_known_one(conn, series):
+    with pytest.raises(ValueError):
+        store.add_alias(conn, "series", series, "X", "somewhere")
+    store.add_alias(conn, "series", series, "X", "user")
+
+
+def test_an_episode_added_directly_is_wanted(conn, series):
+    from mediaman.domain.engine.library import wanted
+
+    ep = store.add_episode(conn, series, 4, 1)
+    assert ep in [r["id"] for r in wanted.wanted_episodes(conn, lambda f, p: False)]
+
+
+# --- removing an old file --------------------------------------------------
+
+
+def test_a_replaced_file_row_stays_until_it_is_removed(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    old = store.add_episode_file(conn, ep, "old.mkv", NOW)
+    new = store.add_episode_file(conn, ep, "new.mkv", NOW)
+    assert store.get_episode_file(conn, old) is not None
+    store.remove_file(conn, "episode", old)
+    assert store.get_episode_file(conn, old) is None
+    assert store.get_episode(conn, ep)["file_id"] == new
+
+
+def test_the_current_file_cannot_be_removed(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    mid = store.add_movie(conn, tmdb_id=9, title="M", now=NOW)
+    fe = store.add_episode_file(conn, ep, "a.mkv", NOW)
+    fm = store.add_movie_file(conn, mid, "m.mkv", NOW)
+    with pytest.raises(ValueError):
+        store.remove_file(conn, "episode", fe)
+    with pytest.raises(ValueError):
+        store.remove_file(conn, "movie", fm)
+    assert store.get_episode_file(conn, fe) is not None
+    assert store.get_movie_file(conn, fm) is not None
+    store.add_movie_file(conn, mid, "m2.mkv", NOW)
+    store.remove_file(conn, "movie", fm)
+    assert store.get_movie_file(conn, fm) is None
+    with pytest.raises(ValueError):
+        store.remove_file(conn, "series", 1)
