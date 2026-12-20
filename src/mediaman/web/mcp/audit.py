@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import sqlite3
 
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.shared.audit import log_audit, security_event
 from mediaman.web.mcp.caller import McpCaller
 
+_VIA_NAME_MAX = 60
+
 
 def via_claude(caller: McpCaller) -> str:
-    return f"via Claude ({caller.client_name})"
+    """How *caller*'s client is named in history lines and logs, as ``via Claude (<name>)``.
+
+    The name is the client's own choice, so it is flattened to one line, cut short and kept free
+    of the brackets that tag a history line (``[rk:…]``), so it cannot forge or change one.
+    """
+    words = [_sanitise_log_field(word, _VIA_NAME_MAX) for word in caller.client_name.split()]
+    name = " ".join(words)[:_VIA_NAME_MAX].translate({ord("["): None, ord("]"): None})
+    return f"via Claude ({name or 'unnamed client'})"
 
 
 def mcp_audit(
