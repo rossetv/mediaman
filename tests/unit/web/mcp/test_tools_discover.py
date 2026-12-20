@@ -408,3 +408,51 @@ def test_no_result_carries_a_plex_address_or_token(conn, tmdb, as_user):
     )
     for word in SECRET_WORDS:
         assert word not in everything
+
+
+def test_a_deleted_season_is_a_line_that_names_its_season_and_the_client(conn, as_user):
+    for number in (2, 3):
+        _history(
+            conn,
+            "bob",
+            "deleted",
+            "Deleted 'Orchard' by bob via Claude (Sample Phone) [rk:9]",
+            item=f"s{number}",
+        )
+        audit_id = conn.execute("SELECT max(id) FROM audit_log").fetchone()[0]
+        conn.execute(
+            "INSERT INTO deleted_media (audit_id, media_type, tmdb_id, tvdb_id, season_number,"
+            " title) VALUES (?, 'tv_season', 1, 2, ?, 'Orchard')",
+            (audit_id, number),
+        )
+    conn.commit()
+
+    lines = _lines(conn, as_user)
+
+    assert sorted(line["season"] for line in lines) == [2, 3]
+    assert {line["title"] for line in lines} == {"Orchard"}
+    assert {line["via"] for line in lines} == {"Claude (Sample Phone)"}
+
+
+def test_a_line_done_on_the_web_has_no_season_and_no_client(conn, as_user):
+    _history(conn, "bob", "deleted", "Deleted 'Sample Film' by bob")
+
+    (line,) = _lines(conn, as_user)
+
+    assert "season" not in line and "via" not in line
+
+
+def test_a_tv_play_names_its_episode_and_the_client_when_the_row_holds_them(conn, as_user):
+    caller = McpCaller(user_id(conn, "bob"), "bob", "viewer", 1, "Sample Phone")
+    mcp_play_event(conn, caller, title="Orchard", device="Living Room TV", episode="S1E4")
+
+    (line,) = _lines(conn, as_user)
+
+    assert line["episode"] == "S1E4" and line["via"] == "Claude (Sample Phone)"
+
+
+def test_a_count_in_a_summary_is_singular_for_one(conn, as_user):
+    _history(conn, "bob", "deleted", "Deleted 'Sample Film' by bob")
+    as_user("bob")
+
+    assert "1 entry," in discover.history().content[0].text.splitlines()[0]

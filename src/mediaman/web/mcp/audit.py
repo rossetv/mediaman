@@ -22,11 +22,17 @@ def via_claude(caller: McpCaller) -> str:
     return f"via Claude ({name or 'unnamed client'})"
 
 
-def mcp_play_event(conn: sqlite3.Connection, caller: McpCaller, *, title: str, device: str) -> None:
-    """Record that *caller* started *title* on a TV; History shows it as ``mcp.play``."""
-    security_event(
-        conn,
-        event="mcp.play",
-        actor=caller.username,
-        detail={"via": via_claude(caller), "title": title, "device": device},
-    )
+def mcp_play_event(
+    conn: sqlite3.Connection,
+    caller: McpCaller,
+    *,
+    title: str,
+    device: str,
+    episode: str | None = None,
+) -> None:
+    """Record that *caller* started *title* (and its *episode*, as ``S1E2``) on a TV; History
+    shows it as ``mcp.play``."""
+    detail: dict[str, object] = {"via": via_claude(caller), "title": title, "device": device}
+    if episode:
+        detail["episode"] = episode
+    security_event(conn, event="mcp.play", actor=caller.username, detail=detail)

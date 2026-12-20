@@ -12,7 +12,7 @@ from mediaman.domain.tv import control
 from mediaman.platform.db import get_db
 from mediaman.web.mcp.audit import mcp_play_event
 from mediaman.web.mcp.caller import current_caller
-from mediaman.web.mcp.registry import ok, refusal, tool
+from mediaman.web.mcp.registry import ok, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 
 logger = logging.getLogger(__name__)
@@ -118,7 +118,7 @@ def my_tvs() -> CallToolResult:
     shown = [_summary(t) for t in tvs]
     if not shown:
         return ok("You have no TVs paired.", {"tvs": []})
-    return ok(f"{len(shown)} TV(s): {_names(tvs)}.", {"tvs": shown})
+    return ok(f"{plural(len(shown), 'TV')}: {_names(tvs)}.", {"tvs": shown})
 
 
 @tool(role="any", twin="POST /api/tvs/{tv_id}/play")
@@ -170,8 +170,16 @@ def play_on_tv(
     except control.TvError as exc:
         return _failed(exc)
     title = row["show_title"] or row["title"]
+    now = started.get("play") or {}
+    at_episode = not movie and now.get("season") is not None and now.get("episode") is not None
     try:
-        mcp_play_event(conn, caller, title=title, device=held["name"])
+        mcp_play_event(
+            conn,
+            caller,
+            title=title,
+            device=held["name"],
+            episode=f"S{now['season']}E{now['episode']}" if at_episode else None,
+        )
         conn.commit()
     except (
         Exception
@@ -179,8 +187,7 @@ def play_on_tv(
         logger.exception("mcp.play_event_failed tv_id=%s", held["id"])
     data: dict[str, Any] = {"tv_id": held["id"], "tv": held["name"], "title": title}
     named = title
-    now = started.get("play") or {}
-    if not movie and now.get("season") is not None and now.get("episode") is not None:
+    if at_episode:
         shown = {"season": now["season"], "episode": now["episode"], "title": now["episode_title"]}
         data["episode"] = shown
         named = f"{title} S{shown['season']}E{shown['episode']}"

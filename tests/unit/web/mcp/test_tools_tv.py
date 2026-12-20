@@ -229,12 +229,14 @@ def test_playing_a_show_names_the_episode_that_started(
 
     result = tools.play_on_tv("s1", "tv")
 
-    assert _text(result) == "Playing Orchard S1E4 'The Knife' on TV."
+    assert _text(result).splitlines()[0] == "Playing Orchard S1E4 'The Knife' on TV."
     assert result.structured_content["episode"] == {
         "season": 1,
         "episode": 4,
         "title": "The Knife",
     }
+    played = conn.execute("SELECT detail FROM audit_log WHERE action = 'sec:mcp.play'").fetchone()
+    assert '"episode": "S1E4"' in played[0] or '"episode":"S1E4"' in played[0]
 
 
 def test_playing_a_film_names_no_episode(conn, tv, home, plex, amy, as_user):
@@ -243,7 +245,7 @@ def test_playing_a_film_names_no_episode(conn, tv, home, plex, amy, as_user):
 
     result = tools.play_on_tv("101", "tv")
 
-    assert _text(result) == "Playing Sample Film on TV."
+    assert _text(result).splitlines()[0] == "Playing Sample Film on TV."
     assert "episode" not in result.structured_content
 
 

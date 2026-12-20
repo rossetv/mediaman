@@ -4,6 +4,7 @@ caller's own taste and picks, and their watch history."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from typing import Annotated, Any, Literal
@@ -14,9 +15,10 @@ from pydantic import Field
 from mediaman.domain.library import browse, personal
 from mediaman.domain.library.scanner.repository.audit import AuditRow
 from mediaman.platform.db import get_db
+from mediaman.shared.deleted_media import fetch_deleted_media
 from mediaman.web.history_text import redact_text, scrub_control
 from mediaman.web.mcp.caller import current_caller
-from mediaman.web.mcp.registry import DEFAULT_PAGE_SIZE, ok, page_of, refusal, tool
+from mediaman.web.mcp.registry import DEFAULT_PAGE_SIZE, ok, page_of, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.repository import history as repo
 from mediaman.web.repository import seen_titles
@@ -197,7 +199,7 @@ def my_taste() -> CallToolResult:
         "seen": found["seen"],
     }
     return ok(
-        f"Your taste: {len(found['ratings'])} ratings, {len(found['seen'])} watched.",  # type: ignore[arg-type]
+        f"Your taste: {plural(len(found['ratings']), 'rating')}, {len(found['seen'])} watched.",  # type: ignore[arg-type]
         data,
     )
 
@@ -235,8 +237,8 @@ def _lowered(words: str) -> str:
     return words if words[1:2].isupper() else words[:1].lower() + words[1:]
 
 
-def _tv_play(entry: AuditRow) -> dict[str, object]:
-    """The title and the TV of a play started through Claude, as its stored text says them."""
+def _tv_play(entry: AuditRow) -> dict[str, str]:
+    """The title, TV, episode and client of a play started through Claude, as its stored text says them."""
     _, _, rest = split_security_body(scrub_control(entry.detail), entry.actor)
     try:
         body = json.loads(rest)
@@ -244,24 +246,39 @@ def _tv_play(entry: AuditRow) -> dict[str, object]:
         return {}
     if not isinstance(body, dict):
         return {}
-    return {
+    found = {
         shown: redact_text(body[stored])
-        for shown, stored in (("title", "title"), ("tv", "device"))
+        for shown, stored in (("title", "title"), ("tv", "device"), ("episode", "episode"))
         if isinstance(body.get(stored), str)
     }
+    if isinstance(body.get("via"), str):
+        found["via"] = redact_text(body["via"].removeprefix("via "))
+    return found
 
 
-def _event_words(entry: AuditRow) -> dict[str, object]:
+_VIA_CLAUDE = re.compile(r" via (Claude \(.*\))(?= \[|$)")
+
+
+def _via(entry: AuditRow) -> dict[str, object]:
+    """The client an event was done through, as its stored text names it, when it says so."""
+    found = _VIA_CLAUDE.search(scrub_control(entry.detail or ""))
+    return {"via": redact_text(found.group(1))} if found else {}
+
+
+def _event_words(entry: AuditRow, seasons: dict[int, int | None]) -> dict[str, object]:
     """What an event says, as the History page says it: in words, naming its title."""
     action = entry.action
     if action == "sec:mcp.play":
-        return {"what": "played on a TV"} | _tv_play(entry)
+        return {"what": "played on a TV", **_tv_play(entry)}
     item = _build_item(entry)
     if action.startswith("sec:"):
         return {"what": _lowered(str(item["title"]))}
     shown: dict[str, object] = {}
     if item["line_title"] != "Unknown":
         shown["title"] = item["line_title"]
+    if seasons.get(entry.id) is not None:
+        shown["season"] = seasons[entry.id]
+    shown |= _via(entry)
     if action in _KEEP_ACTIONS:
         how = str(item["summary"]).replace("for forever", "forever")
         return {"what": _lowered(how) or "kept"} | shown
@@ -269,7 +286,9 @@ def _event_words(entry: AuditRow) -> dict[str, object]:
     return {"what": words} | shown
 
 
-def _history_line(entry: repo.Entry, who: repo.Who | None) -> dict[str, object]:
+def _history_line(
+    entry: repo.Entry, who: repo.Who | None, seasons: dict[int, int | None]
+) -> dict[str, object]:
     line: dict[str, object]
     if isinstance(entry, repo.Play):
         line = {
@@ -282,7 +301,7 @@ def _history_line(entry: repo.Entry, who: repo.Who | None) -> dict[str, object]:
             "parts": len(entry.parts),
         }
     else:
-        line = {"type": "event", **_event_words(entry), "when": entry.created_at}
+        line = {"type": "event", **_event_words(entry, seasons), "when": entry.created_at}
     return line | {"user": shown_name(who)} if who else line
 
 
@@ -311,8 +330,12 @@ def history(
     except personal.NotAllowed:
         return refusal("Only an admin can read everyone's history. Ask for your own instead.")
     whose = repo.whose(conn, listing.entries) if everyone else {}
+    deleted = fetch_deleted_media(
+        conn, [e.id for e in listing.entries if not isinstance(e, repo.Play)]
+    )
+    seasons = {each: found.season_number for each, found in deleted.items()}
     items = [
-        _history_line(e, whose.get(e.ref if isinstance(e, repo.Play) else e.id))
+        _history_line(e, whose.get(e.ref if isinstance(e, repo.Play) else e.id), seasons)
         for e in listing.entries
     ]
     last = personal.pages(listing.total, per_page)
@@ -323,4 +346,7 @@ def history(
         "next_page": listing.page + 1 if listing.page < last else None,
     }
     scope = "Everyone's history" if everyone else "Your history"
-    return ok(f"{scope}: {listing.total} entries, page {listing.page} of {last}.", data)
+    return ok(
+        f"{scope}: {plural(listing.total, 'entry', 'entries')}, page {listing.page} of {last}.",
+        data,
+    )
