@@ -363,6 +363,12 @@ def _preview_delete(
     if not items:
         return refusal("Say which titles to delete: item ids from library_list.")
     ids = list(dict.fromkeys(items))
+    # A key nobody has used shows the limiter's full per-minute count.
+    per_minute = deletion._DELETE_LIMITER.remaining("")
+    if len(ids) > per_minute:
+        return refusal(
+            f"Delete at most {per_minute} titles at a time; split the rest into another go."
+        )
     preview = _delete_preview(conn, caller, ids)
     data: dict[str, Any] = {
         "items": list(preview.ids),

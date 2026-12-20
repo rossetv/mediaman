@@ -434,6 +434,20 @@ def test_a_kept_title_gets_no_code_and_a_playing_one_waits_for_a_yes(conn, admin
     assert done.structured_content["deleted"] == ["m2"]
 
 
+def test_a_preview_of_more_titles_than_the_delete_limit_allows_is_refused_up_front(conn, admin):
+    per_minute = deletion._DELETE_LIMITER.remaining("nobody-yet")
+    radarr = _films(conn, per_minute + 1)
+
+    result = _delete(conn, radarr, items=[f"m{n}" for n in range(1, per_minute + 2)])
+
+    assert result.is_error
+    assert _text(result) == (
+        f"Delete at most {per_minute} titles at a time; split the rest into another go."
+    )
+    assert "code" not in (result.structured_content or {})
+    assert _exists(conn, "m1")
+
+
 def test_a_batch_of_three_titles_uses_three_slots(conn, admin):
     radarr = _films(conn, 3)
     code = _delete(conn, radarr, items=["m1", "m2", "m3"]).structured_content["code"]
