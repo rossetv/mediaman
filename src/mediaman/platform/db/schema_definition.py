@@ -1154,9 +1154,11 @@ CREATE TABLE IF NOT EXISTS oauth_clients (
     metadata TEXT NOT NULL,
     client_name TEXT,
     created_at TEXT NOT NULL,
-    -- Set when a code was first exchanged for this client; unapproved clients are purged, and so
-    -- are approved ones left with no connection for a month.
-    approved_at TEXT
+    -- Set when a code was first exchanged for this client; unapproved clients are purged.
+    approved_at TEXT,
+    -- The latest code exchange or refresh; approved clients with no connection are purged a
+    -- month after it.
+    last_seen_at TEXT
 );
 CREATE TABLE IF NOT EXISTS mcp_connections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

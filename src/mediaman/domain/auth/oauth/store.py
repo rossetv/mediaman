@@ -290,8 +290,9 @@ def exchange_code(
         )
         access = _mint_access_token(conn, int(cur.lastrowid or 0), now)
         conn.execute(
-            "UPDATE oauth_clients SET approved_at = ? WHERE client_id = ? AND approved_at IS NULL",
-            (_iso(now), client_id),
+            "UPDATE oauth_clients SET approved_at = COALESCE(approved_at, ?), last_seen_at = ?"
+            " WHERE client_id = ?",
+            (_iso(now), _iso(now), client_id),
         )
     return TokenPair(access, refresh, int(ACCESS_TOKEN_TTL.total_seconds()), public_id)
 
@@ -412,6 +413,9 @@ def refresh(
                 conn.commit()
                 raise OAuthError("invalid_grant", "refresh token was already used")
             new_refresh = _unseal(row["grace_blob"], refresh_token)
+        conn.execute(
+            "UPDATE oauth_clients SET last_seen_at = ? WHERE client_id = ?", (_iso(now), client_id)
+        )
         access = _mint_access_token(conn, row["id"], now)
     return TokenPair(access, new_refresh, int(ACCESS_TOKEN_TTL.total_seconds()), row["public_id"])
 
@@ -585,7 +589,7 @@ def sweep(conn: sqlite3.Connection) -> int:
                 _iso(now - REFRESH_GRACE),
             ),
             (
-                "DELETE FROM oauth_clients WHERE approved_at IS NOT NULL AND approved_at < ?"
+                "DELETE FROM oauth_clients WHERE approved_at IS NOT NULL AND COALESCE(last_seen_at, approved_at) < ?"
                 " AND NOT EXISTS (SELECT 1 FROM mcp_connections c"
                 "                 WHERE c.client_id = oauth_clients.client_id)"
                 " AND NOT EXISTS (SELECT 1 FROM oauth_codes k"

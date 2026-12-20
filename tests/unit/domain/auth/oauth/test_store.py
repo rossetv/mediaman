@@ -346,6 +346,14 @@ class TestRevocation:
         assert conn.execute("SELECT COUNT(*) FROM oauth_codes WHERE used=0").fetchone()[0] == 1
         assert _exchange(conn, code, client_id).access_token
 
+    def test_a_direct_password_hash_update_ends_connections_codes_and_tokens(
+        self, conn, uid, client_id, pair
+    ):
+        _code(conn, uid, client_id)
+        conn.execute("UPDATE admin_users SET password_hash = 'x' WHERE id = ?", (uid,))
+        for table in ("mcp_connections", "oauth_access_tokens", "oauth_codes"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
     def test_password_change_removes_connections_codes_and_tokens(self, conn, uid, client_id, pair):
         _code(conn, uid, client_id)
         assert change_password(
@@ -499,6 +507,32 @@ class TestSweep:
         clock.advance(days=2)
         store.sweep(conn)
         assert store.get_client(conn, idle) is None
+        assert store.get_client(conn, client_id)
+
+    def test_sweep_keeps_a_long_approved_client_whose_connection_just_ended(
+        self, conn, uid, client_id, pair, clock
+    ):
+        refresh_token = pair.refresh_token
+        for _ in range(3):  # in daily-ish use for 60 days
+            clock.advance(days=20)
+            refresh_token = store.refresh(
+                conn, refresh_token=refresh_token, client_id=client_id
+            ).refresh_token
+        clock.advance(minutes=1)
+        store.revoke_all_for_user(conn, uid)
+        store.sweep(conn)
+        assert store.get_client(conn, client_id)
+        clock.advance(days=31)
+        store.sweep(conn)
+        assert store.get_client(conn, client_id) is None
+
+    def test_sweep_keeps_an_idle_approved_client_that_has_an_unexpired_code(
+        self, conn, uid, client_id, pair, clock
+    ):
+        store.revoke_all_for_user(conn, uid)
+        clock.advance(days=40)
+        _code(conn, uid, client_id)
+        store.sweep(conn)
         assert store.get_client(conn, client_id)
 
     def test_sweep_clears_the_grace_blob_once_the_grace_is_over(self, conn, client_id, pair, clock):
