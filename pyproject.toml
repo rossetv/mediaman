@@ -53,6 +53,8 @@ dependencies = [
     # zoneinfo reads zones from here where the system has none, as in the slim image.
     # A floor, not a pin: zone rules change every year.
     "tzdata>=2026.6",
+    # The Claude (MCP) connection.
+    "mcp~=2.4.0",
 ]
 
 [project.optional-dependencies]
