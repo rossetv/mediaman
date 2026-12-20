@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.library import browse
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions import requests as media_requests
@@ -117,7 +118,7 @@ class _BusyTmdb:
 def test_a_search_title_tmdb_is_too_busy_for_says_so(app_factory, authed_client, conn):
     client = authed_client(app_factory(detail.router, conn=conn), conn)
 
-    with patch.object(detail.TmdbClient, "from_db", return_value=_BusyTmdb()):
+    with patch.object(browse.TmdbClient, "from_db", return_value=_BusyTmdb()):
         resp = client.get("/api/search/detail/movie/1")
 
     assert resp.status_code == 429, resp.text
