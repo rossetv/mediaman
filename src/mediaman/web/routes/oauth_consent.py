@@ -16,14 +16,13 @@ from starlette.responses import Response
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import resolve_page_session
-from mediaman.domain.auth.oauth import pending, store
+from mediaman.domain.auth.oauth import pending, provider, store
 from mediaman.domain.auth.oauth.pending import Pending
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.reauth import verify_reauth_password
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.shared.audit import security_event
-from mediaman.shared.settings_reader import get_string_setting
 from mediaman.web.repository.search_assist import user_id_of
 from mediaman.web.routes.users.rate_limits import _REAUTH_LIMITER, _wait_text
 
@@ -33,12 +32,6 @@ router = APIRouter()
 
 _NAME_MAX = 60
 _IOS_RE = re.compile(r"iPhone|iPad|iPod|\biOS\b")
-
-
-def _feature_on() -> bool:
-    """The connection is offered only where the public address is https."""
-    base = (get_string_setting(get_db(), "base_url") or "").strip()
-    return base.startswith("https://") and bool(urlsplit(base).hostname)
 
 
 def _render(request: Request, template: str, /, **context: object) -> HTMLResponse:
@@ -84,7 +77,7 @@ def _read(request: Request, token: str) -> Pending | None:
 
 @router.get("/oauth/consent", response_class=HTMLResponse)
 def consent_page(request: Request, req: str = Query(default="")) -> Response:
-    if not _feature_on():
+    if provider.oauth_base_url(get_db()) is None:
         raise HTTPException(status_code=404)
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
@@ -105,7 +98,7 @@ def consent_submit(
     req: str = Form(default=""),
     decision: str = Form(default=""),
 ) -> Response:
-    if not _feature_on():
+    if provider.oauth_base_url(get_db()) is None:
         raise HTTPException(status_code=404)
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
@@ -164,7 +157,7 @@ def _reauth_page(
 
 @router.get("/oauth/reauth", response_class=HTMLResponse)
 def reauth_page(request: Request, c: str = Query(default="")) -> Response:
-    if not _feature_on():
+    if provider.oauth_base_url(get_db()) is None:
         raise HTTPException(status_code=404)
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):
@@ -180,7 +173,7 @@ def reauth_page(request: Request, c: str = Query(default="")) -> Response:
 def reauth_submit(
     request: Request, c: str = Form(default=""), password: str = Form(default="")
 ) -> Response:
-    if not _feature_on():
+    if provider.oauth_base_url(get_db()) is None:
         raise HTTPException(status_code=404)
     resolved = resolve_page_session(request)
     if isinstance(resolved, RedirectResponse):

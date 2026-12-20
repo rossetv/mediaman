@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
@@ -11,11 +10,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from mediaman.domain.auth.oauth import store
+from mediaman.domain.auth.oauth import provider, store
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.ip_resolver import get_client_ip
 from mediaman.platform.rate_limit.limiters import RateLimiter
-from mediaman.shared.settings_reader import get_string_setting
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 
 logger = logging.getLogger(__name__)
@@ -28,14 +26,11 @@ _TOKEN_MAX = 512
 
 
 def configured_base() -> str:
-    """The public base URL when it is https, else "" (the feature is then off)."""
+    """The public base URL where the feature is on, else "" (the feature is then off)."""
     try:
-        parts = urlsplit((get_string_setting(get_db(), "base_url") or "").strip())
-    except (ValueError, RuntimeError):
+        return provider.oauth_base_url(get_db()) or ""
+    except RuntimeError:
         return ""
-    if parts.scheme != "https" or not parts.hostname:
-        return ""
-    return f"https://{parts.netloc.rpartition('@')[2]}{parts.path}".rstrip("/")
 
 
 def _host_of(base: str) -> str:
@@ -57,17 +52,8 @@ class BearerWrapper:
     client sends nothing but the token.
     """
 
-    def __init__(
-        self,
-        app: ASGIApp,
-        *,
-        db: Callable[[], sqlite3.Connection] = get_db,
-        base_url: Callable[[], str] = configured_base,
-        available: Callable[[], bool] = lambda: True,
-    ) -> None:
+    def __init__(self, app: ASGIApp, *, available: Callable[[], bool] = lambda: True) -> None:
         self._app = app
-        self._db = db
-        self._base_url = base_url
         self._available = available
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -75,7 +61,7 @@ class BearerWrapper:
             await self._app(scope, receive, send)
             return
         request = Request(scope)
-        base = self._base_url()
+        base = configured_base()
         if not base:
             await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
             return
@@ -89,7 +75,7 @@ class BearerWrapper:
             await _too_many(_IP_LIMITER, get_client_ip(request))(scope, receive, send)
             return
         token = _bearer(request)
-        conn = self._db()
+        conn = get_db()
         found = store.connection_for_token(conn, token) if token else None
         if found is None:
             challenge = (

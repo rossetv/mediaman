@@ -157,11 +157,18 @@ class TestValidateAuthorize:
             )
         assert not exc.value.removed
 
-    def test_single_registered_redirect_is_the_default(self, conn, client_id):
-        req = provider.validate_authorize(
-            conn, _params(client_id, redirect_uri=None), resource=RESOURCE
-        )
-        assert req.redirect_uri == CALLBACK
+    def test_a_missing_redirect_is_refused_even_with_one_registered(self, conn, client_id):
+        with pytest.raises(provider.UnknownClient) as exc:
+            provider.validate_authorize(
+                conn, _params(client_id, redirect_uri=None), resource=RESOURCE
+            )
+        assert not exc.value.removed
+
+    def test_an_authorize_touches_the_client_at_most_once_a_minute(self, conn, client_id):
+        provider.validate_authorize(conn, _params(client_id), resource=RESOURCE)
+        first = conn.execute("SELECT last_seen_at FROM oauth_clients").fetchone()[0]
+        provider.validate_authorize(conn, _params(client_id), resource=RESOURCE)
+        assert conn.execute("SELECT last_seen_at FROM oauth_clients").fetchone()[0] == first
 
     @pytest.mark.parametrize(
         ("over", "error"),
@@ -224,7 +231,7 @@ class TestTokenRequest:
             },
         )
         assert again.refresh_token != pair.refresh_token
-        provider.revoke_token(conn, again.refresh_token, client_id)
+        store.revoke_token(conn, again.refresh_token, client_id)
         assert store.connection_for_token(conn, again.access_token) is None
 
     @pytest.mark.parametrize(
@@ -265,11 +272,11 @@ class TestTokenRequest:
 class TestRevokeToken:
     def test_access_token_ends_the_connection(self, conn, uid, client_id):
         pair = provider.token_request(conn, _form(client_id, _issue(conn, uid, client_id)))
-        provider.revoke_token(conn, pair.access_token, client_id)
+        store.revoke_token(conn, pair.access_token, client_id)
         assert store.list_connections(conn, uid) == []
 
     def test_another_clients_token_changes_nothing(self, conn, uid, client_id):
         pair = provider.token_request(conn, _form(client_id, _issue(conn, uid, client_id)))
-        provider.revoke_token(conn, pair.refresh_token, "someone-else")
-        provider.revoke_token(conn, "unknown", client_id)
+        store.revoke_token(conn, pair.refresh_token, "someone-else")
+        store.revoke_token(conn, "unknown", client_id)
         assert len(store.list_connections(conn, uid)) == 1

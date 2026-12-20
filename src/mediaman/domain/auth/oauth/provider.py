@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.oauth.store import OAuthError, TokenPair
 from mediaman.shared.settings_reader import get_string_setting
@@ -114,15 +113,6 @@ def register(conn: sqlite3.Connection, body: object) -> dict[str, Any]:
 # --- authorize ----------------------------------------------------------------------------
 
 
-def touch_client(conn: sqlite3.Connection, client_id: str) -> None:
-    """Note that a client is mid-flow, so the sweep keeps it."""
-    with conn:
-        conn.execute(
-            "UPDATE oauth_clients SET last_seen_at = ? WHERE client_id = ?",
-            (now_utc().isoformat(), client_id),
-        )
-
-
 def validate_authorize(
     conn: sqlite3.Connection, params: Mapping[str, str], *, resource: str
 ) -> AuthorizeRequest:
@@ -134,10 +124,10 @@ def validate_authorize(
     if client is None:
         raise UnknownClient(removed=True)
     registered = client.get("redirect_uris") or []
-    redirect_uri = params.get("redirect_uri") or (registered[0] if len(registered) == 1 else "")
-    if redirect_uri not in registered:
+    redirect_uri = params.get("redirect_uri", "")
+    if not redirect_uri or redirect_uri not in registered:
         raise UnknownClient(removed=False)
-    touch_client(conn, client_id)
+    store.touch_client(conn, client_id)
 
     state = params.get("state")
     if state is not None and len(state) > MAX_STATE_LEN:
@@ -193,21 +183,3 @@ def token_request(conn: sqlite3.Connection, form: Mapping[str, str]) -> TokenPai
     if store.get_client(conn, client_id) is None:
         raise OAuthError("invalid_client", "unknown client")
     return store.refresh(conn, refresh_token=refresh_token, client_id=client_id, resource=resource)
-
-
-# --- revoke -------------------------------------------------------------------------------
-
-
-def revoke_token(conn: sqlite3.Connection, token: str, client_id: str) -> None:
-    """End the connection that a refresh or access token of this client belongs to.
-
-    A token that is unknown, or another client's, changes nothing.
-    """
-    digest = hash_token(token)
-    with conn:
-        conn.execute(
-            "DELETE FROM mcp_connections WHERE client_id = ? AND (refresh_hash = ?"
-            " OR prev_refresh_hash = ? OR id IN (SELECT connection_id FROM oauth_access_tokens"
-            " WHERE token_hash = ?))",
-            (client_id, digest, digest, digest),
-        )

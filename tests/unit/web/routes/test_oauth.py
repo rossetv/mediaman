@@ -45,6 +45,7 @@ def _fresh_limiters():
         oauth_routes._register_limiter,
         oauth_routes._token_client_limiter,
         oauth_routes._token_ip_limiter,
+        oauth_routes._authorize_limiter,
     ):
         limiter.reset()
 
@@ -172,7 +173,9 @@ class TestDiscovery:
 
 
 class TestFeatureSwitch:
-    @pytest.mark.parametrize("value", ["", "http://media.example.com"])
+    @pytest.mark.parametrize(
+        "value", ["", "http://media.example.com", "https://media.example.com/?x=1"]
+    )
     def test_everything_is_404_unless_base_is_https(self, client, db, value):
         _set_base(db, value)
         for method, path in [
@@ -251,6 +254,21 @@ class TestAuthorize:
         )
         assert resp.status_code == 400
         assert "location" not in resp.headers
+
+    def test_a_request_without_a_redirect_is_never_redirected(self, client):
+        client_id = _register(client)
+        query = _authorize_query(client_id)
+        del query["redirect_uri"]
+        resp = client.get("/oauth/authorize", params=query)
+        assert resp.status_code == 400
+        assert "location" not in resp.headers
+
+    def test_the_61st_authorize_in_a_minute_from_one_address_is_limited(self, client):
+        for _ in range(60):
+            assert client.get("/oauth/authorize", params={"client_id": "gone"}).status_code == 400
+        resp = client.get("/oauth/authorize", params={"client_id": "gone"})
+        assert resp.status_code == 429
+        assert "Retry-After" in resp.headers
 
     def test_plain_pkce_is_refused_back_to_the_client(self, client):
         client_id = _register(client)

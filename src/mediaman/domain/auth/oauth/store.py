@@ -431,6 +431,17 @@ def touch(conn: sqlite3.Connection, connection_id: int) -> None:
         )
 
 
+def touch_client(conn: sqlite3.Connection, client_id: str) -> None:
+    """Note that a client is mid-flow, so the sweep keeps it, at most once a minute."""
+    now = _now()
+    with conn:
+        conn.execute(
+            "UPDATE oauth_clients SET last_seen_at = ? WHERE client_id = ?"
+            " AND (last_seen_at IS NULL OR last_seen_at <= ?)",
+            (_iso(now), client_id, _iso(now - _TOUCH_INTERVAL)),
+        )
+
+
 # --- connections --------------------------------------------------------------------------
 
 
@@ -442,6 +453,21 @@ def revoke_connection(conn: sqlite3.Connection, user_id: int, public_id: str) ->
             (public_id, user_id),
         )
     return cur.rowcount > 0
+
+
+def revoke_token(conn: sqlite3.Connection, token: str, client_id: str) -> None:
+    """End the connection that a refresh or access token of this client belongs to.
+
+    A token that is unknown, or another client's, changes nothing.
+    """
+    digest = hash_token(token)
+    with conn:
+        conn.execute(
+            "DELETE FROM mcp_connections WHERE client_id = ? AND (refresh_hash = ?"
+            " OR prev_refresh_hash = ? OR id IN (SELECT connection_id FROM oauth_access_tokens"
+            " WHERE token_hash = ?))",
+            (client_id, digest, digest, digest),
+        )
 
 
 def revoke_all_for_user(conn: sqlite3.Connection, user_id: int) -> None:

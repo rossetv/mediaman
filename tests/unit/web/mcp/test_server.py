@@ -134,7 +134,9 @@ def test_a_revoked_connection_stops_on_its_next_call(conn, stubs):
         assert _rpc(client, token, "tools/list").status_code == 401
 
 
-@pytest.mark.parametrize("base", ["", "http://media.example.test"])
+@pytest.mark.parametrize(
+    "base", ["", "http://media.example.test", "https://media.example.test/?x=1"]
+)
 def test_the_feature_is_off_when_the_base_url_is_empty_or_not_https(conn, stubs, base):
     conn.execute("UPDATE settings SET value = ? WHERE key = 'base_url'", (json.dumps(base),))
     conn.commit()

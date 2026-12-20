@@ -225,3 +225,61 @@ def test_at_the_signal_a_cast_place_save_that_hangs_does_not_hold_up_the_rest(mo
     finally:
         stuck.set()
         acting.join(10)
+
+
+def _boot(monkeypatch, order, stack):
+    config = SimpleNamespace(port=8282, secret_key="k")
+    monkeypatch.setattr(app_factory, "load_config", lambda: config)
+    monkeypatch.setattr(
+        app_factory, "bootstrap_db", lambda app, cfg: setattr(app.state, "db", object())
+    )
+    monkeypatch.setattr(app_factory.setup_guard, "has_users", lambda conn: True)
+    monkeypatch.setattr(app_factory, "bootstrap_crypto", lambda app, cfg: None)
+    monkeypatch.setattr(app_factory, "bootstrap_scheduling", lambda app, cfg: False)
+    monkeypatch.setattr(app_factory, "_run_startup_reconciliation", lambda app: None)
+    monkeypatch.setattr(
+        app_factory, "_start_watch_streams", lambda key: lambda: order.append("reaper stopped")
+    )
+    monkeypatch.setattr(app_factory, "_shutdown", lambda app, started: order.append("db closed"))
+
+    async def start(app):
+        return stack
+
+    monkeypatch.setattr(app_factory, "start_mcp", start)
+
+
+def test_mcp_is_closed_after_the_reaper_has_saved_the_tv_places(monkeypatch):
+    order: list[str] = []
+
+    class Stack:
+        async def aclose(self):
+            order.append("mcp closed")
+
+    _boot(monkeypatch, order, Stack())
+
+    async def run() -> None:
+        async with app_factory.lifespan(FastAPI()):
+            pass
+
+    asyncio.run(run())
+
+    assert order == ["reaper stopped", "mcp closed", "db closed"]
+
+
+def test_an_mcp_stop_that_hangs_does_not_hold_the_shutdown(monkeypatch):
+    order: list[str] = []
+
+    class Stack:
+        async def aclose(self):
+            await asyncio.sleep(3600)
+
+    _boot(monkeypatch, order, Stack())
+    monkeypatch.setattr(app_factory, "_MCP_STOP_SECONDS", 0.05)
+
+    async def run() -> None:
+        async with app_factory.lifespan(FastAPI()):
+            pass
+
+    asyncio.run(run())
+
+    assert order == ["reaper stopped", "db closed"]

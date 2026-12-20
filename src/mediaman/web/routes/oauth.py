@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from mediaman.domain.auth.oauth import provider
+from mediaman.domain.auth.oauth import provider, store
 from mediaman.domain.auth.oauth.pending import make_pending
 from mediaman.domain.auth.oauth.store import OAuthError
 from mediaman.platform.db import get_db
@@ -31,6 +31,7 @@ _MAX_REGISTER_BODY = 16 * 1024
 _register_limiter = RateLimiter(max_attempts=10, window_seconds=3600)
 _token_client_limiter = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 _token_ip_limiter = RateLimiter(max_attempts=300, window_seconds=60)
+_authorize_limiter = RateLimiter(max_attempts=60, window_seconds=60)
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
@@ -146,6 +147,9 @@ def _unknown_page(request: Request, *, removed: bool) -> Response:
 
 @router.get("/oauth/authorize", response_class=HTMLResponse)
 def authorize(request: Request, base: Base) -> Response:
+    ip = get_client_ip(request)
+    if not _authorize_limiter.check(ip):
+        return _too_many(_authorize_limiter, ip)
     params = dict(request.query_params)
     try:
         req = provider.validate_authorize(get_db(), params, resource=provider.resource_for(base))
@@ -211,5 +215,5 @@ def revoke(request: Request, form: Annotated[dict[str, str], Depends(_form_field
         return _too_many(_token_ip_limiter, ip)
     token_value, client_id = form.get("token", ""), form.get("client_id", "")
     if token_value and client_id:
-        provider.revoke_token(get_db(), token_value, client_id)
+        store.revoke_token(get_db(), token_value, client_id)
     return Response(status_code=200, headers=_NO_STORE)

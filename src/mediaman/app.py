@@ -34,6 +34,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, NamedTuple
 
+import anyio
 import brotli
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
@@ -67,6 +68,7 @@ logger = logging.getLogger(__name__)
 # How often idle Watch streams are looked for; a stream is stopped after three idle minutes.
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
 _CAST_SAVE_BUDGET_SECONDS = 2.0
+_MCP_STOP_SECONDS = 5.0
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
 
@@ -543,8 +545,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
        state, after the scheduler is up.
     6. Watch streams — the stream manager and its reaper. At shutdown the
        places of what plays on TVs are saved first, then the reaper is stopped.
-    7. MCP — its session manager runs last and stops first; if it cannot start, only
-       ``/mcp`` is off.
+    7. MCP — its session manager runs last and stops after the reaper has saved TV
+       places, within a few seconds; if it cannot start, only ``/mcp`` is off.
 
     Fatal startup errors are converted into a single clean log line
     followed by ``sys.exit(1)`` rather than allowed to surface as an
@@ -597,11 +599,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Mediaman started on port %s", config.port)
     yield
 
+    # The reaper saves TV places, so it stops first; the MCP stop is bounded so it cannot hold
+    # the rest of the shutdown.
+    stop_stream_reaper()
     try:
-        await mcp_stack.aclose()
+        with anyio.move_on_after(_MCP_STOP_SECONDS):
+            await mcp_stack.aclose()
     except Exception:  # rationale: a failing MCP stop must not skip the rest of the shutdown
         logger.exception("MCP session manager failed to stop")
-    stop_stream_reaper()
     _shutdown(app, scheduler_started)
 
 

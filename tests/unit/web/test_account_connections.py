@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 
 import pytest
 
@@ -21,6 +22,12 @@ _ORIGIN = {"origin": "http://testserver"}
 
 @pytest.fixture
 def app(app_factory, conn):
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('base_url', ?, 0, 'x')",
+        (json.dumps("https://media.example.test"),),
+    )
+    conn.commit()
     return app_factory(router, conn=conn)
 
 
@@ -118,3 +125,16 @@ def test_signed_out_there_is_no_list_and_no_revoking(app, conn):
 
     assert client.get("/api/account/connections").status_code == 401
     assert client.delete("/api/account/connections/x", headers=_ORIGIN).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "base", ["", "http://media.example.test", "https://media.example.test/?x=1"]
+)
+def test_both_endpoints_answer_404_while_the_feature_is_off(mine, conn, base):
+    _connect(conn, "amy", "Claude on iPhone")
+    public_id = _public_id(conn, "Claude on iPhone")
+    conn.execute("UPDATE settings SET value = ? WHERE key = 'base_url'", (json.dumps(base),))
+    conn.commit()
+    assert mine.get("/api/account/connections").status_code == 404
+    assert mine.delete(f"/api/account/connections/{public_id}", headers=_ORIGIN).status_code == 404
+    assert conn.execute("SELECT COUNT(*) FROM mcp_connections").fetchone()[0] == 1
