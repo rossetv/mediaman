@@ -42,7 +42,7 @@ GRAB_TRANSITIONS: dict[str, frozenset[str]] = {
     "sending": frozenset({"queued", "downloading", "completed", "failed", "held"}),
     "queued": frozenset({"downloading", "completed", "failed", "cancelled"}),
     "downloading": frozenset({"completed", "failed", "cancelled", "held"}),
-    "completed": frozenset({"importing", "held"}),
+    "completed": frozenset({"importing", "held", "cancelled"}),
     "importing": frozenset({"imported", "failed", "held"}),
     "held": frozenset({"sending", "downloading", "completed", "importing", "cancelled"}),
     "imported": frozenset(),
@@ -356,10 +356,10 @@ def is_blocklisted(
     published_at: str | None = None,
 ) -> bool:
     """True for an entry of this kind with the same guid, or the same release title
-    from the same indexer published within BLOCKLIST_TIME_SLACK of it.
+    from the same indexer (or both without one) published within BLOCKLIST_TIME_SLACK.
 
-    Matching on the title needs the indexer and a readable time on both sides, so an
-    entry without them blocks only its own guid.
+    Matching on the title needs a readable time on both sides, so an entry without
+    one blocks only its own guid.
     """
     _check(kind, _KINDS, "kind")
     if guid is not None and _one(
@@ -367,11 +367,11 @@ def is_blocklisted(
     ):
         return True
     published = parse_iso_utc(published_at)
-    if indexer_id is None or published is None:
+    if published is None:
         return False
     rows = conn.execute(
         "SELECT published_at FROM engine_blocklist"
-        " WHERE kind = ? AND release_title = ? AND indexer_id = ? AND published_at IS NOT NULL",
+        " WHERE kind = ? AND release_title = ? AND indexer_id IS ? AND published_at IS NOT NULL",
         (kind, release_title, indexer_id),
     ).fetchall()
     for row in rows:

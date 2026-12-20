@@ -207,6 +207,9 @@ def test_the_blocklist_matches_title_and_indexer_within_two_minutes_in_any_time_
     )
     assert not state.is_blocklisted(conn, "tv", "Rel.B", indexer_id=5, published_at=T0)
     assert not state.is_blocklisted(conn, "tv", "Rel.B", published_at=T0)
+    state.add_blocklist(conn, "tv", 1, "Rel.E", NOW, published_at=T0)
+    assert state.is_blocklisted(conn, "tv", "Rel.E", published_at="2026-01-01T10:01:00Z")
+    assert not state.is_blocklisted(conn, "tv", "Rel.E", indexer_id=4, published_at=T0)
 
 
 def test_the_blocklist_is_scoped_by_kind(conn, indexers):
@@ -349,3 +352,16 @@ def test_a_refused_grab_inside_a_caller_transaction_leaves_no_grab_behind(conn, 
         _grab(conn, "t2", episodes=[eps[0]])
     conn.commit()
     assert [r[0] for r in conn.execute("SELECT tracking_id FROM engine_grabs")] == ["t1"]
+
+
+@pytest.mark.parametrize(
+    "before",
+    [("queued",), ("queued", "downloading"), ("completed",), ("completed", "held")],
+    ids=["queued", "downloading", "completed", "held"],
+)
+def test_a_grab_not_yet_importing_can_be_cancelled_and_frees_its_items(conn, eps, before):
+    gid = _grab(conn, episodes=eps)
+    for step in before:
+        state.set_grab_state(conn, gid, step, NOW)
+    state.set_grab_state(conn, gid, "cancelled", LATER)
+    assert _active(conn, gid) == [0, 0]
