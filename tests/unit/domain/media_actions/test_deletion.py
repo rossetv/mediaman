@@ -289,6 +289,60 @@ def test_each_title_of_a_batch_uses_a_slot(conn):
     assert _preview(conn, ["m3"], per_user=True).allowance_left == 1
 
 
+def test_each_title_of_a_batch_counts_against_the_delete_rate_limit(conn):
+    radarr = _films(conn, 3)
+    limiter = deletion._DELETE_LIMITER
+    before = limiter.remaining("admin")
+
+    _confirm(conn, radarr, ["m1", "m2", "m3"], per_user=True, batch=True, reauthed=True)
+
+    assert limiter.remaining("admin") == before - 3
+
+
+def test_a_batch_wider_than_the_rate_limit_deletes_nothing_and_keeps_its_slots(conn):
+    radarr = _films(conn, 3)
+    limiter = deletion._DELETE_LIMITER
+    while limiter.remaining("admin") > 2:
+        limiter.reserve("admin")
+
+    with pytest.raises(DeleteRefused) as refused:
+        _confirm(conn, radarr, ["m1", "m2", "m3"], per_user=True, batch=True, reauthed=True)
+
+    assert refused.value.error == "too_many_requests"
+    assert all(_exists(conn, f"m{number}") for number in (1, 2, 3))
+    assert limiter.remaining("admin") == 2
+
+
+def test_a_season_delete_still_counts_once_against_the_rate_limit(conn):
+    radarr = _films(conn, 1)
+    limiter = deletion._DELETE_LIMITER
+    before = limiter.remaining("admin")
+
+    _confirm(conn, radarr, ["m1"])
+
+    assert limiter.remaining("admin") == before - 1
+
+
+def test_the_before_step_runs_only_once_the_last_check_has_passed(conn):
+    radarr = _films(conn, 1)
+    spent = []
+
+    with pytest.raises(DeleteRefused) as refused:
+        _confirm(conn, radarr, ["m1"], digest="stale", before=lambda: spent.append(1))
+    assert refused.value.error == "plan_changed" and spent == []
+
+    playing = PlayingNow(frozenset({"m1"}), frozenset(), True)
+    with (
+        patch.object(deletion, "playing_now", return_value=playing),
+        pytest.raises(DeleteRefused) as refused,
+    ):
+        _confirm(conn, radarr, ["m1"], before=lambda: spent.append(1))
+    assert refused.value.error == "playing" and spent == []
+
+    _confirm(conn, radarr, ["m1"], before=lambda: spent.append(radarr.delete_movie.call_count))
+    assert spent == [0] and not _exists(conn, "m1")
+
+
 def test_without_batch_a_plan_stays_one_title(conn):
     radarr = _films(conn, 2)
 

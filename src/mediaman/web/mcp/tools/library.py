@@ -57,6 +57,9 @@ def _reauth_needed(caller: McpCaller) -> CallToolResult:
     )
 
 
+_GONE = "A title in that preview is no longer in the library. Preview it again."
+
+
 def _delete_refusal(refused: DeleteRefused) -> CallToolResult:
     if refused.error == "reauth_required":
         return _reauth_needed(current_caller())
@@ -74,28 +77,41 @@ def _delete_refusal(refused: DeleteRefused) -> CallToolResult:
 @tool(role="any", twin="GET /api/watch/library/{kind}/row", read_only=True)
 def watch_library(
     q: Annotated[str, Field(max_length=200)] = "",
-    kind: Literal["movie", "show"] | None = None,
+    kind: Literal["movie", "tv", "show"] | None = None,
     page: Page = 1,
 ) -> CallToolResult:
     """Browse or search what is in the library, as the Watch page shows it. Use it for "what
     movies do we have", "is Adventure Time in the library" or "show me what was added lately".
-    Newest first, or best name match first when q is given; kind narrows to movies or shows.
+    Newest first, or best name match first when q is given; kind narrows to movie or tv.
     40 titles a page; next_page says whether there are more."""
     caller = current_caller()
     try:
         found = browse.watch_library(
-            get_db(), _shared.config(), user=caller.username, q=q or None, kind=kind, page=page
+            get_db(),
+            _shared.config(),
+            user=caller.username,
+            q=q or None,
+            kind=None if kind is None else "movie" if kind == "movie" else "show",
+            page=page,
         )
     except browse.BrowseError as exc:
         return refusal(exc.message or "That search could not be run. Check kind and page.")
     rows: list[dict[str, Any]] = found["items"]  # type: ignore[assignment]
-    items = [{k: v for k, v in row.items() if k != "poster_url"} for row in rows]
+    items = [
+        {k: _kind_word(v) if k == "kind" else v for k, v in row.items() if k != "poster_url"}
+        for row in rows
+    ]
     total = int(found["total"])  # type: ignore[call-overload]
     more = page * browse.LIBRARY_PAGE_SIZE < total
     return ok(
         f"{total} titles in the library" + (f", page {page}" if total else ""),
         {"items": items, "total": total, "page": page, "next_page": page + 1 if more else None},
     )
+
+
+def _kind_word(kind: object) -> object:
+    """A title's kind as every tool says it: movie, tv or anime; the Watch page's "show" is tv."""
+    return "tv" if kind == "show" else kind
 
 
 def _years(conn: sqlite3.Connection, ids: list[str]) -> dict[str, int | None]:
@@ -117,6 +133,10 @@ def _seasons_of(conn: sqlite3.Connection, row: dict[str, Any]) -> list[dict[str,
         }
         for s in fetch_seasons_for_show(conn, str(key))
     ]
+
+
+def _tv_or_anime(media_type: str) -> str:
+    return "anime" if media_type.startswith("anime") else "tv"
 
 
 def _day(value: str | None, name: str) -> str | None:
@@ -182,7 +202,9 @@ def library_list(
     for row in rows:
         item: dict[str, Any] = {
             "item": row["id"],
-            "kind": row["media_type"],
+            "kind": "movie"
+            if row["media_type"] == "movie"
+            else _tv_or_anime(str(row["media_type"])),
             "title": row["show_title_raw"] if row["is_tv"] else row["title"],
             "year": years.get(str(row["id"])),
             "size_bytes": row["file_size_bytes"],
@@ -213,7 +235,7 @@ def _title_of(conn: sqlite3.Connection, item: str) -> dict[str, Any] | None:
     is_season = row["media_type"] != "movie"
     shown: dict[str, Any] = {
         "item": item,
-        "kind": "show" if is_season else "movie",
+        "kind": _tv_or_anime(str(row["media_type"])) if is_season else "movie",
         "title": (row["show_title"] if is_season and row["show_title"] else row["title"]),
         "year": row["year"],
     }
@@ -242,6 +264,8 @@ def keep(
     conn = get_db()
     shown = _title_of(conn, item)
     if shown is None:
+        if code is not None:
+            return refusal(_GONE)
         return refusal("No such title in the library. Use an item id from library_list.")
     name = f"{shown['title']}" + (f" season {shown['season']}" if "season" in shown else "")
     read = fetch_keep(conn, item)
@@ -389,7 +413,12 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
     pending = confirm.confirm(_DELETE, code, conn=conn)
     ids = [str(each) for each in pending.payload["ids"]]
     # A refusal here, for a password, a changed state or a limit, leaves the code unspent.
-    again = _delete_preview(conn, caller, ids)
+    try:
+        again = _delete_preview(conn, caller, ids)
+    except DeleteRefused as refused:
+        if refused.error == "forbidden" and refused.message is None:
+            return refusal(_GONE)
+        raise
     if again.digest != pending.digest:
         return refusal("That has changed since the preview. Preview it again.")
     yes_for = {str(each) for each in pending.payload.get("yes_for", [])}
@@ -404,9 +433,8 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
             "Plex could not say whether a title here is playing. Ask the user whether to delete "
             "it anyway, then preview again with even_if_playing true."
         )
-    if _DELETE_LIMITER.remaining(caller.username) < 1:
+    if _DELETE_LIMITER.remaining(caller.username) < len(again.titles):
         return refusal(wait_words(_DELETE_LIMITER, caller.username))
-    pending.take()
     result = deletion.delete_confirm(
         conn,
         DeletePlan(ids=tuple(ids), digest=pending.digest),
@@ -418,6 +446,7 @@ def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> C
         secret_key=_shared.config().secret_key,
         per_user=True,
         batch=True,
+        before=pending.take,
     )
     return ok(result.message, {"deleted": result.ids})
 

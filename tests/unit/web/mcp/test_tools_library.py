@@ -176,6 +176,30 @@ def test_a_viewer_browses_the_library_as_themselves(conn, viewer):
     assert data["next_page"] is None
 
 
+def test_a_show_is_called_tv_in_every_input_and_output(conn, viewer):
+    rows = [
+        {"kind": "movie", "title": "Film", "library_item": "k"},
+        {"kind": "show", "title": "Series", "library_item": "j"},
+    ]
+    with patch.object(
+        library.browse, "watch_library", return_value={"items": rows, "total": 2, "page": 1}
+    ) as seam:
+        data = library.watch_library(kind="tv").structured_content
+        library.watch_library(kind="show")
+
+    assert [item["kind"] for item in data["items"]] == ["movie", "tv"]
+    assert [c.kwargs["kind"] for c in seam.call_args_list] == ["show", "show"]
+
+
+def test_keep_names_a_season_of_a_show_as_tv(conn, admin):
+    insert_media_item(conn, id="s1", title="Season 1", media_type="season", show_title="The Show")
+    conn.commit()
+
+    result = library.keep(item="s1", duration="forever")
+
+    assert result.structured_content["preview"]["kind"] == "tv"
+
+
 def test_an_admin_lists_the_library_with_filters_and_season_ids(conn, admin):
     _films(conn, 2)
     conn.execute("UPDATE media_items SET year = 1999 WHERE id = 'm2'")
@@ -195,7 +219,7 @@ def test_an_admin_lists_the_library_with_filters_and_season_ids(conn, admin):
     assert [i["item"] for i in result.structured_content["items"]] == ["m2"]
 
     shows = library.library_list(kind="tv").structured_content["items"]
-    assert shows[0]["title"] == "The Show"
+    assert shows[0]["title"] == "The Show" and shows[0]["kind"] == "tv"
     assert [s["item"] for s in shows[0]["seasons"]] == ["s1"]
 
 
@@ -287,6 +311,17 @@ def test_a_keep_forever_code_is_for_the_title_it_was_shown_for(conn, admin):
 
 def test_keeping_a_title_that_is_not_there_says_so(conn, admin):
     assert "No such title" in _text(library.keep(item="nope", duration="7 days"))
+
+
+def test_a_keep_forever_for_a_title_gone_since_the_preview_says_so(conn, admin):
+    _films(conn, 1)
+    code = library.keep(item="m1", duration="forever").structured_content["code"]
+    conn.execute("DELETE FROM media_items WHERE id = 'm1'")
+    conn.commit()
+
+    result = library.keep(item="m1", duration="forever", code=code)
+
+    assert result.is_error and "no longer in the library" in _text(result)
 
 
 # --- delete --------------------------------------------------------------------------------
@@ -585,6 +620,42 @@ def test_a_delete_rate_limit_refuses_and_leaves_the_code_unspent(conn, admin):
     assert blocked.is_error and _exists(conn, "m1")
     deletion._DELETE_LIMITER.reset()
     assert _delete(conn, radarr, code=code).structured_content["deleted"] == ["m1"]
+
+
+def test_a_batch_counts_one_slot_per_title_against_the_web_delete_limit(conn, admin):
+    radarr = _films(conn, 3)
+    code = _delete(conn, radarr, items=["m1", "m2", "m3"]).structured_content["code"]
+    before = deletion._DELETE_LIMITER.remaining("alice")
+
+    _delete(conn, radarr, code=code)
+
+    assert deletion._DELETE_LIMITER.remaining("alice") == before - 3
+
+
+def test_a_batch_wider_than_the_delete_limit_left_refuses_and_leaves_the_code_unspent(conn, admin):
+    radarr = _films(conn, 3)
+    code = _delete(conn, radarr, items=["m1", "m2", "m3"]).structured_content["code"]
+    while deletion._DELETE_LIMITER.remaining("alice") > 2:
+        deletion._DELETE_LIMITER.reserve("alice")
+
+    blocked = _delete(conn, radarr, code=code)
+
+    assert blocked.is_error and all(_exists(conn, f"m{n}") for n in (1, 2, 3))
+    deletion._DELETE_LIMITER.reset()
+    assert len(_delete(conn, radarr, code=code).structured_content["deleted"]) == 3
+
+
+def test_a_title_gone_since_the_preview_says_so_and_to_preview_again(conn, admin):
+    radarr = _films(conn, 2)
+    code = _delete(conn, radarr, items=["m1", "m2"]).structured_content["code"]
+    conn.execute("DELETE FROM media_items WHERE id = 'm2'")
+    conn.commit()
+
+    result = _delete(conn, radarr, code=code)
+
+    assert result.is_error
+    assert "no longer in the library" in _text(result) and "preview" in _text(result).lower()
+    assert "Use the item ids" not in _text(result) and _exists(conn, "m1")
 
 
 # --- keep: limits, and a keep that shortens protection ---------------------------------------

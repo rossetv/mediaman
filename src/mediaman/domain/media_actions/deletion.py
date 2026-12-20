@@ -858,6 +858,7 @@ def delete_confirm(
     session_key: str | None = None,
     per_user: bool = False,
     batch: bool = False,
+    before: Callable[[], None] | None = None,
 ) -> DeleteResult:
     """Delete the items of *plan*, the first with the seasons of its show named after it.
 
@@ -866,7 +867,9 @@ def delete_confirm(
     and none when nothing is deleted); a recent password, *reauthed*, lets it past that count. A title playing
     now, or any while Plex cannot say what plays, is deleted only with *even_if_playing*.
     *batch* lets the plan hold several titles; otherwise it is one title, or seasons of one show.
-    *via* names the door the delete came through, for the log.
+    *via* names the door the delete came through, for the log. *before* runs once every check
+    has passed, and just before the first title is sent, so that whatever it spends is spent
+    only on a delete that is tried.
 
     Raises:
         DeleteRefused: for a non-admin, a missing password, a limit, a check that failed or a
@@ -891,7 +894,9 @@ def delete_confirm(
             raise _over_allowance(left, needed)
     sent: list[str] = []
     try:
-        return _delete_all(conn, plan, user, via, even_if_playing, secret_key, batch, sent)
+        return _delete_all(
+            conn, plan, user, via, even_if_playing, secret_key, batch, sent, len(groups), before
+        )
     finally:
         # Titles the delete never reached give their slot back; one that was sent keeps it.
         untouched = sum(1 for group in groups if not any(each in sent for each in group))
@@ -908,13 +913,22 @@ def _delete_all(
     secret_key: str,
     batch: bool,
     sent: list[str],
+    titles: int,
+    before: Callable[[], None] | None = None,
 ) -> DeleteResult:
-    """Each item Radarr/Sonarr is asked to delete is added to *sent*, whatever came of it."""
-    if not _DELETE_LIMITER.check(username):
-        logger.warning("media.delete_throttled user=%s", _sanitise_log_field(username))
-        raise DeleteRefused(
-            refusal(_DELETE_LIMITER, username), status=429, error="too_many_requests"
-        )
+    """Each item Radarr/Sonarr is asked to delete is added to *sent*, whatever came of it.
+
+    A request counts once against the rate limit, and a batch once for each of its *titles*."""
+    taken: list[float] = []
+    for _ in range(titles if batch else 1):
+        if (at := _DELETE_LIMITER.reserve(username)) is None:
+            for earlier in taken:
+                _DELETE_LIMITER.release(username, earlier)
+            logger.warning("media.delete_throttled user=%s", _sanitise_log_field(username))
+            raise DeleteRefused(
+                refusal(_DELETE_LIMITER, username), status=429, error="too_many_requests"
+            )
+        taken.append(at)
 
     found = _snapshots(conn, list(plan.ids), batch)
     if plan.digest is not None and _digest(found) != plan.digest:
@@ -930,6 +944,8 @@ def _delete_all(
             extra["plex_unreadable"] = True
         raise DeleteRefused(message, error="playing", extra=extra)
 
+    if before is not None:
+        before()
     deleted: list[str] = []
     outcome: str | DeleteRefused = ""
     for each, snapshot in found:
