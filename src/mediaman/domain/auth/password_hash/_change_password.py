@@ -39,6 +39,7 @@ from mediaman.domain.auth._password_hash_helpers import (
     _UserVanished,
 )
 from mediaman.domain.auth.login_lockout import is_locked_out, one_attempt_at_a_time, reauth_key
+from mediaman.domain.auth.oauth.store import revoke_all_for_username
 from mediaman.domain.auth.password_hash._authenticate import verify_password
 from mediaman.domain.tv.cast.tickets import get_ticket_store
 from mediaman.shared.time import now_utc, parse_iso_strict_utc, parse_iso_utc
@@ -283,6 +284,7 @@ def change_password(
             if cursor.rowcount == 0:
                 raise _UserVanished(username)  # triggers with-block rollback
             conn.execute("DELETE FROM admin_sessions WHERE username=?", (username,))
+            revoke_all_for_username(conn, username)
             # Reauth ticket revocation belongs INSIDE the transaction.
             # Otherwise a thief holding a reauth ticket whose session we
             # just dropped could redeem the ticket against a brand-new
@@ -349,6 +351,7 @@ def reset_password(
             if cursor.rowcount == 0:
                 raise _UserVanished(username)
             conn.execute("DELETE FROM admin_sessions WHERE username=?", (username,))
+            revoke_all_for_username(conn, username)
             conn.execute("DELETE FROM reauth_tickets WHERE username=?", (username,))
             security_event_or_raise(
                 conn,

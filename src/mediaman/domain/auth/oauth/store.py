@@ -1,0 +1,548 @@
+"""Storage for the OAuth 2.1 authorisation server that lets Claude connect as a mediaman user.
+
+Clients are public (no secret). Codes, access tokens, refresh tokens and confirmation codes
+are stored only as `hash_token` digests; the plain value is handed out once and never logged.
+A connection is a row created when a code is exchanged. It inherits its user's role, read
+fresh from ``admin_users`` on every call, and dies with the user's credentials.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from urllib.parse import urlsplit
+
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.reauth import reauth_window_seconds
+from mediaman.shared.time import now_utc
+
+ACCESS_TOKEN_TTL = timedelta(hours=1)
+REFRESH_TOKEN_TTL = timedelta(days=30)
+CODE_TTL = timedelta(minutes=5)
+CONFIRMATION_TTL = timedelta(minutes=5)
+#: How long the previous refresh token still answers after a rotation.
+REFRESH_GRACE = timedelta(seconds=60)
+#: Clients that never got an approval are purged after this long.
+UNAPPROVED_CLIENT_TTL = timedelta(hours=24)
+UNAPPROVED_CLIENT_CAP = 500
+_TOUCH_INTERVAL = timedelta(minutes=1)
+
+_ALLOWED_CALLBACKS = frozenset(
+    {
+        "https://claude.ai/api/mcp/auth_callback",
+        "https://claude.com/api/mcp/auth_callback",
+    }
+)
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+class OAuthError(Exception):
+    """A refusal, carrying the OAuth error code (``invalid_grant``, ``invalid_client_metadata`` ...)."""
+
+    def __init__(self, error: str, description: str = "") -> None:
+        super().__init__(error, description)
+        self.error = error
+        self.description = description
+
+
+@dataclass(frozen=True)
+class TokenPair:
+    access_token: str
+    refresh_token: str
+    expires_in: int
+    connection_public_id: str
+
+
+@dataclass(frozen=True)
+class Caller:
+    """The connection behind a bearer token and the user it acts as, read fresh."""
+
+    connection_id: int
+    public_id: str
+    user_id: int
+    username: str
+    role: str
+    must_change_password: bool
+    client_id: str
+    display_name: str
+
+
+@dataclass(frozen=True)
+class Confirmation:
+    payload: dict[str, Any]
+    digest: str
+
+
+def _now() -> datetime:
+    return now_utc()
+
+
+def _iso(moment: datetime) -> str:
+    return moment.isoformat()
+
+
+def valid_redirect_uri(uri: str) -> bool:
+    """True for the two Claude callbacks and for loopback http on any port, path ``/callback``."""
+    if uri in _ALLOWED_CALLBACKS:
+        return True
+    try:
+        parts = urlsplit(uri)
+        parts.port  # noqa: B018 - raises ValueError on a malformed port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "http"
+        and parts.hostname in _LOOPBACK_HOSTS
+        and parts.path == "/callback"
+        and not parts.query
+        and not parts.fragment
+        and parts.username is None
+        and parts.password is None
+    )
+
+
+# --- clients ------------------------------------------------------------------------------
+
+
+def register_client(
+    conn: sqlite3.Connection, metadata: dict[str, Any], client_id: str | None = None
+) -> str:
+    """Store a public client and return its id. Refuses any redirect URI off the allowlist."""
+    uris = metadata.get("redirect_uris")
+    if not isinstance(uris, list) or not uris:
+        raise OAuthError("invalid_redirect_uri", "redirect_uris is required")
+    for uri in uris:
+        if not isinstance(uri, str) or not valid_redirect_uri(uri):
+            raise OAuthError("invalid_redirect_uri", "redirect uri not allowed")
+    if metadata.get("token_endpoint_auth_method", "none") != "none":
+        raise OAuthError("invalid_client_metadata", "only public clients are supported")
+    stored = {k: v for k, v in metadata.items() if k not in ("client_secret", "client_id")}
+    name = metadata.get("client_name")
+    client_id = client_id or secrets.token_urlsafe(24)
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        evict_unapproved(conn, UNAPPROVED_CLIENT_CAP)
+        conn.execute(
+            "INSERT INTO oauth_clients (client_id, metadata, client_name, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (client_id, json.dumps(stored), name if isinstance(name, str) else None, _iso(_now())),
+        )
+    return client_id
+
+
+def get_client(conn: sqlite3.Connection, client_id: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT metadata, approved_at FROM oauth_clients WHERE client_id = ?", (client_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    client: dict[str, Any] = json.loads(row["metadata"])
+    client["client_id"] = client_id
+    client["approved"] = row["approved_at"] is not None
+    return client
+
+
+def evict_unapproved(conn: sqlite3.Connection, cap: int) -> None:
+    """Make room for one more unapproved client: drop the oldest ones past the cap. Never refuses.
+
+    Does not commit. Approved clients are never touched.
+    """
+    over = (
+        conn.execute("SELECT COUNT(*) FROM oauth_clients WHERE approved_at IS NULL").fetchone()[0]
+        - cap
+        + 1
+    )
+    if over > 0:
+        conn.execute(
+            "DELETE FROM oauth_clients WHERE client_id IN ("
+            " SELECT client_id FROM oauth_clients WHERE approved_at IS NULL"
+            " ORDER BY created_at, rowid LIMIT ?)",
+            (over,),
+        )
+
+
+# --- codes and tokens ---------------------------------------------------------------------
+
+
+def issue_code(
+    conn: sqlite3.Connection,
+    *,
+    client_id: str,
+    user_id: int,
+    display_name: str,
+    redirect_uri: str,
+    code_challenge: str,
+    resource: str | None = None,
+) -> str:
+    """Store an authorisation code and return it. Only its hash is kept."""
+    code = secrets.token_urlsafe(32)
+    with conn:
+        conn.execute(
+            "INSERT INTO oauth_codes (code_hash, client_id, user_id, display_name, redirect_uri,"
+            " code_challenge, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                hash_token(code),
+                client_id,
+                user_id,
+                display_name,
+                redirect_uri,
+                code_challenge,
+                resource,
+                _iso(_now() + CODE_TTL),
+            ),
+        )
+    return code
+
+
+def _pkce_matches(verifier: str, challenge: str) -> bool:
+    digest = hashlib.sha256(verifier.encode()).digest()
+    expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    return hmac.compare_digest(expected, challenge)
+
+
+def _must_change(conn: sqlite3.Connection, user_id: int) -> bool:
+    row = conn.execute(
+        "SELECT must_change_password FROM admin_users WHERE id = ?", (user_id,)
+    ).fetchone()
+    return row is None or bool(row["must_change_password"])
+
+
+def _mint_access_token(conn: sqlite3.Connection, connection_id: int, now: datetime) -> str:
+    token = secrets.token_urlsafe(32)
+    conn.execute(
+        "INSERT INTO oauth_access_tokens (token_hash, connection_id, expires_at) VALUES (?, ?, ?)",
+        (hash_token(token), connection_id, _iso(now + ACCESS_TOKEN_TTL)),
+    )
+    return token
+
+
+def exchange_code(
+    conn: sqlite3.Connection,
+    *,
+    code: str,
+    client_id: str,
+    redirect_uri: str,
+    code_verifier: str,
+) -> TokenPair:
+    """Trade a code for a connection and its first token pair.
+
+    The code is spent by the first attempt, right or wrong. Raises ``OAuthError("invalid_grant")``
+    on a spent, expired or mismatched code, a PKCE mismatch, or a user who must change their
+    password.
+    """
+    now = _now()
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "UPDATE oauth_codes SET used = 1 WHERE code_hash = ? AND used = 0 AND expires_at > ?",
+            (hash_token(code), _iso(now)),
+        )
+        if cur.rowcount != 1:
+            raise OAuthError("invalid_grant", "code is invalid or already used")
+        row = conn.execute(
+            "SELECT * FROM oauth_codes WHERE code_hash = ?", (hash_token(code),)
+        ).fetchone()
+        if (
+            row["client_id"] != client_id
+            or row["redirect_uri"] != redirect_uri
+            or not _pkce_matches(code_verifier, row["code_challenge"])
+        ):
+            conn.commit()  # keep the spent flag
+            raise OAuthError("invalid_grant", "code does not match the request")
+        if _must_change(conn, row["user_id"]):
+            conn.commit()
+            raise OAuthError("invalid_grant", "sign in to mediaman to change your password")
+        refresh = secrets.token_urlsafe(32)
+        public_id = secrets.token_urlsafe(12)
+        cur = conn.execute(
+            "INSERT INTO mcp_connections (public_id, user_id, client_id, display_name, created_at,"
+            " refresh_hash, refresh_expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                public_id,
+                row["user_id"],
+                client_id,
+                row["display_name"],
+                _iso(now),
+                hash_token(refresh),
+                _iso(now + REFRESH_TOKEN_TTL),
+            ),
+        )
+        access = _mint_access_token(conn, int(cur.lastrowid or 0), now)
+        conn.execute(
+            "UPDATE oauth_clients SET approved_at = ? WHERE client_id = ? AND approved_at IS NULL",
+            (_iso(now), client_id),
+        )
+    return TokenPair(access, refresh, int(ACCESS_TOKEN_TTL.total_seconds()), public_id)
+
+
+def connection_for_token(conn: sqlite3.Connection, access_token: str) -> Caller | None:
+    """The caller behind an access token, with role and password state read fresh."""
+    row = conn.execute(
+        "SELECT c.id, c.public_id, c.user_id, c.client_id, c.display_name,"
+        " u.username, u.role, u.must_change_password"
+        " FROM oauth_access_tokens t"
+        " JOIN mcp_connections c ON c.id = t.connection_id"
+        " JOIN admin_users u ON u.id = c.user_id"
+        " WHERE t.token_hash = ? AND t.expires_at > ?",
+        (hash_token(access_token), _iso(_now())),
+    ).fetchone()
+    if row is None:
+        return None
+    return Caller(
+        connection_id=row["id"],
+        public_id=row["public_id"],
+        user_id=row["user_id"],
+        username=row["username"],
+        role=row["role"],
+        must_change_password=bool(row["must_change_password"]),
+        client_id=row["client_id"],
+        display_name=row["display_name"],
+    )
+
+
+# The previous refresh token is the key that seals the current one for the grace window, so
+# a retry gets the same token back while the database alone cannot reveal it.
+def _grace_pad(previous_token: str) -> bytes:
+    return hmac.new(previous_token.encode(), b"mediaman-refresh-grace", hashlib.sha256).digest()
+
+
+def _seal(raw: bytes, previous_token: str) -> str:
+    pad = _grace_pad(previous_token)
+    return base64.urlsafe_b64encode(bytes(a ^ b for a, b in zip(raw, pad, strict=True))).decode()
+
+
+def _unseal(blob: str, previous_token: str) -> str:
+    pad = _grace_pad(previous_token)
+    raw = bytes(a ^ b for a, b in zip(base64.urlsafe_b64decode(blob), pad, strict=True))
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def refresh(conn: sqlite3.Connection, *, refresh_token: str, client_id: str) -> TokenPair:
+    """Rotate a refresh token.
+
+    The previous token still answers for `REFRESH_GRACE` after a rotation and gets the current
+    pair back without a third being minted. An older token revokes the connection. Raises
+    ``OAuthError("invalid_grant")`` on any refusal.
+    """
+    now = _now()
+    token_hash = hash_token(refresh_token)
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM mcp_connections WHERE refresh_hash = ? OR prev_refresh_hash = ?",
+            (token_hash, token_hash),
+        ).fetchone()
+        if row is None or row["client_id"] != client_id:
+            raise OAuthError("invalid_grant", "refresh token is invalid")
+        if row["refresh_expires"] <= _iso(now) or _must_change(conn, row["user_id"]):
+            raise OAuthError("invalid_grant", "refresh token is invalid")
+        if row["refresh_hash"] == token_hash:
+            raw = secrets.token_bytes(32)
+            new_refresh = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+            cur = conn.execute(
+                "UPDATE mcp_connections SET prev_refresh_hash = refresh_hash, refresh_hash = ?,"
+                " rotated_at = ?, grace_blob = ?, refresh_expires = ?"
+                " WHERE id = ? AND refresh_hash = ?",
+                (
+                    hash_token(new_refresh),
+                    _iso(now),
+                    _seal(raw, refresh_token),
+                    _iso(now + REFRESH_TOKEN_TTL),
+                    row["id"],
+                    token_hash,
+                ),
+            )
+            if cur.rowcount != 1:
+                raise OAuthError("invalid_grant", "refresh token is invalid")
+        else:
+            rotated = row["rotated_at"]
+            if (
+                rotated is None
+                or row["grace_blob"] is None
+                or now - datetime.fromisoformat(rotated) > REFRESH_GRACE
+            ):
+                # An old token replayed: the family is compromised.
+                conn.execute("DELETE FROM mcp_connections WHERE id = ?", (row["id"],))
+                conn.commit()
+                raise OAuthError("invalid_grant", "refresh token was already used")
+            new_refresh = _unseal(row["grace_blob"], refresh_token)
+        access = _mint_access_token(conn, row["id"], now)
+    return TokenPair(access, new_refresh, int(ACCESS_TOKEN_TTL.total_seconds()), row["public_id"])
+
+
+def touch(conn: sqlite3.Connection, connection_id: int) -> None:
+    """Note that a connection was used, at most once a minute."""
+    now = _now()
+    with conn:
+        conn.execute(
+            "UPDATE mcp_connections SET last_used_at = ? WHERE id = ?"
+            " AND (last_used_at IS NULL OR last_used_at <= ?)",
+            (_iso(now), connection_id, _iso(now - _TOUCH_INTERVAL)),
+        )
+
+
+# --- connections --------------------------------------------------------------------------
+
+
+def revoke_connection(conn: sqlite3.Connection, user_id: int, public_id: str) -> bool:
+    """End one of the user's own connections. False when it is not theirs or is gone."""
+    with conn:
+        cur = conn.execute(
+            "DELETE FROM mcp_connections WHERE public_id = ? AND user_id = ?",
+            (public_id, user_id),
+        )
+    return cur.rowcount > 0
+
+
+def revoke_all_for_user(conn: sqlite3.Connection, user_id: int) -> None:
+    """Delete the user's connections, their tokens and codes. Does not commit.
+
+    Call it inside the transaction that changes the credential, so the two stand or fall together.
+    """
+    conn.execute(
+        "DELETE FROM oauth_access_tokens WHERE connection_id IN"
+        " (SELECT id FROM mcp_connections WHERE user_id = ?)",
+        (user_id,),
+    )
+    conn.execute(
+        "DELETE FROM mcp_confirmations WHERE connection_id IN"
+        " (SELECT id FROM mcp_connections WHERE user_id = ?)",
+        (user_id,),
+    )
+    conn.execute("DELETE FROM mcp_connections WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM oauth_codes WHERE user_id = ?", (user_id,))
+
+
+def revoke_all_for_username(conn: sqlite3.Connection, username: str) -> None:
+    """`revoke_all_for_user` for a caller that holds the username. Does not commit."""
+    row = conn.execute("SELECT id FROM admin_users WHERE username = ?", (username,)).fetchone()
+    if row is not None:
+        revoke_all_for_user(conn, row["id"])
+
+
+def list_connections(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT public_id, client_id, display_name, created_at, last_used_at"
+        " FROM mcp_connections WHERE user_id = ? ORDER BY created_at, id",
+        (user_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def grant_reauth(conn: sqlite3.Connection, user_id: int, public_id: str) -> bool:
+    """Open the same reauth window the web uses on the user's connection."""
+    until = _iso(_now() + timedelta(seconds=reauth_window_seconds()))
+    with conn:
+        cur = conn.execute(
+            "UPDATE mcp_connections SET reauth_until = ? WHERE public_id = ? AND user_id = ?",
+            (until, public_id, user_id),
+        )
+    return cur.rowcount > 0
+
+
+def reauth_open(conn: sqlite3.Connection, user_id: int, public_id: str) -> bool:
+    row = conn.execute(
+        "SELECT reauth_until FROM mcp_connections WHERE public_id = ? AND user_id = ?",
+        (public_id, user_id),
+    ).fetchone()
+    return (
+        row is not None and row["reauth_until"] is not None and row["reauth_until"] > _iso(_now())
+    )
+
+
+# --- two-step confirmations ---------------------------------------------------------------
+
+
+def confirmation_put(
+    conn: sqlite3.Connection,
+    *,
+    connection_id: int,
+    user_id: int,
+    action: str,
+    payload: dict[str, Any],
+    digest: str,
+) -> str:
+    """Store what a preview showed and return the code that confirms it."""
+    code = secrets.token_urlsafe(16)
+    with conn:
+        conn.execute(
+            "INSERT INTO mcp_confirmations (code_hash, connection_id, user_id, action, payload,"
+            " digest, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                hash_token(code),
+                connection_id,
+                user_id,
+                action,
+                json.dumps(payload),
+                digest,
+                _iso(_now() + CONFIRMATION_TTL),
+            ),
+        )
+    return code
+
+
+def _confirmation_row(
+    conn: sqlite3.Connection, code: str, connection_id: int, user_id: int, action: str
+) -> sqlite3.Row | None:
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT payload, digest FROM mcp_confirmations WHERE code_hash = ? AND connection_id = ?"
+        " AND user_id = ? AND action = ? AND used = 0 AND expires_at > ?",
+        (hash_token(code), connection_id, user_id, action, _iso(_now())),
+    ).fetchone()
+    return row
+
+
+def confirmation_peek(
+    conn: sqlite3.Connection, *, code: str, connection_id: int, user_id: int, action: str
+) -> Confirmation | None:
+    """Read a usable confirmation without spending it."""
+    row = _confirmation_row(conn, code, connection_id, user_id, action)
+    return None if row is None else Confirmation(json.loads(row["payload"]), row["digest"])
+
+
+def confirmation_take(
+    conn: sqlite3.Connection, *, code: str, connection_id: int, user_id: int, action: str
+) -> Confirmation | None:
+    """Spend a usable confirmation atomically; None when it is spent, expired or not theirs."""
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = _confirmation_row(conn, code, connection_id, user_id, action)
+        if row is None:
+            return None
+        cur = conn.execute(
+            "UPDATE mcp_confirmations SET used = 1 WHERE code_hash = ? AND used = 0",
+            (hash_token(code),),
+        )
+        if cur.rowcount != 1:
+            return None
+    return Confirmation(json.loads(row["payload"]), row["digest"])
+
+
+# --- housekeeping -------------------------------------------------------------------------
+
+
+def sweep(conn: sqlite3.Connection) -> int:
+    """Delete what has expired and clients never approved. Returns the rows removed."""
+    now = _now()
+    stamp = _iso(now)
+    removed = 0
+    with conn:
+        for sql, arg in (
+            ("DELETE FROM oauth_codes WHERE expires_at <= ?", stamp),
+            ("DELETE FROM oauth_access_tokens WHERE expires_at <= ?", stamp),
+            ("DELETE FROM mcp_confirmations WHERE expires_at <= ?", stamp),
+            ("DELETE FROM mcp_connections WHERE refresh_expires <= ?", stamp),
+            (
+                "DELETE FROM oauth_clients WHERE approved_at IS NULL AND created_at <= ?",
+                _iso(now - UNAPPROVED_CLIENT_TTL),
+            ),
+        ):
+            removed += conn.execute(sql, (arg,)).rowcount
+    return removed

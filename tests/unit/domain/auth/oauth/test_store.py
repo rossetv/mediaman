@@ -1,0 +1,363 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.auth.oauth import store
+from mediaman.domain.auth.password_hash import change_password, create_user, reset_password
+from mediaman.domain.auth.session_store import destroy_all_sessions_for
+from mediaman.platform.db import init_db
+
+CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+VERIFIER = "v" * 50
+CHALLENGE = (
+    base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).rstrip(b"=").decode()
+)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
+
+    def advance(self, **kw: float) -> None:
+        self.now += timedelta(**kw)
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    c = Clock()
+    monkeypatch.setattr(store, "_now", lambda: c.now)
+    return c
+
+
+@pytest.fixture
+def conn(db_path):
+    c = init_db(str(db_path))
+    create_user(c, "alice", "correct-password-99", enforce_policy=False)
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def uid(conn):
+    return conn.execute("SELECT id FROM admin_users WHERE username='alice'").fetchone()["id"]
+
+
+@pytest.fixture
+def client_id(conn):
+    return store.register_client(conn, {"redirect_uris": [CALLBACK], "client_name": "Claude"})
+
+
+def _code(conn, uid, client_id, challenge=CHALLENGE):
+    return store.issue_code(
+        conn,
+        client_id=client_id,
+        user_id=uid,
+        display_name="Claude on iPhone",
+        redirect_uri=CALLBACK,
+        code_challenge=challenge,
+    )
+
+
+def _exchange(conn, code, client_id, verifier=VERIFIER):
+    return store.exchange_code(
+        conn, code=code, client_id=client_id, redirect_uri=CALLBACK, code_verifier=verifier
+    )
+
+
+@pytest.fixture
+def pair(conn, uid, client_id):
+    return _exchange(conn, _code(conn, uid, client_id), client_id)
+
+
+def _refused(fn, *a, **kw):
+    with pytest.raises(store.OAuthError) as e:
+        fn(*a, **kw)
+    return e.value.error
+
+
+class TestRedirectAllowlist:
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "https://claude.ai/api/mcp/auth_callback",
+            "https://claude.com/api/mcp/auth_callback",
+            "http://127.0.0.1:8123/callback",
+            "http://localhost/callback",
+            "http://[::1]:9/callback",
+        ],
+    )
+    def test_allowed(self, conn, uri):
+        assert store.register_client(conn, {"redirect_uris": [uri]})
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "https://evil.example/api/mcp/auth_callback",
+            "https://claude.ai/api/mcp/auth_callback/x",
+            "http://claude.ai/api/mcp/auth_callback",
+            "http://127.0.0.1:8123/other",
+            "http://evil.example/callback",
+            "https://127.0.0.1/callback",
+            "http://127.0.0.1:8123/callback?x=1",
+            "http://user@127.0.0.1/callback",
+            "http://127.0.0.1:99999999/callback",
+        ],
+    )
+    def test_refused(self, conn, uri):
+        assert _refused(store.register_client, conn, {"redirect_uris": [uri]}) == (
+            "invalid_redirect_uri"
+        )
+
+    def test_one_bad_uri_refuses_the_registration(self, conn):
+        meta = {"redirect_uris": [CALLBACK, "https://evil.example/cb"]}
+        assert _refused(store.register_client, conn, meta) == "invalid_redirect_uri"
+
+    def test_no_secret_is_stored(self, conn):
+        cid = store.register_client(conn, {"redirect_uris": [CALLBACK], "client_secret": "s3"})
+        assert "s3" not in conn.execute("SELECT metadata FROM oauth_clients").fetchone()[0]
+        assert store.get_client(conn, cid)["approved"] is False
+
+
+class TestEviction:
+    def test_oldest_unapproved_is_evicted_at_the_cap_and_approved_is_kept(
+        self, conn, uid, clock, monkeypatch
+    ):
+        monkeypatch.setattr(store, "UNAPPROVED_CLIENT_CAP", 3)
+        approved = store.register_client(conn, {"redirect_uris": [CALLBACK]})
+        _exchange(conn, _code(conn, uid, approved), approved)
+        ids = []
+        for _ in range(4):
+            clock.advance(seconds=1)
+            ids.append(store.register_client(conn, {"redirect_uris": [CALLBACK]}))
+        assert store.get_client(conn, ids[0]) is None
+        assert all(store.get_client(conn, i) for i in ids[1:])
+        assert store.get_client(conn, approved)["approved"] is True
+
+
+class TestExchange:
+    def test_full_exchange_gives_a_working_token_and_approves_the_client(
+        self, conn, uid, client_id, pair
+    ):
+        caller = store.connection_for_token(conn, pair.access_token)
+        assert (caller.user_id, caller.username, caller.role) == (uid, "alice", "admin")
+        assert store.get_client(conn, client_id)["approved"] is True
+        assert [c["display_name"] for c in store.list_connections(conn, uid)] == [
+            "Claude on iPhone"
+        ]
+
+    def test_only_hashes_are_stored(self, conn, pair):
+        dump = repr(
+            [
+                tuple(r)
+                for t in ("oauth_access_tokens", "mcp_connections", "oauth_codes")
+                for r in conn.execute(f"SELECT * FROM {t}")
+            ]
+        )
+        assert pair.access_token not in dump and pair.refresh_token not in dump
+
+    def test_pkce_mismatch_is_refused_and_burns_the_code(self, conn, uid, client_id):
+        code = _code(conn, uid, client_id)
+        assert _refused(_exchange, conn, code, client_id, "w" * 50) == "invalid_grant"
+        assert _refused(_exchange, conn, code, client_id) == "invalid_grant"
+        assert store.list_connections(conn, uid) == []
+
+    def test_code_used_twice_is_refused(self, conn, uid, client_id):
+        code = _code(conn, uid, client_id)
+        _exchange(conn, code, client_id)
+        assert _refused(_exchange, conn, code, client_id) == "invalid_grant"
+        assert len(store.list_connections(conn, uid)) == 1
+
+    def test_wrong_redirect_or_client_is_refused(self, conn, uid, client_id):
+        code = _code(conn, uid, client_id)
+        err = _refused(
+            store.exchange_code,
+            conn,
+            code=code,
+            client_id=client_id,
+            redirect_uri="https://claude.com/api/mcp/auth_callback",
+            code_verifier=VERIFIER,
+        )
+        assert err == "invalid_grant"
+
+    def test_expired_code_is_refused(self, conn, uid, client_id, clock):
+        code = _code(conn, uid, client_id)
+        clock.advance(minutes=6)
+        assert _refused(_exchange, conn, code, client_id) == "invalid_grant"
+
+    def test_user_who_must_change_password_is_refused(self, conn, uid, client_id):
+        code = _code(conn, uid, client_id)
+        conn.execute("UPDATE admin_users SET must_change_password=1 WHERE id=?", (uid,))
+        conn.commit()
+        assert _refused(_exchange, conn, code, client_id) == "invalid_grant"
+
+    def test_demoted_user_reads_back_as_viewer_at_once(self, conn, uid, pair):
+        conn.execute("UPDATE admin_users SET role='viewer' WHERE id=?", (uid,))
+        conn.commit()
+        assert store.connection_for_token(conn, pair.access_token).role == "viewer"
+
+    def test_access_token_expires_after_an_hour(self, conn, pair, clock):
+        clock.advance(minutes=59)
+        assert store.connection_for_token(conn, pair.access_token)
+        clock.advance(minutes=2)
+        assert store.connection_for_token(conn, pair.access_token) is None
+
+
+class TestRefresh:
+    def test_rotation_issues_a_new_pair_and_the_old_one_still_works_in_grace(
+        self, conn, client_id, pair, clock
+    ):
+        second = store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        assert second.refresh_token != pair.refresh_token
+        clock.advance(seconds=30)
+        again = store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        assert again.refresh_token == second.refresh_token
+        assert store.connection_for_token(conn, again.access_token)
+        # the current token is still the one that rotates on
+        third = store.refresh(conn, refresh_token=second.refresh_token, client_id=client_id)
+        assert third.refresh_token not in (second.refresh_token, pair.refresh_token)
+
+    def test_replay_after_the_grace_revokes_the_connection(self, conn, uid, client_id, pair, clock):
+        second = store.refresh(conn, refresh_token=pair.refresh_token, client_id=client_id)
+        clock.advance(seconds=61)
+        assert (
+            _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id=client_id)
+            == "invalid_grant"
+        )
+        assert store.list_connections(conn, uid) == []
+        assert store.connection_for_token(conn, second.access_token) is None
+
+    def test_unknown_token_wrong_client_and_must_change_are_refused(
+        self, conn, uid, client_id, pair
+    ):
+        assert _refused(store.refresh, conn, refresh_token="nope", client_id=client_id)
+        assert _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id="other")
+        conn.execute("UPDATE admin_users SET must_change_password=1 WHERE id=?", (uid,))
+        conn.commit()
+        assert _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id=client_id)
+
+    def test_refresh_token_expires_after_thirty_days(self, conn, client_id, pair, clock):
+        clock.advance(days=31)
+        assert _refused(store.refresh, conn, refresh_token=pair.refresh_token, client_id=client_id)
+
+
+class TestRevocation:
+    def test_revoke_connection_only_for_its_owner(self, conn, uid, pair):
+        create_user(conn, "bob", "correct-password-99", enforce_policy=False)
+        bob = conn.execute("SELECT id FROM admin_users WHERE username='bob'").fetchone()["id"]
+        assert store.revoke_connection(conn, bob, pair.connection_public_id) is False
+        assert store.connection_for_token(conn, pair.access_token)
+        assert store.revoke_connection(conn, uid, pair.connection_public_id) is True
+        assert store.connection_for_token(conn, pair.access_token) is None
+
+    def test_revoke_all_does_not_commit(self, conn, uid, client_id, pair):
+        code = _code(conn, uid, client_id)
+        conn.execute("BEGIN")
+        store.revoke_all_for_user(conn, uid)
+        conn.rollback()
+        assert store.connection_for_token(conn, pair.access_token)
+        assert conn.execute("SELECT COUNT(*) FROM oauth_codes WHERE used=0").fetchone()[0] == 1
+        assert code
+
+    def test_password_change_removes_connections_codes_and_tokens(self, conn, uid, client_id, pair):
+        _code(conn, uid, client_id)
+        assert change_password(
+            conn, "alice", "correct-password-99", "another-password-77", enforce_policy=False
+        )
+        assert store.connection_for_token(conn, pair.access_token) is None
+        assert store.list_connections(conn, uid) == []
+        assert conn.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0] == 0
+
+    def test_admin_reset_removes_connections(self, conn, uid, pair):
+        assert reset_password(conn, "alice", "another-password-77", audit_actor="root")
+        assert store.list_connections(conn, uid) == []
+
+    def test_sign_out_everywhere_removes_connections(self, conn, uid, pair):
+        destroy_all_sessions_for(conn, "alice")
+        assert store.list_connections(conn, uid) == []
+
+    def test_other_users_connections_survive(self, conn, uid, client_id, pair):
+        create_user(conn, "bob", "correct-password-99", enforce_policy=False)
+        bob = conn.execute("SELECT id FROM admin_users WHERE username='bob'").fetchone()["id"]
+        other = _exchange(conn, _code(conn, bob, client_id), client_id)
+        destroy_all_sessions_for(conn, "alice")
+        assert store.connection_for_token(conn, other.access_token)
+
+
+class TestTouchAndReauth:
+    def test_touch_updates_at_most_once_a_minute(self, conn, uid, pair, clock):
+        cid = store.connection_for_token(conn, pair.access_token).connection_id
+        store.touch(conn, cid)
+        first = store.list_connections(conn, uid)[0]["last_used_at"]
+        clock.advance(seconds=30)
+        store.touch(conn, cid)
+        assert store.list_connections(conn, uid)[0]["last_used_at"] == first
+        clock.advance(seconds=31)
+        store.touch(conn, cid)
+        assert store.list_connections(conn, uid)[0]["last_used_at"] != first
+
+    def test_reauth_window_opens_for_the_owner_and_closes(self, conn, uid, pair, clock):
+        pid = pair.connection_public_id
+        assert store.reauth_open(conn, uid, pid) is False
+        assert store.grant_reauth(conn, uid + 99, pid) is False
+        assert store.grant_reauth(conn, uid, pid) is True
+        clock.advance(seconds=299)
+        assert store.reauth_open(conn, uid, pid) is True
+        clock.advance(seconds=2)
+        assert store.reauth_open(conn, uid, pid) is False
+
+
+class TestConfirmations:
+    def _put(self, conn, uid, pair):
+        cid = store.connection_for_token(conn, pair.access_token).connection_id
+        code = store.confirmation_put(
+            conn, connection_id=cid, user_id=uid, action="delete", payload={"ids": [1]}, digest="d"
+        )
+        return cid, code
+
+    def test_take_returns_the_payload_once(self, conn, uid, pair):
+        cid, code = self._put(conn, uid, pair)
+        args = {"code": code, "connection_id": cid, "user_id": uid, "action": "delete"}
+        got = store.confirmation_take(conn, **args)
+        assert (got.payload, got.digest) == ({"ids": [1]}, "d")
+        assert store.confirmation_take(conn, **args) is None
+
+    def test_peek_does_not_consume(self, conn, uid, pair):
+        cid, code = self._put(conn, uid, pair)
+        args = {"code": code, "connection_id": cid, "user_id": uid, "action": "delete"}
+        assert store.confirmation_peek(conn, **args)
+        assert store.confirmation_peek(conn, **args)
+        assert store.confirmation_take(conn, **args)
+
+    def test_wrong_action_user_connection_or_expiry_refused(self, conn, uid, pair, clock):
+        cid, code = self._put(conn, uid, pair)
+        base = {"code": code, "connection_id": cid, "user_id": uid, "action": "delete"}
+        for change in ({"action": "cancel"}, {"user_id": uid + 1}, {"connection_id": cid + 1}):
+            assert store.confirmation_take(conn, **{**base, **change}) is None
+        clock.advance(minutes=6)
+        assert store.confirmation_take(conn, **base) is None
+
+
+class TestSweep:
+    def test_sweep_removes_expired_rows_and_stale_unapproved_clients_only(
+        self, conn, uid, client_id, pair, clock
+    ):
+        fresh_code = _code(conn, uid, client_id)
+        cid, conf = TestConfirmations()._put(conn, uid, pair)
+        stale = store.register_client(conn, {"redirect_uris": [CALLBACK]})
+        clock.advance(minutes=10)
+        young = store.register_client(conn, {"redirect_uris": [CALLBACK]})
+        assert store.sweep(conn) > 0
+        assert conn.execute("SELECT COUNT(*) FROM oauth_codes").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM oauth_access_tokens").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM mcp_confirmations").fetchone()[0] == 0
+        clock.advance(hours=1)  # the access token is now spent too
+        clock.advance(hours=24)
+        store.sweep(conn)
+        assert store.get_client(conn, stale) is None
+        assert store.get_client(conn, young) is None
+        assert store.get_client(conn, client_id)["approved"] is True
+        assert fresh_code and conf
