@@ -361,7 +361,7 @@ def _retry_pending(client) -> object:
 def test_try_again_marks_the_item_pending_for_everyone_until_its_state_changes(
     app_factory, conn, monkeypatch
 ):
-    monkeypatch.setattr("mediaman.web.routes.downloads._RETRY_PENDING", {})
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs._RETRY_PENDING", {})
     monkeypatch.setattr("mediaman.web.routes.downloads.with_retrying", lambda _c, data: data)
     monkeypatch.setattr("mediaman.domain.media_actions.jobs.try_again", lambda _c, _k: True)
     admin = _client(app_factory, conn, "alex")
@@ -373,7 +373,7 @@ def test_try_again_marks_the_item_pending_for_everyone_until_its_state_changes(
         assert _retry_pending(admin) is False
         with patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=_stuck()):
             assert admin.post("/api/downloads/radarr:S%239/try-again", json={}).status_code == 200
-        monkeypatch.setattr("mediaman.web.routes.downloads._RETRY_GRACE_S", 0.0)
+        monkeypatch.setattr("mediaman.domain.media_actions.jobs._RETRY_GRACE_S", 0.0)
         build.side_effect = _stuck_payload("")
         assert _retry_pending(admin) is True and _retry_pending(other) is True
         build.side_effect = _stuck_payload("Stopped trying")
@@ -382,8 +382,21 @@ def test_try_again_marks_the_item_pending_for_everyone_until_its_state_changes(
         assert _retry_pending(admin) is False
 
 
+def test_try_again_drops_the_held_queue_exactly_once(app_factory, conn, monkeypatch):
+    from mediaman.domain.media_actions import jobs
+
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs._RETRY_PENDING", {})
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs.try_again", lambda _c, _k: True)
+    admin = _client(app_factory, conn, "alex")
+    before = jobs.built_generation()
+    with patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=_stuck()):
+        assert admin.post("/api/downloads/radarr:S%239/try-again", json={}).status_code == 200
+
+    assert jobs.built_generation() == before + 1
+
+
 def test_an_item_that_searches_again_is_no_longer_pending(app_factory, conn, monkeypatch):
-    monkeypatch.setattr("mediaman.web.routes.downloads._RETRY_PENDING", {"radarr:9": 0.0})
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs._RETRY_PENDING", {"radarr:9": 0.0})
     monkeypatch.setattr("mediaman.web.routes.downloads.with_retrying", lambda _c, data: data)
     client = _client(app_factory, conn, "alex")
     with patch("mediaman.web.routes.downloads.build_downloads_response") as build:

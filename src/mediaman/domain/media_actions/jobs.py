@@ -11,6 +11,8 @@ import hashlib
 import json
 import logging
 import sqlite3
+import threading
+import time
 from collections.abc import Callable
 from datetime import date
 from typing import cast
@@ -30,6 +32,7 @@ from mediaman.domain.downloads.abandon import (
 )
 from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue import (
+    VIEWER_OUTAGE,
     build_downloads_response,
     downloads_subtitle,
 )
@@ -43,6 +46,52 @@ from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tm
 logger = logging.getLogger(__name__)
 
 _WAITING_STATES = frozenset({"queued", "finding_copy", "searching", "stuck"})
+
+_BUILT_LOCK = threading.Lock()
+_built_generation = 0
+
+
+def built_generation() -> int:
+    """Which build of the queue is current: a build held from an earlier one is stale."""
+    with _BUILT_LOCK:
+        return _built_generation
+
+
+def forget_built() -> None:
+    """Say that what was just done to an item has changed the queue, so the one the pages hold
+    is stale, and so is any build still under way."""
+    global _built_generation
+    with _BUILT_LOCK:
+        _built_generation += 1
+
+
+# rationale: which items an admin had tried again, by retry key and when; kept in the process,
+# as a restart only puts off saying so. Guarded by _RETRY_LOCK.
+_RETRY_PENDING: dict[str, float] = {}
+_RETRY_LOCK = threading.Lock()
+# A build that began before the click may still show the item stopped.
+_RETRY_GRACE_S = 60.0
+
+
+def mark_retry_pending(items: list[dict[str, object]], *, complete: bool) -> None:
+    """Say on each item whether an admin has had it tried again and it has not yet changed: it
+    is still stuck and mediaman has not stopped on it again. Once it has, or is out of the
+    queue, it is no longer waited for."""
+    now = time.monotonic()
+    with _RETRY_LOCK:
+        waiting: set[str] = set()
+        for item in items:
+            key = item.get("retry_key")
+            since = _RETRY_PENDING.get(key) if isinstance(key, str) else None
+            fresh = since is not None and now - since < _RETRY_GRACE_S
+            pending = since is not None and item.get("state") == "needs_attention"
+            pending = pending and (fresh or not item.get("stopped"))
+            item["retry_pending"] = pending
+            if pending and isinstance(key, str):
+                waiting.add(key)
+        if complete:
+            for key in [k for k in _RETRY_PENDING if k not in waiting]:
+                del _RETRY_PENDING[key]
 
 
 class JobError(Exception):
@@ -223,6 +272,8 @@ def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) ->
         year = known_year(kind_of(item), tmdb_id, held) if tmdb_id else None
         facts[id(item)] = (_mint(item) if admin else None, year)
     scope(conn, data, user, admin=admin)
+    # A viewer is told that downloads are not available, and never which service is down.
+    outage = data["outage"] if admin or not data["outage"] else VIEWER_OUTAGE
     shown = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
     items: list[dict[str, object]] = []
     for item in shown:
@@ -239,7 +290,7 @@ def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) ->
         if admin:
             row["asked_by"] = item.get("asked_by", [])
         items.append(row)
-    return {"items": items, "subtitle": data["subtitle"], "outage": data["outage"]}
+    return {"items": items, "subtitle": data["subtitle"], "outage": outage}
 
 
 def waiting_titles(
@@ -392,15 +443,17 @@ def cancel(
     role: str,
     via: str,
     digest: str | None = None,
+    before: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Stop Radarr or Sonarr tracking a download that is stuck searching, or has not come out
     yet, and note who did it. With the *digest* of a preview, only while it is still in the
-    state the preview read. Raises gone when it is no longer listed, changed when it is not in
-    that state, not_cancellable when it started downloading, failed when the service did not
-    take it."""
+    state the preview read. *before* runs once every check has passed, and just before the
+    service is asked, so that whatever it spends is spent only on a cancel that is tried.
+    Raises gone when it is no longer listed, changed when it is not in that state,
+    not_cancellable when it started downloading, failed when the service did not take it."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
-    return cancel_item(conn, secret_key, item, user=user, via=via, digest=digest)
+    return cancel_item(conn, secret_key, item, user=user, via=via, digest=digest, before=before)
 
 
 def cancel_item(
@@ -412,10 +465,12 @@ def cancel_item(
     via: str,
     digest: str | None = None,
     seasons: list[int] | None = None,
+    before: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Cancel *item*, a download already found in the queue, by the way of *via*. A series
     that is stuck takes *seasons*, or all of its stuck seasons where none are given. The
-    caller has checked that the user may cancel."""
+    caller has checked that the user may cancel. *before* runs after every check that can
+    refuse, and before the service is asked."""
     arr_id = abandon_target(item)
     dl_id = str(item["id"])
     stuck = _stuck_seasons(item)
@@ -423,18 +478,22 @@ def cancel_item(
         item, arr_id, [] if item.get("kind") == "movie" else stuck
     ):
         raise JobError("changed", "It has changed since you looked. Look again before cancelling.")
+    chosen = stuck if seasons is None else seasons
+    series_seasons = item.get("kind") != "movie" and item.get("state") != "upcoming"
+    if series_seasons and not chosen:
+        raise JobError("invalid", "Choose at least one season.")
+    if before is not None:
+        before()
     if item.get("kind") == "movie":
         result = abandon_movie(conn, secret_key, arr_id=arr_id, dl_id=dl_id)
     elif item.get("state") == "upcoming":
         result = abandon_series(conn, secret_key, series_id=arr_id, dl_id=dl_id)
     else:
-        chosen = stuck if seasons is None else seasons
-        if not chosen:
-            raise JobError("invalid", "Choose at least one season.")
         result = abandon_seasons(
             conn, secret_key, series_id=arr_id, season_numbers=chosen, dl_id=dl_id
         )
     drop_arr_cache()
+    forget_built()
     if result.failed:
         raise JobError("failed", failure_words(item, result), result=result)
     if via != "web":
@@ -452,6 +511,9 @@ def retry_item(conn: sqlite3.Connection, item: dict[str, object]) -> str:
     key = item.get("retry_key")
     if not isinstance(key, str) or not key or not try_again(conn, key):
         raise JobError("not_retryable", "mediaman is still trying it.")
+    with _RETRY_LOCK:
+        _RETRY_PENDING[key] = time.monotonic()
+    forget_built()
     return key
 
 
@@ -469,7 +531,11 @@ def retry(
     item = _lookup(conn, secret_key, job_ref)
     ids = item.get("paused_ids")
     if item.get("state") == "paused" and isinstance(ids, list) and ids:
-        _resume(conn, secret_key, [int(i) for i in ids])
+        try:
+            _resume(conn, secret_key, [int(i) for i in ids])
+        finally:
+            # NZBGet may have taken it before it failed to say so.
+            forget_built()
         logger.info(
             "downloads.resumed dl_id=%s nzb_ids=%s by=%s via=%s", item["id"], ids, user, via
         )

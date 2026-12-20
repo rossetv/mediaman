@@ -11,6 +11,7 @@ import pytest
 
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.abandon import AbandonResult
+from mediaman.domain.downloads.queue import VIEWER_OUTAGE
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions.jobs import JobError
 from mediaman.shared.time import now_utc
@@ -84,6 +85,21 @@ def test_an_admin_sees_every_download_with_a_job_ref_and_a_viewer_only_their_own
     assert [i["title"] for i in viewer["items"]] == ["Dune"]
     assert viewer["items"][0]["job_ref"] is None
     assert viewer["items"][0]["year"] == 2021
+
+
+def test_a_viewer_is_told_only_that_downloads_are_unavailable_and_an_admin_what_is_down(
+    conn, people
+):
+    with patch.object(
+        jobs,
+        "build_downloads_response",
+        side_effect=lambda *a, **k: _payload(_movie(), outage="Radarr is not answering"),
+    ):
+        admin = jobs.queue(conn, KEY, user="root", role="admin")
+        viewer = jobs.queue(conn, KEY, user="amy", role="viewer")
+
+    assert admin["outage"] == "Radarr is not answering"
+    assert viewer["outage"] == VIEWER_OUTAGE and "Radarr" not in str(viewer)
 
 
 def test_a_viewer_cannot_cancel_preview_or_retry(conn, people):
@@ -226,6 +242,120 @@ def test_a_retry_that_mediaman_had_not_stopped_on_is_refused(conn, people):
     ):
         jobs.retry(conn, ref, user="root", role="admin", via="web", secret_key=KEY)
     assert caught.value.code == "not_retryable"
+
+
+def test_a_cancel_runs_its_before_step_only_once_every_check_has_passed(conn, people):
+    ref = _ref(conn)
+    spent = []
+    done = AbandonResult(kind="movie", succeeded=[0], dl_id="radarr:Dune#7")
+
+    with (
+        _built(_movie()),
+        patch.object(jobs, "abandon_movie", return_value=done) as abandon,
+    ):
+        digest = jobs.cancel_preview(conn, KEY, ref, user="root", role="admin")["digest"]
+        refusals = [
+            _built(_movie(state="stuck")),  # no longer in the state the preview saw
+            _built(_other()),  # no longer in the queue
+            _built(_movie(abandon_visible=False, state="downloading")),  # started downloading
+        ]
+        for build in refusals:
+            with build, pytest.raises(JobError):
+                jobs.cancel(
+                    conn,
+                    KEY,
+                    ref,
+                    user="root",
+                    role="admin",
+                    via="claude",
+                    digest=str(digest),
+                    before=lambda: spent.append(1),
+                )
+        assert spent == [] and abandon.call_count == 0
+
+        jobs.cancel(
+            conn,
+            KEY,
+            ref,
+            user="root",
+            role="admin",
+            via="claude",
+            digest=str(digest),
+            before=lambda: spent.append(abandon.call_count),
+        )
+    assert spent == [0] and abandon.call_count == 1
+
+
+def test_a_stuck_series_with_no_season_left_refuses_before_the_before_step(conn, people):
+    show = _movie(id="sonarr:Show", title="Show", kind="series", arr_id=5, stuck_seasons=[])
+    ref = _ref(conn, show)
+    spent = []
+    with _built(show), pytest.raises(JobError) as caught:
+        jobs.cancel(
+            conn, KEY, ref, user="root", role="admin", via="claude", before=lambda: spent.append(1)
+        )
+    assert caught.value.code == "invalid" and spent == []
+
+
+def test_a_cancel_drops_the_held_queue_so_the_next_page_read_builds_it_again(conn, people):
+    ref = _ref(conn)
+    before = jobs.built_generation()
+    with (
+        _built(_movie()),
+        patch.object(
+            jobs,
+            "abandon_movie",
+            return_value=AbandonResult(kind="movie", succeeded=[0], dl_id="radarr:Dune#7"),
+        ),
+    ):
+        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude")
+
+    assert jobs.built_generation() == before + 1
+
+
+def test_a_cancel_the_service_failed_still_drops_the_held_queue(conn, people):
+    ref = _ref(conn)
+    before = jobs.built_generation()
+    failed = AbandonResult(kind="movie", failed=[0], dl_id="radarr:Dune#7")
+    with (
+        _built(_movie()),
+        patch.object(jobs, "abandon_movie", return_value=failed),
+        pytest.raises(JobError),
+    ):
+        jobs.cancel(conn, KEY, ref, user="root", role="admin", via="claude")
+
+    assert jobs.built_generation() == before + 1
+
+
+def test_a_retry_marks_the_item_pending_and_drops_the_held_queue(conn, people, monkeypatch):
+    monkeypatch.setattr(jobs, "_RETRY_PENDING", {})
+    stuck = _movie(state="needs_attention", retry_key="radarr:7")
+    ref = _ref(conn, stuck)
+    before = jobs.built_generation()
+    with _built(stuck), patch.object(jobs, "try_again", return_value=True):
+        jobs.retry(conn, ref, user="root", role="admin", via="claude", secret_key=KEY)
+
+    assert jobs.built_generation() == before + 1
+    items = [dict(stuck)]
+    jobs.mark_retry_pending(items, complete=False)
+    assert items[0]["retry_pending"] is True
+
+
+def test_resuming_a_paused_download_drops_the_held_queue_whether_or_not_it_took(conn, people):
+    paused = _movie(state="paused", paused_ids=[5])
+    ref = _ref(conn, paused)
+    before = jobs.built_generation()
+    client = SimpleNamespace(resume_groups=lambda ids: None)
+    with _built(paused), patch.object(jobs, "build_nzbget_from_db", return_value=client):
+        jobs.retry(conn, ref, user="root", role="admin", via="claude", secret_key=KEY)
+    assert jobs.built_generation() == before + 1
+    with (
+        _built(paused),
+        patch.object(jobs, "build_nzbget_from_db", return_value=None),
+        pytest.raises(JobError),
+    ):
+        jobs.retry(conn, ref, user="root", role="admin", via="claude", secret_key=KEY)
+    assert jobs.built_generation() == before + 2
 
 
 def test_coming_up_shows_a_viewer_only_what_they_asked_for(conn, people):

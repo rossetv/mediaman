@@ -76,7 +76,13 @@ def queue(page: int = 1, per_page: int = 25) -> CallToolResult:
     summary = f"{len(items)} downloads" + (f"; {outage}" if outage else "")
     return ok(
         summary,
-        {"items": chunk, "next_page": next_page, "outage": outage or None},
+        {
+            "items": chunk,
+            "total": len(items),
+            "page": max(1, page),
+            "next_page": next_page,
+            "outage": outage or None,
+        },
     )
 
 
@@ -93,7 +99,10 @@ def coming_up(page: int = 1, per_page: int = 25) -> CallToolResult:
         today=now_utc().date(),
     )
     chunk, next_page = page_of(rows, page, per_page)
-    return ok(f"{len(rows)} coming up", {"items": chunk, "next_page": next_page})
+    return ok(
+        f"{len(rows)} coming up",
+        {"items": chunk, "total": len(rows), "page": max(1, page), "next_page": next_page},
+    )
 
 
 @tool(role="admin", twin="POST /api/downloads/{dl_id}/abandon", destructive=True)
@@ -111,7 +120,9 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
             shown = jobs.cancel_preview(
                 conn, secret_key, job_ref, user=caller.username, role=caller.role
             )
-            new_code = confirm.preview(_CANCEL, {"job_ref": job_ref}, str(shown["digest"]))
+            new_code = confirm.preview(
+                _CANCEL, {"job_ref": job_ref, "title": shown["title"]}, str(shown["digest"])
+            )
             preview = {k: v for k, v in shown.items() if k != "digest"}
             return ok(
                 f"Cancel '{shown['title']}'? Get a clear yes from the user, then call again "
@@ -119,27 +130,25 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
                 {"preview": preview, "code": new_code},
             )
         pending = confirm.confirm(_CANCEL, code)
-        stored_ref = str(pending.payload["job_ref"])
-        again = jobs.cancel_preview(
-            conn, secret_key, stored_ref, user=caller.username, role=caller.role
-        )
-        if again["digest"] != pending.digest:
-            return refusal("That download has changed since the preview. Preview it again.")
         if (limited := _shared.over_limit(_ITEM_ACTION_LIMITER)) is not None:
             return limited
-        pending.take()
+        # The code is spent only once the cancel has passed every check that can refuse it.
         done = jobs.cancel(
             conn,
             secret_key,
-            stored_ref,
+            str(pending.payload["job_ref"]),
             user=caller.username,
             role=caller.role,
             via=_shared.via(),
-            digest=str(again["digest"]),
+            digest=pending.digest,
+            before=pending.take,
         )
+        title = pending.payload["title"]
     except JobError as exc:
+        if exc.code == "changed":
+            return refusal("That download has changed since the preview. Preview it again.")
         return refusal(exc.message)
-    return ok(f"Cancelled '{again['title']}'.", {"title": again["title"], **done})
+    return ok(f"Cancelled '{title}'.", {"title": title, **done})
 
 
 @tool(role="admin", twin="POST /api/downloads/{dl_id}/try-again")

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.abandon import AbandonResult
+from mediaman.domain.downloads.queue import VIEWER_OUTAGE
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.shared.format import rk_from_audit_detail
@@ -162,6 +163,35 @@ def test_the_queue_is_paged(conn, client):
     QUEUE.append(_movie(id="radarr:Tenet#9", title="Tenet", tmdb_id=9, arr_id=43))
     result = call(client, connect(conn, "alice"), "queue", per_page=1)["structuredContent"]
     assert len(result["items"]) == 1 and result["next_page"] == 2
+    assert (result["total"], result["page"]) == (2, 1)
+
+
+def test_the_last_page_of_the_queue_has_no_next_page(conn, client):
+    QUEUE.append(_movie(id="radarr:Tenet#9", title="Tenet", tmdb_id=9, arr_id=43))
+    result = call(client, connect(conn, "alice"), "queue", page=2, per_page=1)["structuredContent"]
+    assert [i["title"] for i in result["items"]] == ["Tenet"]
+    assert (result["total"], result["page"], result["next_page"]) == (2, 2, None)
+
+
+def test_a_viewer_is_told_downloads_are_unavailable_and_not_which_service_is_down(conn, client):
+    def built(*a, **k):
+        return {
+            "hero": None,
+            "queue": list(QUEUE),
+            "upcoming": [],
+            "recent": [],
+            "outage": "Radarr is not answering",
+            "subtitle": "",
+            "rate": None,
+        }
+
+    with patch.object(jobs, "build_downloads_response", side_effect=built):
+        viewer = call(client, connect(conn, "bob"), "queue")
+        admin = call(client, connect(conn, "alice"), "queue")
+
+    assert viewer["structuredContent"]["outage"] == VIEWER_OUTAGE
+    assert "Radarr" not in json.dumps(viewer)
+    assert admin["structuredContent"]["outage"] == "Radarr is not answering"
 
 
 def test_coming_up_lists_what_the_seam_says_for_the_caller(conn, client):
@@ -169,6 +199,7 @@ def test_coming_up_lists_what_the_seam_says_for_the_caller(conn, client):
     with patch.object(jobs, "coming_up", return_value=[row]) as seam:
         result = call(client, connect(conn, "bob"), "coming_up")
     assert result["structuredContent"]["items"] == [row]
+    assert (result["structuredContent"]["total"], result["structuredContent"]["page"]) == (1, 1)
     assert seam.call_args.kwargs["role"] == "viewer" and seam.call_args.kwargs["user"] == "bob"
 
 
@@ -263,6 +294,21 @@ def test_a_job_that_changed_is_refused_and_the_code_is_kept(conn, client):
     done = AbandonResult(kind="movie", succeeded=[0])
     with patch.object(jobs, "abandon_movie", return_value=done):
         assert not call(client, token, "cancel_download", code=code).get("isError")
+
+
+def test_a_cancel_refused_by_its_last_check_does_not_spend_the_code(conn, client):
+    QUEUE[0] = _movie(id="sonarr:Show", title="Show", kind="series", arr_id=5, stuck_seasons=[])
+    token = connect(conn, "alice")
+    code = _preview(client, conn, token)
+
+    with patch.object(jobs, "abandon_seasons") as abandon:
+        first = call(client, token, "cancel_download", code=code)
+        second = call(client, token, "cancel_download", code=code)
+
+    abandon.assert_not_called()
+    assert first["isError"] and second["isError"]
+    assert first["content"][0]["text"] == second["content"][0]["text"]
+    assert "season" in first["content"][0]["text"]
 
 
 def test_a_retry_tries_a_stopped_download_again(conn, client):

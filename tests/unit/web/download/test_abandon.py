@@ -50,6 +50,32 @@ class TestAbandonEndpoint:
         client.cookies.set(HOST_SESSION_COOKIE, token)
         return client
 
+    def test_an_abandon_drops_the_held_queue_exactly_once(self, db_path, secret_key, monkeypatch):
+        from mediaman.domain.downloads.abandon import AbandonResult
+        from mediaman.domain.media_actions import jobs
+
+        monkeypatch.setattr(
+            "mediaman.domain.media_actions.jobs.abandon_movie",
+            lambda conn, sk, *, arr_id, dl_id: AbandonResult(
+                kind="movie", succeeded=[0], dl_id=dl_id
+            ),
+        )
+        monkeypatch.setattr(
+            "mediaman.web.routes.downloads._lookup_dl_item",
+            lambda c, sk, dl_id, arr_id=None: {
+                "kind": "movie",
+                "arr_id": 42,
+                "state": "searching",
+                "abandon_visible": True,
+            },
+        )
+        client = self._make_client(db_path, secret_key)
+        before = jobs.built_generation()
+
+        assert client.post("/api/downloads/radarr%3ATenet/abandon", json={}).status_code == 200
+
+        assert jobs.built_generation() == before + 1
+
     def test_movie_happy_path(self, db_path, secret_key, monkeypatch):
         """POST with no seasons on a movie item → 200, abandon_movie called once."""
         called = {}
