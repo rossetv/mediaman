@@ -98,6 +98,18 @@ def test_higher_revision_replaces_a_file_at_or_above_the_cutoff() -> None:
     )
 
 
+def test_a_proper_of_another_quality_does_not_replace_a_file_at_the_cutoff() -> None:
+    # a WEB-DL proper is no reason to swap a WEBRip file that already meets the cutoff
+    p = _profile(cutoff=q.WEBDL_1080P)
+    assert not is_upgrade(p, _s(q.WEBRIP_1080P), _s(q.WEBDL_1080P, V2))
+    assert is_upgrade(p, _s(q.WEBRIP_1080P), _s(q.WEBRIP_1080P, V2))
+    off = _profile(upgrades_allowed=False, min_quality=q.WEBDL_1080P)
+    assert not is_upgrade(off, _s(q.WEBRIP_1080P), _s(q.WEBDL_1080P, V2))
+    # below the cutoff the other quality of the same tier may still take a proper
+    below = _profile(cutoff=q.BLURAY_1080P)
+    assert is_upgrade(below, _s(q.WEBRIP_1080P), _s(q.WEBDL_1080P, V2))
+
+
 def test_a_language_score_below_zero_is_replaced_at_the_cutoff() -> None:
     cur = _s(q.BLURAY_2160P, score=-100)
     p = _profile(cutoff=q.BLURAY_2160P)

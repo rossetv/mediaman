@@ -88,6 +88,8 @@ class QualityProfile:
                 if key not in _OPTIONAL:
                     raise ValueError(f"profile override cannot clear {key}")
             elif key == "refused_terms":
+                if isinstance(value, str):
+                    raise ValueError("refused_terms must be a list of terms, not one string")
                 value = (*self.refused_terms, *(t for t in value if t not in self.refused_terms))
             changes[key] = value
         try:

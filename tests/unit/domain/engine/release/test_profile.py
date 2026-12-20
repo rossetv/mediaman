@@ -147,6 +147,12 @@ def test_override_none_clears_only_optional_fields() -> None:
         base.merged({"cutoff": None})
 
 
+def test_override_none_on_a_required_flag_is_refused() -> None:
+    # the ladder check does not see a flag, so only the clear-a-required-field guard stops this
+    with pytest.raises(ValueError, match="cannot clear upgrades_allowed"):
+        _tv().merged({"upgrades_allowed": None})
+
+
 def test_override_refused_terms_add_to_the_library_terms() -> None:
     merged = _tv(refused_terms=("hc", "cam")).merged({"refused_terms": ("sub", "hc")})
     assert merged.refused_terms == ("hc", "cam", "sub")
@@ -155,6 +161,16 @@ def test_override_refused_terms_add_to_the_library_terms() -> None:
 def test_override_with_an_unknown_key_is_a_value_error() -> None:
     with pytest.raises(ValueError, match="colour"):
         _tv().merged({"colour": 1})
+
+
+def test_override_cannot_change_the_kind() -> None:
+    with pytest.raises(ValueError, match="kind"):
+        _tv().merged({"kind": "movie"})
+
+
+def test_override_refused_terms_as_one_string_is_refused_not_split_into_letters() -> None:
+    with pytest.raises(ValueError, match="refused_terms"):
+        _tv(refused_terms=("hc",)).merged({"refused_terms": "sub"})
 
 
 def test_override_that_breaks_the_ladder_is_refused() -> None:

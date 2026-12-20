@@ -5,8 +5,9 @@ DecisionEngine/Specifications/UpgradableSpecification.cs and UpgradeAllowedSpeci
 Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 
 A wrong answer here loses or churns a good file, so the rules are narrow: a replacement is only
-ever a strictly better quality below the cutoff, a higher revision (at any quality), or at equal
-quality and revision a better language score while the file is below the cutoff or scores below zero.
+ever a strictly better quality below the cutoff, a higher revision (of the same quality once the
+cutoff is met), or at equal quality and revision a better language score while the file is below
+the cutoff or scores below zero.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ def is_upgrade(
         return below_cutoff and candidate_rank > current_rank
     if candidate.revision != current.revision:
         return candidate.revision > current.revision and _revision_allowed(
-            profile, current, candidate, series_type
+            profile, current, candidate, series_type, below_cutoff
         )
     if candidate.score <= current.score:
         return False
@@ -59,9 +60,17 @@ def is_upgrade(
 
 
 def _revision_allowed(
-    profile: QualityProfile, current: Standing, candidate: Standing, series_type: str
+    profile: QualityProfile,
+    current: Standing,
+    candidate: Standing,
+    series_type: str,
+    below_cutoff: bool,
 ) -> bool:
     if not profile.upgrade_revisions:
+        return False
+    # Once the cutoff is met a proper must be of the very quality the file has: no WEB-DL proper
+    # for a WEBRip file.
+    if not below_cutoff and current.quality != candidate.quality:
         return False
     a, b = current.release_group, candidate.release_group
     same_group = a is not None and b is not None and a.lower() == b.lower()

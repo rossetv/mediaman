@@ -40,7 +40,10 @@ def test_the_series_type_reaches_the_tv_parser():
     assert parsed.series.absolute_episodes == (105,)
 
 
-def test_kind_anime_is_read_as_tv():
-    parsed = parse_release("[Grp] Quiet Orchard - 105 [1080p]", "anime")  # type: ignore[arg-type]
+def test_kind_anime_is_read_as_tv_of_the_anime_series_type():
+    # only the anime reader takes "- 105" as absolute episode 105; the standard one reads S01E05
+    name = "Quiet.Orchard.-.105.720p-GRP"
+    assert parse_release(name, "tv").series.episodes == (5,)  # type: ignore[union-attr]
+    parsed = parse_release(name, "anime")  # type: ignore[arg-type]
     assert parsed.kind == "tv" and parsed.series is not None and parsed.movie is None
-    assert parsed.series.absolute_episodes == (105,)
+    assert parsed.series.absolute_episodes == (105,) and parsed.series.episodes == ()
