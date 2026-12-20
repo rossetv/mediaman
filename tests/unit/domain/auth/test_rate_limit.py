@@ -229,6 +229,17 @@ class TestRateLimiterSlidingDay:
         clock[0] += 2.0
         assert limiter.check("alice") is False
 
+    def test_remaining_counts_without_using_a_try(self):
+        limiter = RateLimiter(max_attempts=3, window_seconds=60, max_per_day=2, key="actor")
+        assert limiter.remaining("alice") == 2
+        assert limiter.remaining("alice") == 2
+        assert limiter.check("alice") is True
+        assert limiter.remaining("alice") == 1
+        assert limiter.remaining("alice") == 1
+        assert limiter.check("alice") is True
+        assert limiter.remaining("alice") == 0
+        assert limiter.check("alice") is False
+
     def test_burst_window_still_enforced(self, monkeypatch):
         """The short-window burst limit still rejects bursts."""
         clock = [1000.0]
