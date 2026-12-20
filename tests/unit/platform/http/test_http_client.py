@@ -1018,6 +1018,73 @@ class TestFollowRedirects:
         assert hit[1][1:] == ({"X-Api-Key": "k"}, ("u", "p"))
         assert hit[2][1:] == (None, None)
 
+    def test_query_params_are_not_carried_to_a_redirect_hop(self, monkeypatch):
+        seen: list = []
+
+        def fake_dispatch(caller, method, url, **kwargs):
+            seen.append((url, kwargs.get("params")))
+            if url == "http://a.example.invalid/":
+                return _redirect("http://b.example.invalid/next")
+            return _response(body=b"ok")
+
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+        SafeHTTPClient().get(
+            "http://a.example.invalid/", params={"apikey": "secret"}, follow_redirects=True
+        )
+        assert seen[0][1] == {"apikey": "secret"}
+        assert seen[1] == ("http://b.example.invalid/next", None)
+
+    def test_a_downgrade_is_judged_against_the_previous_hop(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {
+                "http://a.example.invalid/": _redirect("https://a.example.invalid/s"),
+                "https://a.example.invalid/s": _redirect("http://a.example.invalid/back"),
+            },
+        )
+        with pytest.raises(SafeHTTPError, match="downgraded"):
+            SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
+        assert len(hit) == 2
+
+    def test_strict_egress_applies_to_the_first_url_and_every_hop(self, monkeypatch):
+        modes: list = []
+
+        def guard(url, **kwargs):
+            modes.append((url, kwargs.get("strict_egress")))
+            return True, None, None
+
+        _serve(
+            monkeypatch,
+            {
+                "http://a.example.invalid/": _redirect("http://b.example.invalid/"),
+                "http://b.example.invalid/": _response(body=b"ok"),
+            },
+        )
+        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", guard)
+        SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True, strict_egress=True)
+        assert modes == [
+            ("http://a.example.invalid/", True),
+            ("http://b.example.invalid/", True),
+        ]
+
+    def test_strict_egress_refuses_loopback_and_lan_but_default_mode_does_not(self, monkeypatch):
+        hit = _serve(monkeypatch, {})
+        monkeypatch.undo()
+        served: list = []
+        monkeypatch.setattr(
+            http_core,
+            "_dispatch",
+            lambda caller, method, url, **kw: served.append(url) or _response(body=b"ok"),
+        )
+        for url in ("http://127.0.0.1/x", "http://[::1]/x", "http://192.168.1.5/x"):
+            with pytest.raises(SafeHTTPError, match="refused by SSRF guard"):
+                SafeHTTPClient().get(url, strict_egress=True)
+        assert served == []
+        assert hit == []
+        SafeHTTPClient().get("http://192.168.1.5/x")
+        assert served == ["http://192.168.1.5/x"]
+
 
 class TestRateLimited:
     def test_429_raises_typed_error_with_retry_after_seconds(self, monkeypatch):
@@ -1045,6 +1112,26 @@ class TestRateLimited:
         with pytest.raises(SafeHTTPRateLimited) as excinfo:
             SafeHTTPClient().get("http://a.example.invalid/", retry=False)
         assert 25 < excinfo.value.retry_after <= 30
+
+    def test_retry_after_carries_the_servers_value_uncapped(self, monkeypatch):
+        _serve(
+            monkeypatch,
+            {"http://a.example.invalid/": _response(status=429, headers={"Retry-After": "7200"})},
+        )
+        with pytest.raises(SafeHTTPRateLimited) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/", retry=False)
+        assert excinfo.value.retry_after == 7200.0
+
+    def test_the_retry_sleep_is_still_capped(self, monkeypatch):
+        slept: list = []
+        answers = iter(
+            [_response(status=429, headers={"Retry-After": "7200"}), _response(body=b"{}")]
+        )
+        _serve(monkeypatch, {})
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: next(answers))
+        monkeypatch.setattr(http_client.time, "sleep", slept.append)
+        SafeHTTPClient().get("http://a.example.invalid/")
+        assert slept and max(slept) <= 60
 
     def test_missing_retry_after_is_none(self, monkeypatch):
         _serve(monkeypatch, {"http://a.example.invalid/": _response(status=429)})

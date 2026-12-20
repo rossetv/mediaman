@@ -117,12 +117,14 @@ class SafeHTTPClient:
         auth: Any = None,
         expected_content_type: str | None = None,
         follow_redirects: bool = False,
+        strict_egress: bool = False,
     ) -> requests.Response:
         """Perform an SSRF-checked GET; retries 429/5xx by default.
 
         With *follow_redirects*, up to ``_MAX_REDIRECTS`` redirects are followed, each
         re-checked by the SSRF guard. A 429 that outlasts the retries raises
-        ``SafeHTTPRateLimited``.
+        ``SafeHTTPRateLimited``. With *strict_egress*, the first URL and every
+        redirect hop also refuse loopback, LAN and link-local targets.
         """
         return self._request(
             "GET",
@@ -137,6 +139,7 @@ class SafeHTTPClient:
             auth=auth,
             expected_content_type=expected_content_type,
             follow_redirects=follow_redirects,
+            strict_egress=strict_egress,
         )
 
     def post(
@@ -156,6 +159,7 @@ class SafeHTTPClient:
         retryable_statuses: frozenset[int] | None = None,
         retry_transport_error: Callable[[Exception], bool] | None = None,
         on_event: Callable[[str], None] | None = None,
+        strict_egress: bool = False,
     ) -> requests.Response:
         """Perform an SSRF-checked POST; no retries unless ``retry=True``.
 
@@ -184,6 +188,7 @@ class SafeHTTPClient:
             retryable_statuses=retryable_statuses,
             retry_transport_error=retry_transport_error,
             on_event=on_event,
+            strict_egress=strict_egress,
         )
 
     def put(
@@ -272,6 +277,7 @@ class SafeHTTPClient:
         retry_transport_error: Callable[[Exception], bool] | None = None,
         on_event: Callable[[str], None] | None = None,
         follow_redirects: bool = False,
+        strict_egress: bool = False,
     ) -> requests.Response:
         """Dispatch a single HTTP call with all the safety machinery.
 
@@ -293,6 +299,9 @@ class SafeHTTPClient:
                 redirects to http(s) URLs that pass the SSRF guard, never
                 from https down to http. Credentials and caller headers are
                 sent only to the origin they were meant for.
+            strict_egress: When ``True``, the first URL and every redirect hop
+                must also pass the guard's strict mode (no loopback, LAN or
+                link-local targets).
         """
         ensure_hook_installed()
         url = self._resolve_url(path_or_url)
@@ -316,6 +325,7 @@ class SafeHTTPClient:
                     retry_transport_error=retry_transport_error,
                     on_event=on_event,
                     follow_redirects=follow_redirects,
+                    strict_egress=strict_egress,
                 )
             except _Redirect as redirect:
                 if hops == _MAX_REDIRECTS:
@@ -360,11 +370,12 @@ class SafeHTTPClient:
         retry_transport_error: Callable[[Exception], bool] | None,
         on_event: Callable[[str], None] | None,
         follow_redirects: bool,
+        strict_egress: bool,
     ) -> requests.Response:
         """One hop of ``_request``: SSRF check, dispatch with retries, capped read."""
         # SSRF re-validation on every call (re-resolves DNS — the rebind defence).
         safe, hostname, pinned_ips = _resolve_outbound(
-            resolve_safe_outbound_url, url, self._allowed_hosts
+            resolve_safe_outbound_url, url, self._allowed_hosts, strict_egress
         )
         if not safe:
             raise SafeHTTPError(
@@ -402,7 +413,10 @@ class SafeHTTPClient:
         def _make_error(*, status_code: int, body_snippet: str, url: str) -> SafeHTTPError:
             if status_code == 429:
                 return SafeHTTPRateLimited(
-                    status_code, body_snippet, url, _retry_after_seconds(last_retry_after[0])
+                    status_code,
+                    body_snippet,
+                    url,
+                    _retry_after_seconds(last_retry_after[0], cap=None),
                 )
             return SafeHTTPError(status_code, body_snippet, url)
 

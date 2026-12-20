@@ -54,8 +54,8 @@ class SafeHTTPError(Exception):
 class SafeHTTPRateLimited(SafeHTTPError):
     """A 429 answer that outlasted the client's retries (or came with none allowed).
 
-    ``retry_after`` is the server's ``Retry-After`` in seconds (delta-seconds or HTTP-date;
-    values over a minute are capped at 60), or ``None`` when absent or unparseable.
+    ``retry_after`` is the server's ``Retry-After`` in seconds (delta-seconds or HTTP-date),
+    as the server sent it and not capped, or ``None`` when absent or unparseable.
     """
 
     def __init__(

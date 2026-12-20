@@ -105,12 +105,14 @@ def failures_expected(when: Callable[[], bool]) -> Iterator[None]:
         _expected.when = before
 
 
-def _retry_after_seconds(value: str | None) -> float | None:
+def _retry_after_seconds(
+    value: str | None, cap: float | None = _RETRY_AFTER_MAX_SECONDS
+) -> float | None:
     """Parse a ``Retry-After`` header value into a delay in seconds.
 
     Accepts both the integer-seconds form (``"30"``) and the HTTP-date form
     (RFC 7231 §7.1.1.1).  Returns the delay capped to
-    ``_RETRY_AFTER_MAX_SECONDS``.  Returns ``None`` for missing or
+    *cap* (``_RETRY_AFTER_MAX_SECONDS`` by default; ``None`` leaves it uncapped).  Returns ``None`` for missing or
     unparseable values, including ``nan``; ``inf`` is capped like any large value.
     """
     if not value:
@@ -125,7 +127,7 @@ def _retry_after_seconds(value: str | None) -> float | None:
             return None
         if seconds < 0:
             return 0.0
-        return min(seconds, _RETRY_AFTER_MAX_SECONDS)
+        return seconds if cap is None else min(seconds, cap)
     except (TypeError, ValueError):
         pass  # not a delta-seconds value — fall through to the HTTP-date form
     # HTTP-date form.
@@ -140,7 +142,7 @@ def _retry_after_seconds(value: str | None) -> float | None:
     delta = (target - now).total_seconds()
     if delta <= 0:
         return 0.0
-    return min(delta, _RETRY_AFTER_MAX_SECONDS)
+    return delta if cap is None else min(delta, cap)
 
 
 def _snippet(body: bytes) -> str:
