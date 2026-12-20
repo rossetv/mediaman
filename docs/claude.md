@@ -17,8 +17,6 @@ On the web, [claude.ai](https://claude.ai):
 3. Sign in to mediaman when asked.
 4. Press **Allow** on the page that asks "Allow Claude to use your library?".
 
-The Claude app on iOS takes the same steps. Anthropic's help page does not say whether a connector added on the web shows up in the iOS app, so add it where you want to use it.
-
 Claude's menus move between releases; [Anthropic's guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) has the current ones.
 
 ## What Claude can do
@@ -34,7 +32,8 @@ Claude acts as you, with your role, and never more than the web pages allow.
 | Play, pause, resume, stop, next on your paired TVs | yes | yes |
 | Everyone's history | | yes |
 | Cancel or retry a download | | yes |
-| Filter the library, keep for 7, 30 or 90 days, keep forever, delete, get a fresh copy | | yes |
+| Filter the library, keep for 7, 30 or 90 days, keep forever, delete | | yes |
+| Get a fresh copy of a removed title | a film taken out to make room | anything removed |
 
 Settings, users and library scans are not offered to anyone.
 
@@ -42,4 +41,4 @@ Delete, cancel and keep forever are two steps: Claude shows what would change an
 
 ## Disconnect
 
-Profile → Connected apps → **Revoke**. It stops at the next call. Changing your password or signing out everywhere ends every connection too.
+Profile → Connected apps → **Revoke**, then confirm with your password. It stops at the next call; Claude has to ask you to sign in again. Changing your password or signing out everywhere ends every connection too.
