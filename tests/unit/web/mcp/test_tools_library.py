@@ -547,6 +547,21 @@ def test_a_yes_to_plex_not_saying_deletes_the_titles_it_was_given_for(conn, admi
     assert done.structured_content["deleted"] == ["m1", "m2"]
 
 
+def test_a_yes_given_while_plex_could_not_say_covers_a_title_found_playing_at_confirm(conn, admin):
+    radarr = _films(conn, 2)
+    with patch.object(
+        deletion, "playing_now", return_value=PlayingNow(frozenset(), frozenset(), False)
+    ):
+        code = _delete(conn, radarr, items=["m1", "m2"], even_if_playing=True).structured_content[
+            "code"
+        ]
+
+    with _playing("m1"):
+        done = _delete(conn, radarr, code=code)
+
+    assert done.structured_content["deleted"] == ["m1", "m2"]
+
+
 def test_a_plex_that_stops_answering_after_the_preview_refuses_and_keeps_the_code(conn, admin):
     radarr = _films(conn, 1)
     code = _delete(conn, radarr, items=["m1"]).structured_content["code"]
