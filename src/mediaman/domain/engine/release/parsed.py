@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from mediaman.domain.engine.release.language import parse_languages, tags_start
+from mediaman.domain.engine.release.language import parse_languages
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, parse_movie
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.quality import Kind, Quality, Revision
@@ -57,9 +57,6 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
     movie = None if kind == "tv" else parse_movie(name)
     parsed = series or movie
     title = parsed.title if parsed and not parsed.unparsed else ""
-    start = _title_end(name, title)
-    if series and not series.unparsed:
-        start = tags_start(name, start)
     common = {
         "name": name,
         "kind": kind,
@@ -67,6 +64,6 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
         "revision": quality.revision,
         "hdr": quality.hdr,
         "dolby_vision": quality.dolby_vision,
-        "languages": parse_languages(name, start),
+        "languages": parse_languages(name, _title_end(name, title)),
     }
     return ParsedRelease(**common, series=series, movie=movie)  # type: ignore[arg-type]

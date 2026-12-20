@@ -28,28 +28,3 @@ def test_an_unparsed_name_is_scanned_whole():
     parsed = parse_release("0123456789abcdef0123456789abcdef.FRENCH", "movie")
     assert parsed.unparsed
     assert parsed.languages == ["fr"]
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "Quiet.Orchard.S01E05.French.Toast.1080p.WEB-DL-GRP",
-        "Quiet.Orchard.S01E05.Spa.Day.720p.HDTV.x264-GRP",
-        "Quiet.Orchard.S01E05.Dan.1080p.WEB-DL-GRP",
-    ],
-)
-def test_a_language_word_in_the_episode_title_is_not_a_language_tag(name):
-    assert parse_release(name, "tv").languages == ["unknown"]
-
-
-@pytest.mark.parametrize(
-    ("name", "languages"),
-    [
-        ("Quiet.Orchard.S01E05.FRENCH.1080p.WEB-DL-GRP", ["fr"]),
-        ("Quiet.Orchard.S01E05.Toast.Day.1080p.WEB-DL.GERMAN-GRP", ["de"]),
-        ("Quiet.Orchard.S01E05.1080p.WEB-DL.ITALIAN-GRP", ["it"]),
-        ("Quiet.Orchard.S01E05.SPANISH", ["es"]),
-    ],
-)
-def test_a_language_tag_after_the_episode_marker_or_the_quality_is_read(name, languages):
-    assert parse_release(name, "tv").languages == languages
