@@ -17,7 +17,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabUnsupportedSearchError,
     SearchKind,
 )
-from mediaman.platform.http.client import SafeHTTPRateLimited
+from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited
 
 FIX = Path(__file__).parent / "fixtures"
 KEY = "sekrit-key-123"
@@ -217,3 +217,59 @@ def test_fetch_nzb_surfaces_error_xml() -> None:
     c, _ = _client('<error code="101" description="Account suspended"/>')
     with pytest.raises(NewznabCredentialsError):
         c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+
+
+def _http_failing(exc: Exception) -> NewznabClient:
+    http = MagicMock()
+    http.get.side_effect = exc
+    return NewznabClient(NewznabConfig("https://x.example.invalid", KEY, "X", 1), http=http)
+
+
+def test_fetch_nzb_uses_strict_egress_but_the_configured_host_does_not() -> None:
+    nzb = b"<nzb></nzb>"
+    c, http = _client(_fix("caps.xml"), nzb)
+    c.caps()
+    assert not http.get.call_args.kwargs.get("strict_egress")
+    c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+    assert http.get.call_args.kwargs["strict_egress"] is True
+
+
+def test_every_call_is_a_single_attempt() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"), b"<nzb></nzb>")
+    c.search(SearchKind.TV, ids={"tvdbid": 1})
+    c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+    assert [call.kwargs["retry"] for call in http.get.call_args_list] == [False] * 3
+
+
+def test_http_401_with_error_xml_is_a_credentials_error() -> None:
+    body = '<error code="100" description="Incorrect user credentials"/>'
+    c = _http_failing(SafeHTTPError(401, body, "https://x.example.invalid/api"))
+    with pytest.raises(NewznabCredentialsError):
+        c.caps()
+    with pytest.raises(NewznabCredentialsError):
+        c.fetch_nzb("https://x.example.invalid/getnzb/a.nzb")
+
+
+def test_http_error_without_error_xml_is_an_indexer_error() -> None:
+    c = _http_failing(
+        SafeHTTPError(502, "<html>Bad gateway</html>", "https://x.example.invalid/api")
+    )
+    with pytest.raises(NewznabIndexerError) as e:
+        c.caps()
+    assert not isinstance(e.value, NewznabCredentialsError)
+
+
+def test_http_error_with_other_error_xml_keeps_its_code() -> None:
+    body = '<error code="500" description="Request limit reached"/>'
+    c = _http_failing(SafeHTTPError(503, body, "https://x.example.invalid/api"))
+    with pytest.raises(NewznabIndexerError) as e:
+        c.caps()
+    assert e.value.code == 500
+
+
+def test_an_empty_api_key_does_not_blank_the_description() -> None:
+    http = MagicMock()
+    http.get.side_effect = [_resp('<error code="500" description="Request limit"/>')]
+    cfg = NewznabConfig("https://x.example.invalid", "", "X", 1)
+    with pytest.raises(NewznabIndexerError, match="Request limit"):
+        NewznabClient(cfg, http=http).caps()

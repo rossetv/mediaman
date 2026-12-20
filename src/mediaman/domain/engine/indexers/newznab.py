@@ -13,16 +13,20 @@ Nothing here logs the api key or puts it in an exception message.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from enum import Enum
+from typing import Any
 from xml.etree.ElementTree import Element, ParseError
 
+import requests
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as SafeET
 
-from mediaman.platform.http import SafeHTTPClient
+from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+from mediaman.platform.http.client import SafeHTTPRateLimited
 
 #: Largest NZB read; a very large release is still well under this.
 _NZB_MAX_BYTES = 50 * 1024 * 1024
@@ -194,7 +198,11 @@ class NewznabClient:
         return sorted(items, key=lambda i: i.pubdate or epoch, reverse=True)
 
     def fetch_nzb(self, url: str) -> bytes:
-        body = self._http.get(url, max_bytes=_NZB_MAX_BYTES, follow_redirects=True).content
+        # The link comes from the indexer's own answer, so it and its redirects may not
+        # point at this host's loopback or LAN.
+        body = self._get(
+            url, max_bytes=_NZB_MAX_BYTES, follow_redirects=True, strict_egress=True
+        ).content
         head = body[:_NZB_SNIFF_BYTES]
         if b"<nzb" in head.lower():
             return body
@@ -229,18 +237,36 @@ class NewznabClient:
         return [self._parse_item(el) for el in root.iter("item")]
 
     def _get_xml(self, params: dict[str, str]) -> Element:
-        resp = self._http.get(
-            self._config.api_path, params={**params, "apikey": self._config.api_key}
-        )
+        resp = self._get(self._config.api_path, params={**params, "apikey": self._config.api_key})
         root = _parse_xml(resp.content)
         self._raise_if_error(root)
         return root
+
+    def _get(self, path_or_url: str, **kwargs: Any) -> requests.Response:
+        """One attempt, so a 429 or a timeout surfaces at once; an HTTP error that carries
+        Newznab error XML raises the typed error, any other is an indexer error. A 429 is
+        left as ``SafeHTTPRateLimited``."""
+        try:
+            return self._http.get(path_or_url, retry=False, **kwargs)
+        except SafeHTTPRateLimited:
+            raise
+        except SafeHTTPError as exc:
+            root = None
+            with contextlib.suppress(NewznabIndexerError):
+                root = _parse_xml(exc.body_snippet.encode())
+            if root is not None:
+                self._raise_if_error(root)
+            raise NewznabIndexerError(
+                f"{self._config.name}: HTTP {exc.status_code} from the indexer", exc.status_code
+            ) from None
 
     def _raise_if_error(self, root: Element) -> None:
         if root.tag != "error":
             return
         code = _int(root.get("code"))
-        desc = (root.get("description") or "").replace(self._config.api_key, "***")
+        desc = root.get("description") or ""
+        if self._config.api_key:
+            desc = desc.replace(self._config.api_key, "***")
         message = f"{self._config.name}: indexer error {code}: {desc}"
         if code is not None and 100 <= code <= 199:
             raise NewznabCredentialsError(message)
