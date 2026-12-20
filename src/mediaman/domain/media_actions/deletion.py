@@ -541,6 +541,7 @@ def _finalise_delete(
     media_id: str,
     intent_id: int,
     username: str,
+    via: str = "web",
 ) -> None:
     """Cleanup transaction: audit, deleted-media identity, scheduled_actions prune, row drop
     and the delete intent's completion, wrapped in BEGIN IMMEDIATE so a SQLite failure rolls
@@ -549,6 +550,8 @@ def _finalise_delete(
     title = snapshot.title
     rk = snapshot.plex_rating_key or ""
     detail = f"Deleted '{title}' by {username}"
+    if via != "web":
+        detail += f" via {via}"
     if rk:
         detail += f" [rk:{rk}]"
     finalise_delete_in_tx(
@@ -937,7 +940,9 @@ def _delete_all(
             outcome.deleted = list(deleted)
             raise outcome
         _confirm_delete_intent(conn, intent_id)
-        _finalise_delete(snapshot, conn=conn, media_id=each, intent_id=intent_id, username=username)
+        _finalise_delete(
+            snapshot, conn=conn, media_id=each, intent_id=intent_id, username=username, via=via
+        )
         deleted.append(each)
     if len(deleted) > 1:
         outcome = f"{len(deleted)} seasons of {found[0][1].title} deleted through Sonarr"

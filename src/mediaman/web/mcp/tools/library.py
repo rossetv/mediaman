@@ -1,1 +1,404 @@
-"""Tools for the library."""
+"""Tools for the library: browse it, list it with filters, keep, delete and get a fresh copy."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from datetime import date
+from typing import Annotated, Any, Literal
+
+from mcp_types import CallToolResult
+from pydantic import Field
+
+from mediaman.config import Config, load_config
+from mediaman.domain.auth.oauth import store
+from mediaman.domain.library import browse, personal
+from mediaman.domain.media_actions import deletion
+from mediaman.domain.media_actions import requests as media_requests
+from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused
+from mediaman.domain.media_actions.keep import KeepRefused, keep_item
+from mediaman.platform.db import get_db
+from mediaman.shared.format import format_bytes
+from mediaman.web.mcp import confirm
+from mediaman.web.mcp.auth import configured_base
+from mediaman.web.mcp.caller import McpCaller, current_caller
+from mediaman.web.mcp.registry import ok, refusal, tool
+from mediaman.web.repository.kept import fetch_keep, fetch_seasons_for_show
+from mediaman.web.repository.library_query import VALID_SORTS, VALID_TYPES
+from mediaman.web.routes._ids import ID_MAX, TMDB_ID_MAX
+
+_DELETE = "delete"
+_KEEP_FOREVER = "keep_forever"
+_MAX_ITEMS = deletion.MAX_SEASONS + 1
+
+
+def _via() -> str:
+    return f"Claude ({current_caller().client_name})"
+
+
+def _config() -> Config:
+    return load_config()
+
+
+def _digest(*parts: object) -> str:
+    return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
+
+
+def _reauth_link(caller: McpCaller) -> str:
+    return f"{configured_base()}/oauth/reauth?c={caller.public_id}"
+
+
+def _reauth_needed(caller: McpCaller) -> CallToolResult:
+    return refusal(
+        "Re-enter your password at this link to let Claude delete more today, then ask me "
+        f"again: {_reauth_link(caller)}"
+    )
+
+
+def _delete_refusal(refused: DeleteRefused) -> CallToolResult:
+    if refused.error == "reauth_required":
+        return _reauth_needed(current_caller())
+    if refused.error == "forbidden" and refused.message is None:
+        return refusal(
+            "No such title in the library. Use the item ids from library_list, "
+            "and for a show its season ids."
+        )
+    text = refused.message or "That could not be deleted."
+    if refused.deleted:
+        text += f" Already deleted before it stopped: {', '.join(refused.deleted)}."
+    return refusal(text)
+
+
+@tool(role="any", twin="GET /api/watch/library/{kind}/row", read_only=True)
+def watch_library(
+    q: Annotated[str, Field(max_length=200)] = "",
+    kind: Literal["movie", "show"] | None = None,
+    page: int = 1,
+) -> CallToolResult:
+    """Browse or search what is in the library, as the Watch page shows it. Use it for "what
+    movies do we have", "is Adventure Time in the library" or "show me what was added lately".
+    Newest first, or best name match first when q is given; kind narrows to movies or shows.
+    40 titles a page; next_page says whether there are more."""
+    caller = current_caller()
+    try:
+        found = browse.watch_library(
+            get_db(), _config(), user=caller.username, q=q or None, kind=kind, page=page
+        )
+    except browse.BrowseError as exc:
+        return refusal(exc.message or "That search could not be run. Check kind and page.")
+    rows: list[dict[str, Any]] = found["items"]  # type: ignore[assignment]
+    items = [{k: v for k, v in row.items() if k != "poster_url"} for row in rows]
+    total = int(found["total"])  # type: ignore[call-overload]
+    more = page * browse.LIBRARY_PAGE_SIZE < total
+    return ok(
+        f"{total} titles in the library" + (f", page {page}" if total else ""),
+        {"items": items, "total": total, "page": page, "next_page": page + 1 if more else None},
+    )
+
+
+def _years(conn: sqlite3.Connection, ids: list[str]) -> dict[str, int | None]:
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    rows = conn.execute(f"SELECT id, year FROM media_items WHERE id IN ({marks})", ids)
+    return {row["id"]: row["year"] for row in rows}
+
+
+def _seasons_of(conn: sqlite3.Connection, row: dict[str, Any]) -> list[dict[str, Any]]:
+    key = row.get("show_rating_key") or row.get("show_title_raw") or ""
+    return [
+        {
+            "item": s.id,
+            "season": s.season_number,
+            "size_bytes": s.file_size_bytes,
+            "kept": s.kept,
+        }
+        for s in fetch_seasons_for_show(conn, str(key))
+    ]
+
+
+def _day(value: str | None, name: str) -> str | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value[:10]).isoformat()
+    except ValueError:
+        raise ValueError(f"{name} must be a date such as 2024-01-31") from None
+
+
+@tool(role="admin", twin="GET /api/library", read_only=True)
+def library_list(
+    q: Annotated[str, Field(max_length=200)] = "",
+    kind: Literal["movie", "tv", "anime", "kept"] | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    min_gb: Annotated[float | None, Field(ge=0)] = None,
+    max_gb: Annotated[float | None, Field(ge=0)] = None,
+    added_after: str | None = None,
+    added_before: str | None = None,
+    sort: str = "added_desc",
+    page: int = 1,
+    per_page: int = 25,
+) -> CallToolResult:
+    """List the library with filters, as the Library page does (admin). Use it for "clean up
+    the library", "what are the biggest films" or "what did we add before 2020 that nobody
+    watched". Filters: kind, year_from/year_to, min_gb/max_gb (size), added_after/added_before
+    (dates such as 2024-01-31), q for words in the name. sort is one of added_desc, added_asc,
+    name_asc, name_desc, size_desc, size_asc, watched_desc, watched_asc. Each title carries the
+    item id that keep and delete take; for a show, item ids are those of its seasons."""
+    caller = current_caller()
+    if sort not in VALID_SORTS:
+        return refusal(f"sort must be one of {', '.join(sorted(VALID_SORTS))}.")
+    if kind is not None and kind not in VALID_TYPES:
+        return refusal(f"kind must be one of {', '.join(sorted(VALID_TYPES))}.")
+    try:
+        after, before = _day(added_after, "added_after"), _day(added_before, "added_before")
+    except ValueError as exc:
+        return refusal(str(exc))
+    per_page = max(1, min(per_page, 100))
+    conn = get_db()
+    try:
+        rows, total = personal.admin_library(
+            conn,
+            role=caller.role,
+            q=q,
+            kind=kind or "",
+            year_from=year_from,
+            year_to=year_to,
+            min_bytes=None if min_gb is None else int(min_gb * 1024**3),
+            max_bytes=None if max_gb is None else int(max_gb * 1024**3),
+            added_after=after,
+            added_before=before,
+            sort=sort,
+            page=max(1, page),
+            per_page=per_page,
+        )
+    except personal.NotAllowed:
+        return refusal()
+    years = _years(conn, [str(r["id"]) for r in rows])
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        item: dict[str, Any] = {
+            "item": row["id"],
+            "kind": row["media_type"],
+            "title": row["show_title_raw"] if row["is_tv"] else row["title"],
+            "year": years.get(str(row["id"])),
+            "size_bytes": row["file_size_bytes"],
+            "size": row["file_size"],
+            "added": row["added_at"],
+            "last_watched": row["last_watched"],
+            "kept": bool(row["protected"]) or bool(row["show_kept"]),
+            "keep": row["protection_label"] or None,
+        }
+        if row["is_tv"]:
+            item["seasons"] = _seasons_of(conn, row)
+        items.append(item)
+    page = max(1, page)
+    more = page * per_page < total
+    return ok(
+        f"{total} titles match" + (f", page {page}" if total else ""),
+        {"items": items, "total": total, "page": page, "next_page": page + 1 if more else None},
+    )
+
+
+def _title_of(conn: sqlite3.Connection, item: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT title, show_title, year, media_type, season_number FROM media_items WHERE id = ?",
+        (item,),
+    ).fetchone()
+    if row is None:
+        return None
+    is_season = row["media_type"] != "movie"
+    shown: dict[str, Any] = {
+        "item": item,
+        "kind": "show" if is_season else "movie",
+        "title": (row["show_title"] if is_season and row["show_title"] else row["title"]),
+        "year": row["year"],
+    }
+    if is_season and row["season_number"] is not None:
+        shown["season"] = row["season_number"]
+    return shown
+
+
+def _keep_state(conn: sqlite3.Connection, item: str) -> str:
+    current = fetch_keep(conn, item)
+    return _digest(item, current.action, current.execute_at) if current else _digest(item, None)
+
+
+@tool(role="admin", twin="POST /api/media/{media_id}/keep")
+def keep(
+    item: Annotated[str, Field(min_length=1, max_length=128)],
+    duration: Literal["7 days", "30 days", "90 days", "forever"],
+    code: Annotated[str | None, Field(max_length=64)] = None,
+) -> CallToolResult:
+    """Keep a title so it is never cleaned up, for 7 days, 30 days, 90 days or forever (admin).
+    Use it for "keep this" or "don't delete that". item is the id from library_list. Keeping for
+    7, 30 or 90 days happens at once. Keeping forever takes two calls: the first returns a
+    preview and a code; show it to the user, get a clear yes in the chat, then call again with
+    the same item and duration and that code."""
+    caller = current_caller()
+    conn = get_db()
+    shown = _title_of(conn, item)
+    if shown is None:
+        return refusal("No such title in the library. Use an item id from library_list.")
+    name = f"{shown['title']}" + (f" season {shown['season']}" if "season" in shown else "")
+    try:
+        if duration == "forever":
+            state = _keep_state(conn, item)
+            if code is None:
+                new_code = confirm.preview(_KEEP_FOREVER, {"item": item}, state, conn=conn)
+                return ok(
+                    f"Keep {name} forever? Get a clear yes from the user, then call again "
+                    "with this code.",
+                    {"preview": shown, "duration": duration, "code": new_code},
+                )
+            pending = confirm.confirm(_KEEP_FOREVER, code, conn=conn)
+            if pending.payload.get("item") != item or pending.digest != state:
+                return refusal("That title has changed since the preview. Preview it again.")
+            pending.take()
+        done = keep_item(conn, item, duration, user=caller.username, role=caller.role, via=_via())
+    except KeepRefused as refused:
+        return refusal(refused.message)
+    note = (
+        " It was already being deleted, so its files may be gone." if done.deletion_running else ""
+    )
+    return ok(
+        f"Kept {name} for {duration}.{note}",
+        {"item": shown, "duration": duration, "ends": done.execute_at},
+    )
+
+
+def _delete_preview(
+    conn: sqlite3.Connection, caller: McpCaller, ids: list[str]
+) -> deletion.DeletePreview:
+    return deletion.delete_preview(
+        conn,
+        ids,
+        [],
+        user=caller.username,
+        role=caller.role,
+        reauthed=store.reauth_open(conn, caller.user_id, caller.public_id),
+        secret_key=_config().secret_key,
+        per_user=True,
+        batch=True,
+    )
+
+
+@tool(role="admin", twin="POST /api/media/{media_id}/delete", destructive=True)
+def delete(
+    items: Annotated[list[str] | None, Field(max_length=_MAX_ITEMS)] = None,
+    even_if_playing: bool = False,
+    code: Annotated[str | None, Field(max_length=64)] = None,
+) -> CallToolResult:
+    """Delete titles from the library and free their space (admin). Use it for "delete this",
+    "clean up the library" or "get rid of those". Takes two calls. First call with items, the
+    item ids from library_list (a movie's id, or the ids of the seasons of a show to delete): it
+    deletes nothing and returns exactly what would go, the space freed and a code. Show that to
+    the user and get a clear yes in the chat, then call again with only that code. A kept title
+    is never deleted. A title playing now is deleted only if the user says so: preview again with
+    even_if_playing true. Past 3 titles a day the user must re-enter their password at a link
+    this tool gives."""
+    caller = current_caller()
+    conn = get_db()
+    try:
+        if code is None:
+            return _preview_delete(conn, caller, items or [], even_if_playing)
+        return _confirm_delete(conn, caller, code)
+    except DeleteRefused as refused:
+        return _delete_refusal(refused)
+
+
+def _preview_delete(
+    conn: sqlite3.Connection, caller: McpCaller, items: list[str], even_if_playing: bool
+) -> CallToolResult:
+    if not items:
+        return refusal("Say which titles to delete: item ids from library_list.")
+    ids = list(dict.fromkeys(items))
+    preview = _delete_preview(conn, caller, ids)
+    data: dict[str, Any] = {
+        "items": list(preview.ids),
+        "titles": preview.titles,
+        "space_freed_bytes": preview.bytes_freed,
+        "space_freed": format_bytes(preview.bytes_freed),
+        "kept": preview.kept,
+        "playing_now": preview.playing_now,
+        "plex_unreadable": preview.plex_unreadable,
+        "deletion_running": preview.deletion_running,
+        "deletes_left_today": preview.allowance_left,
+    }
+    if preview.kept:
+        return ok("Not deleted: a title here is kept. Remove its keep first.", data)
+    if preview.deletion_running:
+        return ok("Not deleted: one of these is already being deleted.", data)
+    if (preview.playing_now or preview.plex_unreadable) and not even_if_playing:
+        why = "is playing now" if preview.playing_now else "may be playing (Plex could not say)"
+        return ok(
+            f"A title here {why}. Ask the user whether to delete it anyway, then preview "
+            "again with even_if_playing true.",
+            data,
+        )
+    new_code = confirm.preview(
+        _DELETE,
+        {"ids": list(preview.ids), "even_if_playing": even_if_playing},
+        preview.digest,
+        conn=conn,
+    )
+    count = len(preview.titles)
+    return ok(
+        f"Delete {count} title{'s' if count != 1 else ''}, freeing "
+        f"{format_bytes(preview.bytes_freed)}? Get a clear yes from the user, then call again "
+        "with this code.",
+        {**data, "code": new_code},
+    )
+
+
+def _confirm_delete(conn: sqlite3.Connection, caller: McpCaller, code: str) -> CallToolResult:
+    pending = confirm.confirm(_DELETE, code, conn=conn)
+    ids = [str(each) for each in pending.payload["ids"]]
+    # A refusal here, for a password or a changed state, leaves the code unspent.
+    again = _delete_preview(conn, caller, ids)
+    if again.digest != pending.digest:
+        return refusal("That has changed since the preview. Preview it again.")
+    pending.take()
+    result = deletion.delete_confirm(
+        conn,
+        DeletePlan(ids=tuple(ids), digest=pending.digest),
+        user=caller.username,
+        role=caller.role,
+        via=_via(),
+        reauthed=store.reauth_open(conn, caller.user_id, caller.public_id),
+        even_if_playing=bool(pending.payload.get("even_if_playing")),
+        secret_key=_config().secret_key,
+        per_user=True,
+        batch=True,
+    )
+    return ok(result.message, {"deleted": result.ids})
+
+
+@tool(role="any", twin="POST /api/media/redownload")
+def fresh_copy(
+    title: Annotated[str, Field(min_length=1, max_length=256)],
+    tmdb_id: Annotated[int | None, Field(ge=1, le=TMDB_ID_MAX)] = None,
+    tvdb_id: Annotated[int | None, Field(ge=1, le=ID_MAX)] = None,
+    season_number: Annotated[int | None, Field(ge=0, le=10000)] = None,
+) -> CallToolResult:
+    """Get a fresh copy of a title that was removed, downloading it again. Use it for "bring
+    back that film" or "get that season again". A movie takes its tmdb_id; a season takes the
+    show's tvdb_id and the season_number. An admin may do this for anything removed; anyone else
+    only for a film that was taken out to make room. The file there now stays until the new one
+    is in."""
+    caller = current_caller()
+    result = media_requests.redownload(
+        get_db(),
+        media_requests.ItemRef(
+            title=title, tmdb_id=tmdb_id, tvdb_id=tvdb_id, season_number=season_number
+        ),
+        user=caller.username,
+        role=caller.role,
+        via=_via(),
+        secret_key=_config().secret_key,
+    )
+    if result.ok:
+        return ok(result.message, {"title": title, "tmdb_id": tmdb_id, "tvdb_id": tvdb_id})
+    return refusal(result.message)
