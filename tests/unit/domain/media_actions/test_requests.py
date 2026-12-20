@@ -59,9 +59,12 @@ def test_adding_a_movie_asks_radarr_and_records_it_for_the_person(conn, users):
     radarr.add_movie.assert_called_once_with(27205, "Inception")
     audit = conn.execute("SELECT detail, actor FROM audit_log WHERE action='downloaded'").fetchone()
     assert "Inception" in audit[0] and "via claude" in audit[0] and audit[1] == "boss"
-    assert conn.execute(
-        "SELECT COUNT(*) FROM user_download_requests WHERE media_type='movie' AND tmdb_id=27205"
-    ).fetchone()[0] == 1
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM user_download_requests WHERE media_type='movie' AND tmdb_id=27205"
+        ).fetchone()[0]
+        == 1
+    )
 
 
 def test_a_title_the_service_holds_is_already_there_and_nothing_is_added(conn, users):
@@ -73,6 +76,7 @@ def test_a_title_the_service_holds_is_already_there_and_nothing_is_added(conn, u
     assert (result.outcome, result.ok, result.status) == ("already_there", False, 409)
     radarr.add_movie.assert_not_called()
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
 
 
 def test_the_same_ask_twice_at_once_is_already_requested(conn, users):
@@ -113,7 +117,7 @@ def test_adding_with_no_radarr_set_up_says_so(conn, users):
 
 def test_a_show_is_added_with_only_the_seasons_picked(conn, users):
     sonarr = MagicMock()
-    sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 136315, "tvdbId": 999}
+    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 136315, "tvdbId": 999}]
     sonarr.get_series_by_tvdb.return_value = None
     with patch(_SONARR, return_value=sonarr):
         result = _add(
@@ -131,7 +135,7 @@ def test_a_show_is_added_with_only_the_seasons_picked(conn, users):
 
 def test_a_show_whose_tmdb_id_sonarr_does_not_match_is_not_added(conn, users):
     sonarr = MagicMock()
-    sonarr.lookup_series_by_tmdb.return_value = {"tmdbId": 11111, "tvdbId": 999}
+    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 11111, "tvdbId": 999}]
     with patch(_SONARR, return_value=sonarr):
         result = _add(conn, kind="tv", tmdb_id=136315, title="Severance")
 
@@ -202,9 +206,10 @@ def test_an_admin_brings_back_a_season_and_it_is_recorded_as_theirs(conn, users)
 
     assert result.ok
     sonarr.remonitor_season.assert_called_once_with(3, 2)
-    assert conn.execute(
-        "SELECT COUNT(*) FROM user_download_requests WHERE tmdb_id=555"
-    ).fetchone()[0] == 1
+    assert (
+        conn.execute("SELECT COUNT(*) FROM user_download_requests WHERE tmdb_id=555").fetchone()[0]
+        == 1
+    )
 
 
 def test_a_fresh_copy_with_no_title_is_refused_before_anything_is_asked(conn, users):

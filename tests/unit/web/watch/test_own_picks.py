@@ -26,6 +26,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.catalog import _arr, _discover, _library
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.media_actions import requests as requests_service
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso, now_utc
@@ -33,7 +34,6 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import ratings
 from mediaman.web.repository.recommended import POOL, group_into_batches
 from mediaman.web.routes import recommended
-from mediaman.web.routes.recommended import api as recommended_api_module
 from mediaman.web.routes.recommended import own
 from mediaman.web.routes.watch import catalog_api, recommended_api
 from tests.helpers import factories
@@ -47,7 +47,7 @@ DAY = "2099-01-02"
 @pytest.fixture
 def arr(monkeypatch):
     fake = FakeArr()
-    for module in (_arr.arr_build, recommended_api_module):
+    for module in (_arr.arr_build, requests_service):
         monkeypatch.setattr(module, "build_radarr_from_db", lambda *_a: fake)
         monkeypatch.setattr(module, "build_sonarr_from_db", lambda *_a: fake)
     return fake
