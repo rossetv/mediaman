@@ -18,9 +18,11 @@ from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 
 logger = logging.getLogger(__name__)
 
-# Module-level: a per-request limiter would forget what it counted.
-_IP_LIMITER = RateLimiter(max_attempts=2000, window_seconds=60, key="ip")
-_CONNECTION_LIMITER = RateLimiter(max_attempts=120, window_seconds=60, key="actor")
+# Module-level: a per-request limiter would forget what it counted. A tool call is about three
+# HTTP requests, and Claude's servers share few addresses, so the address cap sits well above
+# the per-connection one.
+_IP_LIMITER = RateLimiter(max_attempts=6000, window_seconds=60, key="ip")
+_CONNECTION_LIMITER = RateLimiter(max_attempts=600, window_seconds=60, key="actor")
 
 _TOKEN_MAX = 512
 
@@ -118,8 +120,17 @@ class BearerWrapper:
 
 
 def _too_many(limiter: RateLimiter, key: str) -> JSONResponse:
+    """A 429 whose body is a JSON-RPC error, so the client can show its message."""
+    wait = limiter.retry_after(key)
     return JSONResponse(
-        {"error": "rate_limited"},
+        {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {
+                "code": -32000,
+                "message": f"Too many requests. Try again in {wait} seconds.",
+            },
+        },
         status_code=429,
-        headers={"Retry-After": str(limiter.retry_after(key))},
+        headers={"Retry-After": str(wait)},
     )

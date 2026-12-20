@@ -10,6 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.oauth import store
+from mediaman.platform.rate_limit.limiters import RateLimiter
+from mediaman.web.mcp import auth as auth_module
 from mediaman.web.mcp import registry, server
 from mediaman.web.mcp.caller import current_caller
 from tests.unit.web.mcp.conftest import BASE, connect
@@ -188,3 +190,33 @@ def test_a_session_manager_that_will_not_start_turns_off_only_mcp(conn, stubs, m
 def test_before_the_session_manager_runs_mcp_answers_503(conn, stubs):
     with TestClient(_app(start=False), base_url=BASE) as client:
         assert _rpc(client, connect(conn, "alice"), "tools/list").status_code == 503
+
+
+def test_a_connection_over_its_limit_gets_a_readable_429_with_retry_after(conn, stubs, monkeypatch):
+    monkeypatch.setattr(
+        auth_module,
+        "_CONNECTION_LIMITER",
+        RateLimiter(max_attempts=2, window_seconds=60, key="actor"),
+    )
+    with TestClient(_app(), base_url=BASE) as client:
+        token = connect(conn, "alice")
+        statuses = [_rpc(client, token, "tools/list").status_code for _ in range(2)]
+        limited = _rpc(client, token, "tools/list")
+    assert statuses == [200, 200]
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) >= 1
+    error = limited.json()["error"]
+    assert limited.json()["jsonrpc"] == "2.0"
+    assert "try again" in error["message"].lower()
+
+
+def test_a_connection_is_not_limited_at_a_busy_minutes_worth_of_tool_calls(conn, stubs):
+    # A tool call is about three requests, so 130 requests is only ~40 calls.
+    auth_module._CONNECTION_LIMITER.reset()
+    auth_module._IP_LIMITER.reset()
+    with TestClient(_app(), base_url=BASE) as client:
+        token = connect(conn, "alice")
+        codes = {_rpc(client, token, "tools/list").status_code for _ in range(130)}
+    auth_module._CONNECTION_LIMITER.reset()
+    auth_module._IP_LIMITER.reset()
+    assert codes == {200}
