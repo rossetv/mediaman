@@ -170,3 +170,10 @@ def test_listed_groups_match_with_dots_or_spaces(name, group):
 def test_a_title_with_an_abbreviation_has_no_double_space():
     parsed = parse_movie("Mr. Quiet's Orchard 2019 1080p")
     assert parsed.title == "Mr Quiet's Orchard"
+
+
+def test_html_entities_in_a_movie_title_are_decoded():
+    assert (
+        parse_movie("Fake Tom &amp;amp; Jerry 2020 1080p BluRay x264-GRP").title
+        == "Fake Tom & Jerry"
+    )

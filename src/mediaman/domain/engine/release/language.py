@@ -24,9 +24,21 @@ MULTI = "multi"
 # "no") are left out: they are ordinary words or part of other tags.
 _ALIASES: dict[str, tuple[str, ...]] = {
     "en": ("english", "eng"),
-    "fr": ("french", "truefrench", "vf", "vff", "vfq", "vfi", "vf2", "vostfr", "subfrench"),
+    "fr": (
+        "french",
+        "truefrench",
+        "fre",
+        "fra",
+        "vf",
+        "vff",
+        "vfq",
+        "vfi",
+        "vf2",
+        "vostfr",
+        "subfrench",
+    ),
     "de": ("german", "ger", "deutsch"),
-    "es": ("spanish", "spa", "castellano", "latino"),
+    "es": ("spanish", "spa", "esp", "castellano", "latino"),
     "it": ("italian", "ita"),
     "pt": ("portuguese", "por", "ptbr"),
     "nl": ("dutch", "flemish"),
@@ -64,6 +76,14 @@ _MULTI_WORDS = frozenset({"multi", "multiaudio", "multilang", "multilingual", "d
 _DUAL = "dual"
 _MAX_NAME_LENGTH = 512
 
+# An episode marker ends the series title; what follows it up to the first technical tag
+# is the episode's own title, where a language word is a word and not an audio tag.
+_EPISODE_MARKER = re.compile(r"s\d{1,4}(?:e\d{1,4})+|e\d{1,4}")
+_EPISODE_TITLE_END = re.compile(
+    r"\d{3,4}[pi]|[248]k|(?:19|20)\d{2}|dl|proper|repack|real|rerip|internal|web|webdl|webrip"
+    r"|hdtv|pdtv|sdtv|bluray|bdrip|brrip|dvdrip|dvd|hdrip|remux|x26[45]|h26[45]|hevc|avc|xvid"
+)
+
 _TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
 
 
@@ -72,11 +92,29 @@ def _is_dual_tag(tokens: list[str], i: int) -> bool:
     return tokens[i] == _DUAL and (nxt == "audio" or nxt in _CODE_BY_TOKEN)
 
 
+def _episode_title_span(tokens: list[str]) -> tuple[int, int]:
+    """The token range holding an episode title, empty when the name has no episode marker."""
+    marker = next((i for i, t in enumerate(tokens) if _EPISODE_MARKER.fullmatch(t)), None)
+    if marker is None:
+        return 0, 0
+    start = marker + 1
+    while start < len(tokens) and re.fullmatch(r"e\d{1,4}", tokens[start]):
+        start += 1
+    end = next(
+        (i for i in range(start, len(tokens)) if _EPISODE_TITLE_END.fullmatch(tokens[i])),
+        len(tokens),
+    )
+    return start, end
+
+
 def parse_languages(name: str, title_end: int = 0) -> list[str]:
     """The audio languages a release name tags, in the order named, without repeats.
 
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
     A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
+    A lone German tag with ``DL`` adds ``"unknown"``: the original audio is on the release too.
+    Between an episode marker and the first technical tag a language counts only when it
+    ends that stretch (``S01E04.GERMAN.1080p``), not inside an episode title.
     Only the text from ``title_end`` on is read, so a title such as "Quiet Chi Orchard"
     is not taken for a language; 0 reads the whole name. A name over 512 characters is
     refused as untrusted and gives ``["unknown"]``.
@@ -90,6 +128,7 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
         for i, t in enumerate(tokens)
         if t != _DUAL or _is_dual_tag(tokens, i)
     ]
+    title_start, title_stop = _episode_title_span(tokens)
     found: list[str] = []
     i = 0
     while i < len(tokens):
@@ -100,10 +139,15 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
         end = i
         while end < len(tokens) and (tokens[end] in _CODE_BY_TOKEN or tokens[end] in _MULTI_WORDS):
             end += 1
+        # A subtitle word before the run, or after it with nothing language-like behind it,
+        # makes the run subtitles; "ITA.SPA.Sub.Ita.Eng" keeps ITA.SPA as audio.
         is_subs = (i > 0 and tokens[i - 1] in _SUBTITLE_WORDS) or (
-            end < len(tokens) and tokens[end] in _SUBTITLE_WORDS
+            end < len(tokens)
+            and tokens[end] in _SUBTITLE_WORDS
+            and not (end + 1 < len(tokens) and tokens[end + 1] in _CODE_BY_TOKEN)
         )
-        if not is_subs:
+        in_episode_title = title_start <= i and end < title_stop
+        if not is_subs and not in_episode_title:
             for token in tokens[i:end]:
                 if token in _SUBTITLE_ONLY:
                     continue
@@ -111,4 +155,8 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
                 if code not in found:
                     found.append(code)
         i = end
+    if found == ["de"] and any(
+        t == "dl" and (i == 0 or tokens[i - 1] != "web") for i, t in enumerate(tokens)
+    ):
+        found.append(UNKNOWN)
     return found or [UNKNOWN]

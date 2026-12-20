@@ -20,6 +20,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from mediaman.domain.engine.release.entities import unescape_entities
+
 __all__ = ["ParsedSeries", "normalize_title", "parse_series"]
 
 
@@ -196,7 +198,8 @@ _PACKS = (
             + _TITLE
             + r"[-_. ]+[\[(]?"
             + _SEASON_WORD
-            + r"[-_. ]?(?P<season>\d{1,2})(?![-_. ]?\d)(?![-_. ]+-[-_. ]+\d{1,3}(?!\d))"
+            + r"[-_. ]?(?P<season>\d{1,2})(?![-_. ]?(?!(?:19|20)\d{2}(?!\d))\d)"
+            r"(?![-_. ]+-[-_. ]+\d{1,3}(?!\d))"
             r"(?:[-_. )\]]|$)"
         ),
         False,
@@ -407,6 +410,7 @@ _EMPTY_BRACKETS = re.compile(r"\(\s*\)|\[\s*\]")
 _SPECIAL_MARKER = re.compile(r"\b(?:special|ova|ovd|ncop|nced)\b", _I)
 _SPECIAL_WORD = re.compile(r"\bspecials?\b", _I)
 _REPEATED_EPISODE = re.compile(r"[ex](\d{1,3})(?!\d)", _I)
+_REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
 _NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
 
 _NORMALIZE = re.compile(r"((?:\b|_)(?<!^)([aà](?!$)|an|the|and|or|of)(?!$)(?:\b|_))|\W|_", _I)
@@ -514,7 +518,7 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
     """
     if len(name) > MAX_NAME_LENGTH:
         return _unparsed()
-    name = _EXTENSION.sub("", name.strip().replace("【", "[").replace("】", "]"))
+    name = _EXTENSION.sub("", unescape_entities(name).strip().replace("【", "[").replace("】", "]"))
     if not name or any(rx.search(name) for rx in _HASHED):
         return _unparsed()
 
@@ -539,6 +543,10 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         episodes = _numbers(groups["eps"])[0] if groups.get("eps") else []
         if groups.get("rep"):
             episodes = [int(n) for n in _REPEATED_EPISODE.findall(groups["rep"])]
+            # Sonarr refuses a name whose first episode is above its last, and one that
+            # runs across seasons ("S01E10-S02E01"): the next pattern gets a try.
+            if episodes[0] > episodes[-1] or len(set(_REPEATED_SEASON.findall(groups["rep"]))) > 1:
+                continue
             # "S01E01-S01E03" spans the episodes between its ends, as Sonarr reads it.
             if len(episodes) > 1 and 0 < episodes[-1] - episodes[0] < 100:
                 episodes = list(range(episodes[0], episodes[-1] + 1))

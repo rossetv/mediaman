@@ -295,3 +295,55 @@ def test_anime_batch_range_is_every_absolute_episode(name):
 )
 def test_release_group_exceptions(name, group):
     assert parse_series(name).release_group == group
+
+
+@pytest.mark.parametrize(
+    ("name", "season"),
+    [
+        ("Made.Up.Show.S02.2025.1080p.WEB-DL.DDP5.1.H.264-GRP", 2),
+        ("Made.Up.Show.S12.2015.Complete.1080p.WEB-DL.AAC-GRP", 12),
+        ("Made.Up.Show.Season.3.2019.720p.WEB-DL-GRP", 3),
+    ],
+)
+def test_a_season_pack_with_a_year_after_the_season_is_a_full_season(name, season):
+    p = parse_series(name)
+    assert (p.title, p.seasons, p.episodes, p.is_full_season) == (
+        "Made Up Show",
+        (season,),
+        (),
+        True,
+    )
+
+
+def test_a_number_after_the_season_that_is_not_a_year_is_not_a_pack():
+    assert not parse_series("Made.Up.Show.S02.2500.1080p-GRP").is_full_season
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Quiet.Orchard.S01E03-S01E01.720p-GRP",
+        "Quiet.Orchard.S01E10-S02E01.720p-GRP",
+        "Quiet.Orchard.1x03-1x01.720p-GRP",
+    ],
+)
+def test_reversed_and_cross_season_chains_are_not_read_as_that_range(name):
+    p = parse_series(name)
+    assert p.episodes in ((), (3,), (10,))
+    assert len(p.seasons) <= 1
+
+
+def test_a_repeated_chain_fills_the_range_only_under_a_hundred_episodes_apart():
+    assert len(parse_series("Quiet.Orchard.S01E01-S01E100.720p-GRP").episodes) == 100
+    assert parse_series("Quiet.Orchard.S01E01-S01E101.720p-GRP").episodes == (1, 101)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Quiet.Orchard.&amp;.Brook.S02E09.1080p-GRP",
+        "Quiet.Orchard.&amp;amp;.Brook.S02E09.1080p-GRP",
+    ],
+)
+def test_html_entities_in_the_title_are_decoded(name):
+    assert parse_series(name).title == "Quiet Orchard & Brook"

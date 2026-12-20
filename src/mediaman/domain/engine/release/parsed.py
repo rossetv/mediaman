@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from mediaman.domain.engine.release.entities import unescape_entities
 from mediaman.domain.engine.release.language import parse_languages
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, parse_movie
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
@@ -52,6 +53,7 @@ def _title_end(name: str, title: str) -> int:
 
 
 def parse_release(name: str, kind: Kind, series_type: str = "standard") -> ParsedRelease:
+    name = unescape_entities(name)
     if kind == "anime":  # type: ignore[comparison-overlap]
         kind, series_type = "tv", "anime"
     quality = parse_quality(name, kind)

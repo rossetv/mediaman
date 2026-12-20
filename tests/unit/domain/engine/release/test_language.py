@@ -14,7 +14,7 @@ from mediaman.domain.tv.cast.tracks import LANGUAGES
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("Made.Up.Show.S01E02.1080p.WEB-DL.GERMAN.DL.x264-GRP", ["de"]),
+        ("Made.Up.Show.S01E02.1080p.WEB-DL.GERMAN.DL.x264-GRP", ["de", UNKNOWN]),
         ("Fake.Movie.2020.1080p.BluRay.FRENCH.x264-GRP", ["fr"]),
         ("Fake.Movie.2020.TRUEFRENCH.1080p.BluRay-GRP", ["fr"]),
         ("Fake.Movie.2020.1080p.ENG.ITA.AAC-GRP", ["en", "it"]),
@@ -56,7 +56,7 @@ def test_subtitle_only_tags_are_not_audio(name: str) -> None:
 
 
 def test_subtitles_do_not_hide_the_audio_language() -> None:
-    assert parse_languages("Fake.Movie.2020.GERMAN.DL.1080p.ENG.SUBS-GRP") == ["de"]
+    assert parse_languages("Fake.Movie.2020.GERMAN.DL.1080p.ENG.SUBS-GRP") == ["de", UNKNOWN]
 
 
 def test_a_language_word_inside_another_word_is_ignored() -> None:
@@ -88,3 +88,53 @@ def test_a_name_over_the_length_cap_is_refused_fast() -> None:
     result = parse_languages(hostile)
     assert time.perf_counter() - start < 0.1
     assert result == [UNKNOWN]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Fake.Movie.2020.German.DL.1080p.BluRay.x264-GRP", ["de", UNKNOWN]),
+        ("Fake.Movie.2020.GERMAN.1080p.WEB-DL.x264-GRP", ["de"]),
+        ("Fake.Movie.2020.GERMAN.1080p.WEB.DL.x264-GRP", ["de"]),
+        ("Fake.Movie.2020.DL.1080p.BluRay.x264-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.German.ENG.DL.1080p.BluRay-GRP", ["de", "en"]),
+    ],
+)
+def test_german_dual_language_adds_the_original_audio(name: str, expected: list[str]) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Fake.Movie.2019.ITA.SPA.Sub.Ita.Eng.1080p-GRP", ["it", "es"]),
+        ("Fake.Movie.2019.1080p.ita.jap.sub.ita.eng.ac3-GRP", ["it", "ja"]),
+        ("Fake.Movie.2019.1080p.ENG.SUBS-GRP", [UNKNOWN]),
+    ],
+)
+def test_audio_before_a_sub_tag_stays_audio(name: str, expected: list[str]) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize("token", ["Fre", "FRA", "Esp"])
+def test_short_scene_aliases_are_read(token: str) -> None:
+    expected = ["es"] if token == "Esp" else ["fr"]
+    assert parse_languages(f"Fake.Movie.2020.{token}.1080p.BluRay-GRP") == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Made.Up.Show.S01E04.Japanese.Week.1080p.WEB.H264-GRP", [UNKNOWN]),
+        ("Made.Up.Show.S02E01.Greek.Vases.and.Pots.REPACK.720p.WEB-DL-GRP", [UNKNOWN]),
+        ("Made.Up.Show.S02E01.The.German.Job.1080p.WEB-DL-GRP", [UNKNOWN]),
+        ("Made.Up.Show.S01E04.GERMAN.1080p.WEB-DL-GRP", ["de"]),
+        ("Made.Up.Show.S01E04.Japanese.Week.1080p.WEB.FRENCH-GRP", ["fr"]),
+        ("Made.Up.Show.S01E04.E05.GERMAN.DL.1080p.WEB-DL-GRP", ["de", UNKNOWN]),
+        ("Made.Up.Show.E08.Ein.Titel.German.2011.AC3D.DL.1080p.BluRay-GRP", ["de", UNKNOWN]),
+    ],
+)
+def test_a_language_word_inside_an_episode_title_is_not_audio(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected

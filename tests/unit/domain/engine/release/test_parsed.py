@@ -47,3 +47,8 @@ def test_kind_anime_is_read_as_tv_of_the_anime_series_type():
     parsed = parse_release(name, "anime")  # type: ignore[arg-type]
     assert parsed.kind == "tv" and parsed.series is not None and parsed.movie is None
     assert parsed.series.absolute_episodes == (105,) and parsed.series.episodes == ()
+
+
+def test_entities_are_decoded_before_the_title_is_skipped_for_languages():
+    parsed = parse_release("Quiet.Orchard.&amp;.Brook.S02E09.1080p.WEB-DL.GERMAN-GRP", "tv")
+    assert (parsed.title, parsed.languages) == ("Quiet Orchard & Brook", ["de"])

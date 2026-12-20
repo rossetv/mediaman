@@ -14,6 +14,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from mediaman.domain.engine.release.entities import unescape_entities
+
 _I = re.IGNORECASE
 
 MAX_NAME_LENGTH = 512
@@ -280,6 +282,7 @@ def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
     unparsed = ParsedMovie()
     if len(name) > MAX_NAME_LENGTH:
         return unparsed
+    name = unescape_entities(name)
     if not any(c.isalnum() for c in name):
         return unparsed
     low = name.lower()
