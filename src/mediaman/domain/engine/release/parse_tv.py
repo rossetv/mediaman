@@ -1,0 +1,582 @@
+"""Parse a series release name into title, season(s), episode(s) and release group.
+
+Adapted from Sonarr (https://github.com/Sonarr/Sonarr), Copyright (c) Team
+Sonarr, GPL-3.0: the series regexes of ``Parser/Parser.cs``, the hashed-name
+rejection list, the title normaliser and the release-group rules of
+``Parser/ReleaseGroupParser.cs``. The patterns were rewritten for Python's
+``re`` (no repeated group names or variable-width lookbehind, so a chain of
+episodes is captured as one group and split afterwards), and daily-series
+patterns were left out.
+
+Pure and self-contained: no I/O. A name that matches nothing, or that looks
+like an obfuscated hash, comes back with ``unparsed=True`` so the caller can
+fall back to the folder name.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import NamedTuple
+
+from mediaman.domain.engine.release.entities import unescape_entities
+
+__all__ = ["ParsedSeries", "normalize_title", "parse_series"]
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedSeries:
+    """What a series release name says about itself."""
+
+    title: str = ""
+    normalized_title: str = ""
+    year: int | None = None
+    seasons: tuple[int, ...] = ()
+    episodes: tuple[int, ...] = ()
+    absolute_episodes: tuple[int, ...] = ()
+    is_full_season: bool = False
+    is_multi_season: bool = False
+    is_special: bool = False
+    release_group: str | None = None
+    unparsed: bool = False
+
+
+class _Pattern(NamedTuple):
+    regex: re.Pattern[str]
+    anime: bool  # also reads special markers (OVA, NCOP...) in the rest of the name
+
+
+_I = re.IGNORECASE
+
+MAX_NAME_LENGTH = 512
+
+# ---- shared fragments -------------------------------------------------------
+_TITLE = r"(?P<title>.+?)"
+_SEP = r"(?:[-_\W](?<![()\[!]))+"
+_BR = r"^\[(?P<subgroup>[^\]]+?)\][-_. ]?"
+_NUM = r"\d{2,4}(?:\.\d{1,2})?"
+# One episode number, then any more joined by "E", "-E", "-" (a range) or "x".
+# A "-NN" continuation is not an episode when a letter follows ("-2HD", "-1x06").
+_EP_TAIL = r"(?:(?:-?[ex]\d{1,3}(?!\d)|[-_. ]e\d{1,3}(?!\d)|-\d{1,3}(?![\da-z])))*"
+_SEASON_WORD = r"(?:S|Seasons?|Series|Saison|Stagione|Temporada)"
+_SEASON_CHAIN = r"\d{1,2}(?!\d)(?:(?:-S?|[-_. ]{1,3}S)\d{1,2}(?!\d))+"
+
+
+def _rx(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern, _I)
+
+
+# ---- explicit season/episode markers ---------------------------------------
+_EP_TOKEN = r"(?:e|[-_. ]e){1,2}\d{1,3}(?!\d)"
+# A name that repeats the whole token: S01E05.S01E06, S01E05-S01E06, 1x05-1x06.
+# The chain is captured whole and the episodes read out of it afterwards.
+_REPEATED = (
+    _Pattern(
+        _rx(
+            r"^"
+            + _TITLE
+            + _SEP
+            + r"(?P<rep>S(?P<season>\d{1,4})(?!\d)(?:"
+            + _EP_TOKEN
+            + r")+(?:"
+            + _SEP
+            + r"S\d{1,4}(?!\d)(?:"
+            + _EP_TOKEN
+            + r")+)+)"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(
+            r"^"
+            + _TITLE
+            + _SEP
+            + r"(?P<rep>(?P<season>(?<!\d)\d{1,2})x{1,2}\d{1,3}(?!\d)(?:"
+            + _SEP
+            + r"\d{1,2}x{1,2}\d{1,3}(?!\d))+)"
+        ),
+        False,
+    ),
+)
+
+_SXE = (
+    _Pattern(
+        _rx(  # S01E01, S01E01E02, S01E01-E03, S01E05-06, S01.E05, S01E05a
+            r"^" + _TITLE + _SEP + r"S(?P<season>\d{1,4})(?!\d)(?:[ex]|\W[ex]){1,2}"
+            r"(?P<eps>\d{1,3}(?!\d)" + _EP_TAIL + r")[a-d]?(?:[-_. ]|$|[\[(])"
+        ),
+        False,
+    ),
+)
+
+# Explicit season markers other than SxxExx; each also wins over a dash-number.
+_EXPLICIT_S = (
+    _Pattern(
+        _rx(  # Title - [02x01], [02x01x02], [02x01-02]
+            r"^"
+            + _TITLE
+            + _SEP
+            + r"\[s?(?P<season>(?<!\d)\d{1,2})[ex](?P<eps>\d{2}(?:[-ex]{1,2}\d{2})*)\]"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(  # Title [S01E11E12], [S01E11-12]
+            r"^" + _TITLE + r"[-._ ]+\[S(?P<season>(?<!\d)\d{1,2})(?!\d)"
+            r"(?P<eps>(?:[E-]{1,2}\d{1,2}(?!\d))+)\]"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(  # Title (S01E11E12), (S01E11-12), (S1E1-3 of 12)
+            r"^" + _TITLE + r"[-._ ]+\(S(?P<season>(?<!\d)\d{1,2})(?!\d)"
+            r"(?P<eps>(?:[E-]{1,2}\d{1,2}(?!\d))+)(?:[._ ]+of[._ ]+[\dx]+)?\)"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(  # Title S01.05
+            r"^" + _TITLE + _SEP + r"S(?P<season>(?<!\d)\d{2})\.(?P<eps>\d{2,3}(?!\d))(?:[-_. ]|$)"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(  # S1.Ep1, S01.Ep.01, S1-E1
+            r"^" + _TITLE + r"(?:\W|_)+S(?P<season>(?<!\d)\d{1,2})(?!\d)(?:\W|_)?Ep?[ ._]?"
+            r"(?P<eps>(?<!\d)\d{1,2}(?!\d))"
+        ),
+        False,
+    ),
+)
+
+_EXPLICIT_X = (
+    _Pattern(
+        _rx(  # 1x05
+            r"^"
+            + _TITLE
+            + _SEP
+            + r"(?P<season>(?<!\d)\d{1,2})x(?P<eps>\d{2,3}(?!\d)"
+            + _EP_TAIL
+            + r")(?:[-_. ]|$|[\[(])"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(  # Season 2 Episode 4
+            r"^" + _TITLE + _SEP + r"Season\W?(?P<season>\d{1,2})(?!\d)(?:\W|_)+Episode\W?"
+            r"(?P<eps>\d{1,3}(?!\d)" + _EP_TAIL + r")"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(  # Title.E05 (no season)
+            r"^" + _TITLE + r"[-._ ]e(?P<eps>\d{2,3}(?!\d)" + _EP_TAIL + r")(?:[-_. ]|$)"
+        ),
+        False,
+    ),
+)
+_EXPLICIT = _REPEATED + _SXE + _EXPLICIT_S + _EXPLICIT_X
+
+# ---- season packs -----------------------------------------------------------
+_PACKS = (
+    _Pattern(
+        _rx(  # S01-S03, S01.S02.S03, Seasons 1-3
+            r"^"
+            + _TITLE
+            + r"(?:[-_. ]+Complete[-_. ]+Series)?[-_. ]+[\[(]?"
+            + _SEASON_WORD
+            + r"[-_. ]?(?P<seasons>"
+            + _SEASON_CHAIN
+            + r")"
+        ),
+        False,
+    ),
+    _Pattern(
+        _rx(  # S01, Season 3, (Season 2)
+            r"^"
+            + _TITLE
+            + r"[-_. ]+[\[(]?"
+            + _SEASON_WORD
+            + r"[-_. ]?(?P<season>\d{1,2})(?![-_. ]?(?!(?:19|20)\d{2}(?!\d))\d)"
+            r"(?![-_. ]+-[-_. ]+\d{1,3}(?!\d))"
+            r"(?:[-_. )\]]|$)"
+        ),
+        False,
+    ),
+)
+
+# ---- anime, release group in brackets --------------------------------------
+_BRACKET = (
+    _Pattern(
+        _rx(  # [G] Title 105 (S02E05)
+            _BR + _TITLE + r"[-_. ]+(?P<abs>" + _NUM + r")(?!\d)[-_. ]+\(S(?P<season>\d{1,2})"
+            r"(?:[ex]|\W[ex]){1,2}(?P<eps>\d{2,3})\)"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title S02E05
+            _BR + _TITLE + _SEP + r"S?(?P<season>\d{1,2})(?!\d)(?:[ex]|\W[ex]){1,2}"
+            r"(?P<eps>\d{1,3}(?!\d)" + _EP_TAIL + r")(?:v\d+)?(?:[-_. ]|$|[\[(])"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title - 05 ~ 06
+            _BR + _TITLE + r"[-_. ]-[-_. ]+(?P<abs>" + _NUM + r"\s?~\s?" + _NUM + r")(?!\d)"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title (Season 2) - 05
+            _BR
+            + _TITLE
+            + r"[_. ]+\(Season[_. ](?P<season>\d+)\)[-_. ]+(?P<abs>"
+            + _NUM
+            + r")(?!\d)"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title S2 - 05, Title Season 2 - 05
+            _BR
+            + _TITLE
+            + r"[-_. ]+(?:S|Season[-_. ]?)(?P<season>\d{1,2})[-_. ]+-[-_. ]+(?P<abs>"
+            + _NUM
+            + r")(?!\d)"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title S01-S02
+            _BR + _TITLE + r"[-_. ]+S(?P<seasons>" + _SEASON_CHAIN + r")"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title S02 / Season 2
+            _BR + _TITLE + r"[-_. ]+(?:S|Season[-_. ]?)(?P<season>\d{1,2})(?![ex]?\d)"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title - 05, 05v2, 05-06, 01 - 12
+            _BR
+            + _TITLE
+            + r"[-_. ]-[-_. ]+(?P<abs>"
+            + _NUM
+            + r"(?:[-_. ]*-[-_. ]*\d{2,3}(?:\.\d{1,2})?)?)(?:v\d+)?(?![\dip])"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title - OVA
+            _BR + _TITLE + r"[-_. ]+(?P<special>special|ova|ovd|ncop|nced)(?![a-z])"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title Episode 07
+            _BR
+            + _TITLE
+            + r"[-_. ]+(?:Episode|Episodio|Ep)[-_. ]*(?P<abs>\d{1,4}(?:\.\d{1,2})?)(?!\d)"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title (01-12)
+            _BR + _TITLE + r"[-_. ]+\((?P<abs>" + _NUM + r"(?:-" + _NUM + r")?)\)"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title [05]
+            _BR + _TITLE + r"[-_. ]+\[(?P<abs>" + _NUM + r")(?:v\d+)?\]"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # [G] Title 05
+            _BR + _TITLE + r"[-_. ]+(?P<abs>" + _NUM + r")(?:v\d+)?(?![\dip])"
+        ),
+        True,
+    ),
+)
+
+# ---- anime without a bracketed group ---------------------------------------
+_ABSOLUTE_DASH = (
+    _Pattern(
+        _rx(  # Title Season 2 - 05
+            r"^"
+            + _TITLE
+            + r"[-_. ]+Season[-_. ]?(?P<season>\d{1,2})[-_. ]+-[-_. ]+(?P<abs>"
+            + _NUM
+            + r")(?:v\d+)?(?![\dip])"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # Title - 12
+            r"^" + _TITLE + r"[-_. ]-[-_. ]+(?P<abs>" + _NUM + r")(?:v\d+)?(?![\dip])"
+        ),
+        True,
+    ),
+    _Pattern(
+        _rx(  # Title Episode 12 / Title E12
+            r"^"
+            + _TITLE
+            + r"[-_. ]+(?:(?:Episode|Episodio|Ep)[-_. ]*|E)(?P<abs>"
+            + _NUM
+            + r")(?!\d)"
+        ),
+        True,
+    ),
+)
+_ABSOLUTE_BARE = (
+    _Pattern(
+        _rx(  # Title 105 [Group]
+            r"^" + _TITLE + r"[-_. ]+(?P<abs>\d{3,4})(?:v\d+)?(?![\dip])"
+        ),
+        True,
+    ),
+)
+
+# ---- compact season+episode (105 = S1E05) ----------------------------------
+_COMPACT = (
+    _Pattern(
+        _rx(
+            r"^" + _TITLE + r"(?:[-_. ](?<![()\[!]))+(?P<season>(?<!\d)[1-9])"
+            r"(?P<eps>[1-9][0-9]|0[1-9])(?![a-z]|\d)(?:[-_. ]|$)"
+        ),
+        False,
+    ),
+)
+
+_STANDARD_ORDER = _BRACKET + _EXPLICIT + _PACKS + _COMPACT
+# An explicit SxxExx token wins over a dash-number: "S01E05-E07" is episodes, not absolute 7.
+_ANIME_ORDER = (
+    _BRACKET
+    + _REPEATED
+    + _SXE
+    + _EXPLICIT_S
+    + _ABSOLUTE_DASH
+    + _EXPLICIT_X
+    + _PACKS
+    + _ABSOLUTE_BARE
+    + _COMPACT
+)
+
+# ---- clean-up and rejection -------------------------------------------------
+_EXTENSION = re.compile(
+    r"\.(?:mkv|mp4|m4v|avi|wmv|mov|ts|m2ts|iso|nzb|torrent|srt|ass|sub|idx)$", _I
+)
+_WEBSITE_PREFIX = re.compile(
+    r"^(?:\[\s*)?(?:www\.)?[a-z0-9-]{1,256}\.(?:[a-z]{2,6}\.[a-z]{2,6}|[a-z]{2,})\b"
+    r"(?:\s*\]|[ -]{2,})[ -]*",
+    _I,
+)
+_TORRENT_SUFFIX = re.compile(r"[\s._-]*\[(?:ettv|rartv|rarbg|cttv|publichd)\]$", _I)
+_SIMPLE_TITLE = re.compile(
+    r"(?:(?:480|540|576|720|1080|1440|2160)[ip]|(?<![a-z0-9])[248]k(?![a-z0-9])"
+    r"|[xh][\W_]?26[456]|DD\W?5\W1|[<>?*]|848x480|1280x720|1920x1080|3840x2160|4096x2160"
+    r"|(?<![a-f0-9])(?:8|10)[ -]?(?:b(?![a-z0-9])|bit))\s*?",
+    _I,
+)
+_HASHED = tuple(
+    re.compile(p)
+    for p in (
+        r"^[0-9a-zA-Z]{32}",
+        r"^[a-z0-9]{24}$",
+        r"^[A-Z]{11}\d{3}$",
+        r"^[a-z]{12}\d{3}$",
+        r"^Backup_\d{5,}S\d{2}-\d{2}$",
+        r"^123$",
+        r"(?i)^abc$",
+        r"(?i)^abc[-_. ]xyz",
+        r"(?i)^b00bs$",
+        r"^\d{6}_\d{2}$",
+        r"^[0-9a-zA-Z]{30}",
+        r"^[0-9a-zA-Z]{26}",
+        r"^[0-9a-zA-Z]{39}",
+        r"^[0-9a-zA-Z]{24}",
+    )
+)
+
+_YEAR_IN_TITLE = re.compile(
+    r"^(?P<title>.+?)(?:[-_. ]+[(\[]?|[(\[])(?P<year>(?:19|20)\d{2})[)\]]?$"
+)
+_EMPTY_BRACKETS = re.compile(r"\(\s*\)|\[\s*\]")
+_SPECIAL_MARKER = re.compile(r"\b(?:special|ova|ovd|ncop|nced)\b", _I)
+_SPECIAL_WORD = re.compile(r"\bspecials?\b", _I)
+_REPEATED_EPISODE = re.compile(r"[ex](\d{1,3})(?!\d)", _I)
+_REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
+_NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
+
+_NORMALIZE = re.compile(r"((?:\b|_)(?<!^)([aà](?!$)|an|the|and|or|of)(?!$)(?:\b|_))|\W|_", _I)
+_PERCENT = re.compile(r"(?<=\d)%")
+
+# release group
+_GROUP_TAIL = re.compile(r"-(?P<g>[^\W_]+(?:-[^\W_]+)?)(?:\[[^\]]*\])?$|[-._ ]\[(?P<b>[^\W_]+)\]$")
+_GROUP_SUFFIX_NOISE = re.compile(
+    r"-(?:RP|1|NZBGeek|Obfuscated|Scrambled|sample|Pre|postbot|xpost|WhiteRev|BUYMORE"
+    r"|AsRequested|AlternativeToRequested)$",
+    _I,
+)
+# Groups whose names do not follow "-Group", matched as they are spelt in the release.
+_GROUP_EXACT = re.compile(
+    r"(?P<g>Fight-BB|VARYG|E\.N\.D|KRaLiMaRKo|BluDragon|DarQ|KCRT|BEN[_. ]THE[_. ]MEN|TAoE|QxR"
+    r"|Vialle)\b",
+    _I,
+)
+# Groups that end a release as "Group)" or "Group]".
+_GROUP_BRACKETED = re.compile(
+    r"(?<=[._ \[])(?P<g>Joy|ImE|UTR|t3nzin|Anime Time|Project Angel|Hakata Ramen|HONE|Vyndros|SEV"
+    r"|Garshasp|Kappa|Natty|RCVR|SAMPA|YOGI|r00t|EDGE2020|Celdra)(?=[\])])",
+    _I,
+)
+_NOT_A_GROUP = re.compile(
+    r"^(?:dl|rip|ray|hd|ma|es|x|en|cat|ger|fra|fre|ita|hdtv|sdtv|bit|\d+|[se]\d+|s\d+e\d+"
+    r"|[0-9a-f]{8}|\d{3,4}[pi])$",
+    _I,
+)
+
+
+def normalize_title(title: str) -> str:
+    """Lower-case, accent-free form of a series title for matching.
+
+    Drops punctuation, spaces and the words a/an/the/and/or/of (except at the
+    ends), so "The Quiet Orchard" and "Quiet-Orchard" compare by letters alone.
+    """
+    if not title.strip():
+        return title
+    if title.strip().isdigit():
+        return title.strip()
+    cleaned = _NORMALIZE.sub("", _PERCENT.sub("percent", title)).lower()
+    decomposed = unicodedata.normalize("NFKD", cleaned)
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def _numbers(chain: str) -> tuple[list[int], bool]:
+    """Numbers in a chain; "-" or "~" between two means every number in between."""
+    out: list[int] = []
+    decimal = False
+    for i, m in enumerate(_NUMBER.finditer(chain)):
+        n = int(m.group(2))
+        decimal = decimal or m.group(3) is not None
+        if i and ("-" in m.group(1) or "~" in m.group(1)) and out and 0 < n - out[-1] < 100:
+            out.extend(range(out[-1] + 1, n + 1))
+        else:
+            out.append(n)
+    return out, decimal
+
+
+def _clean_title(raw: str) -> tuple[str, int | None]:
+    title = _EMPTY_BRACKETS.sub("", raw.replace("_", " ").replace(".", " "))
+    title = re.sub(r"\s+", " ", title).strip(" -")
+    year = None
+    m = _YEAR_IN_TITLE.match(title)
+    if m:
+        title, year = m.group("title").strip(" -"), int(m.group("year"))
+    return title, year
+
+
+def _release_group(name: str, tail_from: int, subgroup: str | None) -> str | None:
+    if subgroup and not _NOT_A_GROUP.match(subgroup):
+        return subgroup
+    tail = _GROUP_SUFFIX_NOISE.sub("", name[tail_from:])
+    for rx in (_GROUP_BRACKETED, _GROUP_EXACT):
+        found = rx.findall(tail)
+        if found:
+            return str(found[-1])
+    m = _GROUP_TAIL.search(tail)
+    if not m:
+        return None
+    group = m.group("g") or m.group("b")
+    # "WEB-DL-GRP" reads as one two-part group; drop a leading part that is no group, and
+    # refuse "WEB-DL" or "Blu-Ray", whose last part is not one either.
+    head, _, rest = group.partition("-")
+    if rest and _NOT_A_GROUP.match(rest):
+        return None
+    if rest and _NOT_A_GROUP.match(head):
+        group = rest
+    return None if _NOT_A_GROUP.match(group) else group
+
+
+def _unparsed() -> ParsedSeries:
+    return ParsedSeries(unparsed=True)
+
+
+def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
+    """Parse a release (or file/folder) name for a series.
+
+    ``series_type`` is ``"anime"`` or ``"standard"``; anime tries the
+    absolute-numbering patterns ahead of the season/episode ones, except where
+    the name carries an SxxExx token. Names over ``MAX_NAME_LENGTH`` characters
+    come back unparsed: indexer titles are untrusted and some patterns are
+    quadratic on long input.
+    """
+    if len(name) > MAX_NAME_LENGTH:
+        return _unparsed()
+    name = _EXTENSION.sub("", unescape_entities(name).strip().replace("【", "[").replace("】", "]"))
+    if not name or any(rx.search(name) for rx in _HASHED):
+        return _unparsed()
+
+    name = _TORRENT_SUFFIX.sub("", name)
+    simple = _TORRENT_SUFFIX.sub("", _WEBSITE_PREFIX.sub("", _SIMPLE_TITLE.sub("", name)))
+    order = _ANIME_ORDER if series_type == "anime" else _STANDARD_ORDER
+
+    for pattern in order:
+        m = pattern.regex.match(simple)
+        if not m:
+            continue
+        title, year = _clean_title(m.group("title"))
+        if not title:
+            continue
+        groups = m.groupdict()
+
+        seasons: list[int] = []
+        if groups.get("seasons"):
+            seasons = _numbers(groups["seasons"])[0]
+        elif groups.get("season"):
+            seasons = [int(groups["season"])]
+        episodes = _numbers(groups["eps"])[0] if groups.get("eps") else []
+        if groups.get("rep"):
+            episodes = [int(n) for n in _REPEATED_EPISODE.findall(groups["rep"])]
+            # A chain across seasons ("S01E10-S02E01") is a pack of several episodes:
+            # refuse it. Sonarr lets the next pattern read it as one episode, which files
+            # a multi-episode release in the wrong place; a missed release costs less.
+            if len(set(_REPEATED_SEASON.findall(groups["rep"]))) > 1:
+                return _unparsed()
+            # "S01E01-S01E03" spans the episodes between its ends, as Sonarr reads it.
+            if len(episodes) > 1 and 0 < episodes[-1] - episodes[0] < 100:
+                episodes = list(range(episodes[0], episodes[-1] + 1))
+        # An episode range that runs backwards names no episodes ("S01E05-E03").
+        if episodes and episodes[0] > episodes[-1]:
+            return _unparsed()
+        absolute, decimal = _numbers(groups["abs"]) if groups.get("abs") else ([], False)
+
+        rest = simple[m.end("title") :]
+        special = bool(groups.get("special")) or decimal or 0 in seasons
+        if pattern.anime and _SPECIAL_MARKER.search(rest):
+            special = True
+        full = bool(seasons) and not episodes and not absolute and not groups.get("special")
+        if full and _SPECIAL_WORD.search(rest):
+            full, special = False, True
+
+        # Sonarr reads the group from the cleaned name; anchor on the title end so a
+        # hyphen inside the title is never taken for the group separator.
+        group = _release_group(name, min(m.end("title"), len(name)), groups.get("subgroup"))
+        return ParsedSeries(
+            title=title,
+            normalized_title=normalize_title(title),
+            year=year,
+            seasons=tuple(dict.fromkeys(sorted(seasons))),
+            episodes=tuple(episodes),
+            absolute_episodes=tuple(absolute),
+            is_full_season=full,
+            is_multi_season=full and len(set(seasons)) > 1,
+            is_special=special,
+            release_group=group,
+        )
+    return _unparsed()

@@ -1,0 +1,80 @@
+"""Whether a release should replace the file a title already has.
+
+Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
+DecisionEngine/Specifications/UpgradableSpecification.cs and UpgradeAllowedSpecification.cs,
+Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
+
+A wrong answer here loses or churns a good file, so the rules are narrow: a replacement is only
+ever a strictly better quality below the cutoff, a higher revision (of the same quality once the
+cutoff is met), or at equal quality and revision a better language score while the file is below
+the cutoff or scores below zero.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.release.profile import QualityProfile
+
+
+@dataclass(frozen=True)
+class Standing:
+    """What is compared between the file a title has and a release on offer."""
+
+    quality: q.Quality
+    revision: q.Revision = field(default_factory=q.Revision)
+    #: ``QualityProfile.language_score`` of the release; Dolby Vision never counts here.
+    score: int = 0
+    release_group: str | None = None
+
+
+def is_upgrade(
+    profile: QualityProfile,
+    current: Standing | None,
+    candidate: Standing,
+    *,
+    series_type: str = "standard",
+) -> bool:
+    """True when ``candidate`` should replace ``current``; the caller has checked it is acceptable."""
+    if current is None:
+        return True
+    # A file of unknown quality, or one off the ladder, is never replaced.
+    current_rank = profile.rank(current.quality)
+    candidate_rank = profile.rank(candidate.quality)
+    if current_rank is None or current.quality == q.UNKNOWN or candidate_rank is None:
+        return False
+    # With upgrades off the profile's minimum is the cutoff: a file below it still climbs to it.
+    cutoff_rank = profile.cutoff_rank if profile.upgrades_allowed else profile.min_rank
+    below_cutoff = current_rank < cutoff_rank
+    if candidate_rank != current_rank:
+        return below_cutoff and candidate_rank > current_rank
+    if candidate.revision != current.revision:
+        return candidate.revision > current.revision and _revision_allowed(
+            profile, current, candidate, series_type, below_cutoff
+        )
+    if candidate.score <= current.score:
+        return False
+    # At the cutoff only a file that scores below zero (the wrong language) is worth replacing.
+    return below_cutoff or (profile.upgrades_allowed and current.score < 0)
+
+
+def _revision_allowed(
+    profile: QualityProfile,
+    current: Standing,
+    candidate: Standing,
+    series_type: str,
+    below_cutoff: bool,
+) -> bool:
+    if not profile.upgrade_revisions:
+        return False
+    # Once the cutoff is met a proper must be of the very quality the file has: no WEB-DL proper
+    # for a WEBRip file.
+    if not below_cutoff and current.quality != candidate.quality:
+        return False
+    a, b = current.release_group, candidate.release_group
+    same_group = a is not None and b is not None and a.lower() == b.lower()
+    # A repack fixes the same group's release; an anime v2 may be another group's re-encode.
+    if candidate.revision.is_repack or series_type == "anime":
+        return same_group
+    return True

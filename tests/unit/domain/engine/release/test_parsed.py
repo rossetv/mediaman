@@ -1,0 +1,72 @@
+"""The one-call release reader: languages are read only after the title."""
+
+from __future__ import annotations
+
+import pytest
+
+from mediaman.domain.engine.release.parsed import parse_release
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("Quiet.Chi.Orchard.S01E01.720p.WEB-DL-GRP", "tv"),
+        ("Quiet.Dan.Orchard.2019.1080p.BluRay.x264-GRP", "movie"),
+        ("Quiet.French.Orchard.2021.1080p.BluRay.x264-GRP", "movie"),
+    ],
+)
+def test_a_language_word_in_the_title_is_not_a_language_tag(name, kind):
+    assert parse_release(name, kind).languages == ["unknown"]
+
+
+def test_a_language_tag_after_the_title_is_still_read():
+    parsed = parse_release("Quiet.French.Orchard.2021.GERMAN.1080p.BluRay.x264-GRP", "movie")
+    assert parsed.languages == ["de"]
+
+
+def test_an_unparsed_name_is_scanned_whole():
+    parsed = parse_release("0123456789abcdef0123456789abcdef.FRENCH", "movie")
+    assert parsed.unparsed
+    assert parsed.languages == ["fr"]
+
+
+def test_a_movie_with_no_release_group_gives_none():
+    assert parse_release("Some.Movie.2019.1080p.BluRay.x264", "movie").release_group is None
+
+
+def test_the_series_type_reaches_the_tv_parser():
+    parsed = parse_release("[Grp] Quiet Orchard - 105 [1080p]", "tv", "anime")
+    assert parsed.series is not None and not parsed.unparsed
+    assert parsed.series.absolute_episodes == (105,)
+
+
+def test_kind_anime_is_read_as_tv_of_the_anime_series_type():
+    # only the anime reader takes "- 105" as absolute episode 105; the standard one reads S01E05
+    name = "Quiet.Orchard.-.105.720p-GRP"
+    assert parse_release(name, "tv").series.episodes == (5,)  # type: ignore[union-attr]
+    parsed = parse_release(name, "anime")  # type: ignore[arg-type]
+    assert parsed.kind == "tv" and parsed.series is not None and parsed.movie is None
+    assert parsed.series.absolute_episodes == (105,) and parsed.series.episodes == ()
+
+
+def test_entities_are_decoded_before_the_title_is_skipped_for_languages():
+    parsed = parse_release("Quiet.Orchard.&amp;.Brook.S02E09.1080p.WEB-DL.GERMAN-GRP", "tv")
+    assert (parsed.title, parsed.languages) == ("Quiet Orchard & Brook", ["de"])
+
+
+def test_the_parsed_name_is_the_decoded_name():
+    parsed = parse_release("Quiet.Orchard.&amp;.Brook.S02E09.1080p-GRP", "tv")
+    assert parsed.name == "Quiet.Orchard.&.Brook.S02E09.1080p-GRP"
+
+
+def test_a_name_over_the_length_cap_is_not_decoded():
+    name = "Quiet.Orchard.&amp;." + "x" * 600 + ".S02E09.1080p-GRP"
+    assert parse_release(name, "tv").name == name
+
+
+def test_a_name_of_exactly_512_characters_is_decoded_and_one_longer_is_not():
+    base = "Quiet.Orchard.S01E01.&amp;.720p-GRP"
+    at_limit = base + "x" * (512 - len(base))
+    over = at_limit + "x"
+    assert parse_release(at_limit, "tv").name == at_limit.replace("&amp;", "&")
+    assert parse_release(over, "tv").name == over
