@@ -1,0 +1,210 @@
+"""The TV tools: names in words, only the caller's own TVs, plays that restart resumes."""
+
+# The fixtures of test_tv are imported, and named again as each test takes them.
+# ruff: noqa: F811
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from mediaman.web.mcp import registry
+from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
+from mediaman.web.mcp.tools import tv as tools
+from mediaman.web.repository import tv as repo
+from mediaman.web.routes import tv as tv_routes
+from tests.unit.web.mcp.twins import TWINS
+from tests.unit.web.test_tv import (  # noqa: F401
+    Tv,
+    _restart,
+    _still_showing,
+    amy,
+    app,
+    bob,
+    clock,
+    home,
+    lookups,
+    person,
+    plex,
+    tv,
+)
+
+
+@pytest.fixture(autouse=True)
+def _tools(monkeypatch, app):
+    """The tool module registers its tools on import; the test's registry starts empty."""
+    monkeypatch.setattr(tools, "_config", lambda: app.state.config)
+    token = None
+
+    def as_user(name):
+        nonlocal token
+        token = set_caller(McpCaller(1, name, "viewer", 7, "Claude on iPhone", "pub"))
+
+    yield as_user
+    if token is not None:
+        reset_caller(token)
+
+
+@pytest.fixture
+def as_user(_tools):
+    return _tools
+
+
+def _library(conn, key, title, media_type="movie", show_key=None, show_title=None):
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, show_title, plex_library_id,"
+        " plex_rating_key, show_rating_key, added_at, file_path, file_size_bytes)"
+        " VALUES (?, ?, ?, ?, 1, ?, ?, 'x', '/m', 1)",
+        (key, title, media_type, show_title, key, show_key),
+    )
+    conn.commit()
+
+
+def _call(fn, *args, **kwargs):
+    return fn(*args, **kwargs)
+
+
+def _text(result) -> str:
+    return result.content[0].text
+
+
+def test_my_tvs_lists_only_the_callers_tvs_by_name(conn, tv, home, amy, bob, as_user):
+    as_user("amy")
+    result = tools.my_tvs()
+    assert [t["tv_id"] for t in result.structured_content["tvs"]] == [home]
+    assert "TV" in _text(result)
+    as_user("bob")
+    assert tools.my_tvs().structured_content["tvs"] == []
+
+
+@pytest.mark.parametrize("said", ["TV", "tv", "  tV "])
+def test_an_exact_name_matches_without_regard_to_case(conn, tv, home, amy, bob, as_user, said):
+    as_user("amy")
+    held = tools._own(said, control_list(conn, "amy"))
+    assert held["id"] == home
+
+
+def control_list(conn, name):
+    from mediaman.domain.tv import control
+
+    return control.list_tvs(conn, name)
+
+
+def _two_tvs(conn, app, tv, amy):
+    first = tv.pair(amy)
+    second = Tv(app).pair(amy)
+    conn.execute("UPDATE tvs SET name = 'Living Room TV' WHERE id = ?", (first,))
+    conn.execute("UPDATE tvs SET name = 'Living Room Annex' WHERE id = ?", (second,))
+    conn.commit()
+    return first, second
+
+
+def test_a_part_of_one_name_matches_and_a_part_of_two_asks_which(conn, app, tv, amy, as_user):
+    first, _ = _two_tvs(conn, app, tv, amy)
+    tvs = control_list(conn, "amy")
+    assert tools._own("living room tv", tvs)["id"] == first
+    assert tools._own("annex", tvs)["name"] == "Living Room Annex"
+    ambiguous = tools._own("living room", tvs)
+    assert ambiguous.is_error
+    assert "Living Room TV" in _text(ambiguous) and "Living Room Annex" in _text(ambiguous)
+
+
+def test_an_unknown_name_gives_no_such_tv_with_the_callers_own_list(conn, app, tv, amy, as_user):
+    _two_tvs(conn, app, tv, amy)
+    refused = tools._own("bedroom", control_list(conn, "amy"))
+    assert refused.is_error
+    assert _text(refused).startswith("No such TV")
+    assert "Living Room TV" in _text(refused)
+
+
+def test_another_users_tv_is_never_matched_or_mentioned(conn, tv, home, amy, bob, as_user):
+    conn.execute("UPDATE tvs SET name = 'Garage Cinema' WHERE id = ?", (home,))
+    conn.commit()
+    as_user("bob")
+    refused = tools.play_on_tv("garage cinema", "101")
+    assert refused.is_error
+    assert "Garage" not in _text(refused)
+    assert "no TVs" in _text(refused)
+    controlled = tools.tv_control("garage", "pause")
+    assert controlled.is_error and "Garage" not in _text(controlled)
+
+
+def test_a_play_starts_records_history_and_leaks_no_url(conn, tv, home, plex, amy, as_user):
+    _library(conn, "101", "Sample Film")
+    as_user("amy")
+    result = tools.play_on_tv("tv", "101")
+    assert not result.is_error
+    assert result.structured_content["title"] == "Sample Film"
+    blob = json.dumps(result.structured_content) + _text(result)
+    for word in ("http", "ticket", "token", "stream"):
+        assert word not in blob.lower()
+    assert tv_routes.get_players().current(repo.find(conn, home).token_hash).rating_key == "101"
+    row = conn.execute(
+        "SELECT actor, detail FROM audit_log WHERE action = 'sec:mcp.play'"
+    ).fetchone()
+    assert row["actor"] == "amy"
+    assert "Sample Film" in row["detail"] and "Claude" in row["detail"]
+
+
+def test_a_play_started_here_is_picked_up_after_a_restart(
+    conn, tv, home, plex, clock, amy, as_user, monkeypatch
+):
+    _library(conn, "101", "Sample Film")
+    as_user("amy")
+    tools.play_on_tv("tv", "101")
+    lost = tv.poll("playing", 900, 700)["play"]["play_id"]
+    _restart(monkeypatch, plex, clock)
+    assert tv.poll()["play"] is None
+    assert _still_showing(tv, lost, position_s=905)["play"]["start_s"] == 905
+
+
+def test_a_title_not_in_the_library_says_so_and_suggests_a_request(conn, tv, home, amy, as_user):
+    as_user("amy")
+    for key in ("999", "301"):
+        if key == "301":
+            _library(conn, "301", "Elsewhere")
+        refused = tools.play_on_tv("tv", key)
+        assert refused.is_error
+        assert "request" in _text(refused)
+    assert conn.execute("SELECT 1 FROM audit_log WHERE action = 'sec:mcp.play'").fetchone() is None
+
+
+def test_a_show_plays_what_is_next_or_the_episode_asked_for(
+    conn, tv, home, plex, amy, as_user, monkeypatch
+):
+    from mediaman.domain.tv import control
+
+    asked = []
+
+    def picked(conn, config, username, ref, season, episode, next_up):
+        asked.append((ref, season, episode, next_up))
+        return "101"
+
+    monkeypatch.setattr(control, "_title_key", picked)
+    _library(conn, "s1", "Season 1", "tv_season", show_key="9", show_title="Orchard")
+    as_user("amy")
+    result = tools.play_on_tv("tv", "s1")
+    assert not result.is_error, _text(result)
+    assert "Orchard" in _text(result)
+    tools.play_on_tv("tv", "s1", season=2, episode=2)
+    assert asked == [("9", None, None, True), ("9", 2, 2, False)]
+    assert tools.play_on_tv("tv", "s1", episode=2).is_error
+
+
+def test_control_reaches_the_named_tv(conn, tv, home, plex, amy, as_user):
+    _library(conn, "101", "Sample Film")
+    as_user("amy")
+    tools.play_on_tv("tv", "101")
+    tv.poll("playing", 10, 10)
+    result = tools.tv_control("tv", "pause")
+    assert not result.is_error
+    assert [c["kind"] for c in tv.poll()["commands"]] == ["pause"]
+    tools.tv_control("tv", "resume")
+    assert [c["kind"] for c in tv.poll()["commands"]] == ["play"]
+
+
+def test_the_twin_map_names_every_tool():
+    assert set(TWINS) >= {"my_tvs", "play_on_tv", "tv_control"}
+    assert TWINS["play_on_tv"] == "POST /api/tvs/{tv_id}/play"
+    assert registry.NOT_ALLOWED
