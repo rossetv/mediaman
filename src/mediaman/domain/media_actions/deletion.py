@@ -607,12 +607,14 @@ def _ids(item_refs: list[str], seasons: list[str]) -> list[str]:
     return list(dict.fromkeys([*item_refs, *seasons]))
 
 
-def _snapshots(conn: sqlite3.Connection, ids: list[str]) -> list[tuple[str, MediaDeleteSnapshot]]:
+def _snapshots(
+    conn: sqlite3.Connection, ids: list[str], batch: bool
+) -> list[tuple[str, MediaDeleteSnapshot]]:
     """The rows to delete by id, first id first.
 
     Raises:
         DeleteRefused: when an id is unknown (answered as forbidden, so nobody learns which
-            ids exist), kept, being deleted, or the ids are not seasons of one show.
+            ids exist), kept or being deleted, or, unless *batch*, the ids are not seasons of one show.
     """
     found: list[tuple[str, MediaDeleteSnapshot]] = []
     for each in ids:
@@ -624,7 +626,8 @@ def _snapshots(conn: sqlite3.Connection, ids: list[str]) -> list[tuple[str, Medi
             raise _kept() from None
         except DeletionRunning:
             raise DeleteRefused(_DELETION_RUNNING_MESSAGE) from None
-    _check_one_show(found)
+    if not batch:
+        _check_one_show(found)
     return found
 
 
@@ -682,6 +685,53 @@ def _digest_of_flagged(ids: list[str], statuses: dict[str, str]) -> str:
     return hashlib.sha256("\n".join(sorted(parts)).encode()).hexdigest()
 
 
+def _titles(conn: sqlite3.Connection, ids: list[str]) -> list[dict[str, object]]:
+    """The titles *ids* make up, in order: a movie is one, and the seasons of a show are one."""
+    marks = ",".join("?" * len(ids))
+    rows = {
+        row["id"]: row
+        for row in conn.execute(
+            "SELECT id, title, show_title, year, media_type, show_rating_key, season_number "
+            f"FROM media_items WHERE id IN ({marks})",
+            ids,
+        )
+    }
+    titles: dict[object, dict[str, object]] = {}
+    for each in ids:
+        row = rows.get(each)
+        if row is None:
+            titles[each] = {"name": "", "year": None, "kind": "movie", "seasons": []}
+            continue
+        is_season = row["media_type"] != "movie"
+        key = ("show", row["show_rating_key"]) if is_season and row["show_rating_key"] else each
+        title = titles.setdefault(
+            key,
+            {
+                "name": (row["show_title"] if is_season and row["show_title"] else row["title"]),
+                "year": row["year"],
+                "kind": "show" if is_season else "movie",
+                "seasons": [],
+            },
+        )
+        seasons = title["seasons"]
+        if is_season and row["season_number"] is not None and isinstance(seasons, list):
+            seasons.append(row["season_number"])
+    for title in titles.values():
+        if isinstance(title["seasons"], list):
+            title["seasons"].sort()
+    return list(titles.values())
+
+
+def _over_allowance(left: int, needed: int) -> DeleteRefused:
+    return DeleteRefused(
+        f"Enter your password again to go on deleting: {needed} titles need {needed} of the "
+        f"{left} deletes left today.",
+        status=403,
+        error="reauth_required",
+        extra={"reauth_required": True, "allowance_left": left, "titles_needed": needed},
+    )
+
+
 def _allowance_left(limiter: RateLimiter, key: str) -> int:
     """How many more deletes *key* may make without the password, without using any up."""
     taken: list[float] = []
@@ -713,13 +763,16 @@ def delete_preview(
     secret_key: str,
     session_token: str | None = None,
     per_user: bool = False,
+    batch: bool = False,
 ) -> DeletePreview:
     """What deleting *item_refs* (and the other *seasons* of the same show) would do.
 
-    Deletes nothing and uses none of the day's allowance.
+    Deletes nothing and uses none of the day's allowance, and refuses a batch with more titles
+    than the allowance left unless *reauthed*.
 
     Raises:
-        DeleteRefused: for a non-admin, an unknown id, or ids that are not seasons of one show.
+        DeleteRefused: for a non-admin, an unknown id, or more titles than the day's allowance without a recent
+            password.
     """
     _require_admin(role)
     ids = _ids(item_refs, seasons)
@@ -739,35 +792,19 @@ def delete_preview(
             statuses[each] = "kept"
         except DeletionRunning:
             statuses[each] = "running"
-    if len(found) == len(ids):
+    if not batch and len(found) == len(ids):
         _check_one_show(found)
     kept = "kept" in statuses.values()
     running = "running" in statuses.values()
     plays: tuple[str, bool] | None = None
     if found and not kept and not running:
         plays = _playing(conn, secret_key, found)
-    first_id = ids[0]
-    row = conn.execute(
-        "SELECT title, show_title, year, media_type FROM media_items WHERE id = ?", (first_id,)
-    ).fetchone()
-    first = found[0][1] if found else None
-    is_season = bool(first and first.media_type != "movie")
-    name = (row["show_title"] if is_season and row["show_title"] else row["title"]) if row else ""
-    titles: list[dict[str, object]] = [
-        {
-            "name": name,
-            "year": row["year"] if row else None,
-            "kind": "show" if is_season else "movie",
-            "seasons": sorted(
-                snap.season_number for _, snap in found if snap.season_number is not None
-            )
-            if is_season
-            else [],
-        }
-    ]
+    titles = _titles(conn, ids)
     allowance = _allowance_left(
         _allowance_limiter(per_user), _allowance_key(user, session_token, per_user)
     )
+    if not (reauthed or kept or running) and len(titles) > allowance:
+        raise _over_allowance(allowance, len(titles))
     digest = _digest(found) if len(found) == len(ids) else _digest_of_flagged(ids, statuses)
     return DeletePreview(
         ids=tuple(ids),
@@ -794,12 +831,15 @@ def delete_confirm(
     secret_key: str,
     session_token: str | None = None,
     per_user: bool = False,
+    batch: bool = False,
 ) -> DeleteResult:
     """Delete the items of *plan*, the first with the seasons of its show named after it.
 
-    The request counts once against the limits however many seasons it deletes, and against
-    the deletes made without a recent password only when it deletes something. A title playing
+    The request counts once against the rate limit however many titles it deletes, and each
+    title counts against the deletes made without a recent password (all of them, or none,
+    and none when nothing is deleted); a recent password, *reauthed*, lets it past that count. A title playing
     now, or any while Plex cannot say what plays, is deleted only with *even_if_playing*.
+    *batch* lets the plan hold several titles; otherwise it is one title, or seasons of one show.
     *via* names the door the delete came through, for the log.
 
     Raises:
@@ -809,23 +849,24 @@ def delete_confirm(
     _require_admin(role)
     limiter = _allowance_limiter(per_user)
     key = _allowance_key(user, session_token, per_user)
-    reserved: float | None = None
+    reserved: list[float] = []
     if not reauthed:
-        reserved = limiter.reserve(key)
-        if reserved is None:
+        needed = len(_titles(conn, list(plan.ids)))
+        while len(reserved) < needed and (at := limiter.reserve(key)) is not None:
+            reserved.append(at)
+        if len(reserved) < needed:
+            left = len(reserved) + _allowance_left(limiter, key)
+            for at in reserved:
+                limiter.release(key, at)
             logger.info("media.delete_needs_password user=%s", _sanitise_log_field(user))
-            raise DeleteRefused(
-                "Enter your password again to go on deleting.",
-                status=403,
-                error="reauth_required",
-                extra={"reauth_required": True},
-            )
+            raise _over_allowance(left, needed)
     sent: list[str] = []
     try:
-        return _delete_all(conn, plan, user, via, even_if_playing, secret_key, sent)
+        return _delete_all(conn, plan, user, via, even_if_playing, secret_key, batch, sent)
     finally:
-        if not sent and reserved is not None:
-            limiter.release(key, reserved)
+        if not sent:
+            for at in reserved:
+                limiter.release(key, at)
 
 
 def _delete_all(
@@ -835,6 +876,7 @@ def _delete_all(
     via: str,
     even_if_playing: bool,
     secret_key: str,
+    batch: bool,
     sent: list[str],
 ) -> DeleteResult:
     """Each item Radarr/Sonarr is asked to delete is added to *sent*, whatever came of it."""
@@ -844,7 +886,7 @@ def _delete_all(
             refusal(_DELETE_LIMITER, username), status=429, error="too_many_requests"
         )
 
-    found = _snapshots(conn, list(plan.ids))
+    found = _snapshots(conn, list(plan.ids), batch)
     if plan.digest is not None and _digest(found) != plan.digest:
         raise DeleteRefused(
             "This changed since it was shown; look at it again before deleting.",
