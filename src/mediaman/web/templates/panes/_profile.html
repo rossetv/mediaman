@@ -44,6 +44,12 @@
       {{ row("profile/devices", "i-laptop", "green", "Devices & TVs", "account-row-devices") }}
     </div>
 
+    <section id="account-apps" aria-labelledby="me-apps" hidden>
+      <h2 class="yo-group__head" id="me-apps">Connected apps</h2>
+      <div class="yo-group yo-apps" id="account-apps-list"></div>
+      <p class="yo-note yo-apps__note">Revoking cuts the connection at once. Claude has to ask you to sign in again.</p>
+    </section>
+
     <h2 class="yo-group__head">Watching</h2>
     <div class="yo-group">
       {{ row("profile/audio", "i-volume-high", "orange", "Audio language", "account-row-audio") }}

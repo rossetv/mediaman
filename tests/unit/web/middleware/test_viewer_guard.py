@@ -293,3 +293,51 @@ def test_the_session_check_runs_on_the_guards_own_threads(
     viewer_client(app, conn).get("/search")
 
     assert seen and all(limiter is viewer_guard._SESSION_CHECKS for limiter in seen)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/oauth/authorize"),
+        ("GET", "/oauth/consent"),
+        ("POST", "/oauth/consent"),
+        ("GET", "/oauth/reauth"),
+        ("POST", "/oauth/reauth"),
+        ("GET", "/api/account/connections"),
+        ("DELETE", "/api/account/connections/abc123"),
+    ],
+)
+def test_a_viewer_reaches_the_connection_paths(guarded_app, conn, viewer_client, method, path):
+    app, reached = guarded_app
+    template = path.replace("abc123", "{public_id}")
+    app.add_api_route(template, lambda: None, methods=[method])
+    client = viewer_client(app, conn)
+
+    resp = client.request(method, path, headers=_ORIGIN, follow_redirects=False)
+
+    assert resp.status_code == 204
+    assert [(m, p) for m, p, _ in reached] == [(method, path)]
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/.well-known/oauth-authorization-server"),
+        ("GET", "/.well-known/oauth-protected-resource"),
+        ("POST", "/oauth/token"),
+        ("POST", "/oauth/register"),
+        ("POST", "/oauth/revoke"),
+        ("POST", "/mcp"),
+    ],
+)
+def test_the_connection_protocol_paths_are_left_to_their_own_handlers_without_a_session(
+    guarded_app, method, path
+):
+    app, reached = guarded_app
+    client = TestClient(app)
+
+    resp = client.request(method, path, headers=_ORIGIN, follow_redirects=False)
+
+    # Not turned away as a viewer would be: no redirect to Watch, no guard refusal.
+    assert resp.status_code != 303
+    assert resp.content != b'{"error":"forbidden"}'
