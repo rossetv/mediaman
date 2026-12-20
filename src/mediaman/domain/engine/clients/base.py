@@ -101,6 +101,7 @@ class DownloadClient(Protocol):
 
     def keep_history_days(self) -> int: ...
 
-    def test(self) -> None:
-        """Raise DownloadClientError when the client cannot be used."""
+    def test(self, category: str | None = None) -> None:
+        """Raise DownloadClientError when the client cannot be used, or does not have the
+        given category."""
         ...

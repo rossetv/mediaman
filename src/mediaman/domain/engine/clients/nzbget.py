@@ -34,6 +34,9 @@ _MAX_BYTES = 16 * 1024 * 1024
 #: The oldest NZBGet whose ``append`` takes the post-processing parameters.
 _MIN_MAJOR_VERSION = 16
 
+#: NZBGet's own default for ``KeepHistory``, used when the setting is absent.
+_DEFAULT_KEEP_HISTORY_DAYS = "7"
+
 _OK = ("SUCCESS", "NONE")
 _DELETE_FAILED = ("HEALTH", "DUPE", "SCAN", "COPY", "BAD")
 
@@ -93,17 +96,23 @@ class NzbgetClient:
                 auth=self._auth,
                 max_bytes=_MAX_BYTES,
             )
-            data = resp.json()
         except SafeHTTPError as exc:
             if _nothing_sent(exc):
                 raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
             raise DownloadNoAnswerError(
                 f"NZBGet call '{method}' may not have completed: {exc}"
             ) from exc
+        # The request has gone out: a reply we cannot read says nothing of what NZBGet did.
+        try:
+            data = resp.json()
         except ValueError as exc:
-            raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
+            raise DownloadNoAnswerError(
+                f"NZBGet reply for '{method}' is not JSON, so the call may have completed"
+            ) from exc
         if not isinstance(data, dict):
-            raise DownloadClientError(f"NZBGet reply for '{method}' is not a JSON object")
+            raise DownloadNoAnswerError(
+                f"NZBGet reply for '{method}' is not a JSON object, so the call may have completed"
+            )
         if data.get("error"):
             raise DownloadClientError(f"NZBGet error for '{method}': {data['error']}")
         return data.get("result")
@@ -245,7 +254,10 @@ class NzbgetClient:
         }
 
     def categories(self) -> list[ClientCategory]:
-        config = self._config()
+        return self._categories(self._config())
+
+    @staticmethod
+    def _categories(config: dict[str, str]) -> list[ClientCategory]:
         found = []
         for i in range(1, 100):
             name = config.get(f"Category{i}.Name")
@@ -260,12 +272,18 @@ class NzbgetClient:
         return found
 
     def keep_history_days(self) -> int:
+        return self._keep_history_days(self._config())
+
+    @staticmethod
+    def _keep_history_days(config: dict[str, str]) -> int:
         try:
-            return int(self._config().get("KeepHistory", ""))
+            return int(config.get("KeepHistory", _DEFAULT_KEEP_HISTORY_DAYS))
         except ValueError as exc:
             raise DownloadClientError("NZBGet KeepHistory is not a number") from exc
 
-    def test(self) -> None:
+    def test(self, category: str | None = None) -> None:
+        """Raise when the client cannot be used: too old, keeping no history (finished jobs
+        would vanish before they are imported), or lacking *category* when one is given."""
         version = self.version()
         try:
             major = int(version.split("-")[0].split(".")[0])
@@ -273,3 +291,16 @@ class NzbgetClient:
             raise DownloadClientError(f"NZBGet version '{version}' is not readable") from exc
         if major < _MIN_MAJOR_VERSION:
             raise DownloadClientError(f"NZBGet {version} is too old, need {_MIN_MAJOR_VERSION}+")
+        config = self._config()
+        if (
+            category
+            and category.strip()
+            and category not in (c.name for c in self._categories(config))
+        ):
+            raise DownloadClientError(
+                f"NZBGet has no category '{category}'; create it in NZBGet first"
+            )
+        if self._keep_history_days(config) == 0:
+            raise DownloadClientError(
+                "NZBGet KeepHistory is 0, so finished downloads vanish before they can be imported"
+            )

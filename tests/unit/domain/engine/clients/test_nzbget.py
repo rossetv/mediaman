@@ -149,6 +149,20 @@ class TestAddNoAnswer:
         err = self._fail_with(client, fake_http, requests.ConnectTimeout("no route"))
         assert not isinstance(err, DownloadNoAnswerError)
 
+    @pytest.mark.parametrize("body", ["<html>proxy page</html>", "", "[1, 2]", "42"])
+    def test_a_200_reply_that_is_not_a_json_object_may_have_been_added(
+        self, client, fake_http, fake_response, body
+    ):
+        err = self._fail_with(client, fake_http, response=fake_response(text=body))
+        assert isinstance(err, DownloadNoAnswerError)
+
+    def test_an_error_object_in_a_well_formed_reply_is_a_plain_error(
+        self, client, fake_http, fake_response
+    ):
+        reply = fake_response(json_data={"error": {"message": "denied"}})
+        err = self._fail_with(client, fake_http, response=reply)
+        assert not isinstance(err, DownloadNoAnswerError)
+
     @pytest.mark.parametrize("status", [401, 403])
     def test_a_refused_login_was_never_added(self, client, fake_http, fake_response, status):
         err = self._fail_with(client, fake_http, response=fake_response(status=status))
@@ -340,6 +354,31 @@ class TestConfigAndTest:
         rpc.results["version"] = "15.0"
         with pytest.raises(DownloadClientError):
             client.test()
+
+    def test_keep_history_defaults_to_seven_days_when_the_setting_is_missing(self, client, rpc):
+        rpc.results["config"] = [{"Name": "MainDir", "Value": "/dl"}]
+        assert client.keep_history_days() == 7
+
+    def test_test_refuses_keep_history_of_zero(self, client, rpc):
+        rpc.results["version"] = "21.1"
+        rpc.results["config"] = [{"Name": "KeepHistory", "Value": "0"}]
+        with pytest.raises(DownloadClientError, match="KeepHistory"):
+            client.test()
+
+    def test_test_refuses_a_category_that_does_not_exist(self, client, rpc):
+        rpc.results["version"] = "21.1"
+        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
+        with pytest.raises(DownloadClientError, match="movies"):
+            client.test(category="movies")
+
+    def test_test_accepts_an_existing_category_and_a_missing_one_when_none_is_asked(
+        self, client, rpc
+    ):
+        rpc.results["version"] = "21.1"
+        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
+        client.test(category="tv")
+        client.test(category=" ")
+        client.test()
 
     def test_test_accepts_a_current_client_with_a_suffixed_version(self, client, rpc):
         rpc.results["version"] = "21.1-testing"
