@@ -22,7 +22,7 @@
         {% else %}<li class="no"><span>Can't delete or cancel — Viewers never can</span></li>{% endif %}
         <li class="no"><span>Never sees your password, Plex or any stream link</span></li>
       </ul>
-      <form method="post" action="/oauth/consent" class="oauth-actions">
+      <form method="post" action="/oauth/consent" class="oauth-actions" data-submit-guard>
         <input type="hidden" name="req" value="{{ req }}">
         <button class="login-btn" type="submit" name="decision" value="allow"><span class="btn-label">Allow</span></button>
         <button class="btn btn--ghost" type="submit" name="decision" value="deny">Deny</button>
@@ -31,4 +31,5 @@
     </div>
   </div>
 </div>
+<script src="/static/js/submit-guard.js?v={{ static_v }}" defer></script>
 {% endblock %}

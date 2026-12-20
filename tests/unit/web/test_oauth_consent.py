@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -110,6 +111,11 @@ class TestConsentPage:
         assert "Viewers never can" not in page.text
         assert 'name="decision" value="allow"' in page.text
         assert 'name="decision" value="deny"' in page.text
+
+    def test_the_decision_form_stops_a_second_submit(self, admin, client_id, secret_key):
+        page = admin.get("/oauth/consent", params={"req": _req(secret_key, client_id)})
+        assert re.search(r'<form[^>]*action="/oauth/consent"[^>]*\bdata-submit-guard\b', page.text)
+        assert "/static/js/submit-guard.js" in page.text
 
     def test_a_viewer_is_told_claude_cannot_delete(self, viewer, client_id, secret_key):
         page = viewer.get("/oauth/consent", params={"req": _req(secret_key, client_id)})
@@ -321,10 +327,7 @@ class TestReauth:
     def test_the_page_names_the_connection(self, admin, connection):
         page = admin.get("/oauth/reauth", params={"c": connection["public_id"]})
         assert page.status_code == 200
-        assert (
-            "Re-enter your password to let Claude (Claude on the web) delete more today"
-            in page.text
-        )
+        assert "Re-enter your password to let Claude on the web delete more today" in page.text
 
     def test_the_right_password_opens_the_window_and_says_claude_can_carry_on(
         self, admin, conn, connection
