@@ -9,7 +9,7 @@ import pytest
 from mediaman.config import Config
 from mediaman.domain.library import browse
 from mediaman.shared.audit import security_event
-from mediaman.web.mcp.audit import mcp_play_event
+from mediaman.web.mcp.audit import mcp_play_event, via_claude
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, discover
 from mediaman.web.middleware.viewer_guard import _VIEWER_ROUTES
@@ -416,7 +416,7 @@ def test_a_deleted_season_is_a_line_that_names_its_season_and_the_client(conn, a
             conn,
             "bob",
             "deleted",
-            "Deleted 'Orchard' by bob via Claude (Sample Phone) [rk:9]",
+            "Deleted 'Orchard' by bob via Claude (Claude on iPhone) [rk:9]",
             item=f"s{number}",
         )
         audit_id = conn.execute("SELECT max(id) FROM audit_log").fetchone()[0]
@@ -431,7 +431,7 @@ def test_a_deleted_season_is_a_line_that_names_its_season_and_the_client(conn, a
 
     assert sorted(line["season"] for line in lines) == [2, 3]
     assert {line["title"] for line in lines} == {"Orchard"}
-    assert {line["via"] for line in lines} == {"Claude (Sample Phone)"}
+    assert {line["via"] for line in lines} == {"Claude on iPhone"}
 
 
 def test_a_line_done_on_the_web_has_no_season_and_no_client(conn, as_user):
@@ -443,12 +443,23 @@ def test_a_line_done_on_the_web_has_no_season_and_no_client(conn, as_user):
 
 
 def test_a_tv_play_names_its_episode_and_the_client_when_the_row_holds_them(conn, as_user):
-    caller = McpCaller(user_id(conn, "bob"), "bob", "viewer", 1, "Sample Phone")
+    caller = McpCaller(user_id(conn, "bob"), "bob", "viewer", 1, "Claude on the web")
     mcp_play_event(conn, caller, title="Orchard", device="Living Room TV", episode="S1E4")
 
     (line,) = _lines(conn, as_user)
 
-    assert line["episode"] == "S1E4" and line["via"] == "Claude (Sample Phone)"
+    assert line["episode"] == "S1E4" and line["via"] == "Claude on the web"
+
+
+def test_a_loopback_client_is_named_as_the_app_it_is_not_as_claude(conn, as_user):
+    name = "App on this computer (Sample Tool)"
+    caller = McpCaller(user_id(conn, "bob"), "bob", "viewer", 1, name)
+    mcp_play_event(conn, caller, title="Orchard", device="Living Room TV")
+    _history(conn, "bob", "deleted", f"Deleted 'Sample Film' by bob {via_claude(caller)} [rk:9]")
+
+    lines = _lines(conn, as_user)
+
+    assert {line["via"] for line in lines} == {name}
 
 
 def test_a_count_in_a_summary_is_singular_for_one(conn, as_user):

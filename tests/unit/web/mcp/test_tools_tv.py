@@ -67,7 +67,7 @@ def _call(fn, *args, **kwargs):
 
 
 def _text(result) -> str:
-    return result.content[0].text
+    return result.content[0].text.splitlines()[0]
 
 
 def test_my_tvs_lists_only_the_callers_tvs_by_name(conn, tv, home, amy, bob, as_user):

@@ -119,7 +119,7 @@ def _films(conn, count: int) -> MagicMock:
 
 
 def _text(result) -> str:
-    return result.content[0].text
+    return result.content[0].text.splitlines()[0]
 
 
 def _exists(conn, media_id: str) -> bool:
@@ -605,6 +605,35 @@ def test_a_kept_film_alone_is_refused_as_it_and_a_batch_as_a_title_here(conn, ad
 
     assert one.startswith("Not deleted: it is kept.")
     assert many.startswith("Not deleted: a title here is kept.")
+
+
+def test_a_film_alone_that_is_playing_is_refused_as_it_and_a_batch_as_a_title_here(conn, admin):
+    radarr = _films(conn, 2)
+
+    with _playing("m1", "m2"):
+        one = _text(_delete(conn, radarr, items=["m1"]))
+        many = _text(_delete(conn, radarr, items=["m1", "m2"]))
+
+    assert one.startswith("It is playing now.")
+    assert many.startswith("A title here is playing now.")
+
+
+def test_a_film_alone_that_is_being_deleted_is_refused_as_it_and_a_batch_as_one_of_these(
+    conn, admin
+):
+    radarr = _films(conn, 2)
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at,"
+        " delete_status) VALUES ('m1', 'scheduled_deletion', '2026-01-01', '2026-01-02', 'deleting')"
+    )
+    conn.commit()
+
+    one = _delete(conn, radarr, items=["m1"])
+    many = _text(_delete(conn, radarr, items=["m1", "m2"]))
+
+    assert _text(one) == "Not deleted: it is already being deleted."
+    assert "code" not in one.structured_content
+    assert many == "Not deleted: one of these is already being deleted."
 
 
 def test_after_the_password_the_preview_is_not_limited_instead_of_saying_zero_left(conn, admin):

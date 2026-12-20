@@ -251,18 +251,24 @@ def _tv_play(entry: AuditRow) -> dict[str, str]:
         for shown, stored in (("title", "title"), ("tv", "device"), ("episode", "episode"))
         if isinstance(body.get(stored), str)
     }
-    if isinstance(body.get("via"), str):
-        found["via"] = redact_text(body["via"].removeprefix("via "))
+    if isinstance(body.get("via"), str) and (client := _client(body["via"])):
+        found["via"] = client
     return found
 
 
-_VIA_CLAUDE = re.compile(r" via (Claude \(.*\))(?= \[|$)")
+_VIA_CLAUDE = re.compile(r" via Claude \((.*)\)(?= \[|$)")
+
+
+def _client(text: str) -> str | None:
+    """The client's display name in a stored ``via Claude (<name>)`` tag, which may hold parentheses itself."""
+    found = _VIA_CLAUDE.search(f" {scrub_control(text)}")
+    return redact_text(found.group(1)) if found else None
 
 
 def _via(entry: AuditRow) -> dict[str, object]:
     """The client an event was done through, as its stored text names it, when it says so."""
-    found = _VIA_CLAUDE.search(scrub_control(entry.detail or ""))
-    return {"via": redact_text(found.group(1))} if found else {}
+    client = _client(entry.detail or "")
+    return {"via": client} if client else {}
 
 
 def _event_words(entry: AuditRow, seasons: dict[int, int | None]) -> dict[str, object]:
