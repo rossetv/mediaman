@@ -489,8 +489,11 @@ def _release_group(name: str, tail_from: int, subgroup: str | None) -> str | Non
     if not m:
         return None
     group = m.group("g") or m.group("b")
-    # "WEB-DL-GRP" reads as one two-part group; drop a leading part that is no group.
+    # "WEB-DL-GRP" reads as one two-part group; drop a leading part that is no group, and
+    # refuse "WEB-DL" or "Blu-Ray", whose last part is not one either.
     head, _, rest = group.partition("-")
+    if rest and _NOT_A_GROUP.match(rest):
+        return None
     if rest and _NOT_A_GROUP.match(head):
         group = rest
     return None if _NOT_A_GROUP.match(group) else group
@@ -536,6 +539,9 @@ def parse_series(name: str, series_type: str = "standard") -> ParsedSeries:
         episodes = _numbers(groups["eps"])[0] if groups.get("eps") else []
         if groups.get("rep"):
             episodes = [int(n) for n in _REPEATED_EPISODE.findall(groups["rep"])]
+            # "S01E01-S01E03" spans the episodes between its ends, as Sonarr reads it.
+            if len(episodes) > 1 and 0 < episodes[-1] - episodes[0] < 100:
+                episodes = list(range(episodes[0], episodes[-1] + 1))
         absolute, decimal = _numbers(groups["abs"]) if groups.get("abs") else ([], False)
 
         rest = simple[m.end("title") :]

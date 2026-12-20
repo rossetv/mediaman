@@ -243,6 +243,8 @@ def test_season_dot_ep_is_a_single_episode(series_type):
         ("Quiet.Orchard.1x05-1x06.720p-GRP", (5, 6)),
         ("Quiet.Orchard.S01E05.S01E06.720p-GRP", (5, 6)),
         ("Quiet.Orchard.S01E05-S01E06.720p-GRP", (5, 6)),
+        ("Quiet.Orchard.S01E01-S01E03.720p-GRP", (1, 2, 3)),
+        ("Quiet.Orchard.1x01-1x03.720p-GRP", (1, 2, 3)),
         ("Quiet.Orchard.S01E05.E06.720p-GRP", (5, 6)),
         ("Quiet.Orchard.S01E05-E06.720p-GRP", (5, 6)),
         ("Quiet.Orchard.S01E05-2HD", (5,)),
@@ -286,6 +288,9 @@ def test_anime_batch_range_is_every_absolute_episode(name):
         ("Quiet Orchard (2022) S01 (1080p Webrip x265 10bit - Ainz)[TAoE]", "TAoE"),
         ("Quiet Orchard (2020) - S02E03 - Tides (1080p WEB-DL x265 t3nzin)", "t3nzin"),
         ("Quiet.Orchard.S01E01.1080p.WEB-DL-GRP", "GRP"),
+        ("Quiet.Orchard.S01E01.1080p-WEB-DL", None),
+        ("Quiet.Orchard.S01E01.1080p-WEB-Rip", None),
+        ("Quiet.Orchard.S01E01.1080p-Blu-Ray", None),
     ],
 )
 def test_release_group_exceptions(name, group):
