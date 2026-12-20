@@ -1,0 +1,159 @@
+"""Fan-out search: deadlines, outcomes, skipping and status recording."""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabCredentialsError,
+    NewznabIndexerError,
+    NewznabItem,
+    SearchKind,
+)
+from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_all
+from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.platform.http.client import SafeHTTPRateLimited
+
+NOON = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+REQ = SearchRequest(kind=SearchKind.TV, query="show", season=1)
+
+
+def _item(title: str, indexer_id: int) -> NewznabItem:
+    return NewznabItem(
+        title=title, guid=title, link="https://example.invalid/" + title, size=1,
+        pubdate=None, indexer_id=indexer_id, categories=(), grabs=None, tvdbid=None,
+        imdbid=None, tmdbid=None, tvmazeid=None, attrs={},
+    )  # fmt: skip
+
+
+class Fake:
+    def __init__(self, result: Any = (), delay: float = 0.0) -> None:
+        self.result, self.delay, self.calls = result, delay, 0
+
+    def search(self, kind: SearchKind, **kwargs: Any) -> list[NewznabItem]:
+        self.calls += 1
+        if self.delay:
+            time.sleep(self.delay)
+        if isinstance(self.result, Exception):
+            raise self.result
+        return list(self.result)
+
+
+def _slot(i: int, fake: Fake, **kw: Any) -> IndexerSlot:
+    return IndexerSlot(id=i, name=f"idx{i}", client=fake, **kw)
+
+
+def _status() -> IndexerStatusService:
+    return IndexerStatusService(InMemoryStatusStore(), lambda: NOON)
+
+
+def test_results_and_outcomes_are_returned_with_priority() -> None:
+    a = Fake([_item("a1", 1), _item("a2", 1)])
+    b = Fake([_item("b1", 2)])
+    res = search_all([_slot(1, a, priority=10), _slot(2, b, priority=30)], REQ)
+    assert [(h.item.title, h.priority) for h in res.hits] == [("a1", 10), ("a2", 10), ("b1", 30)]
+    assert [(o.indexer_id, o.status, o.count) for o in res.outcomes] == [
+        (1, "ok", 2),
+        (2, "ok", 1),
+    ]
+    assert all(o.elapsed_s >= 0 for o in res.outcomes)
+
+
+def test_a_slow_indexer_is_cut_off_at_the_deadline_and_its_late_answer_dropped() -> None:
+    fast = Fake([_item("f", 1)])
+    slow = Fake([_item("s", 2)], delay=1.5)
+    t0 = time.monotonic()
+    res = search_all([_slot(1, fast), _slot(2, slow)], REQ, deadline_s=0.2, per_indexer_s=0.2)
+    assert time.monotonic() - t0 < 1.0
+    assert [h.item.title for h in res.hits] == ["f"]
+    by_id = {o.indexer_id: o for o in res.outcomes}
+    assert by_id[1].status == "ok"
+    assert by_id[2].status == "timeout"
+    assert by_id[2].elapsed_s >= 0.2
+
+
+def test_the_per_indexer_limit_applies_when_shorter_than_the_deadline() -> None:
+    t0 = time.monotonic()
+    res = search_all([_slot(1, Fake(delay=1.5))], REQ, deadline_s=5.0, per_indexer_s=0.2)
+    assert time.monotonic() - t0 < 1.0
+    assert res.outcomes[0].status == "timeout"
+
+
+def test_each_failure_kind_has_its_own_outcome_and_the_others_still_answer() -> None:
+    slots = [
+        _slot(1, Fake(SafeHTTPRateLimited(429, "", "https://example.invalid/api", 7200.0))),
+        _slot(2, Fake(NewznabCredentialsError("bad key"))),
+        _slot(3, Fake(NewznabIndexerError("down", 500))),
+        _slot(4, Fake(RuntimeError("weird"))),
+        _slot(5, Fake([_item("ok", 5)])),
+    ]
+    res = search_all(slots, REQ)
+    by_id = {o.indexer_id: o for o in res.outcomes}
+    assert by_id[1].status == "rate_limited" and by_id[1].retry_after == 7200.0
+    assert by_id[2].status == "credentials"
+    assert by_id[3].status == "error" and "down" in (by_id[3].error or "")
+    assert by_id[4].status == "error"
+    assert by_id[5].status == "ok"
+    assert [h.item.title for h in res.hits] == ["ok"]
+
+
+def test_disabled_and_backing_off_indexers_are_skipped_without_a_call() -> None:
+    status = _status()
+    status.record_failure(2, "x")
+    off, backing, search_off, live = Fake(), Fake(), Fake(), Fake([_item("l", 4)])
+    slots = [
+        _slot(1, off, enabled=False),
+        _slot(2, backing),
+        _slot(3, search_off, search_enabled=False),
+        _slot(4, live),
+    ]
+    res = search_all(slots, REQ, status=status)
+    assert (off.calls, backing.calls, search_off.calls, live.calls) == (0, 0, 0, 1)
+    assert [o.status for o in res.outcomes] == ["skipped", "skipped", "skipped", "ok"]
+
+
+def test_a_daily_query_limit_skips_the_indexer_once_used_up() -> None:
+    status = _status()
+    fake = Fake([_item("x", 1)])
+    slot = _slot(1, fake, daily_query_limit=1)
+    assert search_all([slot], REQ, status=status).outcomes[0].status == "ok"
+    assert search_all([slot], REQ, status=status).outcomes[0].status == "skipped"
+    assert fake.calls == 1
+
+
+def test_outcomes_feed_the_status_service() -> None:
+    status = _status()
+    slots = [
+        _slot(1, Fake(SafeHTTPRateLimited(429, "", "https://example.invalid/api", 7200.0))),
+        _slot(2, Fake(NewznabIndexerError("down"))),
+        _slot(3, Fake([])),
+    ]
+    search_all(slots, REQ, status=status)
+    assert status.get(1).disabled_until is not None
+    assert (status.get(1).disabled_until - NOON).total_seconds() >= 7200
+    assert status.is_blocked(2)
+    assert not status.is_blocked(3)
+    assert status.get(3).query_count == 1
+
+
+def test_a_timed_out_indexer_is_recorded_as_a_failure() -> None:
+    status = _status()
+    search_all([_slot(1, Fake(delay=1.0))], REQ, status=status, deadline_s=0.1, per_indexer_s=0.1)
+    assert status.is_blocked(1)
+
+
+def test_no_indexers_returns_at_once() -> None:
+    res = search_all([], REQ)
+    assert res.hits == [] and res.outcomes == []
+
+
+@pytest.mark.parametrize("n", [1, 12])
+def test_all_indexers_run_in_parallel(n: int) -> None:
+    slots = [_slot(i, Fake([], delay=0.3)) for i in range(n)]
+    t0 = time.monotonic()
+    search_all(slots, REQ)
+    assert time.monotonic() - t0 < 1.0

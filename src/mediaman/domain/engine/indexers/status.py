@@ -1,0 +1,176 @@
+"""Per-indexer health: escalating backoff, rate-limit holds and daily limits.
+
+Adapted from Prowlarr (https://github.com/Prowlarr/Prowlarr), Copyright (c)
+Team Sonarr / Prowlarr contributors, GPL-3.0: ``EscalationBackOff.cs`` (the
+backoff ladder) and ``ProviderStatusServiceBase.cs`` (when a failure escalates,
+when a success steps back down, the startup grace period and the minimum
+back-off a rate limit imposes). Deliberate differences: the status lives behind
+a small store interface (in memory here), time is injected, and daily query and
+grab limits are added.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
+from typing import Protocol
+
+#: Seconds an indexer is left alone at each escalation level.
+BACKOFF_PERIODS = (0, 60, 5 * 60, 15 * 60, 30 * 60, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400)
+
+_MAX_LEVEL = len(BACKOFF_PERIODS) - 1
+#: Failures this soon after start-up are held to a short back-off, as the
+#: network may simply not be up yet.
+_STARTUP_GRACE = timedelta(minutes=15)
+_STARTUP_MAX_BACKOFF = timedelta(seconds=BACKOFF_PERIODS[2])
+
+
+@dataclass(frozen=True)
+class IndexerStatus:
+    escalation_level: int = 0
+    failure_count: int = 0  # failures since the last success
+    initial_failure: datetime | None = None
+    most_recent_failure: datetime | None = None
+    disabled_until: datetime | None = None
+    last_failure_reason: str | None = None
+    last_rss_at: datetime | None = None
+    last_search_at: datetime | None = None
+    count_day: date | None = None  # the day query_count and grab_count belong to
+    query_count: int = 0
+    grab_count: int = 0
+
+
+class StatusStore(Protocol):
+    def get(self, indexer_id: int) -> IndexerStatus | None: ...
+
+    def put(self, indexer_id: int, status: IndexerStatus) -> None: ...
+
+
+class InMemoryStatusStore:
+    def __init__(self) -> None:
+        self._data: dict[int, IndexerStatus] = {}
+
+    def get(self, indexer_id: int) -> IndexerStatus | None:
+        return self._data.get(indexer_id)
+
+    def put(self, indexer_id: int, status: IndexerStatus) -> None:
+        self._data[indexer_id] = status
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class IndexerStatusService:
+    def __init__(self, store: StatusStore, clock: Callable[[], datetime] = _utcnow) -> None:
+        self._store = store
+        self._clock = clock
+        self._started = clock()
+        self._lock = threading.Lock()
+
+    def get(self, indexer_id: int) -> IndexerStatus:
+        return self._store.get(indexer_id) or IndexerStatus()
+
+    def is_blocked(
+        self,
+        indexer_id: int,
+        *,
+        query_limit: int | None = None,
+        grab_limit: int | None = None,
+    ) -> bool:
+        """True while backing off, or once a daily limit is used up today."""
+        now = self._clock()
+        st = self.get(indexer_id)
+        if st.disabled_until is not None and st.disabled_until > now:
+            return True
+        if st.count_day == now.date():
+            if query_limit is not None and st.query_count >= query_limit:
+                return True
+            if grab_limit is not None and st.grab_count >= grab_limit:
+                return True
+        return False
+
+    def record_success(self, indexer_id: int) -> None:
+        with self._lock:
+            st = self.get(indexer_id)
+            if st.escalation_level == 0:
+                return
+            self._store.put(
+                indexer_id,
+                replace(
+                    st,
+                    escalation_level=st.escalation_level - 1,
+                    failure_count=0,
+                    disabled_until=None,
+                ),
+            )
+
+    def record_failure(
+        self, indexer_id: int, reason: str, *, minimum_backoff: timedelta = timedelta(0)
+    ) -> None:
+        with self._lock:
+            now = self._clock()
+            st = self.get(indexer_id)
+            level = st.escalation_level
+            initial = st.initial_failure
+            escalate = True
+            if level == 0:
+                initial, level, escalate = now, 1, False
+            in_startup = self._started + _STARTUP_GRACE > now
+            if escalate and not in_startup:
+                level = min(_MAX_LEVEL, level + 1)
+            while (
+                level < _MAX_LEVEL and timedelta(seconds=BACKOFF_PERIODS[level]) < minimum_backoff
+            ):
+                level += 1
+            until = now + timedelta(seconds=BACKOFF_PERIODS[level])
+            if in_startup and not minimum_backoff:
+                until = min(until, now + _STARTUP_MAX_BACKOFF)
+            if minimum_backoff:
+                until = max(until, now + minimum_backoff)
+            if st.disabled_until is not None and st.disabled_until > until:
+                until = st.disabled_until  # a hold already in place is never shortened
+            self._store.put(
+                indexer_id,
+                replace(
+                    st,
+                    escalation_level=level,
+                    failure_count=st.failure_count + 1,
+                    initial_failure=initial,
+                    most_recent_failure=now,
+                    disabled_until=until,
+                    last_failure_reason=reason,
+                ),
+            )
+
+    def record_rate_limited(self, indexer_id: int, retry_after: float | None) -> None:
+        """Hold the indexer for at least the server's ``retry_after``, however long."""
+        hold = timedelta(seconds=retry_after) if retry_after and retry_after > 0 else timedelta(0)
+        self.record_failure(indexer_id, "rate limited", minimum_backoff=hold)
+
+    def record_query(self, indexer_id: int) -> None:
+        with self._lock:
+            now = self._clock()
+            st = self._today(indexer_id, now)
+            self._store.put(
+                indexer_id, replace(st, query_count=st.query_count + 1, last_search_at=now)
+            )
+
+    def record_grab(self, indexer_id: int) -> None:
+        with self._lock:
+            now = self._clock()
+            st = self._today(indexer_id, now)
+            self._store.put(indexer_id, replace(st, grab_count=st.grab_count + 1))
+
+    def record_rss(self, indexer_id: int) -> None:
+        with self._lock:
+            now = self._clock()
+            self._store.put(indexer_id, replace(self.get(indexer_id), last_rss_at=now))
+
+    def _today(self, indexer_id: int, now: datetime) -> IndexerStatus:
+        st = self.get(indexer_id)
+        if st.count_day != now.date():
+            st = replace(st, count_day=now.date(), query_count=0, grab_count=0)
+        return st
