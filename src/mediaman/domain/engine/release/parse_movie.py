@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 _I = re.IGNORECASE
 
+MAX_NAME_LENGTH = 512
+
 _EDITION = (
     r"\(?\b(?P<edition>(((Recut.|Extended.|Ultimate.)?(Director.?s|Collector.?s|Theatrical"
     r"|Ultimate|Extended|Despecialized|(Special|Rouge|Final|Assembly|Imperial|Diamond"
@@ -216,10 +218,14 @@ def _parse_group(title: str) -> str:
         return exact[-1].group("g")
     found = ""
     for m in _RELEASE_GROUP_RE.finditer(title):
-        end = m.end("g") if m.group("g") else m.end("g2")
-        if m.group("g") and _NOT_A_GROUP_RE.search(title[:end]):
-            continue
         group = m.group("g") or m.group("g2")
+        if m.group("g"):
+            part2 = m.group("p2") or ""
+            if part2 and _NOT_A_GROUP_RE.search(title[: m.end("g") - len(part2)]):
+                # "WEB-DL-GRP": the first part is a tag, the group is what follows it.
+                group = part2[1:]
+            if _NOT_A_GROUP_RE.search(title[: m.end("g")]):
+                continue
         if group.isdigit() or _INVALID_GROUP_RE.match(group):
             found = ""
             continue
@@ -266,8 +272,14 @@ def _clean_name(raw: str) -> str:
 
 
 def parse_movie(name: str, *, is_dir: bool = False) -> ParsedMovie:
-    """Parse a release or folder name; ``is_dir`` also allows a leading year."""
+    """Parse a release or folder name; ``is_dir`` also allows a leading year.
+
+    Names over ``MAX_NAME_LENGTH`` characters are refused unparsed: indexer titles
+    are untrusted and some patterns here are quadratic on long input.
+    """
     unparsed = ParsedMovie()
+    if len(name) > MAX_NAME_LENGTH:
+        return unparsed
     if not any(c.isalnum() for c in name):
         return unparsed
     low = name.lower()

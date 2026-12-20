@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from mediaman.domain.engine.release.parse_movie import normalise_title, parse_movie
@@ -107,3 +109,46 @@ def test_normalised_title_ignores_case_punctuation_and_inner_articles():
     assert parse_movie("The.Quiet.Harbour.2019.1080p.BluRay.x264-GRPA").normalised_title == (
         normalise_title("The Quiet Harbour")
     )
+
+
+@pytest.mark.parametrize(
+    "tag",
+    ["WEB-DL", "WEB-Rip", "Blu-Ray", "DTS-HD", "10-bit"],
+)
+def test_a_hyphenated_tag_before_the_group_is_not_part_of_the_group(tag):
+    parsed = parse_movie(f"Quiet.Orchard.2019.1080p.{tag}-GRP")
+    assert parsed.release_group == "GRP"
+
+
+def test_a_trailing_tag_alone_is_no_group():
+    assert parse_movie("Quiet.Orchard.2019.1080p.WEB-DL").release_group == ""
+
+
+def test_a_hashed_name_with_a_year_is_still_unparsed():
+    assert parse_movie("0123456789abcdef0123456789abcdef.2019.1080p").unparsed
+    assert parse_movie("abc.xyz.2019.1080p.BluRay.x264-GRP").unparsed
+
+
+def test_a_reversed_name_is_read_back_to_front():
+    name = "Quiet.Orchard.2019.1080p.BluRay.x264-GRP"[::-1]
+    parsed = parse_movie(name)
+    assert (parsed.title, parsed.year) == ("Quiet Orchard", 2019)
+
+
+def test_a_known_trailing_suffix_is_not_part_of_the_group():
+    parsed = parse_movie("Quiet.Orchard.2019.1080p.BluRay.x264-GRP-Obfuscated")
+    assert parsed.release_group == "GRP"
+
+
+def test_a_listed_group_keeps_its_dotted_name():
+    parsed = parse_movie("Quiet.Orchard.2019.720p.BluRay.x264-YTS.MX")
+    assert parsed.release_group == "YTS.MX"
+
+
+def test_a_name_over_the_length_cap_is_refused_fast():
+    hostile = "Quiet Orchard (" * 100 + "2019) 1080p"
+    assert len(hostile) > 512
+    start = time.perf_counter()
+    parsed = parse_movie(hostile)
+    assert time.perf_counter() - start < 0.1
+    assert parsed.unparsed
