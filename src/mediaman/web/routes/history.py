@@ -4,7 +4,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, tzinfo
 from typing import Literal, cast
 
@@ -22,6 +22,7 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, disk_of_path, library_disks
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.eviction.playing import own_plays
+from mediaman.domain.library.personal import Listing, pages, read_page
 from mediaman.domain.library.plex_link import sync
 from mediaman.domain.library.scanner.repository.audit import (
     AuditRow,
@@ -363,41 +364,6 @@ def _fetch_security_events(
     return [_build_item(r) for r in rows], count_audit_rows(conn, "security")
 
 
-@dataclass(frozen=True, slots=True)
-class _Listing:
-    """A numbered page: 1-based, or past the last one and empty."""
-
-    page: int
-    total: int
-    entries: list[repo.Entry]
-    next_cursor: str | None
-    #: The event asked for, when it is on this page.
-    open_id: int | None = None
-
-
-def _pages(total: int, per_page: int) -> int:
-    return max(1, (total + per_page - 1) // per_page)
-
-
-def _read_page(
-    conn: sqlite3.Connection, viewer: repo.Viewer, filters: repo.Filters, page: int, per_page: int
-) -> _Listing:
-    found = repo.history_page(conn, viewer, filters, per_page=per_page)
-    total = found.total or 0
-    if page == 1:
-        return _Listing(1, total, found.entries, found.next_cursor)
-    cursor = found.next_cursor if page <= _pages(total, per_page) else None
-    skip = (page - 2) * per_page
-    while cursor and skip:
-        step = min(skip, repo.PER_PAGE_MAX)
-        cursor = repo.history_page(conn, viewer, filters, cursor=cursor, per_page=step).next_cursor
-        skip -= step
-    if cursor is None:
-        return _Listing(page, total, [], None)
-    found = repo.history_page(conn, viewer, filters, cursor=cursor, per_page=per_page)
-    return _Listing(page, total, found.entries, found.next_cursor)
-
-
 def _page_of_event(
     conn: sqlite3.Connection,
     viewer: repo.Viewer,
@@ -431,18 +397,18 @@ def _read(
     page: int,
     per_page: int,
     event: str,
-) -> _Listing:
+) -> Listing:
     """The page asked for, or the one that holds *event* when there is such a one. A page past
     the end reads the last."""
     event_id = int(event) if event.isdecimal() and len(event) < 19 else None
     held = event_id and _page_of_event(conn, viewer, filters, event_id, per_page)
     if held:
-        listing = _read_page(conn, viewer, filters, held, per_page)
+        listing = read_page(conn, viewer, filters, held, per_page)
         if any(not isinstance(e, repo.Play) and e.id == event_id for e in listing.entries):
             return replace(listing, open_id=event_id)
-    listing = _read_page(conn, viewer, filters, page, per_page)
-    last = _pages(listing.total, per_page)
-    return _read_page(conn, viewer, filters, last, per_page) if listing.page > last else listing
+    listing = read_page(conn, viewer, filters, page, per_page)
+    last = pages(listing.total, per_page)
+    return read_page(conn, viewer, filters, last, per_page) if listing.page > last else listing
 
 
 def _filters(
@@ -589,7 +555,7 @@ def history_page(request: Request) -> Response:
     per_page = _PER_PAGE_DEFAULT
     event = params.get("event", "")
     listing = _read(conn, viewer, filters, page=page, per_page=per_page, event=event)
-    total_pages = _pages(listing.total, per_page)
+    total_pages = pages(listing.total, per_page)
 
     avatars = _avatars(conn, viewer)
     action = filters.action
@@ -660,7 +626,7 @@ def api_history(
         place = {
             "page": listing.page,
             "total": listing.total,
-            "total_pages": _pages(listing.total, per_page),
+            "total_pages": pages(listing.total, per_page),
             "open_id": listing.open_id,
         }
     return JSONResponse(
@@ -726,6 +692,6 @@ def api_security_events(
             "page": page,
             "per_page": per_page,
             "total": total,
-            "total_pages": _pages(total, per_page),
+            "total_pages": pages(total, per_page),
         }
     )

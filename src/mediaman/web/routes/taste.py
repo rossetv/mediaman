@@ -31,7 +31,6 @@ from mediaman.domain.ai.picks.styles import (
     KEY_PATTERN,
     POSTER_SIZE,
     Anchor,
-    Choice,
     read_choices,
     set_choice,
     slug,
@@ -45,8 +44,6 @@ from mediaman.domain.ai.picks.taste_chat import (
 )
 from mediaman.domain.ai.picks.taste_portrait import (
     Held,
-    Lane,
-    Offer,
     Stored,
     ask_update,
     fill_anchors,
@@ -56,7 +53,6 @@ from mediaman.domain.ai.picks.taste_portrait import (
     person_styles,
     read_portrait,
     save_note,
-    taken_in,
     update_held,
     update_owed,
     updating_by,
@@ -65,9 +61,9 @@ from mediaman.domain.ai.picks.user_picks import RefreshState, refresh_state
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.library.catalog import GENRES, library_titles, tmdb_image_url
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.library.personal import portrait_shown
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.shared.format import format_day_month
 from mediaman.shared.settings_reader import get_bool_setting
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.middleware.rate_limit import refusal
@@ -111,29 +107,6 @@ def _updating(by: str | None, held: Held | None) -> dict[str, object]:
     }
 
 
-def _style(
-    style: Lane | Offer, choices: dict[str, Choice], taken: set[str], shares: dict[str, int] | None
-) -> dict[str, object]:
-    found = {a.title.casefold(): a for a in style.found}
-    shown: dict[str, object] = {"key": style.key, "name": style.name}
-    if isinstance(style, Lane):
-        shown |= {
-            "share": style.share,
-            "loves": style.loves,
-            "was_share": shares.get(style.key) if shares else None,
-            # Only a lane that a portrait before this one did not have.
-            "new": shares is not None and style.key not in shares,
-        }
-    chosen = choices.get(style.key)
-    shown["choice"] = chosen.choice if chosen else 0
-    shown["taken"] = style.key in taken
-    shown["anchors"] = [
-        found[t.casefold()].shown() if t.casefold() in found else {"title": t, "poster": None}
-        for t in style.anchors
-    ]
-    return shown
-
-
 def taste_view(
     conn: sqlite3.Connection, username: str, now: datetime, *, key_ok: bool = True
 ) -> dict[str, object]:
@@ -142,25 +115,9 @@ def taste_view(
     stored = read_portrait(conn, username)
     portrait = stored.portrait
     by, held = _update_state(conn, username, stored, now, key_ok)
-    shown = None
-    if portrait is not None and stored.made_at:
-        user_id = user_id_of(conn, username)
-        choices = {c.key: c for c in read_choices(conn, user_id)} if user_id is not None else {}
-        taken = taken_in(stored, choices)
-        made = parse_iso_strict_utc(stored.made_at)
-        shown = {
-            "made_at": stored.made_at,
-            "made_by": stored.made_by,
-            "made": format_day_month(made, long_month=True) if made else "",
-            "summary": portrait.summary,
-            "lanes": [_style(lane, choices, taken, stored.prev_shares) for lane in portrait.lanes],
-            "offers": [_style(offer, choices, taken, None) for offer in portrait.offers],
-            "avoid": list(portrait.avoid),
-            "stretch": {"note": portrait.stretch, "appetite": portrait.appetite},
-        }
     return {
         "has_history": portrait is not None or has_history(conn, username),
-        "portrait": shown,
+        "portrait": portrait_shown(conn, username, stored),
         **_updating(by, held),
         "seen_made_at": stored.seen_made_at,
         "note": stored.note,

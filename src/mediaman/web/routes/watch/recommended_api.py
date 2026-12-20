@@ -20,6 +20,7 @@ from mediaman.domain.ai.picks.taste_portrait import updating_by
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.library.personal import recommendations
 from mediaman.platform.db import get_db
 from mediaman.shared.settings_reader import get_bool_setting
 from mediaman.shared.time import now_utc
@@ -27,8 +28,6 @@ from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.recommended import (
     effective_fit,
-    fetch_recommendations,
-    group_into_batches,
     rated_titles,
     scored_median,
 )
@@ -306,9 +305,7 @@ def api_watch_recommended(
 
     own = person_marks(conn, username)
     payload["few_ratings"] = len(own.levels) < _FEW_RATINGS
-    batches = group_into_batches(
-        fetch_recommendations(conn, username), date.today(), own.levels, own.seen
-    )
+    batches = recommendations(conn, username, own)
     places = {b["id"]: place for place, b in enumerate(batches)}
     if any(b is not None and b not in places for b in (batch, start)):
         return respond_err("not_found", status=404)
