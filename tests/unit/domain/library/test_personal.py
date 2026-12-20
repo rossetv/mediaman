@@ -187,3 +187,14 @@ def test_a_cancelled_download_has_a_history_label_in_the_downloads_group():
 
     assert ACTION_LABELS["download_cancelled"].lower() == "download cancelled"
     assert "download_cancelled" in GROUPS["downloads"]
+
+
+def test_a_viewer_who_passes_filters_that_show_everyone_still_reads_only_their_own(db):
+    from mediaman.web.repository.history import Filters
+
+    ana, bob = _event(db, "ana"), _event(db, "bob", 1)
+    got = history(db, viewer_for(db, "ana"), filters=Filters())
+    assert [e.id for e in got.entries] == [ana]
+    assert bob not in [e.id for e in got.entries]
+    with pytest.raises(NotAllowed):
+        history(db, viewer_for(db, "ana"), filters=Filters(), scope="everyone")

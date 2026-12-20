@@ -185,14 +185,14 @@ def history(
     """A page of what *viewer* did, newest first; with scope "everyone", of everyone: an admin's
     only. A page past the last reads the last.
 
-    *filters*: the caller's own, in place of the scope's; what *viewer* may see stays the
-    repository's to decide. *event*: an event's id, to read the page that holds it when there is
+    *filters*: the caller's own, in place of the scope's; the role check holds with them, and
+    the repository shows a non-admin only their own rows whatever the filters say. *event*: an event's id, to read the page that holds it when there is
     one."""
     page = max(1, page)
     per_page = max(1, min(per_page, repo.PER_PAGE_MAX))
+    if scope == "everyone" and not viewer.is_admin:
+        raise NotAllowed("only an admin may read everyone's history")
     if filters is None:
-        if scope == "everyone" and not viewer.is_admin:
-            raise NotAllowed("only an admin may read everyone's history")
         filters = repo.Filters()
         if scope == "own":
             filters = replace(filters, user=repo.Who("account", viewer.username).value)
