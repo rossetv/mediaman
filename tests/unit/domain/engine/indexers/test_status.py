@@ -116,11 +116,12 @@ def test_rate_limit_hold_applies_even_in_the_startup_window(clock: Clock) -> Non
     assert s.get(1).disabled_until >= clock() + timedelta(hours=2)
 
 
-def test_rate_limit_without_retry_after_is_an_ordinary_failure(
-    svc: IndexerStatusService, clock: Clock
+@pytest.mark.parametrize("retry_after", [None, 0.0, -5.0])
+def test_rate_limit_without_a_usable_retry_after_holds_for_an_hour(
+    svc: IndexerStatusService, clock: Clock, retry_after: float | None
 ) -> None:
-    svc.record_rate_limited(1, None)
-    assert svc.get(1).disabled_until == clock() + timedelta(seconds=60)
+    svc.record_rate_limited(1, retry_after)
+    assert svc.get(1).disabled_until == clock() + timedelta(hours=1)
 
 
 def test_a_short_retry_after_never_shortens_an_existing_hold(
@@ -179,13 +180,6 @@ def test_an_absurd_retry_after_holds_for_24_hours_and_does_not_raise(
 ) -> None:
     svc.record_rate_limited(1, retry_after)
     assert svc.get(1).disabled_until == clock() + timedelta(hours=24)
-
-
-def test_a_negative_retry_after_is_an_ordinary_failure(
-    svc: IndexerStatusService, clock: Clock
-) -> None:
-    svc.record_rate_limited(1, -30.0)
-    assert svc.get(1).disabled_until == clock() + timedelta(seconds=60)
 
 
 def test_a_minimum_backoff_longer_than_the_ladder_is_still_honoured(

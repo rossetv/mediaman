@@ -13,8 +13,10 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabClient,
     NewznabConfig,
     NewznabCredentialsError,
+    NewznabError,
     NewznabIndexerError,
     NewznabNotNzbError,
+    NewznabRateLimitedError,
     NewznabUnsupportedSearchError,
     SearchKind,
 )
@@ -346,3 +348,81 @@ def test_a_redirect_within_the_indexers_own_host_is_followed(
     )
     assert _lan_client().fetch_nzb(link) == _NZB
     assert hit == [link, final]
+
+
+_KEY_LINK = f"{_LAN_BASE}/getnzb/abc.nzb&i=42&r=FAKEKEY123"
+
+
+def _everywhere(exc: BaseException, caplog: pytest.LogCaptureFixture) -> str:
+    """Every place a caller or an operator could read the failure."""
+    return f"{exc!s} {getattr(exc, 'url', '')} {exc!r} {caplog.text}"
+
+
+def test_a_429_on_a_key_in_the_path_link_does_not_carry_the_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _lan_transport(monkeypatch, {_KEY_LINK: _wire(status=429)})
+    with caplog.at_level("DEBUG"), pytest.raises(SafeHTTPRateLimited) as e:
+        _lan_client().fetch_nzb(_KEY_LINK)
+    assert "FAKEKEY123" not in _everywhere(e.value, caplog)
+
+
+def test_a_failed_download_on_a_key_in_the_path_link_does_not_leak_the_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(*a: object, **k: object) -> None:
+        raise requests.ConnectionError(f"Max retries exceeded with url: {_KEY_LINK}")
+
+    monkeypatch.setattr(_core, "_dispatch", refuse)
+    with caplog.at_level("DEBUG"), pytest.raises(NewznabIndexerError) as e:
+        _lan_client().fetch_nzb(_KEY_LINK)
+    assert "FAKEKEY123" not in _everywhere(e.value, caplog)
+
+
+def test_an_item_hit_and_result_do_not_show_the_download_link_in_their_repr() -> None:
+    from mediaman.domain.engine.indexers.search import SearchHit, SearchResult
+
+    c, _ = _client(_fix("caps.xml"), _fix("results.xml"))
+    items = c.search(SearchKind.TV, ids={"tvdbid": 1})
+    link = items[0].link
+    assert link
+    hit = SearchHit(items[0], 4, 25)
+    for obj in (items[0], hit, SearchResult(hits=[hit])):
+        assert link not in repr(obj)
+
+
+def test_a_redirect_from_another_host_to_the_indexers_own_host_stays_strict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = "http://93.184.216.34/x"
+    own = f"{_LAN_BASE}/a.nzb"
+    hit = _lan_transport(monkeypatch, {first: _wire(status=302, location=own), own: _wire(_NZB)})
+    with pytest.raises(NewznabIndexerError):
+        _lan_client().fetch_nzb(first)
+    assert hit == [first]
+
+
+@pytest.mark.parametrize("link", ["http://[::1", "http://10.0.0.5:99999/a.nzb"])
+def test_a_malformed_link_is_a_typed_error(link: str) -> None:
+    with pytest.raises(NewznabError):
+        _lan_client().fetch_nzb(link)
+
+
+def test_a_malformed_redirect_location_is_a_typed_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    link = f"{_LAN_BASE}/dl"
+    _lan_transport(monkeypatch, {link: _wire(status=302, location="http://[::1")})
+    with pytest.raises(NewznabError):
+        _lan_client().fetch_nzb(link)
+
+
+def test_request_limit_reached_is_a_rate_limit_not_a_plain_error() -> None:
+    c, _ = _client('<error code="500" description="Request limit reached"/>')
+    with pytest.raises(NewznabRateLimitedError) as e:
+        c.caps()
+    assert e.value.code == 500
+
+
+def test_a_search_gives_the_http_call_the_timeout_it_was_given() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, timeout=3.0)
+    assert [call.kwargs["timeout"] for call in http.get.call_args_list] == [(3.0, 3.0)] * 2

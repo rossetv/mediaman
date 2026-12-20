@@ -14,6 +14,7 @@ Nothing here logs the api key or puts it in an exception message.
 from __future__ import annotations
 
 import contextlib
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -32,6 +33,8 @@ from mediaman.platform.http.client import SafeHTTPRateLimited
 #: Largest NZB read; a very large release is still well under this.
 _NZB_MAX_BYTES = 50 * 1024 * 1024
 _NZB_SNIFF_BYTES = 4096
+#: The longest a connect is given; the client's own default.
+_CONNECT_TIMEOUT_S = 5.0
 
 _NS_NEWZNAB = "{http://www.newznab.com/DTD/2010/feeds/attributes/}"
 
@@ -58,6 +61,10 @@ class NewznabIndexerError(NewznabError):
     def __init__(self, message: str, code: int | None = None) -> None:
         super().__init__(message)
         self.code = code
+
+
+class NewznabRateLimitedError(NewznabIndexerError):
+    """The indexer said its request limit is reached; it wants to be left alone for a while."""
 
 
 class NewznabNotNzbError(NewznabError):
@@ -105,7 +112,7 @@ class NewznabCaps:
 class NewznabItem:
     title: str
     guid: str
-    link: str
+    link: str = field(repr=False)  # a download link often carries the api key
     size: int | None
     pubdate: datetime | None
     indexer_id: int
@@ -135,8 +142,8 @@ def _parse_xml(body: bytes) -> Element:
 
 def _origin(url: str) -> tuple[str, int | None]:
     """The host and effective port of *url*, or an empty host when it has none."""
-    parts = urlsplit(url)
     try:
+        parts = urlsplit(url)
         port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
     except ValueError:
         return "", None
@@ -147,17 +154,34 @@ class _IndexerHTTPClient(SafeHTTPClient):
     """Strict egress for a request, except to the indexer's own host and port.
 
     A self-hosted indexer sits on the LAN, so a link it serves on its own host must
-    work; a link or redirect to any other host stays under strict egress.
+    work; a link or redirect to any other host stays under strict egress. The exemption
+    holds only for a request that started on the indexer's own host: a redirect from
+    another host to it stays strict.
     """
 
     def __init__(self, base_url: str) -> None:
         super().__init__(base_url)
         self._own = _origin(base_url)
+        self._chain = threading.local()
+
+    def _request(self, method: str, path_or_url: str, **kwargs: Any) -> requests.Response:
+        self._chain.own = (
+            bool(self._own[0]) and _origin(self._resolve_url(path_or_url)) == self._own
+        )
+        try:
+            return super()._request(method, path_or_url, **kwargs)
+        finally:
+            self._chain.own = False
 
     def _send(self, method: str, url: str, **kwargs: Any) -> requests.Response:
-        if kwargs.get("strict_egress") and self._own[0] and _origin(url) == self._own:
+        if kwargs.get("strict_egress") and self._chain.own and _origin(url) == self._own:
             kwargs["strict_egress"] = False
         return super()._send(method, url, **kwargs)
+
+
+def _http_timeout(seconds: float | None) -> tuple[float, float] | None:
+    """The client's ``(connect, read)`` timeout for a deadline of *seconds*."""
+    return None if seconds is None else (min(seconds, _CONNECT_TIMEOUT_S), seconds)
 
 
 class NewznabClient:
@@ -166,9 +190,9 @@ class NewznabClient:
         self._http = http or _IndexerHTTPClient(config.base_url.rstrip("/"))
         self._caps: NewznabCaps | None = None
 
-    def caps(self) -> NewznabCaps:
+    def caps(self, *, timeout: float | None = None) -> NewznabCaps:
         if self._caps is None:
-            root = self._get_xml({"t": "caps"})
+            root = self._get_xml({"t": "caps"}, timeout)
             self._caps = _parse_caps(root)
         return self._caps
 
@@ -183,8 +207,11 @@ class NewznabClient:
         categories: list[int] | None = None,
         offset: int = 0,
         limit: int = 100,
+        timeout: float | None = None,
     ) -> list[NewznabItem]:
-        caps = self.caps()
+        """Search the indexer. *timeout* is the longest to wait on each HTTP call (the read
+        timeout, which a server dripping bytes can outlast)."""
+        caps = self.caps(timeout=timeout)
         ids = {k: v for k, v in (ids or {}).items() if v not in (None, "", 0)}
         movie = kind is SearchKind.MOVIE
         mode = caps.movie_search if movie else caps.tv_search
@@ -218,7 +245,7 @@ class NewznabClient:
             if episode is not None and "ep" in mode:
                 params["ep"] = str(episode)
 
-        return self._items(params, kind, categories, offset, limit)
+        return self._items(params, kind, categories, offset, limit, timeout)
 
     def rss(self, categories: list[int] | None = None, *, limit: int = 100) -> list[NewznabItem]:
         items = self._items({"t": "search"}, SearchKind.TV, categories, 0, limit)
@@ -245,6 +272,7 @@ class NewznabClient:
         categories: list[int] | None,
         offset: int,
         limit: int,
+        timeout: float | None = None,
     ) -> list[NewznabItem]:
         if categories is None:
             categories = list(
@@ -261,11 +289,15 @@ class NewznabClient:
             "limit": str(limit),
             "extended": "1",
         }
-        root = self._get_xml(params)
+        root = self._get_xml(params, timeout)
         return [self._parse_item(el) for el in root.iter("item")]
 
-    def _get_xml(self, params: dict[str, str]) -> Element:
-        resp = self._get(self._config.api_path, params={**params, "apikey": self._config.api_key})
+    def _get_xml(self, params: dict[str, str], timeout: float | None = None) -> Element:
+        resp = self._get(
+            self._config.api_path,
+            params={**params, "apikey": self._config.api_key},
+            timeout=_http_timeout(timeout),
+        )
         root = _parse_xml(resp.content)
         self._raise_if_error(root)
         return root
@@ -298,6 +330,8 @@ class NewznabClient:
         message = f"{self._config.name}: indexer error {code}: {desc}"
         if code is not None and 100 <= code <= 199:
             raise NewznabCredentialsError(message)
+        if "request limit reached" in desc.lower():
+            raise NewznabRateLimitedError(message, code)
         raise NewznabIndexerError(message, code)
 
     def _parse_item(self, el: Element) -> NewznabItem:
@@ -375,6 +409,7 @@ __all__ = [
     "NewznabIndexerError",
     "NewznabItem",
     "NewznabNotNzbError",
+    "NewznabRateLimitedError",
     "NewznabUnsupportedSearchError",
     "SearchKind",
 ]

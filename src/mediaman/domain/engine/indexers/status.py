@@ -27,6 +27,8 @@ _STARTUP_GRACE = timedelta(minutes=15)
 _STARTUP_MAX_BACKOFF = timedelta(seconds=BACKOFF_PERIODS[2])
 #: The longest a server's ``Retry-After`` can hold an indexer: the top of the ladder.
 _MAX_RATE_LIMIT_HOLD = timedelta(seconds=BACKOFF_PERIODS[-1])
+#: The hold for a rate limit that gave no usable time.
+_DEFAULT_RATE_LIMIT_HOLD = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -171,11 +173,12 @@ class IndexerStatusService:
     def record_rate_limited(self, indexer_id: int, retry_after: float | None) -> None:
         """Hold the indexer for at least the server's ``retry_after``, up to 24 hours.
 
-        An infinite or absurdly long ask is held for the 24 hours; a negative or missing
-        one is an ordinary failure.
+        An infinite or absurdly long ask is held for the 24 hours. A missing, zero or
+        negative one is held for an hour, as Prowlarr does, since a server that gave no
+        time is not to be asked again at once.
         """
-        if retry_after is None or retry_after < 0:
-            hold = timedelta(0)
+        if retry_after is None or retry_after <= 0:
+            hold = _DEFAULT_RATE_LIMIT_HOLD
         elif retry_after < _MAX_RATE_LIMIT_HOLD.total_seconds():
             hold = timedelta(seconds=retry_after)
         else:  # also inf and nan

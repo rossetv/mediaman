@@ -6,7 +6,9 @@ late answer is dropped; the search never waits for it.
 
 from __future__ import annotations
 
+import logging
 import time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -14,11 +16,14 @@ from typing import Protocol
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabItem,
+    NewznabRateLimitedError,
     NewznabUnsupportedSearchError,
     SearchKind,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.platform.http.client import SafeHTTPRateLimited
+from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
+
+logger = logging.getLogger(__name__)
 
 
 class Searchable(Protocol):
@@ -35,6 +40,7 @@ class Searchable(Protocol):
         categories: list[int] | None = None,
         offset: int = 0,
         limit: int = 100,
+        timeout: float | None = None,
     ) -> list[NewznabItem]: ...
 
 
@@ -89,20 +95,37 @@ class SearchResult:
     outcomes: list[IndexerOutcome] = field(default_factory=list)
 
 
+def _guarded[T](fn: Callable[..., T], default: T, *args: object, **kwargs: object) -> T:
+    """Call a status-store method; if the store fails, log it and return *default*, so one
+    broken store does not cost every indexer's results."""
+    try:
+        return fn(*args, **kwargs)
+    except Exception:
+        logger.warning("indexer status store failed in %s", fn.__name__, exc_info=True)
+        return default
+
+
 def _skip_reason(slot: IndexerSlot, status: IndexerStatusService | None) -> str | None:
     """Why the slot is not searched, counting the search against its daily limit if it is."""
     if not slot.enabled:
         return "disabled"
     if not slot.search_enabled:
         return "search disabled"
-    if status is not None and not status.begin_query(
-        slot.id, query_limit=slot.daily_query_limit, grab_limit=slot.daily_grab_limit
+    # With the store unreadable, search rather than skip every indexer.
+    if status is not None and not _guarded(
+        status.begin_query,
+        True,
+        slot.id,
+        query_limit=slot.daily_query_limit,
+        grab_limit=slot.daily_grab_limit,
     ):
         return "backing off or over a daily limit"
     return None
 
 
-def _call(slot: IndexerSlot, request: SearchRequest) -> list[NewznabItem]:
+def _call(
+    slot: IndexerSlot, request: SearchRequest, timeout: float | None = None
+) -> list[NewznabItem]:
     return slot.client.search(
         request.kind,
         ids=request.ids,
@@ -111,6 +134,7 @@ def _call(slot: IndexerSlot, request: SearchRequest) -> list[NewznabItem]:
         query=request.query,
         categories=request.categories,
         limit=request.limit,
+        timeout=timeout,
     )
 
 
@@ -127,6 +151,9 @@ def search_all(
     All calls start together, so the shorter of ``deadline_s`` and
     ``per_indexer_s`` is the longest this waits. With ``status`` given, blocked
     indexers are skipped and each outcome is recorded against it.
+    ``per_indexer_s`` is also given to each call as its HTTP timeout, which limits each wait
+    for bytes, not the whole call: a server that keeps dripping can still hold its thread.
+    A failing status store is logged and the search carries on.
     """
     outcomes: dict[int, IndexerOutcome] = {}
     runnable: list[IndexerSlot] = []
@@ -144,7 +171,7 @@ def search_all(
         try:
             futures: dict[Future[tuple[list[NewznabItem], float]], IndexerSlot] = {}
             for slot in runnable:
-                futures[pool.submit(_timed, slot, request)] = slot
+                futures[pool.submit(_timed, slot, request, per_indexer_s)] = slot
             done, _ = wait(futures, timeout=min(deadline_s, per_indexer_s))
             for fut, slot in futures.items():
                 if fut in done:
@@ -155,7 +182,7 @@ def search_all(
                         slot.id, slot.name, "timeout", elapsed_s=waited
                     )
                     if status is not None:
-                        status.record_failure(slot.id, "timeout")
+                        _guarded(status.record_failure, None, slot.id, "timeout")
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -165,9 +192,11 @@ def search_all(
     )
 
 
-def _timed(slot: IndexerSlot, request: SearchRequest) -> tuple[list[NewznabItem], float]:
+def _timed(
+    slot: IndexerSlot, request: SearchRequest, timeout: float
+) -> tuple[list[NewznabItem], float]:
     t0 = time.monotonic()
-    items = _call(slot, request)
+    items = _call(slot, request, timeout)
     return items, time.monotonic() - t0
 
 
@@ -181,10 +210,14 @@ def _settle(
         items, elapsed = fut.result()
     except SafeHTTPRateLimited as exc:
         if status is not None:
-            status.record_rate_limited(slot.id, exc.retry_after)
+            _guarded(status.record_rate_limited, None, slot.id, exc.retry_after)
         return IndexerOutcome(
             slot.id, slot.name, "rate_limited", retry_after=exc.retry_after, error="rate limited"
         )
+    except NewznabRateLimitedError:
+        if status is not None:
+            _guarded(status.record_rate_limited, None, slot.id, None)
+        return IndexerOutcome(slot.id, slot.name, "rate_limited", error="request limit reached")
     except NewznabUnsupportedSearchError:
         # The indexer cannot run this search at all; that is no fault of its own.
         return IndexerOutcome(
@@ -192,14 +225,14 @@ def _settle(
         )
     except NewznabCredentialsError as exc:
         if status is not None:
-            status.record_failure(slot.id, "credentials refused")
-        return IndexerOutcome(slot.id, slot.name, "credentials", error=str(exc)[:200])
+            _guarded(status.record_failure, None, slot.id, "credentials refused")
+        return IndexerOutcome(slot.id, slot.name, "credentials", error=scrub_urls(str(exc))[:200])
     except Exception as exc:
-        reason = f"{type(exc).__name__}: {exc}"[:200]
+        reason = scrub_urls(f"{type(exc).__name__}: {exc}")[:200]
         if status is not None:
-            status.record_failure(slot.id, reason)
+            _guarded(status.record_failure, None, slot.id, reason)
         return IndexerOutcome(slot.id, slot.name, "error", error=reason)
     if status is not None:
-        status.record_success(slot.id)
+        _guarded(status.record_success, None, slot.id)
     hits[slot.id] = [SearchHit(item, slot.id, slot.priority) for item in items]
     return IndexerOutcome(slot.id, slot.name, "ok", elapsed_s=elapsed, count=len(items))

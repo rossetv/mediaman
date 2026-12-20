@@ -13,6 +13,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabIndexerError,
     NewznabItem,
+    NewznabRateLimitedError,
     NewznabUnsupportedSearchError,
     SearchKind,
 )
@@ -42,6 +43,7 @@ class Fake:
 
     def search(self, kind: SearchKind, **kwargs: Any) -> list[NewznabItem]:
         self.calls += 1
+        self.kwargs = kwargs
         if self.delay:
             time.sleep(self.delay)
         if isinstance(self.result, Exception):
@@ -221,3 +223,56 @@ def test_concurrent_searches_never_exceed_the_daily_query_limit() -> None:
         t.join()
     assert fake.calls == 3
     assert status.get(1).query_count == 3
+
+
+def test_an_error_message_quoting_a_key_in_a_url_is_scrubbed_before_it_is_kept() -> None:
+    status = _status()
+    boom = RuntimeError("bad header on http://10.0.0.5/api?apikey=FAKEKEY123&t=caps r=FAKEKEY123")
+    res = search_all([_slot(1, Fake(boom))], REQ, status=status)
+    assert res.outcomes[0].status == "error"
+    assert "FAKEKEY123" not in (res.outcomes[0].error or "")
+    assert "FAKEKEY123" not in (status.get(1).last_failure_reason or "")
+
+
+def test_a_credentials_error_text_is_scrubbed_too() -> None:
+    res = search_all(
+        [_slot(1, Fake(NewznabCredentialsError("refused http://10.0.0.5/a&r=FAKEKEY123")))], REQ
+    )
+    assert "FAKEKEY123" not in (res.outcomes[0].error or "")
+
+
+def test_the_per_indexer_limit_is_given_to_the_call_as_its_timeout() -> None:
+    fake = Fake([])
+    search_all([_slot(1, fake)], REQ, deadline_s=10.0, per_indexer_s=3.0)
+    assert fake.kwargs["timeout"] == 3.0
+
+
+def test_a_request_limit_reached_error_holds_the_indexer_for_an_hour() -> None:
+    status = _status()
+    res = search_all(
+        [_slot(1, Fake(NewznabRateLimitedError("idx: indexer error 500: Request limit reached")))],
+        REQ,
+        status=status,
+    )
+    assert res.outcomes[0].status == "rate_limited"
+    assert status.get(1).disabled_until == NOON + timedelta(hours=1)
+
+
+class _BrokenStore(InMemoryStatusStore):
+    def get(self, indexer_id: int) -> IndexerStatus | None:
+        raise OSError("disk gone")
+
+    def put(self, indexer_id: int, status: IndexerStatus) -> None:
+        raise OSError("disk gone")
+
+
+def test_a_failing_status_store_does_not_lose_the_hits() -> None:
+    status = IndexerStatusService(_BrokenStore(), lambda: NOON)
+    slots = [
+        _slot(1, Fake([_item("a", 1)])),
+        _slot(2, Fake(NewznabIndexerError("down"))),
+        _slot(3, Fake(delay=1.0)),
+    ]
+    res = search_all(slots, REQ, status=status, deadline_s=0.3, per_indexer_s=0.3)
+    assert [h.item.title for h in res.hits] == ["a"]
+    assert [o.status for o in res.outcomes] == ["ok", "error", "timeout"]
