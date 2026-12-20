@@ -14,6 +14,7 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+from mediaman.platform.http.client import _core as http_core
 
 
 class FakeNzbget:
@@ -95,21 +96,46 @@ def test_the_password_is_not_in_the_config_repr():
 
 
 class TestAddNoAnswer:
-    def _fail_with(self, client, fake_http, exc):
+    def _fail_with(self, client, fake_http, exc=None, response=None):
         def handler(method, url, **kwargs):
-            raise exc
+            if exc is not None:
+                raise exc
+            return response
 
         fake_http.handler(handler)
         with pytest.raises(DownloadClientError) as raised:
             client.add_nzb(b"x", "n", "tv", 0, "t")
         return raised.value
 
-    def test_a_read_timeout_after_sending_may_have_been_added(self, client, fake_http):
-        err = self._fail_with(client, fake_http, requests.ReadTimeout("slow"))
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            requests.ReadTimeout("slow"),
+            requests.ConnectionError("reset by peer"),
+            requests.exceptions.ChunkedEncodingError("cut off"),
+        ],
+        ids=["read-timeout", "dropped-connection", "chunked-encoding"],
+    )
+    def test_a_failure_after_sending_may_have_been_added(self, client, fake_http, exc):
+        assert isinstance(self._fail_with(client, fake_http, exc), DownloadNoAnswerError)
+
+    def test_a_body_cut_off_while_reading_may_have_been_added(
+        self, client, fake_http, fake_response
+    ):
+        def broken(chunk_size=65536):
+            raise requests.exceptions.ChunkedEncodingError("cut off")
+            yield b""  # pragma: no cover
+
+        resp = fake_response(status=200)
+        resp.iter_content = broken
+        err = self._fail_with(client, fake_http, response=resp)
         assert isinstance(err, DownloadNoAnswerError)
 
-    def test_a_dropped_connection_after_sending_may_have_been_added(self, client, fake_http):
-        err = self._fail_with(client, fake_http, requests.ConnectionError("reset by peer"))
+    @pytest.mark.parametrize("status", [500, 502, 504])
+    def test_a_server_or_proxy_error_may_have_been_added(
+        self, client, fake_http, fake_response, status
+    ):
+        err = self._fail_with(client, fake_http, response=fake_response(status=status))
         assert isinstance(err, DownloadNoAnswerError)
 
     def test_a_refused_connection_was_never_sent(self, client, fake_http):
@@ -121,6 +147,18 @@ class TestAddNoAnswer:
 
     def test_a_connect_timeout_was_never_sent(self, client, fake_http):
         err = self._fail_with(client, fake_http, requests.ConnectTimeout("no route"))
+        assert not isinstance(err, DownloadNoAnswerError)
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_a_refused_login_was_never_added(self, client, fake_http, fake_response, status):
+        err = self._fail_with(client, fake_http, response=fake_response(status=status))
+        assert not isinstance(err, DownloadNoAnswerError)
+
+    def test_an_egress_refusal_was_never_sent(self, client, fake_http, monkeypatch):
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda *a, **k: (False, None, None)
+        )
+        err = self._fail_with(client, fake_http, requests.ReadTimeout("not reached"))
         assert not isinstance(err, DownloadNoAnswerError)
 
 

@@ -12,9 +12,11 @@ class DownloadClientError(Exception):
 
 
 class DownloadNoAnswerError(DownloadClientError):
-    """The request may have reached the client but no answer came back (a read timeout or a
-    dropped connection). An add may have succeeded: check the queue for the tracking id
-    before trying again."""
+    """The request may have reached the client but no usable answer came back (a read
+    timeout, a dropped connection, a proxy's 502 or 504). An add may have succeeded: check
+    the queue for the tracking id before trying again. Only a failure known to come before
+    anything was sent (a refused or timed-out connect, an egress refusal, a rejected login)
+    is a plain DownloadClientError."""
 
 
 class DownloadRefusedError(DownloadClientError):
@@ -74,9 +76,11 @@ class DownloadClient(Protocol):
     ) -> str:
         """Hand an NZB to the client; return its job id. Raises DownloadRefusedError.
 
-        Raises DownloadNoAnswerError when the NZB may have been added without an answer;
-        the caller must never blindly retry an add, but look for *tracking_id* in the
-        queue and history first. A plain DownloadClientError means nothing was sent.
+        Raises DownloadNoAnswerError for any failure that is not known to have come before
+        anything was sent; the caller must never blindly retry an add, but look for
+        *tracking_id* in the queue and history first. A plain DownloadClientError means
+        nothing was sent: the connection was refused or timed out, egress was refused, or
+        the login was rejected.
         """
         ...
 

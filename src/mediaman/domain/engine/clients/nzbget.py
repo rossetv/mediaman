@@ -45,9 +45,14 @@ class NzbgetConfig:
     password: str = field(repr=False)
 
 
-def _answer_lost(exc: SafeHTTPError) -> bool:
-    """True when the request was sent but no answer came back: a read timeout or a
-    connection that dropped. A refused or timed-out connect never sent anything."""
+def _nothing_sent(exc: SafeHTTPError) -> bool:
+    """True only for a failure known to come before the request was sent: our own egress
+    refusal, a login the server turned away, or a connect that was refused or timed out.
+    Any other failure may have come after NZBGet took the request."""
+    if exc.status_code in (401, 403):
+        return True
+    if exc.status_code == 0 and exc.body_snippet == "refused by SSRF guard":
+        return True
     seen: list[BaseException] = []
     pending: list[BaseException] = [exc]
     while pending:
@@ -57,9 +62,7 @@ def _answer_lost(exc: SafeHTTPError) -> bool:
         seen.append(e)
         pending += [x for x in (e.__cause__, e.__context__, getattr(e, "reason", None)) if x]
         pending += [a for a in e.args if isinstance(a, BaseException)]
-    if any(isinstance(e, requests.ConnectTimeout | NewConnectionError) for e in seen):
-        return False
-    return any(isinstance(e, requests.ReadTimeout | requests.ConnectionError) for e in seen)
+    return any(isinstance(e, requests.ConnectTimeout | NewConnectionError) for e in seen)
 
 
 def _int64(high: object, low: object) -> int:
@@ -92,9 +95,11 @@ class NzbgetClient:
             )
             data = resp.json()
         except SafeHTTPError as exc:
-            if _answer_lost(exc):
-                raise DownloadNoAnswerError(f"NZBGet call '{method}' got no answer: {exc}") from exc
-            raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
+            if _nothing_sent(exc):
+                raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
+            raise DownloadNoAnswerError(
+                f"NZBGet call '{method}' may not have completed: {exc}"
+            ) from exc
         except ValueError as exc:
             raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
         if not isinstance(data, dict):
