@@ -313,6 +313,9 @@ class Importer:
         self._read = read
         self._move = move
         self._delete = delete
+        # The steps resumed at recorded whose file was announced again in this process: one
+        # whose old file's delete keeps waiting is resumed again and again.
+        self._announced: set[int] = set()
 
     # --- entry points -------------------------------------------------------
 
@@ -679,14 +682,22 @@ class Importer:
                 raise _Stop("the grab was cancelled")
             self._record(conn, grab, title, step, episode_ids)
             current = self._advance(conn, step_id, "recorded")
-            self._mark_for_reread(conn, title)
-            if self._request_scan is not None:
-                try:
-                    self._request_scan(posixpath.dirname(target))
-                except sqlite3.Error as exc:
-                    # The file is recorded already; Plex finds it at its next scan.
-                    logger.warning("plex scan of %s not planned: %s", target, exc)
+            self._announce(conn, title, target)
+        elif current == "recorded" and step_id not in self._announced:
+            # A stop may have come between the record and telling Plex and the library sync.
+            self._announced.add(step_id)
+            self._announce(conn, title, target)
         return self._remove_old(conn, grab, title, step, current, aside or None)
+
+    def _announce(self, conn: sqlite3.Connection, title: _Title, target: str) -> None:
+        """Have the library sync read the title again and Plex scan the new file's folder."""
+        self._mark_for_reread(conn, title)
+        if self._request_scan is not None:
+            try:
+                self._request_scan(posixpath.dirname(target))
+            except sqlite3.Error as exc:
+                # The file is recorded already; Plex finds it at its next scan.
+                logger.warning("plex scan of %s not planned: %s", target, exc)
 
     def _mark_for_reread(self, conn: sqlite3.Connection, title: _Title) -> None:
         """Have mediaman's own library sync read the title again: Plex dates no change when a

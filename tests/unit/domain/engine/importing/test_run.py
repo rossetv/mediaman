@@ -485,6 +485,40 @@ def test_a_film_in_a_library_whose_id_is_not_a_number_is_imported_and_scanned(co
     assert (result.result, len(scans)) == (Result.IMPORTED, 1)
 
 
+def test_an_import_cut_short_once_recorded_still_asks_plex_and_the_library_sync_once(
+    conn, lib, show, monkeypatch
+):
+    root, job = lib
+    _, eps = show
+    _listed(conn, "S1", 3, 1, show_key="S")
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    advance = state.advance_import_step
+
+    def stop_once_recorded(conn_, step_id, step, now, **kw):
+        advance(conn_, step_id, step, now, **kw)
+        if step == "recorded":
+            raise _Crash
+
+    monkeypatch.setattr(state, "advance_import_step", stop_once_recorded)
+    with pytest.raises(_Crash):
+        _importer(conn).import_job(_job(), str(job))
+    monkeypatch.setattr(state, "advance_import_step", advance)
+    assert _marked(conn) == {}
+
+    def waits(files, **_kw):
+        return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
+
+    scans: list[str] = []
+    importer = _importer(conn, request_scan=scans.append, delete=waits)
+    importer.resume(gid)
+    importer.resume(gid)
+
+    assert _steps(conn, gid) == ["recorded"]
+    assert (len(scans), _marked(conn)) == (1, {"3": ["S"]})
+
+
 def test_a_title_the_library_sync_does_not_hold_is_marked_for_nothing(conn, lib, show):
     _, job = lib
     _, eps = show
