@@ -718,7 +718,11 @@ def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
         kind = "movie" if body.media_type == "movie" else "show"
         state, _pct = arr.state(kind, body.tmdb_id)
         # One waiting its turn reads Queued on Watch, but the TV says it is on its way.
-        if state == "queued" and waits_its_turn(kind, body.tmdb_id, arr.caches):
+        if state == "queued" and (
+            arr.waits_its_turn(kind, body.tmdb_id)
+            if isinstance(arr, catalog.EngineView)
+            else waits_its_turn(kind, body.tmdb_id, arr.caches)
+        ):
             state = "downloading"
         return "already_downloading" if state == "downloading" else "already_asked"
     if answer.status_code == 429:

@@ -12,7 +12,7 @@ import contextlib
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from itertools import zip_longest
 from typing import Any
@@ -486,6 +486,15 @@ def hold_posters(
             _POSTER_QUEUE.release()
             raise
     wait(jobs, timeout=_POSTER_WAIT_S)
+
+
+def prime_states(arr: ArrView, items: Iterable[Mapping[str, Any]]) -> None:
+    """Read ahead, in one ask, the download state of every title of the TMDB list *items*."""
+    arr.prime(
+        (kind, tmdb_id)
+        for item in items
+        if (kind := tmdb_kind(item)) is not None and (tmdb_id := tmdb_id_of(item)) is not None
+    )
 
 
 def tmdb_card(

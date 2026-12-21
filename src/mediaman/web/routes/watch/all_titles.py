@@ -20,7 +20,7 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import playing_now
-from mediaman.domain.library.catalog import ArrView, held_details
+from mediaman.domain.library.catalog import ArrView, EngineView, held_details
 from mediaman.shared.format import format_bytes
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
@@ -211,6 +211,9 @@ def _step_of(e: lib.Evicted, arr: ArrView | None) -> tuple[AgainStep, int | None
     status = held.status if held else None
     tmdb_id = _show_tmdb_id(e, arr)
     # The show's own state says nothing of the percent where another season is on disk.
+    if isinstance(arr, EngineView):
+        pct = arr.queue_progress("tv", tmdb_id) if status == "downloading" and tmdb_id else None
+        return again_step(e.asked, status, pct)
     pct = (
         arr.caches["sonarr_queue_progress"].get(tmdb_id)
         if status == "downloading" and tmdb_id
@@ -448,7 +451,10 @@ def _years(
 
 
 def _told_year(tmdb_id: int, arr: ArrView | None) -> int | None:
-    year = (arr.caches.get("radarr_movies", {}).get(tmdb_id) or {}).get("year") if arr else None
+    if isinstance(arr, EngineView):
+        year = arr.year(tmdb_id)
+    else:
+        year = (arr.caches.get("radarr_movies", {}).get(tmdb_id) or {}).get("year") if arr else None
     if not year:
         try:
             year = (held_details("movie", tmdb_id) or {}).get("year")

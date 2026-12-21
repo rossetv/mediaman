@@ -1,0 +1,202 @@
+"""What the download engine has of each title, in the shape Watch reads Radarr's and Sonarr's.
+
+Built fresh for each page while the engine is on: the engine answers from memory and its own
+database, so nothing is held here past the page.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date
+
+from mediaman.domain.acquisition.seasons import SeasonState as ArrSeasonState
+from mediaman.domain.acquisition.seasons import ShowSeasons, Status, is_still_to_air
+from mediaman.domain.engine.api import (
+    Engine,
+    EngineError,
+    QueueItem,
+    QueueStatus,
+    SeasonState,
+    TitleKey,
+    TitleState,
+    TitleStatus,
+)
+from mediaman.shared.title_states import ACTION_DOWNLOADING, ACTION_QUEUED
+
+from ._arr import ArrView
+
+_COMING_IN = (
+    QueueStatus.DOWNLOADING,
+    QueueStatus.QUEUED,
+    QueueStatus.PAUSED,
+    QueueStatus.IMPORTING,
+)
+
+
+def season_held(season: SeasonState) -> bool:
+    """Whether every episode there should be of the season by now is there: of a wanted
+    season each aired one, of one not wanted every episode, as Sonarr's "on disk" says."""
+    if season.with_file <= 0:
+        return False
+    return season.missing == 0 if season.wanted else season.with_file >= season.episodes
+
+
+def _key(kind: str, tmdb_id: int) -> TitleKey:
+    return TitleKey("movie" if kind == "movie" else "tv", tmdb_id)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EngineView(ArrView):
+    """An ``ArrView`` that answers from the engine. ``caches`` are empty, so code still reading
+    them raw finds nothing tracked rather than failing."""
+
+    engine: Engine
+    _states: dict[TitleKey, TitleState | None] = field(default_factory=dict)
+    _queue: list[tuple[QueueItem, ...]] = field(default_factory=list)
+    # Set once a read of the engine failed: a title missing then may still be tracked.
+    _unread: list[bool] = field(default_factory=list)
+
+    def is_current(self) -> bool:
+        return True
+
+    def answers_for(self, kind: str) -> bool:
+        return not self._unread
+
+    def prime(self, keys: Iterable[tuple[str, int]]) -> None:
+        """Read the state of every title of *keys* ((kind, TMDB id)) in one ask."""
+        wanted = {_key(kind, tmdb_id) for kind, tmdb_id in keys} - self._states.keys()
+        if not wanted:
+            return
+        try:
+            found = self.engine.states(wanted)
+        except EngineError:
+            self._unread.append(True)
+            found = {}
+        for key in wanted:
+            self._states[key] = found.get(key)
+
+    def title_state(self, kind: str, tmdb_id: int) -> TitleState | None:
+        """The engine's state of the title; None for one it does not track."""
+        key = _key(kind, tmdb_id)
+        if key not in self._states:
+            self.prime([(key.kind, tmdb_id)])
+        return self._states[key]
+
+    def queue(self) -> tuple[QueueItem, ...]:
+        """The engine's queue, read once for this view."""
+        if not self._queue:
+            try:
+                self._queue.append(self.engine.queue())
+            except EngineError:
+                self._unread.append(True)
+                self._queue.append(())
+        return self._queue[0]
+
+    def _items(self, kind: str, tmdb_id: int) -> list[QueueItem]:
+        key = _key(kind, tmdb_id)
+        return [item for item in self.queue() if item.key == key]
+
+    def state(self, kind: str, tmdb_id: int) -> tuple[str | None, int | None]:
+        found = self.title_state(kind, tmdb_id)
+        if found is None or found.status is TitleStatus.NOT_WANTED:
+            return None, None
+        status = found.status.value
+        if status not in (ACTION_QUEUED, ACTION_DOWNLOADING):
+            return status, None
+        if status == ACTION_DOWNLOADING and self.waits_its_turn(kind, tmdb_id):
+            status = ACTION_QUEUED
+        return status, found.progress or 0
+
+    def waits_its_turn(self, kind: str, tmdb_id: int) -> bool:
+        items = [i for i in self._items(kind, tmdb_id) if i.status is not QueueStatus.SEARCHING]
+        return bool(items) and all(i.status is QueueStatus.QUEUED for i in items)
+
+    def queue_progress(self, kind: str, tmdb_id: int) -> int | None:
+        found = self.title_state(kind, tmdb_id)
+        return found.progress if found is not None else None
+
+    def sonarr_tracked(self, tmdb_id: int) -> bool:
+        return self.title_state("tv", tmdb_id) is not None
+
+    def sonarr_series_id(self, tmdb_id: int) -> int | None:
+        return None
+
+    def year(self, tmdb_id: int) -> int | None:
+        try:
+            title = self.engine.title_for("movie", tmdb_id=tmdb_id)
+        except EngineError:
+            return None
+        return title.year if title is not None else None
+
+    def tvdb_id(self, tmdb_id: int) -> int | None:
+        try:
+            title = self.engine.title_for("tv", tmdb_id=tmdb_id)
+        except EngineError:
+            return None
+        return title.tvdb_id if title is not None else None
+
+    def tmdb_id_for_tvdb(self, tvdb_id: int) -> int | None:
+        try:
+            title = self.engine.title_for("tv", tvdb_id=tvdb_id)
+        except EngineError:
+            return None
+        return title.key.tmdb_id if title is not None else None
+
+    def seasons_with_files(self, tmdb_id: int) -> set[int]:
+        found = self.title_state("tv", tmdb_id)
+        return {s.number for s in found.seasons if s.with_file} if found else set()
+
+    def show_seasons(
+        self, tmdb_id: int | None, tvdb_id: int | None, air_dates: Mapping[int, str | None]
+    ) -> ShowSeasons | None:
+        if not tmdb_id and tvdb_id:
+            tmdb_id = self.tmdb_id_for_tvdb(tvdb_id)
+        found = self.title_state("tv", tmdb_id) if tmdb_id else None
+        if found is None or tmdb_id is None:
+            return None
+        in_queue = self._season_queue(tmdb_id)
+        states = {
+            s.number: ArrSeasonState(
+                _season_status(s, in_queue.get(s.number), air_dates.get(s.number)), s.wanted
+            )
+            for s in found.seasons
+        }
+        wanted = frozenset(s.number for s in found.seasons if s.wanted)
+        return ShowSeasons(states, True, wanted, bool(wanted))
+
+    def _season_queue(self, tmdb_id: int) -> dict[int, Status]:
+        """What the queue brings of each season of the show, as Sonarr's queue is read."""
+        found: dict[int, Status] = {}
+        for item in self._items("tv", tmdb_id):
+            for number in {e.season for e in item.episodes}:
+                if item.status is QueueStatus.QUEUED:
+                    found.setdefault(number, "queued")
+                elif item.status is QueueStatus.NEEDS_ATTENTION:
+                    if found.get(number) != "downloading":
+                        found[number] = "needs_attention"
+                elif item.status in _COMING_IN:
+                    found[number] = "downloading"
+        return found
+
+
+def _season_status(season: SeasonState, in_queue: Status | None, air_date: str | None) -> Status:
+    if season_held(season):
+        return "held"
+    if in_queue is not None:
+        return in_queue
+    if season.with_file:
+        return "partly_held"
+    if season.aired == 0 and (season.next_airing is not None or is_still_to_air(air_date)):
+        return "not_out"
+    return "asked" if season.wanted else "not_asked"
+
+
+def still_to_air(seasons: Iterable[SeasonState], number: int | None) -> tuple[bool, date | None]:
+    """Whether nothing wanted of a show, or of its season *number*, has aired yet, and when the
+    first of it does (None when nothing says)."""
+    judged = [s for s in seasons if s.number > 0 and s.wanted and number in (None, s.number)]
+    if not judged or any(s.aired or s.with_file for s in judged):
+        return False, None
+    dates = [s.next_airing for s in judged if s.next_airing is not None]
+    return bool(dates), min(dates) if dates else None

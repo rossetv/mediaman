@@ -58,6 +58,12 @@ def _attach_states(
     mark here and in the database, so it stops showing as queued. A view that an
     invalidate has outdated heals nothing: the flag may have been set since."""
     stale: list[object] = []
+    arr.prime(
+        (media_type, tmdb_id)
+        for row in rows
+        if isinstance(tmdb_id := row.get("tmdb_id"), int)
+        and (media_type := row.get("media_type")) in ("movie", "tv")
+    )
     for row in rows:
         tmdb_id = row.get("tmdb_id")
         media_type = row.get("media_type")
