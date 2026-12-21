@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import itertools
+import json
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -2491,6 +2492,30 @@ class TestPlacesFollowTheTitle:
         played.sync("new")
 
         assert self._progress(conn) == []
+
+    @_season("season")
+    def test_episodes_with_an_air_date_are_stored_and_their_progress_moves(
+        self, conn, freezer, played
+    ):
+        for episode in played.ids["new"]["episodes"]:
+            episode["air_date"] = datetime(2020, 1, episode["number"], tzinfo=UTC)
+        freezer.tick(60)
+        played.sync("new")
+
+        stored = conn.execute("SELECT episode_keys FROM media_items WHERE id = 'new'").fetchone()
+        assert json.loads(stored["episode_keys"]) == [
+            {"key": f"new-e{n}", "number": n, "path": f"/new/E{n}"} for n in (1, 2)
+        ]
+        freezer.tick(60)
+        played.sync("new")
+        assert self._progress(conn) == [("new-e2", "new", "show-new", 600.0)]
+
+    def test_episode_keys_json_leaves_out_what_json_cannot_hold(self):
+        episodes = [{"key": "a", "number": 1, "path": "/a", "air_date": datetime(2020, 1, 1)}]
+
+        assert json.loads(rekeyed.episode_keys_json({"episodes": episodes})) == [
+            {"key": "a", "number": 1, "path": "/a"}
+        ]
 
 
 # ============================================================================
