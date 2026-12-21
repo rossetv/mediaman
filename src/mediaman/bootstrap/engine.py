@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Shutdown waits this long for the engine at most.
-STOP_SECONDS = 5.0
+STOP_SECONDS = 3.0
 
 
 def _nothing() -> None:
