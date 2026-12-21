@@ -48,13 +48,19 @@ MAX_ENTRIES = 5000
 _SKIPPED_FOLDERS = frozenset({"@eadir", "plex versions"})
 _EXTRAS_FOLDER = re.compile(
     r"(?:^|/)(?:extras|extrafanart|behind the scenes|deleted scenes|featurettes|interviews"
-    r"|other|scenes|samples|shorts|trailers|theme[-_. ]music|backdrops)/",
+    r"|other|scenes|shorts|trailers|theme[-_. ]music|backdrops)/",
     re.IGNORECASE,
 )
 _EXTRAS_FILE = re.compile(
     r"-(?:trailer|other|behindthescenes|deleted|featurette|interview|scene|short)\.[^.]+$",
     re.IGNORECASE,
 )
+
+
+# A sample is told by its name too, since its runtime is not always known: a folder named
+# "sample" or "samples", or a file named "sample", or ending in "-sample" or ".sample".
+_SAMPLE_FOLDER = re.compile(r"(?:^|/)samples?/", re.IGNORECASE)
+_SAMPLE_FILE = re.compile(r"^(?:.*[-.])?sample\.[^.]+$", re.IGNORECASE)
 
 
 class JobTooLarge(Exception):
@@ -243,6 +249,10 @@ def video_files(root: Path) -> list[VideoFile]:
 # === Selection ===
 
 
+def _is_named_sample(file: VideoFile) -> bool:
+    return bool(_SAMPLE_FOLDER.search(file.relative) or _SAMPLE_FILE.search(file.path.name))
+
+
 def _is_extra(file: VideoFile) -> bool:
     return bool(_EXTRAS_FOLDER.search(file.relative) or _EXTRAS_FILE.search(file.path.name))
 
@@ -370,7 +380,8 @@ def select_files(
     """Which of a finished job's *files* to import, and the episodes or movie each holds.
 
     *runtime_min* is how long one episode, or the movie, runs; None or 0 when not known, and
-    then no file is taken for a sample. Samples are told by runtime and extras by name. Then:
+    then no file is taken for a sample by its runtime. Samples are told by name or runtime,
+    and extras by name. Then:
 
     - a movie takes its largest file, whatever its name;
     - a one-episode grab takes its largest file that does not name other episodes as that
@@ -389,6 +400,9 @@ def select_files(
     unknown: set[Path] = set()
     special = grab.kind == "tv" and all(e.season == 0 for e in grab.episodes)
     for file in files:
+        if _is_named_sample(file):
+            skipped.append(Left(file, Reason.SAMPLE))
+            continue
         if _is_extra(file):
             skipped.append(Left(file, Reason.EXTRA))
             continue

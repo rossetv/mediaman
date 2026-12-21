@@ -378,3 +378,28 @@ def test_when_nothing_is_chosen_the_samples_are_flagged_for_a_person():
         read=_reader({"a8f3k2.mkv": SHORT}),
     )
     assert _summary(selection) == ({}, {"a8f3k2.mkv": Reason.SAMPLE}, {})
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "sample/a8f3k2.mkv",
+        "SAMPLES/a8f3k2.mkv",
+        "Sample.mkv",
+        "a8f3k2-SAMPLE.mkv",
+        "Example.Film.2020.sample.mkv",
+    ],
+)
+def test_a_sample_is_told_by_its_name_when_no_runtime_is_known(relative):
+    grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
+    files = [_file("Example.Film.2020.mkv", 9000), _file(relative, 20000)]
+    selection = select_files(files, grab, runtime_min=None, read=_reader({}))
+    assert _summary(selection)[0] == {"Example.Film.2020.mkv": 9}
+    assert _summary(selection)[2] == {relative: Reason.SAMPLE}
+
+
+@pytest.mark.parametrize("relative", ["The.Sampler.2020.mkv", "sampler/The.Sampler.2020.mkv"])
+def test_a_title_that_merely_holds_the_word_is_not_taken_for_a_sample(relative):
+    grab = GrabMatch(2, "movie", 9, "The.Sampler.2020-GRP", "completed", movie_id=9)
+    selection = select_files([_file(relative, 9000)], grab, runtime_min=None, read=_reader({}))
+    assert _summary(selection)[0] == {relative: 9}

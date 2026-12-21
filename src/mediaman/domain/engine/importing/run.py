@@ -39,7 +39,7 @@ import posixpath
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from hashlib import sha256
 from pathlib import Path
@@ -48,7 +48,7 @@ from typing import Any
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing import cleanup, naming
+from mediaman.domain.engine.importing import cleanup, disks, naming
 from mediaman.domain.engine.importing.sample import RuntimeReader, read_runtime
 from mediaman.domain.engine.importing.select import (
     GrabMatch,
@@ -88,6 +88,8 @@ ASIDE_PREFIX = ".mediaman-old-"
 #: The file that says a root folder is the library disk itself, so it counts as mounted
 #: while it holds nothing else yet.
 ROOT_MARKER = ".mediaman-root"
+#: How long after an import's last step the sweep still looks at the folders it wrote to.
+SWEEP_DAYS = 14
 
 _GRAB_QUALITY = (
     "quality_source",
@@ -183,18 +185,19 @@ def _has_content(root: str) -> bool:
 
 def mark_root(root: str) -> bool:
     """Write the marker into a root folder a person has just added, so that it counts as
-    mounted while it is still empty. A root that is missing, or that holds nothing but
-    mediaman's own folders (what an unmounted disk looks like), is not marked. Returns
-    whether the root is marked."""
+    mounted while it is still empty. A root that holds anything, mediaman's own folders
+    alone among them, is marked. A completely empty folder is what a mount point looks
+    like when its disk is not mounted, so it is marked only when the mount table shows it
+    is a mount itself. A missing root is never marked. Returns whether the root is marked."""
     try:
         with os.scandir(root) as entries:
             names = [entry.name for entry in entries]
+        if not names and not disks.is_own_mount(root):
+            return False
     except OSError:
         return False
     if ROOT_MARKER in names:
         return True
-    if names and all(name.startswith(".mediaman-") for name in names):
-        return False
     return _write_marker(root)
 
 
@@ -366,13 +369,19 @@ class Importer:
         return [(int(r[0]), str(r[1])) for r in rows]
 
     def sweep_leftovers(self) -> None:
-        """Tidy what a crash left in the folders imports wrote to: copy temp files older than
-        cleanup.MIN_TEMP_AGE, and old files moved aside whose import no longer runs. Such an
-        old file goes back to its name while it is still current, and is deleted otherwise."""
+        """Tidy what a crash left in the folders of imports still open or whose last step is
+        under SWEEP_DAYS old: copy temp files older than cleanup.MIN_TEMP_AGE, and old files
+        moved aside whose import no longer runs. Such an old file goes back to its name while
+        it is still current, and is deleted otherwise."""
         conn = self._connect()
-        now = datetime.fromisoformat(self._clock()).timestamp()
+        clock = datetime.fromisoformat(self._clock())
+        now = clock.timestamp()
+        recent = "(step IN ({}) OR updated_at >= ?)".format(", ".join("?" for _ in _OPEN))
+        bound = (*_OPEN, (clock - timedelta(days=SWEEP_DAYS)).isoformat())
         targets = conn.execute(
-            "SELECT DISTINCT target_path FROM engine_import_steps WHERE target_path IS NOT NULL"
+            "SELECT DISTINCT target_path FROM engine_import_steps"
+            f" WHERE target_path IS NOT NULL AND {recent}",
+            bound,
         ).fetchall()
         for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
             try:
@@ -382,7 +391,8 @@ class Importer:
             except OSError as exc:
                 logger.warning("temp files in %s not swept: %s", folder, exc)
         asides = conn.execute(
-            "SELECT DISTINCT temp_path FROM engine_import_steps WHERE temp_path IS NOT NULL"
+            f"SELECT DISTINCT temp_path FROM engine_import_steps WHERE temp_path IS NOT NULL AND {recent}",
+            bound,
         ).fetchall()
         for (aside,) in asides:
             if os.path.lexists(aside):
@@ -498,6 +508,8 @@ class Importer:
             for e in episodes
             if e
         ]
+        if not named:
+            raise ValueError("none of its episodes is in the library")
         named.sort(key=lambda e: (e.season, e.number))
         return naming.episode_target(
             row["title"],

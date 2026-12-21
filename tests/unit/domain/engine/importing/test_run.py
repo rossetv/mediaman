@@ -18,6 +18,7 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.importing.run import (
     ROOT_MARKER,
     Importer,
@@ -504,9 +505,16 @@ def test_a_short_file_of_a_title_whose_runtime_is_not_known_is_imported(conn, li
     assert result.result is Result.IMPORTED
 
 
-def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_path):
+def _mount_table(monkeypatch, *points):
+    """The mount table lists *points*, each its own mount."""
+    mounts = [disks._Mount(os.path.realpath(p), "0:1", "disk", "/") for p in points]
+    monkeypatch.setattr(disks, "_mounts", lambda: mounts)
+
+
+def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_path, monkeypatch):
     root = tmp_path / "new-tv"
     root.mkdir()
+    _mount_table(monkeypatch, "/", root)
     assert mark_root(str(root))
     job = root / ".mediaman-incoming" / "mm-tv" / "job"
     _video(job / f"{RELEASE}.mkv")
@@ -517,14 +525,31 @@ def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_pat
     assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
 
 
-@pytest.mark.parametrize("contents", ["missing", "only-mediamans-own"])
-def test_a_root_that_looks_unmounted_is_never_marked(tmp_path, contents):
+@pytest.mark.parametrize("mounts", [(), ("/",)], ids=["no-mount-table", "on-its-parents-mount"])
+def test_an_empty_folder_that_is_not_its_own_mount_is_never_marked(tmp_path, monkeypatch, mounts):
+    root = tmp_path / "tv"
+    root.mkdir()
+    _mount_table(monkeypatch, *mounts)
+    assert not mark_root(str(root))
+    assert not (root / ROOT_MARKER).exists()
+
+
+def test_a_missing_root_is_never_marked(tmp_path, monkeypatch):
+    root = tmp_path / "tv"
+    _mount_table(monkeypatch, "/", root)
+    assert not mark_root(str(root))
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("contents", ["only-mediamans-own", "real-content"])
+def test_a_root_holding_anything_is_marked_without_the_mount_table(tmp_path, contents):
     root = tmp_path / "tv"
     if contents == "only-mediamans-own":
         (root / ".mediaman-incoming" / "mm-tv").mkdir(parents=True)
-    assert not mark_root(str(root))
-    assert not (root / ROOT_MARKER).exists()
-    assert root.exists() == (contents != "missing")
+    else:
+        (root / "Example Show").mkdir(parents=True)
+    assert mark_root(str(root))
+    assert (root / ROOT_MARKER).is_file()
 
 
 def test_a_root_seen_with_content_is_marked_and_counts_as_mounted_once_emptied(conn, lib, show):
@@ -924,3 +949,32 @@ def test_a_cancelled_upgrade_puts_the_old_file_of_the_same_name_back(conn, lib, 
     assert [(p.name, p.read_bytes()) for p in placed.parent.iterdir()] == [
         (placed.name, b"old video")
     ]
+
+
+def test_the_sweep_leaves_the_folders_of_imports_finished_long_ago(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    _importer(conn).import_job(_job(), str(job))
+    conn.execute(
+        "UPDATE engine_import_steps SET updated_at = '2025-11-01T12:00:00+00:00' WHERE grab_id = ?",
+        (gid,),
+    )
+    conn.commit()
+    left = _aged(root / "Example Show" / "Season 1" / ".mediaman-part-abcd1234", 7)
+    _importer(conn).sweep_leftovers()
+    assert left.exists()
+
+
+def test_a_file_whose_episodes_are_all_gone_from_the_library_holds_the_grab(
+    conn, lib, show, monkeypatch
+):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    monkeypatch.setattr(store, "get_episode", lambda _conn, _id: None)
+    result = _importer(conn).import_job(_job(), str(job))
+    assert result.result is Result.HELD and "episodes" in result.detail
+    assert state.get_grab(conn, gid)["state"] == "held"
