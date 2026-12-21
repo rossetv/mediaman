@@ -234,11 +234,13 @@
 
   /* A refusal the server words itself: which app it could not reach or why an address or a choice
      of folders was refused. Those words name the app and the reason, never a key. Any other code
-     gets the page's own words. */
+     gets the page's own words. The command line shares them, and its "run it again" is this
+     page's Try again. */
   var OWN_WORDS = ['unreachable', 'bad_url', 'bad_choice'];
   function importError(code, error) {
     var text = error && typeof error.message === 'string' ? error.message.trim() : '';
-    return OWN_WORDS.indexOf(code) >= 0 && text ? text : importWords(code);
+    if (OWN_WORDS.indexOf(code) < 0 || !text) return importWords(code);
+    return text.replace(/\b([Rr])un (?:it )?again\b/g, function (m, r) { return (r === 'R' ? 'T' : 't') + 'ry again'; });
   }
 
   /* What the Check sends from the typed fields: {body, problem}. Either app, or both; a half-filled one is a problem. */

@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 import posixpath
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -175,6 +176,23 @@ def _below_root(root: str, mapper: PathMapper, path: str) -> list[str] | str:
     if not _on_disk(mine):
         return f"is not on disk at {mine}"
     return parts
+
+
+# A season's own folder, as Plex and the arrs name it: "Season 01", "Series 2", "S03", "Specials".
+_SEASON_FOLDER = re.compile(r"(?:season|series)[ ._-]*\d+|s\d{1,4}|specials", re.IGNORECASE)
+
+
+def _show_parts(parts: list[str]) -> list[str]:
+    """The parts of a show's own folder, from those of one of its files below the root.
+
+    The show's folder holds the file, or the season folder that does: a library sorted into
+    subfolders, such as Drama/Show (2019)/Season 01, keeps the subfolder in the show's path.
+    Empty when the file sits in a season folder straight under the root.
+    """
+    folders = parts[:-1]
+    if folders and _SEASON_FOLDER.fullmatch(folders[-1]):
+        folders = folders[:-1]
+    return folders
 
 
 def _file_fields(path: str, size: int, kind: str) -> dict[str, Any]:
@@ -369,13 +387,18 @@ def _series(
                 why = parts if isinstance(parts, str) else "has no episode number"
                 loose.setdefault(path, (why, []))[1].append(place)
                 continue
+            if not _show_parts(parts):
+                loose.setdefault(path, ("is in no folder of the show's own", []))[1].append(place)
+                continue
             held.setdefault(path, (sizes.get(path, 0), parts, []))[2].append(place)
     show = first["show_title"]
     unattached = [Skipped(f"{show}: {path}", f"file {why}") for path, (why, _) in loose.items()]
     if not held:
         skipped.extend(unattached)
         return "no file in a folder of its own under the root folder"
-    folder = Counter(parts[0] for _, parts, _ in held.values()).most_common(1)[0][0]
+    folder = Counter("/".join(_show_parts(parts)) for _, parts, _ in held.values()).most_common(1)[
+        0
+    ][0]
     info = tmdb.series(tmdb_id)
     series_type = lib["series_type_default"]
     plan = plan_refresh(info, "tmdb", series_type=series_type)
@@ -417,12 +440,13 @@ def _series(
             ids = [i for i in matched if i not in taken]
             aside.update(blocked)
             label = f"{info.title}: {'/'.join(parts)}"
-            if parts[0] != folder or not ids:
+            own = "/".join(_show_parts(parts)) == folder
+            if not own or not ids:
                 if not matched and blocked:
                     why = "has air dates that disagree with the episodes TMDB lists"
                 elif not matched:
                     why = "matches no episode TMDB lists"
-                elif parts[0] != folder:
+                elif not own:
                     why = "is in a second folder of the show"
                     aside.update(matched)
                 else:
@@ -435,7 +459,11 @@ def _series(
                 )
             taken.update(ids)
             store.add_episode_file(
-                conn, ids, "/".join(parts[1:]), now, **_file_fields(path, size, "tv")
+                conn,
+                ids,
+                posixpath.relpath("/".join(parts), folder),
+                now,
+                **_file_fields(path, size, "tv"),
             )
             attached += 1
         if not attached:

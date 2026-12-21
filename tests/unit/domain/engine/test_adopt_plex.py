@@ -253,6 +253,18 @@ def test_a_file_at_a_windows_path_is_skipped_with_the_reason(conn, libs):
     assert "Windows" in {s.title: s.reason for s in summary.skipped}[f"Example Film: {windows}"]
 
 
+def test_a_show_whose_season_folder_sits_straight_under_the_root_is_skipped(conn, libs):
+    libs(library="2", kind="tv", root="/media/tv")
+    ep = "/media/tv/Season 01/Example.Show.S01E01.mkv"
+    tmdb = FakeTmdb(series=_info())
+    summary = adopt_from_plex(conn, FakePlex(seasons=[_season(1, [(1, ep)])]), tmdb, now=NOW)
+
+    assert summary.adopted == []
+    assert {s.title: s.reason for s in summary.skipped}[f"Example Show: {ep}"] == (
+        "file is in no folder of the show's own"
+    )
+
+
 def test_a_show_whose_files_are_not_on_disk_is_skipped_and_nothing_of_it_written(
     conn, libs, tmp_path, files_on_disk
 ):

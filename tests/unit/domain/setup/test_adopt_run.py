@@ -339,6 +339,36 @@ def test_a_library_whose_titles_share_a_subfolder_maps_from_plexs_own_folder(con
     assert on_disk == [f"{local}/{name}" for name in names]
 
 
+def test_a_show_in_a_subfolder_of_the_library_keeps_its_own_folder_for_later_downloads(
+    conn, tmp_path
+):
+    local = tmp_path / "tv"
+    name = "Drama/Show (2019)/Season 01/Show.S01E01.mkv"
+    _touch(f"{local}/{name}")
+    _choose(conn, "2")
+    _item(conn, "s1", 2, "season", "/plexside/tv/Drama/Show (2019)/Season 01")
+    adopt_run.prepare(conn, [{"plex_library": "2", "kind": "tv", "folder": str(local)}])
+    plex = FakePlex(
+        seasons={"2": [_season("Show", "k", 1, 7, 70, f"/plexside/tv/{name}")]},
+        locations={"2": ["/plexside/tv"]},
+    )
+
+    summary = adopt_run.run(conn, plex, FakeTmdb({70: _info(7, 70, "Show")}), lambda *a: None)
+
+    assert summary["series"] == 1
+    (series,) = conn.execute("SELECT id FROM engine_series").fetchall()
+    folder = store.get_title_path(conn, "series", series["id"])
+    assert folder == f"{local}/Drama/Show (2019)"
+    (held,) = conn.execute(
+        "SELECT f.relative_path FROM engine_episode_files f"
+        " JOIN engine_episodes e ON e.file_id = f.id WHERE e.series_id = ?",
+        (series["id"],),
+    ).fetchall()
+    # The season folder sits right under the show's, where a new episode of it is put.
+    assert held[0] == "Season 01/Show.S01E01.mkv"
+    assert os.path.isfile(os.path.join(folder, held[0]))
+
+
 def test_a_title_whose_mapped_file_is_not_on_disk_is_skipped_with_the_reason(conn, tmp_path):
     local = tmp_path / "films"
     local.mkdir()

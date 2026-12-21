@@ -69,6 +69,7 @@ const out = {
     unreachable: S.importError('unreachable', { message: 'Radarr refused the API key (HTTP 401). Nothing was changed.' }),
     badUrl: S.importError('bad_url', { message: 'Sonarr: that address names this machine.' }),
     bare: S.importError('unreachable', {}),
+    kept: S.importError('unreachable', { message: 'Radarr stopped answering. What was adopted before this is kept, each title whole; run it again to adopt the rest.' }),
     failed: S.importError('failed', { message: 'The import stopped; run it again.' }),
   },
   phases: [

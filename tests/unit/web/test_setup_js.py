@@ -180,3 +180,6 @@ def test_an_unreachable_app_or_refused_address_is_said_in_the_servers_words(
 
 def test_no_import_words_tell_the_person_to_run_it_again(out: dict[str, Any]) -> None:
     assert not [w for w in out["words"].values() if "run it again" in w.lower()]
+    # Nor do the server's own words, which the command line shares.
+    kept = out["ownWords"]["kept"]
+    assert "Radarr stopped answering" in kept and "run it again" not in kept.lower()
