@@ -35,6 +35,7 @@ from types import FrameType
 from typing import Any, NamedTuple
 
 import anyio
+import anyio.to_thread
 import brotli
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
@@ -70,6 +71,7 @@ logger = logging.getLogger(__name__)
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
 _CAST_SAVE_BUDGET_SECONDS = 2.0
 _MCP_STOP_SECONDS = 5.0
+SYNC_REQUEST_THREADS = 16
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
 
@@ -562,6 +564,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         sys.exit(1)
 
     log_openssl_version()
+    # A household never needs the default 40 sync requests at once; each thread costs memory.
+    anyio.to_thread.current_default_thread_limiter().total_tokens = SYNC_REQUEST_THREADS
 
     try:
         bootstrap_db(app, config)

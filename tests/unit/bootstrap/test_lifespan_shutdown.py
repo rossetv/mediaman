@@ -42,6 +42,31 @@ def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch)
     assert order == ["serving", "reaper stopped", "db closed"]
 
 
+def test_startup_caps_the_threads_sync_routes_may_use_at_once(monkeypatch):
+    import anyio.to_thread
+
+    config = SimpleNamespace(port=8282, secret_key="k")
+    monkeypatch.setattr(app_factory, "load_config", lambda: config)
+    monkeypatch.setattr(
+        app_factory, "bootstrap_db", lambda app, cfg: setattr(app.state, "db", object())
+    )
+    monkeypatch.setattr(app_factory.setup_guard, "has_users", lambda conn: True)
+    monkeypatch.setattr(app_factory, "bootstrap_crypto", lambda app, cfg: None)
+    monkeypatch.setattr(app_factory, "bootstrap_scheduling", lambda app, cfg: False)
+    monkeypatch.setattr(app_factory, "_run_startup_reconciliation", lambda app: None)
+    monkeypatch.setattr(app_factory, "_start_watch_streams", lambda key: lambda: None)
+    monkeypatch.setattr(app_factory, "_shutdown", lambda app, started: None)
+    seen: list[float] = []
+
+    async def run() -> None:
+        async with app_factory.lifespan(FastAPI()):
+            seen.append(anyio.to_thread.current_default_thread_limiter().total_tokens)
+
+    asyncio.run(run())
+
+    assert seen == [16]
+
+
 def test_shutdown_saves_the_places_then_stops_the_reaper_then_every_live_stream(monkeypatch):
     from mediaman.domain.library.metadata import plex_stream
 

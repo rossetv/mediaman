@@ -6,6 +6,7 @@ import contextlib
 import sqlite3
 import threading
 import time
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -569,6 +570,20 @@ def test_the_evictor_runs_every_minute_one_pass_at_a_time(mock_cls):
     assert job.kwargs["trigger"].interval == timedelta(minutes=1)
     assert job.kwargs["max_instances"] == 1 and job.kwargs["coalesce"] is True
     assert job.kwargs["misfire_grace_time"] <= 60
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_sync_eviction_and_the_title_fill_do_not_start_in_the_same_second(mock_cls):
+    mock_instance = MagicMock()
+    mock_cls.return_value = mock_instance
+    start_scheduler(scan_fn=lambda: None, secret_key="test", evict_fn=MagicMock())
+
+    calls = {c.kwargs["id"]: c for c in mock_instance.add_job.call_args_list if "id" in c.kwargs}
+    evict = calls["eviction"].kwargs["trigger"]
+    fill = calls["fill_title_meta"].args[1]
+    assert evict.interval == fill.interval == timedelta(minutes=1)
+    assert evict.start_date != fill.start_date
+    assert abs((fill.start_date - evict.start_date).total_seconds()) >= 10
 
 
 def _with_upgrade(monkeypatch, run_upgrade):

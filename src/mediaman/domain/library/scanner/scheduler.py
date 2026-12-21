@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from apscheduler.schedulers.background import BackgroundScheduler
     from apscheduler.triggers.cron import CronTrigger
+    from apscheduler.triggers.interval import IntervalTrigger
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,9 @@ _scheduler_connections_lock = threading.Lock()
 # operator has to be down for >60 minutes before a fire is dropped.
 _DEFAULT_MISFIRE_GRACE_SECONDS = 3600
 # How soon after a start the hourly searches and import mends first run.
+# The minute-by-minute jobs start apart, so they do not all wake in the same second.
+_EVICTION_OFFSET = timedelta(seconds=20)
+_TITLE_FILL_OFFSET = timedelta(seconds=40)
 _FIRST_SEARCHES_AFTER = timedelta(minutes=2)
 # How soon after a start the daily look at swaps first runs.
 _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
@@ -148,12 +152,17 @@ def _add_library_sync_job(
     )
 
 
-def _add_eviction_job(scheduler: BackgroundScheduler, evict_fn: Callable[[], None]) -> None:
+def _minutely_from(offset: timedelta) -> IntervalTrigger:
     from apscheduler.triggers.interval import IntervalTrigger
+
+    return IntervalTrigger(minutes=1, start_date=datetime.now(UTC) + timedelta(minutes=1) + offset)
+
+
+def _add_eviction_job(scheduler: BackgroundScheduler, evict_fn: Callable[[], None]) -> None:
 
     scheduler.add_job(
         evict_fn,
-        trigger=IntervalTrigger(minutes=1),
+        trigger=_minutely_from(_EVICTION_OFFSET),
         id="eviction",
         replace_existing=True,
         max_instances=1,
@@ -390,7 +399,7 @@ def _register_maintenance_jobs(
         lambda: fill_title_meta(
             _open_db_for_job(), secret_key, stopped=lambda: _scheduler is not scheduler
         ),
-        IntervalTrigger(minutes=1),
+        _minutely_from(_TITLE_FILL_OFFSET),
         id="fill_title_meta",
         replace_existing=True,
         max_instances=1,
