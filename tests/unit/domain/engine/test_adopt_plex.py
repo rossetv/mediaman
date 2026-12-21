@@ -9,7 +9,13 @@ from mediaman.domain.engine.adopt_plex import adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbRateLimitedError
-from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
+from mediaman.domain.engine.metadata.types import (
+    AltTitle,
+    EpisodeInfo,
+    MovieInfo,
+    SeasonInfo,
+    SeriesInfo,
+)
 
 NOW = "2026-01-01T12:00:00+00:00"
 GONE = "2020-01-01"
@@ -21,11 +27,14 @@ def _never(file_row, profile):
 
 
 class FakePlex:
-    def __init__(self, movies=(), seasons=()):
+    def __init__(self, movies=(), seasons=(), broken=()):
         self.movies = list(movies)
         self.seasons = list(seasons)
+        self.broken = set(broken)
 
     def get_movie_items(self, library_id):
+        if library_id in self.broken:
+            raise ConnectionError("http://plex.invalid:32400/library?X-Plex-Token=secret")
         return self.movies
 
     def get_show_seasons(self, library_id):
@@ -33,7 +42,8 @@ class FakePlex:
 
 
 class FakeTmdb:
-    def __init__(self, series=None, tvdb=None, fail=False):
+    def __init__(self, series=None, tvdb=None, fail=False, movie=None):
+        self._movie = movie
         self._series = series
         self._tvdb = tvdb or {}
         self._fail = fail
@@ -43,6 +53,11 @@ class FakeTmdb:
         if self._fail:
             raise TmdbRateLimitedError("slow down")
         return self._series
+
+    def movie(self, tmdb_id):
+        if self._fail:
+            raise TmdbRateLimitedError("slow down")
+        return self._movie
 
     def find_by_tvdb(self, tvdb_id):
         self.finds.append(tvdb_id)
@@ -275,3 +290,45 @@ def test_a_second_copy_of_an_episode_in_plex_does_not_replace_the_first(conn, li
     assert summary.adopted[0].files == 1
     names = [r[0] for r in conn.execute("SELECT relative_path FROM engine_episode_files")]
     assert names == ["Season 01/Example.Show.S01E01.720p.WEB-DL.mkv"]
+
+
+def test_a_movie_gets_its_details_from_tmdb(conn, libs):
+    libs()
+    info = MovieInfo(
+        50, "Example Film", imdb_id="tt0000050", original_language="fr", runtime_minutes=104,
+        alt_titles=(AltTitle("Film Exemple", "tmdb"),),
+    )  # fmt: skip
+    adopt_from_plex(conn, FakePlex(movies=[_movie()]), FakeTmdb(movie=info), now=NOW)
+    row = conn.execute("SELECT * FROM engine_movies").fetchone()
+    assert (row["runtime_minutes"], row["original_language"], row["imdb_id"]) == (
+        104,
+        "fr",
+        "tt0000050",
+    )
+    assert conn.execute("SELECT alias FROM engine_title_aliases").fetchone()[0] == "Film Exemple"
+
+
+def test_a_tmdb_failure_for_a_movie_still_adopts_it_with_plex_data(conn, libs):
+    libs()
+    summary = adopt_from_plex(conn, FakePlex(movies=[_movie()]), FakeTmdb(fail=True), now=NOW)
+    row = conn.execute("SELECT * FROM engine_movies").fetchone()
+    assert len(summary.adopted) == 1 and summary.skipped == []
+    assert row["runtime_minutes"] is None and row["title"] == "Example Film"
+
+
+def test_a_library_plex_cannot_list_is_skipped_without_url_or_token(conn, libs):
+    libs(library="1")
+    libs(library="2", root="/media/more")
+    plex = FakePlex(
+        movies=[
+            _movie(
+                path="/media/more/Example Film (2020)/Example.Film.2020.1080p.BluRay.x264-GRP.mkv"
+            )
+        ],
+        broken={"1"},
+    )
+    summary = adopt_from_plex(conn, plex, None, now=NOW)
+    assert [a.title for a in summary.adopted] == ["Example Film"]
+    skipped = summary.skipped[0]
+    assert skipped.title == "library 1"
+    assert "secret" not in skipped.reason and "plex.invalid" not in skipped.reason

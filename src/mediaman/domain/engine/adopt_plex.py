@@ -13,6 +13,7 @@ folder, TMDB unreachable) is reported in the summary, never raised.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import posixpath
 from collections import Counter
@@ -60,6 +61,17 @@ class _Unadoptable(Exception):
     """Raised inside a title's transaction to undo it, with the reason it is skipped."""
 
 
+class _ListingFailed(Exception):
+    """Plex could not list a library; the message is safe to show (no URL, no token)."""
+
+
+def _listed(listing: Callable[[str], list[Any]], library: str) -> list[Any]:
+    try:
+        return listing(library)
+    except Exception as exc:  # plexapi and requests raise many types; only the name is kept
+        raise _ListingFailed(f"Plex could not list it ({type(exc).__name__})") from None
+
+
 # A file Plex holds: (path as the engine sees it, size in bytes, path relative to the root).
 _Found = tuple[str, int, list[str]]
 
@@ -88,14 +100,17 @@ def adopt_from_plex(
         if root is None:
             summary.skipped.append(Skipped(f"library {library}", "no root folder is set for it"))
             continue
-        if lib["kind"] == "movie":
-            for item in plex.get_movie_items(library):
-                adopt = partial(_movie, conn, lib, root, mapper, now, item)
-                _record(summary, item["title"], adopt)
-        else:
-            for title, seasons in _by_show(plex.get_show_seasons(library)).items():
-                adopt = partial(_series, conn, tmdb, lib, root, mapper, now, seasons)
-                _record(summary, title, adopt)
+        try:
+            if lib["kind"] == "movie":
+                for item in _listed(plex.get_movie_items, library):
+                    adopt = partial(_movie, conn, tmdb, lib, root, mapper, now, item)
+                    _record(summary, item["title"], adopt)
+            else:
+                for title, seasons in _by_show(_listed(plex.get_show_seasons, library)).items():
+                    adopt = partial(_series, conn, tmdb, lib, root, mapper, now, seasons)
+                    _record(summary, title, adopt)
+        except _ListingFailed as exc:
+            summary.skipped.append(Skipped(f"library {library}", str(exc)))
     return summary
 
 
@@ -162,6 +177,7 @@ def _tracked(conn: sqlite3.Connection, table: str, tmdb_id: int) -> bool:
 
 def _movie(
     conn: sqlite3.Connection,
+    tmdb: TmdbMetadataClient | None,
     lib: dict[str, Any],
     root: sqlite3.Row,
     mapper: PathMapper,
@@ -182,18 +198,29 @@ def _movie(
     if not found:
         return "no file in a folder of its own under the root folder"
     path, size, parts = max(found, key=lambda f: f[1])
+    info = None
+    if tmdb is not None:
+        # a TMDB failure keeps the Plex-only data, which is still worth adopting
+        with contextlib.suppress(TmdbError):
+            info = tmdb.movie(tmdb_id)
     with write_transaction(conn):
         movie_id = store.add_movie(
             conn,
             tmdb_id=tmdb_id,
             title=item["title"],
             now=now,
-            year=item["year"],
+            year=item["year"] or (info.year if info else None),
+            imdb_id=info.imdb_id if info else None,
+            original_language=info.original_language if info else None,
             plex_library_id=lib["plex_library_id"],
             root_folder_id=root["id"],
             path=parts[0],
             monitored=int(lib["monitor_new"] == "all"),
         )
+        if info is not None:
+            store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
+            for alt in info.alt_titles:
+                store.add_alias(conn, "movie", movie_id, alt.title, "tmdb", alt.season_number)
         store.add_movie_file(
             conn, movie_id, "/".join(parts[1:]), now, **_file_fields(path, size, "movie")
         )
