@@ -23,8 +23,11 @@ from __future__ import annotations
 import logging
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
+from mediaman.domain import arr_or_engine
+from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.mail.provider import (
     REQUIRED_SETTINGS,
     build_mailer,
@@ -36,7 +39,15 @@ from mediaman.shared.time import now_utc
 
 from ._types import NewsletterRecItem
 from .enrich import _annotate_rec_download_states
-from .personal import people, read_calendar, read_library, read_trending, trending
+from .personal import (
+    Calendar,
+    people,
+    read_calendar,
+    read_engine_calendar,
+    read_library,
+    read_trending,
+    trending,
+)
 from .recipients import Shared, _load_recipients, _send_to_recipients
 from .render import _TEMPLATE_DIR, _get_jinja_env
 from .sent import (
@@ -127,6 +138,22 @@ def _template() -> _JinjaTemplate:
     return env.get_template("newsletter.html")
 
 
+def _calendar(
+    conn: sqlite3.Connection, secret_key: str, since: datetime, now: datetime
+) -> Calendar:
+    """The episodes that came out from *since* to *now*: the engine's while it is on, none while
+    it is starting, else Sonarr's."""
+    from mediaman.domain.acquisition.build import build_sonarr_from_db
+
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable:
+        return {}
+    if engine is not None:
+        return read_engine_calendar(engine, since, now)
+    return read_calendar(build_sonarr_from_db(conn, secret_key), since, now)
+
+
 def send_newsletter(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -171,7 +198,6 @@ def send_newsletter(
         return SendResult()
     since = week.since
 
-    from mediaman.domain.acquisition.build import build_sonarr_from_db
     from mediaman.domain.ai.call import key_state
     from mediaman.domain.library.metadata.tmdb import TmdbClient
     from mediaman.shared.settings_reader import get_bool_setting
@@ -200,7 +226,7 @@ def send_newsletter(
         library=library,
         library_new=library.new(base_url=base_url, secret_key=secret_key),
         trending=trending(answers, library, base_url=base_url, secret_key=secret_key),
-        calendar=read_calendar(build_sonarr_from_db(conn, secret_key), since, now),
+        calendar=_calendar(conn, secret_key, since, now),
         picks=own_picks,
         can_invite=picks_on and key_state(conn, secret_key) == "ok",
         invited=read_invited(conn),

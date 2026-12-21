@@ -1,5 +1,7 @@
 """The Asked row while the download engine is on."""
 
+# ruff: noqa: F811 - the fixtures shared from the arr tests are taken as arguments
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -80,9 +82,7 @@ def test_a_title_asked_for_by_name_alone_shows_as_asked_for(conn, aoife, fake):
     assert _by_title(aoife)["Lantern Keepers"]["state"] == "queued"
 
 
-def test_while_the_engine_starts_nothing_on_its_way_is_shown_and_the_row_is_incomplete(
-    conn, aoife
-):
+def test_while_the_engine_starts_nothing_on_its_way_is_shown_and_the_row_is_incomplete(conn, aoife):
     _ask(conn, "Paper Lanterns", FILM.tmdb_id)
     body = _body(aoife)
     assert body["items"] == []
