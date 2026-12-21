@@ -59,6 +59,20 @@ def test_a_profile_without_a_name_or_with_sizes_the_wrong_way_round_is_refused_i
     assert bodies["badSize"]["field"] == "max_mb_per_min"
 
 
+def test_qualities_out_of_order_are_refused_in_words_before_anything_is_sent(bodies) -> None:
+    assert bodies["minAboveMax"] == {
+        "error": "The minimum quality is above the maximum.",
+        "field": "min_quality",
+    }
+    assert bodies["cutoffAbove"]["field"] == "cutoff_quality"
+
+
+def test_with_upgrades_off_upgrade_until_follows_the_maximum_and_is_never_in_the_way(
+    bodies,
+) -> None:
+    assert bodies["upgradesOff"]["body"]["cutoff_quality"] == "Bluray-2160p"
+
+
 def test_a_library_save_sends_the_whole_record(bodies) -> None:
     assert bodies["animeLib"] == {
         "kind": "anime",
@@ -105,6 +119,10 @@ def test_accepting_source_numbering_posts_the_sources_numbers_and_empties_the_re
         ["POST", "/api/engine/numbering-review/7/accept", {"season_number": 1, "episode_number": 3}]
     ]
     assert "Nothing to check" in got["left"]
+
+
+def test_keeping_an_episode_where_it_is_posts_no_numbers() -> None:
+    assert _run("keep")["posted"] == [["POST", "/api/engine/numbering-review/7/accept"]]
 
 
 def test_a_number_another_episode_holds_is_refused_without_naming_episode_ids() -> None:

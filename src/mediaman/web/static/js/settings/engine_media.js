@@ -27,6 +27,14 @@
 
   function sxe(season, episode) { return 'S' + pad(season) + 'E' + pad(episode); }
 
+  // The server's reasons are lower-case phrases; on the page they stand as sentences.
+  function sentence(text) {
+    text = String(text || '').trim();
+    if (!text) return '';
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+    return /[.!?]$/.test(text) ? text : text + '.';
+  }
+
   function sourceDiffers(ep) {
     return ep.source_season != null && ep.source_episode != null &&
       (ep.source_season !== ep.season_number || ep.source_episode !== ep.episode_number);
@@ -389,18 +397,32 @@
     var where = sxe(ep.season_number, ep.episode_number) + (ep.title ? ' · ' + ep.title : '');
     var bits = [el('div', 'engm-title', el('span', 'tv-lbl', ep.series_title || 'A series')), el('div', 'engm-sum', where)];
     if (sourceDiffers(ep)) bits.push(el('div', 'engm-sum', 'The source numbers it ' + sxe(ep.source_season, ep.source_episode)));
-    bits.push(el('div', 'engm-sum engm-reason', ep.reason));
+    bits.push(el('div', 'engm-sum engm-reason', sentence(ep.reason)));
     var status = el('p', 'tv-err');
     status.setAttribute('role', 'alert');
     var name = (ep.series_title || 'this series') + ' ' + sxe(ep.season_number, ep.episode_number);
-    var accept = button('Accept source numbering', 'secondary', function () { settle(accept, acceptBody(ep)); });
-    accept.setAttribute('aria-label', 'Accept source numbering for ' + name);
+    var here = sxe(ep.season_number, ep.episode_number);
+    var acts = [];
     var move = button('Move…', 'ghost', openMove);
     move.setAttribute('aria-label', 'Move ' + name + ' to another number');
+    acts.push(move);
+    // Where the source numbers it otherwise, it can take that number or stay; else it can only stay.
+    if (sourceDiffers(ep)) {
+      var keep = button('Keep ' + here, 'ghost', function () { settle(keep, { body: null }); });
+      keep.setAttribute('aria-label', 'Keep ' + name + ' at its number');
+      acts.push(keep);
+    }
+    var accept = sourceDiffers(ep)
+      ? button('Accept source numbering', 'secondary', function () { settle(accept, acceptBody(ep)); })
+      : button('Keep ' + here, 'secondary', function () { settle(accept, { body: null }); });
+    accept.setAttribute('aria-label', sourceDiffers(ep)
+      ? 'Accept source numbering for ' + name + ': ' + sxe(ep.source_season, ep.source_episode)
+      : 'Keep ' + name + ' at its number');
+    acts.push(accept);
     li.appendChild(el('div', 'tv-in engm-review', [
       el('span', 'tv-ico', MM.dom.icon('i-triangle-exclamation')),
       el('div', 'tv-txt', bits),
-      el('div', 'tv-acts engm-review-acts', [move, accept]),
+      el('div', 'tv-acts engm-review-acts', acts),
     ]));
     li.appendChild(status);
 

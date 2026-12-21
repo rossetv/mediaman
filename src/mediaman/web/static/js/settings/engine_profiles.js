@@ -48,11 +48,20 @@
   }
 
   // A profile's body from the form's values, or { error, field } in words for the person.
-  // A new profile leaves out what has no value; an edit sends it as null to clear it, and
-  // never sends the kind, which a profile keeps.
-  function profileBody(v, isNew) {
+  // *order* is the kind's qualities, worst first. A new profile leaves out what has no value;
+  // an edit sends it as null to clear it, and never sends the kind, which a profile keeps.
+  function profileBody(v, isNew, order) {
     var name = String(v.name || '').trim();
     if (!name) return { error: 'Give the profile a name.', field: 'name' };
+    // With upgrades off the ceiling means nothing, so it follows the maximum and is never in the way.
+    var cutoffQuality = v.upgrades_allowed ? v.cutoff_quality : v.max_quality;
+    var at = function (q) { return (order || []).indexOf(q); };
+    if (at(v.min_quality) > at(v.max_quality)) {
+      return { error: 'The minimum quality is above the maximum.', field: 'min_quality' };
+    }
+    if (at(cutoffQuality) < at(v.min_quality) || at(cutoffQuality) > at(v.max_quality)) {
+      return { error: 'Upgrade until must sit between the minimum and the maximum quality.', field: 'cutoff_quality' };
+    }
     var low = size(v.min_mb_per_min), high = size(v.max_mb_per_min);
     if (low !== low) return { error: 'A size is a number of MB a minute, 0 or more.', field: 'min_mb_per_min' };
     if (high !== high) return { error: 'A size is a number of MB a minute, 0 or more.', field: 'max_mb_per_min' };
@@ -69,7 +78,7 @@
     var body = {
       name: name,
       min_quality: v.min_quality,
-      cutoff_quality: v.cutoff_quality,
+      cutoff_quality: cutoffQuality,
       max_quality: v.max_quality,
       upgrades_allowed: !!v.upgrades_allowed,
       dolby_vision_allowed: !!v.dolby_vision_allowed,
@@ -374,7 +383,7 @@
     var save = el('button', 'btn btn--primary btn--sm', isNew ? 'Add profile' : 'Save profile');
     save.type = 'submit';
     var cancel = button('Cancel', 'ghost', function () { done(false); });
-    var fields = { name: name, min_mb_per_min: low, max_mb_per_min: high };
+    var fields = { name: name, min_quality: min, cutoff_quality: cutoff, min_mb_per_min: low, max_mb_per_min: high };
 
     form.appendChild(el('div', 'fld-row', [field('Name', name), field('For', kind, isNew ? '' : 'A profile keeps the kind it was made for.')]));
     form.appendChild(el('div', 'fld-row engm-row3', [
@@ -401,7 +410,7 @@
         max_quality: max.value, upgrades_allowed: upgrades.on(), dolby_vision_allowed: dv.on(),
         preferred_language: language.value, refused_terms: terms.terms(),
         min_mb_per_min: low.value, max_mb_per_min: high.value,
-      }, isNew);
+      }, isNew, state.qualities[kind.value]);
       if (made.error) {
         status.textContent = made.error;
         fields[made.field].setAttribute('aria-invalid', 'true');
@@ -555,20 +564,23 @@
       sub.hidden = !text;
     }
 
+    // The saved choices are offered first; after a change of kind, what the form holds.
+    var first = true;
     function choices() {
       var k = kind.value;
       var profiles = state.profiles.filter(function (p) { return fitsProfile(k, p); });
       var roots = state.roots.filter(function (r) { return fitsRoot(k, r); });
       fill(profile, [['', 'None']].concat(profiles.map(function (p) { return [String(p.id), p.name]; })),
-        String(profile.value || s.profile_id || ''));
+        String(first ? s.profile_id || '' : profile.value));
       fill(root, [['', 'None']].concat(roots.map(function (r) { return [String(r.id), r.path]; })),
-        String(root.value || s.root_folder_id || ''));
+        String(first ? s.root_folder_id || '' : root.value));
       note(profileBox, profiles.length ? '' : 'No ' + (k === 'movie' ? 'movie' : 'TV') + ' profile yet. Add one above.');
       note(rootBox, roots.length ? '' : 'No folder for ' + (k === 'tv' ? 'TV' : k === 'movie' ? 'movies' : 'anime') + ' yet.', '/?you=settings/media', 'Add one in Media management');
       var monitors = k === 'movie'
         ? [['all', 'New movies when added'], ['none', 'Nothing']]
         : [['all', 'Every episode'], ['future', 'New episodes only'], ['none', 'Nothing']];
-      fill(monitor, monitors, monitor.value || s.monitor_new || 'all');
+      fill(monitor, monitors, first ? s.monitor_new || 'all' : monitor.value);
+      first = false;
       typeBox.hidden = k === 'movie';
     }
     kind.addEventListener('change', function () {

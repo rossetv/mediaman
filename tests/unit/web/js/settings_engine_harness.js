@@ -85,6 +85,8 @@ const BASE = {
   'GET /api/engine/naming': { episode: { format: 'f', multi_episode: 'm', specials_folder: 'Specials', example: 'e' }, movie: { format: 'f', example: 'e' } },
 };
 
+const ORDER = ['HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p', 'Bluray-2160p'];
+
 const scenarios = {
   async bodies() {
     const p = await page({});
@@ -102,6 +104,9 @@ const scenarios = {
       nameless: P.profileBody({ ...form, name: ' ' }, true),
       sizes: P.profileBody({ ...form, min_mb_per_min: '40', max_mb_per_min: '10' }, true),
       badSize: P.profileBody({ ...form, max_mb_per_min: '-1' }, true),
+      minAboveMax: P.profileBody({ ...form, min_quality: 'Bluray-1080p', max_quality: 'HDTV-720p' }, true, ORDER),
+      cutoffAbove: P.profileBody({ ...form, cutoff_quality: 'Bluray-2160p' }, true, ORDER),
+      upgradesOff: P.profileBody({ ...form, upgrades_allowed: false, min_quality: 'Bluray-1080p', cutoff_quality: 'HDTV-720p', max_quality: 'Bluray-2160p' }, true, ORDER),
       animeLib: P.libraryBody({ kind: 'anime', profile_id: '1', root_folder_id: '5', series_type_default: 'anime', monitor_new: 'future' }, profiles, roots),
       misfit: P.libraryBody({ kind: 'movie', profile_id: '1', root_folder_id: '5', series_type_default: 'anime', monitor_new: 'future' }, profiles, roots),
       acceptSource: M.acceptBody(EPISODE),
@@ -131,6 +136,12 @@ const scenarios = {
       posted: p.calls.filter((c) => c[0] === 'POST'),
       left: p.doc.querySelector('#engm-review-list').textContent,
     };
+  },
+  async keep() {
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [EPISODE] }, 'POST /api/engine/numbering-review/7/accept': { ok: true } });
+    await p.shown('settings/media');
+    await p.press(p.doc.querySelector('#engm-review-list'), 'Keep S01E02');
+    return { posted: p.calls.filter((c) => c[0] === 'POST') };
   },
   async takenNumber() {
     const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [EPISODE] },
