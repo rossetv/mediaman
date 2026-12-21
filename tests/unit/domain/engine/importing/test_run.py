@@ -1066,3 +1066,46 @@ def test_a_same_name_upgrade_whose_download_vanished_keeps_the_old_file_at_its_n
     assert old.read_bytes() == b"old film"
     assert not (job / f"{FILM}.mkv").exists()
     assert store.get_movie(conn, movie)["file_id"] == old_id
+
+
+def test_an_old_file_still_holding_another_episode_is_kept_with_its_subtitles(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, eps, "Season 1/Example Show - S01E01-E02.mkv")
+    subtitle = _video(root / "Example Show" / "Season 1" / "Example Show - S01E01-E02.en.srt")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    result = _importer(conn).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED and not result.old_files_waiting
+    kept = root / "Example Show" / _current(conn, eps[1])["relative_path"]
+    assert kept.read_bytes() == b"old video" and subtitle.exists()
+
+
+def test_an_old_file_of_the_new_files_name_still_holding_another_episode_stays_in_sight(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    name = "Season 1/Example Show - S01E01 - Part 1 WEBDL-1080p.mkv"
+    _old_file(conn, root, eps, name)
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    _importer(conn).sweep_leftovers()
+    new = root / "Example Show" / _current(conn, eps[0])["relative_path"]
+    kept = root / "Example Show" / _current(conn, eps[1])["relative_path"]
+    assert new.read_bytes() == b"new video" and kept.read_bytes() == b"old video"
+    assert not kept.name.startswith(".")
+
+
+def test_the_sweep_brings_back_a_current_old_file_whose_name_is_taken_under_a_free_one(
+    conn, lib, show
+):
+    root, _ = lib
+    _, eps = show
+    _, target, aside = _left_aside(conn, root, eps, "failed")
+    target.write_bytes(b"another file")
+    _importer(conn).sweep_leftovers()
+    kept = root / "Example Show" / _current(conn, eps[0])["relative_path"]
+    assert kept.read_bytes() == b"old video" and not aside.exists()
+    assert target.read_bytes() == b"another file"

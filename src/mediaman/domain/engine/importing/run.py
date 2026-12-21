@@ -396,7 +396,8 @@ class Importer:
         """Tidy what a crash left in the folders of imports still open or whose last step is
         under SWEEP_DAYS old: copy temp files older than cleanup.MIN_TEMP_AGE, and old files
         moved aside whose import no longer runs. Such an old file goes back to its name while
-        it is still current, and is deleted otherwise."""
+        it is still current (beside it, under a free name, when the name is taken), and is
+        deleted otherwise."""
         conn = self._connect()
         clock = datetime.fromisoformat(self._clock())
         now = clock.timestamp()
@@ -442,7 +443,7 @@ class Importer:
         try:
             # rename replaces silently, so the name is checked just before.
             if os.path.lexists(target):
-                logger.warning("old file %s kept aside: another file is at %s", aside, target)
+                _keep_aside(conn, grab.kind, title, old_id, aside, target)
             else:
                 os.rename(aside, target)
         except OSError as exc:
@@ -705,8 +706,12 @@ class Importer:
         """Delete the step's old file from disk; True when it is gone or is to stay."""
         old_id = step["old_file_id"]
         row = _file_row(conn, grab.kind, old_id)
-        if row is None or _still_current(conn, grab.kind, old_id):
-            # Gone already, or it still holds an episode this import did not replace.
+        if row is None:
+            return True
+        if _still_current(conn, grab.kind, old_id):
+            # It still holds an episode this import did not replace.
+            if aside and os.path.lexists(aside):
+                _keep_aside(conn, grab.kind, title, old_id, aside, step["target_path"])
             return True
         path = aside or _file_path(conn, grab.kind, old_id)
         if path is None:
@@ -948,6 +953,27 @@ def _parent(conn: sqlite3.Connection, step: sqlite3.Row) -> sqlite3.Row | None:
         (step["grab_id"], step["source_path"], step["id"]),
     ).fetchone()
     return row
+
+
+def _keep_aside(
+    conn: sqlite3.Connection, grab_kind: str, title: _Title, file_id: int, aside: str, target: str
+) -> None:
+    """Bring an old file moved aside that still holds an episode back into sight, under a
+    free name beside the new file that took its name, and point its row there."""
+    folder, name = posixpath.split(target)
+    stem, ext = posixpath.splitext(name)
+    number = 2
+    while os.path.lexists(kept := posixpath.join(folder, f"{stem} ({number}){ext}")):
+        number += 1
+    try:
+        os.rename(aside, kept)
+    except OSError as exc:
+        logger.warning("old file %s still in use kept aside: %s", aside, exc)
+        return
+    relative = posixpath.relpath(kept, posixpath.join(title.root, title.row["path"]))
+    table = "engine_movie_files" if grab_kind == "movie" else "engine_episode_files"
+    with state.own_transaction(conn):
+        conn.execute(f"UPDATE {table} SET relative_path = ? WHERE id = ?", (relative, file_id))
 
 
 def _move_sidecars(old: str, new: str) -> None:
