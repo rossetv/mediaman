@@ -105,7 +105,7 @@ JOB_WORKERS = 2
 MAX_QUERIES = 32
 #: Queries in flight at once, across all searches; each fans out to the indexers on the
 #: shared indexer pool. Queries not yet sent at the deadline are dropped.
-QUERY_WORKERS = 6
+QUERY_WORKERS = 8
 #: The most titles whose search results are kept in memory for ``retry_next``.
 KEPT_TITLES = 256
 #: Rejections that say a release is not for this title, season or episode at all.
@@ -199,21 +199,24 @@ class SearchRunner:
                 job_id = self._pending.popleft()
                 self._running += 1
             try:
-                pool.submit(self._run_pressed, job_id)
+                future = pool.submit(self._run_pressed, job_id)
             except RuntimeError:
                 with self._pending_lock:
                     self._running -= 1
                 return
+            # Also runs for a job ``stop`` cancels before it starts, so its slot is freed.
+            future.add_done_callback(lambda _future: self._release_slot())
+
+    def _release_slot(self) -> None:
+        with self._pending_lock:
+            self._running -= 1
+        self._dispatch()
 
     def _run_pressed(self, job_id: int) -> None:
         try:
             self.run_job(job_id)
         except Exception:
             logger.exception("a pressed search failed")
-        finally:
-            with self._pending_lock:
-                self._running -= 1
-            self._dispatch()
 
     def run_next(self) -> str | None:
         """Run the waiting search that ranks first and return how it ended; None when none

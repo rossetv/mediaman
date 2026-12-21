@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -341,7 +342,76 @@ def test_a_burst_of_presses_runs_on_one_small_pool_and_builds_none_per_query(wor
 
     assert len(made) == 1
     runner_threads = [t for t in threading.enumerate() if t.name.startswith("engine-search")]
-    assert 0 < len(runner_threads) <= runner_module.JOB_WORKERS + runner_module.QUERY_WORKERS
+    assert 0 < len(runner_threads) <= 10
+
+
+class _QueuingPool:
+    """A pool that runs nothing: every submitted job waits, until ``shutdown`` cancels it."""
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        self.futures: list[Future] = []
+
+    def submit(self, fn, *args):
+        future: Future = Future()
+        self.futures.append(future)
+        return future
+
+    def shutdown(self, wait=True, *, cancel_futures=False):
+        for future in self.futures:
+            future.cancel()
+
+
+def test_presses_cancelled_by_stop_leave_the_search_slots_free_after_the_next_start(
+    world, monkeypatch
+):
+    monkeypatch.setattr(runner_module, "ThreadPoolExecutor", _QueuingPool)
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    for _ in range(runner_module.JOB_WORKERS):
+        runner.press(Unit("tv", world.series, 1))
+    first_pool = runner._pool
+    assert len(first_pool.futures) == runner_module.JOB_WORKERS
+
+    runner.stop()
+    runner.start()
+    runner.press(Unit("tv", world.series, 1))
+
+    assert len(runner._pool.futures) == 1
+
+
+def test_at_most_two_pressed_searches_run_at_once(world, monkeypatch):
+    release = threading.Event()
+    lock = threading.Lock()
+    now_running = [0]
+    most = [0]
+    done = []
+
+    def run_job(job_id):
+        with lock:
+            now_running[0] += 1
+            most[0] = max(most[0], now_running[0])
+        release.wait(10)
+        with lock:
+            now_running[0] -= 1
+            done.append(job_id)
+
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    monkeypatch.setattr(runner, "run_job", run_job)
+    try:
+        for _ in range(5):
+            runner.press(Unit("tv", world.series, 1))
+        for _ in range(100):
+            if now_running[0] == 2:
+                break
+            time.sleep(0.05)
+        assert (now_running[0], len(runner._pending)) == (2, 3)
+    finally:
+        release.set()
+    for _ in range(100):
+        if len(done) == 5:
+            break
+        time.sleep(0.05)
+
+    assert (len(done), most[0]) == (5, 2)
 
 
 def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
