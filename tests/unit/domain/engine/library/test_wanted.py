@@ -190,6 +190,15 @@ def test_a_redownload_leaves_episodes_the_source_dropped_unmonitored(conn, serie
     assert gone["monitored"] == 0
 
 
+def test_a_redownload_monitors_a_dropped_episode_a_person_kept(conn, series):
+    wanted.mark_evicted(conn, "series", series, 1, LATER)
+    store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], LATER)
+    kept = next(r for r in store.list_episodes(conn, series) if r["tmdb_episode_id"] == 10)
+    store.accept_source_numbering(conn, kept["id"])
+    wanted.redownload(conn, "series", series, 1, now=LATER)
+    assert kept["id"] in _ids(wanted.wanted_episodes(conn, _never))
+
+
 def test_an_eviction_reports_the_active_grabs_it_touches(conn, series):
     s1, s1e2, s2 = (r["id"] for r in store.list_episodes(conn, series))
     mid = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW)

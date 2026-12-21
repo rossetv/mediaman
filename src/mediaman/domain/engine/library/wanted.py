@@ -75,8 +75,10 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-    # A search under a number the source has dropped or disputed would grab the wrong episode.
-    " AND e.numbering_review = 0 AND e.gone_from_source_at IS NULL"
+    # A search under a number the source has dropped or disputed would grab the wrong episode,
+    # unless a person kept the dropped one (numbering_settled is cleared when one goes).
+    " AND e.numbering_review = 0"
+    " AND (e.gone_from_source_at IS NULL OR e.numbering_settled = 1)"
 )
 _MOVIES_FROM = " FROM engine_movies m"
 _MOVIES_WHERE = " WHERE m.monitored = 1 AND m.evicted_at IS NULL"
@@ -226,7 +228,7 @@ def redownload(
 
     Monitors what was evicted, and the series it belongs to (eviction is per season, so
     the series' other seasons keep their own state), and forgets past search failures.
-    Episodes the source no longer lists stay unmonitored.
+    Episodes the source no longer lists stay unmonitored, unless a person kept them.
     """
     _table(kind)
     if kind == "series" and season is None:
@@ -252,7 +254,8 @@ def redownload(
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (title_id,))
         conn.execute(
             "UPDATE engine_episodes SET monitored = 1"
-            " WHERE series_id = ? AND season_number = ? AND gone_from_source_at IS NULL",
+            " WHERE series_id = ? AND season_number = ?"
+            " AND (gone_from_source_at IS NULL OR numbering_settled = 1)",
             (title_id, season),
         )
         conn.execute(RESET_ATTEMPTS_SQL, ("tv", title_id, season, now))

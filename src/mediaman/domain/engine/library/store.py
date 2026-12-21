@@ -430,6 +430,9 @@ _ID_FIELDS = ("tvdb_episode_id", "tmdb_episode_id")
 _ID_COLUMNS = ("tmdb_episode_id", "tvdb_episode_id")
 
 
+_AT_NUMBER = "FROM engine_episodes WHERE series_id = ? AND season_number = ? AND episode_number = ?"
+
+
 def _place(row: sqlite3.Row) -> tuple[int, int]:
     return row["season_number"], row["episode_number"]
 
@@ -490,6 +493,33 @@ def _reissue_key(title: str | None, air_date: str | None) -> tuple[str, str] | N
     return (name, day) if name and day else None
 
 
+def _flag_by_refresh(conn: sqlite3.Connection, reason: str, where: str, *params: Any) -> None:
+    """Flag the episodes *where* picks for review, remembering a refresh set the flag and why.
+
+    A flag a person set keeps its own reason.
+    """
+    conn.execute(
+        "UPDATE engine_episodes SET"
+        " review_reason = CASE WHEN numbering_review = 0 OR review_set_by_refresh = 1"
+        " THEN ? ELSE review_reason END,"
+        " review_set_by_refresh = CASE WHEN numbering_review = 0 THEN 1"
+        " ELSE review_set_by_refresh END,"
+        f" numbering_review = 1 WHERE {where}",
+        (reason, *params),
+    )
+
+
+def _number(place: tuple[int, int]) -> str:
+    return f"S{place[0]:02d}E{place[1]:02d}"
+
+
+_DISPUTED = "the sources number this episode differently"
+_GONE = "the source no longer lists this episode"
+_LEFT_OUT = "the picked episode group leaves this episode out"
+_TAKEN = "this episode was kept after the source dropped it, and a listed one now holds its number"
+_HELD = "the source lists an episode at this number that the stored numbering cannot place"
+
+
 def _given(ep: Mapping[str, Any], names: Iterable[str]) -> dict[str, Any]:
     """The fields the source gave a value for; a None never overwrites a stored value."""
     return {f: ep[f] for f in names if ep.get(f) is not None}
@@ -511,27 +541,45 @@ def refresh_episodes(
 
     Numbers (season, episode, absolute, scene) of an episode with a file never change,
     and a moved one is flagged numbering_review. A frozen series' numbers never change
-    at all; only titles and air dates follow the source. A flag a refresh set is cleared
-    by a later refresh that resolves it, one set otherwise is not.
+    at all; only titles and air dates follow the source, and its refresh never deletes
+    an episode. An item whose ids match no row of a frozen series is added only when it
+    is marked ``frozen_new`` (plan_refresh marks a new episode that follows the stored
+    ones) and no row holds its number; otherwise it only flags the row at its number.
+    A flag a refresh set is cleared by a later refresh that resolves it, one set
+    otherwise is not.
+
+    An item's ``disputed`` is True when two sources number it differently, False when
+    they agree, and None (or missing) when they were not compared. A disputed episode is
+    flagged, with the item's ``dispute`` as the reason, and its flag is kept while it
+    stays disputed; one not compared keeps the last comparison's verdict, so a refresh
+    that could not cross-check neither clears a dispute nor raises one. An episode a
+    person settled (see accept_source_numbering) is not flagged again until its number,
+    or the number the source gives it, changes; that holds for rows sharing an id too.
 
     An episode the source no longer lists is deleted only when it is monitored, has no
-    file and no active grab; any other is kept with gone_from_source_at set (and flagged
-    when it has a file). A new episode with the title and air date of a gone episode of
-    an evicted season is that episode reissued, and starts unmonitored.
+    file and no active grab; any other is kept with gone_from_source_at set, and flagged
+    when it first goes if it has a file or its series is frozen. An item marked
+    ``unplaced`` (an episode the picked episode group leaves out) is not added, and the
+    row it matches is never deleted: it is kept as gone and flagged. An episode a person
+    kept after it went (accepted while gone) is neither deleted nor flagged again. A new
+    episode with the title and air date of a gone episode of an evicted season is that
+    episode reissued, and starts unmonitored, as does a new special (season 0).
 
     An empty list changes nothing: it is more likely a failed lookup than a series
-    with no episodes left.
+    with no episodes left. A missing series raises LookupError.
     """
-    items = list(episodes)
-    if not items:
-        return
-    for ep in items:
+    listed = list(episodes)
+    for ep in listed:
         if ep.get("tmdb_episode_id") is None and ep.get("tvdb_episode_id") is None:
             raise ValueError("a refreshed episode needs a tmdb or tvdb episode id")
+    items = [ep for ep in listed if not ep.get("unplaced")]
+    left_out = {(c, ep[c]) for ep in listed if ep.get("unplaced") for c in _ID_COLUMNS if ep.get(c)}
     with write_transaction(conn):
         series = get_series(conn, series_id)
         if series is None:
-            raise ValueError(f"no series {series_id}")
+            raise LookupError(f"no series {series_id}")
+        if not items:
+            return
         frozen = series["numbering_source"] == "frozen"
         evicted = {
             r["season_number"]
@@ -547,30 +595,52 @@ def refresh_episodes(
             season, number = ep["season_number"], ep["episode_number"]
             moved = _place(row) != (season, number)
             sets: dict[str, Any] = _given(ep, _INFO_FIELDS)
-            flagged = False
-            if not frozen:
+            # renumbered: the row takes the source's number now; kept: it keeps its own.
+            renumbered = kept = False
+            if frozen:
+                # Filling in an id it lacks renumbers nothing, and ties it on later refreshes.
+                sets |= {k: v for k, v in _given(ep, _ID_FIELDS).items() if row[k] is None}
+            else:
                 sets |= _given(ep, _ID_FIELDS)
                 if row["file_id"] is None:
                     sets |= _given(ep, _NUMBER_FIELDS)
                     sets |= {"season_number": season, "episode_number": number}
                     add_season(conn, series_id, season, series["monitor_new"] != "none")
-                elif moved:
-                    sets |= {"numbering_review": 1, "review_set_by_refresh": 1}
-                    flagged = True
-            if row["review_set_by_refresh"] and not flagged:
-                sets |= {"numbering_review": 0, "review_set_by_refresh": 0}
+                    renumbered = moved
+                else:
+                    kept = moved
+            # A row no refresh has seen yet holds the number the source gave it.
+            last = row["source_season"], row["source_episode"]
+            changed = renumbered or (_place(row) if last[0] is None else last) != (season, number)
+            sets |= {"source_season": season, "source_episode": number}
+            if changed:
+                sets["numbering_settled"] = 0
+            settled = bool(row["numbering_settled"]) and not changed
+            verdict = ep.get("disputed")
+            if verdict is None:
+                disputed = bool(row["source_disputed"])
+            else:
+                disputed = sets["source_disputed"] = bool(verdict)
+            if not (disputed or kept) or settled:
+                if row["review_set_by_refresh"]:
+                    sets |= {"numbering_review": 0, "review_set_by_refresh": 0}
+                    sets["review_reason"] = None
+            elif not row["numbering_review"] or row["review_set_by_refresh"]:
+                if verdict:
+                    reason = ep.get("dispute") or _DISPUTED
+                elif kept:
+                    reason = f"the source numbers this filed episode {_number((season, number))}"
+                else:
+                    reason = row["review_reason"] or _DISPUTED
+                sets |= {"numbering_review": 1, "review_set_by_refresh": 1, "review_reason": reason}
             sets["gone_from_source_at"] = None
             conn.execute(
                 f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
                 (*sets.values(), row["id"]),
             )
-        for row_id in ambiguous:
-            conn.execute(
-                "UPDATE engine_episodes SET review_set_by_refresh ="
-                " CASE WHEN numbering_review = 0 THEN 1 ELSE review_set_by_refresh END,"
-                " numbering_review = 1 WHERE id = ?",
-                (row_id,),
-            )
+        for row in rows:
+            if row["id"] in ambiguous:
+                _flag_shared(conn, row, items)
         held = {
             r[0]
             for r in conn.execute(
@@ -584,30 +654,51 @@ def refresh_episodes(
         for row in rows:
             if row["id"] in seen:
                 continue
-            if row["file_id"] is None and row["monitored"] and row["id"] not in held:
+            first_gone = row["gone_from_source_at"] is None
+            kept_by_person = not first_gone and row["numbering_settled"]
+            unplaced = any((c, row[c]) in left_out for c in _ID_COLUMNS)
+            if (
+                not (frozen or unplaced or kept_by_person)
+                and row["file_id"] is None
+                and row["monitored"]
+                and row["id"] not in held
+            ):
                 conn.execute("DELETE FROM engine_episodes WHERE id = ?", (row["id"],))
                 continue
-            conn.execute(
-                "UPDATE engine_episodes SET gone_from_source_at = COALESCE(gone_from_source_at, ?),"
-                " review_set_by_refresh = CASE WHEN numbering_review = 0 AND ? THEN 1"
-                " ELSE review_set_by_refresh END,"
-                " numbering_review = CASE WHEN ? THEN 1 ELSE numbering_review END WHERE id = ?",
-                (now, row["file_id"] is not None, row["file_id"] is not None, row["id"]),
-            )
+            if first_gone:
+                # Flagged once, when it first goes, so a person who settles it is not asked
+                # again; an earlier settling was of something else.
+                conn.execute(
+                    "UPDATE engine_episodes SET gone_from_source_at = ?, numbering_settled = 0"
+                    " WHERE id = ?",
+                    (now, row["id"]),
+                )
+                if unplaced:
+                    _flag_by_refresh(conn, _LEFT_OUT, "id = ?", row["id"])
+                elif frozen or row["file_id"] is not None:
+                    _flag_by_refresh(conn, _GONE, "id = ?", row["id"])
             key = _reissue_key(row["title"], row["air_date_utc"])
             if row["season_number"] in evicted and key is not None:
                 reissued.add(key)
         for ep in new:
             season = ep["season_number"]
+            place = (series_id, season, ep["episode_number"])
+            if frozen and (
+                not ep.get("frozen_new") or _one(conn, f"SELECT 1 {_AT_NUMBER}", *place)
+            ):
+                where = f"numbering_settled = 0 AND id IN (SELECT id {_AT_NUMBER})"
+                _flag_by_refresh(conn, _HELD, where, *place)
+                continue
             air: str = ep.get("air_date_utc") or ""
             policy = series["monitor_new"]
             monitored = (
                 (policy == "all" or (policy == "future" and air > now))
+                and season != 0
                 and season not in evicted
                 and _reissue_key(ep.get("title"), air) not in reissued
             )
             add_season(conn, series_id, season, policy != "none")
-            add_episode(
+            episode_id = add_episode(
                 conn,
                 series_id,
                 season,
@@ -615,6 +706,174 @@ def refresh_episodes(
                 monitored=int(monitored),
                 **_given(ep, (*_NUMBER_FIELDS, *_ID_FIELDS, *_INFO_FIELDS)),
             )
+            if ep.get("disputed") is not None:
+                conn.execute(
+                    "UPDATE engine_episodes SET source_disputed = ? WHERE id = ?",
+                    (int(bool(ep["disputed"])), episode_id),
+                )
+            if ep.get("disputed"):
+                _flag_by_refresh(conn, ep.get("dispute") or _DISPUTED, "id = ?", episode_id)
+        _flag_kept_numbers_taken(conn, series_id)
+        if series["series_type"] == "anime":
+            _flag_repeated_absolutes(conn, series_id)
         conn.execute(
             "UPDATE engine_series SET last_refreshed_at = ? WHERE id = ?", (now, series_id)
         )
+
+
+def _flag_kept_numbers_taken(conn: sqlite3.Connection, series_id: int) -> None:
+    """Flag again a gone episode a person kept once an episode the source lists takes its number."""
+    taken = conn.execute(
+        "SELECT DISTINCT k.id FROM engine_episodes k JOIN engine_episodes o"
+        " ON o.series_id = k.series_id AND o.season_number = k.season_number"
+        " AND o.episode_number = k.episode_number AND o.id != k.id"
+        " AND o.gone_from_source_at IS NULL"
+        " WHERE k.series_id = ? AND k.gone_from_source_at IS NOT NULL AND k.numbering_settled = 1",
+        (series_id,),
+    ).fetchall()
+    for (row_id,) in taken:
+        conn.execute("UPDATE engine_episodes SET numbering_settled = 0 WHERE id = ?", (row_id,))
+        _flag_by_refresh(conn, _TAKEN, "id = ?", row_id)
+
+
+def _flag_repeated_absolutes(conn: sqlite3.Connection, series_id: int) -> None:
+    """Flag the regular episodes that share an absolute number, unless a person settled one.
+
+    A source that gives no number leaves the stored one, so a number one source gave can
+    repeat one another source gives later.
+    """
+    live = (
+        "series_id = ? AND season_number > 0 AND absolute_number IS NOT NULL"
+        " AND (gone_from_source_at IS NULL OR numbering_settled = 1)"
+    )
+    repeated = conn.execute(
+        f"SELECT absolute_number FROM engine_episodes WHERE {live}"
+        " GROUP BY absolute_number HAVING COUNT(*) > 1",
+        (series_id,),
+    ).fetchall()
+    for (number,) in repeated:
+        _flag_by_refresh(
+            conn,
+            f"absolute number {number} is held by more than one episode",
+            f"{live} AND absolute_number = ? AND numbering_settled = 0",
+            series_id,
+            number,
+        )
+
+
+def _flag_shared(
+    conn: sqlite3.Connection, row: sqlite3.Row, items: list[Mapping[str, Any]]
+) -> None:
+    """Flag a row that shares an id with another and cannot be told apart from it.
+
+    The number the source gives the shared id is recorded, so a row a person settled is
+    flagged again when the source moves that id. Where the source lists the id more than
+    once, the lowest of its numbers is the one recorded.
+    """
+    places = sorted(
+        (ep["season_number"], ep["episode_number"])
+        for ep in items
+        if any(ep.get(c) is not None and ep[c] == row[c] for c in _ID_COLUMNS)
+    )
+    if not places:
+        return
+    source = places[0]
+    # Nothing recorded yet is only recorded: there is no earlier number to differ from.
+    last = row["source_season"], row["source_episode"]
+    changed = last[0] is not None and last != source
+    conn.execute(
+        "UPDATE engine_episodes SET source_season = ?, source_episode = ?,"
+        " numbering_settled = CASE WHEN ? THEN 0 ELSE numbering_settled END WHERE id = ?",
+        (*source, int(changed), row["id"]),
+    )
+    reason = f"another episode shares this one's id, which the source lists at {_number(source)}"
+    _flag_by_refresh(conn, reason, "id = ? AND numbering_settled = 0", row["id"])
+
+
+def accept_source_numbering(
+    conn: sqlite3.Connection,
+    episode_id: int,
+    season_number: int | None = None,
+    episode_number: int | None = None,
+) -> None:
+    """A person settles an episode's numbering: its review flag is cleared and it is wanted
+    again as usual. A refresh does not flag it again until its number, or the number the
+    source gives it, changes.
+
+    Given the source's season and episode, the episode moves there; a file it has stays
+    linked. A move onto a number another episode of the series holds (with a file or
+    not, listed by the source or gone) is refused with ValueError, and nothing changes.
+
+    Accepting an episode the source no longer lists keeps it at its stored number, and
+    wanted, although the source lists it nowhere: how a frozen series keeps the rows its
+    source numbers differently. Keeping one at a number an episode the source does list
+    holds is refused with ValueError.
+    """
+    if (season_number is None) != (episode_number is None):
+        raise ValueError("give both the season and the episode number, or neither")
+    if (
+        season_number is not None
+        and episode_number is not None
+        and (season_number < 0 or episode_number < 1)
+    ):
+        raise ValueError(f"bad episode number: S{season_number}E{episode_number}")
+    with write_transaction(conn):
+        row = get_episode(conn, episode_id)
+        if row is None:
+            raise LookupError(f"no episode {episode_id}")
+        sets: dict[str, Any] = {
+            "numbering_review": 0,
+            "review_set_by_refresh": 0,
+            "review_reason": None,
+            "numbering_settled": 1,
+        }
+        if season_number is None and row["gone_from_source_at"] is not None:
+            listed = _one(
+                conn,
+                f"SELECT id {_AT_NUMBER} AND id != ? AND gone_from_source_at IS NULL",
+                row["series_id"],
+                row["season_number"],
+                row["episode_number"],
+                episode_id,
+            )
+            if listed is not None:
+                raise ValueError(
+                    f"episode {listed['id']} the source lists holds {_number(_place(row))}"
+                )
+        if season_number is not None:
+            holder = _one(
+                conn,
+                "SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = ?"
+                " AND episode_number = ? AND id != ?",
+                row["series_id"],
+                season_number,
+                episode_number,
+                episode_id,
+            )
+            if holder is not None:
+                raise ValueError(
+                    f"episode {holder['id']} already holds S{season_number}E{episode_number}"
+                )
+            series = get_series(conn, row["series_id"])
+            assert series is not None  # the episode's foreign key keeps its series
+            add_season(conn, row["series_id"], season_number, series["monitor_new"] != "none")
+            sets |= {"season_number": season_number, "episode_number": episode_number}
+        conn.execute(
+            f"UPDATE engine_episodes SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+            (*sets.values(), episode_id),
+        )
+
+
+def episodes_for_review(
+    conn: sqlite3.Connection, series_id: int | None = None
+) -> list[sqlite3.Row]:
+    """Episodes flagged numbering_review, of one series or of all, for a person to settle.
+
+    review_reason says why a refresh flagged one; it is None for a flag a person set.
+    """
+    where, params = ("AND series_id = ?", (series_id,)) if series_id is not None else ("", ())
+    return conn.execute(
+        f"SELECT * FROM engine_episodes WHERE numbering_review = 1 {where}"
+        " ORDER BY series_id, season_number, episode_number, id",
+        params,
+    ).fetchall()
