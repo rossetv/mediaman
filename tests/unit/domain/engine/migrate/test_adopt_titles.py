@@ -7,9 +7,13 @@ import json
 import pytest
 
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbError
+from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbError, TmdbRateLimitedError
 from mediaman.domain.engine.migrate import id_map
-from mediaman.domain.engine.migrate.adopt_titles import adopt_titles
+from mediaman.domain.engine.migrate.adopt_titles import (
+    adopt_titles,
+    find_tmdb_ids,
+    missing_root_folders,
+)
 
 NOW = "2026-03-01T12:00:00+00:00"
 
@@ -30,12 +34,14 @@ class FakeReport:
 
 
 class FakeTmdb:
-    def __init__(self, found: int | None = None, fail: bool = False) -> None:
+    def __init__(self, found: int | None = None, fail: Exception | None = None) -> None:
         self.found, self.fail = found, fail
+        self.asked: list[int] = []
 
     def find_by_tvdb(self, tvdb_id: int) -> FindResult:
-        if self.fail:
-            raise TmdbError("TMDB could not be reached")
+        self.asked.append(tvdb_id)
+        if self.fail is not None:
+            raise self.fail
         return FindResult(series_tmdb_id=self.found)
 
 
@@ -141,7 +147,18 @@ def _data(series=None, episodes=None, files=None, movies=(), movie_files=()):
 def roots(conn):
     store.add_root_folder(conn, "anime", "/media/anime", NOW)
     store.add_root_folder(conn, "movie", "/media/movies", NOW)
+    _quality_profile(conn, "Example Default")
     conn.commit()
+
+
+def _adopt(conn, data, report, now, **kwargs):
+    """adopt_titles with each title's arr profile, by default none, mapped to a real one."""
+    if "profiles" not in kwargs:
+        default = conn.execute(
+            "SELECT id FROM engine_quality_profiles WHERE name = 'Example Default'"
+        ).fetchone()[0]
+        kwargs["profiles"] = {"sonarr": {None: default}, "radarr": {None: default}}
+    adopt_titles(conn, data, report, now, **kwargs)
 
 
 def _besides_profiles(report):
@@ -157,7 +174,7 @@ def _only_series(conn):
 
 def test_a_series_keeps_sonarr_numbering_scene_numbers_and_specials_unwanted(conn, roots):
     report = FakeReport()
-    adopt_titles(conn, _data(), report, NOW)
+    _adopt(conn, _data(), report, NOW)
 
     series = _only_series(conn)
     assert (series["tmdb_id"], series["tvdb_id"], series["series_type"]) == (80001, 70001, "anime")
@@ -190,7 +207,7 @@ def test_a_series_keeps_sonarr_numbering_scene_numbers_and_specials_unwanted(con
 
 
 def test_a_multi_episode_file_is_linked_to_each_episode_with_its_quality(conn, roots):
-    adopt_titles(conn, _data(), FakeReport(), NOW)
+    _adopt(conn, _data(), FakeReport(), NOW)
 
     series = _only_series(conn)
     eps = {
@@ -218,7 +235,7 @@ def test_a_quality_name_the_ladder_lacks_is_read_from_the_file_name(conn, roots)
             quality={"quality": {"name": "Bluray-1080p Something"}},
         )
     ]
-    adopt_titles(conn, _data(files=files), FakeReport(), NOW)
+    _adopt(conn, _data(files=files), FakeReport(), NOW)
 
     f = conn.execute("SELECT * FROM engine_episode_files").fetchone()
     assert f["quality_name"] == "Remux-1080p" and f["quality_known"] == 1
@@ -233,7 +250,7 @@ def test_a_quality_nothing_can_read_is_kept_unknown_and_reported(conn, roots):
         )
     ]
     report = FakeReport()
-    adopt_titles(conn, _data(files=files), report, NOW)
+    _adopt(conn, _data(files=files), report, NOW)
 
     f = conn.execute("SELECT * FROM engine_episode_files").fetchone()
     assert f["quality_known"] == 0
@@ -242,9 +259,9 @@ def test_a_quality_nothing_can_read_is_kept_unknown_and_reported(conn, roots):
 
 def test_running_twice_adds_nothing_and_counts_the_titles_as_skipped(conn, roots):
     data = _data(movies=[_movie()], movie_files=[_movie_file()])
-    adopt_titles(conn, data, FakeReport(), NOW)
+    _adopt(conn, data, FakeReport(), NOW)
     report = FakeReport()
-    adopt_titles(conn, data, report, NOW)
+    _adopt(conn, data, report, NOW)
 
     counts = {
         t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
@@ -261,7 +278,7 @@ def test_running_twice_adds_nothing_and_counts_the_titles_as_skipped(conn, roots
 
 def test_a_title_whose_engine_row_is_gone_is_adopted_again(conn, roots):
     data = _data(movies=[_movie()], movie_files=[_movie_file()])
-    adopt_titles(conn, data, FakeReport(), NOW)
+    _adopt(conn, data, FakeReport(), NOW)
     for table in (
         "engine_episode_files",
         "engine_episodes",
@@ -274,7 +291,7 @@ def test_a_title_whose_engine_row_is_gone_is_adopted_again(conn, roots):
     conn.commit()
 
     report = FakeReport()
-    adopt_titles(conn, data, report, NOW)
+    _adopt(conn, data, report, NOW)
 
     assert id_map.engine_id(conn, "sonarr", "series", 11) == _only_series(conn)["id"]
     assert report.counts[("series", "adopted")] == 1 and report.counts[("movie", "adopted")] == 1
@@ -285,7 +302,7 @@ def test_a_series_whose_episode_names_an_unlisted_file_is_left_out(conn, roots):
     episodes = _episodes()
     episodes[2]["episodeFileId"] = 777
     report = FakeReport()
-    adopt_titles(conn, _data(episodes=episodes), report, NOW)
+    _adopt(conn, _data(episodes=episodes), report, NOW)
 
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
     assert len(report.lines) == 1 and "777" in report.lines[0]
@@ -293,9 +310,7 @@ def test_a_series_whose_episode_names_an_unlisted_file_is_left_out(conn, roots):
 
 def test_a_movie_radarr_says_has_a_file_it_did_not_list_is_left_out(conn, roots):
     report = FakeReport()
-    adopt_titles(
-        conn, _data(series=[], movies=[_movie(hasFile=True, movieFileId=601)]), report, NOW
-    )
+    _adopt(conn, _data(series=[], movies=[_movie(hasFile=True, movieFileId=601)]), report, NOW)
 
     assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
     assert len(report.lines) == 1
@@ -303,32 +318,59 @@ def test_a_movie_radarr_says_has_a_file_it_did_not_list_is_left_out(conn, roots)
 
 def test_a_series_without_a_tmdb_id_and_no_key_is_reported_not_invented(conn, roots):
     report = FakeReport()
-    adopt_titles(conn, _data(series=[_series(tmdbId=0)]), report, NOW)
+    _adopt(conn, _data(series=[_series(tmdbId=0)]), report, NOW)
 
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
     assert len(report.lines) == 1 and "TMDB" in report.lines[0]
 
 
 def test_a_series_without_a_tmdb_id_takes_the_one_found_by_its_tvdb_id(conn, roots):
-    adopt_titles(
-        conn, _data(series=[_series(tmdbId=None)]), FakeReport(), NOW, tmdb=FakeTmdb(80555)
-    )
+    data = _data(series=[_series(tmdbId=None)])
+    tmdb_ids = find_tmdb_ids(conn, data, FakeTmdb(80555))
+    _adopt(conn, data, FakeReport(), NOW, tmdb_ids=tmdb_ids)
 
     assert _only_series(conn)["tmdb_id"] == 80555
 
 
-@pytest.mark.parametrize("tmdb", [FakeTmdb(None), FakeTmdb(fail=True)])
-def test_a_series_tmdb_cannot_find_is_reported(conn, roots, tmdb):
+@pytest.mark.parametrize(
+    ("tmdb", "reason"),
+    [
+        (FakeTmdb(None), "TMDB has no series for TVDB id 70001"),
+        (FakeTmdb(fail=TmdbError("TMDB could not be reached")), "could not be reached"),
+    ],
+)
+def test_a_series_tmdb_cannot_find_is_reported_with_why(conn, roots, tmdb, reason):
+    data = _data(series=[_series(tmdbId=None)])
     report = FakeReport()
-    adopt_titles(conn, _data(series=[_series(tmdbId=None)]), report, NOW, tmdb=tmdb)
+    _adopt(conn, data, report, NOW, tmdb_ids=find_tmdb_ids(conn, data, tmdb))
 
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
-    assert len(report.lines) == 1
+    assert len(report.lines) == 1 and reason in report.lines[0]
+
+
+def test_tmdb_is_not_asked_again_for_a_series_already_adopted(conn, roots):
+    data = _data(series=[_series(tmdbId=None)])
+    _adopt(conn, data, FakeReport(), NOW, tmdb_ids=find_tmdb_ids(conn, data, FakeTmdb(80555)))
+    tmdb = FakeTmdb(80555)
+
+    assert find_tmdb_ids(conn, data, tmdb) == {}
+    assert tmdb.asked == []
+
+
+def test_a_rate_limit_stops_the_tmdb_lookups_and_names_why_for_the_rest(conn, roots):
+    series = [_series(id=n, tmdbId=None, tvdbId=70000 + n) for n in (1, 2, 3)]
+    tmdb = FakeTmdb(fail=TmdbRateLimitedError("TMDB's request limit is reached"))
+
+    found = find_tmdb_ids(conn, {"sonarr_series": series}, tmdb)
+
+    assert tmdb.asked == [70001]
+    assert set(found) == {70001, 70002, 70003}
+    assert all("request limit" in str(reason) for reason in found.values())
 
 
 def test_a_series_outside_every_engine_root_folder_is_reported(conn, roots):
     report = FakeReport()
-    adopt_titles(conn, _data(series=[_series(path="/elsewhere/Harbour Lights")]), report, NOW)
+    _adopt(conn, _data(series=[_series(path="/elsewhere/Harbour Lights")]), report, NOW)
 
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
     assert len(report.lines) == 1 and "root folder" in report.lines[0]
@@ -338,7 +380,7 @@ def test_a_title_the_library_refuses_leaves_nothing_and_the_next_still_lands(con
     bad_file = _episode_file(relativePath="../outside.mkv")
     report = FakeReport()
     conn.execute("BEGIN")  # the command runs every adopter in one transaction
-    adopt_titles(
+    _adopt(
         conn, _data(files=[bad_file], movies=[_movie()], movie_files=[_movie_file()]), report, NOW
     )
 
@@ -352,7 +394,7 @@ def test_a_title_the_library_refuses_leaves_nothing_and_the_next_still_lands(con
 
 
 def test_a_movie_comes_with_its_file_and_alternate_titles(conn, roots):
-    adopt_titles(
+    _adopt(
         conn, _data(series=[], movies=[_movie()], movie_files=[_movie_file()]), FakeReport(), NOW
     )
 
@@ -369,7 +411,7 @@ def test_a_movie_comes_with_its_file_and_alternate_titles(conn, roots):
 
 def test_nothing_is_committed_inside_the_callers_transaction(conn, roots):
     conn.execute("BEGIN")
-    adopt_titles(conn, _data(movies=[_movie()], movie_files=[_movie_file()]), FakeReport(), NOW)
+    _adopt(conn, _data(movies=[_movie()], movie_files=[_movie_file()]), FakeReport(), NOW)
     assert conn.in_transaction
     conn.rollback()
 
@@ -378,13 +420,13 @@ def test_nothing_is_committed_inside_the_callers_transaction(conn, roots):
 
 
 def test_a_file_no_longer_adopted_loses_its_old_id_map_row_when_the_title_returns(conn, roots):
-    adopt_titles(conn, _data(), FakeReport(), NOW)
+    _adopt(conn, _data(), FakeReport(), NOW)
     for table in ("engine_episode_files", "engine_episodes", "engine_seasons", "engine_series"):
         conn.execute(f"DELETE FROM {table}")
     conn.commit()
     episodes = [{**ep, "episodeFileId": 0} for ep in _episodes()]
 
-    adopt_titles(conn, _data(episodes=episodes, files=[]), FakeReport(), NOW)
+    _adopt(conn, _data(episodes=episodes, files=[]), FakeReport(), NOW)
 
     assert id_map.engine_id(conn, "sonarr", "episodefile", 501) is None
 
@@ -431,7 +473,7 @@ def _effective_profiles(conn):
 
 
 def test_a_series_on_its_librarys_profile_follows_the_library(conn, library_profile):
-    adopt_titles(
+    _adopt(
         conn,
         _data(series=[_series(qualityProfileId=4)]),
         FakeReport(),
@@ -445,7 +487,7 @@ def test_a_series_on_its_librarys_profile_follows_the_library(conn, library_prof
 
 def test_a_series_on_another_profile_keeps_its_own(conn, library_profile):
     own = _quality_profile(conn, "Example Ultra HD")
-    adopt_titles(
+    _adopt(
         conn,
         _data(series=[_series(qualityProfileId=5)]),
         FakeReport(),
@@ -459,7 +501,7 @@ def test_a_series_on_another_profile_keeps_its_own(conn, library_profile):
 
 def test_no_adopted_title_is_left_without_a_profile(conn, library_profile):
     movie_profile = _quality_profile(conn, "Example Movie HD")
-    adopt_titles(
+    _adopt(
         conn,
         _data(series=[_series(qualityProfileId=4)], movies=[_movie(qualityProfileId=3)]),
         FakeReport(),
@@ -471,9 +513,70 @@ def test_no_adopted_title_is_left_without_a_profile(conn, library_profile):
     assert sorted(_effective_profiles(conn)) == sorted([library_profile, movie_profile])
 
 
-def test_a_title_left_with_no_profile_is_reported(conn, roots):
+def test_a_title_with_no_profile_and_no_library_waits_for_a_later_run(conn, roots):
+    data = _data(series=[], movies=[_movie(qualityProfileId=8)])
     report = FakeReport()
-    adopt_titles(conn, _data(series=[], movies=[_movie(qualityProfileId=8)]), report, NOW)
+    _adopt(conn, data, report, NOW, profiles={})
 
-    assert conn.execute("SELECT profile_id FROM engine_movies").fetchone()[0] is None
-    assert any("Quiet Orchard (2018) has no quality profile" in line for line in report.lines)
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+    assert len(report.lines) == 1
+    assert report.lines[0].startswith("movie: Quiet Orchard (2018): no quality profile")
+
+    own = _quality_profile(conn, "Example Movie HD")
+    _adopt(conn, data, FakeReport(), NOW, profiles={"radarr": {8: own}})
+
+    assert conn.execute("SELECT profile_id FROM engine_movies").fetchone()[0] == own
+
+
+def _movies_root(conn):
+    return conn.execute(
+        "SELECT id FROM engine_root_folders WHERE path = '/media/movies'"
+    ).fetchone()[0]
+
+
+def _link_library(conn, library_id, root_id):
+    conn.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id, root_folder_id)"
+        " VALUES (?, 'movie', ?, ?)",
+        (library_id, _quality_profile(conn, f"Example Library {library_id}"), root_id),
+    )
+    conn.commit()
+
+
+def test_a_run_after_a_library_is_linked_gives_an_adopted_title_that_library(conn, roots):
+    data = _data(series=[], movies=[_movie()])
+    _adopt(conn, data, FakeReport(), NOW)
+    _link_library(conn, "12", _movies_root(conn))
+    report = FakeReport()
+
+    _adopt(conn, data, report, NOW)
+
+    assert conn.execute("SELECT plex_library_id FROM engine_movies").fetchone()[0] == "12"
+    assert report.counts == {("movie", "skipped"): 1, ("library links", "adopted"): 1}
+
+
+def test_an_adopted_title_whose_root_two_libraries_share_stays_unlinked(conn, roots):
+    data = _data(series=[], movies=[_movie()])
+    _adopt(conn, data, FakeReport(), NOW)
+    _link_library(conn, "12", _movies_root(conn))
+    _link_library(conn, "13", _movies_root(conn))
+
+    _adopt(conn, data, FakeReport(), NOW)
+
+    assert conn.execute("SELECT plex_library_id FROM engine_movies").fetchone()[0] is None
+
+
+def test_a_root_folder_titles_go_in_that_is_not_on_disk_is_named_with_its_count(conn, tmp_path):
+    (tmp_path / "anime").mkdir()
+    store.add_root_folder(conn, "anime", str(tmp_path / "anime"), NOW)
+    store.add_root_folder(conn, "movie", str(tmp_path / "movies"), NOW)
+    store.add_root_folder(conn, "movie", str(tmp_path / "empty"), NOW)
+    conn.commit()
+    data = {
+        "sonarr_series": [_series(path=str(tmp_path / "anime" / "Harbour Lights (2019)"))],
+        "radarr_movies": [
+            _movie(id=n, path=str(tmp_path / "movies" / f"Film {n}")) for n in (1, 2)
+        ],
+    }
+
+    assert missing_root_folders(conn, data) == {str(tmp_path / "movies"): 2}

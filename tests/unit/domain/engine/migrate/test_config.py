@@ -329,6 +329,18 @@ def test_a_library_is_linked_to_the_root_and_profile_its_titles_use(conn, report
     assert not [line for line in report.lines if line.startswith("library settings")]
 
 
+def test_a_tvdb_id_is_never_matched_against_another_series_tmdb_id(conn, report):
+    data = _arr_data()
+    data["sonarr_series"][0]["tmdbId"] = 201  # Show A's TMDB id is Show B's TVDB id
+    _library(conn, 3, [("season", None, 201)])
+    _run(conn, report, **data)
+    (settings,) = config_store.list_library_settings(conn)
+    path = conn.execute(
+        "SELECT path FROM engine_root_folders WHERE id = ?", (settings["root_folder_id"],)
+    ).fetchone()[0]
+    assert path == "/anime"
+
+
 def test_adopt_config_returns_each_apps_profile_map_on_every_run(conn, report):
     data = _arr_data()
     first = config.adopt_config(conn, data, report, NOW)

@@ -9,7 +9,8 @@ import pytest
 import requests
 
 from mediaman.cli import migrate_arr
-from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbMetadataClient
 from mediaman.domain.engine.migrate.arr_read import ArrReadError
 from mediaman.platform.db import init_db
 
@@ -61,8 +62,7 @@ def _adopters(monkeypatch, seen: list, data=None, fail_in: str | None = None):
             )
             if name == fail_in:
                 raise ValueError("boom")
-            if fail_in is None:
-                conn.commit()  # a careless adopter must not make a dry run write
+            conn.commit()  # a careless adopter must not make a dry run write
             report.adopted(name, 3)
             return PROFILES if name == "adopt_config" else None
 
@@ -71,7 +71,7 @@ def _adopters(monkeypatch, seen: list, data=None, fail_in: str | None = None):
     for name in ("adopt_config", "adopt_titles", "adopt_blocklist"):
         monkeypatch.setattr(migrate_arr, name, make(name))
     arr_data = {"sonarr_series": []} if data is None else data
-    monkeypatch.setattr(migrate_arr, "read_arrs", lambda sonarr, radarr: arr_data)
+    monkeypatch.setattr(migrate_arr, "read_arrs", lambda sonarr, radarr, report: arr_data)
 
 
 def _numbering(monkeypatch, calls: list, fail: bool = False):
@@ -135,7 +135,7 @@ class TestMigrateArrCli:
         migrate_arr.migrate_arr_cli()
 
         titles = dict(seen)["adopt_titles"]
-        assert titles == {"tmdb": None, "profiles": PROFILES}
+        assert titles["tmdb_ids"] is None and titles["profiles"] == PROFILES
         assert "no TMDB key is set" in capsys.readouterr().out
 
     def test_a_saved_tmdb_token_gives_titles_and_the_numbering_check_a_client(
@@ -150,9 +150,8 @@ class TestMigrateArrCli:
 
         migrate_arr.migrate_arr_cli()
 
-        tmdb = dict(seen)["adopt_titles"]["tmdb"]
-        assert isinstance(tmdb, TmdbMetadataClient)
-        assert calls and calls[0][0] is tmdb and calls[0][1] is not None
+        assert dict(seen)["adopt_titles"]["tmdb_ids"] == {}
+        assert calls and isinstance(calls[0][0], TmdbMetadataClient) and calls[0][1] is not None
         out = capsys.readouterr().out
         assert "no TMDB key" not in out
         assert "Example Show: S01E02 differs" in out
@@ -179,7 +178,7 @@ class TestMigrateArrCli:
         out = capsys.readouterr().out
         assert "Numbering could not be compared" in out and "Dry run" in out
 
-    def test_an_adopter_that_fails_on_apply_leaves_the_database_as_it_was(
+    def test_an_adopter_that_fails_on_apply_keeps_the_steps_before_and_says_run_again(
         self, data_dir, monkeypatch, capsys
     ):
         seen: list = []
@@ -191,29 +190,72 @@ class TestMigrateArrCli:
 
         assert code.value.code == 1
         assert [name for name, _ in seen] == ["adopt_config", "adopt_titles"]
-        assert _settings(data_dir) == {}
-        assert "Nothing was changed" in capsys.readouterr().err
+        assert set(_settings(data_dir)) == {"adopt_config"}
+        assert "run it again" in capsys.readouterr().err
 
-    def test_an_audit_entry_that_cannot_be_written_leaves_the_database_as_it_was(
+    def test_an_audit_entry_that_cannot_be_written_is_said_after_the_copy_is_kept(
         self, data_dir, monkeypatch, capsys
     ):
         def refuse(conn, **kwargs):
             raise sqlite3.OperationalError("disk I/O error")
 
-        _adopters(monkeypatch, [], fail_in="none of them")
+        _adopters(monkeypatch, [])
         monkeypatch.setattr(migrate_arr, "security_event_or_raise", refuse)
         _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
 
         with pytest.raises(SystemExit):
             migrate_arr.migrate_arr_cli()
 
-        assert _settings(data_dir) == {}
-        assert "Nothing was changed" in capsys.readouterr().err
+        assert set(_settings(data_dir)) == {"adopt_config", "adopt_titles", "adopt_blocklist"}
+        assert "audit entry could not be written" in capsys.readouterr().err
+
+    def test_a_dry_run_brings_only_its_copy_up_to_date_never_the_file(
+        self, data_dir, monkeypatch, capsys
+    ):
+        conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+        conn.execute("DROP TABLE arr_id_map")
+        conn.commit()
+        conn.close()
+        _adopters(monkeypatch, [])
+        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+
+        migrate_arr.migrate_arr_cli()
+
+        conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+        conn.close()
+        assert "arr_id_map" not in tables
+        assert "Dry run" in capsys.readouterr().out
+
+    def test_the_full_report_is_written_to_a_file_and_its_path_printed(
+        self, data_dir, monkeypatch, tmp_path, capsys
+    ):
+        def many_lines(conn, data, report, now, **kwargs):
+            for n in range(250):
+                report.unresolved("movie", f"Invented Film {n}: no path")
+
+        _adopters(monkeypatch, [])
+        monkeypatch.setattr(migrate_arr, "adopt_titles", many_lines)
+        report_file = tmp_path / "report.txt"
+        _env(
+            monkeypatch,
+            data_dir,
+            "--sonarr-url",
+            "http://sonarr.test:8989",
+            "--report-file",
+            str(report_file),
+        )
+
+        migrate_arr.migrate_arr_cli()
+
+        out = capsys.readouterr().out
+        assert "Invented Film 249" not in out and str(report_file) in out
+        assert "Invented Film 249: no path" in report_file.read_text()
 
     def test_an_app_that_cannot_be_read_stops_the_run_before_any_write(
         self, data_dir, monkeypatch, capsys
     ):
-        def refuse(sonarr, radarr):
+        def refuse(sonarr, radarr, report):
             raise ArrReadError("Sonarr refused the API key (HTTP 401)")
 
         monkeypatch.setattr(migrate_arr, "read_arrs", refuse)
@@ -280,8 +322,8 @@ class TestMigrateArrCli:
         assert RADARR_KEY not in captured.out + captured.err
 
 
-def _arr_library() -> dict:
-    """A small invented Sonarr and Radarr library, as the apps' v3 API returns it."""
+def _arr_library(base) -> dict:
+    """A small invented Sonarr and Radarr library under *base*, as the apps' v3 API returns it."""
 
     def profile(names):
         return {
@@ -295,18 +337,23 @@ def _arr_library() -> dict:
             ],
         }
 
+    tv, movies = base / "tv", base / "movies"
     data = migrate_arr._empty_data()
     data |= {
-        "sonarr_rootfolders": [{"path": "/media/tv"}],
-        "radarr_rootfolders": [{"path": "/media/movies"}],
+        "sonarr_rootfolders": [{"path": str(tv)}],
+        "radarr_rootfolders": [{"path": str(movies)}],
         "sonarr_profiles": [profile(["HDTV-720p", "Bluray-1080p"])],
         "radarr_profiles": [profile(["Bluray-720p", "Bluray-1080p"])],
         "sonarr_series": [
             {
                 "id": 11, "title": "Example Show", "tmdbId": 80001, "tvdbId": 70001,
-                "path": "/media/tv/Example Show", "qualityProfileId": 1, "monitored": True,
+                "path": str(tv / "Example Show"), "qualityProfileId": 1, "monitored": True,
                 "seasons": [{"seasonNumber": 1, "monitored": True}],
-            }
+            },
+            {
+                "id": 12, "title": "Example Older Show", "tvdbId": 70002,
+                "path": str(tv / "Example Older Show"), "qualityProfileId": 1,
+            },
         ],
         "sonarr_episodes": {
             11: [{"id": 101, "seasonNumber": 1, "episodeNumber": 1, "monitored": True}]
@@ -314,7 +361,7 @@ def _arr_library() -> dict:
         "radarr_movies": [
             {
                 "id": 21, "title": "Example Film", "tmdbId": 60001, "monitored": True,
-                "path": "/media/movies/Example Film (2020)", "qualityProfileId": 1,
+                "path": str(movies / "Example Film (2020)"), "qualityProfileId": 1,
             }
         ],
         "radarr_blocklist": [
@@ -325,9 +372,8 @@ def _arr_library() -> dict:
     return data
 
 
-def test_the_real_adopters_run_end_to_end_on_a_fresh_database(data_dir, monkeypatch, capsys):
-    data = _arr_library()
-    monkeypatch.setattr(migrate_arr, "read_arrs", lambda sonarr, radarr: data)
+def _real_run(monkeypatch, data_dir, data, *extra: str) -> None:
+    monkeypatch.setattr(migrate_arr, "read_arrs", lambda sonarr, radarr, report: data)
     _env(
         monkeypatch,
         data_dir,
@@ -335,35 +381,154 @@ def test_the_real_adopters_run_end_to_end_on_a_fresh_database(data_dir, monkeypa
         "http://sonarr.test:8989",
         "--radarr-url",
         "http://radarr.test:7878",
-        "--apply",
+        *extra,
     )
+
+
+def _can_write_now(data_dir) -> bool:
+    """Whether another connection can take the write lock at once, as mediaman's would."""
+    other = sqlite3.connect(str(data_dir / "mediaman.db"), timeout=0)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        other.rollback()
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        other.close()
+
+
+class LockCheckingTmdb:
+    """Finds TMDB id 80002 for any TVDB id, noting each time whether the write lock was free."""
+
+    def __init__(self, data_dir) -> None:
+        self.data_dir = data_dir
+        self.lock_free: list[bool] = []
+
+    def find_by_tvdb(self, tvdb_id: int) -> FindResult:
+        self.lock_free.append(_can_write_now(self.data_dir))
+        return FindResult(series_tmdb_id=80002)
+
+
+def _counts(data_dir, *tables: str) -> dict[str, int]:
+    conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+    try:
+        return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+    finally:
+        conn.close()
+
+
+def test_the_real_adopters_run_end_to_end_on_a_fresh_database(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    (tmp_path / "tv").mkdir()
+    (tmp_path / "movies").mkdir()
+    tmdb = LockCheckingTmdb(data_dir)
+    pauses: list[bool] = []
+    monkeypatch.setattr(migrate_arr, "_tmdb_client", lambda conn, key: tmdb)
+    monkeypatch.setattr(migrate_arr, "BATCH_TITLES", 1)
+    monkeypatch.setattr(
+        migrate_arr.time, "sleep", lambda s: pauses.append(_can_write_now(data_dir))
+    )
+    _real_run(monkeypatch, data_dir, _arr_library(tmp_path), "--apply")
 
     migrate_arr.migrate_arr_cli()
 
-    conn = sqlite3.connect(str(data_dir / "mediaman.db"))
-    counts = {
-        table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        for table in (
-            "engine_root_folders",
-            "engine_quality_profiles",
-            "engine_series",
-            "engine_episodes",
-            "engine_movies",
-            "engine_blocklist",
-        )
-    }
-    profiles = conn.execute(
-        "SELECT profile_id FROM engine_series UNION ALL SELECT profile_id FROM engine_movies"
-    ).fetchall()
-    conn.close()
-    assert counts == {
+    assert _counts(
+        data_dir,
+        "engine_root_folders",
+        "engine_quality_profiles",
+        "engine_series",
+        "engine_episodes",
+        "engine_movies",
+        "engine_blocklist",
+    ) == {
         "engine_root_folders": 2,
         "engine_quality_profiles": 2,
-        "engine_series": 1,
+        "engine_series": 2,
         "engine_episodes": 1,
         "engine_movies": 1,
         "engine_blocklist": 1,
     }
+    conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+    profiles = conn.execute(
+        "SELECT profile_id FROM engine_series UNION ALL SELECT profile_id FROM engine_movies"
+    ).fetchall()
+    found = conn.execute("SELECT 1 FROM engine_series WHERE tmdb_id = 80002").fetchone()
+    conn.close()
     # No Plex library is linked here, so each title keeps its arr profile.
     assert all(p[0] is not None for p in profiles)
-    assert "Applied." in capsys.readouterr().out
+    assert found is not None
+    # TMDB is asked, and each batch of titles ends, with the write lock free for mediaman.
+    assert tmdb.lock_free == [True]
+    assert pauses == [True, True]
+    out = capsys.readouterr().out
+    assert "Applied." in out and "Full report: " in out
+
+
+def test_apply_refuses_before_any_write_when_a_root_titles_use_is_not_on_disk(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    (tmp_path / "tv").mkdir()
+    _real_run(monkeypatch, data_dir, _arr_library(tmp_path), "--apply")
+
+    with pytest.raises(SystemExit):
+        migrate_arr.migrate_arr_cli()
+
+    assert _counts(data_dir, "engine_root_folders", "engine_quality_profiles") == {
+        "engine_root_folders": 0,
+        "engine_quality_profiles": 0,
+    }
+    err = capsys.readouterr().err
+    assert str(tmp_path / "movies") in err and str(tmp_path / "tv") not in err
+
+
+def test_a_dry_run_lists_the_roots_titles_use_that_are_not_on_disk(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    (tmp_path / "tv").mkdir()
+    _real_run(monkeypatch, data_dir, _arr_library(tmp_path))
+
+    migrate_arr.migrate_arr_cli()
+
+    out = capsys.readouterr().out
+    assert f"Root folder {tmp_path / 'movies'}, which 1 titles go in" in out
+    assert "Dry run" in out
+
+
+def test_a_failure_part_way_keeps_the_batches_committed_and_says_run_again(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    (tmp_path / "tv").mkdir()
+    (tmp_path / "movies").mkdir()
+    data = _arr_library(tmp_path)
+    data["sonarr_series"] = []
+    data["radarr_movies"] = [
+        {
+            "id": n, "title": f"Example Film {n}", "tmdbId": 60000 + n, "qualityProfileId": 1,
+            "path": str(tmp_path / "movies" / f"Example Film {n}"),
+        }
+        for n in range(1, 6)
+    ]  # fmt: skip
+    real_add_movie = store.add_movie
+
+    def add_movie(conn, **fields):
+        if fields["tmdb_id"] == 60004:
+            raise RuntimeError("disk went away")
+        return real_add_movie(conn, **fields)
+
+    monkeypatch.setattr(store, "add_movie", add_movie)
+    monkeypatch.setattr(migrate_arr, "BATCH_TITLES", 2)
+    monkeypatch.setattr(migrate_arr, "BATCH_SECONDS", 3600.0)
+    monkeypatch.setattr(migrate_arr.time, "sleep", lambda s: None)
+    _real_run(monkeypatch, data_dir, data, "--apply")
+
+    with pytest.raises(SystemExit):
+        migrate_arr.migrate_arr_cli()
+
+    # Films 1 and 2 were one committed batch; film 3 shared the failed one and rolled back.
+    assert _counts(data_dir, "engine_movies", "engine_root_folders") == {
+        "engine_movies": 2,
+        "engine_root_folders": 2,
+    }
+    assert "run it again" in capsys.readouterr().err

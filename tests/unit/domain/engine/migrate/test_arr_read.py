@@ -115,6 +115,28 @@ class TestArrReader:
         assert [r["id"] for r in reader.blocklist()] == [1, 2, 3, 4, 5]
         assert [p["page"] for _, p in session.calls] == [1, 2, 3]
 
+    def test_a_build_without_a_blocklist_gives_an_empty_one_and_a_note(self):
+        reader, _ = _reader({f"{BASE}/api/v3/blocklist": [FakeResponse(404)]})
+
+        assert reader.blocklist() == []
+        assert len(reader.notes) == 1 and "404" in reader.notes[0]
+
+    def test_a_missing_path_other_than_the_blocklist_still_stops_the_read(self):
+        reader, _ = _reader({f"{BASE}/api/v3/series": [FakeResponse(404)]})
+
+        with pytest.raises(ArrReadError, match="404"):
+            reader.series()
+
+    def test_a_server_that_ignores_the_page_stops_the_paging_with_a_note(self, monkeypatch):
+        monkeypatch.setattr(arr_read, "_PAGE_SIZE", 2)
+        url = f"{BASE}/api/v3/blocklist"
+        same = {"records": [{"id": 1}, {"id": 2}]}
+        reader, session = _reader({url: [FakeResponse(body=same), FakeResponse(body=same)]})
+
+        assert [r["id"] for r in reader.blocklist()] == [1, 2]
+        assert len(session.calls) == 2
+        assert len(reader.notes) == 1 and "first page again" in reader.notes[0]
+
     def test_a_redirect_is_refused_and_never_followed_with_the_key(self):
         url = f"{BASE}/api/v3/series"
         reader, session = _reader({url: [FakeResponse(301)]})

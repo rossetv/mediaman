@@ -9,6 +9,7 @@ scene numbers and specials included.
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
@@ -17,7 +18,12 @@ from functools import partial
 from typing import Any, Protocol
 
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbMetadataClient
+from mediaman.domain.engine.metadata.tmdb import (
+    TmdbAuthError,
+    TmdbError,
+    TmdbMetadataClient,
+    TmdbRateLimitedError,
+)
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.language import UNKNOWN as UNKNOWN_LANGUAGE
@@ -53,15 +59,17 @@ def adopt_titles(
     report: Report,
     now: str,
     *,
-    tmdb: TmdbMetadataClient | None = None,
+    tmdb_ids: Mapping[int, int | str] | None = None,
     profiles: Mapping[str, Mapping[Any, int]] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> None:
     """Adopt every Sonarr series and Radarr movie in *data* (raw v3 JSON) into the engine.
 
-    *tmdb*, when given, finds the TMDB id of a series Sonarr holds none for; without it
-    such a series is reported and left out. *profiles* is each app's arr profile id ->
-    engine profile id, as ``config.adopt_config`` returns it: a title whose arr profile is
-    not its library's keeps its own. Joins the caller's transaction, never commits.
+    *tmdb_ids* is what ``find_tmdb_ids`` found for the series Sonarr holds no TMDB id
+    for; without it such a series is reported and left out. *profiles* is each app's arr
+    profile id -> engine profile id, as ``config.adopt_config`` returns it: a title whose
+    arr profile is not its library's keeps its own. Joins the caller's transaction, never
+    commits; *checkpoint* is called before each title, where the caller may commit.
     """
     profiles = profiles or {}
     # Rows left by an earlier run whose engine rows are gone would point at reused ids.
@@ -70,6 +78,8 @@ def adopt_titles(
     episodes = data.get("sonarr_episodes") or {}
     files = data.get("sonarr_episodefiles") or {}
     for series in data.get("sonarr_series") or []:
+        if checkpoint is not None:
+            checkpoint()
         arr_id = series.get("id")
         _adopt_one(
             conn,
@@ -84,7 +94,7 @@ def adopt_titles(
                 episodes.get(arr_id) or [],
                 files.get(arr_id) or [],
                 now,
-                tmdb,
+                tmdb_ids,
                 profiles.get("sonarr") or {},
             ),
         )
@@ -93,6 +103,8 @@ def adopt_titles(
         if _positive(f.get("movieId")):
             movie_files[f["movieId"]] = f
     for movie in data.get("radarr_movies") or []:
+        if checkpoint is not None:
+            checkpoint()
         movie_file = movie_files.get(movie.get("id")) or movie.get("movieFile")
         _adopt_one(
             conn,
@@ -117,8 +129,11 @@ def _adopt_one(
     if arr_id is None:
         report.unresolved(kind, f"{name}: the {service} record has no id")
         return
-    if _still_adopted(conn, kind, id_map.engine_id(conn, service, kind, arr_id), record):
+    engine_id = id_map.engine_id(conn, service, kind, arr_id)
+    if _still_adopted(conn, kind, engine_id, record):
         report.skipped(kind)
+        if engine_id is not None and _link_to_library(conn, kind, engine_id):
+            report.adopted("library links")
         return
     held = _Held()
     try:
@@ -148,6 +163,20 @@ def _still_adopted(
     return (
         kind == "series" and row["tvdb_id"] is not None and row["tvdb_id"] == record.get("tvdbId")
     )
+
+
+def _link_to_library(conn: sqlite3.Connection, kind: str, engine_id: int) -> bool:
+    """Give an adopted title with no Plex library the one now set to its root folder, when
+    exactly one is, so the library's profile reaches it; joins the caller's transaction."""
+    table = "engine_series" if kind == "series" else "engine_movies"
+    updated = conn.execute(
+        f"UPDATE {table} AS t SET plex_library_id = (SELECT plex_library_id"
+        "  FROM engine_library_settings l WHERE l.root_folder_id = t.root_folder_id)"
+        f" WHERE t.id = ? AND t.plex_library_id IS NULL AND (SELECT COUNT(*)"
+        "  FROM engine_library_settings l WHERE l.root_folder_id = t.root_folder_id) = 1",
+        (engine_id,),
+    ).rowcount
+    return updated > 0
 
 
 class _Held:
@@ -193,11 +222,11 @@ def _adopt_series(
     episodes: list[dict[str, Any]],
     files: list[dict[str, Any]],
     now: str,
-    tmdb: TmdbMetadataClient | None,
+    tmdb_ids: Mapping[int, int | str] | None,
     profiles: Mapping[Any, int],
     report: Report,
 ) -> None:
-    tmdb_id = _series_tmdb_id(series, tmdb)
+    tmdb_id = _series_tmdb_id(series, tmdb_ids)
     root_id, relative = _location(conn, "series", series)
     taken = conn.execute("SELECT id FROM engine_series WHERE tmdb_id = ?", (tmdb_id,)).fetchone()
     if taken is not None:
@@ -227,9 +256,7 @@ def _adopt_series(
             root_folder_id=root_id,
             path=relative,
         ),
-        **_library_and_profile(
-            conn, report, _name(series), root_id, profiles.get(_arr_profile(series))
-        ),
+        **_library_and_profile(conn, root_id, profiles.get(_arr_profile(series))),
     )
     id_map.record(conn, "sonarr", "series", series["id"], series_id)
     report.adopted("series")
@@ -294,22 +321,56 @@ def _adopt_series(
         raise _Unresolved(f"Sonarr did not list the episode files {missing} its episodes name")
 
 
-def _series_tmdb_id(series: Mapping[str, Any], tmdb: TmdbMetadataClient | None) -> int:
+def find_tmdb_ids(
+    conn: sqlite3.Connection, data: Mapping[str, Any], tmdb: TmdbMetadataClient
+) -> dict[int, int | str]:
+    """TVDB id -> TMDB id, or why there is none, for each series Sonarr holds no TMDB id
+    for and not yet adopted, as ``adopt_titles`` takes it.
+
+    One TMDB call per series: run it with no write transaction open. Reads *conn* only.
+    """
+    found: dict[int, int | str] = {}
+    stopped = ""
+    for series in data.get("sonarr_series") or []:
+        tvdb_id = _positive(series.get("tvdbId"))
+        if _positive(series.get("tmdbId")) is not None or tvdb_id is None or tvdb_id in found:
+            continue
+        arr_id = _positive(series.get("id"))
+        if arr_id is not None and _still_adopted(
+            conn, "series", id_map.engine_id(conn, "sonarr", "series", arr_id), series
+        ):
+            continue
+        if stopped:
+            found[tvdb_id] = stopped
+            continue
+        try:
+            tmdb_id = tmdb.find_by_tvdb(tvdb_id).series_tmdb_id
+        except (TmdbAuthError, TmdbRateLimitedError) as exc:
+            # Every later call would be refused the same way.
+            stopped = found[tvdb_id] = f"TMDB stopped answering ({exc})"
+            continue
+        except TmdbError as exc:
+            found[tvdb_id] = f"looking up TVDB id {tvdb_id} failed ({exc})"
+            continue
+        found[tvdb_id] = (
+            tmdb_id if tmdb_id is not None else f"TMDB has no series for TVDB id {tvdb_id}"
+        )
+    return found
+
+
+def _series_tmdb_id(series: Mapping[str, Any], tmdb_ids: Mapping[int, int | str] | None) -> int:
     found = _positive(series.get("tmdbId"))
     if found is not None:
         return found
     tvdb_id = _positive(series.get("tvdbId"))
     if tvdb_id is None:
         raise _Unresolved("no TMDB id and no TVDB id to find one by")
-    if tmdb is None:
+    if tmdb_ids is None:
         raise _Unresolved(f"no TMDB id, and no TMDB key to find one by TVDB id {tvdb_id}")
-    try:
-        found = tmdb.find_by_tvdb(tvdb_id).series_tmdb_id
-    except TmdbError as exc:
-        raise _Unresolved(f"no TMDB id; looking up TVDB id {tvdb_id} failed ({exc})") from None
-    if found is None:
-        raise _Unresolved(f"no TMDB id, and TMDB has no series for TVDB id {tvdb_id}")
-    return found
+    looked_up = tmdb_ids.get(tvdb_id)
+    if isinstance(looked_up, int):
+        return looked_up
+    raise _Unresolved(f"no TMDB id; {looked_up or f'TVDB id {tvdb_id} was not looked up'}")
 
 
 def _adopt_episode(conn: sqlite3.Connection, series_id: int, ep: Mapping[str, Any]) -> int | None:
@@ -373,9 +434,7 @@ def _adopt_movie(
             root_folder_id=root_id,
             path=relative,
         ),
-        **_library_and_profile(
-            conn, report, _name(movie), root_id, profiles.get(_arr_profile(movie))
-        ),
+        **_library_and_profile(conn, root_id, profiles.get(_arr_profile(movie))),
     )
     id_map.record(conn, "radarr", "movie", movie["id"], movie_id)
     report.adopted("movie")
@@ -419,18 +478,35 @@ def _location(conn: sqlite3.Connection, kind: str, title: Mapping[str, Any]) -> 
     raise _Unresolved(f"no engine root folder holds {path}; adopt the root folders first")
 
 
+def missing_root_folders(conn: sqlite3.Connection, data: Mapping[str, Any]) -> dict[str, int]:
+    """Each engine root folder that holds a title in *data* but is not a folder here, as
+    this process sees the disk, with how many titles it holds."""
+    held: dict[int, int] = {}
+    for kind, key in (("series", "sonarr_series"), ("movie", "radarr_movies")):
+        for title in data.get(key) or []:
+            try:
+                root_id, _ = _location(conn, kind, title)
+            except _Unresolved:
+                continue
+            held[root_id] = held.get(root_id, 0) + 1
+    missing: dict[str, int] = {}
+    for root_id, count in sorted(held.items()):
+        row = conn.execute("SELECT path FROM engine_root_folders WHERE id = ?", (root_id,))
+        path = row.fetchone()["path"]
+        if not os.path.isdir(path):
+            missing[path] = count
+    return missing
+
+
 def _library_and_profile(
-    conn: sqlite3.Connection,
-    report: Report,
-    name: str,
-    root_id: int,
-    profile_id: int | None,
+    conn: sqlite3.Connection, root_id: int, profile_id: int | None
 ) -> dict[str, Any]:
     """The title's Plex library and its own profile, as store fields.
 
     The library is the one set to the title's root folder, when exactly one is. The title
     keeps a profile of its own only where it is not its library's, so a later change to
     the library's profile still reaches it; with no library to follow it always keeps it.
+    With neither, it would never be searched, so it is left for a later run.
     """
     libraries = conn.execute(
         "SELECT plex_library_id, profile_id FROM engine_library_settings WHERE root_folder_id = ?",
@@ -446,9 +522,9 @@ def _library_and_profile(
     if profile_id is not None:
         fields["profile_id"] = profile_id
     elif library_profile is None:
-        report.unresolved(
-            "quality profiles",
-            f"{name} has no quality profile, so it is never searched; give it one in mediaman",
+        raise _Unresolved(
+            "no quality profile: its own could not be carried over and no Plex library is set"
+            " to its root folder; add the profile or link the library, then run again"
         )
     return fields
 

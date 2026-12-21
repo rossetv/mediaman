@@ -1,11 +1,13 @@
 """One-off move from Sonarr and Radarr into the engine's own library.
 
 ``mediaman-migrate-arr`` reads both apps with GET requests only (``arr_read``),
-then runs the adopters in this order inside one transaction:
+then runs the adopters in this order, each committed on its own:
 
 1. ``config.adopt_config(conn, data, report, now)``, which returns each app's arr
    profile id -> engine profile id
-2. ``adopt_titles.adopt_titles(conn, data, report, now, tmdb=..., profiles=...)``
+2. ``adopt_titles.adopt_titles(conn, data, report, now, tmdb_ids=..., profiles=...,
+   checkpoint=...)``, committed a few titles at a time; ``tmdb_ids`` comes from
+   ``adopt_titles.find_tmdb_ids``, run before with no write open
 3. ``config.adopt_blocklist(conn, data, report, now)``, once the titles are there
 
 A dry run then runs ``numbering_check.compare_numbering`` on its copy, to report where
@@ -23,7 +25,8 @@ the engine's own numbering would differ from Sonarr's.
 - ``sonarr_rootfolders``, ``radarr_rootfolders``
 
 An app that was not given has empty values under all its keys. An adopter
-neither commits nor rolls back: the command does, so a dry run writes nothing.
+neither commits nor rolls back: the command does, and a dry run runs it all on a
+copy of the database.
 It records what it did on ``report`` with ``adopted``, ``skipped``,
 ``unresolved`` and ``numbering_difference``.
 """

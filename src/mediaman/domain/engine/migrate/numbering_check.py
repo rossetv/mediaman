@@ -10,7 +10,8 @@ not give (an absolute number without a source for one) is unknown, not different
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from mediaman.domain.engine.metadata.numbering import RefreshPlan, cross_check, plan_refresh
@@ -29,9 +30,9 @@ from mediaman.domain.engine.metadata.tvmaze import (
 from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo
 from mediaman.domain.engine.migrate import id_map
 
-# Each series costs a few TMDB calls and one or two TVmaze calls. With these caps every
-# line fits within the report's own limit, so no series is cut off part-way.
-MAX_SERIES = 25
+# Each series costs a few TMDB calls and one or two TVmaze calls; past the budget the
+# series left are counted, so a dry run of a large library still ends.
+BUDGET_SECONDS = 600.0
 MAX_LINES_PER_SERIES = 7
 
 
@@ -50,6 +51,8 @@ def compare_numbering(
     report: Report,
     tmdb: TmdbMetadataClient | None,
     tvmaze: TvmazeClient | None,
+    *,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Report, per adopted anime or scene-numbered series, where Sonarr's numbering
     differs from the engine's own. Reads *conn*, writes nothing; a series that cannot be
@@ -70,9 +73,13 @@ def compare_numbering(
     if tmdb is None:
         report.note("Numbering was not compared with the engine's own: no TMDB key is set.")
         return
+    started = clock()
     for done, (row, found) in enumerate(todo):
-        if done == MAX_SERIES:
-            report.note(f"Numbering of {len(todo) - done} more series was not compared.")
+        if clock() - started >= BUDGET_SECONDS:
+            report.note(
+                f"Numbering of {len(todo) - done} more series was not compared:"
+                f" the comparison stops after {BUDGET_SECONDS / 60:.0f} minutes."
+            )
             return
         name = row["title"]
         try:

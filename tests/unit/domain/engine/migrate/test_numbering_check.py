@@ -192,23 +192,30 @@ def test_a_rate_limit_stops_the_comparison_and_counts_the_series_left(conn):
     assert "2 series was not compared" in report.notes[0]
 
 
-def test_the_work_is_bounded_in_series_and_in_lines_per_series(conn, monkeypatch):
-    monkeypatch.setattr(numbering_check, "MAX_SERIES", 1)
+def test_the_work_is_bounded_in_time_and_in_lines_per_series(conn, monkeypatch):
     monkeypatch.setattr(numbering_check, "MAX_LINES_PER_SERIES", 1)
-    first = _adopted(conn, 1, "Example One")
-    second = _adopted(conn, 2, "Example Two")
+    series = [_adopted(conn, n, f"Example {n}") for n in range(1, 41)]
     sonarr = [_sonarr_ep(1, 1, 1), _sonarr_ep(1, 2, 8), _sonarr_ep(1, 3, 15)]
-    tmdb = FakeTmdb({1001: [], 1002: []})
+    tmdb = FakeTmdb({1000 + n: [] for n in range(1, 41)})
     report = FakeReport()
+    # Each series compared takes 20 s of the 600 s budget.
+    ticks = iter(range(0, 10_000, 20))
 
-    compare_numbering(conn, _data((first, sonarr), (second, sonarr)), report, tmdb, None)
+    compare_numbering(
+        conn,
+        _data(*((s, sonarr) for s in series)),
+        report,
+        tmdb,
+        None,
+        clock=lambda: next(ticks),
+    )
 
-    assert tmdb.asked == [1001]
-    assert report.lines == [
-        "Example One: S01E01 2020-01-01: only Sonarr has it",
-        "Example One: ... and 2 more",
+    assert len(tmdb.asked) == 29
+    assert report.lines[:2] == [
+        "Example 1: S01E01 2020-01-01: only Sonarr has it",
+        "Example 1: ... and 2 more",
     ]
-    assert report.notes == ["Numbering of 1 more series was not compared."]
+    assert len(report.notes) == 1 and "11 more series was not compared" in report.notes[0]
 
 
 def test_a_series_not_adopted_is_not_compared(conn):

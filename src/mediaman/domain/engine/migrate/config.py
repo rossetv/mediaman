@@ -280,13 +280,13 @@ def _adopt_profiles(
 # === Library settings ===
 
 
-def _arr_titles(data: Data, key: str, id_keys: tuple[str, ...]) -> dict[int, dict[str, Any]]:
+def _arr_titles(data: Data, key: str, id_key: str) -> dict[int, dict[str, Any]]:
+    """The app's titles by one kind of id: a TVDB and a TMDB id can be the same number."""
     found: dict[int, dict[str, Any]] = {}
     for title in _list(data, key):
-        for id_key in id_keys:
-            value = title.get(id_key)
-            if isinstance(value, int) and value > 0:
-                found.setdefault(value, title)
+        value = title.get(id_key)
+        if isinstance(value, int) and value > 0:
+            found.setdefault(value, title)
     return found
 
 
@@ -326,15 +326,16 @@ def _link_library(
     movies = [r for r in rows if r["media_type"] == "movie"]
     app = "radarr" if len(movies) * 2 > len(rows) else "sonarr"
     if app == "radarr":
-        known = _arr_titles(data, "radarr_movies", ("tmdbId",))
+        known = _arr_titles(data, "radarr_movies", "tmdbId")
         matched = [known[r["tmdb_id"]] for r in movies if r["tmdb_id"] in known]
     else:
-        known = _arr_titles(data, "sonarr_series", ("tvdbId", "tmdbId"))
+        by_tvdb = _arr_titles(data, "sonarr_series", "tvdbId")
+        by_tmdb = _arr_titles(data, "sonarr_series", "tmdbId")
         shows = [r for r in rows if r["media_type"] != "movie"]
         matched = [
-            known[key]
+            title
             for r in shows
-            if (key := next((r[k] for k in ("tvdb_id", "tmdb_id") if r[k] in known), None))
+            if (title := by_tvdb.get(r["tvdb_id"]) or by_tmdb.get(r["tmdb_id"])) is not None
         ]
     if not matched:
         report.unresolved(

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-# Past this many lines of one sort the rest are counted, not listed.
+# On screen, past this many lines of one sort the rest are counted, not listed.
 _MAX_LINES = 200
+_TITLE_KINDS = frozenset({"series", "movie"})
 
 
 class MigrationReport:
@@ -11,6 +12,7 @@ class MigrationReport:
 
     def __init__(self) -> None:
         self._counts: dict[str, dict[str, int]] = {}
+        self._titles: list[str] = []
         self._unresolved: list[str] = []
         self._numbering: list[str] = []
         self._notes: list[str] = []
@@ -30,7 +32,7 @@ class MigrationReport:
     def unresolved(self, kind: str, line: str) -> None:
         """One that could not be adopted; ``line`` says which and why, in plain words."""
         self._bump(kind, "unresolved", 1)
-        self._unresolved.append(f"{kind}: {line}")
+        (self._titles if kind in _TITLE_KINDS else self._unresolved).append(f"{kind}: {line}")
 
     def numbering_difference(self, line: str) -> None:
         self._numbering.append(line)
@@ -44,7 +46,9 @@ class MigrationReport:
     def totals(self) -> dict[str, dict[str, int]]:
         return {kind: dict(counts) for kind, counts in sorted(self._counts.items())}
 
-    def render(self) -> str:
+    def render(self, *, full: bool = False) -> str:
+        """The report in plain words; on screen (not *full*) each list is cut at a length."""
+        limit = None if full else _MAX_LINES
         lines: list[str] = []
         if self._counts:
             lines.append("Adopted, skipped and unresolved, by kind:")
@@ -56,13 +60,14 @@ class MigrationReport:
         else:
             lines.append("Nothing was adopted.")
         for heading, found in (
-            ("Could not be adopted:", self._unresolved),
+            ("Titles not adopted:", self._titles),
+            ("Other things not adopted as they were:", self._unresolved),
             ("Numbering differs from the other source:", self._numbering),
         ):
             if found:
                 lines.append(heading)
-                lines.extend(f"  {line}" for line in found[:_MAX_LINES])
-                if len(found) > _MAX_LINES:
-                    lines.append(f"  ... and {len(found) - _MAX_LINES} more")
+                lines.extend(f"  {line}" for line in found[:limit])
+                if limit is not None and len(found) > limit:
+                    lines.append(f"  ... and {len(found) - limit} more")
         lines.extend(self._notes)
         return "\n".join(lines)

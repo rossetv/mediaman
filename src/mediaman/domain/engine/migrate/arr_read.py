@@ -27,6 +27,10 @@ class ArrReadError(RuntimeError):
     """An arr could not be read. The text names the app and the path, never the key."""
 
 
+class _NotFoundError(ArrReadError):
+    """The app has no such path (HTTP 404)."""
+
+
 def _check_url(label: str, url: str) -> str:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.netloc:
@@ -51,6 +55,8 @@ class ArrReader:
         self._session = session or requests.Session()
         self._session.headers["X-Api-Key"] = api_key
         self._sleep = sleep
+        #: What was read otherwise than asked, in plain words, for the run's report.
+        self.notes: list[str] = []
 
     # Any: the apps' JSON is passed through as it came.
     def _get(self, path: str, params: Any = None) -> Any:
@@ -82,6 +88,8 @@ class ArrReader:
                     f"{self._label} {path}: redirected (HTTP {response.status_code});"
                     " give the address it answers on"
                 )
+            if response.status_code == 404:
+                raise _NotFoundError(f"{self._label} {path}: HTTP 404")
             if response.status_code >= 400:
                 raise ArrReadError(f"{self._label} {path}: HTTP {response.status_code}")
             try:
@@ -99,9 +107,21 @@ class ArrReader:
     def _paged(self, path: str) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         for page in range(1, _MAX_PAGES + 1):
-            data = self._get(path, {"page": page, "pageSize": _PAGE_SIZE})
+            try:
+                data = self._get(path, {"page": page, "pageSize": _PAGE_SIZE})
+            except _NotFoundError as exc:
+                if page == 1:
+                    raise
+                # Gone part-way through is not a build without it.
+                raise ArrReadError(str(exc)) from None
             if not isinstance(data, dict) or not isinstance(data.get("records"), list):
                 raise ArrReadError(f"{self._label} {path}: expected a page of records")
+            if page > 1 and data["records"][:1] == records[:1]:
+                self.notes.append(
+                    f"{self._label} {path} gave its first page again when asked for page {page};"
+                    f" only the first {len(records)} records were read"
+                )
+                break
             records.extend(data["records"])
             # A short page is the last; a reported total is not relied on, as it can be missing.
             if len(data["records"]) < _PAGE_SIZE:
@@ -129,7 +149,14 @@ class ArrReader:
         return files
 
     def blocklist(self) -> list[dict[str, Any]]:
-        return self._paged("blocklist")
+        """The blocklist; empty, with a note, from an older build that has no such path."""
+        try:
+            return self._paged("blocklist")
+        except _NotFoundError:
+            self.notes.append(
+                f"{self._label} has no blocklist to read (HTTP 404), so none was adopted"
+            )
+            return []
 
     def quality_profiles(self) -> list[dict[str, Any]]:
         return self._list("qualityprofile")
