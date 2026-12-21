@@ -179,6 +179,23 @@ def list_profiles(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [p for r in rows if (p := _profile(dict(r))) is not None]
 
 
+class ProfileInUse(ValueError):
+    """A profile is still used by a library setting or a title."""
+
+
+def delete_profile(conn: sqlite3.Connection, profile_id: int) -> None:
+    """Delete a profile no library setting and no title uses; KeyError if there is none."""
+    with write_transaction(conn):
+        if get_profile(conn, profile_id) is None:
+            raise KeyError(profile_id)
+        for table in ("engine_library_settings", "engine_series", "engine_movies"):
+            # rationale: the table name is one of the constants above, never a caller value.
+            used = conn.execute(f"SELECT 1 FROM {table} WHERE profile_id = ?", (profile_id,))
+            if used.fetchone() is not None:
+                raise ProfileInUse("A library or a title still uses this profile.")
+        conn.execute("DELETE FROM engine_quality_profiles WHERE id = ?", (profile_id,))
+
+
 # === Library settings ===
 
 

@@ -36,6 +36,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings
 from mediaman.web.routes.settings.ai_budget import router as ai_budget_router
+from mediaman.web.routes.settings.engine_media import router as engine_media_router
 from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
 from mediaman.web.routes.settings.secrets import ALL_KEYS, mask_encrypted_keys
@@ -164,3 +165,4 @@ def settings_page(request: Request) -> Response:
 
 router.include_router(api_router)
 router.include_router(ai_budget_router)
+router.include_router(engine_media_router)

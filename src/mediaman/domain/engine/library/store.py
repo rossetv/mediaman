@@ -160,6 +160,30 @@ def add_root_folder(conn: sqlite3.Connection, kind: str, path: str, now: str) ->
         return _insert(conn, "engine_root_folders", {"kind": kind, "path": clean, "added_at": now})
 
 
+class RootFolderInUse(ValueError):
+    """A root folder is still used by a library setting or a title."""
+
+
+def list_root_folders(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM engine_root_folders ORDER BY id").fetchall()
+
+
+def remove_root_folder(conn: sqlite3.Connection, root_folder_id: int) -> None:
+    """Remove a root folder no library setting and no title uses.
+
+    Raises LookupError if there is none, RootFolderInUse while something uses it.
+    """
+    with write_transaction(conn):
+        if _one(conn, "SELECT id FROM engine_root_folders WHERE id = ?", root_folder_id) is None:
+            raise LookupError(f"no root folder {root_folder_id}")
+        for table in ("engine_library_settings", "engine_series", "engine_movies"):
+            # rationale: the table name is one of the constants above, never a caller value.
+            used = _one(conn, f"SELECT 1 FROM {table} WHERE root_folder_id = ?", root_folder_id)
+            if used is not None:
+                raise RootFolderInUse("A library or a title still uses this folder.")
+        conn.execute("DELETE FROM engine_root_folders WHERE id = ?", (root_folder_id,))
+
+
 def _check_root(conn: sqlite3.Connection, kind: str, root_folder_id: int) -> None:
     row = _one(conn, "SELECT kind FROM engine_root_folders WHERE id = ?", root_folder_id)
     if row is None:
