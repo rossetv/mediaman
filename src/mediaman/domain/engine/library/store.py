@@ -533,7 +533,8 @@ def refresh_episodes(
 
     An item marked ``disputed`` (two sources number it differently) is flagged, and its
     flag is kept while it stays disputed. An episode a person settled (see
-    accept_source_numbering) is not flagged again until a refresh changes its number.
+    accept_source_numbering) is not flagged again until its number, or the number the
+    source gives it, changes.
 
     An episode the source no longer lists is deleted only when it is monitored, has no
     file and no active grab; any other is kept with gone_from_source_at set, and flagged
@@ -580,9 +581,13 @@ def refresh_episodes(
                     renumbered = moved
                 else:
                     kept = moved
-            if renumbered:
+            # A row no refresh has seen yet holds the number the source gave it.
+            last = row["source_season"], row["source_episode"]
+            changed = renumbered or (_place(row) if last[0] is None else last) != (season, number)
+            sets |= {"source_season": season, "source_episode": number}
+            if changed:
                 sets["numbering_settled"] = 0
-            settled = bool(row["numbering_settled"]) and not renumbered
+            settled = bool(row["numbering_settled"]) and not changed
             flagged = (bool(ep.get("disputed")) or kept) and not settled
             if flagged and not row["numbering_review"]:
                 sets |= {"numbering_review": 1, "review_set_by_refresh": 1}
@@ -662,7 +667,8 @@ def accept_source_numbering(
     episode_number: int | None = None,
 ) -> None:
     """A person settles an episode's numbering: its review flag is cleared and it is wanted
-    again as usual. A refresh does not flag it again until its number changes.
+    again as usual. A refresh does not flag it again until its number, or the number the
+    source gives it, changes.
 
     Given the source's season and episode, the episode moves there; a file it has stays
     linked. A move onto a number another episode of the series holds (with a file or

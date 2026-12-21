@@ -723,3 +723,16 @@ def test_a_frozen_series_adds_a_new_episode_only_where_no_row_holds_its_number(c
     assert [(r["episode_number"], r["tmdb_episode_id"]) for r in rows] == [(1, None), (2, 902)]
     assert rows[1]["id"] in _wanted_ids(conn)
     assert store.get_episode(conn, held)["numbering_review"] == 1
+
+
+@pytest.mark.parametrize("moved_by_person", [False, True])
+def test_a_settled_filed_episode_is_flagged_again_when_the_source_moves_it_again(
+    conn, series, moved_by_person
+):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 3, 2)], LATER)
+    store.accept_source_numbering(conn, ep, *((3, 2) if moved_by_person else ()))
+    store.refresh_episodes(conn, series, [_ep(100, 4, 1)], LATER)
+    assert [r["id"] for r in store.episodes_for_review(conn, series)] == [ep]

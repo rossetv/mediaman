@@ -27,7 +27,7 @@ ENGINE_SCHEMA_VERSION = 3
 ENGINE_SCHEMA_HASHES = {
     1: "bc396bebb1cfbf885b00af6aa91c41502aae5eb35423578ec10c3170d4325901",
     2: "faac89e1a7a703efaa86f9e0780f33b71650ca7ac7a82f24545e6e7efd851c14",
-    3: "5c8f4145bae1928bdbfb773535aa46014ab58e00a23484b75f49e44dff57a924",
+    3: "26ade3f2cb02e6bf3e95afe7dcabf71676748b81665ddccce0e625086d39e473",
 }
 # Every table the owner fills through settings, as opposed to engine state (titles,
 # grabs, jobs, scans, blocklist, files). A row in any of them is owner data that a
@@ -214,8 +214,11 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     -- 1 when a refresh set numbering_review, so a later refresh may clear it.
     review_set_by_refresh INTEGER NOT NULL DEFAULT 0
         CHECK (review_set_by_refresh IN (0, 1)),
-    -- 1 when a person accepted the numbering at the episode's current number; a refresh
-    -- does not flag it again until its number changes.
+    -- Where the source numbered this episode at the last refresh; NULL until then.
+    source_season INTEGER,
+    source_episode INTEGER,
+    -- 1 when a person accepted the episode's numbering; a refresh does not flag it again
+    -- until its number, or the source's number for it, changes.
     numbering_settled INTEGER NOT NULL DEFAULT 0
         CHECK (numbering_settled IN (0, 1))
 );

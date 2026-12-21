@@ -99,7 +99,8 @@ def test_two_episodes_swapped_on_one_day_are_both_disputed():
 
 def test_titles_that_differ_harmlessly_raise_no_dispute():
     titles = [("The Lake!", "the lake"), (None, "The Tower"), ("Episode 3", "The Bridge"),
-              ("Night Falls", "When Night Comes"), ("Exodus (1)", "Exodus, Part 1")]  # fmt: skip
+              ("Night Falls", "When Night Comes"), ("Exodus (1)", "Exodus, Part 1"),
+              ("TBA", "TBA"), ("TBA", "The Reveal")]  # fmt: skip
     tmdb = _series(*(_ep(1, n, air="2020-01-01", title=a) for n, (a, _) in enumerate(titles, 1)))
     tvmaze = _seasons(*(_ep(1, n, air="2020-01-01", title=b) for n, (_, b) in enumerate(titles, 1)))
     assert plan_refresh(tmdb, "tmdb", tvmaze=tvmaze).disputes == ()

@@ -197,7 +197,7 @@ def _titles_clash(
     our_titles: Mapping[str, set[Place]],
     their_titles: Mapping[str, set[Place]],
 ) -> bool:
-    if ours is None or theirs is None or ours in theirs or theirs in ours:
+    if ours is None or theirs is None or ours == theirs:
         return False
     return bool(their_titles.get(ours, set()) - {place} or our_titles.get(theirs, set()) - {place})
 
