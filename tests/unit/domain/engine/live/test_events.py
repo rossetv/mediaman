@@ -58,6 +58,13 @@ def test_events_come_back_as_api_events_oldest_first_and_resume_from_a_cursor(co
     assert [e.ref for e in events.read_events(conn, limit=1)] == ["a"]
 
 
+def test_reading_events_since_a_time_leaves_out_older_ones(conn):
+    _fail(conn, 1, "old", _at(40))
+    _fail(conn, 2, "new", _at(1))
+
+    assert [e.ref for e in events.read_events(conn, since=NOON - timedelta(days=30))] == ["new"]
+
+
 def test_a_titles_events_are_paged_newest_first_and_hold_only_that_title(conn):
     series = store.add_series(conn, tmdb_id=5, title="Show 5", now=_at(9))
     for n in range(5):

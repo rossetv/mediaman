@@ -38,12 +38,19 @@ def _event(row: sqlite3.Row) -> api.Event:
 
 
 def read_events(
-    conn: sqlite3.Connection, after: int = 0, *, limit: int | None = None
+    conn: sqlite3.Connection,
+    after: int = 0,
+    *,
+    limit: int | None = None,
+    since: datetime | None = None,
 ) -> tuple[api.Event, ...]:
-    """Events with a ``seq`` above *after*, oldest first; at most *limit* of them."""
+    """Events with a ``seq`` above *after*, and from *since* on when given, oldest first; at
+    most *limit* of them."""
+    # Written as the engine writes ``at``, so the text compares as the time does.
+    cutoff = None if since is None else since.astimezone(UTC).isoformat()
     rows = conn.execute(
-        "SELECT * FROM engine_events WHERE id > ? ORDER BY id LIMIT ?",
-        (after, -1 if limit is None else limit),
+        "SELECT * FROM engine_events WHERE id > ? AND (? IS NULL OR at >= ?) ORDER BY id LIMIT ?",
+        (after, cutoff, cutoff, -1 if limit is None else limit),
     ).fetchall()
     return tuple(_event(r) for r in rows)
 

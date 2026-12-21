@@ -158,8 +158,7 @@ class LiveEngine:
         return (*self._downloads(conn, jobs, speeds), *self._searching(conn))
 
     def events(self, after: int = 0) -> tuple[api.Event, ...]:
-        kept_since = self._clock() - EVENTS_KEPT
-        return tuple(e for e in events.read_events(self._conn(), after) if e.at >= kept_since)
+        return events.read_events(self._conn(), after, since=self._clock() - EVENTS_KEPT)
 
     def calendar(self, start: date, end: date) -> tuple[api.CalendarEntry, ...]:
         return reads.calendar(self._conn(), start, end)
