@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal, NotRequired, TypedDict
 
 from mediaman.domain.library.metadata.anime_detect import is_anime as _is_anime_show
@@ -35,6 +35,8 @@ class PlexEpisodeFile(TypedDict):
     key: str
     number: int | None
     path: str
+    #: The day it first aired, as Plex lists it; None when Plex has none.
+    air_date: NotRequired[date | None]
 
 
 class PlexMovieItem(TypedDict):
@@ -203,6 +205,7 @@ def _season_to_item(show: Any, season: Any) -> PlexSeasonItem:
                 "number": ep.index if isinstance(ep.index, int) else None,
                 # Plex may list the versions of an episode in any order.
                 "path": min((f["path"] for f in _part_files([ep.media])), default=""),
+                "air_date": ep.originallyAvailableAt,
             }
             for ep in episodes
         ],
