@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -61,6 +62,11 @@ _KEY_ENV = {"Sonarr": "MEDIAMAN_MIGRATE_SONARR_KEY", "Radarr": "MEDIAMAN_MIGRATE
 BATCH_TITLES = 25
 BATCH_SECONDS = 1.0
 BATCH_PAUSE_SECONDS = 0.15
+_COPY_PREFIX = ".migrate-dry-run-"
+# A dry run's copy left by a run that was killed is removed once it is this old.
+_STALE_COPY_SECONDS = 3600
+# Free space a dry run leaves on the data volume beyond the copy itself.
+_COPY_MARGIN_BYTES = 64 * 1024 * 1024
 
 
 def _fail(message: str) -> NoReturn:
@@ -258,14 +264,40 @@ def _remove_copy(path: str) -> None:
             os.unlink(name)
 
 
+def _remove_stale_copies(directory: Path) -> None:
+    """Remove the copies a killed dry run left: those, with their -wal and -shm, that nothing
+    has written to for an hour."""
+    newest: dict[str, float] = {}
+    for entry in directory.glob(f"{_COPY_PREFIX}*"):
+        base = entry.name.removesuffix("-journal").removesuffix("-wal").removesuffix("-shm")
+        with contextlib.suppress(OSError):
+            newest[base] = max(newest.get(base, 0.0), entry.stat().st_mtime)
+    for base, modified in newest.items():
+        if time.time() - modified >= _STALE_COPY_SECONDS:
+            _remove_copy(str(directory / base))
+
+
+def _refuse_without_room_for_copy(db_path: Path) -> None:
+    size = sum(p.stat().st_size for p in (db_path, Path(f"{db_path}-wal")) if p.exists())
+    free = shutil.disk_usage(db_path.parent).free
+    if free < size + _COPY_MARGIN_BYTES:
+        _fail(
+            f"there is not enough free space beside the database for a dry run's copy of it "
+            f"({free // 2**20} MiB free, {(size + _COPY_MARGIN_BYTES) // 2**20} MiB needed)."
+        )
+
+
 def _dry_run_copy(db_path: Path) -> tuple[sqlite3.Connection, str]:
     """The database copied to a temporary file beside it, its schema brought up to date on
     the copy only, and the copy's path. The copy is a file, not memory: a large database
-    would otherwise sit in the process's heap."""
+    would otherwise sit in the process's heap, and it sits on the data's own volume: the
+    system's temporary folder can be a small memory disk."""
     check_schema_version(str(db_path))
+    _remove_stale_copies(db_path.parent)
+    _refuse_without_room_for_copy(db_path)
     source = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
     with tempfile.NamedTemporaryFile(
-        dir=db_path.parent, prefix=".migrate-dry-run-", suffix=".db", delete=False
+        dir=db_path.parent, prefix=_COPY_PREFIX, suffix=".db", delete=False
     ) as scratch:
         work = scratch.name
     try:

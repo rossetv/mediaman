@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
+import time
+from collections import namedtuple
 
 import pytest
 import requests
@@ -626,3 +628,40 @@ def test_a_failure_part_way_keeps_the_batches_committed_and_says_run_again(
         "engine_root_folders": 2,
     }
     assert "run it again" in capsys.readouterr().err
+
+
+def _dry_run(monkeypatch, data_dir) -> None:
+    _adopters(monkeypatch, [])
+    _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+    migrate_arr.migrate_arr_cli()
+
+
+def test_a_dry_run_removes_the_copies_a_killed_run_left_but_not_a_recent_one(data_dir, monkeypatch):
+    old = time.time() - 2 * 3600
+    for name in (".migrate-dry-run-a.db", ".migrate-dry-run-a.db-wal", ".migrate-dry-run-a.db-shm"):
+        (data_dir / name).write_bytes(b"x")
+        os.utime(data_dir / name, (old, old))
+    # A live run's database may be old while its -wal is still being written.
+    for name in (".migrate-dry-run-b.db", ".migrate-dry-run-b.db-wal"):
+        (data_dir / name).write_bytes(b"x")
+    os.utime(data_dir / ".migrate-dry-run-b.db", (old, old))
+
+    _dry_run(monkeypatch, data_dir)
+
+    left = sorted(p.name for p in data_dir.iterdir() if p.name.startswith(".migrate-dry-run-"))
+    assert left == [".migrate-dry-run-b.db", ".migrate-dry-run-b.db-wal"]
+
+
+def test_a_dry_run_is_refused_when_the_volume_has_no_room_for_the_copy(
+    data_dir, monkeypatch, capsys
+):
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(migrate_arr.shutil, "disk_usage", lambda _path: usage(10**9, 10**9, 1024))
+    _adopters(monkeypatch, [])
+    _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+
+    with pytest.raises(SystemExit):
+        migrate_arr.migrate_arr_cli()
+
+    assert "not enough free space" in capsys.readouterr().err
+    assert [p.name for p in data_dir.iterdir() if p.name.startswith(".migrate-dry-run-")] == []
