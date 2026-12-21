@@ -144,6 +144,11 @@ def roots(conn):
     conn.commit()
 
 
+def _besides_profiles(report):
+    """The report's lines but those for titles given no profile (these tests pass no map)."""
+    return [line for line in report.lines if not line.startswith("quality profiles:")]
+
+
 def _only_series(conn):
     rows = conn.execute("SELECT * FROM engine_series").fetchall()
     assert len(rows) == 1
@@ -273,7 +278,7 @@ def test_a_title_whose_engine_row_is_gone_is_adopted_again(conn, roots):
 
     assert id_map.engine_id(conn, "sonarr", "series", 11) == _only_series(conn)["id"]
     assert report.counts[("series", "adopted")] == 1 and report.counts[("movie", "adopted")] == 1
-    assert report.lines == []
+    assert _besides_profiles(report) == []
 
 
 def test_a_series_whose_episode_names_an_unlisted_file_is_left_out(conn, roots):
@@ -341,7 +346,8 @@ def test_a_title_the_library_refuses_leaves_nothing_and_the_next_still_lands(con
         assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
     assert id_map.engine_id(conn, "sonarr", "series", 11) is None
     assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
-    assert len(report.lines) == 1 and report.lines[0].startswith("series:")
+    lines = _besides_profiles(report)
+    assert len(lines) == 1 and lines[0].startswith("series:")
     assert report.counts == {("movie", "adopted"): 1, ("moviefile", "adopted"): 1}
 
 
@@ -378,7 +384,7 @@ def test_a_file_no_longer_adopted_loses_its_old_id_map_row_when_the_title_return
     conn.commit()
     episodes = [{**ep, "episodeFileId": 0} for ep in _episodes()]
 
-    adopt_titles(conn, _data(episodes=episodes), FakeReport(), NOW)
+    adopt_titles(conn, _data(episodes=episodes, files=[]), FakeReport(), NOW)
 
     assert id_map.engine_id(conn, "sonarr", "episodefile", 501) is None
 
@@ -463,3 +469,11 @@ def test_no_adopted_title_is_left_without_a_profile(conn, library_profile):
 
     # The movie's root folder has no library, so it keeps its own profile.
     assert sorted(_effective_profiles(conn)) == sorted([library_profile, movie_profile])
+
+
+def test_a_title_left_with_no_profile_is_reported(conn, roots):
+    report = FakeReport()
+    adopt_titles(conn, _data(series=[], movies=[_movie(qualityProfileId=8)]), report, NOW)
+
+    assert conn.execute("SELECT profile_id FROM engine_movies").fetchone()[0] is None
+    assert any("Quiet Orchard (2018) has no quality profile" in line for line in report.lines)

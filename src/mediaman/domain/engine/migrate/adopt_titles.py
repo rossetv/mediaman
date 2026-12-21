@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import posixpath
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import partial
 from typing import Any, Protocol
@@ -64,6 +64,9 @@ def adopt_titles(
     not its library's keeps its own. Joins the caller's transaction, never commits.
     """
     profiles = profiles or {}
+    # Rows left by an earlier run whose engine rows are gone would point at reused ids.
+    with write_transaction(conn):
+        id_map.drop_orphans(conn)
     episodes = data.get("sonarr_episodes") or {}
     files = data.get("sonarr_episodefiles") or {}
     for series in data.get("sonarr_series") or []:
@@ -224,14 +227,11 @@ def _adopt_series(
             root_folder_id=root_id,
             path=relative,
         ),
-        **_library_and_profile(conn, root_id, profiles.get(_arr_profile(series))),
+        **_library_and_profile(
+            conn, report, _name(series), root_id, profiles.get(_arr_profile(series))
+        ),
     )
     id_map.record(conn, "sonarr", "series", series["id"], series_id)
-    # An earlier adoption's rows for its episodes and files point at rows that are gone.
-    id_map.forget(conn, "sonarr", "episode", _ids(episodes, "id"))
-    id_map.forget(
-        conn, "sonarr", "episodefile", _ids(files, "id") | _ids(episodes, "episodeFileId")
-    )
     report.adopted("series")
     for alt in series.get("alternateTitles") or []:
         # A scene title is named with the scene season, as XEM's aliases are.
@@ -373,12 +373,11 @@ def _adopt_movie(
             root_folder_id=root_id,
             path=relative,
         ),
-        **_library_and_profile(conn, root_id, profiles.get(_arr_profile(movie))),
+        **_library_and_profile(
+            conn, report, _name(movie), root_id, profiles.get(_arr_profile(movie))
+        ),
     )
     id_map.record(conn, "radarr", "movie", movie["id"], movie_id)
-    id_map.forget(
-        conn, "radarr", "moviefile", _ids([movie_file or {}], "id") | _ids([movie], "movieFileId")
-    )
     report.adopted("movie")
     for alt in movie.get("alternateTitles") or []:
         _alias(conn, "movie", movie_id, alt.get("title"), None)
@@ -421,7 +420,11 @@ def _location(conn: sqlite3.Connection, kind: str, title: Mapping[str, Any]) -> 
 
 
 def _library_and_profile(
-    conn: sqlite3.Connection, root_id: int, profile_id: int | None
+    conn: sqlite3.Connection,
+    report: Report,
+    name: str,
+    root_id: int,
+    profile_id: int | None,
 ) -> dict[str, Any]:
     """The title's Plex library and its own profile, as store fields.
 
@@ -434,12 +437,19 @@ def _library_and_profile(
         (root_id,),
     ).fetchall()
     fields: dict[str, Any] = {}
+    library_profile = None
     if len(libraries) == 1:
         fields["plex_library_id"] = libraries[0]["plex_library_id"]
-        if profile_id == libraries[0]["profile_id"]:
+        library_profile = libraries[0]["profile_id"]
+        if profile_id == library_profile:
             return fields
     if profile_id is not None:
         fields["profile_id"] = profile_id
+    elif library_profile is None:
+        report.unresolved(
+            "quality profiles",
+            f"{name} has no quality profile, so it is never searched; give it one in mediaman",
+        )
     return fields
 
 
@@ -546,10 +556,6 @@ def _number(value: object) -> int | None:
 def _positive(value: object) -> int | None:
     number = _number(value)
     return number if number else None
-
-
-def _ids(records: Iterable[Mapping[str, Any]], key: str) -> set[int]:
-    return {n for r in records if (n := _positive(r.get(key))) is not None}
 
 
 def _without_none(**fields: Any) -> dict[str, Any]:
