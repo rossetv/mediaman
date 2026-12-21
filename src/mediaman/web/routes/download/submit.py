@@ -22,7 +22,6 @@ from mediaman.domain.acquisition.add_outcome import movie_add_landed, series_add
 from mediaman.domain.acquisition.base import ArrClient, ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.acquisition.state import (
-    ACTION_QUEUED,
     ExistingMovieError,
     add_or_remonitor_movie,
     is_series_already_tracked,
@@ -49,6 +48,7 @@ from mediaman.shared.deleted_media import DeletedMedia, fill_show_tvdb_id
 from mediaman.shared.evicted import still_evicted
 from mediaman.shared.format import mask_email
 from mediaman.shared.time import now_utc
+from mediaman.shared.title_states import ACTION_QUEUED
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import respond_failure

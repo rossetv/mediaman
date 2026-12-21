@@ -14,7 +14,6 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.acquisition import answer_within
-from mediaman.domain.acquisition.state import ACTION_QUEUED
 from mediaman.domain.ai.picks import user_picks
 from mediaman.domain.ai.picks.taste_portrait import updating_by
 from mediaman.domain.auth.middleware import get_current_user
@@ -24,6 +23,7 @@ from mediaman.domain.library.personal import recommendations
 from mediaman.platform.db import get_db
 from mediaman.shared.settings_reader import get_bool_setting
 from mediaman.shared.time import now_utc
+from mediaman.shared.title_states import ACTION_QUEUED
 from mediaman.web.repository import recommended_visits as visits
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.recommended import (

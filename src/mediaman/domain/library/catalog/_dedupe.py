@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from mediaman.domain.acquisition.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
+from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_PARTIAL
 
 from ._arr import ArrView
 

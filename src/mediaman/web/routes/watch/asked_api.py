@@ -18,11 +18,6 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.acquisition import answer_within
 from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
 from mediaman.domain.acquisition.state import (
-    ACTION_DOWNLOADING,
-    ACTION_IN_LIBRARY,
-    ACTION_NEEDS_ATTENTION,
-    ACTION_PARTIAL,
-    ACTION_QUEUED,
     season_on_disk,
     series_still_to_air,
     waits_its_turn,
@@ -34,6 +29,13 @@ from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc, parse_iso_strict_utc, parse_iso_utc
+from mediaman.shared.title_states import (
+    ACTION_DOWNLOADING,
+    ACTION_IN_LIBRARY,
+    ACTION_NEEDS_ATTENTION,
+    ACTION_PARTIAL,
+    ACTION_QUEUED,
+)
 from mediaman.web.repository import asked
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import TitleKey, person_marks

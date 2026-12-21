@@ -18,10 +18,6 @@ from mediaman.domain.acquisition import ArrError
 from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.acquisition.state import (
-    ACTION_DOWNLOADING,
-    ACTION_IN_LIBRARY,
-    ACTION_PARTIAL,
-    ACTION_QUEUED,
     ArrCaches,
     RadarrCaches,
     SonarrCaches,
@@ -48,6 +44,12 @@ from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.title_path import title_path
+from mediaman.shared.title_states import (
+    ACTION_DOWNLOADING,
+    ACTION_IN_LIBRARY,
+    ACTION_PARTIAL,
+    ACTION_QUEUED,
+)
 from mediaman.web.repository.download import (
     SuggestionEnrichment,
     fetch_suggestion_enrichment,

@@ -7,9 +7,9 @@ import re
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from mediaman.domain.acquisition.state import ACTION_DOWNLOADING, ACTION_QUEUED
 from mediaman.domain.library.metadata.tmdb import vote_of
 from mediaman.shared.title_path import title_path
+from mediaman.shared.title_states import ACTION_DOWNLOADING, ACTION_QUEUED
 
 _TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/"
 _PROXY_IMAGE_BASE = "/api/watch/img/tmdb/"
