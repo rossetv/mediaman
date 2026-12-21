@@ -250,7 +250,7 @@ def resolve_quality(rows: list[QualityRow], asked: str) -> str:
             (r["id"] for r in converts if (r["bitrate_kbps"] or 0) <= _AUTO_MAX_KBPS),
             converts[-1]["id"],
         )
-    wanted = _STEPS[asked]
+    wanted = {**_STEPS, **_TV_ONLY}[asked]
     return next(
         (r["id"] for r in converts if (r["height"] or 0, r["bitrate_kbps"] or 0) <= wanted),
         converts[-1]["id"],

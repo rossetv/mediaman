@@ -158,6 +158,7 @@ def test_a_subtitle_plex_has_selected_does_not_withhold_original():
         (_media(), "1080p-20000", "1080p-10000"),
         (_media(1280, 720, 3500), "1080p-8000", "720p-3000"),
         (_media(1920, 1080, 3500), "720p-4000", "720p-3000"),
+        (_media(1280, 720, 3500), "1080p-5000", "720p-3000"),
         (_media(640, 360, 700), "720p-2000", "480p-1500"),
         # Original is everyone's default: where it is not to be had, Automatic plays.
         (_media(), "original", "1080p-8000"),
