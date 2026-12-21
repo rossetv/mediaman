@@ -1,0 +1,145 @@
+// Runs the Quality profiles and Media management sections' scripts against the small fake DOM
+// and prints one scenario's outcome as JSON. Usage: node settings_engine_harness.js <scenario>
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { Node, makeDocument, build, click, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+
+Object.defineProperty(Node.prototype, 'dataset', {
+  get() {
+    return new Proxy({}, {
+      get: (_, k) => { const v = this.getAttribute('data-' + k); return v === null ? undefined : v; },
+      set: (_, k, v) => { this.setAttribute('data-' + k, v); return true; },
+    });
+  },
+});
+Node.prototype.replaceChildren = function (...kids) { this.textContent = ''; kids.forEach((k) => this.appendChild(k)); };
+
+const PROFILE = {
+  id: 1, name: 'HD for TV', kind: 'tv', min_quality: 'HDTV-720p', cutoff_quality: 'WEBDL-1080p',
+  max_quality: 'Bluray-1080p', upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true,
+  preferred_language: null, prefer_original_language: false, refuse_without_preferred: false,
+  refused_terms: [], min_mb_per_min: null, max_mb_per_min: null,
+};
+const EPISODE = {
+  episode_id: 7, series_id: 3, series_title: 'Example Show', season_number: 1, episode_number: 2,
+  title: 'Pilot', source_season: 1, source_episode: 3, has_file: false, reason: 'The source numbers it otherwise.',
+};
+
+async function page(answers) {
+  const doc = makeDocument();
+  doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' },
+    ['div', { id: 'engm-profile-list' }], ['div', { id: 'engm-library-list' }],
+    ['div', { id: 'engm-root-list' }], ['div', { id: 'engm-mapping-list' }],
+    ['div', { id: 'engm-naming' }], ['div', { id: 'engm-review-list' }]]));
+  const heard = [];
+  doc.addEventListener = (type, fn) => { if (type === 'mm:you-shown') heard.push(fn); };
+  const calls = [];
+  const call = (method) => (url, body) => {
+    calls.push([method, url].concat(body === undefined ? [] : [body]));
+    const answer = answers[method + ' ' + url];
+    return typeof answer === 'function' ? answer() : Promise.resolve(answer);
+  };
+  const said = [];
+  const ctx = {
+    document: doc, console, Promise, setTimeout: (f, ms) => { if (!ms) f(); },
+    matchMedia: () => ({ matches: true }),
+    MM: {
+      api: { get: call('GET'), post: call('POST'), put: call('PUT'), delete: call('DELETE'),
+        messageOf: (e, words) => (e.data && e.data.message) || words },
+      dom: { focusStillIn: () => false, icon: (name) => build(doc, ['svg', { class: name }]) },
+      settings: { rows: { enter() {}, reveal() {}, isOpen: () => false,
+        leave: (row, o) => { row.remove(); if (o && o.done) o.done(); } } },
+    },
+    UIFeedback: { success: (m) => said.push(m) },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const stubs = ctx.MM.dom;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'dom.js'), 'utf8'), ctx);
+  Object.assign(ctx.MM.dom, stubs);
+  const rowStubs = ctx.MM.settings.rows;
+  vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'rows.js'), 'utf8'), ctx);
+  Object.assign(ctx.MM.settings.rows, rowStubs);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'engine_profiles.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'engine_media.js'), 'utf8'), ctx);
+  const within = (root, words) => root.querySelectorAll('button').find((b) => b.textContent === words || b.getAttribute('title') === words);
+  return {
+    doc, calls, said, MM: ctx.MM,
+    shown: async (view) => { heard.forEach((f) => f({ detail: { group: 'settings', view } })); await settle(); },
+    press: async (root, words) => { click(doc, within(root, words)); await settle(); },
+  };
+}
+
+const refused = (error, message) => () => Promise.reject({ error, data: { message } });
+
+const BASE = {
+  'GET /api/engine/profiles': { profiles: [PROFILE], qualities: { movie: ['DVD', 'Bluray-1080p'], tv: ['HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p'] } },
+  'GET /api/engine/libraries': { libraries: [], plex_available: true },
+  'GET /api/engine/roots': { roots: [] },
+  'GET /api/engine/path-mappings': { mappings: [] },
+  'GET /api/engine/clients': { clients: [] },
+  'GET /api/engine/naming': { episode: { format: 'f', multi_episode: 'm', specials_folder: 'Specials', example: 'e' }, movie: { format: 'f', example: 'e' } },
+};
+
+const scenarios = {
+  async bodies() {
+    const p = await page({});
+    const P = p.MM.settings.engineProfiles, M = p.MM.settings.engineMedia;
+    const form = {
+      name: '  HD  ', kind: 'tv', min_quality: 'HDTV-720p', cutoff_quality: 'WEBDL-1080p', max_quality: 'Bluray-1080p',
+      upgrades_allowed: true, dolby_vision_allowed: false, preferred_language: '',
+      refused_terms: ['cam', ' CAM ', '', 'hdcam'], min_mb_per_min: '', max_mb_per_min: '',
+    };
+    const profiles = [{ id: 1, kind: 'tv' }, { id: 2, kind: 'movie' }];
+    const roots = [{ id: 5, kind: 'anime' }, { id: 6, kind: 'movie' }];
+    return {
+      added: P.profileBody(form, true),
+      edited: P.profileBody(form, false),
+      nameless: P.profileBody({ ...form, name: ' ' }, true),
+      sizes: P.profileBody({ ...form, min_mb_per_min: '40', max_mb_per_min: '10' }, true),
+      badSize: P.profileBody({ ...form, max_mb_per_min: '-1' }, true),
+      animeLib: P.libraryBody({ kind: 'anime', profile_id: '1', root_folder_id: '5', series_type_default: 'anime', monitor_new: 'future' }, profiles, roots),
+      misfit: P.libraryBody({ kind: 'movie', profile_id: '1', root_folder_id: '5', series_type_default: 'anime', monitor_new: 'future' }, profiles, roots),
+      acceptSource: M.acceptBody(EPISODE),
+      acceptHere: M.acceptBody({ ...EPISODE, source_season: null, source_episode: null }),
+      moveTo: M.acceptBody(EPISODE, '0', '4'),
+      moveHalf: M.acceptBody(EPISODE, '2', ''),
+      moveZero: M.acceptBody(EPISODE, '2', '0'),
+    };
+  },
+  async refusedDelete() {
+    const p = await page({ ...BASE, 'DELETE /api/engine/profiles/1': refused('in_use', 'A library or a title still uses this profile.') });
+    await p.shown('settings/profiles');
+    const li = p.doc.querySelector('.tv-li');
+    await p.press(li, 'Delete');
+    await p.press(li, 'Delete profile');
+    return {
+      asked: p.calls.map((c) => c.slice(0, 2).join(' ')),
+      rows: p.doc.querySelectorAll('#engm-profile-list .tv-li').length,
+      said: li.querySelector('.tv-sure .tv-err').textContent,
+    };
+  },
+  async acceptSource() {
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [EPISODE] }, 'POST /api/engine/numbering-review/7/accept': { ok: true } });
+    await p.shown('settings/media');
+    await p.press(p.doc.querySelector('#engm-review-list'), 'Accept source numbering');
+    return {
+      posted: p.calls.filter((c) => c[0] === 'POST'),
+      left: p.doc.querySelector('#engm-review-list').textContent,
+    };
+  },
+  async takenNumber() {
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [EPISODE] },
+      'POST /api/engine/numbering-review/7/accept': refused('numbering_taken', 'episode 9 already holds S1E3') });
+    await p.shown('settings/media');
+    const list = p.doc.querySelector('#engm-review-list');
+    await p.press(list, 'Accept source numbering');
+    return { rows: list.querySelectorAll('.tv-li').length, said: list.querySelector('.tv-li > .tv-err').textContent };
+  },
+};
+
+scenarios[process.argv[2]]().then((out) => { process.stdout.write(JSON.stringify(out)); });

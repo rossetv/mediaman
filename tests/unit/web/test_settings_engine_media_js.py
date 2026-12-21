@@ -1,0 +1,114 @@
+"""The Quality profiles and Media management sections send what the engine's routes take,
+and say a refusal in plain words where it happened.
+
+The real scripts run under node against a small fake DOM.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HARNESS = Path(__file__).parent / "js" / "settings_engine_harness.js"
+
+
+def _run(scenario: str):
+    result = subprocess.run(
+        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.fixture(scope="module")
+def bodies():
+    return _run("bodies")
+
+
+def test_a_new_profile_leaves_out_what_has_no_value_and_keeps_each_term_once(bodies) -> None:
+    assert bodies["added"] == {
+        "body": {
+            "name": "HD",
+            "kind": "tv",
+            "min_quality": "HDTV-720p",
+            "cutoff_quality": "WEBDL-1080p",
+            "max_quality": "Bluray-1080p",
+            "upgrades_allowed": True,
+            "dolby_vision_allowed": False,
+            "refused_terms": ["cam", "hdcam"],
+        }
+    }
+
+
+def test_an_edit_clears_an_emptied_language_or_size_and_never_sends_the_kind(bodies) -> None:
+    body = bodies["edited"]["body"]
+    assert "kind" not in body
+    assert body["preferred_language"] is None
+    assert body["min_mb_per_min"] is None
+    assert body["max_mb_per_min"] is None
+
+
+def test_a_profile_without_a_name_or_with_sizes_the_wrong_way_round_is_refused_in_words(
+    bodies,
+) -> None:
+    assert bodies["nameless"] == {"error": "Give the profile a name.", "field": "name"}
+    assert bodies["sizes"]["field"] == "min_mb_per_min"
+    assert bodies["badSize"]["field"] == "max_mb_per_min"
+
+
+def test_a_library_save_sends_the_whole_record(bodies) -> None:
+    assert bodies["animeLib"] == {
+        "kind": "anime",
+        "profile_id": 1,
+        "root_folder_id": 5,
+        "series_type_default": "anime",
+        "monitor_new": "future",
+    }
+
+
+def test_a_library_turned_to_movies_drops_the_tv_profile_and_folder_it_had(bodies) -> None:
+    assert bodies["misfit"] == {
+        "kind": "movie",
+        "profile_id": None,
+        "root_folder_id": None,
+        "series_type_default": "standard",
+        "monitor_new": "all",
+    }
+
+
+def test_accepting_takes_the_sources_numbers_where_known_and_else_keeps_the_episode(
+    bodies,
+) -> None:
+    assert bodies["acceptSource"] == {"body": {"season_number": 1, "episode_number": 3}}
+    assert bodies["acceptHere"] == {"body": None}
+
+
+def test_a_move_gives_both_numbers_or_is_refused(bodies) -> None:
+    assert bodies["moveTo"] == {"body": {"season_number": 0, "episode_number": 4}}
+    assert "error" in bodies["moveHalf"]
+    assert "error" in bodies["moveZero"]
+
+
+def test_a_profile_in_use_stays_and_says_why_under_its_row() -> None:
+    got = _run("refusedDelete")
+    assert got["asked"][-1] == "DELETE /api/engine/profiles/1"
+    assert got["rows"] == 1
+    assert got["said"].startswith("A library or a title still uses this profile.")
+
+
+def test_accepting_source_numbering_posts_the_sources_numbers_and_empties_the_review() -> None:
+    got = _run("acceptSource")
+    assert got["posted"] == [
+        ["POST", "/api/engine/numbering-review/7/accept", {"season_number": 1, "episode_number": 3}]
+    ]
+    assert "Nothing to check" in got["left"]
+
+
+def test_a_number_another_episode_holds_is_refused_without_naming_episode_ids() -> None:
+    got = _run("takenNumber")
+    assert got["rows"] == 1
+    assert "Another episode" in got["said"]
+    assert "9" not in got["said"]
