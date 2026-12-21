@@ -242,3 +242,18 @@ def test_a_grab_before_the_window_and_before_the_first_decision_is_not_shown_as_
     _arrs(monkeypatch, sonarr=_Sonarr(_grabbed(1, "GRP", timedelta(days=20))))
 
     assert api.get("/api/engine/shadow?days=7").json()["rows"] == []
+
+
+def test_health_names_what_the_running_engine_sees_such_as_a_paused_download_client(
+    app_factory, authed_client, conn, monkeypatch
+):
+    from mediaman.domain.engine.api import CLIENT_PAUSED, Health
+
+    class _Engine:
+        def health(self):
+            return Health((CLIENT_PAUSED,))
+
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    app = app_factory(router, conn=conn, state_extras={"engine": _Engine()})
+    body = authed_client(app, conn).get("/api/engine/health").json()
+    assert body["problems"] == [CLIENT_PAUSED]
