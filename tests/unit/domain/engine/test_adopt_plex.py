@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +27,7 @@ from mediaman.domain.engine.metadata.types import (
     SeriesInfo,
 )
 from mediaman.domain.engine.release import quality
+from mediaman.domain.library.metadata._plex_types import _season_to_item
 
 NOW = "2026-01-01T12:00:00+00:00"
 GONE = "2020-01-01"
@@ -516,6 +519,24 @@ def test_air_dates_within_a_day_attach_by_number(conn, libs):
     tmdb = FakeTmdb(_dated("2020-03-01T23:00:00+00:00", "2020-03-08"))
     adopt_from_plex(conn, plex, tmdb, now=NOW)
     assert _file_of(conn, 1).endswith("S01E01.720p.WEB-DL.mkv")
+
+
+def test_the_air_date_of_a_real_season_item_reaches_the_cross_check(conn, libs):
+    _tv(conn, libs)
+    ep = SimpleNamespace(
+        ratingKey=21, index=1, addedAt=None, originallyAvailableAt=datetime(2020, 3, 15),
+        media=[SimpleNamespace(parts=[SimpleNamespace(file=EP1, size=500)])],
+    )  # fmt: skip
+    show = SimpleNamespace(
+        ratingKey=10, title="Example Show", updatedAt=None, thumb="/t", guid="local://1",
+        guids=[], genres=[], studio=None, librarySectionTitle="TV Shows", year=2019,
+    )  # fmt: skip
+    season = SimpleNamespace(ratingKey=11, index=1, addedAt=None, episodes=lambda: [ep])
+    item = {**_season(1, []), **_season_to_item(show, season)}
+    item["tmdb_id"], item["tvdb_id"] = 7, 70
+    tmdb = FakeTmdb(_dated("2020-03-01", "2020-03-08", "2020-03-15"))
+    adopt_from_plex(conn, FakePlex(seasons=[item]), tmdb, now=NOW)
+    assert _file_of(conn, 3).endswith("S01E01.720p.WEB-DL.mkv") and _file_of(conn, 1) is None
 
 
 def test_a_file_without_an_air_date_attaches_by_number(conn, libs):
