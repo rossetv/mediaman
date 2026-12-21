@@ -118,22 +118,20 @@ def test_hls_estimate_wins_over_the_native_one() -> None:
     assert out[0]["kbps"] == 2600 and out[0]["to"] == "720p-2000"
 
 
-def test_native_estimate_is_buffered_growth_over_wall_time() -> None:
-    # 10 s on the wall: played 10 s and 20 s more buffered: the buffer grew 3 s per second.
+def test_native_estimate_is_downloaded_media_over_wall_time() -> None:
+    # 12 s on the wall, 36 s of media arrived: 3x the 4000 kbps step.
     out = go(
         {"start": adapt("medium")},
-        {"play": 1, "ahead": 0},
-        {"buffer": 0},
-        {"play": 10, "ahead": 20},
-        {"buffer": 20},
-        {"stall": 6},
+        {"restarted": True},
+        {"play": 1, "ahead": 1, "sample": True},
+        {"play": 12, "ahead": 25, "grow": 2, "cap": 25, "sample": True},
+        {"stall": 6, "ahead": 0},
     )
-    # 21 s of buffered end over 10 s wall: 3.0 x 4000 kbps = 12000... (ends at played + ahead)
-    assert out[0]["kbps"] == 12000
+    assert 10000 <= out[0]["kbps"] <= 14000
 
 
 def test_native_estimate_ignores_a_window_that_is_too_short() -> None:
-    out = go({"start": adapt("medium")}, {"buffer": 0}, {"play": 2}, {"buffer": 50}, {"stall": 6})
+    out = go({"start": adapt("medium")}, {"buffer": 5}, {"play": 2}, {"buffer": 50}, {"stall": 6})
     assert out[0]["kbps"] is None
 
 
@@ -302,47 +300,49 @@ def test_a_proven_step_still_steps_down_on_later_stalls() -> None:
     assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000"), ("down", "medium")]
 
 
-def _native_fill(rate: float, then: int = 400, *, step: str = "medium") -> list[dict]:
-    """Fill the buffer at `rate` x playback up to 30 s, then hold it full."""
+def _net(rate: float, *, delay: int = 0, seg: int = 2, step: str = "medium", secs: int = 500):
     return go(
         {"start": adapt(step)},
         {"restarted": True},
-        {"play": 1, "ahead": 0, "sample": True},
-        {"play": 60, "ahead": 0, "grow": rate - 1, "cap": 30, "sample": True},
-        {"play": then, "ahead": 30, "sample": True},
+        {"net": {"secs": secs, "delay": delay, "rate": rate, "seg": seg, "cap": 30}},
     )
 
 
-def test_native_full_buffer_after_a_fast_fill_climbs() -> None:
-    # 4x fill of the 4000 kbps step is ~16000 kbps; the next step (5000) needs 7500
-    assert what(_native_fill(4)) == [("up", "1080p-5000")]
+def test_native_fast_fill_climbs_even_after_a_slow_start() -> None:
+    # 4x the 4000 kbps step is 16000: the next step (5000) needs 7500
+    for delay in (0, 4, 6):
+        assert what(_net(4, delay=delay)) == [("up", "1080p-5000")], delay
+
+
+def test_native_fast_fill_in_long_segments_climbs() -> None:
+    # 8 s and 10 s segments at 2.5x (10000 kbps >= 7500) arrive less than 3 s apart in no case
+    for seg in (8, 10):
+        assert what(_net(2.5, seg=seg)) == [("up", "1080p-5000")], seg
 
 
 def test_native_slow_fill_does_not_climb() -> None:
     # 1.1x is ~4400 kbps: below 1.5 x 5000
-    assert _native_fill(1.1) == []
+    assert _net(1.1) == []
 
 
-def test_native_down_estimate_follows_a_speed_drop_within_the_window() -> None:
+def test_native_down_estimate_follows_a_speed_drop() -> None:
     out = go(
         {"start": adapt("best")},
         {"restarted": True},
-        {"play": 1, "ahead": 0, "sample": True},
-        {"play": 60, "ahead": 0, "grow": 1, "cap": 30, "sample": True},
-        # the connection collapses: the buffer drains half a second per second (~4000 kbps in)
-        {"play": 14, "ahead": 30, "grow": -0.5, "cap": 30, "sample": True},
-        {"stall": 6, "ahead": 0},
+        {"net": {"secs": 60, "delay": 0, "rate": 1.5, "seg": 2, "cap": 30}},
+        # the connection collapses to 0.5x of 8000 kbps; the buffer drains and the TV stalls
+        {"net": {"secs": 80, "delay": 0, "rate": 0.5, "seg": 2, "cap": 30}},
     )
-    assert (out[0]["what"], out[0]["to"]) == ("down", "720p-2000")
-    assert 3500 <= out[0]["kbps"] <= 4500
+    assert out and (out[0]["what"], out[0]["to"]) == ("down", "720p-2000")
+    assert 3000 <= out[0]["kbps"] <= 5000
 
 
-def test_native_full_buffer_is_never_estimated_below_the_playing_step() -> None:
-    out = go(
-        {"start": adapt("medium")},
-        {"restarted": True},
-        {"play": 20, "ahead": 30, "sample": True},
-        {"stall": 6, "ahead": 1},
-    )
-    # steady 30 s buffer, no growth: the TV keeps up, so the estimate is the step's own rate
-    assert out[0]["kbps"] >= 4000
+def test_a_speed_stall_forgets_the_fast_fill() -> None:
+    fast = {"net": {"secs": 40, "delay": 0, "rate": 4, "seg": 2, "cap": 30}}
+    slow = {"net": {"secs": 300, "delay": 0, "rate": 1.1, "seg": 2, "cap": 30}}
+    start = [{"start": adapt("medium")}, {"restarted": True}]
+    # without a stall, the early fast fill still allows the climb later
+    assert what(go(*start, fast, slow)) == [("up", "1080p-5000")]
+    # a speed stall in between wipes it
+    stall = {"stall": 2, "ahead": 0}
+    assert go(*start, fast, {"play": 5, "ahead": 20, "sample": True}, stall, slow) == []

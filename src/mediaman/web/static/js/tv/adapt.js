@@ -10,8 +10,9 @@
  *                              null, or one {what: 'down'|'up'|'proven', to, kbps}; after a
  *                              'down' or 'up' the stream restarts and start() is called again
  * TV.adapt.speed(kbps)         hls.js's bandwidth estimate
- * TV.adapt.buffer(ahead_s, now) a sample for the native-HLS estimate: the fill rate after a
- *                              restart decides a climb, the last seconds decide a step down
+ * TV.adapt.buffer(ahead_s, now) a sample for the native-HLS estimate: the fastest recent download
+ *                              since a restart or speed stall decides a climb, the latest decides
+ *                              a step down
  */
 (function () {
   'use strict';
@@ -26,16 +27,13 @@
   var MIN_LEFT_S = 120;
   var DOWN_FIT = 0.8;
   var UP_FIT = 1.5;
-  var SLIDE_MS = 12000;      // the native step-down estimate looks at this much recent time
-  var WINDOW_MS = 5000;      // ...and needs at least this long a span
-  var FILL_MIN_MS = 2000;    // the fill rate needs this long since the restart
-  var PLATEAU_MS = 3000;     // the buffer stopped growing when it grew < PLATEAU_GROWTH per s over this
-  var PLATEAU_GROWTH = 0.2;
-  var FULL_AHEAD_S = 5;      // this much buffered and not draining: the TV is keeping up
+  var KEEP_MS = 20000;       // native samples older than this are dropped
+  var WINDOW_MS = 12000;     // the native rate looks at this much recent time...
+  var MIN_SPAN_MS = 8000;    // ...and needs at least this long a span
 
   var cfg = null, run = null, step = null, upAfter = FIRST_UP_S, trial = null, climbed = null;
   var cleanFrom = 0, stalls = [], inStall = false, startup = true, decided = false;
-  var hls = null, fill = null, samples = [], played = 0, stalledNow = false;
+  var hls = null, peak = null, rate = null, samples = [], played = 0, stalledNow = false;
 
   function reset(c) {
     cfg = c;
@@ -51,7 +49,7 @@
     inStall = false;
     startup = true;
     decided = false;
-    hls = fill = null;
+    hls = peak = rate = null;
     samples = [];
     played = 0;
     stalledNow = false;
@@ -72,25 +70,20 @@
     return k > 0 ? Math.round(k) : null;
   }
 
-  /* What decides a climb: a full buffer shows no spare speed, so on native HLS it is the fill
-   * rate seen after the last restart. */
+  /* What decides a climb: a full buffer shows no spare speed, so on native HLS it is the fastest
+   * download seen since the stream last (re)started or stalled for speed, when the buffer fills
+   * as fast as the link allows. */
   function climbEstimate() {
     if (hls > 0) return round(hls);
     var k = stepKbps(step);
-    return fill && fill.rate > 0 && k ? round(fill.rate * k) : null;
+    return peak > 0 && k ? round(peak * k) : null;
   }
 
-  /* What picks the step to fall to: the recent download rate on native HLS, never below the
-   * playing step while the buffer is full and not draining. */
+  /* What picks the step to fall to: the download rate over the last seconds on native HLS. */
   function downEstimate() {
     if (hls > 0) return round(hls);
-    var k = stepKbps(step), n = samples.length;
-    if (!k || n < 2) return null;
-    var a = samples[0], b = samples[n - 1], span = b.at - a.at;
-    if (span < WINDOW_MS) return null;
-    var rate = Math.max(0, (b.end - a.end) / (span / 1000)) * k;
-    var keepingUp = b.ahead >= FULL_AHEAD_S && (b.ahead - a.ahead) / (span / 1000) >= -PLATEAU_GROWTH;
-    return round(keepingUp ? Math.max(rate, k) : rate);
+    var k = stepKbps(step);
+    return rate !== null && k ? round(rate * k) : null;
   }
 
   function lowerThan(id) {
@@ -154,7 +147,7 @@
     restarted: function (now) {
       startup = true;
       inStall = false;
-      fill = null;
+      peak = rate = null;
       samples = [];
     },
 
@@ -164,22 +157,17 @@
 
     buffer: function (ahead_s, now) {
       if (!cfg) return;
-      var cur = { at: now, ahead: ahead_s, end: ahead_s + played };
-      samples.push(cur);
-      while (samples.length > 1 && now - samples[0].at > SLIDE_MS) samples.shift();
-      if (!fill) { fill = { at: now, end: cur.end, rate: null, done: false }; return; }
-      if (fill.done) return;
+      samples.push({ at: now, ahead: ahead_s, end: ahead_s + played });
+      while (samples.length > 1 && now - samples[0].at > KEEP_MS) samples.shift();
+      rate = null;
       var old = null;
-      for (var i = samples.length - 1; i >= 0; i -= 1) {
-        if (now - samples[i].at >= PLATEAU_MS) { old = samples[i]; break; }
+      for (var i = 0; i < samples.length; i += 1) {
+        if (now - samples[i].at <= WINDOW_MS) { old = samples[i]; break; }
       }
-      var upto = cur;
-      if (old && (ahead_s - old.ahead) / ((now - old.at) / 1000) < PLATEAU_GROWTH) {
-        fill.done = true;
-        if (old.at - fill.at >= FILL_MIN_MS) upto = old;
-      }
-      var wall = (upto.at - fill.at) / 1000;
-      if (wall * 1000 >= FILL_MIN_MS) fill.rate = Math.max(0, (upto.end - fill.end) / wall);
+      // Before the first segment lands there is nothing downloaded to measure.
+      if (!old || old.ahead <= 0 || now - old.at < MIN_SPAN_MS) return;
+      rate = Math.max(0, (samples[samples.length - 1].end - old.end) / ((now - old.at) / 1000));
+      if (peak === null || rate > peak) peak = rate;
     },
 
     tick: function (t) {
@@ -195,6 +183,7 @@
       } else if (!inStall && t.ahead_s < SPEED_AHEAD_S) {
         inStall = 'speed';
         stalls.push(t.played_s);
+        peak = null;
         cleanFrom = t.played_s;
       } else if (!inStall) {
         inStall = 'decode';
