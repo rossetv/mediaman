@@ -125,6 +125,9 @@ class Watcher:
         self._clock = clock
         self._began = clock()
         self._recovered = False
+        # The last queue the client gave and when it was read: the list as read, not a copy.
+        # A failed read leaves the last good one in place, so a reader judges it by its age.
+        self._last_queue: tuple[list[DownloadJob], float] | None = None
         # When the client's history was last read.
         self._history_at: float | None = None
         # When a read of it last failed, so the next waits as long as after a good one.
@@ -193,6 +196,12 @@ class Watcher:
         self._thread = threading.Thread(target=self._run, name="download-watcher", daemon=True)
         self._thread.start()
 
+    def last_read(self) -> tuple[list[DownloadJob], float] | None:
+        """The client's queue as the latest good round read it, and when (the clock's
+        seconds); None before the first one. Rounds only read the queue while a grab is
+        watched, so the age says how stale it is. The list is shared: do not change it."""
+        return self._last_queue
+
     def wake(self) -> None:
         """Run the next round now rather than when the wait ends: a grab was just sent."""
         self._wake.set()
@@ -252,10 +261,12 @@ class Watcher:
         history = None
         try:
             # The queue first: a job that finishes between the two reads is then in the history.
-            queue = _by_tracking(client.queue())
+            jobs = client.queue()
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             return None
+        self._last_queue = (jobs, self._clock())
+        queue = _by_tracking(jobs)
         if self._history_due(grabs, queue):
             try:
                 history = _by_tracking(client.history())
