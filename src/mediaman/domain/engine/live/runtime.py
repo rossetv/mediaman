@@ -368,9 +368,10 @@ class Runtime:
 
 def _stop_all(stops: list[Callable[[], object]], timeout: float | None) -> bool:
     """Run every stop at once, each on a daemon thread; True when all returned within
-    *timeout* seconds (None waits for them all)."""
+    *timeout* seconds (None waits for them all) and none of them said it had not stopped."""
+    unstopped: list[bool] = []
     threads = [
-        threading.Thread(target=_stop_one, args=(stop,), name="engine-stop", daemon=True)
+        threading.Thread(target=_stop_one, args=(stop, unstopped), name="engine-stop", daemon=True)
         for stop in stops
     ]
     for thread in threads:
@@ -378,12 +379,14 @@ def _stop_all(stops: list[Callable[[], object]], timeout: float | None) -> bool:
     ends = None if timeout is None else time.monotonic() + timeout
     for thread in threads:
         thread.join(None if ends is None else max(0.0, ends - time.monotonic()))
-    return not any(thread.is_alive() for thread in threads)
+    return not unstopped and not any(thread.is_alive() for thread in threads)
 
 
-def _stop_one(stop: Callable[[], object]) -> None:
+def _stop_one(stop: Callable[[], object], unstopped: list[bool]) -> None:
     try:
-        stop()
+        # A part's stop says False when its thread was still running at the part's own deadline.
+        if stop() is False:
+            unstopped.append(True)
     except Exception:
         logger.exception("an engine part failed to stop")
 

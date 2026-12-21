@@ -337,6 +337,20 @@ def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
     assert real_stop(world.runtime.ticker, WAIT)
 
 
+def test_a_part_that_reports_it_did_not_stop_in_time_is_warned_about(
+    conn, monkeypatch, tmp_path, caplog
+):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    real_stop = Ticker.stop
+    monkeypatch.setattr(Ticker, "stop", lambda self, timeout: False)
+    assert world.runtime.start() is not None
+
+    assert world.runtime.stop(WAIT) is False
+
+    assert "did not stop within" in caplog.text
+    assert real_stop(world.runtime.ticker, WAIT)
+
+
 def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start_to_mail(conn):
     from mediaman.domain.engine.migrate.adopt_titles import adopt_titles
 
