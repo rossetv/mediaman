@@ -81,7 +81,7 @@ from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_together as together
 from mediaman.web.repository.ratings import find_user_id
 from mediaman.web.repository.watch_library import is_poster_key_allowed, scanned_library_ids
-from mediaman.web.repository.watch_progress import get_progress
+from mediaman.web.repository.watch_progress import get_progress, is_watched
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.avatars import photo_answer
 from mediaman.web.routes.cast import _CastRequest
@@ -95,6 +95,7 @@ from mediaman.web.routes.watch.pages import open_plex, resumable
 from mediaman.web.routes.watch.stream_api import (
     ITEM_TIMEOUT,
     DecodesIn,
+    _credits_start,
     _gone_answer,
     _guarded_start,
     _save,
@@ -983,6 +984,7 @@ def _server_resume(request: Request, held: repo.Tv, report: Report, told: bool) 
             rating_key,
             choice,
             start_s=start_s,
+            kept=True,
             unchanged=_lost_change(state),
             asked_s=min(max(0.0, away), _SERVER_RESUME_SECONDS),
             paused=report.state == "paused"
@@ -1064,6 +1066,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
             rating_key,
             choice,
             start_s=start_s,
+            kept=True,
             unchanged=_lost_change(state),
             # Anything its person started elsewhere while the TV was away is newer.
             asked_s=min(away, _RESUME_SECONDS),
@@ -1252,11 +1255,14 @@ def _start_on(
     resumed: str | None = None,
     retry_tracks: bool = False,
     asks: bool = False,
+    kept: bool = False,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
-    *start_s* None goes on from the saved place. With *over* it starts only while that plays, and
-    with *after* only while that is the last play to have ended, with nothing started since.
+    *start_s* None goes on from the saved place. *kept*: *start_s* is where a play was kept, which
+    plays from the start where the title counts as watched there, as a play that ended does. With
+    *over* it starts only while that plays, and with *after* only while that is the last play to
+    have ended, with nothing started since.
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
     A *resumed* start, of the lost play of that id, that fails for what may pass is taken back from the TV, to
     be tried again, rather than left on it as failed; with *retry_tracks*, so is one whose tracks
@@ -1293,6 +1299,10 @@ def _start_on(
         ):
             return respond_err("not_found", status=404)
         place = start_s
+        if kept and place is not None and is_watched(place, item.duration_s, _credits_start(item)):
+            # A file's picture may end before its sound, inside the final credits: started there,
+            # the TV gets no picture, and asked again it lands on the same place.
+            place = 0
         if place is None:
             saved = get_progress(conn, user, [rating_key]).get(rating_key)
             place = saved.position_s if saved is not None and resumable(saved) else 0
@@ -1542,6 +1552,7 @@ def _carry_on(
         play.rating_key,
         choice,
         start_s=0 if over else play.place_s,
+        kept=what == "again",
         # What nobody pressed must not take the title from where it was asked for since.
         asked_s=0 if pressed else players.now() - play.asked,
         over=play.id,
