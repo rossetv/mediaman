@@ -86,6 +86,8 @@ class ArrReader:
         if status == 0:
             if exc.body_snippet.startswith("transport error"):
                 return None
+            if "deadline" in exc.body_snippet:
+                return ArrReadError(f"{self._label} did not answer in time")
             return ArrReadError(f"{self._label}'s address is one mediaman will not connect to")
         if 200 <= status < 300:
             if "too large" in exc.body_snippet:

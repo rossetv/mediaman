@@ -17,6 +17,7 @@ from mediaman.domain.engine.migrate.arr_read import (
     MovieFilesByMovie,
     movie_file_ids,
 )
+from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.http.client import (
     _core as http_core,  # rationale: the client reads its transport and SSRF guard from here
 )
@@ -186,6 +187,20 @@ class TestArrReader:
             reader.series()
 
         assert len(session.calls) == 1
+
+    def test_a_deadline_the_client_reports_is_a_timeout_not_a_refused_address(self, fake):
+        reader, session = fake({})
+
+        def late(*_a, **_k):
+            raise SafeHTTPError(status_code=0, body_snippet="total deadline passed", url=BASE)
+
+        reader._http.get = late
+
+        with pytest.raises(ArrReadError) as caught:
+            reader.series()
+
+        assert str(caught.value) == "Sonarr did not answer in time"
+        assert session.calls == []
 
     def test_the_tries_of_one_request_share_one_deadline(self, fake, monkeypatch):
         url = f"{BASE}/api/v3/series"
