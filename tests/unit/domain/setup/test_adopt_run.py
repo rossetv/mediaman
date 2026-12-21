@@ -1,0 +1,357 @@
+"""Bringing a Plex library into the engine on first run: suggest, prepare, run."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from mediaman.domain.engine import config_store
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.metadata.types import EpisodeInfo, MovieInfo, SeasonInfo, SeriesInfo
+from mediaman.domain.setup import adopt_run
+
+NOW = "2026-01-01T12:00:00+00:00"
+
+
+def _choose(conn, *ids):
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)",
+        ("plex_libraries", json.dumps(list(ids)), NOW),
+    )
+    conn.commit()
+
+
+def _item(conn, key, library, media_type, path):
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+        " added_at, file_path, file_size_bytes) VALUES (?, 'x', ?, ?, ?, ?, ?, 1)",
+        (key, media_type, library, key, NOW, path),
+    )
+    conn.commit()
+
+
+def _movie(title, tmdb, path):
+    return {
+        "title": title, "year": 2020, "tmdb_id": tmdb, "file_path": path,
+        "tracked_files": [{"path": path, "size": 1000}],
+    }  # fmt: skip
+
+
+def _season(show, key, number, tmdb, tvdb, path):
+    return {
+        "show_title": show, "show_rating_key": key, "season_number": number,
+        "tmdb_id": tmdb, "tvdb_id": tvdb, "year": 2019,
+        "episodes": [{"key": f"{key}e1", "number": 1, "path": path, "air_date": None}],
+        "tracked_files": [{"path": path, "size": 500}],
+    }  # fmt: skip
+
+
+class FakePlex:
+    def __init__(self, movies=None, seasons=None):
+        self.movies = movies or {}
+        self.seasons = seasons or {}
+        self.listed = []
+
+    def get_movie_items(self, library_id):
+        self.listed.append(library_id)
+        return self.movies[library_id]
+
+    def get_show_seasons(self, library_id):
+        self.listed.append(library_id)
+        return self.seasons[library_id]
+
+
+class FakeTmdb:
+    def __init__(self, known):
+        self._known = known  # tvdb id -> series info
+
+    def find_by_tvdb(self, tvdb_id):
+        from mediaman.domain.engine.metadata.tmdb import FindResult
+
+        info = self._known.get(tvdb_id)
+        return FindResult(series_tmdb_id=info.tmdb_id if info else None)
+
+    def movie(self, tmdb_id):
+        return MovieInfo(tmdb_id=tmdb_id, title="Film", year=2020)
+
+    def series(self, tmdb_id):
+        return next(i for i in self._known.values() if i.tmdb_id == tmdb_id)
+
+
+def _info(tmdb, tvdb, title):
+    ep = EpisodeInfo(1, 1, title="One", air_date_utc="2020-01-01", tmdb_episode_id=tmdb * 10 + 1)
+    ep2 = EpisodeInfo(1, 2, title="Two", air_date_utc="2020-01-08", tmdb_episode_id=tmdb * 10 + 2)
+    return SeriesInfo(tmdb_id=tmdb, title=title, tvdb_id=tvdb, year=2019,
+                      seasons=(SeasonInfo(1, (ep, ep2)),))  # fmt: skip
+
+
+@pytest.fixture
+def folders(tmp_path):
+    movies = tmp_path / "movies"
+    tv = tmp_path / "tv"
+    movies.mkdir()
+    tv.mkdir()
+    return str(movies), str(tv)
+
+
+# === suggest_libraries ===
+
+
+def test_suggestions_give_each_scanned_library_its_kind_and_the_parent_of_its_title_folders(
+    conn, folders
+):
+    movies, tv = folders
+    _choose(conn, "1", "2")
+    _item(conn, "m1", 1, "movie", f"{movies}/Film A (2020)/Film.A.mkv")
+    _item(conn, "m2", 1, "movie", f"{movies}/Film B (2021)/Film.B.mkv")
+    _item(conn, "s1", 2, "season", f"{tv}/Show A/Season 01")
+    _item(conn, "s2", 2, "season", f"{tv}/Show A/Season 02")
+    _item(conn, "s3", 2, "season", f"{tv}/Show B/Season 01")
+
+    assert adopt_run.suggest_libraries(conn) == [
+        {"plex_library": "1", "kind": "movie", "folder": movies, "folder_present": True},
+        {"plex_library": "2", "kind": "tv", "folder": tv, "folder_present": True},
+    ]
+
+
+def test_a_lone_film_in_its_own_folder_suggests_the_folder_above_it(conn):
+    _choose(conn, "1")
+    _item(conn, "m1", 1, "movie", "/nowhere/movies/Film A (2020)/Film.A.mkv")
+    (s,) = adopt_run.suggest_libraries(conn)
+    assert (s["folder"], s["folder_present"]) == ("/nowhere/movies", False)
+
+
+def test_films_loose_in_one_folder_suggest_that_folder(conn):
+    _choose(conn, "1")
+    _item(conn, "m1", 1, "movie", "/nowhere/movies/A.mkv")
+    _item(conn, "m2", 1, "movie", "/nowhere/movies/B.mkv")
+    (s,) = adopt_run.suggest_libraries(conn)
+    assert s["folder"] == "/nowhere/movies"
+
+
+def test_a_library_not_chosen_or_not_scanned_is_not_suggested(conn):
+    _choose(conn, "1", "3")
+    _item(conn, "m1", 1, "movie", "/nowhere/a/Film/f.mkv")
+    _item(conn, "m2", 2, "movie", "/nowhere/b/Film/f.mkv")
+    assert [s["plex_library"] for s in adopt_run.suggest_libraries(conn)] == ["1"]
+
+
+# === prepare ===
+
+
+def test_prepare_creates_the_root_folders_and_library_settings(conn, folders):
+    movies, tv = folders
+    adopt_run.prepare(
+        conn,
+        [
+            {"plex_library": "1", "kind": "movie", "folder": movies},
+            {"plex_library": "2", "kind": "anime", "folder": tv},
+        ],
+    )
+    roots = {r["path"]: r["kind"] for r in store.list_root_folders(conn)}
+    assert roots == {movies: "movie", tv: "anime"}
+    one = config_store.get_library_settings(conn, "1")
+    two = config_store.get_library_settings(conn, "2")
+    assert (one["kind"], two["kind"], two["series_type_default"]) == ("movie", "anime", "anime")
+    assert store.list_root_folders(conn)[0]["id"] == one["root_folder_id"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"plex_library": "1", "kind": "music", "folder": "{movies}"},
+        {"plex_library": "1", "kind": "movie", "folder": "relative/path"},
+        {"plex_library": "1", "kind": "movie", "folder": "/nowhere/at/all"},
+        {"plex_library": "", "kind": "movie", "folder": "{movies}"},
+    ],
+)
+def test_prepare_refuses_a_bad_choice_and_writes_nothing(conn, folders, bad):
+    movies, tv = folders
+    good = {"plex_library": "9", "kind": "tv", "folder": tv}
+    bad = {k: v.format(movies=movies) for k, v in bad.items()}
+    with pytest.raises(ValueError):
+        adopt_run.prepare(conn, [good, bad])
+    assert store.list_root_folders(conn) == []
+    assert config_store.list_library_settings(conn) == []
+
+
+def test_prepare_refuses_a_folder_that_overlaps_a_root_and_undoes_the_earlier_choices(
+    conn, folders
+):
+    movies, tv = folders
+    import os
+
+    inner = os.path.join(movies, "inner")
+    os.mkdir(inner)
+    with pytest.raises(ValueError, match="overlaps"):
+        adopt_run.prepare(
+            conn,
+            [
+                {"plex_library": "2", "kind": "tv", "folder": tv},
+                {"plex_library": "1", "kind": "movie", "folder": movies},
+                {"plex_library": "3", "kind": "movie", "folder": inner},
+            ],
+        )
+    assert store.list_root_folders(conn) == []
+    assert config_store.list_library_settings(conn) == []
+
+
+def test_prepare_refuses_a_folder_already_set_up_for_another_kind(conn, folders):
+    movies, _ = folders
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+    with pytest.raises(ValueError, match="another kind"):
+        adopt_run.prepare(conn, [{"plex_library": "2", "kind": "tv", "folder": movies}])
+
+
+def test_preparing_again_reuses_the_root_and_keeps_the_librarys_profile(conn, folders):
+    movies, _ = folders
+    choice = [{"plex_library": "1", "kind": "movie", "folder": movies}]
+    adopt_run.prepare(conn, choice)
+    config_store.set_library_settings(
+        conn, "1", kind="movie", root_folder_id=store.list_root_folders(conn)[0]["id"],
+        monitor_new="none",
+    )  # fmt: skip
+    adopt_run.prepare(conn, choice)
+    assert len(store.list_root_folders(conn)) == 1
+    assert config_store.get_library_settings(conn, "1")["monitor_new"] == "none"
+
+
+# === run ===
+
+
+def test_run_adopts_movies_and_shows_and_reports_progress_and_what_is_wanted(conn, folders):
+    movies, tv = folders
+    _choose(conn, "1", "2")
+    _item(conn, "m1", 1, "movie", f"{movies}/Film (2020)/Film.2020.1080p.BluRay.x264-GRP.mkv")
+    _item(conn, "s1", 2, "season", f"{tv}/Show/Season 01")
+    adopt_run.prepare(
+        conn,
+        [
+            {"plex_library": "1", "kind": "movie", "folder": movies},
+            {"plex_library": "2", "kind": "tv", "folder": tv},
+        ],
+    )
+    plex = FakePlex(
+        movies={"1": [_movie("Film", 50, f"{movies}/Film (2020)/Film.2020.1080p.BluRay-GRP.mkv")]},
+        seasons={"2": [_season("Show", "k", 1, 7, 70, f"{tv}/Show/Season 01/Show.S01E01.mkv")]},
+    )
+    seen = []
+    summary = adopt_run.run(
+        conn, plex, FakeTmdb({70: _info(7, 70, "Show")}), lambda *a: seen.append(a)
+    )
+
+    assert (summary["movies"], summary["series"], summary["skipped_total"]) == (1, 1, 0)
+    assert summary["wanted"] == 1  # the show's second episode has no file
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
+    assert seen == [("adopt", 0, 2), ("adopt", 1, 2), ("adopt", 2, 2)]
+
+
+def test_a_show_without_a_tmdb_match_is_skipped_with_its_reason(conn, folders):
+    _, tv = folders
+    _choose(conn, "2")
+    _item(conn, "s1", 2, "season", f"{tv}/Show/Season 01")
+    adopt_run.prepare(conn, [{"plex_library": "2", "kind": "tv", "folder": tv}])
+    plex = FakePlex(seasons={"2": [_season("Show", "k", 1, None, 70, f"{tv}/Show/S01E01.mkv")]})
+
+    summary = adopt_run.run(conn, plex, FakeTmdb({}), lambda *a: None)
+
+    assert summary["series"] == 0
+    assert [s["title"] for s in summary["skipped"]] == ["Show"] and summary["skipped"][0]["reason"]
+
+
+def test_the_skipped_list_is_capped_but_counted(conn, folders):
+    movies, _ = folders
+    _choose(conn, "1")
+    _item(conn, "m", 1, "movie", f"{movies}/A/a.mkv")
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+    many = [
+        _movie(f"Film {n}", None, f"{movies}/F{n}/f.mkv")
+        for n in range(adopt_run.SKIPPED_LISTED + 7)
+    ]
+
+    summary = adopt_run.run(conn, FakePlex(movies={"1": many}), None, lambda *a: None)
+
+    assert len(summary["skipped"]) == adopt_run.SKIPPED_LISTED
+    assert summary["skipped_total"] == adopt_run.SKIPPED_LISTED + 7
+
+
+def test_plex_folders_unlike_the_chosen_root_are_mapped_so_their_files_are_adopted(conn, tmp_path):
+    local = tmp_path / "films"
+    local.mkdir()
+    _choose(conn, "1")
+    _item(conn, "m1", 1, "movie", "/plexside/films/Film (2020)/Film.mkv")
+    _item(conn, "m2", 1, "movie", "/plexside/films/Other (2021)/Other.mkv")
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": str(local)}])
+    plex = FakePlex(
+        movies={"1": [_movie("Film", 50, "/plexside/films/Film (2020)/Film.2020.720p.WEB-DL.mkv")]}
+    )
+
+    summary = adopt_run.run(conn, plex, None, lambda *a: None)
+
+    assert summary["movies"] == 1
+    path = conn.execute("SELECT path FROM engine_movies").fetchone()[0]
+    assert path == "Film (2020)"
+
+
+def test_a_failing_library_is_skipped_and_the_others_still_run(conn, folders):
+    movies, tv = folders
+    _choose(conn, "1", "2")
+    _item(conn, "m1", 1, "movie", f"{movies}/A/a.mkv")
+    _item(conn, "s1", 2, "season", f"{tv}/S/Season 01")
+    adopt_run.prepare(
+        conn,
+        [
+            {"plex_library": "1", "kind": "movie", "folder": movies},
+            {"plex_library": "2", "kind": "tv", "folder": tv},
+        ],
+    )
+
+    class Flaky(FakePlex):
+        def get_movie_items(self, library_id):
+            raise ConnectionError("down")
+
+    plex = Flaky(seasons={"2": [_season("Show", "k", 1, 7, 70, f"{tv}/Show/S01E01.mkv")]})
+    summary = adopt_run.run(conn, plex, FakeTmdb({70: _info(7, 70, "Show")}), lambda *a: None)
+
+    assert summary["series"] == 1
+    assert summary["skipped"][0]["title"] == "library 1"
+
+
+def test_run_does_not_scan_when_the_libraries_already_have_items(conn, folders, monkeypatch):
+    movies, _ = folders
+    _choose(conn, "1")
+    _item(conn, "m", 1, "movie", f"{movies}/A/a.mkv")
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+    monkeypatch.setattr(
+        "mediaman.domain.library.scanner.engine.ScanEngine",
+        lambda **kw: pytest.fail("scanned without need"),
+    )
+    adopt_run.run(conn, FakePlex(movies={"1": []}), None, lambda *a: None)
+
+
+def test_run_scans_first_when_a_chosen_library_has_no_items(conn, folders, monkeypatch):
+    movies, _ = folders
+    _choose(conn, "1")
+    calls = []
+
+    class Plex(FakePlex):
+        def get_libraries(self):
+            return [{"id": "1", "type": "movie", "title": "Films"}]
+
+    class FakeScan:
+        def __init__(self, **kw):
+            calls.append(kw)
+            self.conn = kw["conn"]
+
+        def sync_library(self):
+            _item(self.conn, "m", 1, "movie", f"{movies}/A/a.mkv")
+            return {}
+
+    monkeypatch.setattr("mediaman.domain.library.scanner.engine.ScanEngine", FakeScan)
+    seen = []
+    adopt_run.ensure_scanned(conn, Plex(), lambda *a: seen.append(a))
+
+    assert calls[0]["library_ids"] == ["1"] and calls[0]["library_types"] == {"1": "movie"}
+    assert [s["plex_library"] for s in adopt_run.suggest_libraries(conn)] == ["1"]
+    assert seen == [("sync", 0, 1), ("sync", 1, 1)]
