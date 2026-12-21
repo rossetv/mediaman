@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,6 +15,7 @@ from mediaman.domain.library.scanner import engine as engine_module
 from mediaman.domain.library.scanner._sync_library import MARKS_KEY
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.platform.db import init_db
+from mediaman.web.repository.watch_progress import save_progress
 from tests.helpers.plex_library import PlexLibraryReads
 
 T0 = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
@@ -30,7 +32,7 @@ _TABLES = (
 )
 
 
-def _movie(key, title=None, updated=OLD):
+def _movie(key, title=None, updated=OLD, tmdb_id=None):
     return {
         "plex_rating_key": key,
         "title": title or f"Film {key}",
@@ -40,6 +42,7 @@ def _movie(key, title=None, updated=OLD):
         "file_size_bytes": 10,
         "poster_path": "",
         "tracked_files": [{"path": f"/media/films/{key}.mkv", "size": 10}],
+        "tmdb_id": tmdb_id,
     }
 
 
@@ -128,7 +131,9 @@ def _ids(conn):
 
 
 def _unchanged():
-    return [_movie(key) for key in _MORE_FILMS], [_season(show, 1, 1) for show in _MORE_SHOWS]
+    # m6 and m7 are two copies of one film.
+    films = [_movie(key) for key in _MORE_FILMS] + [_movie(k, tmdb_id=77) for k in ("m6", "m7")]
+    return films, [_season(show, 1, 1) for show in _MORE_SHOWS]
 
 
 def _library_before():
@@ -155,7 +160,7 @@ def _change(plex, now):
         _season("C", 1, 2, added=now),  # a show added; show B removed
         _season("D", 1, 0),
     ]
-    plex.plays = {"m1": now, "A2": now}
+    plex.plays = {"m1": now, "A2": now, "m6": now}
 
 
 @pytest.fixture
@@ -185,7 +190,7 @@ def test_an_incremental_sync_stores_what_a_full_one_does(two_libraries):
     _sync(full, full_plex)
 
     assert _rows(incremental) == _rows(full)
-    assert not {"m5", "D"} & {key for page in plex.reads for key in page}
+    assert not {"m5", "m7", "D"} & {key for page in plex.reads for key in page}
 
 
 def test_what_plex_removed_is_gone_and_what_it_added_is_there_after_the_next_sync(
@@ -195,7 +200,7 @@ def test_what_plex_removed_is_gone_and_what_it_added_is_there_after_the_next_syn
 
     _sync(conn, plex)
 
-    more = {*_MORE_FILMS, *(f"{show}1" for show in _MORE_SHOWS)}
+    more = {*_MORE_FILMS, "m6", "m7", *(f"{show}1" for show in _MORE_SHOWS)}
     assert _ids(conn) == {"m1", "m2", "m4", "m5", "A1", "A2", "C1", "D1", *more}
     counts = dict(conn.execute("SELECT id, episode_count FROM media_items WHERE id LIKE 'A%'"))
     assert counts == {"A1": 3, "A2": 2}
@@ -239,7 +244,8 @@ def test_a_library_is_read_whole_again_a_week_after_it_last_was(synced, freezer)
     freezer.tick(timedelta(hours=1))
     _sync(conn, plex)
 
-    assert _read(plex) == {"m1", "m2", "m3", "m5", "A", "B", "D", *_MORE_FILMS, *_MORE_SHOWS}
+    everything = {"m1", "m2", "m3", "m5", "m6", "m7", "A", "B", "D", *_MORE_FILMS, *_MORE_SHOWS}
+    assert _read(plex) == everything
 
 
 def test_a_library_plex_holds_another_under_the_same_id_is_read_whole(synced, freezer):
@@ -248,7 +254,7 @@ def test_a_library_plex_holds_another_under_the_same_id_is_read_whole(synced, fr
 
     _sync(conn, plex, library_uuids={"1": "made-again"})
 
-    assert _read(plex) == {"m1", "m2", "m3", "m5", *_MORE_FILMS}
+    assert _read(plex) == {"m1", "m2", "m3", "m5", "m6", "m7", *_MORE_FILMS}
 
 
 def test_a_library_is_read_whole_when_plex_refuses_the_filter_on_changes(synced, freezer):
@@ -258,7 +264,8 @@ def test_a_library_is_read_whole_when_plex_refuses_the_filter_on_changes(synced,
 
     _sync(conn, plex)
 
-    assert _read(plex) == {"m1", "m2", "m3", "m5", "A", "B", "D", *_MORE_FILMS, *_MORE_SHOWS}
+    everything = {"m1", "m2", "m3", "m5", "m6", "m7", "A", "B", "D", *_MORE_FILMS, *_MORE_SHOWS}
+    assert _read(plex) == everything
 
 
 def _since(conn, library_id):
@@ -325,3 +332,67 @@ def test_an_episode_plex_dropped_without_dating_it_is_gone_after_the_next_sync(t
     _sync(conn, plex)
 
     assert conn.execute("SELECT episode_count FROM media_items WHERE id = 'A2'").fetchone()[0] == 2
+
+
+def _last_watched(conn, key):
+    row = conn.execute("SELECT last_watched_at FROM media_items WHERE id = ?", (key,)).fetchone()
+    return row[0]
+
+
+def test_a_film_played_in_mediaman_since_the_last_sync_is_watched_after_the_next(synced, freezer):
+    conn, plex = synced
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at, role)"
+        " VALUES ('aoife', '', '2026-01-01T00:00:00+00:00', 'viewer')"
+    )
+    freezer.tick(timedelta(minutes=10))
+    played = datetime.now(UTC)
+    save_progress(
+        conn,
+        username="aoife",
+        rating_key="m5",
+        media_item_id="m5",
+        show_rating_key=None,
+        position_s=6000.0,
+        duration_s=6000.0,
+        played_s=6000.0,
+        now=played,
+    )
+    freezer.tick(timedelta(minutes=10))
+
+    _sync(conn, plex)
+
+    assert _last_watched(conn, "m5") == played.isoformat()
+
+
+def test_a_film_part_watched_on_plex_since_the_last_sync_is_watched_after_the_next(synced, freezer):
+    conn, plex = synced
+    freezer.tick(timedelta(minutes=10))
+    played = datetime.now(UTC)
+    on_deck = SimpleNamespace(type="movie", ratingKey="m5", viewOffset=60_000, lastViewedAt=played)
+    plex.server = MagicMock(**{"library.sectionByID.return_value.onDeck.return_value": [on_deck]})
+    freezer.tick(timedelta(minutes=10))
+
+    _sync(conn, plex)
+
+    assert _last_watched(conn, "m5") == played.isoformat()
+
+
+def test_a_film_plex_did_not_give_when_asked_is_asked_for_again_next_time(synced, freezer):
+    conn, plex = synced
+    freezer.tick(timedelta(minutes=10))
+    plex.films = [_movie("m2", title="Recut", updated=datetime.now(UTC))] + [
+        f for f in plex.films if f["plex_rating_key"] != "m2"
+    ]
+    read_movies = plex.read_movies
+    plex.read_movies = lambda library_id, keys: [
+        m for m in read_movies(library_id, keys) if m["plex_rating_key"] != "m2"
+    ]
+    freezer.tick(timedelta(minutes=10))
+    _sync(conn, plex)
+    del plex.read_movies
+
+    freezer.tick(timedelta(hours=1))
+    _sync(conn, plex)
+
+    assert conn.execute("SELECT title FROM media_items WHERE id = 'm2'").fetchone()[0] == "Recut"

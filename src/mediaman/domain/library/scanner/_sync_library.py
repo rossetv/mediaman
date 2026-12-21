@@ -236,8 +236,9 @@ def _watches(item: Mapping[str, object], views: Mapping[str, datetime]) -> list[
 def store_library(engine: ScanEngine, read: LibraryRead, summary: dict[str, int]) -> set[str]:
     """Read and store the titles of *read*, a page at a time, each page committed.
 
-    Returns the keys to read again next run: of each film, or show, one of whose
-    titles failed to store. Plex's reads raise as the fetch does.
+    Returns the keys to read again next run: of each film, or show, that Plex did
+    not give when asked, or one of whose titles failed to store. Plex's reads raise
+    as the fetch does.
     """
     if not read.history_read:
         return set()
@@ -262,6 +263,8 @@ def store_library(engine: ScanEngine, read: LibraryRead, summary: dict[str, int]
             for item in items
         ]
         keys = [f.item["plex_rating_key"] for f in fetches]
+        given = {str(f.item.get("show_rating_key")) for f in fetches} if read.shows else set(keys)
+        failed.update(key for key in page if key not in given)
         read.listed.update(keys)
         engine._listed_keys.update(keys)
         credited = repository.last_credited_by_media_item(conn, keys)
