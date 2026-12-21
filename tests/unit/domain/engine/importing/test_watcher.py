@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
     DownloadClientError,
@@ -54,6 +54,7 @@ class _Client:
         self.reads = 0
         self.down = False
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
+        self.keep_days = 7
 
     def queue(self):
         self.reads += 1
@@ -65,7 +66,13 @@ class _Client:
         return self.finished
 
     def categories(self):
-        return [ClientCategory("mm-tv", self.dest)]
+        return [
+            ClientCategory("mm-tv", self.dest),
+            ClientCategory("mm-movies", "/downloads/.mediaman-incoming/mm-movies"),
+        ]
+
+    def keep_history_days(self):
+        return self.keep_days
 
     def remove(self, job):
         self.removed.append(job)
@@ -213,7 +220,6 @@ def test_a_finished_job_with_no_folder_holds_its_grab_instead_of_importing(
 def test_a_failed_download_blocklists_its_release_and_asks_for_the_next_one(
     conn, lib, client, imports, make
 ):
-    _, folder = lib
     gid = _grab(conn)
     _at(conn, gid, "queued")
     client.finished = [_job(status=JobStatus.FAILED, in_history=True, message="par failed")]
@@ -221,11 +227,53 @@ def test_a_failed_download_blocklists_its_release_and_asks_for_the_next_one(
     make(next_release=asked.append).poll()
     row = state.get_grab(conn, gid)
     assert row["state"] == "failed" and row["last_error"] == "par failed"
-    assert imports.calls == [] and client.removed == [] and folder.exists()
+    assert imports.calls == []
     assert [r[0] for r in conn.execute("SELECT release_title FROM engine_blocklist")] == [
         "Example.Movie"
     ]
     assert [(u.kind, u.title_id) for u in asked] == [("movie", row["title_id"])]
+
+
+def test_a_failed_download_loses_its_folder_and_its_history_entry(conn, lib, client, make):
+    _, folder = lib
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    failed = _job(
+        status=JobStatus.FAILED,
+        in_history=True,
+        message="par failed",
+        output_path=_done().output_path,
+    )
+    client.finished = [failed]
+    make().poll()
+    assert _state(conn, gid) == "failed"
+    assert not folder.exists() and client.removed == [failed]
+
+
+def test_a_failed_download_outside_its_category_keeps_its_folder_and_history_entry(
+    conn, lib, client, make
+):
+    _, folder = lib
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.dest = "/downloads/.mediaman-incoming/mm-tv/elsewhere"
+    client.finished = [
+        _job(status=JobStatus.FAILED, in_history=True, output_path=_done().output_path)
+    ]
+    make().poll()
+    assert _state(conn, gid) == "failed"
+    assert folder.exists() and client.removed == []
+
+
+@pytest.mark.parametrize("message", ["move FAILURE", "script FAILURE", "deleted GOOD"])
+def test_any_warning_holds_the_grab_where_the_admin_sees_it(conn, client, make, message):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_job(status=JobStatus.WARNING, in_history=True, message=message)]
+    make().poll()
+    assert _state(conn, gid) == "held"
+    assert failures.held_problems(conn) == (f"Example.Movie is held: {message}",)
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
 def test_a_warning_from_our_own_disk_holds_the_grab_without_blaming_the_release(
@@ -257,18 +305,99 @@ def test_a_job_missing_from_one_read_does_not_cancel_its_grab(conn, client, make
     assert _state(conn, gid) == "downloading"
 
 
-def test_a_job_the_client_keeps_lacking_was_deleted_by_hand_and_its_grab_is_cancelled(
-    conn, client, make
+def test_a_job_the_client_reports_deleted_by_hand_cancels_its_grab(conn, client, make):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_job(status=JobStatus.DELETED, in_history=True)]
+    make().poll()
+    assert _state(conn, gid) == "cancelled"
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("at", ["queued", "downloading"])
+def test_a_job_the_client_keeps_lacking_holds_its_grab_instead_of_grabbing_again(
+    conn, client, make, at
 ):
+    gid = _grab(conn)
+    _at(conn, gid, at)
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "held"
+    assert failures.held_problems(conn) == (f"Example.Movie is held: {watcher.MISSING}",)
+
+
+def test_a_grab_held_for_a_missing_job_goes_on_when_the_client_lists_it_again(conn, client, make):
     gid = _grab(conn)
     _at(conn, gid, "downloading")
     w = make()
     w.poll()
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
-    row = state.get_grab(conn, gid)
-    assert row["state"] == "cancelled"
-    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+    client.queued = [_job(status=JobStatus.QUEUED)]
+    w.poll()
+    assert _state(conn, gid) == "downloading"
+
+
+def _movie_folder(lib):
+    folder = lib[0] / ".mediaman-incoming" / "mm-movies" / "Example.Movie"
+    folder.mkdir(parents=True)
+    (folder / "Example.Movie.mkv").write_bytes(b"video")
+    return folder
+
+
+@pytest.mark.parametrize("at", ["queued", "downloading", "completed"])
+def test_a_job_gone_from_the_client_with_its_folder_on_disk_is_imported_from_there(
+    conn, lib, client, imports, make, at
+):
+    folder = _movie_folder(lib)
+    gid = _grab(conn)
+    _at(conn, gid, at)
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "completed"
+    assert [(j.tracking_id, p) for j, p in imports.calls] == [("trk-1", str(folder))]
+    _imported(imports)
+    w.poll()
+    assert not folder.exists() and client.removed == []
+
+
+def test_a_folder_found_on_disk_is_imported_again_after_an_import_that_raised(
+    conn, lib, client, imports, make
+):
+    _movie_folder(lib)
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    imports.futures[0].set_exception(OSError("disk busy"))
+    w.poll()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert len(imports.calls) == 2 and _state(conn, gid) == "completed"
+
+
+def test_a_missing_job_is_left_alone_while_the_client_categories_cannot_be_read(
+    conn, client, make, monkeypatch
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+
+    def down():
+        raise DownloadClientError("no answer")
+
+    monkeypatch.setattr(client, "categories", down)
+    w.poll()
+    assert _state(conn, gid) == "downloading"
 
 
 def test_a_finished_job_deleted_before_its_import_holds_the_grab(conn, client, imports, make):
@@ -279,6 +408,32 @@ def test_a_finished_job_deleted_before_its_import_holds_the_grab(conn, client, i
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
     assert _state(conn, gid) == "held" and imports.calls == []
+
+
+def test_a_finished_job_the_client_reports_deleted_by_hand_holds_the_grab(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    client.finished = [_job(status=JobStatus.DELETED, in_history=True)]
+    make().poll()
+    assert _state(conn, gid) == "held" and imports.calls == []
+
+
+def test_an_import_left_without_its_job_or_its_import_is_held_once_the_job_is_gone(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    state.set_grab_state(conn, gid, "importing", NOW)
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS - 1
+    w.poll()
+    assert _state(conn, gid) == "importing"
+    w.clock[0] += 1
+    w.poll()
+    assert _state(conn, gid) == "held" and failures.held_problems(conn)
 
 
 # --- after the import -------------------------------------------------------------
@@ -373,6 +528,20 @@ def test_a_send_that_lands_after_the_title_was_evicted_is_removed_not_imported(
     assert _state(conn, gid) == "cancelled"
     assert imports.calls == [] and not folder.exists()
     assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_an_evicted_titles_send_the_client_never_shows_is_failed_not_imported(
+    conn, lib, client, imports, make
+):
+    _movie_folder(lib)
+    gid = _grab(conn, at=EARLIER)
+    _evict(conn, gid)
+    client.queued = [_job(tracking="someone-elses")]
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "failed" and imports.calls == []
 
 
 def test_a_grab_left_importing_with_no_step_by_a_crash_is_handed_over_again(
@@ -690,6 +859,7 @@ def test_a_send_an_earlier_process_left_that_the_client_keeps_lacking_fails_as_o
     conn, client, make
 ):
     gid = _grab(conn, at=EARLIER)
+    client.queued = [_job(tracking="someone-elses")]
     w = make()
     w.poll()
     assert _state(conn, gid) == "sending"
@@ -698,6 +868,28 @@ def test_a_send_an_earlier_process_left_that_the_client_keeps_lacking_fails_as_o
     row = state.get_grab(conn, gid)
     assert row["state"] == "failed" and row["our_fault"] == 1
     assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_send_an_earlier_process_left_is_held_when_the_client_lists_nothing_at_all(
+    conn, client, make
+):
+    gid = _grab(conn, at=EARLIER)
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "held"
+
+
+def test_a_send_older_than_the_clients_history_is_held_not_failed(conn, client, make):
+    gid = _grab(conn, at=EARLIER)
+    client.queued = [_job(tracking="someone-elses")]
+    client.keep_days = 0
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "held"
 
 
 def test_a_send_still_waiting_in_this_process_is_never_failed_for_a_missing_job(conn, client, make):

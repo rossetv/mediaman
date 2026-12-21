@@ -34,6 +34,8 @@ class JobStatus(StrEnum):
     COMPLETED = "completed"
     WARNING = "warning"
     FAILED = "failed"
+    #: Deleted by hand in the client: the only proof that a person took the download away.
+    DELETED = "deleted"
 
 
 @dataclass(frozen=True)
@@ -54,8 +56,8 @@ class DownloadJob:
     output_path: str | None = None
     #: Why a job failed or warned. Empty when it did not.
     message: str = ""
-    #: A warning caused by our side (a full disk), not by the release, so the release
-    #: must not be blamed or blocklisted for it.
+    #: A warning caused by our side (a full disk, a failed post-processing script), not by
+    #: the release, so the release must not be blamed or blocklisted for it.
     our_fault: bool = False
 
     @property

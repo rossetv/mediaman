@@ -6,8 +6,9 @@
   next release recent searches found is grabbed at once, or a retry search queued.
 * Ours (no space, a move or permission error, a path mapping, an unmounted root folder): the
   grab is held with the reason and the admin is told; nothing is blocklisted or counted.
-* A job deleted by hand in the download client: the grab is cancelled; nothing is
-  blocklisted or counted.
+* A job the download client reports as deleted by hand: the grab is cancelled; nothing is
+  blocklisted or counted. A job that is merely gone from the client is no proof of that,
+  and its grab is held instead (importing.watcher).
 
 After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is grabbed in the
 failed one's place, the planner searches it only weekly, and its requesters are owed the
@@ -80,10 +81,16 @@ def hold(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bo
     counted. The admin is told when the hold begins or its reason changes, not again on each
     retry that ends the same way. False when the grab cannot be held from where it is."""
     row = state.get_grab(conn, grab_id)
-    if row is None or "held" not in state.GRAB_TRANSITIONS[row["state"]]:
+    if row is None:
+        return False
+    # A queued grab is held by way of the download it was about to start.
+    via = "downloading" if row["state"] == "queued" else None
+    if "held" not in state.GRAB_TRANSITIONS[via or row["state"]]:
         return False
     news = not (row["our_fault"] and row["last_error"] == reason)
     try:
+        if via is not None:
+            state.set_grab_state(conn, grab_id, via, now)
         state.set_grab_state(conn, grab_id, "held", now, error=reason, our_fault=True)
     except (ValueError, LookupError):
         return False  # moved on since it was read
@@ -93,7 +100,7 @@ def hold(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bo
 
 
 def job_deleted(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
-    """The grab's job was deleted by hand in the download client: cancel the grab, with nothing
+    """The download client reports the grab's job as deleted by hand: cancel the grab, with nothing
     blocklisted or counted, so what it was for is searched for again. False when the grab is
     past downloading (or finished), and then it is left as it is."""
     return state.cancel_grab(conn, grab_id, now, error=DELETED_BY_HAND)

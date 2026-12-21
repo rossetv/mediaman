@@ -4,14 +4,19 @@ Each round reads the client's queue and history, matches a job to its grab by th
 id it was added with, and moves the grab forward: queued, downloading, completed. A finished
 job goes to the injected import callable, and once its import is recorded and nothing was
 left for a person to look at, the folder and the client's history entry are removed. A failed
-download blocklists its release and grabs the next one (engine.failures). A job the client
-lacks on every read for ``VANISHED_SECONDS`` was deleted by hand: a grab not yet downloaded is
-cancelled, and a finished one not yet imported is held. The job of a title evicted
+download blocklists its release and grabs the next one (engine.failures), and its folder and
+history entry are removed. A job the client reports as deleted by hand cancels a grab not yet
+downloaded. A job the client merely lacks on every read for ``VANISHED_SECONDS`` is no proof
+of that (its history may have expired while the engine was off, or the client restarted
+empty): its folder is looked for under the client's category folders, and imported when
+found; otherwise the grab is held for the admin, and taken up again if the job comes back.
+The job of a title evicted
 meanwhile, a send that landed after the eviction among them, is removed with its folder and
 its grab cancelled, and so is the job of an import an eviction stopped.
 
 After a restart (engine.restart), a grab an earlier process left in ``sending`` is adopted
-when the client has its job, and failed as ours when the client keeps lacking it; the first
+when the client has its job, and handled as above when the client keeps lacking it, except
+that it is failed as ours when the client could not have dropped it (see _lost); the first
 round that reads the client hands over again the finished jobs of grabs that process
 imported without cleaning up after.
 
@@ -34,6 +39,7 @@ import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from datetime import UTC, datetime
+from pathlib import Path
 
 from mediaman.domain.engine import failures, restart, state
 from mediaman.domain.engine.clients.base import (
@@ -43,6 +49,7 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.grab.grabber import ANIME_CATEGORY, MOVIE_CATEGORY, TV_CATEGORY
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import ImportResult, Result
 from mediaman.domain.engine.library import store
@@ -65,6 +72,12 @@ RETRY_SECONDS = 5.0
 MAX_RETRY_SECONDS = 600.0
 #: Seconds between two runs of the tidy callable.
 TIDY_SECONDS = 3600.0
+
+#: Why a grab whose job the client no longer lists, and whose folder is not found, is held.
+#: A grab held for it is still followed, and goes on if the client lists its job again.
+MISSING = "the download client no longer lists the download and its folder was not found"
+#: Why a finished grab whose job and folder went before its import is held.
+REMOVED_BEFORE_IMPORT = "the download was removed from the download client before it was imported"
 
 # The grabs a round looks at, and the ones among them the client still has work on.
 _WATCHED = ("sending", "queued", "downloading", "completed", "importing")
@@ -123,9 +136,9 @@ class Watcher:
         self._run_tidy(conn)
         marks = ", ".join("?" for _ in _WATCHED)
         grabs = conn.execute(
-            "SELECT id, tracking_id, state, state_since FROM engine_grabs"
-            f" WHERE state IN ({marks}) ORDER BY id",
-            _WATCHED,
+            "SELECT id, tracking_id, state, state_since, kind, release_title FROM engine_grabs"
+            f" WHERE state IN ({marks}) OR (state = 'held' AND last_error = ?) ORDER BY id",
+            (*_WATCHED, MISSING),
         ).fetchall()
         busy = 0
         if grabs or not self._recovered:
@@ -251,24 +264,35 @@ class Watcher:
     ) -> str:
         """Move *grab* to where the client has it; returns the state it is in after."""
         tracking = grab["tracking_id"]
-        job = history.get(tracking)
-        if job is not None:
-            self._missing.pop(tracking, None)
-            return self._finished(conn, grab, job)
-        job = queue.get(tracking)
+        job = history.get(tracking) or queue.get(tracking)
         if job is None:
-            return self._lacking(conn, grab)
+            return self._lacking(conn, grab, queue, history)
         self._missing.pop(tracking, None)
+        if grab["state"] == "held" and self._move(conn, grab, "downloading") != "downloading":
+            # Held for a missing job that is back: it goes on from its download.
+            return self._state_of(conn, grab)
+        if job.in_history:
+            return self._finished(conn, grab, job)
         target = "downloading" if job.status is JobStatus.DOWNLOADING else "queued"
         return self._move(conn, grab, target, client_job_id=job.client_id)
 
-    def _lacking(self, conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
-        """The client has no job for *grab*. Once it has lacked it for ``VANISHED_SECONDS``,
-        it was deleted by hand: a grab not yet downloaded is cancelled (failed as ours when
-        an earlier process was still sending it), and a finished one waiting for its import
-        is held. One being sent here, or being imported, is left to its sender or importer."""
+    def _lacking(
+        self,
+        conn: sqlite3.Connection,
+        grab: sqlite3.Row,
+        queue: dict[str, DownloadJob],
+        history: dict[str, DownloadJob],
+        *,
+        evicted: bool = False,
+    ) -> str:
+        """The client has no job for *grab*. That is no proof the job was deleted by hand:
+        once it has lacked it for ``VANISHED_SECONDS``, its folder is looked for, and
+        imported when found. Otherwise the grab is held, but a send an earlier process left
+        that the client could not have dropped is failed as ours (_lost). One being sent
+        here, or being imported, is left to its sender or importer. The send of an *evicted*
+        title is failed as ours once the wait is over: nothing is wanted from it."""
         tracking, current = grab["tracking_id"], str(grab["state"])
-        if current == "importing" or tracking in self._pending:
+        if current == "held" or tracking in self._pending:
             return current
         if current == "sending" and not self._orphan(grab):
             return current
@@ -276,31 +300,106 @@ class Watcher:
         first = self._missing.setdefault(tracking, now)
         if now - first < VANISHED_SECONDS:
             return current
+        if evicted:
+            del self._missing[tracking]
+            restart.lost_send(conn, grab["id"], now=_iso(now))
+            return self._state_of(conn, grab)
+        try:
+            found = self._on_disk(grab)
+        except DownloadClientError as exc:
+            # Unknown, not absent: ask again next round.
+            logger.warning("download categories not read: %s", exc)
+            return current
         del self._missing[tracking]
-        at = _iso(now)
-        if current == "sending":
-            restart.lost_send(conn, grab["id"], now=at)
-        elif current == "completed":
-            failures.hold(
-                conn,
-                grab["id"],
-                "the download was removed from the download client before it was imported",
-                now=at,
-            )
-        else:
-            failures.job_deleted(conn, grab["id"], now=at)
-        return self._state_of(conn, grab)
+        if found is not None:
+            return self._import_from_disk(conn, grab, found)
+        if current == "sending" and self._lost(grab, now, queue, history):
+            restart.lost_send(conn, grab["id"], now=_iso(now))
+            return self._state_of(conn, grab)
+        if current in ("completed", "importing"):
+            return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+        return self._hold(conn, grab, MISSING)
+
+    def _lost(
+        self,
+        grab: sqlite3.Row,
+        now: float,
+        queue: dict[str, DownloadJob],
+        history: dict[str, DownloadJob],
+    ) -> bool:
+        """Whether the client never had the job of a send an earlier process left. Only when
+        the client's history reaches back past the send can it be trusted to list the job if
+        it had ever taken it, and only when the client lists jobs at all: one that answers
+        empty may be one that has just restarted."""
+        if not queue and not history:
+            return False
+        since = parse_iso_utc(grab["state_since"])
+        client = self._client_for()
+        if since is None or client is None:
+            return False
+        try:
+            days = client.keep_history_days()
+        except DownloadClientError as exc:
+            logger.warning("the download client's history length not read: %s", exc)
+            return False
+        return now - since.timestamp() < days * 86400
+
+    def _on_disk(self, grab: sqlite3.Row) -> DownloadJob | None:
+        """A job for *grab* built from its finished folder, found under one of its category
+        folders by the name the release was sent with; None when there is none. Raises
+        DownloadClientError when the client's categories cannot be read."""
+        name = str(grab["release_title"] or "")
+        if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
+            return None
+        client = self._client_for()
+        if client is None:
+            return None
+        wanted = (MOVIE_CATEGORY,) if grab["kind"] == "movie" else (TV_CATEGORY, ANIME_CATEGORY)
+        for category in client.categories():
+            if category.name not in wanted or not category.dest_dir.strip():
+                continue
+            # NZBGet names a finished job's folder after the NZB; one still downloading has a
+            # ".#<id>" ending, so an exact name is a finished download.
+            path = f"{category.dest_dir.rstrip('/')}/{name}"
+            try:
+                local = Path(self._mapper.map(path))
+            except ValueError:
+                continue
+            if local.is_dir() and not local.is_symlink():
+                return DownloadJob(
+                    client_id="", tracking_id=grab["tracking_id"], name=name,
+                    status=JobStatus.COMPLETED, category=category.name, total_bytes=0,
+                    remaining_bytes=0, in_history=True, output_path=path,
+                )  # fmt: skip
+        return None
+
+    def _import_from_disk(
+        self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob
+    ) -> str:
+        after = self._move(conn, grab, "completed")
+        if after in ("completed", "importing") and self._may_import(grab["tracking_id"]):
+            return self._import(conn, grab, job, after)
+        return after
 
     def _finished(self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob) -> str:
         if job.status is JobStatus.FAILED:
             reason = job.message or "the download failed"
-            failures.release_failed(
+            failed = failures.release_failed(
                 conn, grab["id"], reason, now=_iso(self._clock()), next_release=self._next_release
             )
+            if failed is not None:
+                self._remove(job, "a failed download", failed=True)
             return self._state_of(conn, grab)
         if job.status is JobStatus.WARNING:
-            reason = job.message or "the download finished with a warning"
-            return self._move(conn, grab, "held", error=reason, our_fault=job.our_fault)
+            return self._hold(conn, grab, job.message or "the download finished with a warning")
+        if job.status is JobStatus.DELETED:
+            if failures.job_deleted(conn, grab["id"], now=_iso(self._clock())):
+                return "cancelled"
+            if grab["state"] == "completed" or (
+                grab["state"] == "importing" and grab["tracking_id"] not in self._pending
+            ):
+                return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+            return self._state_of(conn, grab)
         if job.status is not JobStatus.COMPLETED:
             return str(grab["state"])
         after = self._move(conn, grab, "completed", client_job_id=job.client_id)
@@ -329,7 +428,7 @@ class Watcher:
         job's folder. A grab still being sent is left until the client has its job."""
         job = history.get(grab["tracking_id"]) or queue.get(grab["tracking_id"])
         if job is None and grab["state"] == "sending":
-            return self._lacking(conn, grab)
+            return self._lacking(conn, grab, queue, history, evicted=True)
         after = str(grab["state"])
         if "cancelled" not in state.GRAB_TRANSITIONS[after]:
             # A grab being sent is cancelled by way of a hold.
@@ -432,7 +531,7 @@ class Watcher:
                 continue
             self._failed.pop(tracking, None)
             result = future.result()
-            if not job.client_id:
+            if not job.client_id and job.output_path is None:
                 self._after_stand_in(tracking, result)
             elif result.folder_removable:
                 self._remove(job, "an imported download")
@@ -460,8 +559,10 @@ class Watcher:
             return
         self._clean_up_after(job)
 
-    def _remove(self, job: DownloadJob, what: str) -> None:
-        """Remove the job from the client with its folder, by cleanup.remove_job."""
+    def _remove(self, job: DownloadJob, what: str, *, failed: bool = False) -> None:
+        """Remove the job from the client with its folder, by cleanup.remove_job; a *failed*
+        one (its release blocklisted) by cleanup.remove_failed_folder, and one found on disk
+        and not in the client loses only its folder."""
         client = self._client_for()
         if client is None:
             return
@@ -470,7 +571,27 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download categories not read: %s", exc)
             return
-        done = cleanup.remove_job(client, job, category_root=root, mapper=self._mapper)
+        if failed or not job.client_id:
+            if job.output_path is None:
+                done = cleanup.Cleaned(cleanup.Outcome.ALREADY_GONE)
+            elif root is None:
+                done = cleanup.Cleaned(cleanup.Outcome.REFUSED, f"no folder for {job.category}")
+            elif failed:
+                done = cleanup.remove_failed_folder(
+                    job.output_path, category_root=root, mapper=self._mapper, blocklisted=True
+                )
+            else:
+                done = cleanup.remove_job_folder(
+                    job.output_path, category_root=root, mapper=self._mapper
+                )
+            # The history entry says where the folder was: it goes only once the folder has.
+            if job.client_id and done.outcome in (
+                cleanup.Outcome.REMOVED,
+                cleanup.Outcome.ALREADY_GONE,
+            ):
+                done = cleanup.remove_history(client, job, recorded=True)
+        else:
+            done = cleanup.remove_job(client, job, category_root=root, mapper=self._mapper)
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
             logger.warning("the job of %s was kept: %s", what, done.detail)
 

@@ -204,6 +204,19 @@ def test_a_fault_of_ours_holds_without_blocklist_or_count_and_tells_once(conn, s
     assert failures.held_problems(conn) == (f"{RELEASE} is held: the disk is full",)
 
 
+def test_a_queued_grab_can_be_held(conn, show):
+    series, eps = show
+    gid = state.begin_grab(
+        conn, tracking_id="trk-queued", kind="tv", title_id=series, release_title=RELEASE,
+        origin="press", now=NOW, episode_ids=[eps[(1, 1)]],
+    )  # fmt: skip
+    state.set_grab_state(conn, gid, "queued", NOW)
+
+    assert failures.hold(conn, gid, "the script failed", now=NOW)
+
+    assert failures.held_problems(conn) == (f"{RELEASE} is held: the script failed",)
+
+
 def test_a_job_deleted_by_hand_is_cancelled_with_no_blocklist_or_count(conn, show):
     series, eps = show
     gid = _grab(conn, series, [eps[(1, 1)]])
