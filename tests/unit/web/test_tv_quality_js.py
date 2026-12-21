@@ -60,6 +60,7 @@ def test_a_film_with_no_tracks_to_choose_still_offers_its_quality() -> None:
         ("original", ["Playing 720p \u00b7 4 Mbps for now: connection too slow"]),
         # An Original that did not play keeps its reason, and a hand-picked quality or an old server says nothing new.
         ("originalFailed", []),
+        ("originalFailedSlow", []),
         ("picked", []),
         ("old", []),
     ],
@@ -72,5 +73,5 @@ def test_a_stepped_play_says_what_it_plays_now_on_its_own_row_only(how, now) -> 
     out = json.loads(result.stdout)
     assert out["now"] == now
     assert len(out["rows"]) == 7
-    if how == "originalFailed":
+    if how in ("originalFailed", "originalFailedSlow"):
         assert "Can\u2019t level its sound" in out["rows"][0]

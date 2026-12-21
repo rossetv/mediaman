@@ -1313,6 +1313,7 @@ const PLAYER = {
     const more = how === 'auto' ? { quality: 'auto', adapt: adapt('auto', '1080p-5000') }
       : how === 'original' ? { quality: 'original', copied: null, adapt: adapt('original', 'medium') }
       : how === 'originalFailed' ? { quality: 'original', copied: null, original_why: 'cannot_level', adapt: adapt('original', 'original') }
+      : how === 'originalFailedSlow' ? { quality: 'original', copied: null, original_why: 'cannot_level', adapt: adapt('original', 'medium') }
       : how === 'picked' ? { quality: 'best', adapt: null }
       : { quality: 'auto' };
     const t = await inApp(more);

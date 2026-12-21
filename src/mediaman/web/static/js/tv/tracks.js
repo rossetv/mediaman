@@ -200,7 +200,7 @@
       if (on && plays && q[0] === 'auto' && adapt.from === 'auto') {
         side = 'Playing ' + plays + ' now';
         now = true;
-      } else if (on && plays && q[0] === 'original' && adapt.from === 'original') {
+      } else if (on && plays && q[0] === 'original' && adapt.from === 'original' && !(play.copied === null && play.original_why)) {
         side = 'Playing ' + plays + ' for now: connection too slow';
         now = true;
       }

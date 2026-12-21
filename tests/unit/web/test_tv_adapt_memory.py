@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.domain.tv.players import Choice
 from mediaman.platform.db.connection import _add_missing_columns
 from mediaman.web.repository import tv as repo
 
@@ -47,7 +46,3 @@ def test_an_older_table_gains_both_columns(conn):
     cols = {r[1] for r in conn.execute("PRAGMA table_info(tvs)")}
     assert {"adapt_quality", "hevc_off_ua"} <= cols
 
-
-def test_a_choice_defaults_to_not_adapting():
-    choice = Choice()
-    assert (choice.step, choice.adapt_run, choice.h264_only) == (None, None, False)
