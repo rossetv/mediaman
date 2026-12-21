@@ -8,7 +8,8 @@ only under ``all``, and an episode as ``refresh_episodes`` monitors a new one.
 
 It is safe to run again: a title the engine already tracks, by TMDB id, is left as it is.
 A title is adopted whole or not at all. One that cannot be (no TMDB id, no file under the root
-folder, TMDB unreachable) is reported in the summary, never raised. So is each file Plex holds
+folder or none on disk where its Plex path maps to, TMDB unreachable) is reported in the
+summary, never raised. So is each file Plex holds
 that could not be attached, and the engine episode it would have filled is left unmonitored: it
 is in the library, so the engine must not fetch it again.
 
@@ -20,6 +21,7 @@ episode that aired then, or to none.
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -148,16 +150,31 @@ def _by_show(seasons: Iterable[PlexSeasonItem]) -> list[tuple[str, list[PlexSeas
     return [(group[0]["show_title"], group) for group in shows.values()]
 
 
-def _under_root(root: str, mapper: PathMapper, path: str) -> list[str] | None:
-    """The parts of *path* below *root*, or None when it is not below it."""
+def _on_disk(path: str) -> bool:
+    return os.path.isfile(path)
+
+
+def _below_root(root: str, mapper: PathMapper, path: str) -> list[str] | str:
+    """The parts of *path* below *root*, as mediaman sees it, or why the file cannot be used.
+
+    A file is used only where mediaman finds it on disk: a path mapped wrongly would otherwise
+    point the title at a file that is not there.
+    """
     try:
         mine = posixpath.normpath(mapper.map(posixpath.normpath(path)))
     except ValueError:
-        return None
+        return "is outside the root folder"
+    if not mine.startswith("/"):
+        return "is at a path mediaman cannot open, such as a Windows one"
     below = root.rstrip("/") + "/"
     if not mine.startswith(below):
-        return None
-    return [p for p in mine[len(below) :].split("/") if p]
+        return "is outside the root folder"
+    parts = [p for p in mine[len(below) :].split("/") if p]
+    if len(parts) < 2:
+        return "is loose in the root folder"
+    if not _on_disk(mine):
+        return f"is not on disk at {mine}"
+    return parts
 
 
 def _file_fields(path: str, size: int, kind: str) -> dict[str, Any]:
@@ -264,13 +281,13 @@ def _movie(
     dropped: list[Skipped] = []
     for tracked in item["tracked_files"]:
         path, size = tracked["path"], tracked["size"]
-        parts = _under_root(root["path"], mapper, path)
-        if parts is not None and len(parts) >= 2:
-            found.append((path, size, parts))
+        parts = _below_root(root["path"], mapper, path)
+        if isinstance(parts, str):
+            dropped.append(Skipped(f"{title}: {path}", f"file {parts}"))
         else:
-            where = "is outside the root folder" if parts is None else "is loose in the root folder"
-            dropped.append(Skipped(f"{title}: {path}", f"file {where}"))
+            found.append((path, size, parts))
     if not found:
+        skipped.extend(dropped)
         return "no file in a folder of its own under the root folder"
     path, size, parts = max(found, key=lambda f: f[1])
     dropped.extend(
@@ -298,16 +315,16 @@ def _movie(
             original_language=info.original_language if info else None,
             plex_library_id=lib["plex_library_id"],
             root_folder_id=root["id"],
-            path=parts[0],
+            # The folder the file is in: under a library sorted into subfolders, such as
+            # Action/Film (2020), the subfolder is not the film's own.
+            path="/".join(parts[:-1]),
             monitored=int(lib["monitor_new"] == "all"),
         )
         if info is not None:
             store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
             for alt in info.alt_titles:
                 store.add_alias(conn, "movie", movie_id, alt.title, "tmdb", alt.season_number)
-        store.add_movie_file(
-            conn, movie_id, "/".join(parts[1:]), now, **_file_fields(path, size, "movie")
-        )
+        store.add_movie_file(conn, movie_id, parts[-1], now, **_file_fields(path, size, "movie"))
     skipped.extend(dropped)
     return Adopted(item["title"], "movie", 1)
 
@@ -347,14 +364,9 @@ def _series(
                 episode["number"],
                 _day(cast("Mapping[str, Any]", episode).get("air_date")),
             )
-            parts = _under_root(root["path"], mapper, path)
-            if parts is None or len(parts) < 2 or episode["number"] is None:
-                if parts is None:
-                    why = "is outside the root folder"
-                elif len(parts) < 2:
-                    why = "is loose in the root folder"
-                else:
-                    why = "has no episode number"
+            parts = _below_root(root["path"], mapper, path)
+            if isinstance(parts, str) or episode["number"] is None:
+                why = parts if isinstance(parts, str) else "has no episode number"
                 loose.setdefault(path, (why, []))[1].append(place)
                 continue
             held.setdefault(path, (sizes.get(path, 0), parts, []))[2].append(place)

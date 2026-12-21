@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import adopt_plex, config_store
 from mediaman.domain.engine.adopt_plex import adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import below_cutoff
@@ -121,6 +121,14 @@ EP1 = "/media/tv/Example Show/Season 01/Example.Show.S01E01.720p.WEB-DL.mkv"
 EP2 = "/media/tv/Example Show/Season 01/Example.Show.S01E02.1080p.BluRay.mkv"
 
 
+@pytest.fixture(autouse=True)
+def files_on_disk(monkeypatch):
+    """Plex's made-up paths count as on disk; a test that checks the disk puts the check back."""
+    real = adopt_plex._on_disk
+    monkeypatch.setattr(adopt_plex, "_on_disk", lambda path: True)
+    return lambda: monkeypatch.setattr(adopt_plex, "_on_disk", real)
+
+
 @pytest.fixture
 def libs(conn):
     def make(monitor_new="all", library="1", kind="movie", root="/media/movies", profile=None):
@@ -190,8 +198,75 @@ def test_a_movie_whose_files_lie_outside_the_root_folder_is_skipped_not_added(co
     elsewhere = _movie(path="/other/Example Film (2020)/Example.Film.mkv")
     summary = adopt_from_plex(conn, FakePlex(movies=[elsewhere]), None, now=NOW)
 
-    assert summary.adopted == [] and len(summary.skipped) == 1
+    assert summary.adopted == []
+    assert "Example Film" in [s.title for s in summary.skipped]
     assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+
+
+def test_a_movie_whose_file_is_not_on_disk_is_skipped_saying_where_it_was_looked_for(
+    conn, libs, tmp_path, files_on_disk
+):
+    files_on_disk()
+    libs(root=str(tmp_path))
+    missing = f"{tmp_path}/Example Film (2020)/Example.Film.mkv"
+    summary = adopt_from_plex(conn, FakePlex(movies=[_movie(path=missing)]), None, now=NOW)
+
+    assert summary.adopted == []
+    assert {s.title: s.reason for s in summary.skipped}[f"Example Film: {missing}"] == (
+        f"file is not on disk at {missing}"
+    )
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+
+
+def test_a_movie_found_on_disk_is_adopted(conn, libs, tmp_path, files_on_disk):
+    files_on_disk()
+    libs(root=str(tmp_path))
+    there = tmp_path / "Example Film (2020)" / "Example.Film.mkv"
+    there.parent.mkdir()
+    there.write_bytes(b"x")
+    summary = adopt_from_plex(conn, FakePlex(movies=[_movie(path=str(there))]), None, now=NOW)
+    assert len(summary.adopted) == 1
+
+
+def test_a_movie_in_a_subfolder_of_the_library_gets_its_own_folder_not_the_subfolder(conn, libs):
+    libs()
+    films = [
+        _movie(path="/media/movies/Action/Example Film (2020)/Example.Film.mkv"),
+        _movie("Other Film", 51, "/media/movies/Action/Other Film (2021)/Other.Film.mkv"),
+    ]
+    adopt_from_plex(conn, FakePlex(movies=films), None, now=NOW)
+
+    rows = conn.execute("SELECT id, path, file_id FROM engine_movies ORDER BY tmdb_id").fetchall()
+    assert [r["path"] for r in rows] == ["Action/Example Film (2020)", "Action/Other Film (2021)"]
+    assert [store.get_movie_file(conn, r["file_id"])["relative_path"] for r in rows] == [
+        "Example.Film.mkv",
+        "Other.Film.mkv",
+    ]
+
+
+def test_a_file_at_a_windows_path_is_skipped_with_the_reason(conn, libs):
+    libs()
+    windows = "D:\\Films\\Example Film (2020)\\Example.Film.mkv"
+    summary = adopt_from_plex(conn, FakePlex(movies=[_movie(path=windows)]), None, now=NOW)
+
+    assert summary.adopted == []
+    assert "Windows" in {s.title: s.reason for s in summary.skipped}[f"Example Film: {windows}"]
+
+
+def test_a_show_whose_files_are_not_on_disk_is_skipped_and_nothing_of_it_written(
+    conn, libs, tmp_path, files_on_disk
+):
+    files_on_disk()
+    libs(library="2", kind="tv", root=str(tmp_path))
+    ep = f"{tmp_path}/Example Show/Season 01/Example.Show.S01E01.mkv"
+    tmdb = FakeTmdb(series=_info())
+    summary = adopt_from_plex(conn, FakePlex(seasons=[_season(1, [(1, ep)])]), tmdb, now=NOW)
+
+    assert summary.adopted == []
+    assert {s.title: s.reason for s in summary.skipped}[f"Example Show: {ep}"] == (
+        f"file is not on disk at {ep}"
+    )
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
 
 
 def test_the_path_mapper_translates_plex_paths_to_the_engine_root(conn, libs):
