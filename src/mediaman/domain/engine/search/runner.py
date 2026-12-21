@@ -6,6 +6,12 @@ search for at most ``DEADLINE_S``; whatever has not answered by then is dropped.
 what came back, ranks what it would take, keeps every release it saw for ``CANDIDATES_KEPT``
 and grabs the set that covers the most wanted episodes. The threads are built by ``start``.
 
+A press is meant to reach the download client within about 30 s: ``DEADLINE_S`` searching, then
+no new grab starts once ``GRAB_BUDGET_S`` has gone on grabbing, and each fetch has its own
+budget (``FETCH_BUDGET_S``). What a press leaves ungrabbed is found by a later search. A query
+counts against an indexer's daily budget only once it is sent; one that never started by the
+deadline is logged and not counted.
+
 An indexer's health is settled once per search from all its answers, so one slow indexer is
 counted as failing once, not once per query. Searches nobody pressed for leave
 ``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for. A
@@ -17,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
@@ -43,6 +50,7 @@ from mediaman.domain.engine.decide.types import (
     Candidate,
     Episode,
     Reason,
+    Refusal,
     TitleContext,
     Unit,
     Verdict,
@@ -58,13 +66,14 @@ from mediaman.domain.engine.indexers.search import (
     search_all,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.search.context import NoProfile, load_context, unit_for
+from mediaman.domain.engine.search.context import NoProfile, aired_ids, load_context, unit_for
 from mediaman.domain.engine.search.queries import (
     episode_queries,
     movie_query,
     searched_episodes,
     season_queries,
 )
+from mediaman.domain.engine.search.space import free_bytes_for
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 
@@ -75,12 +84,20 @@ DEADLINE_S = 10.0
 CANDIDATES_KEPT = timedelta(hours=6)
 #: The share of an indexer's daily query limit searches nobody pressed for may use.
 AUTOMATIC_SHARE = 0.8
-#: Searches run side by side; queries of one search all run at once, up to this many.
+#: A press starts no new grab once it has been grabbing this long; see ``FETCH_BUDGET_S``.
+GRAB_BUDGET_S = 6.0
+#: Searches run side by side, and the queries of one search all at once, up to this many; the
+#: queries come most useful first, and those past it are left out and logged.
 JOB_WORKERS = 2
-QUERY_WORKERS = 32
+MAX_QUERIES = 32
+#: Enough for every job's queries at once, with room for the looks that grab nothing.
+QUERY_WORKERS = JOB_WORKERS * MAX_QUERIES + 16
 #: Rejections that say a release is not for this title, season or episode at all.
 _NOT_THIS_TITLE = frozenset(
     {Reason.UNPARSED, Reason.WRONG_TITLE, Reason.NO_EPISODE, Reason.WRONG_SEASON}
+)
+_NOT_AIRED = Refusal(
+    RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
 #: The grab origin of a search's reason; one replacing a file is stored as an upgrade.
 _ORIGINS = {"press": "press", "retry": "retry"}
@@ -130,12 +147,13 @@ class SearchRunner:
     # --- Searches that grab -----------------------------------------------
 
     def press(self, unit: Unit, *, requested_by: int | None = None) -> int:
-        """Queue a search a person asked for, start it at once and return its job id."""
+        """Queue a search a person asked for, start that search at once and return its job id;
+        a search left waiting from before does not go ahead of it."""
         job_id = search_state.enqueue(
             self._connect(), unit, "press", self._clock().isoformat(), requested_by=requested_by
         )
         if self._jobs is not None:
-            self._jobs.submit(self.run_next)
+            self._jobs.submit(self.run_job, job_id)
         return job_id
 
     def run_next(self) -> str | None:
@@ -144,8 +162,17 @@ class SearchRunner:
         conn = self._connect()
         now = self._clock()
         job = search_state.claim_next(conn, now.isoformat())
-        if job is None:
-            return None
+        return None if job is None else self._execute(conn, job, now)
+
+    def run_job(self, job_id: int) -> str | None:
+        """Run the search *job_id* and return how it ended; None when it no longer waits,
+        because another thread took it or it was closed."""
+        conn = self._connect()
+        now = self._clock()
+        job = _claim(conn, job_id, now.isoformat())
+        return None if job is None else self._execute(conn, job, now)
+
+    def _execute(self, conn: sqlite3.Connection, job: sqlite3.Row, now: datetime) -> str:
         outcome = "error"
         try:
             outcome = self._run(conn, job, now)
@@ -163,17 +190,21 @@ class SearchRunner:
             return "unknown_title"
         except NoProfile:
             return "no_profile"
+        aired = aired_ids(conn, unit, now)
         if unit.kind == "movie":
+            if unit.title_id not in ctx.wanted:
+                # A job run by its id skips claim_next's check that it is still wanted.
+                return search_state.EVICTED if ctx.evicted else search_state.NOT_WANTED
             requests = [movie_query(ctx)]
         else:
-            episodes = searched_episodes(ctx)
+            episodes = searched_episodes(ctx, aired)
             if not episodes:
                 return "nothing_wanted"
             requests = episode_queries(ctx, episodes)
         found = self._search(requests, pressed=job["reason"] == "press")
         if not found.answered:
             return "unavailable"
-        verdicts = self._judge(conn, found.hits, ctx)
+        verdicts = self._judge(conn, found.hits, ctx, aired)
         ranked = rank((v.candidate for v in verdicts if v.accepted), ctx, now=now)
         self._record(conn, job["id"], verdicts, ranked, now)
         if not verdicts:
@@ -188,10 +219,12 @@ class SearchRunner:
     def _grab(
         self, ranked: list[Candidate], ctx: TitleContext, reason: str, requested_by: int | None
     ) -> str:
-        """Grab the best set; a pick that is gone or refused gives way to the next best for
-        what it held."""
+        """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
+        the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``."""
         origin = _ORIGINS.get(reason, "backlog")
+        ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
+        unavailable = False
         covered: set[int] = set()
         left = list(ranked)
         while True:
@@ -200,6 +233,9 @@ class SearchRunner:
                 break
             left = [c for c in left if not any(c is p for p in picks)]
             for pick in picks:
+                if ends is not None and self._clock() >= ends:
+                    logger.info("the press ran out of time; a later search takes %s", pick.name)
+                    return "grabbed" if grabbed else "out_of_time"
                 slots = _slots(pick, ctx)
                 try:
                     self._grabber.grab(
@@ -216,10 +252,13 @@ class SearchRunner:
                     return "grabbed" if grabbed else "grab_evicted"
                 except EngineUnavailable as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
-                    return "grabbed" if grabbed else "unavailable"
+                    unavailable = True
+                    continue
                 grabbed += 1
                 covered.update(slots)
-        return "grabbed" if grabbed else "grab_failed"
+        if grabbed:
+            return "grabbed"
+        return "unavailable" if unavailable else "grab_failed"
 
     # --- Searches that only look --------------------------------------------
 
@@ -232,6 +271,7 @@ class SearchRunner:
         if episode is not None and season is None:
             raise ValueError("an episode needs its season")
         conn, now, ctx = self._looking(key, season)
+        aired = aired_ids(conn, ctx.unit, now)
         episodes = [e for e in ctx.episodes if season is None or e.season == season]
         if episode is not None:
             episodes = [e for e in episodes if e.number == episode]
@@ -247,7 +287,7 @@ class SearchRunner:
             return ()
         verdicts = [
             v
-            for v in self._judge(conn, self._answered(requests).hits, ctx)
+            for v in self._judge(conn, self._answered(requests).hits, ctx, aired)
             if not any(r.reason in _NOT_THIS_TITLE for r in v.rejections)
             and (episode is None or episodes[0].id in v.candidate.episode_ids)
         ]
@@ -264,17 +304,20 @@ class SearchRunner:
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         """Whether a search finds a release the engine would take for it, evicted or not, and
         with or without its file still there."""
-        conn, _now, ctx = self._looking(key, season)
+        conn, now, ctx = self._looking(key, season)
+        aired = aired_ids(conn, ctx.unit, now)
         if ctx.unit.kind == "movie":
             requests = [movie_query(ctx)]
         else:
-            aired = [e for e in ctx.episodes if e.aired and (season is None or e.season == season)]
-            requests = season_queries(ctx, aired)
+            searched = [
+                e for e in ctx.episodes if e.id in aired and (season is None or e.season == season)
+            ]
+            requests = season_queries(ctx, searched)
         if not requests:
             return False
         return any(
             all(r.kind is RejectionKind.EXISTING_FILE for r in v.rejections)
-            for v in self._judge(conn, self._answered(requests).hits, ctx)
+            for v in self._judge(conn, self._answered(requests).hits, ctx, aired)
         )
 
     def _looking(
@@ -340,33 +383,44 @@ class SearchRunner:
         pool = self._queries
         if pool is None:
             raise EngineUnavailable("the search runner is not started")
-        futures = []
-        for request in requests:  # in order, so a thin budget goes to the season query
-            slots = [s for s in self._indexers if self._may_ask(s, pressed=pressed)]
-            if slots:
-                futures.append(
-                    pool.submit(
-                        search_all,
-                        slots,
-                        request,
-                        deadline_s=self._deadline_s,
-                        per_indexer_s=self._per_indexer_s,
-                    )
-                )
+        if len(requests) > MAX_QUERIES:
+            logger.warning("%d queries left out of a search", len(requests) - MAX_QUERIES)
+            requests = requests[:MAX_QUERIES]
+        ends = time.monotonic() + self._deadline_s
+        futures = [pool.submit(self._ask, r, ends, pressed=pressed) for r in requests]
         done, late = wait(futures, timeout=self._deadline_s)
-        for future in late:
-            future.cancel()
+        unasked = sum(future.cancel() for future in late)
         results: list[SearchResult] = []
         for future in done:
             try:
-                results.append(future.result())
+                result = future.result()
             except Exception:
                 logger.exception("an indexer search failed")
+                continue
+            if result is None:
+                unasked += 1
+            else:
+                results.append(result)
+        if unasked:
+            logger.warning("%d of %d queries were not sent by the deadline", unasked, len(requests))
         outcomes = [o for r in results for o in r.outcomes]
         self._settle(outcomes)
         return _Found(
             hits=[h for r in results for h in r.hits],
             answered=any(o.status == "ok" for o in outcomes),
+        )
+
+    def _ask(self, request: SearchRequest, ends: float, *, pressed: bool) -> SearchResult | None:
+        """One query on every indexer that may be asked, counted as it is sent, in what is left
+        of the search's time; None when none is left."""
+        left = ends - time.monotonic()
+        if left <= 0:
+            return None
+        slots = [s for s in self._indexers if self._may_ask(s, pressed=pressed)]
+        if not slots:
+            return SearchResult()
+        return search_all(
+            slots, request, deadline_s=left, per_indexer_s=min(self._per_indexer_s, left)
         )
 
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
@@ -406,11 +460,21 @@ class SearchRunner:
     # --- Judging and keeping ------------------------------------------------
 
     def _judge(
-        self, conn: sqlite3.Connection, hits: list[SearchHit], ctx: TitleContext
+        self,
+        conn: sqlite3.Connection,
+        hits: list[SearchHit],
+        ctx: TitleContext,
+        aired: frozenset[int],
     ) -> list[Verdict]:
-        """A verdict on each release, once however many queries found it."""
+        """A verdict on each release, once however many queries found it. One with no guid is
+        left out: it could be told apart from no other, nor blocklisted. A release that is not a
+        season pack is refused while an episode it holds has not aired."""
+        free = free_bytes_for(conn, ctx.unit)
         verdicts: dict[tuple[int, str], Verdict] = {}
         for hit in hits:
+            if not hit.item.guid:
+                logger.debug("a release from indexer %s has no guid", hit.indexer_id)
+                continue
             candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
             if _key(candidate) in verdicts:
                 continue
@@ -422,9 +486,14 @@ class SearchRunner:
                 indexer_id=candidate.indexer_id,
                 published_at=candidate.published_at,
             )
-            verdicts[_key(candidate)] = evaluate(
-                candidate, ctx, blocklisted=blocklisted, free_bytes=None
-            )
+            verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
+            if (
+                ctx.unit.kind == "tv"
+                and not candidate.season_pack
+                and not aired.issuperset(candidate.episode_ids)
+            ):
+                verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
+            verdicts[_key(candidate)] = verdict
         return list(verdicts.values())
 
     def _record(
@@ -463,6 +532,22 @@ class SearchRunner:
             ],
             (now + CANDIDATES_KEPT).isoformat(),
         )
+
+
+def _claim(conn: sqlite3.Connection, job_id: int, now: str) -> sqlite3.Row | None:
+    """Start the search *job_id* if it still waits, and return its row; None if it does not."""
+    with state.own_transaction(conn):
+        started = conn.execute(
+            "UPDATE engine_search_jobs SET started_at = ? WHERE id = ?"
+            " AND started_at IS NULL AND finished_at IS NULL",
+            (now, job_id),
+        ).rowcount
+        if started != 1:
+            return None
+        row: sqlite3.Row | None = conn.execute(
+            "SELECT * FROM engine_search_jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+    return row
 
 
 def _key(c: Candidate) -> tuple[int, str]:

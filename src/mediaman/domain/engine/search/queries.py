@@ -2,31 +2,36 @@
 
 A movie is searched by its ids. Each season of a show is searched by its ids too: one query
 for the season when two or more of its episodes are searched for, so season packs come back,
-and one query for each of those episodes. An anime is also searched by its name, and by each
-episode's absolute number, since anime posts are often named only that way. Indexers number
+and one query for each of those episodes while there are at most ``EPISODE_QUERY_CAP`` of them;
+past that the season query alone answers for them, as Sonarr's season search does. An anime is
+also searched by its name, and by each episode's absolute number, since anime posts are often
+named only that way. Indexers number
 episodes as the scene does, so the scene's numbers are asked for where they are known. The
 title's name rides along with every id query, for an indexer that can search by no id.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from mediaman.domain.engine.decide.profiles import is_below_cutoff
 from mediaman.domain.engine.decide.types import Episode, TitleContext
 from mediaman.domain.engine.indexers.newznab import SearchKind
 from mediaman.domain.engine.indexers.search import SearchRequest
 
+EPISODE_QUERY_CAP = 4
 
-def searched_episodes(ctx: TitleContext) -> list[Episode]:
-    """The episodes of the unit a search is for: aired, wanted, not evicted, not already being
-    downloaded, and with no file or one below the cutoff."""
+
+def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode]:
+    """The episodes of the unit a search is for: in *aired* (those that have aired, without the
+    day's allowance a season pack has), wanted, not evicted, not already being downloaded, and
+    with no file or one below the cutoff."""
     season = ctx.unit.season
     return [
         e
         for e in ctx.episodes
         if (season is None or e.season == season)
-        and e.aired
+        and e.id in aired
         and e.id in ctx.wanted
         and e.id not in ctx.evicted
         and e.id not in ctx.active
@@ -41,15 +46,19 @@ def movie_query(ctx: TitleContext) -> SearchRequest:
 
 
 def episode_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
-    """Each season's query (when it has two or more of *episodes*) first, then one for each
-    episode; with an anime's name and absolute-number queries after them."""
-    found: list[SearchRequest] = []
-    for season, held in _by_scene_season(episodes).items():
-        if len(held) >= 2:
-            found.append(_tv(ctx, season))
-        found += [_episode(ctx, e) for e in held]
-        if ctx.series_type == "anime":
-            found += _anime(ctx, held)
+    """Each season's query (when it has two or more of *episodes*) first, then an anime's name
+    and absolute-number queries, then one for each episode of a season with no more than
+    ``EPISODE_QUERY_CAP`` of them. The order is what a search keeps when it must cut."""
+    seasons = _by_scene_season(episodes)
+    found = [_tv(ctx, season) for season, held in seasons.items() if len(held) >= 2]
+    if ctx.series_type == "anime":
+        found += _anime(ctx, [e for held in seasons.values() for e in held])
+    found += [
+        _episode(ctx, e)
+        for held in seasons.values()
+        if len(held) <= EPISODE_QUERY_CAP
+        for e in held
+    ]
     return _unique(found)
 
 

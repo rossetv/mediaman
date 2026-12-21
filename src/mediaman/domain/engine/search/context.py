@@ -14,7 +14,8 @@ from mediaman.domain.engine.decide.types import Episode, TitleContext, Unit
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
-#: A season pack is taken once every episode in it has aired, or airs within this.
+#: A season pack is taken once every episode in it has aired, or airs within this. Only the
+#: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
 AIRS_SOON = timedelta(days=1)
 
 
@@ -54,6 +55,20 @@ def load_context(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleCo
     if unit.kind == "movie":
         return _movie(conn, unit)
     return _series(conn, unit, now)
+
+
+def aired_ids(conn: sqlite3.Connection, unit: Unit, now: datetime) -> frozenset[int]:
+    """The episodes of *unit*'s show that have aired by *now*; none for a movie."""
+    if unit.kind == "movie":
+        return frozenset()
+    rows = conn.execute(
+        "SELECT id, air_date_utc FROM engine_episodes WHERE series_id = ?"
+        " AND gone_from_source_at IS NULL",
+        (unit.title_id,),
+    ).fetchall()
+    return frozenset(
+        r["id"] for r in rows if (aired := aired_at(r["air_date_utc"])) is not None and aired <= now
+    )
 
 
 def _profile_rows(

@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,11 +18,13 @@ from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber
-from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
+from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
+from mediaman.domain.engine.indexers.newznab import NZB_TIMEOUT_S, NewznabIndexerError, NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.search import runner as runner_module
+from mediaman.domain.engine.search import space
 from mediaman.domain.engine.search.runner import SearchRunner
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -73,14 +77,20 @@ def _item(name: str, indexer_id: int) -> NewznabItem:
 
 
 class _Grabber:
-    def __init__(self, *gone: str) -> None:
+    def __init__(self, *gone: str, unavailable: tuple[str, ...] = (), each=None) -> None:
         self.gone = set(gone)
+        self.unavailable = set(unavailable)
+        self.each = each
         self.calls: list = []
 
     def grab(self, verdict, ctx, *, origin, replace_existing=False, requested_by=None):
         self.calls.append((verdict.candidate, origin, replace_existing))
+        if self.each is not None:
+            self.each()
         if verdict.candidate.name in self.gone:
             raise ReleaseGone("no longer offered")
+        if verdict.candidate.name in self.unavailable:
+            raise EngineUnavailable("the indexer timed out")
         return f"ref-{len(self.calls)}"
 
 
@@ -140,8 +150,16 @@ class World:
         self.runners.append(runner)
         return runner
 
-    def queue(self, reason: str = "backlog") -> int:
-        return search_state.enqueue(self.conn, Unit("tv", self.series, 1), reason, ISO)
+    def queue(self, reason: str = "backlog", season: int = 1) -> int:
+        return search_state.enqueue(self.conn, Unit("tv", self.series, season), reason, ISO)
+
+    def finished(self, job_id: int) -> bool:
+        """Whether the job's thread has written its end, waiting a few seconds for it."""
+        for _ in range(100):
+            if self.job(job_id)["finished_at"] is not None:
+                return True
+            time.sleep(0.05)
+        return False
 
     def job(self, job_id: int):
         return self.conn.execute(
@@ -175,16 +193,172 @@ def test_a_press_reaches_the_append_while_an_indexer_never_answers(world):
         appended = client.added.wait(10)
         took = time.monotonic() - started
         # The job thread still writes its end; let it before the database is closed.
-        for _ in range(200):
-            if world.job(job)["finished_at"] is not None:
-                break
-            time.sleep(0.05)
+        world.finished(job)
     finally:
         hang.set()
 
     assert appended
-    assert took < 15
+    # The hung indexer would hold it for 10 s: the press waits only its own deadline.
+    assert took < 5 * FAST["deadline_s"]
     assert client.adds == [(PACK, "mm-tv", 100)]
+
+
+def test_a_press_searches_and_grabs_inside_thirty_seconds():
+    assert (runner_module.PER_INDEXER_S, runner_module.DEADLINE_S) == (8.0, 10.0)
+    # The search, then grabs started within their budget, the last with its own fetch budget
+    # and one copy's fetch.
+    worst = runner_module.DEADLINE_S + runner_module.GRAB_BUDGET_S + FETCH_BUDGET_S + NZB_TIMEOUT_S
+    assert worst <= 30
+
+
+def test_a_press_runs_its_own_search_and_not_one_left_waiting_from_before(world):
+    store.add_episode(world.conn, world.series, 2, 1, air_date_utc=ISO)
+    left = world.queue("press", season=2)
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+
+    job = runner.press(Unit("tv", world.series, 1))
+
+    assert world.finished(job)
+    assert world.job(left)["started_at"] is None
+
+
+def test_a_press_for_an_evicted_movie_is_closed_without_asking_an_indexer(world):
+    profile = world.conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Example Film HD', 'movie', 'HDTV-720p', 'Bluray-1080p',"
+        " 'Bluray-1080p')"
+    ).lastrowid
+    world.conn.commit()
+    movie = store.add_movie(
+        world.conn, tmdb_id=902, title="Example Film", now=ISO, profile_id=profile
+    )
+    wanted.mark_evicted(world.conn, "movie", movie, None, ISO)
+    indexer = _Indexer(PACK)
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+    job = search_state.enqueue(world.conn, Unit("movie", movie), "press", ISO)
+
+    assert runner.run_job(job) == search_state.EVICTED
+    assert indexer.asked == []
+
+
+def test_a_query_counts_against_the_daily_budget_only_once_it_is_sent(world, monkeypatch):
+    monkeypatch.setattr(runner_module, "QUERY_WORKERS", 1)
+    hang = threading.Event()
+    slow = _Indexer(hang=hang)
+    runner = world.runner(world.slots(slow), _Grabber(), per_indexer_s=0.2, deadline_s=0.3)
+    world.queue()
+    try:
+        runner.run_next()
+    finally:
+        hang.set()
+
+    assert world.status.get(slow.id).query_count == len(slow.asked)
+
+
+def test_a_pick_that_cannot_be_fetched_now_gives_way_to_the_next_best(world):
+    grabber = _Grabber(unavailable=(PACK,))
+    runner = world.runner(world.slots(_Indexer(PACK, E01, E02)), grabber, **FAST)
+    world.queue()
+
+    assert runner.run_next() == "grabbed"
+    assert [c.name for c, _, _ in grabber.calls] == [PACK, E01, E02]
+
+
+def test_a_pack_whose_indexer_fails_the_fetch_gives_way_to_episodes_from_another(world):
+    class _Failing(_Indexer):
+        def fetch_nzb(self, url: str) -> bytes:
+            raise NewznabIndexerError("HTTP 502 from the indexer", 502)
+
+    slots = world.slots(_Failing(PACK), _Indexer(E01, E02))
+    client = _Client()
+    pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
+    grabber = Grabber(
+        client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
+    )
+    runner = world.runner(slots, grabber, **FAST)
+    world.queue()
+
+    assert runner.run_next() == "grabbed"
+    assert [name for name, _, _ in client.adds] == [E01, E02]
+
+
+def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
+    now = [NOW]
+
+    def spend() -> None:
+        now[0] += timedelta(seconds=runner_module.GRAB_BUDGET_S)
+
+    grabber = _Grabber(each=spend)
+    runner = SearchRunner(
+        world.slots(_Indexer(E01, E02)), world.status, grabber, clock=lambda: now[0], **FAST
+    )
+    runner.start()
+    world.runners.append(runner)
+
+    world.queue("press")
+    assert runner.run_next() == "grabbed"
+    assert [c.name for c, _, _ in grabber.calls] == [E01]
+
+
+def test_an_episode_not_yet_aired_is_neither_asked_for_nor_grabbed(world):
+    store.add_episode(
+        world.conn, world.series, 1, 3, air_date_utc=(NOW + timedelta(hours=12)).isoformat()
+    )
+    e03 = "Example.Show.S01E03.720p.HDTV.x264-GRP"
+    indexer = _Indexer(E01, E02, e03)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    world.queue()
+
+    assert runner.run_next() == "grabbed"
+    assert [c.name for c, _, _ in grabber.calls] == [E01, E02]
+    assert all(episode != 3 for _, episode, _ in indexer.asked)
+
+
+def test_a_season_pack_is_still_taken_the_day_before_its_last_episode_airs(world):
+    store.add_episode(
+        world.conn, world.series, 1, 3, air_date_utc=(NOW + timedelta(hours=12)).isoformat()
+    )
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
+    world.queue()
+
+    assert runner.run_next() == "grabbed"
+    assert [c.name for c, _, _ in grabber.calls] == [PACK]
+
+
+def test_releases_with_no_guid_are_left_out_and_do_not_hide_each_other(world):
+    class _NoGuid(_Indexer):
+        def search(self, kind, **kwargs):
+            return [
+                replace(i, guid="") if i.title != E02 else i for i in super().search(kind, **kwargs)
+            ]
+
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_NoGuid(PACK, E01, E02)), grabber, **FAST)
+    job = world.queue()
+
+    runner.run_next()
+
+    kept = world.conn.execute(
+        "SELECT release_title FROM engine_release_candidates WHERE search_job_id = ?", (job,)
+    ).fetchall()
+    assert [r[0] for r in kept] == [E02]
+    assert [c.name for c, _, _ in grabber.calls] == [E02]
+
+
+def test_a_release_too_big_for_the_free_space_on_its_disk_is_not_taken(world, monkeypatch):
+    root = store.add_root_folder(world.conn, "tv", "/media/tv", ISO)
+    store.set_title_path(world.conn, "series", world.series, root, "Example Show")
+    monkeypatch.setattr(
+        space.os, "statvfs", lambda path: SimpleNamespace(f_bavail=1024**3 // 4096, f_frsize=4096)
+    )
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
+    world.queue()
+
+    assert runner.run_next() == "none_taken"
+    assert grabber.calls == []
 
 
 def test_one_search_asks_the_season_and_each_episode_and_counts_a_hung_indexer_once(world):

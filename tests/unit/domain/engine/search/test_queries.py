@@ -107,7 +107,7 @@ def test_a_season_browse_asks_one_query_per_season():
 def test_only_aired_wanted_episodes_without_a_good_file_or_a_download_are_searched():
     episodes = (
         Episode(1, 1, 1),  # missing
-        Episode(2, 1, 2, aired=False),
+        Episode(2, 1, 2),  # airs within the day: a pack may hold it, a search does not ask
         Episode(3, 1, 3),  # evicted
         Episode(4, 1, 4),  # downloading
         Episode(5, 1, 5),  # file at the cutoff
@@ -123,4 +123,24 @@ def test_only_aired_wanted_episodes_without_a_good_file_or_a_download_are_search
         standings={5: Standing(q.WEBDL_1080P), 6: Standing(q.HDTV_720P)},
     )
 
-    assert [e.id for e in searched_episodes(ctx)] == [1, 6]
+    aired = {1, 3, 4, 5, 6, 7, 8}
+
+    assert [e.id for e in searched_episodes(ctx, aired)] == [1, 6]
+
+
+def test_a_season_of_many_wanted_episodes_is_asked_for_by_the_season_alone():
+    ctx = _show(*(Episode(n, 1, n) for n in range(1, 6)))
+
+    assert _shape(episode_queries(ctx, ctx.episodes)) == [(SearchKind.TV, True, 1, None, None)]
+
+
+def test_a_long_anime_season_keeps_every_absolute_number_query_ahead_of_episode_queries():
+    ctx = _show(*(Episode(n, 1, n, absolute=n) for n in range(1, 21)), series_type="anime")
+
+    requests = episode_queries(ctx, ctx.episodes)
+
+    assert _shape(requests[:2]) == [
+        (SearchKind.TV, True, 1, None, None),
+        (SearchKind.ANIME, False, None, None, "Example Show"),
+    ]
+    assert [r.query for r in requests[2:]] == [f"Example Show {n:02d}" for n in range(1, 21)]
