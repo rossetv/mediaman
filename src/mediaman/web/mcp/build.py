@@ -1,0 +1,41 @@
+"""Build the MCP server: every registered tool, as a streamable-HTTP app."""
+
+from __future__ import annotations
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import Tool
+from starlette.applications import Starlette
+
+from mediaman.web.mcp import registry
+from mediaman.web.mcp.caller import current_caller
+from mediaman.web.mcp.tools import load_all
+
+
+class _RoleServer(MCPServer):
+    """An MCP server that lists a tool only to a caller whose role may call it."""
+
+    async def list_tools(self) -> list[Tool]:
+        is_admin = current_caller().role == "admin"
+        tools = await super().list_tools()
+        return [t for t in tools if is_admin or registry.TOOLS[t.name].role == "any"]
+
+
+def build_app() -> Starlette:
+    """The streamable-HTTP app for every registered tool, stateless and answering in JSON."""
+    load_all()
+    server = _RoleServer(name="mediaman")
+    for spec in registry.TOOLS.values():
+        server.add_tool(
+            spec.handler,
+            name=spec.name,
+            description=spec.description,
+            annotations=spec.annotations,
+        )
+    # The Host is checked per request against the configured base URL by the bearer wrapper.
+    return server.streamable_http_app(
+        stateless_http=True,
+        streamable_http_path="/",
+        json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )

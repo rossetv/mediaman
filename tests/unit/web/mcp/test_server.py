@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.oauth import store
 from mediaman.platform.rate_limit.limiters import RateLimiter
 from mediaman.web.mcp import auth as auth_module
-from mediaman.web.mcp import registry, server
+from mediaman.web.mcp import build, registry, server
 from mediaman.web.mcp.caller import current_caller
 from tests.unit.web.mcp.conftest import BASE, connect
 
@@ -33,10 +33,10 @@ def stubs():
         return registry.ok("wiped", {})
 
 
-def _app(*, start: bool = True) -> FastAPI:
+def _app() -> FastAPI:
     @contextlib.asynccontextmanager
     async def life(app):
-        stack = await server.start(app) if start else contextlib.AsyncExitStack()
+        stack = await server.start(app)
         yield
         await stack.aclose()
 
@@ -173,23 +173,34 @@ def test_a_request_for_another_host_is_refused(conn, stubs):
 
 
 def test_a_session_manager_that_will_not_start_turns_off_only_mcp(conn, stubs, monkeypatch, caplog):
-    app = _app()
-    sub = app.state.mcp_app
+    real = build.build_app
 
-    @contextlib.asynccontextmanager
-    async def broken(_):
-        raise RuntimeError("no")
-        yield
+    def broken():
+        sub = real()
 
-    monkeypatch.setattr(sub.router, "lifespan_context", broken)
-    with TestClient(app, base_url=BASE) as client:
-        assert _rpc(client, connect(conn, "alice"), "tools/list").status_code == 503
-    assert "session manager failed to start" in caplog.text
+        @contextlib.asynccontextmanager
+        async def lifespan(_):
+            raise RuntimeError("no")
+            yield
+
+        monkeypatch.setattr(sub.router, "lifespan_context", lifespan)
+        return sub
+
+    monkeypatch.setattr(build, "build_app", broken)
+    with TestClient(_app(), base_url=BASE) as client:
+        token = connect(conn, "alice")
+        assert _rpc(client, token, "tools/list").status_code == 503
+        assert _rpc(client, token, "tools/list").status_code == 503
+    assert "MCP server could not run" in caplog.text
 
 
-def test_before_the_session_manager_runs_mcp_answers_503(conn, stubs):
-    with TestClient(_app(start=False), base_url=BASE) as client:
-        assert _rpc(client, connect(conn, "alice"), "tools/list").status_code == 503
+def test_the_server_is_not_built_until_a_request_holds_a_token(conn, stubs, monkeypatch):
+    built = []
+    monkeypatch.setattr(build, "build_app", lambda: built.append(1))
+    with TestClient(_app(), base_url=BASE) as client:
+        client.post("/mcp", headers={"Host": HOST}, json={})
+        client.post("/mcp", headers={"Host": HOST, "Authorization": "Bearer nope"}, json={})
+    assert built == []
 
 
 def test_a_connection_over_its_limit_gets_a_readable_429_with_retry_after(conn, stubs, monkeypatch):
