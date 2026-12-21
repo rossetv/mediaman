@@ -252,7 +252,6 @@ a.su-link { text-decoration: none; }
   width: 100%; min-height: 44px; padding: 0 12px; border-radius: var(--r-sm); font: inherit; font-size: 15px;
   color: var(--t1); background: var(--s3); border: 1px solid var(--hair); color-scheme: inherit;
 }
-.su-sel:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 1px; }
 .su-plib .login-field label { display: block; margin-bottom: 6px; }
 
 /* Progress: the phase and its count over a bar that fills; a bar of a length not known moves instead. */
