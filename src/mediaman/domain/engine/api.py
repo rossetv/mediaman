@@ -420,7 +420,7 @@ class Engine(Protocol):
 
     def calendar(self, start: date, end: date) -> tuple[CalendarEntry, ...]:
         """Wanted episodes airing, and wanted movies released, from *start* to *end*
-        inclusive, by date."""
+        inclusive, by date; those with their file too."""
         ...
 
     def landing_by_disk(self) -> Mapping[str, tuple[Landing, ...]]:

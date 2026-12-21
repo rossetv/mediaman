@@ -835,6 +835,28 @@ def test_the_calendar_lists_wanted_episodes_in_range_and_not_evicted_ones(world)
     assert engine.calendar(*week) == ()
 
 
+def test_the_calendar_lists_wanted_titles_whether_or_not_they_have_their_files(world):
+    engine, driver = world
+    released = TitleKey("movie", 502)
+    driver.know_movie(released.tmdb_id, "The Copper Sea", year=2026, release_date=TODAY)
+    engine.add_title(released)
+    driver.finish(
+        _grabbed(
+            engine,
+            driver,
+            replace(_film("c1"), key=released, name="The.Copper.Sea.2026.1080p.WEB-DL-c1"),
+        )
+    )
+    engine.add_title(SHOW)
+    driver.finish(_grabbed(engine, driver, _pack(1, [1, 2], "s1")))
+    aired = TODAY - timedelta(days=30)
+
+    listed = {(e.key, e.episode) for e in engine.calendar(aired, TODAY)}
+
+    assert engine.files_of(released) and engine.files_of(SHOW, 1)
+    assert {(released, None), (SHOW, EpisodeRef(1, 1)), (SHOW, EpisodeRef(1, 2))} <= listed
+
+
 def test_a_download_counts_against_its_root_until_imported(world):
     engine, driver = world
     title = engine.add_title(FILM).title

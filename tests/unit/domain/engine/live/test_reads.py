@@ -174,7 +174,7 @@ def test_movie_files_and_imported_at_cover_every_tracked_file(conn, show):
     }
 
 
-def test_the_calendar_lists_wanted_films_by_release_date_among_episodes(conn, show):
+def test_the_calendar_lists_wanted_films_with_or_without_a_file_among_episodes(conn, show):
     def film(tmdb_id, day, **fields):
         fid = store.add_movie(conn, tmdb_id=tmdb_id, title=f"Film {tmdb_id}", now=STAMP, **fields)
         conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (day, fid))
@@ -194,6 +194,7 @@ def test_the_calendar_lists_wanted_films_by_release_date_among_episodes(conn, sh
         (TitleKey("tv", 11), date(2026, 3, 8), EpisodeRef(1, 2)),
         (FILM, date(2026, 3, 8), None),
         (TitleKey("movie", 22), date(2026, 3, 9), None),
+        (TitleKey("movie", 25), date(2026, 3, 9), None),
         (TitleKey("tv", 11), date(2026, 3, 20), EpisodeRef(1, 3)),
     ]
 

@@ -323,7 +323,7 @@ def _movie_state(key: TitleKey, row: sqlite3.Row, grabs: list[tuple[str, int, in
 
 def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[CalendarEntry, ...]:
     """Wanted episodes airing, and wanted movies released, from *start* to *end* inclusive,
-    by date. A movie is wanted while it is monitored and has no file."""
+    by date. Wanted is monitored, with its file or without."""
     lo, hi = start.isoformat(), end.isoformat()
     # air_date_utc is a bare date or a timestamp, and either sorts inside its own day, so a range
     # from the first day up to the day after the last takes every time of both and can use the
@@ -341,7 +341,7 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
     ).fetchall()
     movies = conn.execute(
         "SELECT tmdb_id, title, substr(release_date, 1, 10) AS day FROM engine_movies "
-        "WHERE monitored = 1 AND file_id IS NULL AND substr(release_date, 1, 10) BETWEEN ? AND ?",
+        "WHERE monitored = 1 AND substr(release_date, 1, 10) BETWEEN ? AND ?",
         (lo, hi),
     ).fetchall()
     entries = [
