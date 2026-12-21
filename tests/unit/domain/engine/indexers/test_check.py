@@ -1,0 +1,66 @@
+"""The indexer test says in plain words how an indexer answered, and never echoes its key."""
+
+from __future__ import annotations
+
+import pytest
+
+from mediaman.domain.engine.indexers.check import check_indexer
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabConfig,
+    NewznabCredentialsError,
+    NewznabIndexerError,
+    NewznabRateLimitedError,
+)
+
+KEY = "secret-key-value"
+CONFIG = NewznabConfig(base_url="https://idx.example", api_key=KEY, name="Example", id=1)
+
+
+class FakeClient:
+    def __init__(self, fail=None):
+        self.fail = fail
+        self.calls = []
+
+    def caps(self, **kw):
+        self.calls.append("caps")
+
+    def search(self, kind, **kw):
+        self.calls.append(("search", kind.value, kw["categories"], kw["limit"]))
+        if self.fail:
+            raise self.fail
+        return []
+
+
+def test_a_working_indexer_is_asked_its_caps_then_one_small_search():
+    client = FakeClient()
+    result = check_indexer(CONFIG, [2000, 2040], client)
+    assert result.ok
+    assert client.calls == ["caps", ("search", "movie", [2000, 2040], 1)]
+
+
+def test_tv_categories_search_tv_and_no_categories_use_the_default():
+    client = FakeClient()
+    check_indexer(CONFIG, [], client)
+    assert client.calls[1][1:] == ("tv", None, 1)
+
+
+@pytest.mark.parametrize(
+    ("error", "words"),
+    [
+        (NewznabCredentialsError(f"Example: indexer error 100: bad {KEY}"), "refused the API key"),
+        (NewznabRateLimitedError("Example: limit"), "request limit"),
+        (NewznabIndexerError("Example: HTTP 0 from the indexer", 0), "could not reach"),
+        (NewznabIndexerError("Example: HTTP 403 from the indexer", 403), "refused the API key"),
+    ],
+)
+def test_a_failure_becomes_a_plain_sentence_without_the_key(error, words):
+    result = check_indexer(CONFIG, [], FakeClient(fail=error))
+    assert not result.ok
+    assert words in result.message
+    assert KEY not in result.message
+
+
+def test_an_unexpected_error_is_not_echoed():
+    result = check_indexer(CONFIG, [], FakeClient(fail=RuntimeError(f"https://x?apikey={KEY}")))
+    assert not result.ok
+    assert KEY not in result.message

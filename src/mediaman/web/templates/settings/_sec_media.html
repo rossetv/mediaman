@@ -1,0 +1,45 @@
+{# Media management — the engine's root folders, the paths a download client's files are found
+   at here, the fixed file names, and the episodes whose numbering waits for a person.
+   settings/engine_media.js draws the lists and their forms; every field sits in an .inline-form
+   or a .tv-list, so the save bar leaves them alone: each form saves on its own. #}
+{% import "_components.html" as c %}
+
+{% call c.setg_block("setg-media", "Media management", "Folders, paths, file names and numbering") %}
+
+  {% set root_actions %}
+    {{ c.btn("Add folder", variant="primary", size="sm", id="engm-add-root",
+             icon=c.icon("i-plus") ~ " ") }}
+  {% endset %}
+  {% call c.setg_card(title="Root folders",
+                      sub="Where the engine puts new titles of each kind. Each library picks one of these.",
+                      header_actions=root_actions, pad=True) %}
+    <div class="setg-fold is-shut" id="engm-root-fold" hidden>
+      <div class="setg-fold-inner" id="engm-root-new"></div>
+    </div>
+    <div id="engm-root-list" tabindex="-1"><div class="fld-sub">Loading folders…</div></div>
+  {% endcall %}
+
+  {% set mapping_actions %}
+    {{ c.btn("Add mapping", variant="secondary", size="sm", id="engm-add-mapping",
+             icon=c.icon("i-plus") ~ " ") }}
+  {% endset %}
+  {% call c.setg_card(title="Path mappings",
+                      sub="Only needed when the download client sees its files at another path than mediaman does.",
+                      header_actions=mapping_actions, pad=True) %}
+    <div class="setg-fold is-shut" id="engm-mapping-fold" hidden>
+      <div class="setg-fold-inner" id="engm-mapping-new"></div>
+    </div>
+    <div id="engm-mapping-list" tabindex="-1"><div class="fld-sub">Loading mappings…</div></div>
+  {% endcall %}
+
+  {% call c.setg_card(title="File naming", sub="Every file the engine imports is named this way.") %}
+    <div id="engm-naming"><div class="setg-row"><div class="fld-sub">Loading…</div></div></div>
+  {% endcall %}
+
+  {% call c.setg_card(title="Numbering review",
+                      sub="Episodes whose numbers do not match their source. Nothing is grabbed for one until it is settled.",
+                      pad=True) %}
+    <div id="engm-review-list" tabindex="-1"><div class="fld-sub">Loading…</div></div>
+  {% endcall %}
+
+{% endcall %}

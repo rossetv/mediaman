@@ -1,0 +1,17 @@
+{# Indexers: the Newznab indexers the engine searches, each with how it is doing, a Test, and
+   the form that adds or changes one (settings/engine_indexers.js draws the list and the form). #}
+{% import "_components.html" as c %}
+
+{% call c.setg_block("setg-indexers", "Indexers", "Where the engine looks for releases") %}
+
+  {% set indexer_actions %}
+    {{ c.btn("Add indexer", variant="primary", size="sm", id="btn-add-indexer",
+             icon=c.icon("i-plus") ~ " ") }}
+  {% endset %}
+  {% call c.setg_card(title="Newznab indexers", sub="Searched in order of priority, 1 first. One that keeps failing rests for a while, then is tried again.",
+                      header_actions=indexer_actions, pad=True) %}
+    <div class="setg-fold is-shut" id="indexer-add-fold" hidden><div class="setg-fold-inner"></div></div>
+    <div id="indexer-list" tabindex="-1"><div class="fld-sub">Loading indexers…</div></div>
+  {% endcall %}
+
+{% endcall %}

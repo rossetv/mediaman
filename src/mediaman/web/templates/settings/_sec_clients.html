@@ -1,0 +1,17 @@
+{# Download clients: the NZBGet the engine hands releases to, with a category for each kind of
+   library and a Test that checks it can (settings/engine_clients.js draws the list and the form). #}
+{% import "_components.html" as c %}
+
+{% call c.setg_block("setg-clients", "Download clients", "Where the engine sends what it grabs") %}
+
+  {% set client_actions %}
+    {{ c.btn("Add NZBGet", variant="primary", size="sm", id="btn-add-client",
+             icon=c.icon("i-plus") ~ " ") }}
+  {% endset %}
+  {% call c.setg_card(title="NZBGet", sub="Each kind of library downloads into a category of its own, so finished files land next to where they are filed.",
+                      header_actions=client_actions, pad=True) %}
+    <div class="setg-fold is-shut" id="client-add-fold" hidden><div class="setg-fold-inner"></div></div>
+    <div id="client-list" tabindex="-1"><div class="fld-sub">Loading download clients…</div></div>
+  {% endcall %}
+
+{% endcall %}
