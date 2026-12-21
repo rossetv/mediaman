@@ -72,6 +72,7 @@ class _Client:
         self.answers = list(answers)
         self.adds: list[tuple[bytes, str, str, int, str]] = []
         self.jobs: list[DownloadJob] = []
+        self.done: list[DownloadJob] = []
         self.lookup_fails = False
 
     def add_nzb(
@@ -89,12 +90,12 @@ class _Client:
         return self.jobs
 
     def history(self) -> list[DownloadJob]:
-        return []
+        return self.done
 
-    def has(self, tracking_id: str, client_id: str = "55") -> None:
-        self.jobs.append(
-            DownloadJob(client_id, tracking_id, "x", JobStatus.QUEUED, "mm-tv", 1, 1, False)
-        )
+    def has(self, tracking_id: str, client_id: str = "55", *, finished: bool = False) -> None:
+        status = JobStatus.COMPLETED if finished else JobStatus.QUEUED
+        job = DownloadJob(client_id, tracking_id, "x", status, "mm-tv", 1, 0, finished)
+        (self.done if finished else self.jobs).append(job)
 
 
 class World:
@@ -331,6 +332,15 @@ def test_an_indexer_over_its_daily_grab_limit_is_passed_over_for_a_twin(world):
     assert not world.sources[alpha].links and world.sources[beta].links
 
 
+def test_a_release_whose_every_indexer_is_over_its_limit_is_not_recorded(world):
+    ctx = world.tv()
+    for _ in range(5):
+        world.status.record_grab(world.indexer_ids[0])
+    with pytest.raises(EngineUnavailable):
+        world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="rss")
+    assert world.touched_nothing() and world.grabs() == 0
+
+
 def test_a_release_no_indexer_has_fails_the_grab_and_frees_its_episodes(world):
     ctx = world.tv()
     world.sources[world.indexer_ids[0]].answers = [NewznabIndexerError("gone", 410)]
@@ -370,6 +380,17 @@ def test_no_answer_finds_the_add_in_the_queue_and_does_not_add_twice(world):
     assert (world.grab_row(ref)["state"], world.grab_row(ref)["client_job_id"]) == ("queued", "91")
     g.resend_waiting()
     assert len(client.adds) == 1
+
+
+def test_a_waiting_grab_the_client_already_finished_is_found_in_its_history(world):
+    ctx = world.tv()
+    world.client.answers = [DownloadNoAnswerError("read timeout")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    world.client.has(ref, "93", finished=True)
+    g.resend_waiting()
+    assert (world.grab_row(ref)["state"], world.grab_row(ref)["client_job_id"]) == ("queued", "93")
+    assert len(world.client.adds) == 1
 
 
 def test_a_grab_the_client_could_not_take_waits_and_is_sent_again(world):

@@ -21,7 +21,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.api import EngineError, Evicted, GrabRefused, RejectionKind, ReleaseGone
+from mediaman.domain.engine.api import (
+    EngineError,
+    EngineUnavailable,
+    Evicted,
+    GrabRefused,
+    RejectionKind,
+    ReleaseGone,
+)
 from mediaman.domain.engine.clients.base import (
     DownloadClient,
     DownloadClientError,
@@ -30,7 +37,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadRefusedError,
 )
 from mediaman.domain.engine.decide.types import TitleContext, Unit, Verdict
-from mediaman.domain.engine.grab.nzb_fetch import HostPacer, fetch_first
+from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.platform.db import get_db
@@ -130,6 +137,12 @@ class Grabber:
             replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
         ):
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
+
+        if blocked_everywhere(candidate, self._indexers, self._status):
+            raise EngineUnavailable(
+                f"{candidate.name}: every indexer that offers it is backing off or over its"
+                " daily grab limit"
+            )
 
         priority = _priority(origin, replace_existing=replace_existing)
         tracking_id = uuid.uuid4().hex

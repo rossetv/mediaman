@@ -11,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 from urllib.parse import urlsplit
 
 from mediaman.domain.engine.api import EngineUnavailable, ReleaseGone
@@ -88,17 +88,17 @@ def fetch_first(
     gone: list[str] = []
     unavailable: list[str] = []
     for copy in (candidate, *candidate.fallbacks):
-        slot = indexers.get(copy.indexer_id)
-        if slot is None or not slot.enabled or not isinstance(slot.client, NzbSource):
+        slot = _slot(copy, indexers)
+        if slot is None:
             gone.append(f"indexer {copy.indexer_id} is not configured")
             continue
-        if status.is_blocked(slot.id, grab_limit=slot.daily_grab_limit):
+        if _blocked(slot, status):
             unavailable.append(f"{slot.name} is backing off or over its daily grab limit")
             continue
         host = _host(copy.item.link)
         pacer.wait(host)
         try:
-            nzb = slot.client.fetch_nzb(copy.item.link)
+            nzb = cast(NzbSource, slot.client).fetch_nzb(copy.item.link)
         except (NewznabError, SafeHTTPRateLimited) as exc:
             is_gone, why = _failure(exc, slot, status)
             (gone if is_gone else unavailable).append(f"{slot.name}: {why}")
@@ -111,6 +111,26 @@ def fetch_first(
     if unavailable:
         raise EngineUnavailable("; ".join(unavailable + gone))
     raise ReleaseGone("; ".join(gone))
+
+
+def blocked_everywhere(
+    candidate: Candidate, indexers: Mapping[int, IndexerSlot], status: IndexerStatusService
+) -> bool:
+    """Whether every configured indexer that offers *candidate* is backing off or over its
+    daily grab limit, so a fetch now cannot succeed."""
+    slots = [s for c in (candidate, *candidate.fallbacks) if (s := _slot(c, indexers))]
+    return bool(slots) and all(_blocked(s, status) for s in slots)
+
+
+def _slot(copy: Candidate, indexers: Mapping[int, IndexerSlot]) -> IndexerSlot | None:
+    slot = indexers.get(copy.indexer_id)
+    if slot is None or not slot.enabled or not isinstance(slot.client, NzbSource):
+        return None
+    return slot
+
+
+def _blocked(slot: IndexerSlot, status: IndexerStatusService) -> bool:
+    return status.is_blocked(slot.id, grab_limit=slot.daily_grab_limit)
 
 
 def _failure(
