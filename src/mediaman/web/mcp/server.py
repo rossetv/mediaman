@@ -7,10 +7,12 @@ bearer token, so an install that never connects Claude never pays for them.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING
 
+import anyio.to_thread
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
@@ -42,7 +44,8 @@ class _Mcp:
 
     async def serve(self, scope: Scope, receive: Receive, send: Send) -> None:
         if self._task is None:
-            self._task = asyncio.create_task(self._run())
+            # A fresh context: the task outlives this request and must not hold its caller.
+            self._task = asyncio.create_task(self._run(), context=contextvars.Context())
         await self._settled.wait()
         await (self.sub or _unavailable)(scope, receive, send)
 
@@ -51,7 +54,8 @@ class _Mcp:
         try:
             from mediaman.web.mcp.build import build_app
 
-            sub = build_app()
+            # Off the event loop: the imports and tool registration take long enough to stall it.
+            sub = await anyio.to_thread.run_sync(build_app)
             async with sub.router.lifespan_context(sub):
                 self.sub = sub
                 self._settled.set()

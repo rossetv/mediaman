@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import asyncio
 import json
 
 import pytest
@@ -13,7 +14,7 @@ from mediaman.domain.auth.oauth import store
 from mediaman.platform.rate_limit.limiters import RateLimiter
 from mediaman.web.mcp import auth as auth_module
 from mediaman.web.mcp import build, registry, server
-from mediaman.web.mcp.caller import current_caller
+from mediaman.web.mcp.caller import _caller, current_caller
 from tests.unit.web.mcp.conftest import BASE, connect
 
 HOST = "media.example.test"
@@ -192,6 +193,38 @@ def test_a_session_manager_that_will_not_start_turns_off_only_mcp(conn, stubs, m
         assert _rpc(client, token, "tools/list").status_code == 503
         assert _rpc(client, token, "tools/list").status_code == 503
     assert "MCP server could not run" in caplog.text
+
+
+def test_the_server_is_built_off_the_event_loop_and_runs_without_the_first_callers_context(
+    conn, stubs, monkeypatch
+):
+    real = build.build_app
+    on_loop: list[bool] = []
+    session_caller: list[object] = []
+
+    def watched():
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        sub = real()
+        lifespan = sub.router.lifespan_context
+
+        @contextlib.asynccontextmanager
+        async def seen(app):
+            session_caller.append(_caller.get())
+            async with lifespan(app):
+                yield
+
+        monkeypatch.setattr(sub.router, "lifespan_context", seen)
+        return sub
+
+    monkeypatch.setattr(build, "build_app", watched)
+    with TestClient(_app(), base_url=BASE) as client:
+        assert _rpc(client, connect(conn, "alice"), "tools/list").status_code == 200
+    assert on_loop == [False]
+    assert session_caller == [None]
 
 
 def test_the_server_is_not_built_until_a_request_holds_a_token(conn, stubs, monkeypatch):
