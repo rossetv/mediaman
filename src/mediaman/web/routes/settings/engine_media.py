@@ -13,7 +13,7 @@ import sqlite3
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import requests as _requests
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 from plexapi.exceptions import PlexApiException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
@@ -21,12 +21,14 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.build import build_plex_from_db
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.engine.gate import engine_mode
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
+from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso
+from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.settings.engine_common import reauth_refusal, require_engine, throttled
 
 if TYPE_CHECKING:
     from mediaman.domain.engine import config_store
@@ -34,13 +36,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _engine_on() -> None:
-    if engine_mode() == "off":
-        raise HTTPException(status_code=404)
-
-
 router = APIRouter(
-    prefix="/api/engine", dependencies=[Depends(_engine_on), Depends(get_current_admin)]
+    prefix="/api/engine", dependencies=[Depends(require_engine), Depends(get_current_admin)]
 )
 
 _Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -152,6 +149,8 @@ def update_profile(profile_id: int, body: _ProfileChange) -> JSONResponse:
     kind = changes.get("kind", current["kind"])
     try:
         config_store.update_profile(conn, profile_id, _rank_for(kind), **changes)
+    except config_store.ProfileInUse as exc:
+        return respond_err("in_use", status=409, message=str(exc))
     except ValueError as exc:
         return respond_err("invalid_profile", message=str(exc))
     except sqlite3.IntegrityError:
@@ -194,9 +193,12 @@ def list_roots() -> JSONResponse:
 
 
 @router.post("/roots")
-def add_root(body: _RootNew) -> JSONResponse:
+def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONResponse:
     from mediaman.domain.engine.library import store
 
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
     if not body.path.startswith("/"):
         return respond_err("not_absolute", message="Give the full path, starting with /.")
     if not os.path.isdir(body.path):
@@ -211,9 +213,12 @@ def add_root(body: _RootNew) -> JSONResponse:
 
 
 @router.delete("/roots/{root_id}")
-def remove_root(root_id: int) -> JSONResponse:
+def remove_root(root_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
     from mediaman.domain.engine.library import store
 
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
     try:
         store.remove_root_folder(get_db(), root_id)
     except LookupError:
@@ -344,10 +349,19 @@ def list_mappings() -> JSONResponse:
 
 
 @router.post("/path-mappings")
-def add_mapping(request: Request, body: _MappingNew) -> JSONResponse:
+def add_mapping(
+    request: Request,
+    body: _MappingNew,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> JSONResponse:
     from mediaman.domain.engine import config_store
 
     conn = get_db()
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    refused = refused or reauth_refusal(conn, session_token, admin)
+    if refused is not None:
+        return refused
     secret_key = request.app.state.config.secret_key
     if config_store.get_client(conn, secret_key, body.client_id) is None:
         return respond_err("no_client", status=404, message="No such download client.")
@@ -363,10 +377,18 @@ def add_mapping(request: Request, body: _MappingNew) -> JSONResponse:
 
 
 @router.delete("/path-mappings/{mapping_id}")
-def remove_mapping(mapping_id: int) -> JSONResponse:
+def remove_mapping(
+    mapping_id: int,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> JSONResponse:
     from mediaman.domain.engine import config_store
 
     conn = get_db()
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    refused = refused or reauth_refusal(conn, session_token, admin)
+    if refused is not None:
+        return refused
     if all(m["id"] != mapping_id for m in config_store.list_path_mappings(conn)):
         return respond_err("not_found", status=404, message="No such mapping.")
     config_store.remove_path_mapping(conn, mapping_id)

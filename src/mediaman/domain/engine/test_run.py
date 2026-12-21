@@ -55,6 +55,8 @@ logger = logging.getLogger(__name__)
 
 #: The NZBGet category every test download goes to.
 CATEGORY = "mm-test"
+#: What the name of a test run's folder in the data folder starts with.
+FOLDER_PREFIX = "engine-test-"
 #: The largest release a test may fetch.
 SIZE_CAP = 200 * 1024 * 1024
 #: How long a whole run may take before it gives up.
@@ -248,6 +250,7 @@ class TestRun:
                 "mediaman's data folder is inside a library folder, so the test would write "
                 "there. Nothing was searched.",
             )
+        self._sweep_leftovers()
         if not s.indexers:
             raise self._fail(FIND, "No indexer is set up for searching. Add one under Indexers.")
         request = SearchRequest(
@@ -349,7 +352,7 @@ class TestRun:
         if not chosen:
             raise self._fail(IMPORT, "The download holds no video to import.")
         try:
-            self._folder = tempfile.mkdtemp(prefix="engine-test-", dir=self.setup.work_dir)
+            self._folder = tempfile.mkdtemp(prefix=FOLDER_PREFIX, dir=self.setup.work_dir)
         except OSError:
             logger.warning("the engine test folder could not be made", exc_info=True)
             raise self._fail(IMPORT, "The test folder could not be made.") from None
@@ -367,6 +370,35 @@ class TestRun:
                 IMPORT, _TRANSFER_WORDS.get(outcome.failure, "The video could not be imported.")
             )
         self._set(IMPORT, "ok", f"Imported a {_mb(video.size)} video.")
+
+    # --- what a restart left ---
+
+    def _sweep_leftovers(self) -> None:
+        """Remove the folders and NZBGet jobs of a run a restart cut short: a run lives in
+        memory only, so none of those can belong to a run going now but this one's own."""
+        self._sweep_folders()
+        with _registry:
+            owned = {r._tracking for r in _runs.values() if not r.finished}
+        client = self.setup.client
+        try:
+            for job in (*client.history(), *client.queue()):
+                if job.category == CATEGORY and job.tracking_id not in owned:
+                    client.remove(job)
+                    logger.info("the engine test removed an NZBGet job an earlier run left")
+        except DownloadClientError:
+            logger.warning("the engine test could not clear NZBGet of earlier jobs", exc_info=True)
+
+    def _sweep_folders(self) -> None:
+        work = self.setup.work_dir
+        try:
+            names = os.listdir(work)
+        except OSError:
+            return
+        for name in names:
+            path = os.path.join(work, name)
+            if name.startswith(FOLDER_PREFIX) and not os.path.islink(path) and os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+                logger.info("the engine test removed a folder an earlier run left")
 
     # --- cleaning up ---
 

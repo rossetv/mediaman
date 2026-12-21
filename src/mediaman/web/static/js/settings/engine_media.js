@@ -8,7 +8,7 @@
  * is only ever set as text.
  *
  * Cross-module dependencies:
- *   MM.api, MM.dom (el, icon), MM.settings.rows, window.UIFeedback
+ *   MM.api, MM.reauth, MM.dom (el, icon), MM.settings.rows, window.UIFeedback
  *
  * Exposes:
  *   MM.settings.engineMedia.acceptBody(episode, season, number)  — the accept's body, or a refusal
@@ -142,6 +142,7 @@
       status.textContent = '';
       run().catch(function (err) {
         setBusy(yes, '');
+        if (err && err.error === 'reauth_cancelled') return;
         status.textContent = err.words || MM.api.messageOf(err, 'Couldn’t remove it. Try again.');
       });
     }
@@ -311,7 +312,10 @@
       if (l.charAt(0) !== '/') { status.textContent = 'Give the full local path, starting with /.'; local.setAttribute('aria-invalid', 'true'); local.focus(); return; }
       setBusy(save, 'Adding…');
       status.textContent = '';
-      MM.api.post('/api/engine/path-mappings', { client_id: Number(client.value), remote_prefix: r, local_prefix: l }).then(function (got) {
+      // Adding one moves where finished downloads are read from, so it needs a recent password check.
+      MM.reauth.run(function () {
+        return MM.api.post('/api/engine/path-mappings', { client_id: Number(client.value), remote_prefix: r, local_prefix: l });
+      }).then(function (got) {
         setBusy(save, '');
         state.mappings.push(got.mapping);
         drawMappings();
@@ -319,6 +323,7 @@
         done();
       }, function (err) {
         setBusy(save, '');
+        if (err && err.error === 'reauth_cancelled') return;
         status.textContent = MM.api.messageOf(err, 'Couldn’t add the mapping. Try again.');
       });
     });
@@ -337,7 +342,9 @@
     var txt = el('div', 'tv-txt', [line, el('div', 'engm-sum', clientName(m.client_id))]);
     var del = iconButton('i-trash-can', 'Remove', 'danger', function () {
       ask(li, del, 'Remove this mapping? Downloads at ' + m.remote_prefix + ' are looked for there again.', 'Remove mapping', function () {
-        return MM.api.delete('/api/engine/path-mappings/' + m.id).catch(function (err) {
+        return MM.reauth.run(function () {
+          return MM.api.delete('/api/engine/path-mappings/' + m.id);
+        }).catch(function (err) {
           if (err.error !== 'not_found') throw err;
         }).then(function () {
           state.mappings = state.mappings.filter(function (x) { return x.id !== m.id; });

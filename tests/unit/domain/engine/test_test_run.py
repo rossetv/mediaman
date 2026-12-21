@@ -312,3 +312,69 @@ def test_only_one_run_goes_at_a_time(download, work, monkeypatch):
         assert test_run.current() is first
     finally:
         gate.set()
+
+
+class _LeftoverNzbget(_Nzbget):
+    """NZBGet still holding jobs of the test category from before a restart."""
+
+    def __init__(self, folder):
+        super().__init__(folder)
+        self.left = [
+            self._stale("mm-test-old", test_run.CATEGORY, True),
+            self._stale("mm-test-older", test_run.CATEGORY, False),
+            self._stale("some-grab", "tv", True),
+        ]
+
+    def _stale(self, tracking, category, in_history):
+        return DownloadJob(
+            client_id=tracking,
+            tracking_id=tracking,
+            name=tracking,
+            status=JobStatus.COMPLETED,
+            category=category,
+            total_bytes=1,
+            remaining_bytes=0,
+            in_history=in_history,
+            output_path=None,
+        )
+
+    def history(self):
+        return [j for j in self.left if j.in_history and j not in self.removed]
+
+    def queue(self):
+        return [j for j in self.left if not j.in_history and j not in self.removed]
+
+
+def test_a_run_clears_the_test_folders_and_jobs_a_restart_left_before_it_searches(
+    download, work, tmp_path
+):
+    (work / "engine-test-old" / "inner").mkdir(parents=True)
+    (work / "engine-test-old" / "inner" / "video.mkv").write_bytes(b"v")
+    (work / "engine-testing").mkdir()
+    (work / "engine-test-file").write_text("not a folder")
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "keep.txt").write_text("mine")
+    (work / "engine-test-link").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    client = _LeftoverNzbget(download)
+
+    run = TestRun(_setup(client, work, items=[]))
+    run.run()
+
+    assert sorted(p.name for p in work.iterdir()) == [
+        "engine-test-file",
+        "engine-test-link",
+        "engine-testing",
+    ]
+    assert (tmp_path / "elsewhere" / "keep.txt").read_text() == "mine"
+    assert sorted(j.tracking_id for j in client.removed) == ["mm-test-old", "mm-test-older"]
+
+
+def test_an_nzbget_that_cannot_be_asked_for_leftovers_does_not_stop_the_run(download, work):
+    class _Down(_LeftoverNzbget):
+        def history(self):
+            raise DownloadClientError("down")
+
+    run = TestRun(_setup(_Down(download), work, items=[]))
+    run.run()
+
+    assert "No release" in _texts(run)

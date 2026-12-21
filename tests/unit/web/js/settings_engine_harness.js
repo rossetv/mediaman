@@ -44,12 +44,14 @@ async function page(answers) {
     return typeof answer === 'function' ? answer() : Promise.resolve(answer);
   };
   const said = [];
+  const reauthed = [];
   const ctx = {
     document: doc, console, Promise, setTimeout: (f, ms) => { if (!ms) f(); },
     matchMedia: () => ({ matches: true }),
     MM: {
       api: { get: call('GET'), post: call('POST'), put: call('PUT'), delete: call('DELETE'),
         messageOf: (e, words) => (e.data && e.data.message) || words },
+      reauth: { run: (fn) => { reauthed.push(1); return answers.cancelReauth ? Promise.reject({ error: 'reauth_cancelled' }) : fn(); } },
       dom: { focusStillIn: () => false, icon: (name) => build(doc, ['svg', { class: name }]) },
       settings: { rows: { enter() {}, reveal() {}, isOpen: () => false,
         leave: (row, o) => { row.remove(); if (o && o.done) o.done(); } } },
@@ -68,7 +70,7 @@ async function page(answers) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'engine_media.js'), 'utf8'), ctx);
   const within = (root, words) => root.querySelectorAll('button').find((b) => b.textContent === words || b.getAttribute('title') === words);
   return {
-    doc, calls, said, MM: ctx.MM,
+    doc, calls, said, reauthed, MM: ctx.MM,
     shown: async (view) => { heard.forEach((f) => f({ detail: { group: 'settings', view } })); await settle(); },
     press: async (root, words) => { click(doc, within(root, words)); await settle(); },
   };
@@ -125,6 +127,28 @@ const scenarios = {
     return {
       asked: p.calls.map((c) => c.slice(0, 2).join(' ')),
       rows: p.doc.querySelectorAll('#engm-profile-list .tv-li').length,
+      said: li.querySelector('.tv-sure .tv-err').textContent,
+    };
+  },
+  async removeMapping() {
+    const mapping = { id: 3, client_id: 1, remote_prefix: '/dl', local_prefix: '/data/dl' };
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [] }, 'GET /api/engine/path-mappings': { mappings: [mapping] }, 'DELETE /api/engine/path-mappings/3': { ok: true } });
+    await p.shown('settings/media');
+    const li = p.doc.querySelector('#engm-mapping-list .tv-li');
+    await p.press(li, 'Remove');
+    await p.press(li, 'Remove mapping');
+    return { reauthed: p.reauthed.length, asked: p.calls.map((c) => c.slice(0, 2).join(' ')) };
+  },
+  async removeMappingCancelled() {
+    const mapping = { id: 3, client_id: 1, remote_prefix: '/dl', local_prefix: '/data/dl' };
+    const p = await page({ ...BASE, cancelReauth: true, 'GET /api/engine/numbering-review': { episodes: [] }, 'GET /api/engine/path-mappings': { mappings: [mapping] } });
+    await p.shown('settings/media');
+    const li = p.doc.querySelector('#engm-mapping-list .tv-li');
+    await p.press(li, 'Remove');
+    await p.press(li, 'Remove mapping');
+    return {
+      deleted: p.calls.some((c) => c[0] === 'DELETE'),
+      rows: p.doc.querySelectorAll('#engm-mapping-list .tv-li').length,
       said: li.querySelector('.tv-sure .tv-err').textContent,
     };
   },

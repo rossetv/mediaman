@@ -122,6 +122,40 @@ def test_without_an_indexer_the_run_is_refused_in_plain_words(client, started):
     assert started == []
 
 
+def test_a_key_sealed_under_another_secret_is_refused_in_plain_words(client, conn, started):
+    config_store.add_indexer(
+        conn,
+        "a-secret-key-of-another-install-0123456789",
+        name="Old",
+        base_url="https://old.example",
+        api_key=KEY,
+        now=NOW,
+    )
+
+    got = _start(client)
+
+    assert got.status_code == 422
+    assert "enter it again" in got.json()["message"]
+    assert started == []
+
+
+def test_a_turned_off_indexer_with_an_unreadable_key_does_not_stop_a_run(
+    client, conn, configured, started
+):
+    config_store.add_indexer(
+        conn,
+        "a-secret-key-of-another-install-0123456789",
+        name="Old",
+        base_url="https://old.example",
+        api_key=KEY,
+        now=NOW,
+        enabled=False,
+    )
+
+    assert _start(client).status_code == 202
+    assert [i.name for i in started[0].indexers] == ["Example indexer"]
+
+
 def test_a_second_run_is_refused_with_the_one_going(client, configured, started):
     first = _start(client).json()["run"]
 

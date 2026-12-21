@@ -57,6 +57,13 @@ def _decided(conn, kind, release, *, title_id=1, season=1, episode=1, group="GRP
     conn.commit()
 
 
+@pytest.fixture(autouse=True)
+def _nothing_remembered():
+    from mediaman.domain.engine import read_cache
+
+    read_cache.forget_all()
+
+
 @pytest.fixture
 def api(app_factory, authed_client, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
@@ -107,6 +114,23 @@ def test_the_shadow_check_counts_the_window_and_pages_the_rows(api, conn, monkey
     assert row["verdict"] == "differ" and row["season"] == 1
     assert {p["release_group"] for p in row["arr"]} == {"GRP", "BBB"}
     assert row["engine"][0]["reason"] == "why"
+
+
+def test_the_arr_history_is_read_once_for_reads_close_together_and_again_for_another_window(
+    api, conn, monkeypatch
+):
+    sonarr = _Sonarr(_grabbed(1, "GRP"))
+    asked = []
+    read = sonarr._get_page
+    sonarr._get_page = lambda path, *, quick=False: (asked.append(path), read(path))[1]
+    _arrs(monkeypatch, sonarr=sonarr)
+
+    api.get("/api/engine/shadow")
+    api.get("/api/engine/shadow?verdict=agree&page=2")
+    assert len(asked) == 1
+
+    api.get("/api/engine/shadow?days=3")
+    assert len(asked) == 2
 
 
 def test_a_verdict_filter_pages_only_its_rows(api, conn, monkeypatch):

@@ -130,3 +130,14 @@ def test_a_number_another_episode_holds_is_refused_without_naming_episode_ids() 
     assert got["rows"] == 1
     assert "Another episode" in got["said"]
     assert "9" not in got["said"]
+
+
+def test_removing_a_path_mapping_goes_through_the_password_check() -> None:
+    got = _run("removeMapping")
+    assert got["reauthed"] == 1
+    assert got["asked"][-1] == "DELETE /api/engine/path-mappings/3"
+
+
+def test_backing_out_of_the_password_check_keeps_the_mapping_and_says_nothing() -> None:
+    got = _run("removeMappingCancelled")
+    assert got == {"deleted": False, "rows": 1, "said": ""}

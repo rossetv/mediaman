@@ -157,13 +157,33 @@ def add_profile(
     return cur.lastrowid
 
 
+class ProfileInUse(ValueError):
+    """A profile is still used by a library setting or a title."""
+
+
+def _profile_used(conn: sqlite3.Connection, profile_id: int) -> bool:
+    for table in ("engine_library_settings", "engine_series", "engine_movies"):
+        # rationale: the table name is one of the literals above, never a caller value.
+        used = conn.execute(f"SELECT 1 FROM {table} WHERE profile_id = ?", (profile_id,))
+        if used.fetchone() is not None:
+            return True
+    return False
+
+
 def update_profile(conn: sqlite3.Connection, profile_id: int, rank: Rank, **changes: Any) -> None:
-    """Change fields of a profile; the bounds are checked as they will stand."""
+    """Change fields of a profile; the bounds are checked as they will stand.
+
+    Raises ProfileInUse when the kind changes while a library setting or a title uses it.
+    """
     _unknown(changes, _PROFILE_FIELDS)
     with write_transaction(conn):
         current = get_profile(conn, profile_id)
         if current is None:
             raise KeyError(profile_id)
+        if changes.get("kind", current["kind"]) != current["kind"] and _profile_used(
+            conn, profile_id
+        ):
+            raise ProfileInUse("A library or a title uses this profile, so its kind cannot change.")
         merged = {**current, **changes}
         _check(merged["kind"], PROFILE_KINDS, "profile kind")
         _check_bounds(merged, rank)
@@ -179,20 +199,13 @@ def list_profiles(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [p for r in rows if (p := _profile(dict(r))) is not None]
 
 
-class ProfileInUse(ValueError):
-    """A profile is still used by a library setting or a title."""
-
-
 def delete_profile(conn: sqlite3.Connection, profile_id: int) -> None:
     """Delete a profile no library setting and no title uses; KeyError if there is none."""
     with write_transaction(conn):
         if get_profile(conn, profile_id) is None:
             raise KeyError(profile_id)
-        for table in ("engine_library_settings", "engine_series", "engine_movies"):
-            # rationale: the table name is one of the constants above, never a caller value.
-            used = conn.execute(f"SELECT 1 FROM {table} WHERE profile_id = ?", (profile_id,))
-            if used.fetchone() is not None:
-                raise ProfileInUse("A library or a title still uses this profile.")
+        if _profile_used(conn, profile_id):
+            raise ProfileInUse("A library or a title still uses this profile.")
         conn.execute("DELETE FROM engine_quality_profiles WHERE id = ?", (profile_id,))
 
 

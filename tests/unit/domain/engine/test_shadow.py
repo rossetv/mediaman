@@ -163,6 +163,18 @@ def test_reading_stops_at_the_edge_of_the_window():
     assert len(arr.asked) == 1
 
 
+def test_an_arr_date_with_no_zone_is_read_as_utc_and_does_not_break_the_window():
+    arr = _Arr(
+        [
+            _sonarr_row(1, date="2026-03-02T12:00:00"),
+            _sonarr_row(2, download="old", date="2026-02-01T12:00:00"),
+        ]
+    )
+    (pick,), complete = arr_picks(arr, "tv", SINCE)
+    assert pick.episodes == {(1, 1)}
+    assert complete == SINCE
+
+
 def test_a_radarr_grab_is_read_by_its_tmdb_id():
     row = {
         "eventType": "grabbed",

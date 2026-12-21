@@ -21,7 +21,13 @@ PROFILE = {
 @pytest.fixture
 def api(app_factory, authed_client, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    return authed_client(app_factory(router, conn=conn), conn)
+    return authed_client(app_factory(router, conn=conn), conn, with_reauth=True)
+
+
+@pytest.fixture
+def api_no_reauth(app_factory, authed_client, conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    return authed_client(app_factory(router, conn=conn), conn, with_reauth=False)
 
 
 def _profile(api, **kw):
@@ -136,6 +142,31 @@ def test_a_profile_a_title_uses_is_not_deleted(api, conn):
     pid = _profile(api)["id"]
     store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, profile_id=pid)
     assert api.delete(f"/api/engine/profiles/{pid}").status_code == 409
+
+
+def test_a_profile_in_use_keeps_its_kind_but_may_change_otherwise(api, conn):
+    pid = _profile(api)["id"]
+    api.put("/api/engine/libraries/1", json={"kind": "tv", "profile_id": pid})
+
+    resp = api.put(f"/api/engine/profiles/{pid}", json={"kind": "movie"})
+
+    assert resp.status_code == 409
+    assert resp.json()["error"] == "in_use"
+    assert cs.get_profile(conn, pid)["kind"] == "tv"
+    assert (
+        api.put(f"/api/engine/profiles/{pid}", json={"kind": "tv", "name": "HD2"}).status_code
+        == 200
+    )
+
+
+def test_a_profile_nothing_uses_may_change_its_kind(api):
+    pid = _profile(api)["id"]
+    resp = api.put(
+        f"/api/engine/profiles/{pid}",
+        json={"kind": "movie", "min_quality": "DVD", "cutoff_quality": "DVD", "max_quality": "DVD"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["profile"]["kind"] == "movie"
 
 
 def test_an_unused_profile_is_deleted(api, conn):
@@ -267,6 +298,33 @@ def test_a_path_mapping_needs_a_real_client_and_a_local_absolute_path(api, conn)
     body = {"client_id": client_id, "remote_prefix": "/downloads", "local_prefix": "data/dl"}
     assert api.post("/api/engine/path-mappings", json=body).status_code == 400
     assert api.get("/api/engine/path-mappings").json()["mappings"] == []
+
+
+def test_a_path_mapping_is_added_and_removed_only_after_a_recent_password_check(
+    api_no_reauth, conn
+):
+    client_id = cs.add_client(
+        conn, "k" * 64, kind="nzbget", name="Downloader", url="http://dl:6789"
+    )
+    body = {"client_id": client_id, "remote_prefix": "/downloads", "local_prefix": "/data/dl"}
+    mapping_id = cs.add_path_mapping(conn, client_id, "/old", "/data/old")
+
+    added = api_no_reauth.post("/api/engine/path-mappings", json=body)
+    removed = api_no_reauth.delete(f"/api/engine/path-mappings/{mapping_id}")
+
+    for resp in (added, removed):
+        assert resp.status_code == 403
+        assert resp.json()["error"] == "reauth_required"
+    assert [m["id"] for m in cs.list_path_mappings(conn)] == [mapping_id]
+
+
+def test_root_folder_writes_are_rate_limited(api, tmp_path):
+    codes = [
+        api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"}).status_code
+        for _ in range(25)
+    ]
+    assert codes[0] == 400 and codes[-1] == 429
+    assert api.delete("/api/engine/roots/1").status_code == 429
 
 
 # --- numbering review ---

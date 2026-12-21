@@ -10,33 +10,28 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Annotated, Any, Literal
 
 import requests
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_utc
 from mediaman.web.responses import respond_ok
+from mediaman.web.routes.settings.engine_common import require_engine
 
 logger = logging.getLogger(__name__)
 
-
-def _engine_on() -> None:
-    if engine_mode() == "off":
-        raise HTTPException(status_code=404)
-
-
 router = APIRouter(
-    prefix="/api/engine", dependencies=[Depends(_engine_on), Depends(get_current_admin)]
+    prefix="/api/engine", dependencies=[Depends(require_engine), Depends(get_current_admin)]
 )
 
 ArrState = Literal["ok", "not_set_up", "unreachable"]
@@ -67,7 +62,7 @@ def shadow_check(
     out too.
     ``counts`` cover the whole window, ``total`` the rows of *verdict* (all when not given).
     """
-    from mediaman.domain.engine import shadow
+    from mediaman.domain.engine import read_cache, shadow
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -84,7 +79,9 @@ def shadow_check(
             if client is None:
                 arrs[name] = "not_set_up"
                 continue
-            picks, complete = shadow.arr_picks(client, kind, since)
+            picks, complete = read_cache.remembered(
+                ("arr_picks", name, days), partial(shadow.arr_picks, client, kind, since)
+            )
         except (ArrError, SafeHTTPError, requests.RequestException, ValueError, ConfigDecryptError):
             logger.warning("the engine check could not read the %s history", name, exc_info=True)
             arrs[name] = "unreachable"

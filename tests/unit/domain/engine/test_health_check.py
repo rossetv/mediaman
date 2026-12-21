@@ -14,6 +14,13 @@ from mediaman.platform.http import SSRFRefused
 NOW = "2026-01-01T12:00:00+00:00"
 
 
+@pytest.fixture(autouse=True)
+def _nothing_remembered():
+    from mediaman.domain.engine import read_cache
+
+    read_cache.forget_all()
+
+
 @pytest.fixture
 def media(tmp_path):
     root = tmp_path.resolve() / "media"
@@ -91,3 +98,21 @@ def test_a_grab_held_for_our_fault_is_listed(conn, secret_key):
     )
     (problem,) = engine_problems(conn, secret_key, [])
     assert "Show.S01E01-GRP" in problem and "no room" in problem
+
+
+def test_nzbget_is_asked_once_for_checks_close_together_and_again_after_a_minute(
+    conn, secret_key, monkeypatch
+):
+    from mediaman.domain.engine import read_cache
+
+    _nzbget(conn, secret_key)
+    asked = []
+    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: asked.append(1) or 0)
+
+    first = engine_problems(conn, secret_key, [])
+    again = engine_problems(conn, secret_key, [])
+
+    assert first == again and len(first) == 1 and len(asked) == 1
+    monkeypatch.setattr(read_cache, "_now", lambda: read_cache.time.monotonic() + 61)
+    engine_problems(conn, secret_key, [])
+    assert len(asked) == 2

@@ -22,7 +22,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
@@ -246,9 +246,11 @@ def arr_picks(
 
 def _when(record: Mapping[str, Any]) -> datetime | None:
     try:
-        return datetime.fromisoformat(str(record.get("date") or "").replace("Z", "+00:00"))
+        when = datetime.fromisoformat(str(record.get("date") or "").replace("Z", "+00:00"))
     except ValueError:
         return None
+    # An arr date with no zone is UTC; left bare it cannot be compared with an aware one.
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 def _arr_pick(rows: list[dict[str, Any]], kind: Literal["movie", "tv"]) -> Pick | None:

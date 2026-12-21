@@ -575,3 +575,49 @@ def test_every_set_null_foreign_key_column_has_an_index(conn):
             if not indexed:
                 missing.append((table, fk["from"]))
     assert missing == []
+
+
+def _as_version_4(conn: sqlite3.Connection) -> None:
+    """Make the open database look as the last release before the shadow table left it."""
+    conn.execute("DROP TABLE engine_shadow_decisions")
+    conn.execute("UPDATE engine_meta SET value = '4' WHERE key = 'schema_version'")
+    conn.commit()
+
+
+def test_a_configured_version_4_database_is_migrated_and_keeps_its_settings(db_path):
+    conn = init_db(str(db_path))
+    conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
+        (NOW,),
+    )
+    _as_version_4(conn)
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+        assert _count(conn, "engine_indexers") == 1
+        conn.execute(
+            "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
+            " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
+            " VALUES ('movie', 1, 'Example', 'Example.2020', 'g', 1, 'q', 1, 'r', 'o', ?, ?)",
+            (NOW, NOW),
+        )
+    finally:
+        conn.close()
+
+
+def test_a_version_older_than_the_oldest_step_is_still_refused_when_configured(db_path):
+    conn = init_db(str(db_path))
+    conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
+        (NOW,),
+    )
+    conn.execute("UPDATE engine_meta SET value = '3' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(EngineSchemaChangedError, match="migration"):
+        init_db(str(db_path))

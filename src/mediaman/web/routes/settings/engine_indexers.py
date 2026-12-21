@@ -24,6 +24,8 @@ from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import (
+    KEY_UNREADABLE,
+    KEY_UNREADABLE_WORDS,
     Name,
     Secret,
     Url,
@@ -230,9 +232,13 @@ def try_indexer(
     refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many tests.")
     if refused is not None:
         return refused
-    row = config_store.get_indexer(
-        conn, request.app.state.config.secret_key, indexer_id, with_secret=True
-    )
+    try:
+        row = config_store.get_indexer(
+            conn, request.app.state.config.secret_key, indexer_id, with_secret=True
+        )
+    except KEY_UNREADABLE:
+        logger.warning("the saved key of indexer %d could not be opened", indexer_id)
+        return respond_err("test_failed", status=200, message=KEY_UNREADABLE_WORDS)
     if row is None:
         return not_found()
     config = NewznabConfig(

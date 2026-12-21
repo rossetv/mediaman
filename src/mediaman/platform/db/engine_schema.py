@@ -580,6 +580,49 @@ CREATE INDEX IF NOT EXISTS idx_engine_shadow_decisions_decided_at
 """
 
 
+# Each step brings the tables from the version it is keyed by to the next, keeping every row.
+# A step is frozen once released: it holds its own SQL, never a reference to ENGINE_SCHEMA.
+_MIGRATIONS: dict[int, tuple[str, ...]] = {
+    # 4 -> 5: the shadow decisions table, which is new and so holds nothing to carry over.
+    4: (
+        """CREATE TABLE IF NOT EXISTS engine_shadow_decisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv')),
+            title_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            year INTEGER,
+            tmdb_id INTEGER,
+            tvdb_id INTEGER,
+            season_number INTEGER,
+            episodes TEXT NOT NULL DEFAULT '[]',
+            release_title TEXT NOT NULL,
+            guid TEXT NOT NULL,
+            indexer_id INTEGER NOT NULL,
+            indexer TEXT,
+            quality TEXT NOT NULL,
+            release_group TEXT,
+            size_bytes INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            origin TEXT NOT NULL,
+            first_decided_at TEXT NOT NULL,
+            decided_at TEXT NOT NULL,
+            UNIQUE (kind, title_id, indexer_id, guid)
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_engine_shadow_decisions_decided_at"
+        " ON engine_shadow_decisions(decided_at)",
+    ),
+}
+
+
+def _can_migrate(version: str | None) -> bool:
+    """Whether a step exists for every version from *version* up to the current one."""
+    if version is None or not version.isdigit():
+        return False
+    return int(version) < ENGINE_SCHEMA_VERSION and all(
+        n in _MIGRATIONS for n in range(int(version), ENGINE_SCHEMA_VERSION)
+    )
+
+
 def _engine_tables(conn: sqlite3.Connection) -> list[str]:
     rows = conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'engine\\_%' ESCAPE '\\'"
@@ -611,7 +654,12 @@ def check_engine_schema(conn: sqlite3.Connection) -> None:
     """Raise EngineSchemaChangedError if apply_engine_schema would refuse; writes nothing."""
     tables = _engine_tables(conn)
     version = _meta(conn, _VERSION_KEY) if "engine_meta" in tables else None
-    if tables and version != str(ENGINE_SCHEMA_VERSION) and _is_switched_on(conn, tables):
+    if (
+        tables
+        and version != str(ENGINE_SCHEMA_VERSION)
+        and not _can_migrate(version)
+        and _is_switched_on(conn, tables)
+    ):
         raise EngineSchemaChangedError(
             f"the engine schema changed after the engine was set up (tables at version"
             f" {version}, this release needs {ENGINE_SCHEMA_VERSION}); its settings and data"
@@ -630,7 +678,9 @@ def apply_engine_schema(conn: sqlite3.Connection) -> None:
     check_engine_schema(conn)
     tables = _engine_tables(conn)
     version = _meta(conn, _VERSION_KEY) if "engine_meta" in tables else None
-    if tables and version != str(ENGINE_SCHEMA_VERSION):
+    if tables and _can_migrate(version):
+        _migrate(conn, int(version or 0))
+    elif tables and version != str(ENGINE_SCHEMA_VERSION):
         _drop(conn, tables)
     conn.executescript(ENGINE_SCHEMA)
     if version != str(ENGINE_SCHEMA_VERSION):
@@ -640,6 +690,20 @@ def apply_engine_schema(conn: sqlite3.Connection) -> None:
                 " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 (_VERSION_KEY, str(ENGINE_SCHEMA_VERSION)),
             )
+
+
+def _migrate(conn: sqlite3.Connection, version: int) -> None:
+    """Run the steps from *version* up, and stamp the new version, in one transaction."""
+    conn.commit()
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for n in range(version, ENGINE_SCHEMA_VERSION):
+            for statement in _MIGRATIONS[n]:
+                conn.execute(statement)
+        conn.execute(
+            "UPDATE engine_meta SET value = ? WHERE key = ?",
+            (str(ENGINE_SCHEMA_VERSION), _VERSION_KEY),
+        )
 
 
 def _drop(conn: sqlite3.Connection, tables: list[str]) -> None:

@@ -16,6 +16,7 @@ from tests.unit.domain.engine.clients.test_checks import StubNzbget
 
 KEY = "indexer-secret-0123"
 PASSWORD = "client-secret-0123"
+OTHER_SECRET = "a-secret-key-of-another-install-0123456789"
 NOW = "2026-01-01T12:00:00+00:00"
 
 
@@ -178,6 +179,21 @@ def test_a_failed_indexer_test_reports_the_message_with_ok_false(client, monkeyp
     assert client.post("/api/engine/indexers/999/test").status_code == 404
 
 
+def test_an_indexer_test_with_a_key_sealed_under_another_secret_asks_for_it_again(client, conn):
+    config_store.add_indexer(
+        conn,
+        OTHER_SECRET,
+        name="Old",
+        base_url="https://old.example",
+        api_key=KEY,
+        now=NOW,
+    )
+    resp = client.post("/api/engine/indexers/1/test")
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is False
+    assert "enter it again" in resp.json()["message"]
+
+
 # --- download clients ---
 
 
@@ -283,6 +299,18 @@ def test_the_client_test_maps_each_category_to_its_library_folder(
         PASSWORD,
     )
     assert PASSWORD not in resp.text
+
+
+def test_a_client_test_with_a_password_sealed_under_another_secret_asks_for_it_again(client, conn):
+    config_store.add_client(
+        conn, OTHER_SECRET, kind="nzbget", name="Old", url="http://old.example:6789", password="x1"
+    )
+    resp = client.post("/api/engine/clients/1/test")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is False
+    assert [r["level"] for r in body["results"]] == ["problem"]
+    assert "enter it again" in body["results"][0]["text"]
 
 
 def test_nzbget_keeping_no_history_is_a_problem_line(client, conn, tmp_path, monkeypatch):

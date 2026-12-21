@@ -20,9 +20,14 @@ from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER
-from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
+from mediaman.shared.settings_reader import get_setting
 from mediaman.web.responses import not_found, respond_err, respond_ok
-from mediaman.web.routes.settings.engine_common import require_engine, throttled
+from mediaman.web.routes.settings.engine_common import (
+    KEY_UNREADABLE,
+    KEY_UNREADABLE_WORDS,
+    require_engine,
+    throttled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +74,7 @@ def _setup(request: Request, body: _Start) -> Any:
     config = request.app.state.config
     secret_key = config.secret_key
     try:
+        # Rows turned off are never opened, so a key that cannot be read there is no matter.
         indexers = [
             IndexerSlot(
                 id=row["id"],
@@ -84,19 +90,25 @@ def _setup(request: Request, body: _Start) -> Any:
                 ),
                 priority=row["priority"],
             )
-            for row in config_store.list_indexers(conn, secret_key, with_secret=True)
-            if row["enabled"] and row["search_enabled"] and row.get("api_key")
+            for listed in config_store.list_indexers(conn, secret_key)
+            if listed["enabled"] and listed["search_enabled"]
+            if (row := config_store.get_indexer(conn, secret_key, listed["id"], with_secret=True))
+            and row.get("api_key")
         ]
         client_row = next(
             (
-                c
-                for c in config_store.list_clients(conn, secret_key, with_secret=True)
-                if c["enabled"]
+                row
+                for listed in config_store.list_clients(conn, secret_key)
+                if listed["enabled"]
+                if (
+                    row := config_store.get_client(conn, secret_key, listed["id"], with_secret=True)
+                )
             ),
             None,
         )
-    except ConfigDecryptError:
-        return _not_ready("A saved key could not be read. Save the indexers and NZBGet again.")
+    except KEY_UNREADABLE:
+        logger.warning("a saved key of the engine could not be opened for a test run")
+        return _not_ready(KEY_UNREADABLE_WORDS)
     if not indexers:
         return _not_ready("No indexer is set up for searching. Add one under Indexers.")
     if client_row is None:

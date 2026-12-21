@@ -11,7 +11,7 @@ import sqlite3
 import requests
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store
+from mediaman.domain.engine import config_store, read_cache
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.failures import held_problems
@@ -73,7 +73,10 @@ def _history_dropped(conn: sqlite3.Connection, secret_key: str) -> list[str]:
             NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
         )
         try:
-            days = client.keep_history_days()
+            days = read_cache.remembered(
+                ("keep_history_days", row["id"], row["url"], row["username"]),
+                client.keep_history_days,
+            )
         except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
             logger.info("could not read the history setting of NZBGet %s: %s", name, exc)
             problems.append(

@@ -8,17 +8,23 @@ import sqlite3
 from typing import Annotated
 from urllib.parse import urlsplit
 
+from cryptography.exceptions import InvalidTag
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, Field
 
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.platform.crypto import CryptoInputError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.users.rate_limits import too_many
 
 _URL_MAX = 2048
+
+#: What opening a saved key raises when it was sealed under another secret key or is damaged.
+KEY_UNREADABLE = (InvalidTag, CryptoInputError, ValueError)
+KEY_UNREADABLE_WORDS = "A saved key could not be read; enter it again."
 
 
 def require_engine() -> None:
