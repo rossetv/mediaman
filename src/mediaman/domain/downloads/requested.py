@@ -40,10 +40,18 @@ def record(
 
 
 def record_ask(
-    conn: sqlite3.Connection, username: str, media_type: str, tmdb_id: int, now: datetime
+    conn: sqlite3.Connection,
+    username: str,
+    media_type: str,
+    tmdb_id: int,
+    now: datetime,
+    via: str = "web",
 ) -> None:
     """As record, for an ask *username* made themselves, which is their use of mediaman; not
-    for one made for them, such as a swap mediaman carries on by itself."""
+    for one made for them, such as a swap mediaman carries on by itself. *via* says which door
+    the ask came through; it is logged, as the request row has no place for it."""
+    if via != "web":
+        logger.info("download ask recorded user=%s type=%s via=%s", username, media_type, via)
     record(conn, username, media_type, tmdb_id, now)
     mark_active(conn, username, now)
 

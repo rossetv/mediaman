@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{# What is left to say when there is no page of Claude's to go back to; state is expired or reauthed. #}
+{% set signed_out_page = true %}
+
+{% block title %}Claude · mediaman{% endblock %}
+
+{% block content %}
+<div class="login-page login-page--oauth">
+  <div class="login-card">
+    <div class="login-body oauth-done">
+      {% if state == "reauthed" %}<div class="oauth-ok" aria-hidden="true">✓</div>{% endif %}
+      <h1 class="login-sub"><span class="sub-main">
+        {%- if state == "reauthed" %}Claude can carry on.
+        {%- else %}This link has expired. Start again from Claude.{% endif -%}
+      </span></h1>
+      {% if state == "reauthed" %}
+      <p class="oauth-fine oauth-fine--lead">Head back to Claude and ask again. For the next {{ lift }}, it can delete past the daily limit.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -26,6 +26,7 @@ _BASE_CSS = (
     "css/_nav.css",
     "css/_swell.css",
     "css/_buttons.css",
+    "css/_oauth.css",
     "css/_tiles.css",
     "css/_dl.css",
     "css/_download_page.css",

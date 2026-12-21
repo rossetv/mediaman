@@ -18,7 +18,7 @@ from tests.unit.web.test_search_download_rate_limit import (  # noqa: F401
     authed_client,
 )
 
-_MODULE = "mediaman.web.routes.search.download"
+_MODULE = "mediaman.domain.media_actions.requests"
 
 
 @pytest.fixture(autouse=True)
@@ -65,10 +65,10 @@ def test_a_recommendation_asked_for_is_the_asker_s_and_one_refused_is_not(conn):
     radarr = MagicMock()
     radarr.get_movie_by_tmdb.return_value = None
     client = _make_rec_app(conn)
-    with patch("mediaman.web.routes.recommended.api.build_radarr_from_db", return_value=radarr):
+    with patch("mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=radarr):
         assert client.post(f"/api/recommended/{asked}/download").json()["ok"] is True
     # Sonarr is not set up: refused, though answered 200
-    with patch("mediaman.web.routes.recommended.api.build_sonarr_from_db", return_value=None):
+    with patch("mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=None):
         assert client.post(f"/api/recommended/{unknown}/download").json()["ok"] is False
     rows = conn.execute("SELECT media_type, tmdb_id FROM user_download_requests").fetchall()
     assert [tuple(r) for r in rows] == [("movie", 27205)]

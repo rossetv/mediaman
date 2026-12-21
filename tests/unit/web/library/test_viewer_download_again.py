@@ -36,8 +36,8 @@ def _post(app_factory, viewer_client, conn, body: dict) -> tuple[int, dict, Magi
     radarr.get_movie_by_tmdb.return_value = {"id": 5, "monitored": False}
     client = viewer_client(app_factory(library_api_router, conn=conn), conn)
     with (
-        patch("mediaman.web.routes.library_api.build_radarr_from_db", return_value=radarr),
-        patch("mediaman.web.routes.library_api.build_sonarr_from_db", return_value=sonarr),
+        patch("mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=radarr),
+        patch("mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=sonarr),
     ):
         reply = client.post("/api/media/redownload", json=body)
     return reply.status_code, reply.json(), radarr

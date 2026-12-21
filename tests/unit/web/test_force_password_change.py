@@ -83,6 +83,36 @@ class TestForceChange:
             page = client.get("/force-password-change", follow_redirects=False)
             assert (page.status_code == 200) is signed_in
 
+    def test_success_goes_on_to_a_safe_next_page_and_not_to_another_site(self, client):
+        go = client.post(
+            "/force-password-change?next=/oauth/consent%3Freq%3Dabc",
+            data={
+                "old_password": "password1234",
+                "new_password": "Harbour-glass-27",
+                "confirm_password": "Harbour-glass-27",
+            },
+            follow_redirects=False,
+        )
+        assert go.headers["location"] == "/oauth/consent?req=abc"
+
+    @pytest.mark.parametrize("target", ["//evil.test/x", "https://evil.test", "/api/x"])
+    def test_an_unsafe_next_is_dropped(self, client, target):
+        resp = client.post(
+            "/force-password-change",
+            params={"next": target},
+            data={
+                "old_password": "password1234",
+                "new_password": "Harbour-glass-27",
+                "confirm_password": "Harbour-glass-27",
+            },
+            follow_redirects=False,
+        )
+        assert resp.headers["location"] == "/"
+
+    def test_the_page_posts_back_to_itself_with_the_next_it_was_given(self, client):
+        page = client.get("/force-password-change?next=/oauth/consent%3Freq%3Dabc")
+        assert page.json()["next"] == "/oauth/consent?req=abc"
+
 
 def test_the_sign_out_link_can_be_pressed_with_a_finger() -> None:
     note = style(".security-note", _LOGIN)

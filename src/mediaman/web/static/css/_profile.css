@@ -106,10 +106,12 @@
 /* What is brought into view stops above the foot: its button of 48px and its padding of 28px. */
 .you-view:has(.yo-foot) { scroll-padding-bottom: 88px; }
 /* A toast stands where no control of a form is: over one it would hide what a failed save is tried
-   again with, and on a phone lay a third blur over the foot's and the sheet's. A form scrolls, so
-   from 700px it stands beside the pane (440px wide, 12px off the edge), 16px clear of it. */
+   again with, and on a phone lay a third blur over the foot's and the sheet's. The profile's own
+   list scrolls too, so from 700px a toast stands beside the pane (440px wide, 12px off the edge),
+   16px clear of it, and not over the rows below a change. */
 @media (min-width: 700px) {
-  html.has-you-form body .ui-toast-host { right: auto; left: max(24px, env(safe-area-inset-left, 0px)); max-width: min(360px, calc(100vw - 492px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); }
+  html.has-you-form body .ui-toast-host,
+  html.has-you body .ui-toast-host { right: auto; left: max(24px, env(safe-area-inset-left, 0px)); max-width: min(360px, calc(100vw - 492px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); }
 }
 /* The sheet is the whole width: above its foot, which stays in sight with nothing under it. */
 @media (max-width: 699.98px) {
@@ -239,6 +241,14 @@
 @media (hover: hover) {
   .nt-wait .yo-link:hover { text-decoration: underline; }
 }
+/* Connected apps: rows with no icon, so the rule runs the full width. */
+.yo-apps .yo-row + .yo-row::before { left: 14px; }
+.yo-apps__note { margin: 10px 4px 0; }
+/* The panel lifts red text to a pink for glass; Revoke sits on the group's own fill, so it keeps the
+   page's red (the value of --danger-text outside the panel). */
+.yo-apps .btn--danger { --danger-text: var(--danger-text-flat); }
+/* The same dashed box as the app's other empty states, left-aligned to match the rows. */
+.yo-apps__empty { padding: 18px 14px; text-align: left; font-size: 14px; color: var(--t3); background: var(--s1); border: 1px dashed var(--hair); border-radius: var(--r-lg); }
 /* A finger's 44px, reached past the 32px drawn, so the row keeps its look. */
 @media (pointer: coarse) {
   .nt-wait .yo-link { position: relative; }

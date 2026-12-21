@@ -70,6 +70,12 @@ _CSRF_EXEMPT_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"|app/ask|app/keep|app/unkeep|app/request|app/redownload|app/another-copy/[^/]+)\Z"
         ),
     ),
+    # The Claude connector: its server-to-server calls carry no cookie and no Origin, and
+    # every one is authorised by a bearer token, a code with its PKCE verifier, or
+    # a refresh token.  The consent and re-sign-in forms are NOT here: they ride the session.
+    ("POST", re.compile(r"^/mcp/?$")),
+    ("DELETE", re.compile(r"^/mcp/?$")),
+    ("POST", re.compile(r"^/oauth/(?:token|register|revoke)$")),
 )
 
 

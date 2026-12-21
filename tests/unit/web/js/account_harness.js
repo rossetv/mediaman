@@ -36,7 +36,7 @@ Node.prototype.getBoundingClientRect = () => ({ top: 300, bottom: 320 });
 
 // `ai` adds the AI section, `tvs` the lists of TVs of a role, and `yes` answers a question.
 // `tiles` puts the hub's tiles of a role: History's for everyone, Settings' for an admin.
-function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '', scripts = ['password-form.js'], email = 'was@example.com' } = {}) {
+function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '', apps = false, scripts = ['password-form.js'], email = 'was@example.com' } = {}) {
   const doc = makeDocument();
   doc.readyState = 'complete';
   doc.documentElement.clientHeight = 600;
@@ -71,6 +71,10 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
   if (tiles) {
     root.appendChild(build(doc, ['span', { id: 'account-tile-history', class: 'yo-tile__sub', 'data-me': 'amy' }, 'What was played']));
     if (tiles === 'admin') root.appendChild(build(doc, ['span', { id: 'account-tile-settings', class: 'yo-tile__sub' }, 'Libraries and more']));
+  }
+  if (apps) {
+    root.appendChild(build(doc, ['section', { id: 'account-apps' }, ['div', { id: 'account-apps-list' }]]));
+    doc.getElementById('account-apps').hidden = true;
   }
   if (tvs) {
     root.appendChild(build(doc, ['section', { id: 'account-tvs', 'data-me': 'amy' }, ['ul', { class: 'dev-list' }]]));
@@ -267,6 +271,31 @@ const scenarios = {
     const whileSending = p.focused();
     await settle();
     return { first, posts, whileSending, after: { rows: p.rows().length, disabled: p.$('account-revoke-others').disabled, focused: p.focused(), say: p.say('account-revoke-result'), why: !p.$('account-revoke-why').hidden } };
+  },
+  // The apps connected by Claude are listed, quietly dated, and each can be revoked, to leave the empty line.
+  async connections() {
+    const made = (id, name, last) => ({ public_id: id, display_name: name, created_at: at(-24 * 20), last_used_at: last });
+    let list = [made('a', 'Claude on iPhone', at(-2)), made('b', 'Claude on the web', null)];
+    const sent = [];
+    let answer = () => Promise.reject({ error: 'boom' });
+    const p = page({
+      get: (url) => Promise.resolve(url === '/api/account/connections' ? { connections: list } : { sessions: [] }),
+      delete: (url) => { sent.push(url); return answer(); },
+    }, { apps: true });
+    await settle();
+    const listEl = p.$('account-apps-list');
+    const text = () => listEl.children.map((r) => r.textContent);
+    const shown = !p.$('account-apps').hidden;
+    const first = text();
+    const label = listEl.children[0].querySelector('button').getAttribute('aria-label');
+    const press = async (n) => { push(listEl.children[n].querySelector('button')); await p.rest(); };
+    await press(0);
+    const refused = { rows: text().length, toasts: p.toasts.splice(0) };
+    answer = () => Promise.resolve({ ok: true });
+    await press(0);
+    const one = { rows: text().length, toasts: p.toasts.splice(0) };
+    await press(0);
+    return { shown, first, label, sent, words: p.asked[0], refused, one, last: text() };
   },
   // The sign-ins and the TVs are read again each time the Devices view is shown.
   async devicesShown() {

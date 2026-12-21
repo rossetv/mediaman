@@ -50,6 +50,32 @@ class TestAbandonEndpoint:
         client.cookies.set(HOST_SESSION_COOKIE, token)
         return client
 
+    def test_an_abandon_drops_the_held_queue_exactly_once(self, db_path, secret_key, monkeypatch):
+        from mediaman.domain.downloads.abandon import AbandonResult
+        from mediaman.domain.media_actions import jobs
+
+        monkeypatch.setattr(
+            "mediaman.domain.media_actions.jobs.abandon_movie",
+            lambda conn, sk, *, arr_id, dl_id: AbandonResult(
+                kind="movie", succeeded=[0], dl_id=dl_id
+            ),
+        )
+        monkeypatch.setattr(
+            "mediaman.web.routes.downloads._lookup_dl_item",
+            lambda c, sk, dl_id, arr_id=None: {
+                "kind": "movie",
+                "arr_id": 42,
+                "state": "searching",
+                "abandon_visible": True,
+            },
+        )
+        client = self._make_client(db_path, secret_key)
+        before = jobs.built_generation()
+
+        assert client.post("/api/downloads/radarr%3ATenet/abandon", json={}).status_code == 200
+
+        assert jobs.built_generation() == before + 1
+
     def test_movie_happy_path(self, db_path, secret_key, monkeypatch):
         """POST with no seasons on a movie item → 200, abandon_movie called once."""
         called = {}
@@ -61,7 +87,7 @@ class TestAbandonEndpoint:
 
             return AbandonResult(kind="movie", succeeded=[0], dl_id=dl_id)
 
-        monkeypatch.setattr("mediaman.web.routes.downloads.abandon_movie", fake_abandon_movie)
+        monkeypatch.setattr("mediaman.domain.media_actions.jobs.abandon_movie", fake_abandon_movie)
         monkeypatch.setattr(
             "mediaman.web.routes.downloads.build_downloads_response",
             lambda c, sk: {"queue": [], "hero": None, "upcoming": [], "recent": []},
@@ -96,7 +122,7 @@ class TestAbandonEndpoint:
 
         monkeypatch.setitem(confirm._RADARR_CACHE, "held", (0.0, MagicMock()))
         monkeypatch.setattr(
-            "mediaman.web.routes.downloads.abandon_movie",
+            "mediaman.domain.media_actions.jobs.abandon_movie",
             lambda conn, sk, *, arr_id, dl_id: AbandonResult(
                 kind="movie", failed=[arr_id], dl_id=dl_id
             ),
@@ -135,7 +161,9 @@ class TestAbandonEndpoint:
 
             return AbandonResult(kind="series", succeeded=season_numbers, dl_id=dl_id)
 
-        monkeypatch.setattr("mediaman.web.routes.downloads.abandon_seasons", fake_abandon_seasons)
+        monkeypatch.setattr(
+            "mediaman.domain.media_actions.jobs.abandon_seasons", fake_abandon_seasons
+        )
         monkeypatch.setattr(
             "mediaman.web.routes.downloads.build_downloads_response",
             lambda c, sk: {"queue": [], "hero": None, "upcoming": [], "recent": []},
@@ -174,7 +202,9 @@ class TestAbandonEndpoint:
 
             return AbandonResult(kind="series", succeeded=[1, 2], dl_id=dl_id)
 
-        monkeypatch.setattr("mediaman.web.routes.downloads.abandon_series", fake_abandon_series)
+        monkeypatch.setattr(
+            "mediaman.domain.media_actions.jobs.abandon_series", fake_abandon_series
+        )
         monkeypatch.setattr(
             "mediaman.web.routes.downloads.build_downloads_response",
             lambda c, sk: {"queue": [], "hero": None, "upcoming": [], "recent": []},
@@ -262,7 +292,7 @@ class TestAbandonEndpoint:
 
             return AbandonResult(kind="movie", succeeded=[0], dl_id=dl_id)
 
-        monkeypatch.setattr("mediaman.web.routes.downloads.abandon_movie", fake_abandon_movie)
+        monkeypatch.setattr("mediaman.domain.media_actions.jobs.abandon_movie", fake_abandon_movie)
 
         # A searching movie item — matches what fetch_arr_queue_result returns for a
         # monitored Radarr title that has no NZBGet match.
@@ -342,7 +372,7 @@ class TestAbandonEndpoint:
             "is_upcoming": False,
             "release_label": "",
         }
-        monkeypatch.setattr("mediaman.web.routes.downloads.abandon_movie", fake_abandon_movie)
+        monkeypatch.setattr("mediaman.domain.media_actions.jobs.abandon_movie", fake_abandon_movie)
         monkeypatch.setattr(
             "mediaman.domain.downloads.queue.fetch_arr_queue_result",
             lambda c, _sk, **_: FetchResult(cards=[card]),

@@ -269,175 +269,61 @@ class TestKeepLinksConsumeNothing:
 
 
 class TestSonarrTmdbIdFiltering:
-    """_add_rec_to_sonarr must filter results to the exact tmdbId match."""
+    """A show is added only for the entry whose tmdbId was asked for, and only with a usable
+    tvdbId."""
+
+    @staticmethod
+    def _add(conn, lookup):
+        from mediaman.domain.media_actions import requests as media_requests
+
+        mock_client = MagicMock()
+        mock_client.lookup_by_tmdb_id.return_value = lookup
+        mock_client.get_series_by_tvdb.return_value = None
+        with patch(
+            "mediaman.domain.media_actions.requests.build_sonarr_from_db",
+            return_value=mock_client,
+        ):
+            result = media_requests.add_title(
+                conn,
+                kind="tv",
+                tmdb_id=99999,
+                seasons=None,
+                user="admin",
+                via="web",
+                title="Test Show",
+                secret_key=_SECRET,
+                limited=False,
+            )
+        return result, mock_client
 
     def test_sonarr_lookup_returns_wrong_tmdb_id_is_rejected(self, conn):
-        """When Sonarr's lookup returns no entry with the requested tmdbId, return an error."""
-        from mediaman.domain.ai.picks.repository import SuggestionDetail
-        from mediaman.shared.time import now_iso
-        from mediaman.web.routes.recommended.api import _add_rec_to_sonarr
-        from mediaman.web.routes.search._seasons import SeasonPicks
+        result, client = self._add(conn, [{"tmdbId": 11111, "tvdbId": 54321}])
 
-        row = SuggestionDetail(
-            id=1,
-            title="Test Show",
-            media_type="tv",
-            tmdb_id=99999,
-            year=2020,
-            description=None,
-            reason=None,
-            poster_url=None,
-            rating=None,
-            rt_rating=None,
-            batch_id=None,
-            downloaded_at=None,
-            created_at=now_iso(),
+        assert result.ok is False
+        client.add_series.assert_not_called()
+
+    def test_the_entry_with_the_asked_tmdb_id_is_used_when_another_show_is_listed_first(self, conn):
+        result, client = self._add(
+            conn,
+            [{"tmdbId": 11111, "tvdbId": 10001}, {"tmdbId": 99999, "tvdbId": 77777}],
         )
 
-        mock_client = MagicMock()
-        # Sonarr returns a result but with a different tmdbId
-        mock_client.lookup_by_tmdb_id.return_value = [{"tmdbId": 11111, "tvdbId": 54321}]
-
-        with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db",
-            return_value=mock_client,
-        ):
-            resp = _add_rec_to_sonarr(
-                conn,
-                notify_email=None,
-                actor="admin",
-                row=row,
-                mark=lambda: None,
-                secret_key=_SECRET,
-                picks=SeasonPicks(),
-            )
-
-        body = resp.body.decode() if hasattr(resp, "body") else str(resp)
-        data = json.loads(body)
-        assert data["ok"] is False
-        assert "No matching TMDB" in data["error"]
-
-    def test_sonarr_lookup_matches_correct_tmdb_id(self, conn):
-        """When Sonarr returns a matching tmdbId, the series is added without error."""
-        from mediaman.domain.ai.picks.repository import SuggestionDetail
-        from mediaman.shared.time import now_iso
-        from mediaman.web.routes.recommended.api import _add_rec_to_sonarr
-        from mediaman.web.routes.search._seasons import SeasonPicks
-
-        row = SuggestionDetail(
-            id=1,
-            title="Correct Show",
-            media_type="tv",
-            tmdb_id=99999,
-            year=2022,
-            description=None,
-            reason=None,
-            poster_url=None,
-            rating=None,
-            rt_rating=None,
-            batch_id=None,
-            downloaded_at=None,
-            created_at=now_iso(),
-        )
-
-        mock_client = MagicMock()
-        mock_client.lookup_by_tmdb_id.return_value = [
-            {"tmdbId": 11111, "tvdbId": 10001},  # wrong — should be skipped
-            {"tmdbId": 99999, "tvdbId": 77777},  # correct match
-        ]
-        mock_client.get_series_by_tvdb.return_value = None
-
-        with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db",
-            return_value=mock_client,
-        ):
-            resp = _add_rec_to_sonarr(
-                conn,
-                notify_email=None,
-                actor="admin",
-                row=row,
-                mark=lambda: None,
-                secret_key=_SECRET,
-                picks=SeasonPicks(),
-            )
-
-        data = json.loads(resp.body)
-        assert data["ok"] is True
-        mock_client.add_series.assert_called_once_with(77777, "Correct Show")
-
-    def _tv_suggestion(self, tmdb_id: int) -> object:
-        from mediaman.domain.ai.picks.repository import SuggestionDetail
-        from mediaman.shared.time import now_iso
-
-        return SuggestionDetail(
-            id=1,
-            title="Coerce Show",
-            media_type="tv",
-            tmdb_id=tmdb_id,
-            year=2022,
-            description=None,
-            reason=None,
-            poster_url=None,
-            rating=None,
-            rt_rating=None,
-            batch_id=None,
-            downloaded_at=None,
-            created_at=now_iso(),
-        )
+        assert result.ok is True
+        client.add_series.assert_called_once_with(77777, "Test Show")
 
     def test_string_tvdb_id_is_coerced_to_int_for_add_series(self, conn):
-        """Sonarr may return ``tvdbId`` as a string; it must be coerced to
-        an int before reaching ``add_series`` so the int-only call and the
-        %d log line cannot blow up."""
-        from mediaman.web.routes.recommended.api import _add_rec_to_sonarr
-        from mediaman.web.routes.search._seasons import SeasonPicks
+        """Sonarr may return ``tvdbId`` as a string; it must be coerced to an int before
+        reaching ``add_series``."""
+        result, client = self._add(conn, [{"tmdbId": 99999, "tvdbId": "77777"}])
 
-        mock_client = MagicMock()
-        mock_client.lookup_by_tmdb_id.return_value = [{"tmdbId": 99999, "tvdbId": "77777"}]
-        mock_client.get_series_by_tvdb.return_value = None
-
-        with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db",
-            return_value=mock_client,
-        ):
-            resp = _add_rec_to_sonarr(
-                conn,
-                notify_email=None,
-                actor="admin",
-                row=self._tv_suggestion(99999),
-                mark=lambda: None,
-                secret_key=_SECRET,
-                picks=SeasonPicks(),
-            )
-
-        assert json.loads(resp.body)["ok"] is True
-        mock_client.add_series.assert_called_once_with(77777, "Coerce Show")
+        assert result.ok is True
+        client.add_series.assert_called_once_with(77777, "Test Show")
 
     def test_non_integer_tvdb_id_is_rejected_without_500(self, conn):
-        """A non-integer ``tvdbId`` must yield a clean ``ok: False`` response,
-        not a 500 from ``int()`` / ``%d`` formatting."""
-        from mediaman.web.routes.recommended.api import _add_rec_to_sonarr
-        from mediaman.web.routes.search._seasons import SeasonPicks
+        result, client = self._add(conn, [{"tmdbId": 99999, "tvdbId": "not-a-number"}])
 
-        mock_client = MagicMock()
-        mock_client.lookup_by_tmdb_id.return_value = [{"tmdbId": 99999, "tvdbId": "not-a-number"}]
-
-        with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db",
-            return_value=mock_client,
-        ):
-            resp = _add_rec_to_sonarr(
-                conn,
-                notify_email=None,
-                actor="admin",
-                row=self._tv_suggestion(99999),
-                mark=lambda: None,
-                secret_key=_SECRET,
-                picks=SeasonPicks(),
-            )
-
-        assert json.loads(resp.body)["ok"] is False
-        mock_client.add_series.assert_not_called()
+        assert result.ok is False
+        client.add_series.assert_not_called()
 
 
 class TestFetchSuggestionByIdReturnsDataclass:

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% import "_password.html" as pw %}
+{% set signed_out_page = true %}
+
+{% block title %}Confirm it is you · mediaman{% endblock %}
+
+{% block head %}<link rel="stylesheet" href="/static/css/_password.css?v={{ static_v }}">{% endblock %}
+
+{% block content %}
+<div class="login-page login-page--oauth">
+  <div class="login-card">
+    <div class="login-head">
+      <div class="login-brand"><svg class="ico wordmark" viewBox="0 -735 4210 970" style="height:34px;width:auto" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg></div>
+      <h1 class="login-sub"><span class="sub-main">Re-enter your password to let {{ name }} delete more today</span></h1>
+    </div>
+    <div class="login-body">
+      {% if error %}
+      <div class="login-msg" id="reauth-refused" role="alert"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.1"/></svg><span>{{ error }}</span></div>
+      {% endif %}
+      <form class="login-form" method="post" action="/oauth/reauth" novalidate data-submit-guard>
+        <input type="hidden" name="c" value="{{ public_id }}">
+        <div class="login-field">
+          <label for="password">Password</label>
+          <div class="login-box{% if error %} is-bad{% endif %}"><div class="pwd-box">
+            <input class="inp pwd-inp" id="password" type="password" name="password" autocomplete="current-password"
+                   {% if error %}aria-invalid="true" aria-describedby="reauth-refused" {% endif %}
+                   data-show-password autofocus required>
+            {{ pw.eye("password", "password") }}
+          </div></div>
+        </div>
+        <button class="login-btn" type="submit"><span class="btn-label">Confirm</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Checking…</span></button>
+      </form>
+    </div>
+  </div>
+</div>
+<script src="/static/js/submit-guard.js?v={{ static_v }}" defer></script>
+<script src="/static/js/show-password.js?v={{ static_v }}" defer></script>
+{% endblock %}

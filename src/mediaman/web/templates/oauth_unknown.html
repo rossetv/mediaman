@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_components.html" import icon %}
+{# Whoever opens it came from another app: there is no session to show a nav for. #}
+{% set signed_out_page = true %}
+
+{% block title %}{{ title }} · mediaman{% endblock %}
+
+{% block head %}<link rel="stylesheet" href="/static/css/_error.css?v={{ static_v }}">{% endblock %}
+
+{% block content %}
+<div class="login-page">
+  <div class="login-card err-card">
+    <div class="login-brand"><a href="/" aria-label="mediaman">{{ icon("i-wordmark", "wordmark") }}</a></div>
+    <h1 class="err-title">{{ title }}</h1>
+    <p class="err-msg">{{ message }}</p>
+  </div>
+</div>
+{% endblock %}

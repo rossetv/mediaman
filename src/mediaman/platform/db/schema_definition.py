@@ -1147,6 +1147,89 @@ CREATE INDEX IF NOT EXISTS idx_scheduled_actions_execute ON scheduled_actions(ex
 CREATE INDEX IF NOT EXISTS idx_scheduled_actions_token ON scheduled_actions(token);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_actions_token_hash ON scheduled_actions(token_hash) WHERE token_hash IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_actions_unique_active_deletion ON scheduled_actions(media_item_id) WHERE action='scheduled_deletion' AND token_used=0 AND (delete_status IS NULL OR delete_status='pending');
+-- === Claude (MCP) connections: an OAuth authorisation server for public clients ===
+-- Every token and code is stored only as its SHA-256 hash.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    metadata TEXT NOT NULL,
+    client_name TEXT,
+    created_at TEXT NOT NULL,
+    -- Set when a code was first exchanged for this client; unapproved clients are purged.
+    approved_at TEXT,
+    -- The latest code exchange or refresh; approved clients with no connection are purged a
+    -- month after it.
+    last_seen_at TEXT
+);
+CREATE TABLE IF NOT EXISTS mcp_connections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    public_id TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    refresh_hash TEXT NOT NULL UNIQUE,
+    prev_refresh_hash TEXT,
+    rotated_at TEXT,
+    -- The current refresh token, sealed under the previous one, so a retry inside the grace
+    -- window gets the same pair back.
+    grace_blob TEXT,
+    refresh_expires TEXT NOT NULL,
+    reauth_until TEXT,
+    -- The resource the grant was issued for, if the client named one.
+    resource TEXT
+);
+-- Every refresh token a connection has spent, so replaying any of them revokes it.
+CREATE TABLE IF NOT EXISTS mcp_spent_refresh (
+    token_hash TEXT PRIMARY KEY,
+    connection_id INTEGER NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_access_tokens (
+    token_hash TEXT PRIMARY KEY,
+    connection_id INTEGER NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    display_name TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    resource TEXT,
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS mcp_confirmations (
+    code_hash TEXT PRIMARY KEY,
+    connection_id INTEGER NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_connections_user ON mcp_connections(user_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_connections_prev ON mcp_connections(prev_refresh_hash);
+CREATE INDEX IF NOT EXISTS idx_oauth_access_tokens_connection ON oauth_access_tokens(connection_id);
+CREATE INDEX IF NOT EXISTS idx_oauth_codes_user ON oauth_codes(user_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_spent_refresh_connection ON mcp_spent_refresh(connection_id);
+-- Here and not where passwords change, so that none of the ways to change one, or to demand a
+-- new one, leaves a Claude connection alive.
+CREATE TRIGGER IF NOT EXISTS mcp_end_with_password
+AFTER UPDATE OF password_hash, must_change_password ON admin_users
+WHEN NEW.password_hash <> OLD.password_hash OR NEW.must_change_password = 1
+BEGIN
+    DELETE FROM oauth_access_tokens WHERE connection_id IN
+        (SELECT id FROM mcp_connections WHERE user_id = NEW.id);
+    DELETE FROM mcp_confirmations WHERE connection_id IN
+        (SELECT id FROM mcp_connections WHERE user_id = NEW.id);
+    DELETE FROM mcp_connections WHERE user_id = NEW.id;
+    DELETE FROM oauth_codes WHERE user_id = NEW.id;
+END;
+
 CREATE INDEX IF NOT EXISTS idx_audit_log_media ON audit_log(media_item_id);
 CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_action ON audit_log(action);
