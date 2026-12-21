@@ -602,3 +602,49 @@ def test_a_stopped_grabber_can_be_started_again_and_sends_waiting_grabs(world, d
         g.stop()
     assert not any(t.name == "engine-grab-resend" for t in threading.enumerate())
     assert world.grab_row(ref)["state"] == "queued"
+
+
+def _breaks_once(monkeypatch, name):  # type: ignore[no-untyped-def]
+    real = getattr(state, name)
+    calls = []
+
+    def write(*args, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append(args)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(state, name, write)
+
+
+def test_a_grab_whose_queued_write_breaks_after_the_add_is_settled_by_the_resend(
+    world, monkeypatch
+):
+    ctx = world.tv()
+    client = world.client
+    original = client.add_nzb
+
+    def add_and_list(*args):  # type: ignore[no-untyped-def]
+        client.has(args[4], "94")
+        return original(*args)
+
+    client.add_nzb = add_and_list  # type: ignore[method-assign]
+    _breaks_once(monkeypatch, "set_grab_state")
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    g.resend_waiting()
+    row = world.grab_row(ref)
+    assert (row["state"], row["client_job_id"], len(client.adds)) == ("queued", "94", 1)
+
+
+def test_a_refused_grab_whose_failure_could_not_be_written_is_failed_by_the_resend(
+    world, monkeypatch
+):
+    ctx = world.tv()
+    world.client.answers = [DownloadRefusedError("refused")] * 2
+    _breaks_once(monkeypatch, "fail_sending_grab")
+    g = world.grabber()
+    with pytest.raises(GrabRefused):
+        g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    g.resend_waiting()
+    assert world.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == "failed"

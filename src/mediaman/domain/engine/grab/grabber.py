@@ -16,7 +16,6 @@ looked for by its tracking id in the client, and failed as ours when the client 
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import sqlite3
 import threading
@@ -272,17 +271,27 @@ class Grabber:
         try:
             job_id = self._send(w, look_first=look_first)
         except DownloadRefusedError:
+            try:
+                self._fail(conn, w.grab_id, "the download client refused it", our_fault=False)
+            except Exception:
+                logger.exception("%s was refused and its grab not failed; it waits", w.name)
+                self._hold(w)
+                return False
             self._forget(w)
-            self._fail(conn, w.grab_id, "the download client refused it", our_fault=False)
             return False
         except Exception as exc:
             logger.warning("%s waits for the download client: %s", w.name, type(exc).__name__)
             self._wait(conn, w)
             return True
-        # Refused when the watcher found it in the client first and moved it on, or it is gone.
-        with contextlib.suppress(ValueError, LookupError):
+        try:
             state.set_grab_state(conn, w.grab_id, "queued", self._now(), client_job_id=job_id)
-        # Forgotten only once written: a grab the client has is then never lost track of.
+        except (ValueError, LookupError):
+            pass  # The watcher found it in the client first and moved it on, or it is gone.
+        except Exception:
+            # The client has it: the resend finds it there and writes the state.
+            logger.exception("%s is in the download client and its grab not moved on", w.name)
+            self._hold(w)
+            return True
         self._forget(w)
         return True
 
@@ -314,7 +323,14 @@ class Grabber:
             self._fail(
                 conn, w.grab_id, "too many grabs wait for the download client", our_fault=True
             )
-            raise EngineUnavailable(f"{w.name}: too many grabs wait for the download client")
+            raise EngineUnavailable(
+                f"{w.name}: too many grabs wait for the download client"
+            ) from None
+
+    def _hold(self, w: _Waiting) -> None:
+        """Keep *w* for the resend whatever the cap: its grab must not be failed here."""
+        with self._lock:
+            self._waiting[w.grab_id] = w
 
     def _find(self, tracking_id: str) -> DownloadJob | None:
         """The client's job for the grab, in its queue or history; raises
