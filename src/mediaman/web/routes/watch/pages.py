@@ -29,6 +29,7 @@ from mediaman.domain.ai.search.taste import search_taste
 from mediaman.domain.auth.middleware import resolve_page_session
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import strip
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.plex_quality import quality_rows
 from mediaman.domain.library.metadata.plex_watch import (
@@ -1482,6 +1483,8 @@ _PROFILE_SUBS = frozenset({("subtitles", "language")})
 _SETTINGS_SECTIONS = frozenset(
     {"overview", "general", "libraries", "cleanup", "integrations", "tvs", "users", "newsletter"}
 )
+# The engine's panes of Settings, there only while the engine is awake.
+_ENGINE_SETTINGS_SECTIONS = frozenset({"indexers", "clients", "profiles", "media"})
 _SETTINGS_CARDS = frozenset(
     {
         "plex",
@@ -1567,8 +1570,15 @@ def row_at(request: Request, row: str) -> Response:
     return _shell_at(request, valid, row_id=row if valid else "")
 
 
+def engine_settings_shown() -> bool:
+    """Whether Settings has the engine's sections: only while the engine is in shadow or on."""
+    return engine_mode() != "off"
+
+
 def settings_section_valid(section: str, sub: str | None = None) -> bool:
     """Whether /settings/<section>[/<sub>] is an address of Settings."""
+    if section in _ENGINE_SETTINGS_SECTIONS:
+        return sub is None and engine_settings_shown()
     if section not in _SETTINGS_SECTIONS:
         return False
     return sub is None or (section == "integrations" and sub in _SETTINGS_CARDS)

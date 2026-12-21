@@ -1,0 +1,113 @@
+/* The engine's sections of Settings: indexers and download clients, each a list of saved
+   records with a Test, a form in place, and a question in place before one is removed.
+   Built on the TVs list's shape (_settings_pg_panels.css) and the shared field styles. */
+
+.setg-pg .eng-list { list-style: none; margin: 0; padding: 0; }
+.setg-pg .eng-li { padding: 14px 0; border-top: 1px solid var(--hair); }
+.setg-pg .eng-li:first-child { border-top: 0; padding-top: 4px; }
+.setg-pg .eng-in { display: flex; align-items: flex-start; gap: 14px; }
+.setg-pg .eng-ico,
+.setg-pg .eng-glyph {
+  flex: none; width: 38px; height: 38px;
+  display: grid; place-items: center;
+  border-radius: var(--r-md);
+}
+.setg-pg .eng-ico { background: var(--s3); color: var(--t2); }
+.setg-pg .eng-ico .ico { width: 18px; height: 18px; }
+.setg-pg .eng-txt { flex: 1; min-width: 0; padding-top: 1px; }
+.setg-pg .eng-lbl { display: block; font-size: 15px; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere; }
+.setg-pg .eng-st { display: flex; align-items: center; gap: 7px; margin-top: 3px; font-size: 13px; line-height: 18px; color: var(--t2); }
+.setg-pg .eng-st .conn-dot { flex: none; }
+.setg-pg .eng-st--warn { color: var(--g-warning-text); }
+.setg-pg .eng-st--off { color: var(--t3); }
+/* Why it fails, in the indexer's own words. */
+.setg-pg .eng-why { margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
+.setg-pg .eng-sub { margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
+.setg-pg .eng-acts { flex: none; display: flex; gap: 8px; }
+.setg-pg .eng-acts .ico { width: 16px; height: 16px; }
+/* Wide enough for "Testing…", so the row holds still while it runs. */
+.setg-pg .eng-test { min-width: 6.5em; }
+.setg-pg .eng-li .btn[aria-disabled="true"] { opacity: .55; cursor: progress; }
+@media (pointer: coarse) {
+  .setg-pg .eng-acts .btn--icon { width: 44px; height: 44px; }
+}
+/* On a phone the buttons take a line of their own under the words, past the tile. */
+@media (max-width: 559.98px) {
+  .setg-pg .eng-in { flex-wrap: wrap; }
+  .setg-pg .eng-txt { flex-basis: calc(100% - 52px); }
+  .setg-pg .eng-acts { flex-basis: calc(100% - 52px); margin-left: 52px; }
+  .setg-pg .eng-test { flex: 1; }
+}
+
+/* What a Test found, a line each, past the tile. */
+.setg-pg .eng-result:empty { display: none; }
+.setg-pg .eng-checks {
+  list-style: none; margin: 12px 0 0 52px; padding: 10px 12px;
+  display: grid; gap: 8px;
+  background: var(--s2); border: 1px solid var(--hair); border-radius: var(--r-md);
+  animation: setg-row-in var(--dur-slow) var(--ease-out);
+}
+.setg-pg .eng-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--t1); }
+.setg-pg .eng-check > .ico { flex: none; width: 15px; height: 15px; margin-top: 2px; }
+.setg-pg .eng-check-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.setg-pg .eng-check--ok > .ico { color: var(--success); }
+.setg-pg .eng-check--problem > .ico { color: var(--danger-text); }
+.setg-pg .eng-check--problem .eng-check-txt { color: var(--danger-text); }
+.setg-pg .eng-check--slower > .ico { color: var(--g-warning-text); }
+.setg-pg .eng-tag {
+  flex: none; padding: 1px 8px; border-radius: var(--r-pill);
+  font-size: 11px; font-weight: 600; line-height: 18px;
+  background: var(--rgba-warning-bg); color: var(--g-warning-text);
+}
+
+/* The form in place: under its row, or at the top of the list for a new one. */
+.setg-pg .eng-li > .setg-fold { margin-left: 52px; }
+.setg-pg .eng-form .fld-row + .fld-row { margin-top: 14px; }
+.setg-pg .eng-form .inp { width: 100%; }
+.setg-pg .eng-form .eng-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 639.98px) {
+  .setg-pg .eng-form .eng-row--3 { grid-template-columns: 1fr; }
+}
+.setg-pg .eng-switches { margin-top: 16px; border-top: 1px solid var(--hair); }
+.setg-pg .eng-switch { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--hair); }
+.setg-pg .eng-switch-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.setg-pg .eng-switch-lbl { font-size: 14px; cursor: pointer; }
+
+/* The question before one is removed, past the tile. */
+.setg-pg .eng-sure {
+  margin: 12px 0 0 52px;
+  font-size: 14px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere;
+  animation: tv-come var(--dur) var(--ease-out);
+}
+.setg-pg .eng-sure > div { display: flex; gap: 8px; margin-top: 10px; }
+.setg-pg .eng-err { margin-top: 8px; font-size: 13px; line-height: 1.45; color: var(--danger-text); }
+.setg-pg .eng-err:empty { display: none; }
+
+.setg-pg .eng-empty { padding: 22px 20px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--t2); }
+.setg-pg .eng-empty b { display: block; color: var(--t1); font-weight: 600; font-size: 15px; }
+/* Where the focus lands once the last one is removed; the words, not a control, so no ring. */
+.setg-pg :is(#indexer-list, #client-list):focus { outline: none; }
+.setg-pg :is(#indexer-list, #client-list) > .fld-sub { padding: 8px 0; }
+
+@media (max-width: 699.98px) {
+  .setg-pg .eng-li > .setg-fold,
+  .setg-pg .eng-sure,
+  .setg-pg .eng-checks { margin-left: 0; }
+  .setg-pg .eng-sure .btn { flex: 1; }
+}
+
+.setg-pg .eng-li.is-entering { animation: setg-row-in var(--dur-slow) var(--ease-out); }
+.setg-pg .eng-li.is-leaving {
+  overflow: hidden; opacity: 0;
+  padding-top: 0; padding-bottom: 0; border-top-width: 0;
+  transition: height var(--dur) var(--ease-out),
+              opacity var(--dur-fast) var(--ease-out),
+              padding var(--dur) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .setg-pg .eng-checks, .setg-pg .eng-sure, .setg-pg .eng-li.is-entering { animation: none; }
+}
+@media (forced-colors: active) {
+  .setg-pg .eng-checks { border: 1px solid CanvasText; }
+  .setg-pg .eng-check--problem { border-inline-start: 3px solid CanvasText; padding-inline-start: 6px; }
+}

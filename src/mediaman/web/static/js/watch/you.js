@@ -36,6 +36,7 @@
     'profile/notifications', 'profile/audio', 'profile/subtitles', 'profile/subtitles/language', 'profile/taste',
     'history', 'settings', 'settings/overview', 'settings/general', 'settings/libraries', 'settings/cleanup',
     'settings/integrations', 'settings/tvs', 'settings/users',
+    'settings/indexers', 'settings/clients', 'settings/profiles', 'settings/media',
     'settings/integrations/plex', 'settings/integrations/sonarr', 'settings/integrations/radarr',
     'settings/integrations/nzbget', 'settings/integrations/email', 'settings/integrations/ai',
     'settings/integrations/tmdb', 'settings/integrations/omdb', 'settings/integrations/docker'];
