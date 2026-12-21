@@ -31,8 +31,8 @@ from mediaman.domain.engine.importing.transfer import TEMP_PREFIX
 #: The hidden folder in a library root that holds each category's downloads.
 INCOMING = ".mediaman-incoming"
 #: The youngest temp file a sweep may take. A copy writes its temp file as it goes, but the
-#: sync and the check that follow can run for a long time on a large file without touching
-#: it, so a younger file may still be in use.
+#: sync that follows can run for a long time on a large file without touching it, so a
+#: younger file may still be in use.
 MIN_TEMP_AGE = 6 * 3600.0
 
 # tempfile.mkstemp's name: the prefix, then eight characters from this set.
@@ -123,9 +123,9 @@ def _remove_inside(root: Path, between: tuple[str, ...], name: str) -> Cleaned:
     under the walk."""
     try:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return Cleaned(Outcome.ALREADY_GONE)
     except OSError as exc:
+        # A missing category folder is an unmounted disk or a path left unmapped, not a
+        # job already cleaned up.
         return Cleaned(Outcome.FAILED, str(exc))
     try:
         device = os.fstat(fd).st_dev
@@ -161,7 +161,7 @@ def sweep_temp(folder: str, now: float, older_than: float) -> list[str]:
     Only plain files named as a copy names them, and last written more than *older_than*
     seconds before *now* (a time stamp), are removed; the folder is not walked further
     down. Raises ValueError for an *older_than* under MIN_TEMP_AGE, since a copy still
-    syncing can leave its file unwritten for that long.
+    syncing can leave its file untouched for that long.
     """
     if older_than < MIN_TEMP_AGE:
         raise ValueError(f"older_than must be at least {MIN_TEMP_AGE} seconds")

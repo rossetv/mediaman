@@ -181,6 +181,14 @@ def test_a_job_folder_already_removed_is_reported_gone(lib, mapper):
     assert result.outcome is Outcome.ALREADY_GONE
 
 
+def test_a_category_folder_that_is_not_there_is_not_reported_gone(tmp_path):
+    mapper = PathMapper([("/downloads", str(tmp_path / "unmounted"))])
+
+    result = remove_job_folder(f"{ROOT}/Some.Show.S01E02", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.FAILED
+
+
 def test_a_failed_folder_stays_until_its_release_is_blocklisted(lib, mapper):
     job = lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02"
     path = f"{ROOT}/Some.Show.S01E02"
