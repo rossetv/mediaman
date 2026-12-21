@@ -24,9 +24,11 @@ TIERS: tuple[tuple[int, int, int], ...] = (
     (3, 3600, 30 * 24 * 3600),
 )
 STEP = TIERS[0][1]
+# Seconds between readings while nobody has the tab open.
+IDLE_STEP = 60
 # The tier each period reads, how far back it goes, and the width of its buckets: at most
-# about 240 a period, each a whole number of the tier's steps. An hour's buckets are two steps
-# wide, as a reading can come a few seconds late and leave a single step empty.
+# about 240 a period, each a whole number of the tier's steps. An hour's buckets are a step
+# of 30 s, and a bucket between two readings a minute apart takes the earlier one's figures.
 PERIODS: dict[str, tuple[int, int, int]] = {
     "1h": (0, 3600, 30),
     "24h": (1, 24 * 3600, 360),
@@ -151,8 +153,9 @@ def _steps(conn: sqlite3.Connection, tier: int, start: int, last: int) -> list[P
 def period(conn: sqlite3.Connection, name: str, now: float) -> list[Point]:
     """The points of a period, oldest first, one a bucket of the period's step: each bucket
     covers a fixed stretch of time whatever *now* is, so a bucket once whole keeps its values.
-    A bucket the readings have not yet passed is marked partial; one with no reading is left
-    out."""
+    A bucket the readings have not yet passed is marked partial. One with no reading takes the
+    figures before it when the readings around it are no further apart than two idle steps (the
+    hour, read once a minute); a longer gap is left out."""
     tier, span, step = PERIODS[name]
     last = conn.execute("SELECT MAX(at) FROM activity_samples WHERE tier=0").fetchone()[0]
     last = int(now if last is None else last)
@@ -160,8 +163,10 @@ def period(conn: sqlite3.Connection, name: str, now: float) -> list[Point]:
     buckets: dict[int, list[Point]] = {}
     for p in _steps(conn, tier, start, last):
         buckets.setdefault(int(p["at"]) // step * step, []).append(p)  # type: ignore[call-overload]
-    out = []
+    out: list[Point] = []
     for at in sorted(buckets):
+        if tier == 0 and out and step < at - out[-1]["at"] <= 2 * IDLE_STEP:  # type: ignore[operator]
+            out += [{**out[-1], "at": b} for b in range(int(out[-1]["at"]) + step, at, step)]  # type: ignore[call-overload]
         point = {**average(buckets[at]), "at": at}
         if at + step > last:
             point["partial"] = True

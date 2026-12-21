@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.library.activity import SAMPLER, history, live_payload
 from mediaman.domain.library.activity.sampler import LIVE_EVERY, LIVE_SECONDS
+from mediaman.domain.library.scanner.scheduler import watch_activity
 from mediaman.platform.db import get_db
 from mediaman.web.responses import respond_err
 
@@ -19,6 +20,7 @@ router = APIRouter()
 
 @router.get("/api/activity")
 def api_activity(request: Request, username: str = Depends(get_current_admin)) -> JSONResponse:
+    watch_activity()
     conn = get_db()
     reading = SAMPLER.read(
         conn, request.app.state.config.secret_key, max_age=LIVE_EVERY * 0.75, now=time.time()
@@ -36,6 +38,7 @@ def api_activity_history(
 ) -> JSONResponse:
     if period not in history.PERIODS:
         return respond_err("unknown_period", status=400)
+    watch_activity()
     conn = get_db()
     now = time.time()
     return JSONResponse(

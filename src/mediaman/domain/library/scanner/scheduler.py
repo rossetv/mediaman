@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from apscheduler.schedulers.background import BackgroundScheduler
     from apscheduler.triggers.cron import CronTrigger
+    from apscheduler.triggers.interval import IntervalTrigger
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,9 @@ _scheduler_connections_lock = threading.Lock()
 # operator has to be down for >60 minutes before a fire is dropped.
 _DEFAULT_MISFIRE_GRACE_SECONDS = 3600
 # How soon after a start the hourly searches and import mends first run.
+# The minute-by-minute jobs start apart, so they do not all wake in the same second.
+_EVICTION_OFFSET = timedelta(seconds=20)
+_TITLE_FILL_OFFSET = timedelta(seconds=40)
 _FIRST_SEARCHES_AFTER = timedelta(minutes=2)
 # How soon after a start the daily look at swaps first runs.
 _FIRST_SWAP_LOOK_AFTER = timedelta(hours=1)
@@ -148,13 +152,23 @@ def _add_library_sync_job(
     )
 
 
-def _add_eviction_job(scheduler: BackgroundScheduler, evict_fn: Callable[[], None]) -> None:
+#: The executor of the jobs that run every minute; see ``start_scheduler``.
+_FAST_EXECUTOR = "fast"
+
+
+def _minutely_from(offset: timedelta) -> IntervalTrigger:
     from apscheduler.triggers.interval import IntervalTrigger
+
+    return IntervalTrigger(minutes=1, start_date=datetime.now(UTC) + timedelta(minutes=1) + offset)
+
+
+def _add_eviction_job(scheduler: BackgroundScheduler, evict_fn: Callable[[], None]) -> None:
 
     scheduler.add_job(
         evict_fn,
-        trigger=IntervalTrigger(minutes=1),
+        trigger=_minutely_from(_EVICTION_OFFSET),
         id="eviction",
+        executor=_FAST_EXECUTOR,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -306,6 +320,39 @@ def make_daily_picks(conn: sqlite3.Connection, secret_key: str) -> int:
         return 0  # the client has said why in one line
 
 
+def _follow_activity_cadence() -> None:
+    """Bring the history's sampling to the cadence the tab's being watched or not calls for."""
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    from mediaman.domain.library.activity import sample_every
+
+    every = sample_every()
+    with _scheduler_lock:
+        job = _scheduler.get_job("activity_sample") if _scheduler is not None else None
+        if job is None or job.trigger.interval == timedelta(seconds=every):
+            return
+        job.reschedule(IntervalTrigger(seconds=every))
+        job.modify(misfire_grace_time=every)
+
+
+def _sample_activity(secret_key: str) -> None:
+    from mediaman.domain.library.activity import sample_and_store
+
+    try:
+        sample_and_store(_open_db_for_job(), secret_key)
+    finally:
+        _follow_activity_cadence()  # the tab may have been closed since the last reading
+
+
+def watch_activity() -> None:
+    """Note a request of the Activity tab: its history is sampled every step from now on, until a
+    couple of minutes after the last one."""
+    from mediaman.domain.library.activity import watch
+
+    if watch():
+        _follow_activity_cadence()
+
+
 def _register_maintenance_jobs(
     scheduler: BackgroundScheduler,
     *,
@@ -328,8 +375,7 @@ def _register_maintenance_jobs(
     from mediaman.domain.acquisition.self_care import look_after_arrs
     from mediaman.domain.acquisition.swap import look_again
     from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
-    from mediaman.domain.library.activity import sample_and_store
-    from mediaman.domain.library.activity.history import STEP as ACTIVITY_STEP
+    from mediaman.domain.library.activity import sample_every
     from mediaman.domain.library.catalog import fill_title_meta
     from mediaman.domain.library.plex_link.sync import read_plays
     from mediaman.domain.mail.ai_budget import mail_budget_levels
@@ -358,8 +404,9 @@ def _register_maintenance_jobs(
         lambda: fill_title_meta(
             _open_db_for_job(), secret_key, stopped=lambda: _scheduler is not scheduler
         ),
-        IntervalTrigger(minutes=1),
+        _minutely_from(_TITLE_FILL_OFFSET),
         id="fill_title_meta",
+        executor=_FAST_EXECUTOR,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -394,16 +441,17 @@ def _register_maintenance_jobs(
         coalesce=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
     )
-    # Activity's history: one reading of the server a step, kept for the tab's periods.
+    # Activity's history: one reading a minute, a step while the tab is open (see watch_activity).
     scheduler.add_job(
-        lambda: sample_and_store(_open_db_for_job(), secret_key),
-        IntervalTrigger(seconds=ACTIVITY_STEP),
+        lambda: _sample_activity(secret_key),
+        IntervalTrigger(seconds=sample_every()),
         id="activity_sample",
+        executor=_FAST_EXECUTOR,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
-        # A reading that comes late is of no use: the next one is due in seconds.
-        misfire_grace_time=ACTIVITY_STEP,
+        # A reading that comes late is of no use: the next one is due soon.
+        misfire_grace_time=sample_every(),
     )
     # Radarr's and Sonarr's health, space, faults and failures, told in Activity.
     scheduler.add_job(
@@ -517,7 +565,15 @@ def start_scheduler(
         if _scheduler is not None:
             logger.debug("start_scheduler: scheduler already running, skipping duplicate start")
             return _scheduler
-        _scheduler = BackgroundScheduler()
+        # Four workers: jobs mostly run one at a time (max_instances is 1-2 each), so the default
+        # ten would only sit as idle threads. The jobs that run every minute have two of their own,
+        # so a long scan or sync cannot hold them back.
+        _scheduler = BackgroundScheduler(
+            executors={
+                "default": {"type": "threadpool", "max_workers": 4},
+                _FAST_EXECUTOR: {"type": "threadpool", "max_workers": 2},
+            }
+        )
         _register_scan_jobs(
             _scheduler,
             scan_fn=scan_fn,

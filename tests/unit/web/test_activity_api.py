@@ -54,6 +54,20 @@ def test_the_server_now_says_which_sources_are_set_up_and_what_mediaman_is_busy_
     assert body["live"][-1]["at"] == body["point"]["at"]
 
 
+@pytest.mark.parametrize("url", ["/api/activity", "/api/activity/history?period=1h"])
+def test_a_request_of_the_open_tab_has_the_history_read_every_step(
+    url, app_factory, authed_client, conn, monkeypatch
+):
+    from mediaman.domain.library import activity
+
+    monkeypatch.setattr(activity, "_watched_until", 0.0)
+    assert activity.sample_every() == history.IDLE_STEP
+
+    authed_client(app_factory(router, conn=conn), conn).get(url)
+
+    assert activity.sample_every() == history.STEP
+
+
 def test_what_the_look_at_radarr_and_sonarr_found_is_said_once_a_line(
     app_factory, authed_client, conn
 ):
@@ -97,8 +111,9 @@ def test_a_period_answers_its_points_and_an_unknown_one_is_refused(
     got = client.get("/api/activity/history?period=1h").json()
     assert [p["cpu"] for p in got["points"]] == [40.0]
     # Each point is the bucket of the period's step that starts at its time.
-    assert got["step"] == 30
-    assert got["points"][0]["at"] == int(now - 30) // 30 * 30
+    step = history.PERIODS["1h"][2]
+    assert got["step"] == step
+    assert got["points"][0]["at"] == int(now - 30) // step * step
     assert got["since"] == int(now - 30)
     assert client.get("/api/activity/history?period=2y").status_code == 400
 

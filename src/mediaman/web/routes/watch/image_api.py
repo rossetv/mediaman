@@ -48,8 +48,9 @@ _TMDB_HTTP = SafeHTTPClient(
     allowed_hosts=frozenset({"image.tmdb.org"}),
 )
 
-# Apart from the server's worker threads, which an image host that hangs must not hold.
-_FETCHES = ThreadPoolExecutor(max_workers=16, thread_name_prefix="tmdb-image")
+# Apart from the server's worker threads, which an image host that hangs must not hold; each fetch
+# is capped at a few seconds, so eight clear a scrolling grid.
+_FETCHES = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tmdb-image")
 _FETCH_WAIT_S = 10.0
 
 # Scrolling a genre grid quickly asks for some 360 posters never fetched before in a minute.

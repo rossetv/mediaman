@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import logging
 import warnings as _warnings
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
+from urllib.parse import urlencode
 
 import defusedxml
 import defusedxml.ElementTree as ET
@@ -50,6 +52,7 @@ from mediaman.domain.library.metadata._plex_session import (  # noqa: F401
 from mediaman.domain.library.metadata._plex_types import (  # noqa: F401
     _HISTORY_MAX_BYTES,
     PlexLibrarySection,
+    PlexListedSeason,
     PlexMovieItem,
     PlexSeasonItem,
     PlexWatchEntry,
@@ -88,6 +91,9 @@ class PlexHistoryUnavailable(PlexApiException):
 _HISTORY_PAGE_SIZE = 500
 # Far more than any library holds; a read still going past it is not converging.
 _HISTORY_MAX_PAGES = 1000
+
+_LISTING_PAGE_SIZE = 500
+_LISTING_MAX_PAGES = 1000
 
 _HISTORY_READ_ERRORS = (
     PlexResponseTooLarge,
@@ -236,6 +242,10 @@ class PlexClient:
             folders = [str(f) for f in getattr(section, "locations", None) or () if f]
             if folders:
                 library["folders"] = folders
+            # Not getattr: a section built by hand may answer any name.
+            uuid = vars(section).get("uuid")
+            if isinstance(uuid, str) and uuid:
+                library["uuid"] = uuid
             if counts:
                 try:
                     library["count"] = int(section.totalSize)
@@ -339,17 +349,29 @@ class PlexClient:
         """
         entries: dict[str, list[PlexWatchEntry]] = {}
         titles: dict[str, str] = {}
+        for v in self._library_history_rows(library_id, None):
+            key = v.get("ratingKey")
+            entry = _history_entry(v)
+            if key and entry is not None:
+                entries.setdefault(key, []).append(entry)
+                titles[key] = v.get("title", "")
+        return entries, titles
+
+    def _library_history_rows(self, library_id: str, since: datetime | None) -> Iterator[Any]:
+        """Yield each viewing in one library, newest first, from *since* on when given."""
         seen: set[tuple[str | None, str | None, str | None]] = set()
         start = 0
         for _ in range(_HISTORY_MAX_PAGES):
-            root = self._history_root(
-                {
-                    "librarySectionID": library_id,
-                    "sort": "viewedAt:desc",
-                    "X-Plex-Container-Start": start,
-                    "X-Plex-Container-Size": _HISTORY_PAGE_SIZE,
-                }
-            )
+            params: dict[str, str | int] = {
+                "librarySectionID": library_id,
+                "sort": "viewedAt:desc",
+                "X-Plex-Container-Start": start,
+                "X-Plex-Container-Size": _HISTORY_PAGE_SIZE,
+            }
+            if since is not None:
+                # The spelling plexapi's own history read uses.
+                params["viewedAt>"] = int(since.timestamp())
+            root = self._history_root(params)
             videos = root.findall(".//Video")
             rows = {(v.get("ratingKey"), v.get("viewedAt"), v.get("accountID")) for v in videos}
             if videos and rows <= seen:
@@ -357,12 +379,7 @@ class PlexClient:
                     f"library {library_id} history paging made no progress at {start}"
                 )
             seen |= rows
-            for v in videos:
-                key = v.get("ratingKey")
-                entry = _history_entry(v)
-                if key and entry is not None:
-                    entries.setdefault(key, []).append(entry)
-                    titles[key] = v.get("title", "")
+            yield from videos
             start += len(videos)
             total = root.get("totalSize")
             try:
@@ -370,10 +387,135 @@ class PlexClient:
             except ValueError as exc:
                 raise PlexHistoryUnavailable(f"bad totalSize {total!r}") from exc
             if not videos or done:
-                return entries, titles
+                return
         raise PlexHistoryUnavailable(
             f"library {library_id} history exceeds {_HISTORY_MAX_PAGES} pages"
         )
+
+    def latest_views(
+        self, library_id: str, *, since: datetime | None = None
+    ) -> tuple[dict[str, datetime], dict[str, str]]:
+        """When each film or episode of a library was last watched, from *since* on when given.
+
+        Returns those times by rating key, and the show of each episode watched by its key.
+        Holds one time per title however many times it was watched.
+        """
+        latest: dict[str, datetime] = {}
+        show_of: dict[str, str] = {}
+        for v in self._library_history_rows(library_id, since):
+            key = v.get("ratingKey")
+            entry = _history_entry(v)
+            if not key or entry is None:
+                continue
+            at = entry["viewed_at"]
+            latest[key] = max(at, latest.get(key, at))
+            show = v.get("grandparentRatingKey") or (v.get("grandparentKey") or "").rsplit("/")[-1]
+            if show:
+                show_of[key] = show
+        return latest, show_of
+
+    def _listing(self, library_id: str, params: dict[str, str | int]) -> Iterator[Any]:
+        """Yield each element a library's listing gives for *params*, read page by page."""
+        query = f"/library/sections/{int(library_id)}/all?{urlencode(params)}"
+        start = 0
+        for _ in range(_LISTING_MAX_PAGES):
+            root = self.server.query(  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+                query,
+                headers={
+                    "X-Plex-Container-Start": str(start),
+                    "X-Plex-Container-Size": str(_LISTING_PAGE_SIZE),
+                },
+            )
+            children = list(root) if root is not None else []
+            yield from children
+            start += len(children)
+            total = root.get("totalSize") if root is not None else None
+            done = start >= int(total) if total else len(children) < _LISTING_PAGE_SIZE
+            if not children or done:
+                return
+        raise PlexApiException(f"library {library_id} listing exceeds {_LISTING_MAX_PAGES} pages")
+
+    def count_movies(self, library_id: str) -> int:
+        """How many films a library holds, read without listing any."""
+        root = self.server.query(  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+            f"/library/sections/{int(library_id)}/all?type=1",
+            headers={"X-Plex-Container-Start": "0", "X-Plex-Container-Size": "0"},
+        )
+        total = root.get("totalSize") if root is not None else None
+        if total is None:
+            raise ValueError(f"library {library_id} gave no count")
+        return int(total)
+
+    def list_movie_keys(self, library_id: str) -> Iterator[str]:
+        """Yield the key of each film of a library."""
+        for element in self._listing(library_id, {"type": 1}):
+            if key := element.get("ratingKey"):
+                yield key
+
+    def list_seasons(self, library_id: str) -> Iterator[PlexListedSeason]:
+        """Yield each season of a TV library but the specials, as its listing of seasons gives it."""
+        for element in self._listing(library_id, {"type": 3}):
+            key = element.get("ratingKey")
+            if not key or element.get("index") == "0":
+                continue
+            updated = element.get("updatedAt")
+            yield PlexListedSeason(
+                key=key,
+                show_key=element.get("parentRatingKey") or "",
+                updated_at=datetime.fromtimestamp(int(updated), tz=UTC) if updated else None,
+            )
+
+    def list_episode_keys(self, library_id: str) -> Iterator[tuple[str, str]]:
+        """Yield the key of each episode of a TV library with the key of its season."""
+        for element in self._listing(library_id, {"type": 4}):
+            key, season = element.get("ratingKey"), element.get("parentRatingKey")
+            if key and season:
+                yield key, season
+
+    def changed_keys(self, library_id: str, *, shows: bool, since: datetime) -> set[str]:
+        """The keys of the films, or of the shows, of a library added or changed after *since*.
+
+        A show is changed when an episode of it is. Raises BadRequest when Plex
+        does not take the filter.
+        """
+        stamp = int(since.timestamp())
+        keys: set[str | None] = set()
+        for field in ("updatedAt", "addedAt"):
+            # The spelling plexapi sends for its "after" filter on a date.
+            params: dict[str, str | int] = {"type": 4 if shows else 1, f"{field}>>": stamp}
+            attribute = "grandparentRatingKey" if shows else "ratingKey"
+            keys |= {e.get(attribute) for e in self._listing(library_id, params)}
+        if shows:
+            listing = self._listing(library_id, {"type": 2, "updatedAt>>": stamp})
+            keys |= {e.get("ratingKey") for e in listing}
+        return {key for key in keys if key}
+
+    def _read_by_keys(self, keys: Sequence[str]) -> list[Any]:
+        ids = [key for key in keys if key.isdecimal()]
+        if not ids:
+            return []
+        path = f"/library/metadata/{','.join(ids)}?includeGuids=1"
+        return list(self.server.fetchItems(path))  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+
+    def read_movies(self, library_id: str, keys: Sequence[str]) -> list[PlexMovieItem]:
+        """Read the films of *keys* in one request; one Plex no longer has is left out."""
+        return [_movie_to_item(m) for m in self._read_by_keys(keys) if m.type == "movie"]
+
+    def read_shows(self, library_id: str, keys: Sequence[str]) -> list[PlexSeasonItem]:
+        """Read every season but the specials of the shows of *keys*, two requests a show."""
+        seasons: list[PlexSeasonItem] = []
+        for show in self._read_by_keys(keys):
+            if show.type != "show":
+                continue
+            by_season: dict[str, list[Any]] = {}
+            for episode in show.episodes():
+                by_season.setdefault(str(episode.parentRatingKey), []).append(episode)
+            for season in show.seasons():
+                if season.index == 0:
+                    continue
+                episodes = by_season.get(str(season.ratingKey), [])
+                seasons.append(_season_to_item(show, season, episodes))
+        return seasons
 
     def get_season_watch_history(self, season_rating_key: str) -> list[PlexWatchEntry]:
         """Aggregate watch history across all episodes in a season.

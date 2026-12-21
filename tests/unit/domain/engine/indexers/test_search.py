@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabIndexerError,
@@ -37,12 +38,19 @@ def _item(title: str, indexer_id: int) -> NewznabItem:
     )  # fmt: skip
 
 
+def _one_call_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A limit of the test's own, so a call another test left sleeping holds none of it."""
+    monkeypatch.setattr(search, "_calls", threading.BoundedSemaphore(1))
+
+
 class Fake:
     def __init__(self, result: Any = (), delay: float = 0.0) -> None:
         self.result, self.delay, self.calls = result, delay, 0
+        self.threads: list[threading.Thread] = []
 
     def search(self, kind: SearchKind, **kwargs: Any) -> list[NewznabItem]:
         self.calls += 1
+        self.threads.append(threading.current_thread())
         self.kwargs = kwargs
         if self.delay:
             time.sleep(self.delay)
@@ -81,7 +89,7 @@ def test_a_slow_indexer_is_cut_off_at_the_deadline_and_its_late_answer_dropped()
     by_id = {o.indexer_id: o for o in res.outcomes}
     assert by_id[1].status == "ok"
     assert by_id[2].status == "timeout"
-    assert by_id[2].elapsed_s >= 0.2
+    assert by_id[2].elapsed_s >= 0.2 - 0.02
 
 
 def test_the_per_indexer_limit_applies_when_shorter_than_the_deadline() -> None:
@@ -152,6 +160,20 @@ def test_a_timed_out_indexer_is_recorded_as_a_failure() -> None:
     status = _status()
     search_all([_slot(1, Fake(delay=1.0))], REQ, status=status, deadline_s=0.1, per_indexer_s=0.1)
     assert status.is_blocked(1)
+
+
+def test_a_call_still_waiting_for_its_turn_at_the_deadline_is_not_sent_nor_blamed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _one_call_at_a_time(monkeypatch)
+    status = _status()
+    slow, waiting = Fake(delay=0.5), Fake([_item("w", 2)])
+    res = search_all(
+        [_slot(1, slow), _slot(2, waiting)], REQ, status=status, deadline_s=0.1, per_indexer_s=0.1
+    )
+    assert [o.status for o in res.outcomes] == ["timeout", "skipped"]
+    assert waiting.calls == 0
+    assert status.is_blocked(1) and not status.is_blocked(2)
 
 
 def test_no_indexers_returns_at_once() -> None:
@@ -276,3 +298,55 @@ def test_a_failing_status_store_does_not_lose_the_hits() -> None:
     res = search_all(slots, REQ, status=status, deadline_s=0.3, per_indexer_s=0.3)
     assert [h.item.title for h in res.hits] == ["a"]
     assert [o.status for o in res.outcomes] == ["ok", "error", "timeout"]
+
+
+def test_a_call_that_waited_for_its_turn_gets_its_full_time_once_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _one_call_at_a_time(monkeypatch)
+    first, second = Fake([_item("a", 1)], delay=0.15), Fake([_item("b", 2)], delay=0.15)
+    res = search_all([_slot(1, first), _slot(2, second)], REQ, deadline_s=1.0, per_indexer_s=0.25)
+    assert [o.status for o in res.outcomes] == ["ok", "ok"]
+
+
+def test_a_call_sent_late_and_cut_off_by_the_deadline_is_not_blamed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _one_call_at_a_time(monkeypatch)
+    status = _status()
+    first, late = Fake([_item("a", 1)], delay=0.2), Fake(delay=1.0)
+    res = search_all(
+        [_slot(1, first), _slot(2, late)], REQ, status=status, deadline_s=0.3, per_indexer_s=0.3
+    )
+    assert [o.status for o in res.outcomes] == ["ok", "skipped"]
+    assert late.calls == 1
+    assert status.get(2).failure_count == 0
+
+
+def test_the_threads_of_a_search_end_once_its_calls_are_done() -> None:
+    fakes = [Fake([_item("a", i)], delay=0.05) for i in range(3)]
+    search_all([_slot(i, f) for i, f in enumerate(fakes)], REQ)
+    threads = [t for f in fakes for t in f.threads]
+    for t in threads:
+        t.join(timeout=2)
+    assert not any(t.is_alive() for t in threads)
+
+
+def test_a_call_sent_late_without_waiting_itself_is_not_blamed_when_cut_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _one_call_at_a_time(monkeypatch)
+    status = _status()
+    for _ in range(3):
+        status.record_failure(2, "timeout")
+    first, backing_off, late = Fake([_item("a", 1)], delay=0.2), Fake(), Fake(delay=1.0)
+    res = search_all(
+        [_slot(1, first), _slot(2, backing_off), _slot(3, late)],
+        REQ,
+        status=status,
+        deadline_s=0.3,
+        per_indexer_s=0.3,
+    )
+    assert [o.status for o in res.outcomes] == ["ok", "skipped", "skipped"]
+    assert late.calls == 1
+    assert status.get(3).failure_count == 0

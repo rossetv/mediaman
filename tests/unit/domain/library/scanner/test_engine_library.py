@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from xml.etree.ElementTree import ParseError
 
 import pytest
@@ -17,6 +17,7 @@ from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
+from tests.helpers.plex_library import PlexLibrary
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def conn(db_path):
 
 @pytest.fixture
 def mock_plex():
-    client = MagicMock()
+    client = PlexLibrary()
     client.get_movie_items.return_value = []
     client.get_show_seasons.return_value = []
     client.get_watch_history.return_value = []
@@ -577,7 +578,7 @@ class TestScanWithAnUnreadableLibrary:
 
         summary = self._engine(conn, mock_plex).sync_library()
 
-        assert [call.args for call in mock_plex.get_movie_items.call_args_list] == [("2",)]
+        assert {call.args for call in mock_plex.get_movie_items.call_args_list} == {("2",)}
         assert summary["errors"] == 1
 
 

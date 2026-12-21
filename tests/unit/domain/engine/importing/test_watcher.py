@@ -52,7 +52,9 @@ class _Client:
         self.finished: list[DownloadJob] = []
         self.removed: list[DownloadJob] = []
         self.reads = 0
+        self.history_reads = 0
         self.down = False
+        self.history_down = False
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
         self.keep_days = 7
         self.inter = "/downloads/intermediate"
@@ -64,6 +66,9 @@ class _Client:
         return self.queued
 
     def history(self):
+        self.history_reads += 1
+        if self.history_down:
+            raise DownloadClientError("reply too large")
         return self.finished
 
     def categories(self):
@@ -383,6 +388,7 @@ def test_a_folder_found_on_disk_is_imported_again_after_an_import_that_raised(
     w.poll()
     imports.futures[0].set_exception(OSError("disk busy"))
     w.poll()
+    w.clock[0] += watcher.RETRY_SECONDS
     w.poll()
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
@@ -499,6 +505,58 @@ def _handed_over(conn, client, imports, make):
     return w
 
 
+def test_the_history_is_read_when_a_job_leaves_the_queue_and_otherwise_only_now_and_then(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w = make()
+    for _ in range(4):
+        w.poll()
+    assert client.history_reads == 1
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert client.history_reads == 2
+    client.queued, client.finished = [], [_done()]
+    w.poll()
+    assert client.history_reads == 3 and len(imports.calls) == 1
+    assert _state(conn, gid) == "completed"
+
+
+def test_a_history_read_that_failed_is_not_tried_again_until_the_usual_wait_has_passed(
+    conn, client, make, caplog
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.history_down = True
+    w = make()
+    for _ in range(4):
+        w.poll()
+        w.clock[0] += watcher.ACTIVE_SECONDS
+    assert client.history_reads == 1
+    assert len([r for r in caplog.records if "history not read" in r.getMessage()]) == 1
+
+    w.clock[0] += watcher.HISTORY_SECONDS
+    client.history_down = False
+    w.poll()
+
+    assert client.history_reads == 2
+
+
+def test_an_import_still_running_does_not_have_the_history_read_each_round(
+    conn, client, imports, make
+):
+    w = _handed_over(conn, client, imports, make)
+    reads = client.history_reads
+    for _ in range(4):
+        assert w.poll()
+    assert client.history_reads == reads
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert client.history_reads == reads + 1
+
+
 def test_nothing_is_removed_while_the_import_is_still_running(conn, lib, client, imports, make):
     _, folder = lib
     w = _handed_over(conn, client, imports, make)
@@ -557,6 +615,22 @@ def test_an_evicted_titles_download_is_removed_from_the_client_and_its_grab_canc
     _evict(conn, gid)
     client.queued = [_job(status=JobStatus.DOWNLOADING)]
     make().poll()
+    assert _state(conn, gid) == "cancelled"
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_an_evicted_finished_download_waiting_on_a_retry_is_removed_once_the_history_is_read(
+    conn, client, imports, make
+):
+    w = _handed_over(conn, client, imports, make)
+    gid = conn.execute("SELECT id FROM engine_grabs WHERE tracking_id = ?", ("trk-1",)).fetchone()[
+        0
+    ]
+    _fail_import(imports, w)
+    _evict(conn, gid)
+    w.poll()
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
     assert _state(conn, gid) == "cancelled"
     assert [j.tracking_id for j in client.removed] == ["trk-1"]
 

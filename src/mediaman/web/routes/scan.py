@@ -197,7 +197,7 @@ def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) 
     conn = get_db()
     config = request.app.state.config
     try:
-        result = run_library_sync(conn, config.secret_key, wait=False)
+        result = run_library_sync(conn, config.secret_key, wait=False, full=True)
         if not result:
             return respond_err(
                 "plex_not_configured",

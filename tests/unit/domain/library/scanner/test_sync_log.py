@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from unittest.mock import MagicMock
 
 import pytest
 
 from mediaman.domain.library.scanner import engine as engine_module
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.platform.db import init_db
+from tests.helpers.plex_library import PlexLibrary
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +29,7 @@ def _film(key: str) -> dict:
 
 
 def _sync_level(conn, films, caplog, *, fail=False) -> int:
-    plex = MagicMock()
+    plex = PlexLibrary()
     plex.get_show_seasons.return_value = []
     plex.get_watch_history.return_value = []
     if fail:

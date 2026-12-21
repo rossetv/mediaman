@@ -16,7 +16,7 @@ from mediaman.domain.ai.models import ANTHROPIC, OPENAI
 from mediaman.domain.ai.usage import Usage, log_usage
 from mediaman.platform.db import set_connection
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
-from mediaman.web.routes.settings import router, testers
+from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE
 from tests.helpers.factories import insert_settings
 
@@ -54,7 +54,7 @@ def anthropic_answers(monkeypatch):
 
     real = anthropic.Anthropic
     monkeypatch.setattr(
-        testers.anthropic,
+        anthropic,
         "Anthropic",
         partial(real, http_client=httpx2.Client(transport=httpx2.MockTransport(handler))),
     )

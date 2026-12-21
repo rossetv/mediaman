@@ -11,6 +11,7 @@ import pytest
 from mediaman.domain.library.scanner import runner
 from mediaman.platform.db import init_db
 from mediaman.platform.http.url_safety import SSRFRefused
+from tests.helpers.plex_library import PlexLibrary
 
 
 def _set_setting(conn, key, value):
@@ -24,9 +25,9 @@ def _set_setting(conn, key, value):
     conn.commit()
 
 
-def _make_plex_mock(libraries: list[dict]) -> MagicMock:
-    """Return a PlexClient mock whose get_libraries() returns *libraries*."""
-    plex = MagicMock()
+def _make_plex_mock(libraries: list[dict]) -> PlexLibrary:
+    """Return a PlexClient fake whose get_libraries() returns *libraries*."""
+    plex = PlexLibrary()
     plex.get_libraries.return_value = libraries
     return plex
 

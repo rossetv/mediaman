@@ -19,6 +19,8 @@ _PTS_WRAP = 1 << 33
 
 _ADTS_AAC = 0x0F
 _VIDEO_TYPES = frozenset({0x01, 0x02, 0x10, 0x1B, 0x24})
+#: MPEG audio, AAC in ADTS and LATM, AC-3 and E-AC-3.
+_AUDIO_TYPES = frozenset({0x03, 0x04, _ADTS_AAC, 0x11, 0x81, 0x87})
 _SAMPLE_RATES = (
     96000,
     88200,
@@ -172,26 +174,49 @@ def _program_map_pid(packets: list[tuple[int, bool, bytes]]) -> int:
     return pids[0]
 
 
+def no_picture(head: bytes) -> bool:
+    """Whether *head*, the first bytes of a TS segment, holds no picture for sure: its packets
+    carry no PAT, or its program map names only sound. Bytes it cannot read, and a stream of a
+    kind it does not know, are taken to hold one."""
+    whole = len(head) - len(head) % PACKET
+    try:
+        packets = [_payload(head, at) for at in range(0, whole, PACKET)]
+        if not packets:
+            return False
+        if not any(pid == 0x0000 and start for pid, start, _ in packets):
+            return True
+        kinds = _kinds(packets, _program_map_pid(packets))
+    except TsAudioError:
+        return False
+    return bool(kinds) and all(kind in _AUDIO_TYPES for kind, _ in kinds)
+
+
 def _streams(packets: list[tuple[int, bool, bytes]], pmt_pid: int) -> tuple[int, int]:
-    body = _section(packets, pmt_pid, 0x02)
-    if len(body) < 4:
-        raise TsAudioError("table cut short")
-    pos = 4 + (((body[2] & 0x0F) << 8) | body[3])
     video: list[int] = []
     audio: list[int] = []
-    while pos + 5 <= len(body):
-        kind = body[pos]
-        pid = ((body[pos + 1] & 0x1F) << 8) | body[pos + 2]
+    for kind, pid in _kinds(packets, pmt_pid):
         if kind == _ADTS_AAC:
             audio.append(pid)
         elif kind in _VIDEO_TYPES:
             video.append(pid)
         else:
             raise TsAudioError("stream of a kind not handled")
-        pos += 5 + (((body[pos + 3] & 0x0F) << 8) | body[pos + 4])
     if len(video) != 1 or len(audio) != 1:
         raise TsAudioError("not one video and one AAC stream")
     return video[0], audio[0]
+
+
+def _kinds(packets: list[tuple[int, bool, bytes]], pmt_pid: int) -> list[tuple[int, int]]:
+    """(stream type, PID) of each stream the program map names."""
+    body = _section(packets, pmt_pid, 0x02)
+    if len(body) < 4:
+        raise TsAudioError("table cut short")
+    pos = 4 + (((body[2] & 0x0F) << 8) | body[3])
+    kinds: list[tuple[int, int]] = []
+    while pos + 5 <= len(body):
+        kinds.append((body[pos], ((body[pos + 1] & 0x1F) << 8) | body[pos + 2]))
+        pos += 5 + (((body[pos + 3] & 0x0F) << 8) | body[pos + 4])
+    return kinds
 
 
 def _pes(packets: list[tuple[int, bool, bytes]], pid: int) -> list[tuple[int | None, bytes]]:

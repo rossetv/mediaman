@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from starlette.requests import Request
@@ -59,9 +58,8 @@ class BearerWrapper:
     client sends nothing but the token.
     """
 
-    def __init__(self, app: ASGIApp, *, available: Callable[[], bool] = lambda: True) -> None:
+    def __init__(self, app: ASGIApp) -> None:
         self._app = app
-        self._available = available
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -71,9 +69,6 @@ class BearerWrapper:
         base = configured_base()
         if not base:
             await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
-            return
-        if not self._available():
-            await JSONResponse({"error": "mcp_unavailable"}, status_code=503)(scope, receive, send)
             return
         if request.headers.get("host", "").lower().removesuffix(":443") != _host_of(base):
             await JSONResponse({"error": "invalid_host"}, status_code=421)(scope, receive, send)

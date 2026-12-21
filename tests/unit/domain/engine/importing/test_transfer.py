@@ -319,3 +319,46 @@ def test_an_old_file_whose_aside_is_taken_is_never_replaced(paths):
     outcome = transfer(str(src), str(dest), aside=str(aside))
     assert outcome == Failed(Failure.TARGET_EXISTS, str(dest))
     assert dest.read_bytes() == b"an older file" and aside.read_bytes() == b"another old file"
+
+
+def test_a_copy_syncs_and_drops_from_the_cache_at_each_flush_mark(paths, other_disk, monkeypatch):
+    src, dest = paths
+    monkeypatch.setattr(tr, "_FLUSH", 2000)
+    events = []
+    monkeypatch.setattr(os, "fdatasync", lambda fd: events.append(("sync", fd)), raising=False)
+    monkeypatch.setattr(
+        os,
+        "posix_fadvise",
+        lambda fd, offset, length, advice: events.append(("drop", fd, offset, length, advice)),
+        raising=False,
+    )
+    monkeypatch.setattr(os, "POSIX_FADV_DONTNEED", 4, raising=False)
+    assert transfer(str(src), str(dest)) == Placed("copied")
+    # A whole-file drop after the final sync has a length of 0.
+    marks = [e for e in events if e[0] == "sync" or e[3] > 0]
+    assert [(e[0], *e[2:]) for e in marks] == [
+        ("sync",),
+        ("drop", 0, 2000, 4),
+        ("drop", 0, 2000, 4),
+        ("sync",),
+        ("drop", 2000, 2000, 4),
+        ("drop", 2000, 2000, 4),
+    ]
+    writer = marks[0][1]
+    assert {marks[1][1], marks[2][1]} == {marks[4][1], marks[5][1]}
+    assert writer in {marks[1][1], marks[2][1]} and marks[1][1] != marks[2][1]
+    assert dest.read_bytes() == src.read_bytes()
+
+
+def test_a_failed_sync_mid_copy_fails_it_and_leaves_no_temp(paths, other_disk, monkeypatch):
+    src, dest = paths
+    monkeypatch.setattr(tr, "_FLUSH", 2000)
+
+    def broken(_fd):
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(os, "fdatasync", broken, raising=False)
+    outcome = transfer(str(src), str(dest))
+    monkeypatch.undo()
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.IO_ERROR
+    assert os.listdir(dest.parent) == [] and src.exists()

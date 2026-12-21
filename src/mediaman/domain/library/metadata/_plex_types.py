@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from datetime import UTC, date, datetime
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
 
 from mediaman.domain.library.metadata.anime_detect import is_anime as _is_anime_show
 
@@ -24,6 +24,16 @@ class PlexLibrarySection(TypedDict):
     count: NotRequired[int]
     #: The folders Plex keeps it in, as Plex sees them; left out when Plex names none.
     folders: NotRequired[list[str]]
+    #: What tells it from a library made again under the same id; left out when Plex gives none.
+    uuid: NotRequired[str]
+
+
+class PlexListedSeason(NamedTuple):
+    """A season as a library's listing of seasons gives it: no episode is read."""
+
+    key: str
+    show_key: str
+    updated_at: datetime | None
 
 
 class PlexTrackedFile(TypedDict):
@@ -173,8 +183,10 @@ def _movie_to_item(movie: Any) -> PlexMovieItem:
     }
 
 
-def _season_to_item(show: Any, season: Any) -> PlexSeasonItem:
-    episodes = season.episodes()
+def _season_to_item(show: Any, season: Any, episodes: list[Any] | None = None) -> PlexSeasonItem:
+    """Build a season's record; its *episodes* are read from Plex when not given."""
+    if episodes is None:
+        episodes = season.episodes()
     file_size = 0
     file_path = ""
     for ep in episodes:
