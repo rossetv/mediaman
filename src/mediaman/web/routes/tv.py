@@ -2654,18 +2654,19 @@ def _rank(step: object) -> int:
 
 
 @router.post("/api/tv/device/step")
-def device_step(request: Request, viewer: _DeviceViewer, body: _StepBody) -> Response:
+def device_step(request: Request, held: _DeviceTv, body: _StepBody) -> Response:
     """Move a play that adapts by itself to another quality, or note what the TV played smoothly.
 
     The person's choice is never stored: the play was asked for Automatic or Original and stays so.
     """
-    if isinstance(viewer, Response):
-        return viewer
-    limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
+    if isinstance(held, Response):
+        return held
+    key = held.token_hash or ""
+    limited = tv_viewer.limited(tv_viewer.PLAYS, key)
     if limited is not None:
         return limited
     try:
-        play = get_players().current(viewer.key, body.play_id)
+        play = get_players().current(key, body.play_id)
     except (NotPlaying, Stale) as exc:
         return _refusal(exc)
     adapt = play.tracks.get("adapt")
@@ -2688,7 +2689,7 @@ def device_step(request: Request, viewer: _DeviceViewer, body: _StepBody) -> Res
         return respond_err("bad_step", status=409)
     logger.info(
         "tv.step tv=%d play=%s %s %s->%s kbps=%s",
-        viewer.tv.id,
+        held.id,
         play.id,
         body.what,
         now,
@@ -2697,17 +2698,17 @@ def device_step(request: Request, viewer: _DeviceViewer, body: _StepBody) -> Res
     )
     conn = get_db()
     if body.what == "proven":
-        repo.set_adapt_quality(conn, viewer.tv.id, to)
+        repo.set_adapt_quality(conn, held.id, to)
         return respond_ok({"id": None})
     if body.what == "down":
-        repo.set_adapt_quality(conn, viewer.tv.id, to)
+        repo.set_adapt_quality(conn, held.id, to)
     run = adapt.get("run") if isinstance(adapt.get("run"), str) else play.choice.adapt_run
     if body.what == "nohevc":
-        repo.mark_hevc_off(conn, viewer.tv.id, _agent(request))
+        repo.mark_hevc_off(conn, held.id, _agent(request))
         again = replace(play.choice, step=now, adapt_run=run, h264_only=True)
     else:
         again = replace(play.choice, step=to, adapt_run=run)
-    done = _change_play(request, viewer.tv, play.id, lambda _: again, asker=viewer.username)
+    done = _change_play(request, held, play.id, lambda _: again, asker=play.user)
     return done if isinstance(done, Response) else respond_ok({"id": done})
 
 
