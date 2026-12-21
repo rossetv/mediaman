@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from mediaman.config import ConfigError, load_config
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
 from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
 from mediaman.domain.engine.migrate.adopt_titles import (
@@ -301,6 +302,12 @@ def migrate_arr_cli() -> None:
         config = load_config()
     except ConfigError as exc:
         _fail(f"configuration is invalid: {exc}")
+
+    if args.apply and engine_mode() == "on":
+        _fail(
+            "the engine is on, so a title committed now could be searched before the blocklist "
+            "is adopted. Set MEDIAMAN_ENGINE to off or shadow while migrating. Nothing was changed."
+        )
 
     db_path = Path(config.data_dir) / "mediaman.db"
     if not db_path.is_file():
