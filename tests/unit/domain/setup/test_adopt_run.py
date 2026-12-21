@@ -293,6 +293,38 @@ def test_the_skipped_list_is_capped_but_counted(conn, folders):
     assert summary["skipped_total"] == adopt_run.SKIPPED_LISTED + 7
 
 
+def test_a_film_with_several_unusable_files_is_one_skipped_title(conn, folders):
+    movies, _ = folders
+    _choose(conn, "1")
+    _item(conn, "m", 1, "movie", f"{movies}/A/a.mkv")
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+    film = _movie("Film", 50, f"{movies}/Film (2020)/one.mkv")  # none of its files is on disk
+    film["tracked_files"].append({"path": f"{movies}/Film (2020)/two.mkv", "size": 900})
+
+    summary = adopt_run.run(conn, FakePlex(movies={"1": [film]}), None, lambda *a: None)
+
+    assert (summary["movies"], summary["skipped_total"]) == (0, 1)
+    assert [s["title"] for s in summary["skipped"]] == ["Film"]
+    assert summary["partial_total"] == 0
+
+
+def test_a_film_that_came_across_without_some_files_is_listed_apart_not_as_skipped(conn, folders):
+    movies, _ = folders
+    _choose(conn, "1")
+    _item(conn, "m", 1, "movie", f"{movies}/A/a.mkv")
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+    film = _movie("Film", 50, _touch(f"{movies}/Film (2020)/Film.mkv"))
+    film["tracked_files"].append({"path": "/elsewhere/Film (2020)/Film.mkv", "size": 900})
+
+    summary = adopt_run.run(conn, FakePlex(movies={"1": [film]}), None, lambda *a: None)
+
+    assert (summary["movies"], summary["skipped_total"]) == (1, 0)
+    assert summary["partial_total"] == 1
+    assert summary["partial"] == [
+        {"title": "Film", "reason": "1 file was left out (file is outside the root folder)"}
+    ]
+
+
 def test_plex_folders_unlike_the_chosen_root_are_mapped_so_their_files_are_adopted(conn, tmp_path):
     local = tmp_path / "films"
     _touch(f"{local}/Film (2020)/Film.2020.720p.WEB-DL.mkv")

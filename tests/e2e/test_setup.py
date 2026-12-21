@@ -406,6 +406,42 @@ def test_adopting_from_a_folder_holding_none_of_the_titles_says_nothing_came_acr
     assert _stats(page)["Films"] == str(len(library.MOVIES))
 
 
+def test_titles_that_came_across_without_some_files_are_a_note_apart_from_those_that_could_not(
+    fresh,
+) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    _plex_choice(page)
+    folder = app.data / states.PLEX_FILMS
+    for film in library.MOVIES:
+        named = folder / f"{film.title} ({film.year})" / f"{film.title}.mkv"
+        named.parent.mkdir(parents=True, exist_ok=True)
+        named.write_bytes(b"")
+    page.fill("#plib-f-0", str(folder))
+
+    def with_partial(route) -> None:
+        body = route.fetch().json()
+        if body.get("state") == "done":
+            body["summary"]["partial"] = [
+                {"title": "Brass Sparrow", "reason": "1 file was left out (file is loose)"},
+                {"title": "Lowlands", "reason": "2 files were left out (file is loose)"},
+            ]
+            body["summary"]["partial_total"] = 2
+        route.fulfill(json=body)
+
+    page.route(re.compile(r"/api/setup/import/[\w-]{10,}$"), with_partial)
+    page.wait_for_selector("#src-plex-run:not([disabled])")
+    page.click("#src-plex-run")
+    page.wait_for_selector("#src-result .su-ok", timeout=60000)
+
+    summary = page.locator("#src-result details.su-skipped summary")
+    assert summary.count() == 1
+    assert summary.inner_text() == "2 titles came across with some files left out"
+    page.click("#src-result details.su-skipped summary")
+    assert "Brass Sparrow" in page.locator("#src-result details.su-skipped").inner_text()
+    assert "can’t come across" not in page.locator("#src-result").inner_text()
+
+
 def test_a_folder_that_is_refused_shows_the_servers_words(fresh) -> None:
     app, page = fresh
     _through_libraries(page, app)

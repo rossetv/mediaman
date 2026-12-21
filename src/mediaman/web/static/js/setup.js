@@ -1089,6 +1089,13 @@
         skipped.map(function (s) { return '<li><b>' + esc(s.title) + '</b><span>' + esc(s.reason) + '</span></li>'; }).join('') +
         (skippedN > skipped.length ? '<li class="su-more">and ' + (skippedN - skipped.length).toLocaleString('en-GB') + ' more</li>' : '') + '</ul></details>';
     }
+    /* Titles that did come across, less some files: a note of their own, not among those that couldn't. */
+    var partial = sum.partial || [], partialN = sum.partial_total || partial.length;
+    if (partialN) {
+      html += '<details class="su-skipped"><summary>' + partialN.toLocaleString('en-GB') + (partialN === 1 ? ' title came' : ' titles came') + ' across with some files left out</summary><ul>' +
+        partial.map(function (s) { return '<li><b>' + esc(s.title) + '</b><span>' + esc(s.reason) + '</span></li>'; }).join('') +
+        (partialN > partial.length ? '<li class="su-more">and ' + (partialN - partial.length).toLocaleString('en-GB') + ' more</li>' : '') + '</ul></details>';
+    }
     var notes = sum.notes || [], notesMore = (sum.notes_total || notes.length) - notes.length;
     notes.forEach(function (n) { html += '<p class="su-fine">' + esc(n) + '</p>'; });
     if (notesMore > 0) html += '<p class="su-fine">and ' + notesMore.toLocaleString('en-GB') + ' more ' + (notesMore === 1 ? 'note' : 'notes') + '</p>';

@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 #: ``progress(phase, done, total)``: the phase is ``"sync"`` or ``"adopt"``.
 Progress = Callable[[str, int, int], None]
 
-#: How many skipped titles the summary lists; ``skipped_total`` counts them all.
+#: How many skipped or partly adopted titles the summary lists; the ``_total`` figures count them all.
 SKIPPED_LISTED = 50
 
 _KINDS = ("movie", "tv", "anime")
@@ -348,6 +348,11 @@ def _summary(conn: sqlite3.Connection, adopted: AdoptSummary) -> dict[str, Any]:
             {"title": s.title, "reason": s.reason} for s in adopted.skipped[:SKIPPED_LISTED]
         ],
         "skipped_total": len(adopted.skipped),
+        # Adopted, but without some of their files: not among those that cannot come across.
+        "partial": [
+            {"title": s.title, "reason": s.reason} for s in adopted.partial[:SKIPPED_LISTED]
+        ],
+        "partial_total": len(adopted.partial),
     }
 
 

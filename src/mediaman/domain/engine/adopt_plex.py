@@ -9,9 +9,9 @@ only under ``all``, and an episode as ``refresh_episodes`` monitors a new one.
 It is safe to run again: a title the engine already tracks, by TMDB id, is left as it is.
 A title is adopted whole or not at all. One that cannot be (no TMDB id, no file under the root
 folder or none on disk where its Plex path maps to, TMDB unreachable) is reported in the
-summary, never raised, once per title. A title adopted without some of its files says so on that
-one line, and the engine episode such a file would have filled is left unmonitored: it is in the
-library, so the engine must not fetch it again.
+summary, never raised, once per title. A title adopted without some of its files is listed
+apart, once, as partly adopted; the engine episode such a file would have filled is left
+unmonitored: it is in the library, so the engine must not fetch it again.
 
 Plex numbers a show by TVDB, which can differ from TMDB's order. Where both sides give an air
 date, a file is attached by number only when the dates agree within a day; otherwise to the one
@@ -65,6 +65,8 @@ class Skipped:
 class AdoptSummary:
     adopted: list[Adopted] = field(default_factory=list)
     skipped: list[Skipped] = field(default_factory=list)
+    #: Titles adopted without some of their files; each did come across, so none is in *skipped*.
+    partial: list[Skipped] = field(default_factory=list)
 
 
 class _Unadoptable(Exception):
@@ -114,13 +116,13 @@ def adopt_from_plex(
             if lib["kind"] == "movie":
                 for item in _listed(plex.get_movie_items, library):
                     adopt = partial(
-                        _movie, conn, tmdb, lib, root, mapper, now, item, summary.skipped
+                        _movie, conn, tmdb, lib, root, mapper, now, item, summary.partial
                     )
                     _record(summary, item["title"], adopt)
             else:
                 for title, seasons in _by_show(_listed(plex.get_show_seasons, library)):
                     adopt = partial(
-                        _series, conn, tmdb, lib, root, mapper, now, seasons, summary.skipped
+                        _series, conn, tmdb, lib, root, mapper, now, seasons, summary.partial
                     )
                     _record(summary, title, adopt)
         except _ListingFailed as exc:
@@ -282,13 +284,10 @@ def _first_reason(reasons: list[str], fallback: str) -> str:
     return reasons[0] + (f" (and {more} more {'file' if more == 1 else 'files'})" if more else "")
 
 
-def _came_across(title: str, reasons: list[str]) -> Skipped:
+def _left_out(title: str, reasons: list[str]) -> Skipped:
     """The one line for a title adopted without some of its files."""
     n = len(reasons)
-    return Skipped(
-        title,
-        f"came across, but {n} {'file was' if n == 1 else 'files were'} left out ({reasons[0]})",
-    )
+    return Skipped(title, f"{n} {'file was' if n == 1 else 'files were'} left out ({reasons[0]})")
 
 
 def _tracked(conn: sqlite3.Connection, table: str, tmdb_id: int) -> bool:
@@ -305,7 +304,7 @@ def _movie(
     mapper: PathMapper,
     now: str,
     item: Any,
-    skipped: list[Skipped],
+    partial: list[Skipped],
 ) -> Adopted | str:
     tmdb_id = item["tmdb_id"]
     if tmdb_id is None:
@@ -359,7 +358,7 @@ def _movie(
                 store.add_alias(conn, "movie", movie_id, alt.title, "tmdb", alt.season_number)
         store.add_movie_file(conn, movie_id, parts[-1], now, **_file_fields(path, size, "movie"))
     if dropped:
-        skipped.append(_came_across(title, dropped))
+        partial.append(_left_out(title, dropped))
     return Adopted(item["title"], "movie", 1)
 
 
@@ -371,7 +370,7 @@ def _series(
     mapper: PathMapper,
     now: str,
     seasons: list[PlexSeasonItem],
-    skipped: list[Skipped],
+    partial: list[Skipped],
 ) -> Adopted | str:
     if tmdb is None:
         return "no TMDB key is set, so its episodes cannot be listed"
@@ -487,5 +486,5 @@ def _series(
         for episode_id in aside - taken:
             conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (episode_id,))
     if unattached or dropped:
-        skipped.append(_came_across(info.title, unattached + dropped))
+        partial.append(_left_out(info.title, unattached + dropped))
     return Adopted(info.title, "series", attached)

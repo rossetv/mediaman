@@ -497,8 +497,9 @@ def test_files_a_show_could_not_take_are_listed_and_their_episodes_not_wanted(co
     plex = FakePlex(seasons=[_season(1, [(1, EP1), (2, stray)]), _season(9, [(1, EP1 + "x")])])
     summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
     assert len(summary.adopted) == 1
-    assert [s.title for s in summary.skipped] == ["Example Show"]
-    assert summary.skipped[0].reason.startswith("came across, but 2 files were left out")
+    assert summary.skipped == []
+    assert [s.title for s in summary.partial] == ["Example Show"]
+    assert summary.partial[0].reason.startswith("2 files were left out")
     ep2 = conn.execute("SELECT monitored FROM engine_episodes WHERE episode_number = 2").fetchone()
     assert ep2["monitored"] == 0
 
@@ -516,11 +517,11 @@ def test_movie_files_that_were_not_adopted_are_listed(conn, libs):
     ]
     summary = adopt_from_plex(conn, FakePlex(movies=[movie]), None, now=NOW)
 
-    assert len(summary.adopted) == 1
-    assert [(s.title, s.reason) for s in summary.skipped] == [
+    assert len(summary.adopted) == 1 and summary.skipped == []
+    assert [(s.title, s.reason) for s in summary.partial] == [
         (
             "Example Film",
-            "came across, but 3 files were left out (file is outside the root folder)",
+            "3 files were left out (file is outside the root folder)",
         )
     ]
 
@@ -540,8 +541,8 @@ def test_a_file_that_cannot_be_placed_is_listed_and_its_episode_is_not_wanted(
     summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
 
     assert len(summary.adopted) == 1
-    assert [(s.title, s.reason) for s in summary.skipped] == [
-        ("Example Show", f"came across, but 1 file was left out ({reason})")
+    assert [(s.title, s.reason) for s in summary.partial] == [
+        ("Example Show", f"1 file was left out ({reason})")
     ]
     assert [r["episode_number"] for r in wanted.wanted_episodes(conn, below_cutoff)] == [3]
 
@@ -551,8 +552,8 @@ def test_a_file_without_an_episode_number_is_listed(conn, libs):
     nameless = "/media/tv/Example Show/Season 01/Extras.mkv"
     plex = FakePlex(seasons=[_season(1, [(1, EP1), (None, nameless)])])
     summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
-    assert [(s.title, s.reason) for s in summary.skipped] == [
-        ("Example Show", "came across, but 1 file was left out (file has no episode number)")
+    assert [(s.title, s.reason) for s in summary.partial] == [
+        ("Example Show", "1 file was left out (file has no episode number)")
     ]
 
 
@@ -650,11 +651,10 @@ def test_a_file_whose_air_date_fits_no_single_episode_is_not_attached_and_not_wa
     summary = adopt_from_plex(conn, plex, tmdb, now=NOW)
 
     assert _file_of(conn, 1) is not None and _file_of(conn, 2) is None
-    assert [(s.title, s.reason) for s in summary.skipped] == [
+    assert [(s.title, s.reason) for s in summary.partial] == [
         (
             "Example Show",
-            "came across, but 1 file was left out"
-            " (file has air dates that disagree with the episodes TMDB lists)",
+            "1 file was left out (file has air dates that disagree with the episodes TMDB lists)",
         )
     ]
     # episode 2 is not fetched again; episode 3 is not in Plex and still is
