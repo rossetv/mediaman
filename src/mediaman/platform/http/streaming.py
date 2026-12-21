@@ -42,9 +42,10 @@ Invariants
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import requests
+from urllib3 import exceptions as urllib3_exc
 
 
 class _SizeCapExceeded(Exception):
@@ -78,6 +79,27 @@ def _check_headers(response: requests.Response, expected_content_type: str | Non
             )
 
 
+def _chunks(response: requests.Response, *, timed: bool) -> Iterator[bytes]:
+    """The body in pieces. When *timed*, a piece is whatever one socket read brought: a
+    chunk of ``iter_content`` blocks until it is full, so a trickle could hold it for ever."""
+    if not timed:
+        yield from response.iter_content(chunk_size=65536)
+        return
+    # read1 bypasses iter_content, so map urllib3's errors to requests' the way it does;
+    # the retry loop only knows requests' exceptions.
+    try:
+        while piece := response.raw.read1(65536):
+            yield piece
+    except urllib3_exc.ReadTimeoutError as exc:
+        raise requests.exceptions.ReadTimeout(exc) from exc
+    except urllib3_exc.ProtocolError as exc:
+        raise requests.exceptions.ChunkedEncodingError(exc) from exc
+    except urllib3_exc.DecodeError as exc:
+        raise requests.exceptions.ContentDecodingError(exc) from exc
+    except urllib3_exc.SSLError as exc:
+        raise requests.exceptions.SSLError(exc) from exc
+
+
 def _read_capped(
     response: requests.Response,
     max_bytes: int,
@@ -88,10 +110,9 @@ def _read_capped(
 ) -> bytes:
     """Read *response* body up to *max_bytes*, raising if the cap is hit.
 
-    With *total_timeout*, the deadline is checked between chunks: once it has passed,
-    ``requests.ReadTimeout`` is raised when the next chunk arrives. A chunk is up to 64 KiB
-    and ``iter_content`` blocks until it is full or the body ends, so a server that trickles
-    bytes inside one chunk is bounded only by the per-read socket timeout, not by this.
+    With *total_timeout*, the deadline is checked after every socket read: once it has
+    passed, ``requests.ReadTimeout`` is raised when the next bytes arrive, so a server that
+    trickles bytes is cut off at most one per-read socket timeout past the deadline.
 
     Honours an advertised ``Content-Length`` as a fast-fail before reading
     anything, then streams chunks to catch servers that omit or lie about
@@ -121,7 +142,7 @@ def _read_capped(
 
     deadline = None if total_timeout is None else clock() + total_timeout
     buf = bytearray()
-    for chunk in response.iter_content(chunk_size=65536):
+    for chunk in _chunks(response, timed=deadline is not None):
         if deadline is not None and clock() > deadline:
             raise requests.ReadTimeout("response not read within the total deadline")
         if not chunk:

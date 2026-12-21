@@ -1,0 +1,221 @@
+"""The queue of searches waiting to run, and how long a season or movie has been searched for.
+
+A queued search is an engine_search_jobs row not yet started; claiming it stamps started_at.
+Each unit (a movie, or one season) has at most one search waiting: asking again raises the
+waiting one's priority. A search is claimed by priority, then age, and only while what it is
+for is still wanted: an evicted or unwanted one is closed unstarted, with the outcome saying
+why, and never counts as a search. Writes commit before they return, as the state store's do.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.state import SEARCH_REASONS, own_transaction
+from mediaman.shared.time import parse_iso_utc
+
+#: How a search's job is ranked against others waiting. A person's press goes first.
+PRIORITIES = {"press": 100, "new_episode": 50, "retry": 0, "cutoff": -50, "backlog": -50}
+#: Outcomes of a search closed when claimed, without running.
+EVICTED = "evicted"
+NOT_WANTED = "not_wanted"
+
+
+@dataclass(frozen=True)
+class SearchProgress:
+    """How a season or movie has been searched for since it was last grabbed or reset."""
+
+    #: When the first of these searches was asked for; None when none was.
+    searching_since: datetime | None = None
+    #: The searches that ran.
+    searches: int = 0
+    #: When the latest of them started.
+    last_searched_at: datetime | None = None
+
+
+def _season_param(unit: Unit) -> int | None:
+    return unit.season if unit.kind == "tv" else None
+
+
+def enqueue(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    reason: str,
+    now: str,
+    *,
+    requested_by: int | None = None,
+) -> int:
+    """Queue a search for ``unit`` and return its job id.
+
+    When one is already waiting for the unit, that job is returned instead, taking this
+    reason and priority when they rank higher.
+    """
+    if reason not in SEARCH_REASONS:
+        raise ValueError(f"unknown search reason: {reason!r}")
+    priority = PRIORITIES[reason]
+    season = _season_param(unit)
+    with own_transaction(conn):
+        row = conn.execute(
+            "SELECT id, priority FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+            " AND season_number IS ? AND started_at IS NULL AND finished_at IS NULL"
+            " ORDER BY id LIMIT 1",
+            (unit.kind, unit.title_id, season),
+        ).fetchone()
+        if row is None:
+            cur = conn.execute(
+                "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason,"
+                " priority, requested_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (unit.kind, unit.title_id, season, reason, priority, requested_by, now),
+            )
+            return int(cur.lastrowid or 0)
+        if priority > row["priority"]:
+            conn.execute(
+                "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
+                " requested_by = COALESCE(?, requested_by) WHERE id = ?",
+                (reason, priority, requested_by, row["id"]),
+            )
+        return int(row["id"])
+
+
+def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row) -> str | None:
+    """Why the job's unit is no longer to be searched for, or None while it is."""
+    if job["kind"] == "movie":
+        movie = conn.execute(
+            "SELECT monitored, evicted_at FROM engine_movies WHERE id = ?", (job["title_id"],)
+        ).fetchone()
+        if movie is not None and movie["evicted_at"] is not None:
+            return EVICTED
+        return None if movie is not None and movie["monitored"] else NOT_WANTED
+    season = job["season_number"]
+    seasons = conn.execute(
+        "SELECT n.monitored, n.evicted_at, s.monitored AS series_monitored"
+        " FROM engine_seasons n JOIN engine_series s ON s.id = n.series_id"
+        " WHERE n.series_id = ? AND (? IS NULL OR n.season_number = ?)",
+        (job["title_id"], season, season),
+    ).fetchall()
+    if season is not None and any(n["evicted_at"] is not None for n in seasons):
+        return EVICTED
+    if not any(n["series_monitored"] for n in seasons):
+        return NOT_WANTED
+    episode = conn.execute(
+        "SELECT 1 FROM engine_episodes e JOIN engine_seasons n"
+        " ON n.series_id = e.series_id AND n.season_number = e.season_number"
+        " WHERE e.series_id = ? AND (? IS NULL OR e.season_number = ?)"
+        " AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
+        " AND e.numbering_review = 0 AND e.gone_from_source_at IS NULL LIMIT 1",
+        (job["title_id"], season, season),
+    ).fetchone()
+    if episode is not None:
+        return None
+    if season is None and seasons and all(n["evicted_at"] is not None for n in seasons):
+        return EVICTED
+    return NOT_WANTED
+
+
+def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
+    """Start the waiting search that ranks first and return its job row; None when none waits.
+
+    Searches for what is evicted or no longer wanted are closed on the way, unstarted.
+    """
+    with own_transaction(conn):
+        while True:
+            job: sqlite3.Row | None = conn.execute(
+                "SELECT * FROM engine_search_jobs WHERE started_at IS NULL"
+                " AND finished_at IS NULL ORDER BY priority DESC, created_at, id LIMIT 1"
+            ).fetchone()
+            if job is None:
+                return None
+            why = _unwanted(conn, job)
+            if why is None:
+                conn.execute(
+                    "UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (now, job["id"])
+                )
+                started: sqlite3.Row | None = conn.execute(
+                    "SELECT * FROM engine_search_jobs WHERE id = ?", (job["id"],)
+                ).fetchone()
+                return started
+            conn.execute(
+                "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
+                (now, why, job["id"]),
+            )
+
+
+def prune_finished(conn: sqlite3.Connection, before: str) -> int:
+    """Delete the searches that finished and were created before *before*; returns how many.
+
+    Their candidates go with them. Waiting and running searches are never touched.
+    """
+    with own_transaction(conn):
+        cur = conn.execute(
+            "DELETE FROM engine_search_jobs WHERE finished_at IS NOT NULL AND created_at < ?",
+            (before,),
+        )
+    return cur.rowcount
+
+
+def waiting_units(conn: sqlite3.Connection) -> set[Unit]:
+    """The units that have a search queued and not yet started."""
+    rows = conn.execute(
+        "SELECT kind, title_id, season_number FROM engine_search_jobs"
+        " WHERE started_at IS NULL AND finished_at IS NULL"
+    ).fetchall()
+    return {Unit(r["kind"], r["title_id"], r["season_number"]) for r in rows}
+
+
+def _latest(values: list[str | None]) -> datetime | None:
+    times = [t for t in map(parse_iso_utc, values) if t is not None]
+    return max(times) if times else None
+
+
+def _window_start(conn: sqlite3.Connection, unit: Unit) -> datetime | None:
+    """Since when searches count: the latest grab for the unit, or reset of its failures."""
+    if unit.kind == "movie":
+        grabs = conn.execute(
+            "SELECT g.created_at FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " WHERE i.movie_id = ?",
+            (unit.title_id,),
+        ).fetchall()
+    else:
+        grabs = conn.execute(
+            "SELECT g.created_at FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " JOIN engine_episodes e ON e.id = i.episode_id"
+            " WHERE e.series_id = ? AND (? IS NULL OR e.season_number = ?)",
+            (unit.title_id, unit.season, unit.season),
+        ).fetchall()
+    resets = conn.execute(
+        "SELECT reset_at FROM engine_wanted_attempts WHERE kind = ? AND title_id = ?"
+        " AND (? IS NULL OR season_number = ?)",
+        (unit.kind, unit.title_id, *(2 * [-1 if unit.kind == "movie" else unit.season])),
+    ).fetchall()
+    return _latest([r[0] for r in grabs] + [r[0] for r in resets])
+
+
+def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
+    """The searches for a movie, or a season (with those for the whole show), since the unit
+    was last grabbed or its failures reset. A search closed unstarted does not count."""
+    season = _season_param(unit)
+    start = _window_start(conn, unit)
+    jobs = conn.execute(
+        "SELECT created_at, started_at FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+        " AND (season_number IS ? OR season_number IS NULL)"
+        " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
+        " AND (? IS NULL OR created_at > ?)",
+        (unit.kind, unit.title_id, season, *(2 * [None if start is None else start.isoformat()])),
+    ).fetchall()
+    asked, started = [], []
+    for job in jobs:
+        created = parse_iso_utc(job["created_at"])
+        if created is None or (start is not None and created <= start):
+            continue
+        asked.append(created)
+        ran = parse_iso_utc(job["started_at"])
+        if ran is not None:
+            started.append(ran)
+    return SearchProgress(
+        searching_since=min(asked) if asked else None,
+        searches=len(started),
+        last_searched_at=max(started) if started else None,
+    )

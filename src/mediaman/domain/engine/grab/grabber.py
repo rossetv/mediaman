@@ -1,0 +1,413 @@
+"""Take a release: refuse it, or record the grab, fetch its NZB and hand it to the client.
+
+Nothing goes out before the grab and its items are written, so two grabs can never cover
+the same episode or movie, and a crash never loses one that was sent. A grab says it
+replaces a file through its origin ``upgrade``.
+
+When the download client gives no answer, or fails in a way it does not document, the grab
+is looked for in the client's queue and history before it is sent again: such an add may
+still have landed. A grab the client could not take waits in state ``sending`` and is sent
+again every ``RESEND_INTERVAL_S`` by the resend thread, which ``start`` starts. At most
+``WAITING_CAP`` grabs wait, and a grab past that is refused with ``WaitingFull`` before
+anything is written or fetched. One still waiting after ``WAITING_LIMIT`` is failed as ours,
+unless the client is known to have it.
+
+The waiting grabs live in memory only: after a restart, a grab still in ``sending`` must be
+looked for by its tracking id in the client, and failed as ours when the client lacks it.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.api import (
+    EngineError,
+    EngineUnavailable,
+    Evicted,
+    GrabRefused,
+    RejectionKind,
+    ReleaseGone,
+)
+from mediaman.domain.engine.clients.base import (
+    DownloadClient,
+    DownloadClientError,
+    DownloadJob,
+    DownloadNoAnswerError,
+    DownloadRefusedError,
+)
+from mediaman.domain.engine.decide.types import TitleContext, Unit, Verdict
+from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
+from mediaman.domain.engine.indexers.search import IndexerSlot
+from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.platform.db import get_db
+from mediaman.shared.time import now_utc
+
+logger = logging.getLogger(__name__)
+
+MOVIE_CATEGORY = "mm-movies"
+TV_CATEGORY = "mm-tv"
+ANIME_CATEGORY = "mm-anime"
+
+#: The download client's priority for a grab a person pressed for.
+PRESS_PRIORITY = 100
+#: For a new episode the RSS feed brought.
+NEW_EPISODE_PRIORITY = 50
+#: For a retry of a failed download: ahead of the backlog, behind what is new.
+RETRY_PRIORITY = 0
+#: For upgrades and the backlog.
+LOW_PRIORITY = -50
+
+RESEND_INTERVAL_S = 30.0
+#: The most grabs that wait for the client at once; one more is refused instead.
+WAITING_CAP = 100
+#: A grab the client has not taken in this long is failed.
+WAITING_LIMIT = timedelta(hours=1)
+
+
+class WaitingFull(EngineUnavailable):
+    """Too many grabs wait for the download client: no other release can be taken now, so a
+    caller walking a list of picks stops instead of trying the next."""
+
+
+@dataclass(frozen=True)
+class _Waiting:
+    """A grab whose NZB is fetched and not yet in the client."""
+
+    grab_id: int
+    tracking_id: str
+    name: str
+    category: str
+    priority: int
+    since: datetime
+    nzb: bytes = field(repr=False)
+
+
+class Grabber:
+    def __init__(
+        self,
+        client: DownloadClient,
+        indexers: Mapping[int, IndexerSlot],
+        status: IndexerStatusService,
+        *,
+        connect: Callable[[], sqlite3.Connection] = get_db,
+        pacer: HostPacer | None = None,
+        clock: Callable[[], datetime] = now_utc,
+        resend_interval: float = RESEND_INTERVAL_S,
+        client_id: int | None = None,
+    ) -> None:
+        """*client_id* is the download client's row in ``engine_download_clients``, written
+        on each grab so the grab can be looked for in that client later."""
+        self._client = client
+        self._client_id = client_id
+        self._indexers = indexers
+        self._status = status
+        # Called on the thread that uses it: get_db gives each thread its own connection.
+        self._connect = connect
+        self._pacer = pacer or HostPacer()
+        self._clock = clock
+        self._resend_interval = resend_interval
+        self._waiting: dict[int, _Waiting] = {}
+        #: Waiting grabs the client is known to hold, which only their state write is owed.
+        self._in_client: set[int] = set()
+        self._lock = threading.Lock()
+        self._stopping = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Start the resend thread, unless it already runs; it can be started again after
+        ``stop``. Raises ``RuntimeError`` while a thread told to stop has not ended yet, so
+        two never run at once."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                if self._stopping.is_set():
+                    raise RuntimeError("the resend thread has not stopped yet")
+                return
+            # A loop told to stop keeps its own event, so it cannot be woken by this start.
+            self._stopping = threading.Event()
+            self._thread = threading.Thread(
+                target=self._resend_loop,
+                args=(self._stopping,),
+                name="engine-grab-resend",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def stop(self, timeout: float | None = None) -> None:
+        with self._lock:
+            self._stopping.set()
+            thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout)
+
+    def grab(
+        self,
+        verdict: Verdict,
+        ctx: TitleContext,
+        *,
+        origin: str,
+        replace_existing: bool = False,
+        requested_by: int | None = None,
+    ) -> str:
+        """Take the verdict's release for the title of *ctx* and return the grab's ref.
+
+        *origin* is why it is taken: ``press``, ``rss``, ``backlog``, ``retry``, or
+        ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
+        as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
+        A grab the client could not take yet is returned too: it waits for the client.
+        Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
+        last as ``WaitingFull`` when too many grabs already wait for the client.
+        """
+        if origin == "upgrade" and not replace_existing:
+            raise ValueError("an upgrade grab replaces a file: pass replace_existing")
+        candidate = verdict.candidate
+        unit = ctx.unit
+        slots = candidate.episode_ids if unit.kind == "tv" else (unit.title_id,)
+        conn = self._connect()
+        if ctx.evicted.intersection(slots) or _evicted(conn, unit, slots):
+            raise Evicted(f"{candidate.name}: part of what it holds was evicted")
+        if not all(
+            replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
+        ):
+            raise GrabRefused("; ".join(r.text for r in verdict.rejections))
+
+        if blocked_everywhere(candidate, self._indexers, self._status):
+            raise EngineUnavailable(
+                f"{candidate.name}: every indexer that offers it is backing off or over its"
+                " daily grab limit"
+            )
+
+        with self._lock:
+            full = len(self._waiting) >= WAITING_CAP
+        if full:
+            raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
+
+        priority = _priority(origin, replace_existing=replace_existing)
+        tracking_id = uuid.uuid4().hex
+        quality, revision = candidate.quality, candidate.revision
+        try:
+            grab_id = state.begin_grab(
+                conn,
+                tracking_id=tracking_id,
+                kind=unit.kind,
+                title_id=unit.title_id,
+                release_title=candidate.name,
+                origin="upgrade" if replace_existing else origin,
+                now=self._now(),
+                episode_ids=candidate.episode_ids if unit.kind == "tv" else (),
+                movie_id=unit.title_id if unit.kind == "movie" else None,
+                guid=candidate.guid,
+                indexer_id=candidate.indexer_id,
+                size_bytes=candidate.size_bytes or None,
+                quality_source=quality.source.name.lower(),
+                quality_resolution=quality.resolution,
+                quality_modifier=quality.modifier.name.lower(),
+                quality_name=quality.name,
+                revision_version=revision.version,
+                revision_real=min(revision.real, 1),
+                priority=priority,
+                requested_by=requested_by,
+                client_id=self._client_id,
+            )
+        except state.GrabRefused as exc:
+            raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
+
+        try:
+            fetched = fetch_first(candidate, self._indexers, self._status, self._pacer)
+        except Exception as exc:
+            # A link may sit in an error this module did not raise, so only ours are kept.
+            error = str(exc) if isinstance(exc, EngineError) else type(exc).__name__
+            self._fail(conn, grab_id, error, our_fault=not isinstance(exc, ReleaseGone))
+            raise
+
+        served = fetched.candidate
+        if served is not candidate:
+            try:
+                state.set_grab_source(
+                    conn,
+                    grab_id,
+                    guid=served.guid,
+                    indexer_id=served.indexer_id,
+                    release_title=served.name,
+                    now=self._now(),
+                )
+            except Exception as exc:
+                self._fail(conn, grab_id, type(exc).__name__, our_fault=True)
+                raise
+        waiting = _Waiting(
+            grab_id,
+            tracking_id,
+            served.name,
+            _category(ctx),
+            priority,
+            self._clock(),
+            fetched.nzb,
+        )
+        if not self._hand_over(conn, waiting, look_first=False):
+            raise GrabRefused(f"{candidate.name}: the download client refused it")
+        return tracking_id
+
+    def resend_waiting(self) -> None:
+        """Hand each waiting grab to the client, unless the client already has it or the
+        grab has moved on; one that still cannot go waits for the next round."""
+        with self._lock:
+            waiting = list(self._waiting.values())
+        if not waiting:
+            return
+        conn = self._connect()
+        for w in waiting:
+            try:
+                self._resend(conn, w)
+            except Exception:
+                logger.exception("sending %s again failed", w.name)
+
+    def _resend(self, conn: sqlite3.Connection, w: _Waiting) -> None:
+        row = state.get_grab(conn, w.grab_id)
+        if row is None or row["state"] != "sending":
+            self._forget(w)
+            return
+        self._hand_over(conn, w, look_first=True)
+        with self._lock:
+            expirable = w.grab_id in self._waiting and w.grab_id not in self._in_client
+        if expirable and self._clock() - w.since >= WAITING_LIMIT:
+            self._forget(w)
+            self._fail(
+                conn, w.grab_id, "the download client did not take it in time", our_fault=True
+            )
+
+    def _hand_over(self, conn: sqlite3.Connection, w: _Waiting, *, look_first: bool) -> bool:
+        """Give the NZB to the client; False when the client refused it (the grab is failed
+        then). One the client could not take waits; raises ``WaitingFull`` when too many already
+        wait (the grab is failed then)."""
+        try:
+            job_id = self._send(w, look_first=look_first)
+        except DownloadRefusedError:
+            try:
+                self._fail(conn, w.grab_id, "the download client refused it", our_fault=False)
+            except Exception:
+                logger.exception("%s was refused and its grab not failed; it waits", w.name)
+                self._hold(w, in_client=False)
+                return False
+            self._forget(w)
+            return False
+        except Exception as exc:
+            logger.warning("%s waits for the download client: %s", w.name, type(exc).__name__)
+            self._wait(conn, w)
+            return True
+        try:
+            state.set_grab_state(conn, w.grab_id, "queued", self._now(), client_job_id=job_id)
+        except (ValueError, LookupError):
+            pass  # The watcher found it in the client first and moved it on, or it is gone.
+        except Exception:
+            # The client has it: the resend finds it there and writes the state.
+            logger.exception("%s is in the download client and its grab not moved on", w.name)
+            self._hold(w, in_client=True)
+            return True
+        self._forget(w)
+        return True
+
+    def _send(self, w: _Waiting, *, look_first: bool) -> str:
+        """The client's job id for the grab: found in the client, or from a new add."""
+        job = self._find(w.tracking_id) if look_first else None
+        if job is not None:
+            return job.client_id
+        unanswered: Exception
+        try:
+            return self._client.add_nzb(w.nzb, w.name, w.category, w.priority, w.tracking_id)
+        except DownloadClientError as exc:
+            if not isinstance(exc, DownloadNoAnswerError):
+                raise  # refused, or known to have sent nothing
+            unanswered = exc
+        except Exception as exc:
+            unanswered = exc  # an error the client does not document: the add may have landed
+        job = self._find(w.tracking_id)
+        if job is None:
+            raise unanswered
+        return job.client_id
+
+    def _wait(self, conn: sqlite3.Connection, w: _Waiting) -> None:
+        with self._lock:
+            full = w.grab_id not in self._waiting and len(self._waiting) >= WAITING_CAP
+            if not full:
+                self._waiting[w.grab_id] = w
+        if full:
+            self._fail(
+                conn, w.grab_id, "too many grabs wait for the download client", our_fault=True
+            )
+            raise WaitingFull(f"{w.name}: too many grabs wait for the download client") from None
+
+    def _hold(self, w: _Waiting, *, in_client: bool) -> None:
+        """Keep *w* for the resend whatever the cap: its grab must not be failed here. With
+        *in_client*, the client has it, so the resend must not fail it for waiting too long."""
+        with self._lock:
+            self._waiting[w.grab_id] = w
+            if in_client:
+                self._in_client.add(w.grab_id)
+
+    def _find(self, tracking_id: str) -> DownloadJob | None:
+        """The client's job for the grab, in its queue or history; raises
+        ``DownloadClientError`` when the client cannot tell."""
+        for job in (*self._client.queue(), *self._client.history()):
+            if job.tracking_id == tracking_id:
+                return job
+        return None
+
+    def _forget(self, w: _Waiting) -> None:
+        with self._lock:
+            self._waiting.pop(w.grab_id, None)
+            self._in_client.discard(w.grab_id)
+
+    def _fail(self, conn: sqlite3.Connection, grab_id: int, error: str, *, our_fault: bool) -> None:
+        # Only while sending: the watcher may already follow the grab in the client.
+        state.fail_sending_grab(conn, grab_id, self._now(), error=error, our_fault=our_fault)
+
+    def _now(self) -> str:
+        return self._clock().isoformat()
+
+    def _resend_loop(self, stopping: threading.Event) -> None:
+        while not stopping.wait(self._resend_interval):
+            try:
+                self.resend_waiting()
+            except Exception:
+                logger.exception("sending waiting grabs again failed")
+
+
+def _priority(origin: str, *, replace_existing: bool) -> int:
+    if origin == "press":
+        return PRESS_PRIORITY
+    if origin == "retry":
+        return RETRY_PRIORITY
+    if origin == "rss" and not replace_existing:
+        return NEW_EPISODE_PRIORITY
+    return LOW_PRIORITY
+
+
+def _category(ctx: TitleContext) -> str:
+    if ctx.unit.kind == "movie":
+        return MOVIE_CATEGORY
+    return ANIME_CATEGORY if ctx.series_type == "anime" else TV_CATEGORY
+
+
+def _evicted(conn: sqlite3.Connection, unit: Unit, slots: tuple[int, ...]) -> bool:
+    """Whether the store has any of *slots* evicted now, whatever the context was told."""
+    if unit.kind == "movie":
+        row = conn.execute(
+            "SELECT 1 FROM engine_movies WHERE id = ? AND evicted_at IS NOT NULL", (unit.title_id,)
+        ).fetchone()
+        return row is not None
+    if not slots:
+        return False
+    marks = ", ".join("?" * len(slots))
+    row = conn.execute(
+        "SELECT 1 FROM engine_episodes e JOIN engine_seasons n"
+        " ON n.series_id = e.series_id AND n.season_number = e.season_number"
+        f" WHERE e.id IN ({marks}) AND n.evicted_at IS NOT NULL LIMIT 1",
+        slots,
+    ).fetchone()
+    return row is not None

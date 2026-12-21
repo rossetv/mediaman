@@ -1,0 +1,243 @@
+"""What to search for, and when: the missing and cutoff-unmet lists, and the searches due now.
+
+A unit is a movie or one season. It is missing when a wanted movie, or a wanted episode that
+has aired, has no file; it is cutoff-unmet when nothing in it is missing but a wanted file is
+below its profile's cutoff. Slots an active grab covers are left out, so nothing downloading
+is searched for again, and evicted media is never in either list. A search for an episode
+aired within the last day ranks as a new episode's, any other as the backlog's.
+
+When a missing unit is searched:
+
+- a new episode at 15 minutes, 30 minutes, 1, 2 and 4 hours after it airs;
+- otherwise after each search that found nothing, waiting twice as long each time, from 2
+  minutes up to a day (a movie with no release dates is searched this way from when it is
+  wanted);
+- weekly, once its failed downloads have reached the cap and it gave up.
+
+Cutoff-unmet units are searched by a sweep that takes at most 12 an hour, the ones searched
+longest ago first, and none searched within the last day.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.profiles import below_cutoff
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import wanted
+from mediaman.shared.time import parse_iso_utc
+
+NEW_EPISODE_STEPS = tuple(timedelta(minutes=m) for m in (15, 30, 60, 120, 240))
+#: How long after airing a search for an episode ranks as a new episode's, not the backlog's.
+NEW_EPISODE_FOR = timedelta(days=1)
+BACKOFF_FIRST = timedelta(minutes=2)
+BACKOFF_MAX = timedelta(hours=24)
+GAVE_UP_EVERY = timedelta(days=7)
+CUTOFF_PER_HOUR = 12
+CUTOFF_AGAIN_AFTER = timedelta(hours=24)
+#: How long a finished search is kept; longer than the give-up wait, so no backoff is lost.
+JOB_KEPT_FOR = timedelta(days=30)
+_NEVER = datetime.min.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class WantedUnit:
+    unit: Unit
+    #: The episode ids, or the movie's id, the unit is wanted for.
+    slots: tuple[int, ...]
+    #: When the latest of its missing episodes aired; None for a movie and for cutoff-unmet.
+    last_aired: datetime | None = None
+
+
+@dataclass(frozen=True)
+class WantedLists:
+    missing: tuple[WantedUnit, ...]
+    cutoff_unmet: tuple[WantedUnit, ...]
+
+
+@dataclass(frozen=True)
+class DueSearch:
+    unit: Unit
+    #: One of the state store's search reasons: new_episode, backlog or cutoff.
+    reason: str
+
+
+def _active_slots(conn: sqlite3.Connection) -> tuple[set[int], set[int]]:
+    rows = conn.execute(
+        "SELECT episode_id, movie_id FROM engine_grab_items WHERE active = 1"
+    ).fetchall()
+    return (
+        {r["episode_id"] for r in rows if r["episode_id"] is not None},
+        {r["movie_id"] for r in rows if r["movie_id"] is not None},
+    )
+
+
+def aired_at(value: str | None) -> datetime | None:
+    """When an episode airs. A bare date gives no hour, so it counts from the end of that day
+    in UTC: searching earlier would spend the new-episode steps before it can be posted."""
+    if value and len(value.strip()) == len("YYYY-MM-DD"):
+        try:
+            day = date.fromisoformat(value.strip())
+        except ValueError:
+            return None
+        return datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
+    return parse_iso_utc(value)
+
+
+def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
+    """The missing and cutoff-unmet units, a unit with anything missing in the first only.
+
+    An episode that has not aired by ``now``, or has no air date, is not missing yet.
+    """
+    episodes_active, movies_active = _active_slots(conn)
+    missing: dict[Unit, list[int]] = {}
+    aired: dict[Unit, datetime] = {}
+    cutoff: dict[Unit, list[int]] = {}
+    for row in wanted.wanted_episodes(conn, below_cutoff):
+        if row["id"] in episodes_active:
+            continue
+        unit = Unit("tv", row["series_id"], row["season_number"])
+        if row["file_id"] is not None:
+            cutoff.setdefault(unit, []).append(row["id"])
+            continue
+        air = aired_at(row["air_date_utc"])
+        if air is None or air > now:
+            continue
+        missing.setdefault(unit, []).append(row["id"])
+        aired[unit] = max(air, aired.get(unit, air))
+    for row in wanted.wanted_movies(conn, below_cutoff):
+        if row["id"] in movies_active:
+            continue
+        unit = Unit("movie", row["id"])
+        (cutoff if row["file_id"] is not None else missing).setdefault(unit, []).append(row["id"])
+    return WantedLists(
+        missing=tuple(WantedUnit(u, tuple(s), aired.get(u)) for u, s in missing.items()),
+        cutoff_unmet=tuple(WantedUnit(u, tuple(s)) for u, s in cutoff.items() if u not in missing),
+    )
+
+
+def backoff(searches: int) -> timedelta:
+    """The wait after the ``searches``-th search that found nothing."""
+    if searches <= 0:
+        return timedelta(0)
+    # Past this the doubling is well over the cap; stopping here keeps the number small.
+    return min(BACKOFF_FIRST * 2 ** min(searches - 1, 16), BACKOFF_MAX)
+
+
+def next_search_at(
+    now: datetime,
+    *,
+    pressed: bool = False,
+    last_aired: datetime | None = None,
+    last_searched_at: datetime | None = None,
+    searches: int = 0,
+    gave_up_at: datetime | None = None,
+    not_before: datetime | None = None,
+) -> datetime:
+    """When a missing unit is next due; a time at or before ``now`` means it is due now.
+
+    ``searches`` and ``last_searched_at`` are its searches since it was last grabbed or
+    reset; ``not_before`` is a time its failure record holds it back until.
+    """
+    if pressed:
+        return now
+    if gave_up_at is not None:
+        since = max(gave_up_at, last_searched_at or gave_up_at)
+        return since + GAVE_UP_EVERY
+    due = None
+    if last_aired is not None:
+        due = next(
+            (
+                last_aired + step
+                for step in NEW_EPISODE_STEPS
+                if last_searched_at is None or last_aired + step > last_searched_at
+            ),
+            None,
+        )
+    if due is None:
+        due = now if last_searched_at is None else last_searched_at + backoff(searches)
+    if not_before is not None and not_before > due:
+        return not_before
+    return due
+
+
+def _attempts(conn: sqlite3.Connection) -> dict[Unit, sqlite3.Row]:
+    rows = conn.execute("SELECT * FROM engine_wanted_attempts").fetchall()
+    return {
+        Unit(r["kind"], r["title_id"], None if r["kind"] == "movie" else r["season_number"]): r
+        for r in rows
+    }
+
+
+def _missing_due(
+    conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
+) -> list[DueSearch]:
+    attempts = _attempts(conn)
+    due: list[DueSearch] = []
+    for item in items:
+        progress = search_state.search_progress(conn, item.unit)
+        record = attempts.get(item.unit)
+        when = next_search_at(
+            now,
+            last_aired=item.last_aired,
+            last_searched_at=progress.last_searched_at,
+            searches=progress.searches,
+            gave_up_at=parse_iso_utc(record["gave_up_at"]) if record else None,
+            not_before=parse_iso_utc(record["next_search_at"]) if record else None,
+        )
+        if when <= now:
+            gave_up = record is not None and record["gave_up_at"] is not None
+            new = (
+                not gave_up
+                and item.last_aired is not None
+                and now - item.last_aired < NEW_EPISODE_FOR
+            )
+            due.append(DueSearch(item.unit, "new_episode" if new else "backlog"))
+    return due
+
+
+def _cutoff_due(
+    conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
+) -> list[DueSearch]:
+    since = now - timedelta(hours=1)
+    recent = sum(
+        1
+        for (created,) in conn.execute(
+            "SELECT created_at FROM engine_search_jobs WHERE reason = 'cutoff' AND created_at > ?",
+            (since.isoformat(),),
+        )
+        if (t := parse_iso_utc(created)) is not None and t > since
+    )
+    room = CUTOFF_PER_HOUR - recent
+    if room <= 0:
+        return []
+    ready: list[tuple[datetime | None, Unit]] = []
+    for item in items:
+        last = search_state.search_progress(conn, item.unit).last_searched_at
+        if last is None or last <= now - CUTOFF_AGAIN_AFTER:
+            ready.append((last, item.unit))
+    ready.sort(key=_oldest_first)
+    return [DueSearch(unit, "cutoff") for _, unit in ready[:room]]
+
+
+def _oldest_first(entry: tuple[datetime | None, Unit]) -> tuple[datetime, int, int]:
+    last, unit = entry
+    return (last or _NEVER, unit.title_id, unit.season or 0)
+
+
+def due_searches(conn: sqlite3.Connection, now: datetime) -> list[DueSearch]:
+    """The searches to queue now: missing units that are due, then the cutoff sweep's share.
+
+    A unit with a search already waiting is left out. Old finished searches are deleted first.
+    """
+    search_state.prune_finished(conn, (now - JOB_KEPT_FOR).isoformat())
+    found = wanted_lists(conn, now)
+    waiting = search_state.waiting_units(conn)
+    return [
+        *_missing_due(conn, (i for i in found.missing if i.unit not in waiting), now),
+        *_cutoff_due(conn, (i for i in found.cutoff_unmet if i.unit not in waiting), now),
+    ]

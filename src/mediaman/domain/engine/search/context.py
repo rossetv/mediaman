@@ -1,0 +1,227 @@
+"""What the store knows of a title, read as the ``TitleContext`` its releases are judged in."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import cast
+
+from mediaman.domain.engine.api import TitleKey, UnknownTitle
+from mediaman.domain.engine.decide.planner import aired_at
+from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
+from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
+from mediaman.domain.engine.release.series_type import SeriesType
+from mediaman.domain.engine.release.upgrade import Standing
+
+#: A season pack is taken once every episode in it has aired, or airs within this. Only the
+#: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
+AIRS_SOON = timedelta(days=1)
+
+
+class NoProfile(LookupError):
+    """Neither the title nor its library names a quality profile, so nothing can be judged."""
+
+
+def unit_for(conn: sqlite3.Connection, key: TitleKey, season: int | None = None) -> Unit:
+    """The unit of a tracked title, or of one season of it.
+
+    Raises ``UnknownTitle`` when it is not tracked, and ``ValueError`` for a season given for a
+    movie or one the show does not have.
+    """
+    table = "engine_movies" if key.kind == "movie" else "engine_series"
+    row = conn.execute(f"SELECT id FROM {table} WHERE tmdb_id = ?", (key.tmdb_id,)).fetchone()
+    if row is None:
+        raise UnknownTitle(f"{key} is not tracked")
+    if season is not None:
+        if key.kind == "movie":
+            raise ValueError("a movie has no seasons")
+        known = conn.execute(
+            "SELECT 1 FROM engine_episodes WHERE series_id = ? AND season_number = ?"
+            " AND gone_from_source_at IS NULL LIMIT 1",
+            (row["id"], season),
+        ).fetchone()
+        if known is None:
+            raise ValueError(f"{key} has no season {season}")
+    return Unit(key.kind, row["id"], season)
+
+
+def load_context(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext:
+    """The context of *unit*'s title as the store has it at *now*.
+
+    Raises ``UnknownTitle`` when the title is gone, ``NoProfile`` when it has no profile, and
+    ``ValueError`` when its profile or overrides cannot be read.
+    """
+    if unit.kind == "movie":
+        return _movie(conn, unit)
+    return _series(conn, unit, now)
+
+
+def aired_ids(conn: sqlite3.Connection, unit: Unit, now: datetime) -> frozenset[int]:
+    """The episodes of *unit*'s show that have aired by *now*; none for a movie."""
+    if unit.kind == "movie":
+        return frozenset()
+    rows = conn.execute(
+        "SELECT id, air_date_utc FROM engine_episodes WHERE series_id = ?"
+        " AND gone_from_source_at IS NULL",
+        (unit.title_id,),
+    ).fetchall()
+    return frozenset(
+        r["id"] for r in rows if (aired := aired_at(r["air_date_utc"])) is not None and aired <= now
+    )
+
+
+def holds_unaired(unit: Unit, candidate: Candidate, aired: frozenset[int]) -> bool:
+    """Whether a TV release that is not a season pack holds an episode not in *aired*."""
+    return (
+        unit.kind == "tv"
+        and not candidate.season_pack
+        and not aired.issuperset(candidate.episode_ids)
+    )
+
+
+def _profile_rows(
+    conn: sqlite3.Connection, title: sqlite3.Row
+) -> tuple[sqlite3.Row | None, sqlite3.Row | None]:
+    def profile(profile_id: int | None) -> sqlite3.Row | None:
+        if profile_id is None:
+            return None
+        found: sqlite3.Row | None = conn.execute(
+            "SELECT * FROM engine_quality_profiles WHERE id = ?", (profile_id,)
+        ).fetchone()
+        return found
+
+    library = conn.execute(
+        "SELECT profile_id FROM engine_library_settings WHERE plex_library_id = ?",
+        (title["plex_library_id"],),
+    ).fetchone()
+    return profile(library["profile_id"] if library else None), profile(title["profile_id"])
+
+
+def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleContext:
+    """What a movie and a show share: names, ids and profiles, with nothing wanted yet."""
+    profiles = base_and_merged(*_profile_rows(conn, title), title["profile_overrides"])
+    if profiles is None:
+        raise NoProfile(f"{title['title']} has no quality profile")
+    alias_kind = "movie" if unit.kind == "movie" else "series"
+    aliases = conn.execute(
+        "SELECT alias FROM engine_title_aliases WHERE kind = ? AND title_id = ?"
+        " AND season_number IS NULL ORDER BY id",
+        (alias_kind, unit.title_id),
+    ).fetchall()
+    return TitleContext(
+        unit=unit,
+        names=(title["title"],),
+        profile=profiles[0],
+        merged=profiles[1],
+        aliases=tuple(dict.fromkeys(a["alias"] for a in aliases)),
+        year=title["year"],
+        tmdb_id=title["tmdb_id"],
+        imdb_id=title["imdb_id"],
+        original_language=title["original_language"],
+    )
+
+
+def _title(conn: sqlite3.Connection, table: str, unit: Unit) -> sqlite3.Row:
+    row: sqlite3.Row | None = conn.execute(
+        f"SELECT * FROM {table} WHERE id = ?", (unit.title_id,)
+    ).fetchone()
+    if row is None:
+        raise UnknownTitle(f"no {unit.kind} {unit.title_id}")
+    return row
+
+
+def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
+    movie = _title(conn, "engine_movies", unit)
+    base = _base(conn, unit, movie)
+    slot = movie["id"]
+    evicted = movie["evicted_at"] is not None
+    standings: dict[int, Standing] = {}
+    if movie["file_id"] is not None:
+        file = conn.execute(
+            "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
+        ).fetchone()
+        if file is not None:
+            standings[slot] = file_standing(file, base.merged, base.original_language)
+    active = conn.execute(
+        "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
+    ).fetchone()
+    return replace(
+        base,
+        wanted=frozenset({slot}) if movie["monitored"] and not evicted else frozenset(),
+        evicted=frozenset({slot}) if evicted else frozenset(),
+        standings=standings,
+        active=frozenset({slot}) if active else frozenset(),
+    )
+
+
+def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext:
+    series = _title(conn, "engine_series", unit)
+    base = _base(conn, unit, series)
+    seasons = {
+        r["season_number"]: r
+        for r in conn.execute(
+            "SELECT * FROM engine_seasons WHERE series_id = ?", (unit.title_id,)
+        ).fetchall()
+    }
+    files = {
+        r["id"]: r
+        for r in conn.execute(
+            "SELECT * FROM engine_episode_files WHERE series_id = ?", (unit.title_id,)
+        ).fetchall()
+    }
+    active = {
+        r[0]
+        for r in conn.execute(
+            "SELECT i.episode_id FROM engine_grab_items i JOIN engine_episodes e"
+            " ON e.id = i.episode_id WHERE i.active = 1 AND e.series_id = ?",
+            (unit.title_id,),
+        ).fetchall()
+    }
+    rows = conn.execute(
+        "SELECT * FROM engine_episodes WHERE series_id = ? AND gone_from_source_at IS NULL"
+        " ORDER BY season_number, episode_number, id",
+        (unit.title_id,),
+    ).fetchall()
+    episodes: list[Episode] = []
+    wanted: set[int] = set()
+    evicted: set[int] = set()
+    standings: dict[int, Standing] = {}
+    for row in rows:
+        aired = aired_at(row["air_date_utc"])
+        episodes.append(
+            Episode(
+                id=row["id"],
+                season=row["season_number"],
+                number=row["episode_number"],
+                absolute=row["absolute_number"],
+                scene_season=row["scene_season"],
+                scene_number=row["scene_episode"],
+                scene_absolute=row["scene_absolute"],
+                aired=aired is not None and aired <= now + AIRS_SOON,
+            )
+        )
+        season = seasons.get(row["season_number"])
+        if season is not None and season["evicted_at"] is not None:
+            evicted.add(row["id"])
+        elif (
+            series["monitored"]
+            and season is not None
+            and season["monitored"]
+            and row["monitored"]
+            and not row["numbering_review"]
+        ):
+            wanted.add(row["id"])
+        file = files.get(row["file_id"])
+        if file is not None:
+            standings[row["id"]] = file_standing(file, base.merged, base.original_language)
+    return replace(
+        base,
+        tvdb_id=series["tvdb_id"],
+        series_type=cast(SeriesType, series["series_type"]),
+        episodes=tuple(episodes),
+        wanted=frozenset(wanted),
+        evicted=frozenset(evicted),
+        standings=standings,
+        active=frozenset(active),
+    )
