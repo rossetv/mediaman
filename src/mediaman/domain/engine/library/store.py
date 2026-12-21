@@ -531,8 +531,8 @@ def refresh_episodes(
     already settled, at the number they settled, is not flagged again.
 
     An episode the source no longer lists is deleted only when it is monitored, has no
-    file and no active grab; any other is kept with gone_from_source_at set (and flagged
-    when it has a file). A new episode with the title and air date of a gone episode of
+    file and no active grab; any other is kept with gone_from_source_at set, and flagged
+    when it first goes if it has a file or its series is frozen. A new episode with the title and air date of a gone episode of
     an evicted season is that episode reissued, and starts unmonitored, as does a new
     special (season 0).
 
@@ -603,12 +603,13 @@ def refresh_episodes(
                 conn.execute("DELETE FROM engine_episodes WHERE id = ?", (row["id"],))
                 continue
             conn.execute(
-                "UPDATE engine_episodes SET gone_from_source_at = COALESCE(gone_from_source_at, ?),"
-                " review_set_by_refresh = CASE WHEN numbering_review = 0 AND ? THEN 1"
-                " ELSE review_set_by_refresh END,"
-                " numbering_review = CASE WHEN ? THEN 1 ELSE numbering_review END WHERE id = ?",
-                (now, row["file_id"] is not None, row["file_id"] is not None, row["id"]),
+                "UPDATE engine_episodes SET gone_from_source_at = COALESCE(gone_from_source_at, ?)"
+                " WHERE id = ?",
+                (now, row["id"]),
             )
+            # Flagged once, when it first goes, so a person who settles it is not asked again.
+            if row["gone_from_source_at"] is None and (frozen or row["file_id"] is not None):
+                _flag_by_refresh(conn, "id = ?", row["id"])
             key = _reissue_key(row["title"], row["air_date_utc"])
             if row["season_number"] in evicted and key is not None:
                 reissued.add(key)

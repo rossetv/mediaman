@@ -631,3 +631,25 @@ def test_episodes_for_review_lists_flagged_episodes_of_one_series_or_all(conn, s
     conn.commit()
     assert [r["id"] for r in store.episodes_for_review(conn, series)] == [a]
     assert [r["id"] for r in store.episodes_for_review(conn)] == [a, b]
+
+
+def test_an_accepted_episode_stays_settled_through_the_next_refresh(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
+    gone, moved = (r["id"] for r in store.list_episodes(conn, series))
+    store.add_episode_file(conn, gone, "a.mkv", NOW)
+    store.add_episode_file(conn, moved, "b.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(101, 2, 1)], LATER)
+    store.accept_source_numbering(conn, gone)
+    store.accept_source_numbering(conn, moved, 2, 1)
+    store.refresh_episodes(conn, series, [_ep(101, 2, 1)], LATER)
+    assert store.episodes_for_review(conn, series) == []
+
+
+def test_an_episode_a_frozen_source_no_longer_lists_is_put_up_for_review(conn):
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
+    kept = store.add_episode(conn, sid, 1, 1, tvdb_episode_id=11)
+    unlisted = store.add_episode(conn, sid, 1, 2, tvdb_episode_id=12)
+    store.refresh_episodes(conn, sid, [{"tvdb_episode_id": 11, "season_number": 1,
+                                        "episode_number": 1}], LATER)  # fmt: skip
+    assert [r["id"] for r in store.episodes_for_review(conn, sid)] == [unlisted]
+    assert kept in _wanted_ids(conn) and unlisted not in _wanted_ids(conn)
