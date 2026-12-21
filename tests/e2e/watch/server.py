@@ -802,7 +802,6 @@ def _forget(app: FastAPI) -> None:
     # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
     SAMPLER._last = None
     app.state.downloads_built = None
-    app.state.downloads_built_generation = getattr(app.state, "downloads_built_generation", 0) + 1
 
 
 def _play(app: FastAPI, db_path: str) -> None:

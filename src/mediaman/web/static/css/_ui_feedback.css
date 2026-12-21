@@ -275,7 +275,7 @@ html.page-bar { scrollbar-gutter: stable; }
   }
   html[data-save-bar] .ui-toast-host { --toast-bottom: calc(var(--save-bar) + 32px); }
   /* Where the host is moved to the left edge, its toasts line up there. */
-  html:is(.has-space, .has-you-form) body .ui-toast-host { align-items: flex-start; }
+  html:is(.has-space, .has-you) body .ui-toast-host { align-items: flex-start; }
 }
 
 /* Phones: full-width 44px buttons, stacked so Confirm lands nearest the thumb. */

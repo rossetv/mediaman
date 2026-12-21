@@ -5,11 +5,10 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, cast
 
 import requests
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.domain.acquisition import ArrError, answer_within
@@ -36,7 +35,6 @@ from mediaman.web.repository.season_requests import (
     season_refusals,
     season_standing,
 )
-from mediaman.web.responses import respond_failure
 
 logger = logging.getLogger(__name__)
 
@@ -75,17 +73,28 @@ class SeasonPicks(BaseModel):
         return self.monitored_seasons if self.search_seasons is None else self.search_seasons
 
 
-def no_season() -> JSONResponse:
-    return respond_failure("Pick at least one season.", status=400)
+@dataclass(frozen=True)
+class SeasonAnswer:
+    """What became of a request for seasons: whether any is here or on its way, the status the
+    web answers with, a sentence for people and the per-season detail."""
+
+    ok: bool
+    status: int
+    message: str
+    extra: dict[str, object] = field(default_factory=dict)
 
 
-def seasons_not_listed(exc: SeasonsNotListed, asked: Sequence[int]) -> JSONResponse:
+def no_season() -> SeasonAnswer:
+    return SeasonAnswer(False, 400, "Pick at least one season.")
+
+
+def seasons_not_listed(exc: SeasonsNotListed, asked: Sequence[int]) -> SeasonAnswer:
     """The refusal of seasons Sonarr does not list: the person's own pick, not a fault."""
     names = _names(exc.seasons)
     message = f"{names[0].upper()}{names[1:]} can’t be asked for yet."
     if set(asked) - set(exc.seasons):
         message += " Untick " + ("it" if len(exc.seasons) == 1 else "them") + " to add the rest."
-    return respond_failure(message, status=422)
+    return SeasonAnswer(False, 422, message)
 
 
 @dataclass(frozen=True)
@@ -151,7 +160,7 @@ def add_to_tracked_show(
     numbers: Sequence[int],
     actor: str,
     email: str | None,
-) -> JSONResponse:
+) -> SeasonAnswer:
     """Add the seasons *numbers* to a show Sonarr tracks, and answer for each of them, in a
     limited time.
 
@@ -182,7 +191,7 @@ def _add_all(
     numbers: Sequence[int],
     actor: str,
     email: str | None,
-) -> JSONResponse:
+) -> SeasonAnswer:
     series = sonarr.get_series_by_tvdb(tvdb_id)
     series_id = series.get("id") if series else None
     if series is None or not isinstance(series_id, int):
@@ -332,7 +341,7 @@ def _names(numbers: Sequence[int]) -> str:
     return "seasons " + ", ".join(str(n) for n in numbers[:-1]) + f" and {numbers[-1]}"
 
 
-def _answer(title: str, results: dict[int, Result], started: Sequence[int]) -> JSONResponse:
+def _answer(title: str, results: dict[int, Result], started: Sequence[int]) -> SeasonAnswer:
     found = set(results.values())
     said = []
     if "asked" in found:
@@ -352,6 +361,6 @@ def _answer(title: str, results: dict[int, Result], started: Sequence[int]) -> J
         "also_started": list(started),
     }
     if found & {"asked", "already_asked", "held"}:
-        return JSONResponse({"ok": True, "message": message, **told})
+        return SeasonAnswer(True, 200, message, told)
     status = next(status for result, status in _REFUSED if result in found)
-    return respond_failure(message, status=status, **told)
+    return SeasonAnswer(False, status, message, told)

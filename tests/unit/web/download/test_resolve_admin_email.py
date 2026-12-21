@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.password_hash import create_user, set_user_email
+from mediaman.domain.auth.password_hash import get_user_email as _resolve_admin_email
 from mediaman.domain.auth.session_store import create_session
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
@@ -18,7 +19,6 @@ from mediaman.web.routes.search import (
     _DOWNLOAD_IP_LIMITER,
     _download_dedup,
 )
-from mediaman.web.routes.search.download import _resolve_admin_email
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_submit_movie_records_an_addressless_notification_when_admin_has_no_emai
     mock_radarr.add_movie.return_value = None
 
     with patch(
-        "mediaman.web.routes.search.download.build_radarr_from_db", return_value=mock_radarr
+        "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
     ):
         resp = _authed_client(application, db_conn).post("/api/search/download", json=_MOVIE_BODY)
 
@@ -109,7 +109,7 @@ def test_submit_movie_records_notification_when_admin_has_email(_app_with_db):
     mock_radarr.add_movie.return_value = None
 
     with patch(
-        "mediaman.web.routes.search.download.build_radarr_from_db", return_value=mock_radarr
+        "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
     ):
         resp = _authed_client(application, db_conn).post("/api/search/download", json=_MOVIE_BODY)
 

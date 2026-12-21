@@ -216,6 +216,9 @@ def _security_summary(event: str, body: dict[str, object] | None, actor: str | N
     if event == "user.role_changed" and name:
         return f"{name} is now {body.get('role')}"
     device = body.get("device")
+    if event == "mcp.play" and isinstance(device, str):
+        title = body.get("title")
+        return f"{title} on {device}" if isinstance(title, str) else f"on {device}"
     if event.startswith("tv.app.") and isinstance(device, str):
         title = body.get("title")
         if event == "tv.app.viewer" or not isinstance(title, str):

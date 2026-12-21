@@ -99,7 +99,7 @@ class TestDownloadActionRateLimit:
         )
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_radarr_from_db", return_value=mock_radarr
+            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
         ):
             for _ in range(max_in_window):
                 r = authed_client.post("/api/recommended/1/download")
@@ -226,7 +226,7 @@ class TestDownloadRecommendationSuccess:
         mock_radarr.add_movie.return_value = None  # success — no exception
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_radarr_from_db", return_value=mock_radarr
+            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
         ):
             resp = authed_client.post(f"/api/recommended/{rec_id}/download")
 
@@ -247,7 +247,7 @@ class TestDownloadRecommendationSuccess:
         mock_sonarr.add_series.return_value = None
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db", return_value=mock_sonarr
+            "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=mock_sonarr
         ):
             resp = authed_client.post(f"/api/recommended/{rec_id}/download")
 
@@ -267,7 +267,9 @@ class TestDownloadRecommendationSuccess:
         conn = app.state.db
         rec_id = self._insert_movie_suggestion(conn)
 
-        with patch("mediaman.web.routes.recommended.api.build_radarr_from_db", return_value=None):
+        with patch(
+            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=None
+        ):
             resp = authed_client.post(f"/api/recommended/{rec_id}/download")
 
         assert resp.status_code == 200
@@ -279,7 +281,9 @@ class TestDownloadRecommendationSuccess:
         conn = app.state.db
         rec_id = self._insert_tv_suggestion(conn)
 
-        with patch("mediaman.web.routes.recommended.api.build_sonarr_from_db", return_value=None):
+        with patch(
+            "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=None
+        ):
             resp = authed_client.post(f"/api/recommended/{rec_id}/download")
 
         assert resp.status_code == 200
@@ -306,7 +310,7 @@ class TestDownloadRecommendationSuccess:
         )
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_radarr_from_db", return_value=mock_radarr
+            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
         ):
             resp = authed_client.post(f"/api/recommended/{rec_id}/download")
 
@@ -335,7 +339,7 @@ class TestDownloadRecommendationSuccess:
         )
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_sonarr_from_db", return_value=mock_sonarr
+            "mediaman.domain.media_actions.requests.build_sonarr_from_db", return_value=mock_sonarr
         ):
             resp = authed_client.post(f"/api/recommended/{rec_id}/download")
 
@@ -354,7 +358,7 @@ class TestDownloadRecommendationSuccess:
         mock_radarr.add_movie.return_value = None
 
         with patch(
-            "mediaman.web.routes.recommended.api.build_radarr_from_db", return_value=mock_radarr
+            "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
         ):
             authed_client.post(f"/api/recommended/{rec_id}/download")
 

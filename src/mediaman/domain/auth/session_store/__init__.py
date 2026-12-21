@@ -54,6 +54,7 @@ from mediaman.domain.auth._session_fingerprint import (
     _fingerprint_mode,
 )
 from mediaman.domain.auth._token_hashing import hash_token as _hash_token
+from mediaman.domain.auth.oauth.store import revoke_all_for_username
 from mediaman.domain.auth.session_store._device import device_label
 from mediaman.domain.auth.session_store._keep import keep_signed_in
 from mediaman.domain.auth.session_store._validate import (
@@ -436,6 +437,7 @@ def destroy_all_sessions_for(conn: sqlite3.Connection, username: str) -> int:
     """
     with conn:
         cur = conn.execute("DELETE FROM admin_sessions WHERE username = ?", (username,))
+        revoke_all_for_username(conn, username)
     get_ticket_store().drop_user(username)
     # rationale: best-effort reauth revocation — a failure here must not roll
     # back the bulk session delete that already committed, so we do not

@@ -82,7 +82,20 @@ _OPEN = {
     ("OPTIONS", "/api/cast/{ticket}/poster"),
     ("GET", "/api/cast/{ticket}/subtitles/{track_id}.vtt"),
     ("OPTIONS", "/api/cast/{ticket}/subtitles/{track_id}.vtt"),
+    # The Claude connection's own protocol: discovery, client registration, the authorise
+    # redirect and the token calls answer to the client, with no session; consent and
+    # reauth are not here, as they need one.
+    ("GET", "/.well-known/oauth-authorization-server"),
+    ("GET", "/.well-known/oauth-protected-resource"),
+    ("GET", "/.well-known/oauth-protected-resource/mcp"),
+    ("POST", "/oauth/register"),
+    ("GET", "/oauth/authorize"),
+    ("POST", "/oauth/token"),
+    ("POST", "/oauth/revoke"),
 }
+
+#: Answered to a bearer token, never a session; its 401 without one is checked in mcp/test_server.py.
+_BEARER = {("GET", "/mcp")}
 
 #: These bodies are checked before the session, so each needs one that passes.
 _BODIES = {
@@ -97,13 +110,19 @@ _BODIES = {
 
 @pytest.fixture
 def signed_out(conn):
+    # The Claude connection answers only with an https base URL, so give it one.
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('base_url', 'https://media.example.com', 0, '2030-01-01')"
+    )
+    conn.commit()
     set_connection(conn)
     app = create_app()
     return app, TestClient(app, raise_server_exceptions=False)
 
 
 def _protected(app) -> list[tuple[str, str]]:
-    return [route for route in _routes(app) if route not in _OPEN]
+    return [route for route in _routes(app) if route not in _OPEN | _BEARER]
 
 
 def _routes_for_params() -> list[tuple[str, str]]:
@@ -134,7 +153,7 @@ def test_a_route_refuses_a_request_with_no_session(signed_out, method, template)
 
 def test_the_open_list_names_routes_that_exist_and_leaves_the_api_guarded(signed_out):
     app, _client = signed_out
-    assert set(_routes(app)) >= _OPEN
+    assert set(_routes(app)) >= _OPEN | _BEARER
     guarded = set(_protected(app))
     assert {
         ("GET", "/api/kept"),

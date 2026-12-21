@@ -63,3 +63,17 @@ def test_the_session_check_runs_on_the_guards_own_threads(client, monkeypatch):
     client.get("/library", follow_redirects=False)
 
     assert seen == [viewer_guard._SESSION_CHECKS]
+
+
+def test_a_flagged_user_on_the_way_to_approve_claude_comes_back_to_it(client):
+    token = "abc.DEF-123_x"
+    resp = client.get(f"/oauth/consent?req={token}", follow_redirects=False)
+    assert resp.status_code == 302
+    assert resp.headers["location"] == (
+        "/force-password-change?next=%2Foauth%2Fconsent%3Freq%3Dabc.DEF-123_x"
+    )
+
+
+def test_a_consent_address_that_is_not_a_safe_return_path_is_not_carried(client):
+    resp = client.get("/oauth/consent?req=a%0Ab\\x", follow_redirects=False)
+    assert resp.headers["location"] == "/force-password-change"

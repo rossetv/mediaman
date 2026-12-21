@@ -42,6 +42,7 @@
   --warning: #ffd60a;
   --danger:  #ff453a;   /* fills, dots, glows and bars */
   --danger-text: #ff7a72;   /* red text: keeps 4.5:1 on the dark surfaces and on the red tints */
+  --danger-text-flat: #ff7a72;   /* the same red, for a spot inside a panel that lifts --danger-text */
   --danger-soft: #ffb4ae;   /* danger-toned text on a dark scrim */
   /* Solid red darkened so white text on it keeps 4.5:1 or better. */
   --danger-solid:        #d70015;

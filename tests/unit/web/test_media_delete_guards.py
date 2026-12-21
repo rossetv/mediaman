@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.media_actions import deletion as delete_route
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.library_api import _DELETE_LIMITER
-from mediaman.web.routes.library_api import delete as delete_route
 from tests.helpers.factories import insert_scheduled_action
 from tests.unit.web.test_library_mutations import (
     RADARR,

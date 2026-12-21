@@ -14,7 +14,7 @@ import sqlite3
 from datetime import datetime
 from typing import NamedTuple, cast
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
@@ -24,6 +24,7 @@ from mediaman.domain.auth.middleware import LANDING_PATH, resolve_page_session
 from mediaman.domain.auth.password_hash import change_password
 from mediaman.domain.auth.password_hash._change_password import change_lock, is_same_password
 from mediaman.domain.auth.password_policy import password_issues, policy_summary
+from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.domain.auth.session_store import remembered_until
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
@@ -76,7 +77,9 @@ def _throttled(limiter: RateLimiter, actor: str) -> _Refusal:
     return _Refusal(f"Too many attempts. Try again in {_wait_text(limiter.retry_after(actor))}.")
 
 
-def _render(request: Request, username: str | None, refusal: _Refusal) -> HTMLResponse:
+def _render(
+    request: Request, username: str | None, refusal: _Refusal, next_page: str = ""
+) -> HTMLResponse:
     templates = cast(Jinja2Templates, request.app.state.templates)
     return templates.TemplateResponse(
         request,
@@ -89,17 +92,20 @@ def _render(request: Request, username: str | None, refusal: _Refusal) -> HTMLRe
             "field": refusal.field,
             "rules": refusal.rules or [],
             "locked": refusal.locked,
+            "next": safe_return_path(next_page) or "",
         },
     )
 
 
 @router.get("/force-password-change", response_class=HTMLResponse)
-def force_change_page(request: Request) -> Response:
+def force_change_page(
+    request: Request, next_page: str = Query(default="", alias="next")
+) -> Response:
     username, redirect = _resolve_session(request)
     if redirect is not None:
         return redirect
 
-    return _render(request, username, _Refusal())
+    return _render(request, username, _Refusal(), next_page)
 
 
 def _validate_force_change_inputs(
@@ -194,6 +200,7 @@ def force_change_submit(
     old_password: str = Form(default=""),
     new_password: str = Form(default=""),
     confirm_password: str = Form(default=""),
+    next_page: str = Query(default="", alias="next"),
 ) -> Response:
     username, redirect = _resolve_session(request)
     if redirect is not None:
@@ -206,7 +213,7 @@ def force_change_submit(
     client_ip = get_client_ip(request)
 
     def refuse(refusal: _Refusal) -> HTMLResponse:
-        return _render(request, username, refusal)
+        return _render(request, username, refusal, next_page)
 
     if not _FORCE_CHANGE_LIMITER.check(username):
         logger.warning(
@@ -243,7 +250,7 @@ def force_change_submit(
             return refuse(_Refusal(lock_words(lock), "old_password", locked=True))
         return refuse(_Refusal("Current password is incorrect.", "old_password"))
 
-    response = RedirectResponse(LANDING_PATH, status_code=302)
+    response = RedirectResponse(safe_return_path(next_page) or LANDING_PATH, status_code=302)
     set_session_cookie(response, new_token, secure=is_request_secure(request), ends_at=ends)
     logger.info("force_password_change.ok user=%s ip=%s", _sanitise_log_field(username), client_ip)
     return response

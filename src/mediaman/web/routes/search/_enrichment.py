@@ -21,9 +21,6 @@ from functools import lru_cache
 import requests as _requests
 from fastapi import Request
 
-from mediaman.domain.acquisition.state import (
-    annotate_download_states,
-)
 from mediaman.domain.library.catalog import TmdbUnavailable, tmdb_image_url
 from mediaman.domain.library.metadata.omdb import get_omdb_key, lookup_ratings
 from mediaman.platform.db import get_db
@@ -129,12 +126,6 @@ def _normalise_tmdb_item(item: dict[str, object]) -> dict[str, object] | None:
         "popularity": item.get("popularity", 0.0),
         "download_state": None,
     }
-
-
-def _annotate_states(results: list[dict[str, object]], request: Request) -> None:
-    conn = get_db()
-    secret_key = request.app.state.config.secret_key
-    annotate_download_states(results, conn, secret_key)
 
 
 # Wall-clock budget for the parallel ratings-enrichment fan-out. It is
@@ -250,8 +241,12 @@ def _drain_futures(
 
 
 def _stamp_omdb_ratings(results: list[dict[str, object]], request: Request) -> None:
-    conn = get_db()
-    secret_key = request.app.state.config.secret_key
+    stamp_omdb_ratings(results, get_db(), request.app.state.config.secret_key)
+
+
+def stamp_omdb_ratings(
+    results: list[dict[str, object]], conn: sqlite3.Connection, secret_key: str
+) -> None:
     cutoff = (now_utc() - timedelta(days=_RATINGS_TTL_DAYS)).isoformat()
 
     by_key: dict[tuple[int, str], list[dict[str, object]]] = {}

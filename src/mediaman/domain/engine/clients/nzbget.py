@@ -24,6 +24,7 @@ from .base import (
     DownloadClientError,
     DownloadJob,
     DownloadNoAnswerError,
+    DownloadNoMatchError,
     DownloadRefusedError,
     JobStatus,
 )
@@ -238,7 +239,7 @@ class NzbgetClient:
         caller's to remove."""
         command = "HistoryFinalDelete" if job.in_history else "GroupFinalDelete"
         if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
-            raise DownloadClientError(f"NZBGet did not run {command}")
+            raise DownloadNoMatchError(f"NZBGet did not run {command}")
 
     def version(self) -> str:
         result = self._call("version")
