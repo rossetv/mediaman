@@ -65,9 +65,11 @@ def adopt_titles(
 ) -> None:
     """Adopt every Sonarr series and Radarr movie in *data* (raw v3 JSON) into the engine.
 
-    *tmdb_ids* is what ``find_tmdb_ids`` found for the series Sonarr holds no TMDB id
-    for; without it such a series is reported and left out. *profiles* is each app's arr
-    profile id -> engine profile id, as ``config.adopt_config`` returns it: a title whose
+    *data*'s ``sonarr_episodes`` and ``sonarr_episodefiles`` need only answer ``get(series_id)``,
+    and are asked once, for a series about to be adopted, so a caller can read them then and
+    drop them after. *tmdb_ids* is what ``find_tmdb_ids`` found for the series Sonarr holds no
+    TMDB id for; without it such a series is reported and left out. *profiles* is each app's
+    arr profile id -> engine profile id, as ``config.adopt_config`` returns it: a title whose
     arr profile is not its library's keeps its own. Joins the caller's transaction, never
     commits; *checkpoint* is called before each title, where the caller may commit.
     """
@@ -80,7 +82,6 @@ def adopt_titles(
     for series in data.get("sonarr_series") or []:
         if checkpoint is not None:
             checkpoint()
-        arr_id = series.get("id")
         _adopt_one(
             conn,
             report,
@@ -91,28 +92,27 @@ def adopt_titles(
                 _adopt_series,
                 conn,
                 series,
-                episodes.get(arr_id) or [],
-                files.get(arr_id) or [],
+                episodes,
+                files,
                 now,
                 tmdb_ids,
                 profiles.get("sonarr") or {},
             ),
         )
-    movie_files: dict[int, dict[str, Any]] = {}
-    for f in data.get("radarr_moviefiles") or []:
-        if _positive(f.get("movieId")):
-            movie_files[f["movieId"]] = f
+    # Movie files come as a list, or as an object read page by page that answers ``get``.
+    movie_files: Any = data.get("radarr_moviefiles") or {}
+    if isinstance(movie_files, list):
+        movie_files = {f["movieId"]: f for f in movie_files if _positive(f.get("movieId"))}
     for movie in data.get("radarr_movies") or []:
         if checkpoint is not None:
             checkpoint()
-        movie_file = movie_files.get(movie.get("id")) or movie.get("movieFile")
         _adopt_one(
             conn,
             report,
             "radarr",
             "movie",
             movie,
-            partial(_adopt_movie, conn, movie, movie_file, now, profiles.get("radarr") or {}),
+            partial(_adopt_movie, conn, movie, movie_files, now, profiles.get("radarr") or {}),
         )
 
 
@@ -219,8 +219,8 @@ def _atomic(conn: sqlite3.Connection) -> Iterator[None]:
 def _adopt_series(
     conn: sqlite3.Connection,
     series: Mapping[str, Any],
-    episodes: list[dict[str, Any]],
-    files: list[dict[str, Any]],
+    episode_source: Any,
+    file_source: Any,
     now: str,
     tmdb_ids: Mapping[int, int | str] | None,
     profiles: Mapping[Any, int],
@@ -234,6 +234,9 @@ def _adopt_series(
             f"TMDB id {tmdb_id} is already another series in the engine;"
             " its episodes and files were not copied"
         )
+    # Read here, for a series that is going in, and dropped when it is done.
+    episodes = episode_source.get(series["id"]) or []
+    files = file_source.get(series["id"]) or []
     monitor_new = "none" if series.get("monitorNewItems") == "none" else "all"
     series_id = store.add_series(
         conn,
@@ -406,7 +409,7 @@ def _adopt_episode(conn: sqlite3.Connection, series_id: int, ep: Mapping[str, An
 def _adopt_movie(
     conn: sqlite3.Connection,
     movie: Mapping[str, Any],
-    movie_file: Mapping[str, Any] | None,
+    movie_files: Any,
     now: str,
     profiles: Mapping[Any, int],
     report: Report,
@@ -419,6 +422,7 @@ def _adopt_movie(
         raise _Unresolved(
             f"TMDB id {tmdb_id} is already another movie in the engine; its file was not copied"
         )
+    movie_file = movie_files.get(movie["id"]) or movie.get("movieFile")
     movie_id = store.add_movie(
         conn,
         tmdb_id=tmdb_id,

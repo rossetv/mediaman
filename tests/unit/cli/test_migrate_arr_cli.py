@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import sys
 
@@ -226,6 +227,33 @@ class TestMigrateArrCli:
         conn.close()
         assert "arr_id_map" not in tables
         assert "Dry run" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("fail", [False, True])
+    def test_a_dry_run_works_on_a_temporary_file_beside_the_data_and_removes_it(
+        self, data_dir, monkeypatch, fail
+    ):
+        copies: list = []
+
+        def watch(conn, data, report, now, **kwargs):
+            copies.append(conn.execute("PRAGMA database_list").fetchone()["file"])
+            if fail:
+                raise ValueError("boom")
+
+        _adopters(monkeypatch, [])
+        monkeypatch.setattr(migrate_arr, "adopt_titles", watch)
+        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+
+        if fail:
+            with pytest.raises(SystemExit):
+                migrate_arr.migrate_arr_cli()
+        else:
+            migrate_arr.migrate_arr_cli()
+
+        (copy,) = copies
+        assert copy and copy != str(data_dir / "mediaman.db")
+        assert os.path.realpath(os.path.dirname(copy)) == os.path.realpath(data_dir)
+        left = [p.name for p in data_dir.iterdir() if p.suffix != ".txt"]
+        assert [n for n in left if not n.startswith("mediaman.db")] == []
 
     def test_the_full_report_is_written_to_a_file_and_its_path_printed(
         self, data_dir, monkeypatch, tmp_path, capsys

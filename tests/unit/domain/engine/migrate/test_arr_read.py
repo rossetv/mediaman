@@ -6,7 +6,12 @@ import pytest
 import requests
 
 from mediaman.domain.engine.migrate import arr_read
-from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError, movie_file_ids
+from mediaman.domain.engine.migrate.arr_read import (
+    ArrReader,
+    ArrReadError,
+    MovieFilesByMovie,
+    movie_file_ids,
+)
 
 KEY = "k3y-for-tests-only-0000"
 BASE = "http://sonarr.test:8989"
@@ -173,3 +178,22 @@ class TestArrReader:
         movies = [{"movieFileId": 4}, {"movieFile": {"id": 5}}, {"movieFileId": 0}, {}]
 
         assert list(movie_file_ids(movies)) == [4, 5]
+
+
+def test_movie_files_are_read_a_page_of_movies_at_a_time_in_the_order_asked():
+    class Radarr:
+        def __init__(self):
+            self.asked = []
+
+        def movie_files(self, file_ids):
+            self.asked.append(list(file_ids))
+            return [{"id": i, "movieId": i - 1000} for i in file_ids]
+
+    movies = [{"id": n, "movieFileId": n + 1000} for n in range(1, 251)] + [{"id": 999}]
+    radarr = Radarr()
+    files = MovieFilesByMovie(radarr, movies)
+
+    got = [files.get(m["id"]) for m in movies]
+
+    assert [len(page) for page in radarr.asked] == [100, 100, 50]
+    assert [f["id"] for f in got[:250]] == list(range(1001, 1251)) and got[250] is None

@@ -61,20 +61,19 @@ def compare_numbering(
     todo = []
     for series in data.get("sonarr_series") or []:
         arr_id = series.get("id")
-        found = episodes.get(arr_id) or []
-        if not isinstance(arr_id, int) or not needs_check(series, found):
+        if not isinstance(arr_id, int) or not needs_check(series, episodes.get(arr_id) or []):
             continue
         engine_id = id_map.engine_id(conn, "sonarr", "series", arr_id)
         row = conn.execute("SELECT * FROM engine_series WHERE id = ?", (engine_id,)).fetchone()
         if row is not None:
-            todo.append((row, found))
+            todo.append((row, arr_id))
     if not todo:
         return
     if tmdb is None:
         report.note("Numbering was not compared with the engine's own: no TMDB key is set.")
         return
     started = clock()
-    for done, (row, found) in enumerate(todo):
+    for done, (row, arr_id) in enumerate(todo):
         if clock() - started >= BUDGET_SECONDS:
             report.note(
                 f"Numbering of {len(todo) - done} more series was not compared:"
@@ -83,8 +82,11 @@ def compare_numbering(
             return
         name = row["title"]
         try:
+            # Read again, not kept from the first pass, so no series' episodes wait in memory.
             lines = compare(
-                found, _engine_plan(row, tmdb, tvmaze), anime=row["series_type"] == "anime"
+                episodes.get(arr_id) or [],
+                _engine_plan(row, tmdb, tvmaze),
+                anime=row["series_type"] == "anime",
             )
         except _Stop as exc:
             report.note(
