@@ -180,6 +180,9 @@ class World:
             "SELECT * FROM engine_grabs WHERE tracking_id = ?", (ref,)
         ).fetchone()
 
+    def grab_row_state(self) -> str:
+        return str(self.conn.execute("SELECT state FROM engine_grabs").fetchone()[0])
+
     def grabs(self) -> int:
         return int(self.conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0])
 
@@ -404,6 +407,42 @@ def test_a_grab_the_client_could_not_take_waits_and_is_sent_again(world):
     assert world.grab_row(ref)["state"] == "queued"
     assert [a[4] for a in world.client.adds] == [ref, ref]
     assert world.status.get(world.indexer_ids[0]).grab_count == 1
+
+
+def test_the_hook_is_called_once_the_client_took_the_grab_and_not_when_it_did_not(world):
+    ctx = world.tv()
+    calls = []
+    g = world.grabber(on_sent=lambda: calls.append(world.grab_row_state()))
+    world.client.answers = [DownloadNoAnswerError("read timeout")]
+    g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    assert calls == []
+    g.resend_waiting()
+    assert calls == ["queued"]
+
+
+def test_a_failing_hook_does_not_undo_the_grab(world):
+    ctx = world.tv()
+
+    def boom():
+        raise RuntimeError("no")
+
+    ref = world.grabber(on_sent=boom).grab(Verdict(world.release(ctx)), ctx, origin="press")
+    assert world.grab_row(ref)["state"] == "queued"
+
+
+def test_the_client_provider_is_asked_at_each_send_so_a_swap_is_followed(world):
+    ctx = world.tv()
+    other = _Client("88")
+    current = [world.client]
+    g = world.grabber(client_provider=lambda: current[0])
+    g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    current[0] = other
+    movie = world.movie_ctx()
+    ref = g.grab(
+        Verdict(world.release(movie, name="Example.Film.2014.1080p")), movie, origin="press"
+    )
+    assert len(world.client.adds) == 1
+    assert [a[4] for a in other.adds] == [ref]
 
 
 def test_a_waiting_grab_is_not_sent_again_while_the_client_cannot_say_whether_it_has_it(world):

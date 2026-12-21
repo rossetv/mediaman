@@ -101,10 +101,17 @@ class Grabber:
         clock: Callable[[], datetime] = now_utc,
         resend_interval: float = RESEND_INTERVAL_S,
         client_id: int | None = None,
+        on_sent: Callable[[], None] | None = None,
+        client_provider: Callable[[], DownloadClient] | None = None,
     ) -> None:
         """*client_id* is the download client's row in ``engine_download_clients``, written
-        on each grab so the grab can be looked for in that client later."""
+        on each grab so the grab can be looked for in that client later. *on_sent* is called
+        after the client took a grab (to wake the watcher); its failure is logged and goes no
+        further. With *client_provider*, each call to the client asks it for the client, so a
+        reload can swap the client; *client* is used without one."""
         self._client = client
+        self._client_provider = client_provider
+        self._on_sent = on_sent
         self._client_id = client_id
         self._indexers = indexers
         self._status = status
@@ -308,8 +315,10 @@ class Grabber:
             # The client has it: the resend finds it there and writes the state.
             logger.exception("%s is in the download client and its grab not moved on", w.name)
             self._hold(w, in_client=True)
+            self._notify_sent()
             return True
         self._forget(w)
+        self._notify_sent()
         return True
 
     def _send(self, w: _Waiting, *, look_first: bool) -> str:
@@ -319,7 +328,9 @@ class Grabber:
             return job.client_id
         unanswered: Exception
         try:
-            return self._client.add_nzb(w.nzb, w.name, w.category, w.priority, w.tracking_id)
+            return self._current_client().add_nzb(
+                w.nzb, w.name, w.category, w.priority, w.tracking_id
+            )
         except DownloadClientError as exc:
             if not isinstance(exc, DownloadNoAnswerError):
                 raise  # refused, or known to have sent nothing
@@ -350,10 +361,22 @@ class Grabber:
             if in_client:
                 self._in_client.add(w.grab_id)
 
+    def _current_client(self) -> DownloadClient:
+        return self._client_provider() if self._client_provider is not None else self._client
+
+    def _notify_sent(self) -> None:
+        if self._on_sent is None:
+            return
+        try:
+            self._on_sent()
+        except Exception:
+            logger.exception("the hook after a grab was sent failed")
+
     def _find(self, tracking_id: str) -> DownloadJob | None:
         """The client's job for the grab, in its queue or history; raises
         ``DownloadClientError`` when the client cannot tell."""
-        for job in (*self._client.queue(), *self._client.history()):
+        client = self._current_client()
+        for job in (*client.queue(), *client.history()):
             if job.tracking_id == tracking_id:
                 return job
         return None
