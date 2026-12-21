@@ -478,7 +478,13 @@ def _serve(data_dir: Path, port: int) -> None:
             playlist = f"#EXTM3U\nsession/{(params or {}).get('session')}/base/index.m3u8"
             return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
         if path.endswith("/base/index.m3u8"):
-            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3.0,\n00000.ts\n#EXT-X-ENDLIST\n"
+            # The same segment, again and again after a break in the timeline, for a film that
+            # plays on for as long as a test needs.
+            parts = [
+                f"{'#EXT-X-DISCONTINUITY' + chr(10) if n else ''}#EXTINF:3.0,\n{n:05d}.ts\n"
+                for n in range(int(os.environ.get("E2E_FILM_SEGMENTS", "1")))
+            ]
+            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n" + "".join(parts) + "#EXT-X-ENDLIST\n"
             return stand_in._answer(200, playlist, "application/vnd.apple.mpegurl")
         if path.endswith(".ts"):
             return stand_in._answer(200, FILM_TS.read_bytes(), "video/mp2t")
