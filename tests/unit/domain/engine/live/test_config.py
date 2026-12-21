@@ -139,6 +139,21 @@ def test_slots_given_a_dict_are_updated_in_place(conn):
     assert view[c].name == "C"
 
 
+def test_a_reload_keeps_the_client_of_an_indexer_whose_saved_row_is_unchanged(conn):
+    kept = _indexer(conn, "Kept")
+    changed = _indexer(conn, "Changed")
+    view = build_slots(conn, KEY)
+    first = {i: s.client for i, s in view.items()}
+
+    cs.update_indexer(conn, KEY, changed, api_key="rotated")
+    cs.update_indexer(conn, KEY, kept, priority=7)
+    build_slots(conn, KEY, view)
+
+    # Its cached caps and connection pool live in the client, so a reload keeps the client.
+    assert view[kept].client is first[kept] and view[kept].priority == 7
+    assert view[changed].client is not first[changed]
+
+
 # --- the download client ---
 
 

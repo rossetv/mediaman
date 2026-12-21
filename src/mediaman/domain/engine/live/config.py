@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import sqlite3
+import weakref
 from collections.abc import Callable
 from datetime import date, datetime
 from typing import Any, NamedTuple
@@ -66,6 +67,23 @@ class DbStatusStore:
             config_store.put_indexer_status(self._connect(), indexer_id, **fields)
 
 
+#: What each client was built from, so a reload can tell a client still current from a stale one.
+_client_configs: weakref.WeakKeyDictionary[NewznabClient, NewznabConfig] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _client_for(config: NewznabConfig, existing: IndexerSlot | None) -> NewznabClient:
+    """The client of the slot already built when it was built from this same config, whose
+    cached caps and connections are worth keeping; else a new one."""
+    old = existing.client if existing is not None else None
+    if isinstance(old, NewznabClient) and _client_configs.get(old) == config:
+        return old
+    client = NewznabClient(config)
+    _client_configs[client] = config
+    return client
+
+
 def build_slots(
     conn: sqlite3.Connection, secret_key: str, slots: dict[int, IndexerSlot] | None = None
 ) -> dict[int, IndexerSlot]:
@@ -73,6 +91,7 @@ def build_slots(
 
     With *slots*, that dict is brought up to date in place and returned, so everything holding
     it sees the change; an indexer no longer set up leaves it, the others stay in it throughout.
+    An indexer whose saved address, key, name and path are unchanged keeps its client.
     A reader that walks the dict while it changes should walk a copy.
     """
     built: dict[int, IndexerSlot] = {}
@@ -82,18 +101,17 @@ def build_slots(
         row = config_store.get_indexer(conn, secret_key, listed["id"], with_secret=True)
         if row is None or not row.get("api_key"):
             continue
+        config = NewznabConfig(
+            base_url=row["base_url"],
+            api_key=row["api_key"],
+            name=row["name"],
+            id=row["id"],
+            api_path=row["api_path"],
+        )
         built[row["id"]] = IndexerSlot(
             id=row["id"],
             name=row["name"],
-            client=NewznabClient(
-                NewznabConfig(
-                    base_url=row["base_url"],
-                    api_key=row["api_key"],
-                    name=row["name"],
-                    id=row["id"],
-                    api_path=row["api_path"],
-                )
-            ),
+            client=_client_for(config, None if slots is None else slots.get(row["id"])),
             priority=row["priority"],
             search_enabled=bool(row["search_enabled"]),
             rss_enabled=bool(row["rss_enabled"]),
