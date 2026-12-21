@@ -18,10 +18,11 @@ counted as failing once, not once per query. Searches nobody pressed for leave
 ``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for. A
 search that finds nothing is no failure. In shadow mode nothing is grabbed.
 
-What each search found is also kept in memory for ``CANDIDATES_KEPT``, download links and
-all (the stored candidates leave the links out, as they carry the indexer's key), so a failed
-download's next release is grabbed by ``retry_next`` without asking the indexers again. After a
-restart nothing is kept, and a retry search is queued instead.
+What each search found, the looks that grab nothing among them, is also kept in memory for
+``CANDIDATES_KEPT``, download links and all (the stored candidates leave the links out, as they
+carry the indexer's key), so a failed download's next release is grabbed by ``retry_next``, and
+a release a person picked is judged by ``verdict_for``, without asking the indexers again. After
+a restart nothing is kept, and a retry search is queued instead.
 """
 
 from __future__ import annotations
@@ -163,6 +164,12 @@ class SearchRunner:
             return
         self._pool = ThreadPoolExecutor(JOB_WORKERS, thread_name_prefix="engine-search")
 
+    def set_indexers(self, indexers: Sequence[IndexerSlot]) -> None:
+        """Search these indexers from now on; a search already asking keeps the ones it began
+        with."""
+        slots = list(indexers)
+        self._indexers, self._names = slots, {s.id: s.name for s in slots}
+
     def stop(self) -> None:
         pool, self._pool = self._pool, None
         if pool is not None:
@@ -277,10 +284,17 @@ class SearchRunner:
         return self._grab(ranked, ctx, job["reason"], job["requested_by"])
 
     def _grab(
-        self, ranked: list[Candidate], ctx: TitleContext, reason: str, requested_by: int | None
+        self,
+        ranked: list[Candidate],
+        ctx: TitleContext,
+        reason: str,
+        requested_by: int | None,
+        *,
+        replace_existing: bool = False,
     ) -> str:
         """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
-        the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``."""
+        the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``.
+        With *replace_existing* every pick takes the place of the files there."""
         origin = _ORIGINS.get(reason, "backlog")
         ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
@@ -309,7 +323,7 @@ class SearchRunner:
                         Verdict(pick),
                         ctx,
                         origin=origin,
-                        replace_existing=any(s in ctx.standings for s in slots),
+                        replace_existing=replace_existing or any(s in ctx.standings for s in slots),
                         requested_by=requested_by,
                     )
                 except (GrabRefused, ReleaseGone) as exc:
@@ -332,23 +346,32 @@ class SearchRunner:
             return "grabbed"
         return "unavailable" if unavailable else "grab_failed"
 
-    def retry_next(self, unit: Unit) -> str:
+    def retry_next(self, unit: Unit, replace_existing: bool = False) -> str:
         """Grab the next release for *unit*, whose download failed, from what searches found in
         the last ``CANDIDATES_KEPT``, each judged again now (the failed one is blocklisted by
-        then); when none is taken, queue a retry search. Returns how it ended."""
+        then); when none is taken, queue a retry search. Returns how it ended.
+
+        With *replace_existing* the download was a replacement, and so is the next: a release
+        refused only for the files there is taken, to take their place."""
         conn = self._connect()
         now = self._clock()
         hits = self._kept_hits(unit, now)
         outcome = "none_kept"
         if hits:
-            outcome = self._retry(conn, unit, hits, now)
+            outcome = self._retry(conn, unit, hits, now, replace_existing=replace_existing)
             if outcome in ("grabbed", "shadow"):
                 return outcome
         search_state.enqueue(conn, unit, "retry", now.isoformat())
         return outcome
 
     def _retry(
-        self, conn: sqlite3.Connection, unit: Unit, hits: list[SearchHit], now: datetime
+        self,
+        conn: sqlite3.Connection,
+        unit: Unit,
+        hits: list[SearchHit],
+        now: datetime,
+        *,
+        replace_existing: bool,
     ) -> str:
         try:
             ctx = load_context(conn, unit, now)
@@ -356,13 +379,18 @@ class SearchRunner:
             return "unknown_title"
         except NoProfile:
             return "no_profile"
+        if replace_existing:
+            # A replacement is never the release the files there came from.
+            there = _file_sources(conn, unit)
+            hits = [h for h in hits if _hit_key(h) not in there]
         verdicts = self._judge(conn, hits, ctx, aired_ids(conn, unit, now))
         stopped = _given_up_slots(conn, ctx)
         ranked = rank(
             (
                 v.candidate
                 for v in verdicts
-                if v.accepted and not stopped & set(_slots(v.candidate, ctx))
+                if _takeable(v, replace_existing=replace_existing)
+                and not stopped & set(_slots(v.candidate, ctx))
             ),
             ctx,
             now=now,
@@ -374,7 +402,7 @@ class SearchRunner:
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="retry", now=now)
             return "shadow"
-        return self._grab(ranked, ctx, "retry", None)
+        return self._grab(ranked, ctx, "retry", None, replace_existing=replace_existing)
 
     def _keep(self, unit: Unit, hits: list[SearchHit], now: datetime) -> None:
         key = (unit.kind, unit.title_id)
@@ -388,6 +416,50 @@ class SearchRunner:
         with self._kept_lock:
             kept = self._kept.get((unit.kind, unit.title_id), [])
             return [h for when, hits in kept if now - when < CANDIDATES_KEPT for h in hits]
+
+    # --- A release a person picked --------------------------------------------
+
+    def verdict_for(
+        self, release: Release, *, replace_existing: bool = False
+    ) -> tuple[Verdict, TitleContext]:
+        """*release* judged now for its title, and the context it was judged in, as a grab of
+        it takes them. It is found among what searches kept, else looked for again. Without
+        *replace_existing* it holds only the episodes with no file, when it has any of them:
+        the grab fills those and leaves the files there alone.
+
+        Raises ``UnknownTitle`` when the title is not tracked, ``ReleaseGone`` when no indexer
+        offers the release, and ``EngineUnavailable`` when none answered.
+        """
+        if engine_mode() == "off" or self._pool is None:
+            raise EngineUnavailable("the engine is off")
+        conn = self._connect()
+        now = self._clock()
+        seasons = sorted({e.season for e in release.episodes})
+        unit = unit_for(conn, release.key, seasons[0] if len(seasons) == 1 else None)
+        try:
+            ctx = load_context(conn, unit, now)
+        except NoProfile as exc:
+            raise EngineUnavailable(str(exc)) from exc
+        wanted = (release.indexer_id, release.guid)
+        hit = next((h for h in self._kept_hits(unit, now) if _hit_key(h) == wanted), None)
+        if hit is None:
+            if unit.kind == "movie":
+                requests = [movie_query(ctx)]
+            else:
+                held = set(release.episodes)
+                episodes = [e for e in ctx.episodes if EpisodeRef(e.season, e.number) in held]
+                requests = episode_queries(ctx, episodes) or season_queries(ctx, ctx.episodes)
+            found = self._answered(requests)
+            self._keep(unit, found.hits, now)
+            hit = next((h for h in found.hits if _hit_key(h) == wanted), None)
+            if hit is None:
+                raise ReleaseGone(f"{release.name} is no longer offered")
+        candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
+        empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
+        if unit.kind == "tv" and not replace_existing and empty:
+            candidate = replace(candidate, episode_ids=empty)
+        aired = aired_ids(conn, unit, now)
+        return self._verdict(conn, candidate, ctx, aired, free_bytes_for(conn, unit)), ctx
 
     # --- Searches that only look --------------------------------------------
 
@@ -414,9 +486,11 @@ class SearchRunner:
             requests = season_queries(ctx, episodes)
         if not requests:
             return ()
+        hits = self._answered(requests).hits
+        self._keep(ctx.unit, hits, now)
         verdicts = [
             v
-            for v in self._judge(conn, self._answered(requests).hits, ctx, aired)
+            for v in self._judge(conn, hits, ctx, aired)
             if not any(r.reason in _NOT_THIS_TITLE for r in v.rejections)
             and (episode is None or episodes[0].id in v.candidate.episode_ids)
         ]
@@ -444,10 +518,9 @@ class SearchRunner:
             requests = season_queries(ctx, searched)
         if not requests:
             return False
-        return any(
-            all(r.kind is RejectionKind.EXISTING_FILE for r in v.rejections)
-            for v in self._judge(conn, self._answered(requests).hits, ctx, aired)
-        )
+        hits = self._answered(requests).hits
+        self._keep(ctx.unit, hits, now)
+        return any(_takeable(v, replace_existing=True) for v in self._judge(conn, hits, ctx, aired))
 
     def _looking(
         self, key: TitleKey, season: int | None
@@ -534,6 +607,17 @@ class SearchRunner:
             answered=any(o.status == "ok" for o in result.outcomes),
         )
 
+    def problems(self) -> list[str]:
+        """Each indexer left alone for now after failing, in plain words for an admin."""
+        now = self._clock()
+        found = []
+        for slot in self._indexers:
+            status = self._status.get(slot.id)
+            if status.disabled_until is not None and status.disabled_until > now:
+                why = status.last_failure_reason or "it failed"
+                found.append(f"{slot.name} is not answering ({why}); it is tried again later.")
+        return found
+
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
         """Whether the indexer may be asked one more query, counting it if so."""
         limit = slot.daily_query_limit
@@ -585,21 +669,30 @@ class SearchRunner:
                 logger.debug("a release from indexer %s has no guid", hit.indexer_id)
                 continue
             candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
-            if _key(candidate) in verdicts:
-                continue
-            blocklisted = state.is_blocklisted(
-                conn,
-                ctx.unit.kind,
-                candidate.name,
-                guid=candidate.guid,
-                indexer_id=candidate.indexer_id,
-                published_at=candidate.published_at,
-            )
-            verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-            if holds_unaired(ctx.unit, candidate, aired):
-                verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
-            verdicts[_key(candidate)] = verdict
+            if _key(candidate) not in verdicts:
+                verdicts[_key(candidate)] = self._verdict(conn, candidate, ctx, aired, free)
         return list(verdicts.values())
+
+    def _verdict(
+        self,
+        conn: sqlite3.Connection,
+        candidate: Candidate,
+        ctx: TitleContext,
+        aired: frozenset[int],
+        free: int | None,
+    ) -> Verdict:
+        blocklisted = state.is_blocklisted(
+            conn,
+            ctx.unit.kind,
+            candidate.name,
+            guid=candidate.guid,
+            indexer_id=candidate.indexer_id,
+            published_at=candidate.published_at,
+        )
+        verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
+        if holds_unaired(ctx.unit, candidate, aired):
+            verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
+        return verdict
 
     def _record(
         self,
@@ -659,6 +752,18 @@ def _key(c: Candidate) -> tuple[int, str]:
     return c.indexer_id, c.guid
 
 
+def _hit_key(hit: SearchHit) -> tuple[int, str]:
+    return hit.indexer_id, hit.item.guid
+
+
+def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:
+    """Whether a grab takes the verdict's release: with no rejection, or with
+    *replace_existing* and rejections only about the files there."""
+    return all(
+        replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
+    )
+
+
 def _slots(c: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
 
@@ -678,6 +783,26 @@ def _given_up_slots(conn: sqlite3.Connection, ctx: TitleContext) -> frozenset[in
     if unit.kind == "movie":
         return frozenset({unit.title_id}) if seasons else frozenset()
     return frozenset(e.id for e in ctx.episodes if e.season in seasons)
+
+
+def _file_sources(conn: sqlite3.Connection, unit: Unit) -> set[tuple[int, str]]:
+    """The (indexer id, guid) of each release the unit's files there were imported from."""
+    if unit.kind == "movie":
+        sql = (
+            "SELECT g.indexer_id, g.guid FROM engine_movies m"
+            " JOIN engine_movie_files f ON f.id = m.file_id"
+            " JOIN engine_grabs g ON g.id = f.imported_from_grab_id WHERE m.id = ?"
+        )
+        params: tuple[int, ...] = (unit.title_id,)
+    else:
+        sql = (
+            "SELECT DISTINCT g.indexer_id, g.guid FROM engine_episodes e"
+            " JOIN engine_episode_files f ON f.id = e.file_id"
+            " JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
+            " WHERE e.series_id = ? AND e.season_number = ?"
+        )
+        params = (unit.title_id, unit.season or 0)
+    return {(r[0], r[1]) for r in conn.execute(sql, params) if r[1] is not None}
 
 
 def _parsed(c: Candidate) -> dict[str, object]:

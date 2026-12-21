@@ -1,0 +1,428 @@
+"""The engine as the app runs it: each ``Engine`` operation, over the engine tables and the parts
+the runtime built from saved settings.
+
+Reads go to ``reads`` and ``events``, writes to ``actions``, searches to the search runner.
+Short of ``on`` nothing a person asks for is changed: every write raises ``EngineUnavailable``,
+and in shadow there is no grabber, watcher or import worker to reach. A download's ref is its
+tracking id; what is still searched for has a ref of its own, which no download call takes.
+
+Live progress comes from the watcher's last read of the download client, never from a call of
+its own, so a page view costs the client nothing.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from datetime import date, datetime
+from typing import TYPE_CHECKING
+
+from mediaman.domain.engine import api
+from mediaman.domain.engine.api import (
+    EVENTS_KEPT,
+    EngineUnavailable,
+    EpisodeRef,
+    QueueItem,
+    QueueStatus,
+    TitleKey,
+    UnknownDownload,
+)
+from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.live import actions, events, reads
+from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
+from mediaman.domain.engine.search.context import unit_for
+from mediaman.domain.engine.state import GRAB_STATES, own_transaction
+from mediaman.shared.time import now_utc, parse_iso_utc
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.clients.base import DownloadClient
+    from mediaman.domain.engine.live.runtime import RuntimeParts
+
+logger = logging.getLogger(__name__)
+
+_ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
+_TITLES = {"movie": "engine_movies", "tv": "engine_series"}
+#: A grab's state as the queue shows it, before the client's word on it.
+_SHOWN = {
+    "sending": QueueStatus.QUEUED,
+    "queued": QueueStatus.QUEUED,
+    "downloading": QueueStatus.DOWNLOADING,
+    "completed": QueueStatus.IMPORTING,
+    "importing": QueueStatus.IMPORTING,
+    "held": QueueStatus.NEEDS_ATTENTION,
+}
+
+
+class LiveEngine:
+    """*sources* are the metadata clients a new title is read from; *secret_key* opens the
+    saved download client settings the health check reads."""
+
+    def __init__(
+        self,
+        parts: RuntimeParts,
+        *,
+        clock: Callable[[], datetime] = now_utc,
+        sources: RefreshSources | None = None,
+        secret_key: str = "",
+    ) -> None:
+        self._parts = parts
+        self._clock = clock
+        self._sources = sources or RefreshSources(tmdb=None)
+        self._secret_key = secret_key
+        # Downloads resumed since the watcher's read that showed them paused, with that read's
+        # time: until a newer read comes they are not shown paused.
+        self._resumed: dict[str, float] = {}
+
+    # --- Titles ---------------------------------------------------------------
+
+    def add_title(
+        self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
+    ) -> api.Added:
+        return actions.add_title(
+            self._conn(),
+            self._parts.mode,
+            key,
+            seasons,
+            anime=anime,
+            now=self._clock(),
+            sources=self._sources,
+            refresh_title=refresh_title,
+            press=self._parts.runner.press,
+        )
+
+    def set_wanted(
+        self, key: TitleKey, wanted: bool, seasons: frozenset[int] | None = None
+    ) -> None:
+        conn = self._conn()
+        now = self._clock()
+        actions.set_wanted(
+            conn,
+            self._parts.mode,
+            key,
+            wanted,
+            seasons,
+            now=now,
+            press=self._parts.runner.press,
+            client=self._client(),
+            mapper=self._parts.mapper,
+        )
+        if not wanted:
+            # Else asking for it again would take up the old search, counted from before.
+            _close_waiting(conn, unit_for(conn, key), seasons, now)
+
+    def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, api.TitleState]:
+        jobs = self._jobs()
+        remaining = {t: job.remaining_bytes for t, job in jobs.items()}
+        return reads.states(self._conn(), keys, self._clock(), remaining)
+
+    def title_for(
+        self,
+        kind: api.Kind,
+        *,
+        tmdb_id: int | None = None,
+        tvdb_id: int | None = None,
+        path: str | None = None,
+    ) -> api.Title | None:
+        return reads.title_for(self._conn(), kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
+
+    def set_overrides(self, key: TitleKey, overrides: api.Overrides) -> None:
+        actions.set_overrides(self._conn(), self._parts.mode, key, overrides)
+
+    # --- What is going on -----------------------------------------------------
+
+    def queue(self) -> tuple[QueueItem, ...]:
+        conn = self._conn()
+        jobs = self._jobs()
+        return (*self._downloads(conn, jobs), *self._searching(conn))
+
+    def events(self, after: int = 0) -> tuple[api.Event, ...]:
+        kept_since = self._clock() - EVENTS_KEPT
+        return tuple(e for e in events.read_events(self._conn(), after) if e.at >= kept_since)
+
+    def calendar(self, start: date, end: date) -> tuple[api.CalendarEntry, ...]:
+        return reads.calendar(self._conn(), start, end)
+
+    def landing_by_disk(self) -> Mapping[str, tuple[api.Landing, ...]]:
+        return reads.landing_by_disk(self._conn())
+
+    def health(self) -> api.Health:
+        from mediaman.domain.engine.health_check import engine_problems
+        from mediaman.domain.library.scanner.repository.settings import (
+            read_delete_allowed_roots_setting,
+        )
+
+        conn = self._conn()
+        problems = engine_problems(
+            conn, self._secret_key, read_delete_allowed_roots_setting(conn, quiet=True)
+        )
+        return api.Health((*problems, *self._parts.runner.problems()))
+
+    # --- Searching and grabbing -------------------------------------------------
+
+    def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:
+        _require_on(self._parts.mode)
+        conn = self._conn()
+        title_id = unit_for(conn, key).title_id
+        for season in seasons or ():
+            unit_for(conn, key, season)  # refuses a season the show does not have
+        units = [
+            w.unit
+            for w in planner.wanted_lists(conn, self._clock()).missing
+            if w.unit.kind == key.kind
+            and w.unit.title_id == title_id
+            and (seasons is None or w.unit.season in seasons)
+        ]
+        for unit in units:
+            self._parts.runner.press(unit)
+        return bool(units)
+
+    def search_releases(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> tuple[api.Release, ...]:
+        return self._parts.runner.search_releases(key, season, episode)
+
+    def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
+        return self._parts.runner.can_redownload(key, season)
+
+    def grab(self, release: api.Release, *, replace_existing: bool = False) -> str:
+        _require_on(self._parts.mode)
+        grabber = self._parts.grabber
+        if grabber is None:
+            raise EngineUnavailable("no download client is set up")
+        verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
+        return grabber.grab(verdict, ctx, origin="press", replace_existing=replace_existing)
+
+    # --- Downloads ----------------------------------------------------------------
+
+    def cancel(self, ref: str) -> None:
+        actions.cancel(
+            self._conn(),
+            self._parts.mode,
+            ref,
+            now=self._clock(),
+            client=self._client(),
+            mapper=self._parts.mapper,
+        )
+
+    def retry(self, ref: str) -> str | None:
+        return actions.retry(
+            self._conn(),
+            self._parts.mode,
+            ref,
+            now=self._clock(),
+            client=self._client(),
+            mapper=self._parts.mapper,
+            next_release=self._parts.runner.retry_next,
+        )
+
+    def resume(self, ref: str) -> bool:
+        _require_on(self._parts.mode)
+        found = (
+            self._conn()
+            .execute(
+                f"SELECT 1 FROM engine_grabs WHERE tracking_id = ? AND state IN ({_marks(_ACTIVE)})",
+                (ref, *_ACTIVE),
+            )
+            .fetchone()
+        )
+        if found is None:
+            raise UnknownDownload(f"no download {ref}")
+        watcher, client = self._parts.watcher, self._client()
+        read = None if watcher is None else watcher.last_read()
+        if watcher is None or client is None or read is None:
+            raise EngineUnavailable("the download client has not been read yet")
+        jobs, at = read
+        job = next((j for j in jobs if j.tracking_id == ref), None)
+        if job is None or job.status is not JobStatus.PAUSED or self._resumed.get(ref) == at:
+            return False
+        try:
+            client.resume(job)
+        except DownloadClientError as exc:
+            raise EngineUnavailable(f"the download client did not resume it: {exc}") from exc
+        self._resumed[ref] = at
+        watcher.wake()
+        return True
+
+    # --- Files ------------------------------------------------------------------------
+
+    def files_of(self, key: TitleKey, season: int | None = None) -> tuple[api.MediaFile, ...]:
+        return reads.files_of(self._conn(), key, season)
+
+    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[api.MediaFile, ...]:
+        return actions.forget_files(
+            self._conn(),
+            self._parts.mode,
+            key,
+            season,
+            now=self._clock(),
+            client=self._client(),
+            mapper=self._parts.mapper,
+        )
+
+    def imported_at(self) -> Mapping[str, datetime]:
+        return reads.imported_at(self._conn())
+
+    # --- Inside ---------------------------------------------------------------------
+
+    def _conn(self) -> sqlite3.Connection:
+        return self._parts.connect()
+
+    def _client(self) -> DownloadClient | None:
+        return self._parts.client_for()
+
+    def _jobs(self) -> dict[str, DownloadJob]:
+        """The client's jobs by tracking id, as the watcher last read them; none before its
+        first read, or with no watcher."""
+        watcher = self._parts.watcher
+        read = None if watcher is None else watcher.last_read()
+        if read is None:
+            return {}
+        jobs, at = read
+        self._resumed = {t: when for t, when in self._resumed.items() if when == at}
+        return {j.tracking_id: j for j in jobs if j.tracking_id is not None}
+
+    def _downloads(
+        self, conn: sqlite3.Connection, jobs: Mapping[str, DownloadJob]
+    ) -> list[QueueItem]:
+        grabs = conn.execute(
+            f"SELECT * FROM engine_grabs WHERE state IN ({_marks(_ACTIVE)}) ORDER BY id",
+            _ACTIVE,
+        ).fetchall()
+        if not grabs:
+            return []
+        ids = [g["id"] for g in grabs]
+        episodes: dict[int, list[tuple[EpisodeRef, str]]] = defaultdict(list)
+        for r in conn.execute(
+            "SELECT i.grab_id, e.season_number, e.episode_number, e.title FROM engine_grab_items i"
+            " JOIN engine_episodes e ON e.id = i.episode_id"
+            f" WHERE i.grab_id IN ({_marks(ids)}) ORDER BY e.season_number, e.episode_number",
+            ids,
+        ):
+            ref = EpisodeRef(r["season_number"], r["episode_number"])
+            episodes[r["grab_id"]].append((ref, r["title"] or ""))
+        titles = _titles(conn, {(g["kind"], g["title_id"]) for g in grabs})
+        items = []
+        for g in grabs:
+            found = titles.get((g["kind"], g["title_id"]))
+            if found is None:
+                continue
+            key, name = found
+            size = g["size_bytes"] or 0
+            job = jobs.get(g["tracking_id"])
+            held = episodes[g["id"]]
+            items.append(
+                QueueItem(
+                    ref=g["tracking_id"],
+                    key=key,
+                    title=name,
+                    status=self._status(g, job),
+                    episodes=tuple(e for e, _ in held),
+                    episode_titles=tuple(t for _, t in held),
+                    release_name=g["release_title"],
+                    quality=g["quality_name"] or "",
+                    size_bytes=size,
+                    remaining_bytes=size if job is None else job.remaining_bytes,
+                    added_at=parse_iso_utc(g["created_at"]),
+                    replaces_existing=g["origin"] == "upgrade",
+                    attention=(g["last_error"] or "") if g["state"] == "held" else "",
+                )
+            )
+        return items
+
+    def _status(self, grab: sqlite3.Row, job: DownloadJob | None) -> QueueStatus:
+        shown = _SHOWN[grab["state"]]
+        if job is None or shown not in (QueueStatus.QUEUED, QueueStatus.DOWNLOADING):
+            return shown
+        if job.status is JobStatus.PAUSED and grab["tracking_id"] not in self._resumed:
+            return QueueStatus.PAUSED
+        if job.status is JobStatus.DOWNLOADING:
+            return QueueStatus.DOWNLOADING
+        return shown
+
+    def _searching(self, conn: sqlite3.Connection) -> list[QueueItem]:
+        """One item per wanted movie or season with something missing and nothing on its way."""
+        missing = planner.wanted_lists(conn, self._clock()).missing
+        if not missing:
+            return []
+        titles = _titles(conn, {(w.unit.kind, w.unit.title_id) for w in missing})
+        slots = [s for w in missing if w.unit.kind == "tv" for s in w.slots]
+        numbers = {
+            r["id"]: (EpisodeRef(r["season_number"], r["episode_number"]), r["title"] or "")
+            for r in conn.execute(
+                "SELECT id, season_number, episode_number, title FROM engine_episodes"
+                f" WHERE id IN ({_marks(slots)})",
+                slots,
+            )
+        }
+        items = []
+        for w in missing:
+            found = titles.get((w.unit.kind, w.unit.title_id))
+            if found is None:
+                continue
+            key, name = found
+            held = sorted(numbers[s] for s in w.slots if s in numbers) if key.kind == "tv" else []
+            progress = search_state.search_progress(conn, w.unit)
+            items.append(
+                QueueItem(
+                    ref=_search_ref(key, w.unit),
+                    key=key,
+                    title=name,
+                    status=QueueStatus.SEARCHING,
+                    episodes=tuple(e for e, _ in held),
+                    episode_titles=tuple(t for _, t in held),
+                    searching_since=progress.searching_since,
+                    searches=progress.searches,
+                    last_searched_at=progress.last_searched_at,
+                )
+            )
+        items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
+        return items
+
+
+def _close_waiting(
+    conn: sqlite3.Connection, title: Unit, seasons: frozenset[int] | None, now: datetime
+) -> None:
+    """Close the title's searches still waiting, or those of *seasons*, as no longer wanted."""
+    picked = sorted(seasons or ())
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE kind = ?"
+            " AND title_id = ? AND started_at IS NULL AND finished_at IS NULL"
+            + ("" if seasons is None else f" AND season_number IN ({_marks(picked)})"),
+            (now.isoformat(), search_state.NOT_WANTED, title.kind, title.title_id, *picked),
+        )
+
+
+def _require_on(mode: str) -> None:
+    if mode != "on":
+        raise EngineUnavailable(f"the engine is {mode}, so it changes nothing yet")
+
+
+def _marks(values: Iterable[object]) -> str:
+    return ", ".join("?" for _ in values)
+
+
+def _search_ref(key: TitleKey, unit: Unit) -> str:
+    """The ref of what is searched for, as the gave-up event names it."""
+    suffix = "" if unit.season is None else f"-s{unit.season}"
+    return f"search-{key.kind}-{key.tmdb_id}{suffix}"
+
+
+def _titles(
+    conn: sqlite3.Connection, wanted: set[tuple[str, int]]
+) -> dict[tuple[str, int], tuple[TitleKey, str]]:
+    """The key and name of each (kind, title id)."""
+    found: dict[tuple[str, int], tuple[TitleKey, str]] = {}
+    for kind in ("movie", "tv"):
+        ids = [i for k, i in wanted if k == kind]
+        if not ids:
+            continue
+        for r in conn.execute(
+            f"SELECT id, tmdb_id, title FROM {_TITLES[kind]} WHERE id IN ({_marks(ids)})", ids
+        ):
+            found[(kind, r["id"])] = (TitleKey(kind, r["tmdb_id"]), r["title"])
+    return found
