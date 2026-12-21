@@ -4,9 +4,16 @@ Each round reads the client's queue and history, matches a job to its grab by th
 id it was added with, and moves the grab forward: queued, downloading, completed. A finished
 job goes to the injected import callable, and once its import is recorded and nothing was
 left for a person to look at, the folder and the client's history entry are removed. A failed
-download only marks its grab failed: retrying and blocklisting are decided elsewhere. The job
-of a title evicted meanwhile, a send that landed after the eviction among them, is removed
-with its folder and its grab cancelled, and so is the job of an import an eviction stopped.
+download blocklists its release and grabs the next one (engine.failures). A job the client
+lacks on every read for ``VANISHED_SECONDS`` was deleted by hand: a grab not yet downloaded is
+cancelled, and a finished one not yet imported is held. The job of a title evicted
+meanwhile, a send that landed after the eviction among them, is removed with its folder and
+its grab cancelled, and so is the job of an import an eviction stopped.
+
+After a restart (engine.restart), a grab an earlier process left in ``sending`` is adopted
+when the client has its job, and failed as ours when the client keeps lacking it; the first
+round that reads the client hands over again the finished jobs of grabs that process
+imported without cleaning up after.
 
 Rounds come every few seconds while a grab is on its way and every half minute or so when
 none is; wake() brings the next one at once. An import that keeps failing is handed over
@@ -28,7 +35,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from datetime import UTC, datetime
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, restart, state
 from mediaman.domain.engine.clients.base import (
     DownloadClient,
     DownloadClientError,
@@ -50,6 +57,9 @@ IDLE_SECONDS = 45.0
 #: How long a grab may sit in 'sending' before the client's word on it is taken: while the
 #: add call is in flight the sender is about to write the next state itself.
 SENDING_GRACE = 120.0
+#: How long the client must keep lacking a grab's job before it counts as deleted by hand, so
+#: one bad read never cancels a download.
+VANISHED_SECONDS = 60.0
 #: Wait before a failed import is handed over again, doubled by each further failure, up to a cap.
 RETRY_SECONDS = 5.0
 MAX_RETRY_SECONDS = 600.0
@@ -77,19 +87,27 @@ class Watcher:
         hand_over: HandOver,
         *,
         tidy: Callable[[], object] | None = None,
+        next_release: failures.NextRelease | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         """*connect* gives the calling thread's connection; *client_for* the download client,
         or None when none is set up; *mapper* turns a path as the client sees it into one
         here; *hand_over* queues an import and returns its future; *tidy* sweeps what a
-        crash left."""
+        crash left; *next_release* grabs the next release after a failed download (a retry
+        search is queued without it). A grab sent before this watcher was made was sent by
+        an earlier process."""
         self._connect = connect
         self._client_for = client_for
         self._mapper = mapper
         self._hand_over = hand_over
         self._tidy = tidy
         self._next_tidy: float | None = None
+        self._next_release = next_release
         self._clock = clock
+        self._began = clock()
+        self._recovered = False
+        # When the client was first seen lacking a grab's job, by tracking id.
+        self._missing: dict[str, float] = {}
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
         # How many imports of a grab have raised in a row, and when it may be handed over next.
@@ -110,13 +128,17 @@ class Watcher:
             _WATCHED,
         ).fetchall()
         busy = 0
-        if grabs:
+        if grabs or not self._recovered:
             found = self._read_client()
             if found is None:
                 # The client's word is missing, not the grabs gone: keep asking quickly.
                 busy = sum(grab["state"] in _BUSY for grab in grabs)
             else:
                 queue, history = found
+                if not self._recovered:
+                    self._recovered = True
+                    for job in restart.uncleaned(conn, history):
+                        self._clean_up_after(job)
                 for grab in grabs:
                     if not self._due(grab):
                         continue
@@ -125,6 +147,8 @@ class Watcher:
                     else:
                         after = self._follow(conn, grab, queue, history)
                     busy += after in _BUSY
+                watched = {grab["tracking_id"] for grab in grabs}
+                self._missing = {t: at for t, at in self._missing.items() if t in watched}
         self._reap()
         return busy > 0 or bool(self._pending)
 
@@ -205,8 +229,16 @@ class Watcher:
     def _due(self, grab: sqlite3.Row) -> bool:
         if grab["state"] != "sending":
             return True
+        if self._orphan(grab):
+            return True
         since = parse_iso_utc(grab["state_since"])
-        return since is None or self._clock() - since.timestamp() >= SENDING_GRACE
+        return since is not None and self._clock() - since.timestamp() >= SENDING_GRACE
+
+    def _orphan(self, grab: sqlite3.Row) -> bool:
+        """Whether the grab is in ``sending`` since before this watcher was made: the process
+        that was sending it stopped, and nothing here will send it again."""
+        since = parse_iso_utc(grab["state_since"])
+        return since is None or since.timestamp() < self._began
 
     # --- moving a grab ----------------------------------------------------------
 
@@ -221,17 +253,51 @@ class Watcher:
         tracking = grab["tracking_id"]
         job = history.get(tracking)
         if job is not None:
+            self._missing.pop(tracking, None)
             return self._finished(conn, grab, job)
         job = queue.get(tracking)
         if job is None:
-            return str(grab["state"])
+            return self._lacking(conn, grab)
+        self._missing.pop(tracking, None)
         target = "downloading" if job.status is JobStatus.DOWNLOADING else "queued"
         return self._move(conn, grab, target, client_job_id=job.client_id)
+
+    def _lacking(self, conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
+        """The client has no job for *grab*. Once it has lacked it for ``VANISHED_SECONDS``,
+        it was deleted by hand: a grab not yet downloaded is cancelled (failed as ours when
+        an earlier process was still sending it), and a finished one waiting for its import
+        is held. One being sent here, or being imported, is left to its sender or importer."""
+        tracking, current = grab["tracking_id"], str(grab["state"])
+        if current == "importing" or tracking in self._pending:
+            return current
+        if current == "sending" and not self._orphan(grab):
+            return current
+        now = self._clock()
+        first = self._missing.setdefault(tracking, now)
+        if now - first < VANISHED_SECONDS:
+            return current
+        del self._missing[tracking]
+        at = _iso(now)
+        if current == "sending":
+            restart.lost_send(conn, grab["id"], now=at)
+        elif current == "completed":
+            failures.hold(
+                conn,
+                grab["id"],
+                "the download was removed from the download client before it was imported",
+                now=at,
+            )
+        else:
+            failures.job_deleted(conn, grab["id"], now=at)
+        return self._state_of(conn, grab)
 
     def _finished(self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob) -> str:
         if job.status is JobStatus.FAILED:
             reason = job.message or "the download failed"
-            return self._move(conn, grab, "failed", error=reason, our_fault=False)
+            failures.release_failed(
+                conn, grab["id"], reason, now=_iso(self._clock()), next_release=self._next_release
+            )
+            return self._state_of(conn, grab)
         if job.status is JobStatus.WARNING:
             reason = job.message or "the download finished with a warning"
             return self._move(conn, grab, "held", error=reason, our_fault=job.our_fault)
@@ -263,7 +329,7 @@ class Watcher:
         job's folder. A grab still being sent is left until the client has its job."""
         job = history.get(grab["tracking_id"]) or queue.get(grab["tracking_id"])
         if job is None and grab["state"] == "sending":
-            return "sending"
+            return self._lacking(conn, grab)
         after = str(grab["state"])
         if "cancelled" not in state.GRAB_TRANSITIONS[after]:
             # A grab being sent is cancelled by way of a hold.
@@ -284,15 +350,35 @@ class Watcher:
         self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob, at: str
     ) -> str:
         if job.output_path is None:
-            return self._move(
-                conn, grab, "held", error="the client gave no folder for the download"
-            )
+            return self._hold(conn, grab, "the client gave no folder for the download")
         try:
             local = self._mapper.map(job.output_path)
         except ValueError as exc:
-            return self._move(conn, grab, "held", error=f"the download's folder is unusable: {exc}")
+            return self._hold(conn, grab, f"the download's folder is unusable: {exc}")
         self._pending[grab["tracking_id"]] = (job, self._hand_over(job, local))
         return at
+
+    def _hold(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> str:
+        failures.hold(conn, grab["id"], reason, now=_iso(self._clock()))
+        return self._state_of(conn, grab)
+
+    def _clean_up_after(self, job: DownloadJob) -> None:
+        """Hand the finished *job* of an imported grab over again, so its folder and history
+        entry go once the import has looked for what was left in them for a person."""
+        tracking = job.tracking_id
+        if tracking is None or tracking in self._pending or job.output_path is None:
+            return
+        try:
+            local = self._mapper.map(job.output_path)
+        except ValueError as exc:
+            logger.warning("the download's folder is unusable: %s", exc)
+            return
+        self._pending[tracking] = (job, self._hand_over(job, local))
+
+    @staticmethod
+    def _state_of(conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
+        row = state.get_grab(conn, grab["id"])
+        return str(grab["state"] if row is None else row["state"])
 
     def _move(
         self,
@@ -372,14 +458,7 @@ class Watcher:
         if result.result is Result.STOPPED:
             self._remove(job, "a stopped import")
             return
-        if job.output_path is None:
-            return
-        try:
-            local = self._mapper.map(job.output_path)
-        except ValueError as exc:
-            logger.warning("the download's folder is unusable: %s", exc)
-            return
-        self._pending[tracking] = (job, self._hand_over(job, local))
+        self._clean_up_after(job)
 
     def _remove(self, job: DownloadJob, what: str) -> None:
         """Remove the job from the client with its folder, by cleanup.remove_job."""

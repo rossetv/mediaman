@@ -210,16 +210,22 @@ def test_a_finished_job_with_no_folder_holds_its_grab_instead_of_importing(
     assert state.get_grab(conn, gid)["last_error"]
 
 
-def test_a_failed_download_only_marks_its_grab_failed(conn, lib, client, imports, make):
+def test_a_failed_download_blocklists_its_release_and_asks_for_the_next_one(
+    conn, lib, client, imports, make
+):
     _, folder = lib
     gid = _grab(conn)
     _at(conn, gid, "queued")
     client.finished = [_job(status=JobStatus.FAILED, in_history=True, message="par failed")]
-    make().poll()
+    asked = []
+    make(next_release=asked.append).poll()
     row = state.get_grab(conn, gid)
     assert row["state"] == "failed" and row["last_error"] == "par failed"
     assert imports.calls == [] and client.removed == [] and folder.exists()
-    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+    assert [r[0] for r in conn.execute("SELECT release_title FROM engine_blocklist")] == [
+        "Example.Movie"
+    ]
+    assert [(u.kind, u.title_id) for u in asked] == [("movie", row["title_id"])]
 
 
 def test_a_warning_from_our_own_disk_holds_the_grab_without_blaming_the_release(
@@ -235,11 +241,44 @@ def test_a_warning_from_our_own_disk_holds_the_grab_without_blaming_the_release(
     assert row["state"] == "held" and row["our_fault"] == 1 and imports.calls == []
 
 
-def test_a_grab_the_client_no_longer_has_is_left_as_it_is(conn, client, make):
+def test_a_job_missing_from_one_read_does_not_cancel_its_grab(conn, client, make):
     gid = _grab(conn)
     _at(conn, gid, "downloading")
-    make().poll()
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS - 1
+    w.poll()
     assert _state(conn, gid) == "downloading"
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w.poll()
+    client.queued = []
+    w.clock[0] += 2
+    w.poll()
+    assert _state(conn, gid) == "downloading"
+
+
+def test_a_job_the_client_keeps_lacking_was_deleted_by_hand_and_its_grab_is_cancelled(
+    conn, client, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    row = state.get_grab(conn, gid)
+    assert row["state"] == "cancelled"
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_finished_job_deleted_before_its_import_holds_the_grab(conn, client, imports, make):
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "held" and imports.calls == []
 
 
 # --- after the import -------------------------------------------------------------
@@ -471,7 +510,9 @@ def test_a_round_asks_for_a_quick_next_one_only_while_a_grab_is_on_its_way(
     conn, client, imports, make
 ):
     w = make()
-    assert w.poll() is False and client.reads == 0  # nothing to follow: the client is not asked
+    w.poll()  # the first round reads the client for what an earlier process left
+    reads = client.reads
+    assert w.poll() is False and client.reads == reads  # nothing to follow: the client is not asked
     gid = _grab(conn)
     _at(conn, gid, "queued")
     client.queued = [_job()]
@@ -629,3 +670,94 @@ def test_a_grab_the_tidy_hands_over_has_its_job_cleaned_up_once_its_import_is_do
     w.poll()
     assert not folder.exists()
     assert [j.tracking_id for j in client.removed] == ["trk-imported"]
+
+
+# --- after a restart ------------------------------------------------------------------
+
+EARLIER = datetime.fromtimestamp(START - 10, UTC).isoformat()
+
+
+def test_a_send_an_earlier_process_left_is_adopted_at_once_when_the_client_has_it(
+    conn, client, make
+):
+    gid = _grab(conn, at=EARLIER)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make().poll()  # the client fake has no add call: sending again would raise
+    assert _state(conn, gid) == "downloading"
+
+
+def test_a_send_an_earlier_process_left_that_the_client_keeps_lacking_fails_as_ours(
+    conn, client, make
+):
+    gid = _grab(conn, at=EARLIER)
+    w = make()
+    w.poll()
+    assert _state(conn, gid) == "sending"
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    row = state.get_grab(conn, gid)
+    assert row["state"] == "failed" and row["our_fault"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_send_still_waiting_in_this_process_is_never_failed_for_a_missing_job(conn, client, make):
+    gid = _grab(conn)
+    w = make()
+    for _ in range(3):
+        w.clock[0] += watcher.SENDING_GRACE + watcher.VANISHED_SECONDS
+        w.poll()
+    assert _state(conn, gid) == "sending"
+
+
+def test_a_client_down_at_start_settles_nothing_until_it_answers(conn, lib, client, imports, make):
+    gid = _grab(conn, at=EARLIER)
+    imported = _imported_grab(conn)
+    client.finished = [_done(tracking="trk-imported")]
+    client.down = True
+    w = make()
+    for _ in range(2):
+        w.clock[0] += watcher.VANISHED_SECONDS
+        w.poll()
+    assert _state(conn, gid) == "sending" and imports.calls == []
+    client.down = False
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-imported"]
+    assert _state(conn, imported) == "imported"
+
+
+def _imported_grab(conn):
+    movie = store.add_movie(conn, tmdb_id=2, title="Example Other", now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id="trk-imported", kind="movie", title_id=movie,
+        release_title="Example.Other", origin="press", now=EARLIER, movie_id=movie,
+    )  # fmt: skip
+    for step in ("queued", "downloading", "completed", "importing", "imported"):
+        state.set_grab_state(conn, gid, step, EARLIER)
+    return gid
+
+
+def test_a_download_an_earlier_process_imported_but_never_cleaned_up_after_is_cleaned_now(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    _imported_grab(conn)
+    client.finished = [_done(tracking="trk-imported")]
+    w = make()
+    w.poll()
+    _imported(imports)
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-imported"]
+    w.poll()
+    assert len(imports.calls) == 1  # looked at once, at the first round only
+
+
+def test_a_leftover_download_with_files_for_a_person_is_kept(conn, lib, client, imports, make):
+    _, folder = lib
+    _imported_grab(conn)
+    client.finished = [_done(tracking="trk-imported")]
+    w = make()
+    w.poll()
+    _imported(imports, flagged=(Left(None, Reason.EXTRA),))
+    w.poll()
+    assert folder.exists() and client.removed == []

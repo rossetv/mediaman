@@ -229,12 +229,18 @@ class FakeEngine:
         key = grab.release.key
         self._blocklist.add((key, grab.release.indexer_id, grab.release.guid))
         gave_up = False
-        counted = set() if grab.replace_existing else {_unit(s) for s in grab.slots}
-        for unit in counted:
+        units = {_unit(s) for s in grab.slots}
+        for unit in set() if grab.replace_existing else units:
             count = self._failures.get((key, unit), 0) + 1
             self._failures[(key, unit)] = count
             gave_up = gave_up or count == FAILURE_CAP
-        picks = [] if gave_up else self._picks(key)
+        # Nothing is grabbed in the place of a season or movie that has given up.
+        stopped = {u for u in units if self._failures.get((key, u), 0) >= FAILURE_CAP}
+        picks = [
+            r
+            for r in ([] if stopped == units else self._picks(key))
+            if not stopped & {_unit(s) for s in self._slots_of(r)}
+        ]
         self._emit(EventKind.FAILED, grab, retrying=bool(picks), reason=reason)
         if gave_up:
             self._emit(EventKind.GAVE_UP, grab, reason=reason)

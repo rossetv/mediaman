@@ -134,3 +134,34 @@ def test_progress_starts_again_after_a_grab_or_a_reset(conn, movies):
     assert search_state.search_progress(conn, unit).searches == 1
     state.reset_attempts(conn, "movie", movies[0], T3)
     assert search_state.search_progress(conn, unit) == search_state.SearchProgress()
+
+
+def test_a_search_a_stopped_process_left_running_is_queued_again_in_its_old_place(conn, movies):
+    a, b = movies[:2]
+    search_state.enqueue(conn, Unit("movie", a), "press", T0)
+    left = search_state.claim_next(conn, T1)
+    search_state.enqueue(conn, Unit("movie", b), "press", T2)
+
+    assert search_state.requeue_interrupted(conn, T3) == 1
+    assert search_state.requeue_interrupted(conn, T3) == 0
+    assert (
+        conn.execute(
+            "SELECT outcome FROM engine_search_jobs WHERE id = ?", (left["id"],)
+        ).fetchone()[0]
+        == search_state.INTERRUPTED
+    )
+    assert [_claimed_title(conn, T3) for _ in range(3)] == [a, b, None]
+
+
+def test_a_search_left_running_lifts_the_one_already_waiting_instead_of_adding_one(conn, movies):
+    unit = Unit("movie", movies[0])
+    search_state.enqueue(conn, unit, "press", T0)
+    search_state.claim_next(conn, T1)
+    waiting = search_state.enqueue(conn, unit, "backlog", T2)
+
+    search_state.requeue_interrupted(conn, T3)
+
+    rows = conn.execute(
+        "SELECT id, reason FROM engine_search_jobs WHERE finished_at IS NULL"
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [(waiting, "press")]
