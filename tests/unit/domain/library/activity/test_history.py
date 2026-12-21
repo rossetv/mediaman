@@ -77,8 +77,17 @@ def test_an_hour_read_once_a_minute_has_a_point_in_every_bucket(conn):
     got = [p for p in history.period(conn, "1h", NOON + 2 * 3600 - 30) if not p.get("partial")]
     step = history.PERIODS["1h"][2]
 
-    assert len(got) > 25
+    assert step == 30
+    assert len(got) > 110
     assert [b["at"] - a["at"] for a, b in itertools.pairwise(got)] == [step] * (len(got) - 1)
+
+
+def test_a_gap_of_a_few_minutes_in_the_readings_is_left_empty_not_carried_across(conn):
+    for at in (NOON, NOON + 60, NOON + 600, NOON + 660):
+        history.store(conn, point(1.0), at)
+    got = history.period(conn, "1h", NOON + 700)
+
+    assert [p["at"] for p in got if p["at"] < NOON + 300] == [NOON, NOON + 30, NOON + 60]
 
 
 def jittered(conn, start: float, end: float) -> None:
