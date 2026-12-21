@@ -154,3 +154,13 @@ def test_health_lists_the_problems_in_words(api, conn):
     body = api.get("/api/engine/health").json()
     assert body["ok"] is True
     assert len(body["problems"]) == 1 and "Show.S01E01-GRP" in body["problems"][0]
+
+
+def test_the_settings_package_mounts_both_routes(app_factory, authed_client, conn, monkeypatch):
+    from mediaman.web.routes.settings import router as settings_router
+
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    _arrs(monkeypatch)
+    client = authed_client(app_factory(settings_router, conn=conn), conn)
+    assert client.get("/api/engine/shadow").status_code == 200
+    assert client.get("/api/engine/health").status_code == 200
