@@ -25,7 +25,7 @@
   window.MM = window.MM || {};
   MM.settings = MM.settings || {};
 
-  function el(tag, cls, content, attrs) { return MM.dom.el(tag, cls, content, attrs); }
+  var el = window.MM.dom.el;
 
   var seq = 0;
   function uid(name) { return 'eng-' + name + '-' + (++seq); }

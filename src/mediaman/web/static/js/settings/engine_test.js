@@ -19,7 +19,7 @@
   var POLL_MS = 2000;
   var PER_PAGE = 20;
 
-  function el(tag, cls, content, attrs) { return MM.dom.el(tag, cls, content, attrs); }
+  var el = window.MM.dom.el;
   function byId(id) { return document.getElementById(id); }
 
   var shown = false;

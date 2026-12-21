@@ -584,7 +584,8 @@
       fill(root, [['', 'None']].concat(roots.map(function (r) { return [String(r.id), r.path]; })),
         String(first ? s.root_folder_id || '' : root.value));
       note(profileBox, profiles.length ? '' : 'No ' + (k === 'movie' ? 'movie' : 'TV') + ' profile yet. Add one above.');
-      note(rootBox, roots.length ? '' : 'No folder for ' + (k === 'tv' ? 'TV' : k === 'movie' ? 'movies' : 'anime') + ' yet.', '/?you=settings/media', 'Add one in Media management');
+      var kindWord = k === 'tv' ? 'TV' : k === 'movie' ? 'movies' : 'anime';
+      note(rootBox, roots.length ? '' : 'No folder for ' + kindWord + ' yet.', '/?you=settings/media', 'Add one in Media management');
       var monitors = k === 'movie'
         ? [['all', 'New movies when added'], ['none', 'Nothing']]
         : [['all', 'Every episode'], ['future', 'New episodes only'], ['none', 'Nothing']];
