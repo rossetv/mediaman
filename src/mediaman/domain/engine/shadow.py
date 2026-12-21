@@ -26,6 +26,8 @@ from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
+from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.platform.db.connection import write_transaction
 
 logger = logging.getLogger(__name__)
@@ -109,7 +111,7 @@ def why_first(pick: Candidate, ranked: Sequence[Candidate], ctx: TitleContext) -
         (
             c
             for c in ranked
-            if c is not pick and (ctx.unit.kind == "movie" or held & set(c.episode_ids))
+            if not _same_post(c, pick) and (ctx.unit.kind == "movie" or held & set(c.episode_ids))
         ),
         None,
     )
@@ -131,6 +133,13 @@ def why_first(pick: Candidate, ranked: Sequence[Candidate], ctx: TitleContext) -
     if pick.indexer_priority != rival.indexer_priority:
         return f"from a higher-priority indexer than the next best, {of}"
     return f"the same quality as the next best, but newer or larger, {of}"
+
+
+def _same_post(ranked: Candidate, pick: Candidate) -> bool:
+    """Whether *pick* is *ranked* or one of its copies on another indexer."""
+    return any(
+        (c.indexer_id, c.guid) == (pick.indexer_id, pick.guid) for c in (ranked, *ranked.fallbacks)
+    )
 
 
 # === Reading both sides ===
@@ -201,14 +210,20 @@ class HistoryReader(Protocol):
     def _get_page(self, path: str, *, quick: bool = False) -> tuple[list[dict[str, Any]], int]: ...
 
 
-def arr_picks(client: HistoryReader, kind: Literal["movie", "tv"], since: datetime) -> list[Pick]:
-    """What Radarr (*kind* ``movie``) or Sonarr (``tv``) grabbed at or after *since*.
+def arr_picks(
+    client: HistoryReader, kind: Literal["movie", "tv"], since: datetime
+) -> tuple[list[Pick], datetime]:
+    """What Radarr (*kind* ``movie``) or Sonarr (``tv``) grabbed at or after *since*, and the
+    time from which that is complete: *since*, or later when the window held more grabs than
+    ``MAX_PAGES`` pages.
 
     Sonarr writes one history row per episode of a grab; those are joined into one pick.
-    Raises what the client raises when the arr cannot be read.
+    Quality and group are read from the release name by the engine's own parser, so both
+    sides are named alike. Raises what the client raises when the arr cannot be read.
     """
     include = "includeMovie=true" if kind == "movie" else "includeSeries=true&includeEpisode=true"
     records: list[dict[str, Any]] = []
+    complete_since = since
     for page in range(1, MAX_PAGES + 1):
         found, total = client._get_page(
             f"/api/v3/history?eventType=1&page={page}&pageSize={_PAGE_SIZE}"
@@ -218,12 +233,15 @@ def arr_picks(client: HistoryReader, kind: Literal["movie", "tv"], since: dateti
         records.extend(fresh)
         if len(fresh) < len(found) or not found or page * _PAGE_SIZE >= total:
             break
+    else:
+        complete_since = min((w for r in records if (w := _when(r)) is not None), default=since)
     grabs: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in records:
         if str(r.get("eventType", "grabbed")).lower() != "grabbed":
             continue
         grabs[str(r.get("downloadId") or r.get("id") or r.get("sourceTitle"))].append(r)
-    return [p for rows in grabs.values() if (p := _arr_pick(rows, kind)) is not None]
+    picks = [p for rows in grabs.values() if (p := _arr_pick(rows, kind)) is not None]
+    return picks, complete_since
 
 
 def _when(record: Mapping[str, Any]) -> datetime | None:
@@ -249,8 +267,13 @@ def _arr_pick(rows: list[dict[str, Any]], kind: Literal["movie", "tv"]) -> Pick 
         return None
     data = first.get("data")
     data = data if isinstance(data, Mapping) else {}
-    quality = first.get("quality")
-    inner = quality.get("quality") if isinstance(quality, Mapping) else None
+    release_title = str(first.get("sourceTitle") or "")
+    parsed = parse_release(release_title, kind)
+    quality = parsed.quality.name
+    if quality == q.UNKNOWN.name:
+        reported = first.get("quality")
+        inner = reported.get("quality") if isinstance(reported, Mapping) else None
+        quality = str(inner.get("name") or quality) if isinstance(inner, Mapping) else quality
     size = str(data.get("size") or "")
     return Pick(
         kind=kind,
@@ -259,9 +282,9 @@ def _arr_pick(rows: list[dict[str, Any]], kind: Literal["movie", "tv"]) -> Pick 
         year=owner.get("year") if isinstance(owner.get("year"), int) else None,
         season=min(s for s, _ in episodes) if episodes else None,
         episodes=frozenset(episodes),
-        release_title=str(first.get("sourceTitle") or ""),
-        quality=str(inner.get("name") or "Unknown") if isinstance(inner, Mapping) else "Unknown",
-        release_group=str(data.get("releaseGroup") or "") or None,
+        release_title=release_title,
+        quality=quality,
+        release_group=parsed.release_group or str(data.get("releaseGroup") or "") or None,
         indexer=str(data.get("indexer") or "") or None,
         size_bytes=int(size) if size.isdigit() else None,
         at=str(first.get("date") or ""),
@@ -297,10 +320,15 @@ def compare(engine: Iterable[Pick], arr: Iterable[Pick]) -> list[Row]:
     """One row per movie and per season of a show that either side took, disagreements first,
     then by title and season."""
     sides: dict[tuple[object, ...], tuple[list[Pick], list[Pick]]] = defaultdict(lambda: ([], []))
+    engine, arr = list(engine), list(arr)
+    # A title one side knows no outside id for is matched by name to one the other side does.
+    ids: dict[tuple[str, str], int] = {
+        (p.kind, _name(p.title)): p.outside_id for p in (*engine, *arr) if p.outside_id is not None
+    }
     for pick in engine:
-        sides[_unit(pick)][0].append(pick)
+        sides[_unit(pick, ids)][0].append(pick)
     for pick in arr:
-        sides[_unit(pick)][1].append(pick)
+        sides[_unit(pick, ids)][1].append(pick)
     rows = []
     for mine, theirs in sides.values():
         named = (mine or theirs)[0]
@@ -330,8 +358,10 @@ def _season(pick: Pick) -> int | None:
     return pick.season
 
 
-def _unit(pick: Pick) -> tuple[object, ...]:
-    who: object = pick.outside_id if pick.outside_id is not None else _name(pick.title)
+def _unit(pick: Pick, ids: Mapping[tuple[str, str], int]) -> tuple[object, ...]:
+    who: object = pick.outside_id
+    if who is None:
+        who = ids.get((pick.kind, _name(pick.title)), _name(pick.title))
     return (pick.kind, who, _season(pick) if pick.kind == "tv" else None)
 
 

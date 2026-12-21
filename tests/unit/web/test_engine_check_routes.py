@@ -14,11 +14,12 @@ from mediaman.web.routes.settings.engine_check import router
 
 
 class _Sonarr:
-    def __init__(self, *records):
+    def __init__(self, *records, total=None):
         self.records = list(records)
+        self.total = len(self.records) if total is None else total
 
     def _get_page(self, path, *, quick=False):
-        return (self.records if "page=1&" in path else []), len(self.records)
+        return (self.records if "page=1&" in path else []), self.total
 
 
 def _grabbed(episode, group):
@@ -128,6 +129,19 @@ def test_picks_of_an_arr_that_cannot_be_read_are_not_shown_as_engine_only(api, c
 
     assert body["arrs"] == {"sonarr": "unreachable", "radarr": "not_set_up"}
     assert body["rows"] == [] and body["total"] == 0
+
+
+def test_engine_picks_older_than_the_history_read_whole_are_left_out(api, conn, monkeypatch):
+    from mediaman.domain.engine import shadow
+
+    monkeypatch.setattr(shadow, "MAX_PAGES", 1)
+    _decided(conn, "tv", "Show.S01E05.1080p.WEB-DL-GRP", episode=5)
+    _arrs(monkeypatch, sonarr=_Sonarr(_grabbed(1, "GRP"), total=1000))
+
+    body = api.get("/api/engine/shadow").json()
+
+    assert body["read_since"]["sonarr"] > body["since"]
+    assert [r["verdict"] for r in body["rows"]] == ["arr_only"]
 
 
 def test_health_lists_the_problems_in_words(api, conn):

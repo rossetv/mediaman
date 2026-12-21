@@ -9,6 +9,7 @@ from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient
 from mediaman.domain.engine.health_check import engine_problems
 from mediaman.domain.engine.library import store
+from mediaman.platform.http import SSRFRefused
 
 NOW = "2026-01-01T12:00:00+00:00"
 
@@ -67,11 +68,14 @@ def test_an_nzbget_keeping_history_is_fine(conn, secret_key, monkeypatch):
     assert engine_problems(conn, secret_key, []) == []
 
 
-def test_an_nzbget_that_cannot_be_read_is_a_problem_not_an_error(conn, secret_key, monkeypatch):
+@pytest.mark.parametrize("error", [DownloadClientError("refused"), SSRFRefused("private")])
+def test_an_nzbget_that_cannot_be_read_is_a_problem_not_an_error(
+    conn, secret_key, monkeypatch, error
+):
     _nzbget(conn, secret_key)
 
     def _down(self):
-        raise DownloadClientError("refused")
+        raise error
 
     monkeypatch.setattr(NzbgetClient, "keep_history_days", _down)
     (problem,) = engine_problems(conn, secret_key, [])

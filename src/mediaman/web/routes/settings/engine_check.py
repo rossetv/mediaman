@@ -9,7 +9,7 @@ loads none of them.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import requests
@@ -54,6 +54,7 @@ def shadow_check(
     """The engine's shadow picks of the last *days* beside the arrs' grabs.
 
     ``{"ok": true, "days", "since", "arrs": {"sonarr": state, "radarr": state},
+    "read_since": {"sonarr": iso, "radarr": iso},
     "counts": {"differ", "engine_only", "arr_only", "agree"}, "total", "page", "per_page",
     "rows": [{"verdict", "kind", "title", "year", "season", "engine": [pick], "arr": [pick]}]}``
 
@@ -61,6 +62,9 @@ def shadow_check(
     "episodes": [[season, episode]], "at", "reason"}`` (``reason`` on the engine's side only).
     A state is ``ok``, ``not_set_up`` or ``unreachable``; the movies (Radarr) or shows (Sonarr)
     of an arr not ``ok`` are left out, as nothing they did could be set beside the engine's.
+    ``read_since`` gives, for each arr read, the time from which its history was read whole
+    (later than ``since`` when the window held too many grabs); engine picks before it are left
+    out too.
     ``counts`` cover the whole window, ``total`` the rows of *verdict* (all when not given).
     """
     from mediaman.domain.engine import shadow
@@ -69,7 +73,10 @@ def shadow_check(
     secret_key = request.app.state.config.secret_key
     since = now_utc() - timedelta(days=days)
     arrs: dict[str, ArrState] = {}
+    read_since: dict[str, str] = {}
     theirs: list[Any] = []
+    mine: list[Any] = []
+    decided = shadow.engine_picks(conn, since)
     for name, kind in _ARRS:
         build = build_sonarr_from_db if kind == "tv" else build_radarr_from_db
         try:
@@ -77,13 +84,15 @@ def shadow_check(
             if client is None:
                 arrs[name] = "not_set_up"
                 continue
-            theirs += shadow.arr_picks(client, kind, since)
-            arrs[name] = "ok"
+            picks, complete = shadow.arr_picks(client, kind, since)
         except (ArrError, SafeHTTPError, requests.RequestException, ValueError, ConfigDecryptError):
             logger.warning("the engine check could not read the %s history", name, exc_info=True)
             arrs[name] = "unreachable"
-    read = {kind for name, kind in _ARRS if arrs[name] == "ok"}
-    mine = [p for p in shadow.engine_picks(conn, since) if p.kind in read]
+            continue
+        arrs[name] = "ok"
+        read_since[name] = complete.isoformat()
+        theirs += picks
+        mine += [p for p in decided if p.kind == kind and datetime.fromisoformat(p.at) >= complete]
     rows = shadow.compare(mine, theirs)
     shown = [r for r in rows if verdict is None or r.verdict == verdict]
     start = (page - 1) * per_page
@@ -92,6 +101,7 @@ def shadow_check(
             "days": days,
             "since": since.isoformat(),
             "arrs": arrs,
+            "read_since": read_since,
             "counts": shadow.counts(rows),
             "total": len(shown),
             "page": page,

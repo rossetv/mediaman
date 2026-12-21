@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from mediaman.domain.engine import shadow
 from mediaman.domain.engine.shadow import Pick, arr_picks, compare, counts
 
 SINCE = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -138,7 +139,7 @@ def _sonarr_row(episode, *, download="abc", date=AT, title="Show.S01.1080p.WEB-D
 
 def test_sonarr_rows_of_one_grab_become_one_pick_with_every_episode():
     arr = _Arr([_sonarr_row(1), _sonarr_row(2)])
-    (pick,) = arr_picks(arr, "tv", SINCE)
+    (pick,), complete = arr_picks(arr, "tv", SINCE)
     assert pick.episodes == {(1, 1), (1, 2)}
     assert (pick.outside_id, pick.quality, pick.release_group, pick.size_bytes) == (
         100,
@@ -147,6 +148,7 @@ def test_sonarr_rows_of_one_grab_become_one_pick_with_every_episode():
         123456,
     )
     assert "eventType=1" in arr.asked[0]
+    assert complete == SINCE
 
 
 def test_reading_stops_at_the_edge_of_the_window():
@@ -156,7 +158,7 @@ def test_reading_stops_at_the_edge_of_the_window():
         [_sonarr_row(3, download="older", date=old)],
         total=500,
     )
-    picks = arr_picks(arr, "tv", SINCE)
+    picks, _ = arr_picks(arr, "tv", SINCE)
     assert [p.episodes for p in picks] == [{(1, 1)}]
     assert len(arr.asked) == 1
 
@@ -171,5 +173,28 @@ def test_a_radarr_grab_is_read_by_its_tmdb_id():
         "data": {"releaseGroup": "GRP"},
         "movie": {"title": "Film", "year": 2020, "tmdbId": 500},
     }
-    (pick,) = arr_picks(_Arr([row]), "movie", SINCE)
+    (pick,), _ = arr_picks(_Arr([row]), "movie", SINCE)
     assert compare([_movie("Film.2020.1080p.BluRay-GRP")], [pick])[0].verdict == "agree"
+
+
+def test_a_window_with_more_grabs_than_are_read_says_from_when_it_is_whole(monkeypatch):
+    monkeypatch.setattr(shadow, "MAX_PAGES", 1)
+    late, early = "2026-03-05T12:00:00+00:00", "2026-03-03T12:00:00+00:00"
+    arr = _Arr(
+        [_sonarr_row(1, download="a", date=late), _sonarr_row(2, download="b", date=early)],
+        total=500,
+    )
+    _, complete = arr_picks(arr, "tv", SINCE)
+    assert complete == datetime.fromisoformat(early)
+
+
+def test_a_sonarr_remux_is_named_as_the_engine_names_it():
+    row = _sonarr_row(1, title="Show.S01E01.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-GRP")
+    row["quality"] = {"quality": {"name": "Bluray-1080p Remux"}}
+    (pick,), _ = arr_picks(_Arr([row]), "tv", SINCE)
+    assert pick.quality == "Remux-1080p"
+
+
+def test_a_show_the_engine_knows_no_tvdb_id_for_is_matched_by_name():
+    rows = compare([_pick("S01E01-GRP", outside_id=None)], [_pick("Other.S01E01-GRP")])
+    assert [r.verdict for r in rows] == ["agree"]
