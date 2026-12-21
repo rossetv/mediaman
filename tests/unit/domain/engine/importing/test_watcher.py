@@ -22,7 +22,7 @@ from mediaman.domain.engine.importing import watcher
 from mediaman.domain.engine.importing.run import ImportResult, Result
 from mediaman.domain.engine.importing.select import Left, Reason
 from mediaman.domain.engine.importing.watcher import Watcher
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 NOW = datetime.fromtimestamp(START, UTC).isoformat()
@@ -109,9 +109,9 @@ def make(conn, lib, client, imports):
     mapper = PathMapper([("/downloads", str(root))])
     clock = [START]
 
-    def build(client_for=None):
+    def build(client_for=None, **kw):
         w = Watcher(lambda: conn, client_for or (lambda: client), mapper, imports,
-                    clock=lambda: clock[0])  # fmt: skip
+                    clock=lambda: clock[0], **kw)  # fmt: skip
         w.clock = clock
         return w
 
@@ -285,13 +285,88 @@ def test_a_job_with_files_left_for_a_person_keeps_its_folder_and_history(
     assert folder.exists() and client.removed == []
 
 
-@pytest.mark.parametrize("outcome", [Result.HELD, Result.FAILED, Result.STOPPED])
+@pytest.mark.parametrize("outcome", [Result.HELD, Result.FAILED])
 def test_an_import_that_did_not_finish_removes_nothing(conn, lib, client, imports, make, outcome):
     _, folder = lib
     w = _handed_over(conn, client, imports, make)
     imports.futures[0].set_result(ImportResult(outcome, 1))
     w.poll()
     assert folder.exists() and client.removed == []
+
+
+def test_an_import_stopped_for_an_eviction_loses_its_folder_and_its_history_entry(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    imports.futures[0].set_result(ImportResult(Result.STOPPED, 1))
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def _evict(conn, gid):
+    wanted.mark_evicted(conn, "movie", state.get_grab(conn, gid)["title_id"], None, NOW)
+
+
+def test_an_evicted_titles_download_is_removed_from_the_client_and_its_grab_cancelled(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    _evict(conn, gid)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make().poll()
+    assert _state(conn, gid) == "cancelled"
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_send_that_lands_after_the_title_was_evicted_is_removed_not_imported(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    gid = _grab(conn)
+    _evict(conn, gid)
+    client.finished = [_done()]
+    w = make()
+    w.clock[0] += watcher.SENDING_GRACE
+    w.poll()
+    assert _state(conn, gid) == "cancelled"
+    assert imports.calls == [] and not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_grab_left_importing_with_no_step_by_a_crash_is_handed_over_again(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    state.set_grab_state(conn, gid, "importing", NOW)
+    client.finished = [_done()]
+    make().poll()
+    assert len(imports.calls) == 1
+
+
+def test_tidying_runs_on_the_first_round_and_then_only_after_its_interval(conn, make):
+    calls = []
+    w = make(tidy=lambda: calls.append(w.clock[0]))
+    w.poll()
+    w.clock[0] += watcher.TIDY_SECONDS - 1
+    w.poll()
+    w.clock[0] += 1
+    w.poll()
+    assert calls == [START, START + watcher.TIDY_SECONDS]
+
+
+def test_tidying_that_raises_does_not_stop_the_round(conn, client, imports, make):
+    def broken():
+        raise OSError("disk gone")
+
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make(tidy=broken).poll()
+    assert _state(conn, gid) == "downloading"
 
 
 def test_an_import_that_raised_removes_nothing_and_does_not_stop_the_round(

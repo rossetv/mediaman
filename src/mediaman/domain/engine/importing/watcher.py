@@ -4,11 +4,15 @@ Each round reads the client's queue and history, matches a job to its grab by th
 id it was added with, and moves the grab forward: queued, downloading, completed. A finished
 job goes to the injected import callable, and once its import is recorded and nothing was
 left for a person to look at, the folder and the client's history entry are removed. A failed
-download only marks its grab failed: retrying and blocklisting are decided elsewhere.
+download only marks its grab failed: retrying and blocklisting are decided elsewhere. The job
+of a title evicted meanwhile, a send that landed after the eviction among them, is removed
+with its folder and its grab cancelled, and so is the job of an import an eviction stopped.
 
 Rounds come every few seconds while a grab is on its way and every half minute or so when
 none is; wake() brings the next one at once. An import that keeps failing is handed over
-again after a longer wait each time. Nothing runs until start() is called.
+again after a longer wait each time. The injected tidy callable (what a crash left behind,
+and old files whose delete waited) runs on the first round and then every hour or so.
+Nothing runs until start() is called.
 """
 
 from __future__ import annotations
@@ -30,7 +34,8 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import cleanup
-from mediaman.domain.engine.importing.run import ImportResult
+from mediaman.domain.engine.importing.run import ImportResult, Result
+from mediaman.domain.engine.library import store
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -45,6 +50,8 @@ SENDING_GRACE = 120.0
 #: Wait before a failed import is handed over again, doubled by each further failure, up to a cap.
 RETRY_SECONDS = 5.0
 MAX_RETRY_SECONDS = 600.0
+#: Seconds between two runs of the tidy callable.
+TIDY_SECONDS = 3600.0
 
 # The grabs a round looks at, and the ones among them the client still has work on.
 _WATCHED = ("sending", "queued", "downloading", "completed", "importing")
@@ -65,15 +72,19 @@ class Watcher:
         mapper: PathMapper,
         hand_over: HandOver,
         *,
+        tidy: Callable[[], object] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         """*connect* gives the calling thread's connection; *client_for* the download client,
         or None when none is set up; *mapper* turns a path as the client sees it into one
-        here; *hand_over* queues an import and returns its future."""
+        here; *hand_over* queues an import and returns its future; *tidy* sweeps what a
+        crash left and hands over again the imports whose old files wait to be deleted."""
         self._connect = connect
         self._client_for = client_for
         self._mapper = mapper
         self._hand_over = hand_over
+        self._tidy = tidy
+        self._next_tidy: float | None = None
         self._clock = clock
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
@@ -86,6 +97,7 @@ class Watcher:
     def poll(self) -> bool:
         """Run one round. True when the next should come soon: a grab is on its way, or an
         import is still to be cleaned up after."""
+        self._run_tidy()
         conn = self._connect()
         marks = ", ".join("?" for _ in _WATCHED)
         grabs = conn.execute(
@@ -102,9 +114,13 @@ class Watcher:
             else:
                 queue, history = found
                 for grab in grabs:
-                    if self._due(grab):
+                    if not self._due(grab):
+                        continue
+                    if grab["state"] in _BUSY and self._evicted(conn, grab):
+                        after = self._drop(conn, grab, queue, history)
+                    else:
                         after = self._follow(conn, grab, queue, history)
-                        busy += after in _BUSY
+                    busy += after in _BUSY
         self._reap()
         return busy > 0 or bool(self._pending)
 
@@ -135,6 +151,16 @@ class Watcher:
             except Exception:
                 logger.exception("download watcher round failed")
             self._wake.wait(ACTIVE_SECONDS if active else IDLE_SECONDS)
+
+    def _run_tidy(self) -> None:
+        now = self._clock()
+        if self._tidy is None or (self._next_tidy is not None and now < self._next_tidy):
+            return
+        self._next_tidy = now + TIDY_SECONDS
+        try:
+            self._tidy()
+        except Exception:
+            logger.exception("tidying after imports failed")
 
     # --- reading the client ---------------------------------------------------
 
@@ -189,6 +215,38 @@ class Watcher:
         after = self._move(conn, grab, "completed", client_job_id=job.client_id)
         if after in ("completed", "importing") and self._may_import(grab["tracking_id"]):
             return self._import(conn, grab, job, after)
+        return after
+
+    def _evicted(self, conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
+        if grab["tracking_id"] in self._pending:
+            return False
+        items = conn.execute(
+            "SELECT episode_id, movie_id FROM engine_grab_items WHERE grab_id = ?", (grab["id"],)
+        ).fetchall()
+        episodes = [i["episode_id"] for i in items if i["episode_id"] is not None]
+        movie = next((i["movie_id"] for i in items if i["movie_id"] is not None), None)
+        return store.is_evicted(conn, episode_ids=episodes, movie_id=movie)
+
+    def _drop(
+        self,
+        conn: sqlite3.Connection,
+        grab: sqlite3.Row,
+        queue: dict[str, DownloadJob],
+        history: dict[str, DownloadJob],
+    ) -> str:
+        """Cancel the grab of an evicted title, then remove its job from the client with the
+        job's folder. A grab still being sent is left until the client has its job."""
+        job = history.get(grab["tracking_id"]) or queue.get(grab["tracking_id"])
+        if job is None and grab["state"] == "sending":
+            return "sending"
+        after = str(grab["state"])
+        if "cancelled" not in state.GRAB_TRANSITIONS[after]:
+            # A grab being sent is cancelled by way of a hold.
+            after = self._move(conn, grab, "held", error="the title was evicted")
+        if after != "cancelled":
+            after = self._move(conn, grab, "cancelled", error="the title was evicted")
+        if after == "cancelled" and job is not None:
+            self._remove(job, "an evicted title's download")
         return after
 
     def _may_import(self, tracking: str) -> bool:
@@ -262,12 +320,14 @@ class Watcher:
                 )
                 continue
             self._failed.pop(tracking, None)
-            if future.result().folder_removable:
-                self._clean(job)
+            result = future.result()
+            if result.folder_removable:
+                self._remove(job, "an imported download")
+            elif result.result is Result.STOPPED:
+                self._remove(job, "a stopped import")
 
-    def _clean(self, job: DownloadJob) -> None:
-        """Remove the job's folder, then its history entry, and the entry only once the folder
-        is gone: while it is not, the entry is what says where the job was."""
+    def _remove(self, job: DownloadJob, what: str) -> None:
+        """Remove the job from the client with its folder, by cleanup.remove_job."""
         client = self._client_for()
         if client is None:
             return
@@ -276,19 +336,9 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download categories not read: %s", exc)
             return
-        if root is None or job.output_path is None:
-            logger.warning("the folder of an imported download was not removed: no category folder")
-            return
-        folder = cleanup.remove_job_folder(job.output_path, category_root=root, mapper=self._mapper)
-        if folder.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
-            logger.warning(
-                "the folder of an imported download was kept, and so was its history entry: %s",
-                folder.detail,
-            )
-            return
-        done = cleanup.remove_history(client, job, recorded=True)
-        if done.outcome is cleanup.Outcome.FAILED:
-            logger.warning("the history entry of an imported download was kept: %s", done.detail)
+        done = cleanup.remove_job(client, job, category_root=root, mapper=self._mapper)
+        if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+            logger.warning("the job of %s was kept: %s", what, done.detail)
 
 
 def _by_tracking(jobs: list[DownloadJob]) -> dict[str, DownloadJob]:

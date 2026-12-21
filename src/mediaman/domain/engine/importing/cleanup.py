@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import stat
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -71,6 +72,50 @@ def remove_history(client: DownloadClient, job: DownloadJob, *, recorded: bool) 
     except DownloadClientError as exc:
         return Cleaned(Outcome.FAILED, str(exc))
     return Cleaned(Outcome.REMOVED)
+
+
+def remove_job(
+    client: DownloadClient, job: DownloadJob, *, category_root: str | None, mapper: PathMapper
+) -> Cleaned:
+    """Remove a job nobody wants any more from the client, with its folder: a finished job's
+    folder first, by remove_job_folder's guards, and its history entry only once the folder
+    is gone, since the entry says where the folder was. *category_root* is the category's
+    DestDir, None when the client did not give one."""
+    if job.in_history and job.output_path is not None:
+        if category_root is None:
+            return Cleaned(Outcome.REFUSED, f"the client gives no folder for {job.category}")
+        folder = remove_job_folder(job.output_path, category_root=category_root, mapper=mapper)
+        if folder.outcome not in (Outcome.REMOVED, Outcome.ALREADY_GONE):
+            return folder
+    return remove_history(client, job, recorded=True)
+
+
+def remove_jobs(
+    client: DownloadClient, tracking_ids: Iterable[str], *, mapper: PathMapper
+) -> dict[str, Cleaned]:
+    """Remove the client's jobs with these tracking ids, each by remove_job. A job the
+    client does not list is not there to remove; a client that does not answer fails
+    them all."""
+    wanted = set(tracking_ids)
+    if not wanted:
+        return {}
+    try:
+        # The queue first: a job that finishes between the two reads is then in the history.
+        jobs = client.queue() + client.history()
+        roots = {c.name: c.dest_dir for c in client.categories()}
+    except DownloadClientError as exc:
+        return dict.fromkeys(wanted, Cleaned(Outcome.FAILED, str(exc)))
+    found = {j.tracking_id: j for j in jobs if j.tracking_id in wanted}
+    done = {}
+    for tracking in wanted:
+        job = found.get(tracking)
+        if job is None:
+            done[tracking] = Cleaned(Outcome.ALREADY_GONE)
+        else:
+            done[tracking] = remove_job(
+                client, job, category_root=roots.get(job.category), mapper=mapper
+            )
+    return done
 
 
 def remove_failed_folder(

@@ -160,7 +160,6 @@ def _episode_title(titles: Sequence[str | None]) -> tuple[str, bool]:
 
 def episode_target(
     series_title: str,
-    year: int | None,
     episodes: Sequence[NamedEpisode],
     quality: Quality,
     revision: Revision,
@@ -171,7 +170,6 @@ def episode_target(
 ) -> Target:
     """Where a file holding ``episodes`` (one season, in order) goes.
 
-    ``year`` is not used: the formats leave the year out of series and episode names.
     ``folder`` is the series' folder when it already has one, and ``season_folder`` the name its
     season's files already sit in; both are kept as they are.
     """
@@ -191,16 +189,12 @@ def episode_target(
 def movie_target(
     title: str,
     year: int | None,
-    quality: Quality,
-    revision: Revision,
     extension: str,
     *,
     folder: str | None = None,
 ) -> Target:
-    """Where a movie's file goes; ``folder`` is its folder when it already has one.
-
-    ``quality`` and ``revision`` are not used: a movie's file name holds only title and year.
-    """
+    """Where a movie's file goes, named by title and year; ``folder`` is its folder when it
+    already has one."""
     ext = _extension(extension)
     movie_dir = _kept(folder) if folder else movie_folder(title, year)
     name, shown = _title_year(title, year)

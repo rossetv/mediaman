@@ -36,15 +36,17 @@ import posixpath
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
-from mediaman.domain.engine.importing import naming
-from mediaman.domain.engine.importing.sample import DEFAULT_RUNTIME_MIN, RuntimeReader, read_runtime
+from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import cleanup, naming
+from mediaman.domain.engine.importing.sample import RuntimeReader, read_runtime
 from mediaman.domain.engine.importing.select import (
     GrabMatch,
     JobTooLarge,
@@ -80,6 +82,9 @@ logger = logging.getLogger(__name__)
 
 #: The name an old file is moved aside to while a new file of the same name takes its place.
 ASIDE_PREFIX = ".mediaman-old-"
+#: The file that says a root folder is the library disk itself, so it counts as mounted
+#: while it holds nothing else yet.
+ROOT_MARKER = ".mediaman-root"
 
 _GRAB_QUALITY = (
     "quality_source",
@@ -149,13 +154,63 @@ class _Title:
 
 def _mounted(root: str) -> bool:
     """A media mount that dropped leaves its mount point missing or empty. What mediaman
-    makes itself (all named ``.mediaman-...``) does not count: the download client can
-    recreate the incoming folder on the boot disk under a mount point left empty."""
+    makes itself (all named ``.mediaman-...``) does not count, but for the marker mediaman
+    writes into a root it has seen mounted: the download client can recreate the incoming
+    folder on the boot disk under a mount point left empty."""
     try:
-        with os.scandir(root) as entries:
-            return any(not entry.name.startswith(".mediaman-") for entry in entries)
+        if os.path.isfile(posixpath.join(root, ROOT_MARKER)):
+            return True
+        return _has_content(root)
     except OSError:
         return False
+
+
+def _has_content(root: str) -> bool:
+    with os.scandir(root) as entries:
+        return any(not entry.name.startswith(".mediaman-") for entry in entries)
+
+
+def mark_root(root: str) -> bool:
+    """Write the marker into a root folder a person has just added, so that it counts as
+    mounted while it is still empty. A root that is missing, or that holds nothing but
+    mediaman's own folders (what an unmounted disk looks like), is not marked. Returns
+    whether the root is marked."""
+    try:
+        with os.scandir(root) as entries:
+            names = [entry.name for entry in entries]
+    except OSError:
+        return False
+    if ROOT_MARKER in names:
+        return True
+    if names and all(name.startswith(".mediaman-") for name in names):
+        return False
+    return _write_marker(root)
+
+
+def _write_marker(root: str) -> bool:
+    try:
+        fd = os.open(
+            posixpath.join(root, ROOT_MARKER),
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o644,
+        )
+    except FileExistsError:
+        return True
+    except OSError as exc:
+        logger.warning("the marker of the root folder %s was not written: %s", root, exc)
+        return False
+    os.close(fd)
+    return True
+
+
+def _mark_seen(root: str) -> None:
+    """Mark a root seen holding real content, so it still counts as mounted if emptied."""
+    try:
+        marked = os.path.isfile(posixpath.join(root, ROOT_MARKER))
+        if not marked and _has_content(root):
+            _write_marker(root)
+    except OSError as exc:
+        logger.warning("the root folder %s was not marked: %s", root, exc)
 
 
 def aside_path(target: str) -> str:
@@ -164,19 +219,47 @@ def aside_path(target: str) -> str:
     return posixpath.join(posixpath.dirname(target), f"{ASIDE_PREFIX}{digest}")
 
 
-def stop_for_eviction(conn: sqlite3.Connection, grab_ids: Sequence[int], now: str) -> list[int]:
-    """Cancel the grabs an eviction returned (mark_evicted's list), so nothing more of the
-    evicted title is downloaded. A grab being sent or imported cannot be cancelled from
-    outside: its own code stops at its next eviction check. Returns those grabs' ids."""
+def stop_for_eviction(
+    conn: sqlite3.Connection,
+    grab_ids: Sequence[int],
+    now: str,
+    *,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> list[int]:
+    """Cancel the grabs an eviction returned (mark_evicted's list), and remove their jobs
+    and job folders from the download client, so nothing more of the evicted title is
+    downloaded or left on disk. *client* is None when none is set up.
+
+    A grab being sent or imported cannot be cancelled from outside, and its files are not
+    touched: an import stops at its next eviction check, and the watcher removes the job of
+    a grab being sent once its send lands. Returns those grabs' ids."""
     left: list[int] = []
+    cancelled: list[str] = []
     for grab_id in grab_ids:
         row = state.get_grab(conn, grab_id)
-        if row is None:
+        if row is None or "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
+            if row is not None and row["state"] in ("sending", "importing"):
+                left.append(grab_id)
             continue
-        if row["state"] in ("sending", "importing"):
-            left.append(grab_id)
-        elif "cancelled" in state.GRAB_TRANSITIONS[row["state"]]:
+        try:
+            # The row first: once cancelled, no import can start on the folder removed below.
             state.set_grab_state(conn, grab_id, "cancelled", now, error="the title was evicted")
+        except ValueError:
+            # An import took the grab since it was read.
+            left.append(grab_id)
+            continue
+        if any(step["step"] in _OPEN for step in _steps(conn, grab_id)):
+            # A file it placed and did not record goes back to the folder when it resumes.
+            logger.info("the job of evicted grab %s is kept until its import stops", grab_id)
+        else:
+            cancelled.append(row["tracking_id"])
+    if client is not None:
+        for tracking, done in cleanup.remove_jobs(client, cancelled, mapper=mapper).items():
+            if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+                logger.warning(
+                    "the job of an evicted title was kept (%s): %s", tracking, done.detail
+                )
     return left
 
 
@@ -190,7 +273,7 @@ class Importer:
         *,
         request_scan: Callable[[str], Any] | None = None,
         clock: Callable[[], str] = now_iso,
-        runtime_min: int = DEFAULT_RUNTIME_MIN,
+        runtime_min: int | None = None,
         read: RuntimeReader = read_runtime,
         move: Move = transfer,
         delete: Delete = delete_tracked_files,
@@ -264,6 +347,55 @@ class Importer:
         )
         return [(int(r[0]), str(r[1])) for r in rows]
 
+    def sweep_leftovers(self) -> None:
+        """Tidy what a crash left in the folders imports wrote to: copy temp files older than
+        cleanup.MIN_TEMP_AGE, and old files moved aside whose import no longer runs. Such an
+        old file goes back to its name while it is still current, and is deleted otherwise."""
+        conn = self._connect()
+        now = datetime.fromisoformat(self._clock()).timestamp()
+        targets = conn.execute(
+            "SELECT DISTINCT target_path FROM engine_import_steps WHERE target_path IS NOT NULL"
+        ).fetchall()
+        for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
+            try:
+                cleanup.sweep_temp(folder, now, cleanup.MIN_TEMP_AGE)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.warning("temp files in %s not swept: %s", folder, exc)
+        asides = conn.execute(
+            "SELECT DISTINCT temp_path FROM engine_import_steps WHERE temp_path IS NOT NULL"
+        ).fetchall()
+        for (aside,) in asides:
+            if os.path.lexists(aside):
+                self._settle_aside(conn, aside)
+
+    def _settle_aside(self, conn: sqlite3.Connection, aside: str) -> None:
+        steps = conn.execute(
+            "SELECT s.*, g.tracking_id FROM engine_import_steps s"
+            " JOIN engine_grabs g ON g.id = s.grab_id WHERE s.temp_path = ? ORDER BY s.id DESC",
+            (aside,),
+        ).fetchall()
+        if any(step["step"] in _OPEN for step in steps):
+            return
+        step = steps[0]
+        grab = find_grab(conn, _tracking(step["tracking_id"]))
+        title = None if grab is None else _title(conn, grab)
+        if grab is None or title is None or not _mounted(title.root):
+            return
+        old_id, target = step["old_file_id"], step["target_path"]
+        if old_id is None or not _still_current(conn, grab.kind, old_id):
+            self._delete_aside(conn, grab, aside)
+            return
+        try:
+            # rename replaces silently, so the name is checked just before.
+            if os.path.lexists(target):
+                logger.warning("old file %s kept aside: another file is at %s", aside, target)
+            else:
+                os.rename(aside, target)
+        except OSError as exc:
+            logger.warning("could not put the old file %s back at %s: %s", aside, target, exc)
+
     # --- planning -------------------------------------------------------------
 
     def _plan(self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str) -> tuple[Left, ...]:
@@ -305,6 +437,7 @@ class Importer:
             raise _Hold("the title has no root folder to import into")
         if not _mounted(title.root):
             raise _Hold(f"the root folder {title.root} is not mounted")
+        _mark_seen(title.root)
         ids = [c.episode_ids for c in chosen] if grab.kind == "tv" else []
         if store.is_evicted(conn, episode_ids=[e for i in ids for e in i], movie_id=grab.movie_id):
             raise _Stop("the title was evicted")
@@ -340,14 +473,7 @@ class Importer:
         row = title.row
         folder = row["path"]
         if title.kind == "movie":
-            return naming.movie_target(
-                row["title"],
-                row["year"],
-                parsed.quality,
-                parsed.revision,
-                file.path.suffix,
-                folder=folder,
-            )
+            return naming.movie_target(row["title"], row["year"], file.path.suffix, folder=folder)
         episodes = [store.get_episode(conn, e) for e in episode_ids]
         named = [
             naming.NamedEpisode(e["season_number"], e["episode_number"], e["title"])
@@ -357,7 +483,6 @@ class Importer:
         named.sort(key=lambda e: (e.season, e.number))
         return naming.episode_target(
             row["title"],
-            row["year"],
             named,
             parsed.quality,
             parsed.revision,

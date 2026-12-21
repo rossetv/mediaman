@@ -25,8 +25,6 @@ logger = logging.getLogger(__name__)
 #: Reads a video file's runtime in seconds; None when it cannot be read.
 RuntimeReader = Callable[[Path], float | None]
 
-#: Minutes taken for an episode or movie whose runtime is not known.
-DEFAULT_RUNTIME_MIN = 45
 _TIMEOUT_S = 60.0
 # Its own line, so a file name or a title tag holding "Duration:" is never read as it.
 _DURATION = re.compile(rb"^[ \t]*Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)", re.MULTILINE)
