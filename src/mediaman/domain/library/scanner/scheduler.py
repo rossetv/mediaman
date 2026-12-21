@@ -152,6 +152,10 @@ def _add_library_sync_job(
     )
 
 
+#: The executor of the jobs that run every minute; see ``start_scheduler``.
+_FAST_EXECUTOR = "fast"
+
+
 def _minutely_from(offset: timedelta) -> IntervalTrigger:
     from apscheduler.triggers.interval import IntervalTrigger
 
@@ -164,6 +168,7 @@ def _add_eviction_job(scheduler: BackgroundScheduler, evict_fn: Callable[[], Non
         evict_fn,
         trigger=_minutely_from(_EVICTION_OFFSET),
         id="eviction",
+        executor=_FAST_EXECUTOR,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -401,6 +406,7 @@ def _register_maintenance_jobs(
         ),
         _minutely_from(_TITLE_FILL_OFFSET),
         id="fill_title_meta",
+        executor=_FAST_EXECUTOR,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -440,6 +446,7 @@ def _register_maintenance_jobs(
         lambda: _sample_activity(secret_key),
         IntervalTrigger(seconds=sample_every()),
         id="activity_sample",
+        executor=_FAST_EXECUTOR,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
@@ -559,9 +566,13 @@ def start_scheduler(
             logger.debug("start_scheduler: scheduler already running, skipping duplicate start")
             return _scheduler
         # Four workers: jobs mostly run one at a time (max_instances is 1-2 each), so the default
-        # ten would only sit as idle threads.
+        # ten would only sit as idle threads. The jobs that run every minute have two of their own,
+        # so a long scan or sync cannot hold them back.
         _scheduler = BackgroundScheduler(
-            executors={"default": {"type": "threadpool", "max_workers": 4}}
+            executors={
+                "default": {"type": "threadpool", "max_workers": 4},
+                _FAST_EXECUTOR: {"type": "threadpool", "max_workers": 2},
+            }
         )
         _register_scan_jobs(
             _scheduler,

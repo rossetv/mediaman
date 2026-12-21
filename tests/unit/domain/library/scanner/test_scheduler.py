@@ -572,6 +572,20 @@ def test_the_evictor_runs_every_minute_one_pass_at_a_time(mock_cls):
     assert job.kwargs["misfire_grace_time"] <= 60
 
 
+def test_the_jobs_that_run_every_minute_have_an_executor_the_long_jobs_cannot_fill():
+    scheduler = start_scheduler(scan_fn=lambda: None, secret_key="test", evict_fn=lambda: None)
+
+    executors = {job.id: job.executor for job in scheduler.get_jobs()}
+
+    assert {i for i, name in executors.items() if name == "fast"} == {
+        "eviction",
+        "activity_sample",
+        "fill_title_meta",
+    }
+    assert scheduler._lookup_executor("fast")._pool._max_workers == 2
+    assert scheduler._lookup_executor("default")._pool._max_workers == 4
+
+
 @patch("apscheduler.schedulers.background.BackgroundScheduler")
 def test_sync_eviction_and_the_title_fill_do_not_start_in_the_same_second(mock_cls):
     mock_instance = MagicMock()
