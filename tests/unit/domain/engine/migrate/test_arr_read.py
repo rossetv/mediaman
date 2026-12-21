@@ -224,6 +224,30 @@ class TestArrReader:
         assert len(reader.blocklist()) == 5
         assert [p["page"] for _, p in session.calls] == [1, 2, 3]
 
+    def test_each_blocklist_page_is_cut_down_before_the_next_is_asked_for(self, fake, monkeypatch):
+        monkeypatch.setattr(arr_read, "_PAGE_SIZE", 1)
+        url = f"{BASE}/api/v3/blocklist"
+        pages = [
+            {"sourceTitle": f"Example.Show.S01E0{n}-GRP", "seriesId": 1, "huge": "x" * 1000}
+            for n in (1, 2)
+        ]
+        answers = [FakeResponse(body={"records": [p]}) for p in pages]
+        reader, session = fake({url: [*answers, FakeResponse(body={"records": []})]})
+        seen: list[dict] = []
+        real = arr_read.slim_blocklist_entry
+
+        def slim(raw):
+            seen.append({"page_asked": len(session.calls)})
+            return real(raw)
+
+        monkeypatch.setattr(arr_read, "slim_blocklist_entry", slim)
+
+        entries = reader.blocklist()
+
+        assert [s["page_asked"] for s in seen] == [1, 2]
+        assert all("huge" not in e for e in entries)
+        assert [e["sourceTitle"] for e in entries] == [p["sourceTitle"] for p in pages]
+
     def test_a_build_without_a_blocklist_gives_an_empty_one_and_a_note(self, fake):
         reader, _ = fake({f"{BASE}/api/v3/blocklist": [FakeResponse(404)]})
 

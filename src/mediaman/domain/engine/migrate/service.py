@@ -42,7 +42,6 @@ from mediaman.domain.engine.migrate.arr_read import (
     ArrReadError,
     MovieFilesByMovie,
     PerSeries,
-    slim_blocklist_entry,
     slim_movie,
     slim_series,
 )
@@ -176,7 +175,7 @@ def read_arrs(
     for app, reader in (("sonarr", sonarr), ("radarr", radarr)):
         if reader is None:
             continue
-        data[f"{app}_blocklist"] = [slim_blocklist_entry(e) for e in reader.blocklist()]
+        data[f"{app}_blocklist"] = reader.blocklist()
         data[f"{app}_profiles"] = reader.quality_profiles()
         data[f"{app}_rootfolders"] = reader.root_folders()
     if sonarr is not None:

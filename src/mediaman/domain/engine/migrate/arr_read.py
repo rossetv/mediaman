@@ -146,8 +146,13 @@ class ArrReader:
             raise ArrReadError(f"{self._label} {path}: expected a list")
         return data
 
-    def _paged(self, path: str) -> list[dict[str, Any]]:
+    def _paged(
+        self, path: str, keep: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Every record, each cut down by *keep* as its page arrives, so no more than one
+        page of whole records is ever held."""
         records: list[dict[str, Any]] = []
+        first: list[Any] = []
         for page in range(1, _MAX_PAGES + 1):
             try:
                 data = self._get(path, {"page": page, "pageSize": _PAGE_SIZE})
@@ -158,15 +163,18 @@ class ArrReader:
                 raise ArrReadError(str(exc)) from None
             if not isinstance(data, dict) or not isinstance(data.get("records"), list):
                 raise ArrReadError(f"{self._label} {path}: expected a page of records")
-            if page > 1 and data["records"][:1] == records[:1]:
+            batch = data["records"]
+            if page == 1:
+                first = batch[:1]
+            elif batch[:1] == first:
                 self.notes.append(
                     f"{self._label} {path} gave its first page again when asked for page {page};"
                     f" only the first {len(records)} records were read"
                 )
                 break
-            records.extend(data["records"])
+            records.extend(keep(r) for r in batch if isinstance(r, dict))
             # A short page is the last; a reported total is not relied on, as it can be missing.
-            if len(data["records"]) < _PAGE_SIZE:
+            if len(batch) < _PAGE_SIZE:
                 break
         return records
 
@@ -192,9 +200,10 @@ class ArrReader:
         return files
 
     def blocklist(self) -> list[dict[str, Any]]:
-        """The blocklist; empty, with a note, from an older build that has no such path."""
+        """The blocklist, each entry cut down to the fields the adopters read; empty, with a
+        note, from an older build that has no such path."""
         try:
-            return self._paged("blocklist")
+            return self._paged("blocklist", slim_blocklist_entry)
         except _NotFoundError:
             self.notes.append(
                 f"{self._label} has no blocklist to read (HTTP 404), so none was adopted"
