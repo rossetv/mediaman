@@ -22,6 +22,7 @@ from mediaman.domain.engine.importing.cleanup import (
     remove_job_folder,
     sweep_temp,
 )
+from tests.helpers.mountinfo import container_mounts
 
 ROOT = "/downloads/.mediaman-incoming/mm-tv"
 NOW = 1_900_000_000.0
@@ -58,6 +59,24 @@ def test_a_job_folder_inside_its_category_is_removed_with_its_files(lib, mapper)
     assert not (lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02").exists()
     assert (lib / ".mediaman-incoming" / "mm-tv").is_dir()
     assert _media(lib).exists()
+
+
+def test_a_job_folder_that_is_a_mount_of_another_disk_is_refused_though_the_device_id_is_one(
+    lib, mapper, tmp_path, monkeypatch
+):
+    container_mounts(
+        monkeypatch,
+        tmp_path,
+        "31 20 0:52 /Volumes/Disk2/Downloads "
+        "{base}/library/.mediaman-incoming/mm-tv/Some.Show.S01E02 rw - virtiofs share rw",
+    )
+
+    result = remove_job_folder(
+        "/downloads/.mediaman-incoming/mm-tv/Some.Show.S01E02", category_root=ROOT, mapper=mapper
+    )
+
+    assert result.outcome is Outcome.REFUSED
+    assert (lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02" / "sub").is_dir()
 
 
 @pytest.mark.parametrize(

@@ -25,6 +25,7 @@ from mediaman.platform.rate_limit.instances import (
 from mediaman.web.routes.settings import router
 from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
 from tests.helpers.factories import insert_settings
+from tests.helpers.mountinfo import container_mounts
 from tests.helpers.plexapi_errors import raised_by_plexapi
 
 
@@ -390,6 +391,31 @@ class TestDiskUsageAPI:
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
         monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
         _on_other_device(monkeypatch, root / "movies")
+        client = _client(app_factory, authed_client, conn)
+
+        resp = client.get(
+            "/api/settings/disk-usage",
+            params={"path": str(tmp_path), "files": [f"{root}/movies", f"{root}/tv"]},
+        )
+
+        assert resp.json()["deletable"] == {
+            f"{root}/movies": "other_disk",
+            f"{root}/tv": "yes",
+        }
+
+    def test_a_bind_mount_of_another_disk_inside_a_delete_root_is_told_apart(
+        self, app_factory, authed_client, conn, tmp_path, monkeypatch
+    ):
+        root = tmp_path / "library"
+        (root / "movies").mkdir(parents=True)
+        (root / "tv").mkdir()
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
+        monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(tmp_path))
+        container_mounts(
+            monkeypatch,
+            tmp_path,
+            "31 20 0:52 /Volumes/Disk2/Movies {base}/library/movies rw - virtiofs share rw",
+        )
         client = _client(app_factory, authed_client, conn)
 
         resp = client.get(

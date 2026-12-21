@@ -32,6 +32,7 @@ from mediaman.platform.storage._delete_roots import (
     _is_forbidden_root,
     _validate_delete_roots,
 )
+from mediaman.platform.storage.mounts import same_mount
 
 
 def path_within_delete_roots(path: str, allowed_roots: list[str]) -> bool:
@@ -77,7 +78,7 @@ def path_on_delete_root_device(path: str, allowed_roots: list[str]) -> bool:
         roots = _validate_delete_roots(allowed_roots)
         real = Path(path).parent.resolve() / Path(path).name
         pinned = _pinned_root(real, roots)
-        return os.lstat(real).st_dev == os.stat(pinned).st_dev
+        return same_mount(str(real), str(pinned))
     except (DeletionRefused, OSError, ValueError):
         return True
 
@@ -386,7 +387,11 @@ def _require_root_device(real: Path, lst: os.stat_result, pinned: Path) -> None:
         raise DeletionRefused(
             f"Refusing to delete '{real}' — allowed root '{pinned}' no longer exists."
         ) from exc
-    if lst.st_dev != root_dev:
+    try:
+        same = lst.st_dev == root_dev and same_mount(str(real), str(pinned))
+    except OSError:
+        same = False
+    if not same:
         raise DeletionRefused(
             f"Refusing to delete '{real}' — different device from allowed root '{pinned}'."
         )
@@ -505,7 +510,7 @@ def _remove_bare_folder(folder: Path, roots: list[Path]) -> bool:
     except OSError:
         return False
     try:
-        if os.fstat(fd).st_dev != root_dev:
+        if os.fstat(fd).st_dev != root_dev or not same_mount(str(folder), str(pinned)):
             return False
         dressing: list[str] = []
         with os.scandir(fd) as entries:

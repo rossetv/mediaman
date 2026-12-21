@@ -62,6 +62,7 @@ from mediaman.platform.storage import (
 )
 from mediaman.platform.storage._delete_roots import DeletionRefused, _validate_delete_roots
 from mediaman.platform.storage.disk_reads import DiskReads, settings_disk_reads
+from mediaman.platform.storage.mounts import same_mount
 from mediaman.shared.audit import security_event
 from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
 from mediaman.shared.time import now_iso
@@ -765,7 +766,7 @@ def _folder_on_root_device(folder: str, roots: list[str]) -> bool:
             ),
             key=lambda root: len(root.parts),
         )
-        return pinned == real or os.lstat(real).st_dev == os.stat(pinned).st_dev
+        return pinned == real or same_mount(str(real), str(pinned))
     except (DeletionRefused, OSError, ValueError):
         return True
 

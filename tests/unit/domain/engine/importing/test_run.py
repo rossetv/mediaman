@@ -18,7 +18,6 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.importing.run import (
     ROOT_MARKER,
     Importer,
@@ -30,6 +29,7 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
+from mediaman.platform.storage import mounts as mount_table
 
 NOW = "2026-01-01T12:00:00+00:00"
 RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -507,8 +507,8 @@ def test_a_short_file_of_a_title_whose_runtime_is_not_known_is_imported(conn, li
 
 def _mount_table(monkeypatch, *points):
     """The mount table lists *points*, each its own mount."""
-    mounts = [disks._Mount(os.path.realpath(p), "0:1", "disk", "/") for p in points]
-    monkeypatch.setattr(disks, "_mounts", lambda: mounts)
+    table = [mount_table._Mount(os.path.realpath(p), "0:1", "disk", "/") for p in points]
+    monkeypatch.setattr(mount_table, "_mounts", lambda: table)
 
 
 def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_path, monkeypatch):

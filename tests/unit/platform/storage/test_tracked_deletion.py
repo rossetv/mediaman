@@ -9,8 +9,13 @@ import pytest
 from mediaman.platform.storage import (
     DeletionRefused,
     delete_tracked_files,
+    path_on_delete_root_device,
     remove_empty_folders,
 )
+from tests.helpers.mountinfo import container_mounts
+
+#: A bind mount of another host folder inside the root; it reports the root's device id.
+_OTHER_MOUNT = "31 20 0:52 /Volumes/Disk2/Movies {base}/tv/Movies rw - virtiofs share rw"
 
 
 def _write(path, size=10):
@@ -443,3 +448,37 @@ def test_a_boundary_that_is_not_below_a_root_removes_only_the_files_own_folder(t
 
     assert removed_folders == [str(root / "Show" / "Season 01")]
     assert (root / "Show" / "fanart.jpg").exists()
+
+
+def test_a_tracked_file_in_a_bind_mount_inside_the_root_is_refused_though_the_device_id_is_one(
+    tmp_path, monkeypatch
+):
+    base = container_mounts(monkeypatch, tmp_path, _OTHER_MOUNT)
+    root = tmp_path / "tv"
+    first = _write(root / "Show" / "e01.mkv")
+    mounted = _write(root / "Movies" / "Film.mkv")
+    assert os.path.realpath(root) == f"{base}/tv"
+
+    with pytest.raises(DeletionRefused):
+        delete_tracked_files(_tracked(first, mounted), allowed_roots=[str(root)])
+
+    assert first.exists() and mounted.exists()
+    assert not path_on_delete_root_device(str(mounted), [str(root)])
+    assert path_on_delete_root_device(str(first), [str(root)])
+
+
+def test_a_folder_walk_does_not_remove_a_bare_folder_that_is_a_mount_of_another_disk(
+    tmp_path, monkeypatch
+):
+    container_mounts(monkeypatch, tmp_path, _OTHER_MOUNT)
+    root = tmp_path / "tv"
+    gone = root / "Movies" / "Film" / "Film.mkv"
+    _write(gone.parent / "poster.jpg")
+    _write(root / "Show" / "keep.mkv")
+
+    removed = remove_empty_folders(
+        [str(gone)], allowed_roots=[str(root)], boundaries={str(gone): str(root / "Movies")}
+    )
+
+    assert removed == []
+    assert (gone.parent / "poster.jpg").exists()
