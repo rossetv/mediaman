@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
@@ -85,6 +86,8 @@ class LiveEngine:
         # Downloads resumed since the watcher's read that showed them paused, with that read's
         # time: until a newer read comes they are not shown paused.
         self._resumed: dict[str, float] = {}
+        # Web threads read and resume at once.
+        self._resumed_lock = threading.Lock()
 
     # --- Titles ---------------------------------------------------------------
 
@@ -249,13 +252,16 @@ class LiveEngine:
             raise EngineUnavailable("the download client has not answered lately")
         jobs, at = read
         job = next((j for j in jobs if j.tracking_id == ref), None)
-        if job is None or job.status is not JobStatus.PAUSED or self._resumed.get(ref) == at:
+        with self._resumed_lock:
+            resumed = self._resumed.get(ref) == at
+        if job is None or job.status is not JobStatus.PAUSED or resumed:
             return False
         try:
             client.resume(job)
         except DownloadClientError as exc:
             raise EngineUnavailable(f"the download client did not resume it: {exc}") from exc
-        self._resumed[ref] = at
+        with self._resumed_lock:
+            self._resumed[ref] = at
         watcher.wake()
         return True
 
@@ -301,7 +307,8 @@ class LiveEngine:
         if read is None:
             return {}
         jobs, at = read
-        self._resumed = {t: when for t, when in self._resumed.items() if when == at}
+        with self._resumed_lock:
+            self._resumed = {t: when for t, when in self._resumed.items() if when == at}
         return {j.tracking_id: j for j in jobs if j.tracking_id is not None}
 
     def _downloads(
@@ -360,7 +367,9 @@ class LiveEngine:
         shown = _SHOWN[grab["state"]]
         if job is None or shown not in (QueueStatus.QUEUED, QueueStatus.DOWNLOADING):
             return shown
-        if job.status is JobStatus.PAUSED and grab["tracking_id"] not in self._resumed:
+        with self._resumed_lock:
+            resumed = grab["tracking_id"] in self._resumed
+        if job.status is JobStatus.PAUSED and not resumed:
             return QueueStatus.PAUSED
         if job.status is JobStatus.DOWNLOADING:
             return QueueStatus.DOWNLOADING
