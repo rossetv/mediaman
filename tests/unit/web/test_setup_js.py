@@ -95,3 +95,49 @@ def test_a_name_that_does_not_resolve_is_told_so_not_sent_to_the_scheme_hint(
     text = out["notFound"]["text"]
     assert text.startswith("mediaman couldn’t reach that name") and "plexx.lan" in text
     assert "http://" not in text
+
+
+def test_each_import_refusal_is_said_in_plain_words_with_the_folders_named(
+    out: dict[str, Any],
+) -> None:
+    words = out["words"]
+    assert "/media/films, /media/tv" in words["missing_roots"]
+    assert "Mount each one" in words["missing_roots"]
+    assert "Mount it" in out["oneRoot"]
+    assert "restarted" in words["expired"]
+    assert "free space" in words["no_room"]
+    # No two refusals read alike, and a code the page does not know never shows as itself.
+    assert len({words[c] for c in words if c != "nonsense"}) == len(words) - 1
+    assert "nonsense" not in words["nonsense"]
+
+
+def test_import_progress_names_the_phase_and_counts_only_where_the_total_is_known(
+    out: dict[str, Any],
+) -> None:
+    reading, adding, libs, sync, over = out["phases"]
+    assert reading == {"text": "Reading Sonarr…", "count": "", "pct": None}
+    assert adding == {"text": "Adding titles…", "count": "1,200 of 5,000 titles", "pct": 24}
+    assert libs["count"] == "1 of 2 libraries"
+    assert sync["text"] == "Reading your Plex libraries…"
+    # A count past its total never fills the bar beyond full.
+    assert over["pct"] == 100
+
+
+def test_the_import_check_sends_only_the_apps_typed_and_trims_them(out: dict[str, Any]) -> None:
+    fill = out["fill"]
+    assert fill["sonarr"] == {
+        "body": {"sonarr": {"url": "http://10.0.0.5:8989", "key": "k1"}},
+        "problem": None,
+    }
+    assert set(fill["both"]["body"]) == {"sonarr", "radarr"}
+    assert fill["none"]["problem"]["id"] == "src-sonarr-url"
+    # Half an app is a problem on the field that is missing, never sent.
+    assert fill["noKey"]["problem"]["id"] == "src-radarr-key"
+    assert fill["noUrl"]["problem"]["id"] == "src-sonarr-url"
+    assert fill["noKey"]["body"] == {}
+
+
+def test_only_the_root_folders_mediaman_cannot_see_are_listed_as_missing(
+    out: dict[str, Any],
+) -> None:
+    assert out["missing"] == ["/b", "/c"]

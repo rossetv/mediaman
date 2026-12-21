@@ -44,5 +44,25 @@ const out = {
   bodyNzbget: S.testBody('nzbget', values({ nzbget_url: ' http://10.0.0.4:6789 ', nzbget_password: '****', radarr_url: 'x' })),
   base: ['', 'mediaman.example.com', 'ftp://mediaman.example.com', 'https://amy:pw@mediaman.example.com', 'https://mediaman.example.com']
     .map((t) => S.baseUrl(t)),
+  words: Object.fromEntries(
+    ['unreachable', 'bad_url', 'missing_roots', 'no_room', 'schema', 'busy', 'expired', 'no_app', 'no_plex', 'failed', 'paused', 'limit', 'nonsense']
+      .map((code) => [code, S.importWords(code, ['/media/films', '/media/tv'])]),
+  ),
+  oneRoot: S.importWords('missing_roots', ['/media/films']),
+  phases: [
+    S.importPhase('Reading Sonarr', 0, 0),
+    S.importPhase('Adding titles', 1200, 5000),
+    S.importPhase('adopt', 1, 2),
+    S.importPhase('sync', 0, 1),
+    S.importPhase('Adding titles', 9, 5),
+  ],
+  fill: {
+    none: S.importBody(values({})),
+    sonarr: S.importBody(values({ 'src-sonarr-url': ' http://10.0.0.5:8989 ', 'src-sonarr-key': ' k1 ' })),
+    both: S.importBody(values({ 'src-sonarr-url': 'http://s', 'src-sonarr-key': 'a', 'src-radarr-url': 'http://r', 'src-radarr-key': 'b' })),
+    noKey: S.importBody(values({ 'src-radarr-url': 'http://r' })),
+    noUrl: S.importBody(values({ 'src-sonarr-key': 'a' })),
+  },
+  missing: S.missingRoots({ roots: [{ path: '/a', present: true }, { path: '/b', present: false }, { path: '/c', present: false }] }),
 };
 console.log(JSON.stringify(out));
