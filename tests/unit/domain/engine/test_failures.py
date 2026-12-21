@@ -223,3 +223,18 @@ def test_a_job_deleted_after_it_finished_is_left_as_it_is(conn, show):
 
     assert not failures.job_deleted(conn, gid, now=NOW)
     assert state.get_grab(conn, gid)["state"] == "completed"
+
+
+def test_a_failure_after_giving_up_asks_for_no_next_release_and_queues_no_search(conn, show):
+    series, eps = show
+    for n in range(state.FAILURE_CAP):
+        failures.release_failed(conn, _grab(conn, series, [eps[(1, 1)]], n=n), "bad", now=NOW)
+    conn.execute("DELETE FROM engine_search_jobs")
+    conn.commit()
+    asked = []
+
+    weekly = _grab(conn, series, [eps[(1, 1)]], n=99)
+    failures.release_failed(conn, weekly, "par failure", now=NOW, next_release=asked.append)
+
+    assert asked == []
+    assert _retry_searches(conn) == []

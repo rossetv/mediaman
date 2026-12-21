@@ -68,8 +68,8 @@ def release_failed(
     if gave_up:
         _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
     for kind, title_id, season in state.grab_units(conn, grab_id):
-        if season in gave_up:
-            continue
+        if _given_up(conn, kind, title_id, season):
+            continue  # searched weekly only, by the planner
         unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
         _next(conn, unit, now, next_release)
     return gave_up
@@ -108,6 +108,15 @@ def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
     return tuple(
         f"{r['release_title']} is held: {r['last_error'] or 'no reason given'}" for r in rows
     )
+
+
+def _given_up(conn: sqlite3.Connection, kind: str, title_id: int, season: int) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM engine_wanted_attempts WHERE kind = ? AND title_id = ?"
+        " AND season_number = ? AND gave_up_at IS NOT NULL",
+        (kind, title_id, season),
+    ).fetchone()
+    return row is not None
 
 
 def _next(conn: sqlite3.Connection, unit: Unit, now: str, next_release: NextRelease | None) -> None:
