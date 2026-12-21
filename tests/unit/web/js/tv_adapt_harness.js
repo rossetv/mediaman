@@ -17,7 +17,7 @@ const vm = require('vm');
 
 const win = { TV: {} };
 win.window = win;
-vm.runInNewContext(fs.readFileSync(process.env.ADAPT_SRC || path.join(__dirname, '../../../../src/mediaman/web/static/js/tv/adapt.js'), 'utf8'), win);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../../../src/mediaman/web/static/js/tv/adapt.js'), 'utf8'), win);
 const A = win.TV.adapt;
 
 let now = 0, played = 0, netT = 0, got = 0, acc = 0, stallMs = 0;

@@ -315,7 +315,7 @@ def test_native_fast_fill_climbs_even_after_a_slow_start() -> None:
 
 
 def test_native_fast_fill_in_long_segments_climbs() -> None:
-    # 8 s and 10 s segments at 2.5x (10000 kbps >= 7500) arrive less than 3 s apart in no case
+    # 8 s and 10 s segments arrive seconds apart; 2.5x is 10000 kbps, above the 7500 needed
     for seg in (8, 10):
         assert what(_net(2.5, seg=seg)) == [("up", "1080p-5000")], seg
 
