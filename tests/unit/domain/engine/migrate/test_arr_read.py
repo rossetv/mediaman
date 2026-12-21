@@ -165,7 +165,7 @@ class TestArrReader:
             assert reader.movies() == []
         assert len(session.calls) == 1
 
-    def test_a_trickling_answer_is_cut_off_at_each_request_s_deadline(self, fake, monkeypatch):
+    def test_a_trickling_answer_is_cut_off_at_the_request_s_deadline(self, fake, monkeypatch):
         monkeypatch.setattr(arr_read, "_DEADLINE_SECONDS", 0.05)
         url = f"{BASE}/api/v3/series"
 
@@ -182,10 +182,26 @@ class TestArrReader:
 
         reader, session = fake({url: [Slow(body=[])] * 4})
 
-        with pytest.raises(ArrReadError, match="ReadTimeout"):
+        with pytest.raises(ArrReadError, match="did not answer in time"):
             reader.series()
 
-        assert len(session.calls) == 4
+        assert len(session.calls) == 1
+
+    def test_the_tries_of_one_request_share_one_deadline(self, fake, monkeypatch):
+        url = f"{BASE}/api/v3/series"
+        clock = {"now": 1000.0}
+        monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
+        monkeypatch.setattr(arr_read, "_DEADLINE_SECONDS", 150.0)
+        reader, session = fake(
+            {url: [requests.ConnectionError("down")] * 4},
+            sleep=lambda _s: clock.__setitem__("now", clock["now"] + 100),
+        )
+
+        with pytest.raises(ArrReadError, match="did not answer in time"):
+            reader.series()
+
+        # the first try has 150 s, the second the 50 s left, the third none: it is not made
+        assert [t[1] for t in session.timeouts] == [120.0, 50.0]
 
     def test_a_stop_asked_between_attempts_ends_the_read_before_the_next_request(self, fake):
         url = f"{BASE}/api/v3/series"

@@ -17,7 +17,8 @@ from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 
 #: 5 s to connect, 120 s between bytes: a whole library is one answer.
 _TIMEOUT_SECONDS = (5.0, 120.0)
-#: How long one request may take in all, so a server that trickles its answer is let go.
+#: How long one request may take in all, its tries included, so a server that trickles its
+#: answer is let go.
 _DEADLINE_SECONDS = 300.0
 #: A library of tens of thousands of titles fits well within this.
 _MAX_BYTES = 64 * 1024 * 1024
@@ -106,10 +107,15 @@ class ArrReader:
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         name = path.partition("?")[0]
         problem = ""
+        # One deadline for the request, all its tries included: each gets what is left.
+        deadline = time.monotonic() + _DEADLINE_SECONDS
         for attempt in range(_ATTEMPTS):
             if attempt:
                 self._sleep(_PAUSE_SECONDS * attempt)
             self._check()
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise ArrReadError(f"{self._label} did not answer in time")
             try:
                 # No redirect is followed: the key is a header and would go wherever it points.
                 response = self._http.get(
@@ -117,7 +123,7 @@ class ArrReader:
                     retry=False,
                     headers={"X-Api-Key": self._key},
                     params=params,
-                    total_timeout=_DEADLINE_SECONDS,
+                    total_timeout=left,
                     redact=(self._key,),
                 )
             except SafeHTTPError as exc:
