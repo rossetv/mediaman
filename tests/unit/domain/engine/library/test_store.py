@@ -874,3 +874,135 @@ def test_a_gone_episode_a_person_kept_is_never_deleted_by_a_later_refresh(conn, 
     conn.commit()
     store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
     assert ep in _wanted_ids(conn)
+
+
+# --- recording an imported file --------------------------------------------
+
+
+def _grab(conn, episodes=(), movie=None, tracking="t1"):
+    kind = "movie" if movie is not None else "tv"
+    title = movie if movie is not None else store.get_episode(conn, episodes[0])["series_id"]
+    return state.begin_grab(
+        conn,
+        tracking_id=tracking,
+        kind=kind,
+        title_id=title,
+        release_title="Example.Release.1080p.WEB-DL",
+        origin="press",
+        now=NOW,
+        episode_ids=episodes,
+        movie_id=movie,
+    )
+
+
+def test_a_multi_episode_file_is_the_current_file_of_each_of_its_episodes(conn, series):
+    eps = [store.add_episode(conn, series, 1, n) for n in (1, 2, 3)]
+    fid = store.add_episode_file(conn, eps[:2], "Season 1/S01E01-E02.mkv", NOW)
+    assert [store.get_episode(conn, e)["file_id"] for e in eps] == [fid, fid, None]
+
+
+def test_a_file_cannot_hold_episodes_of_two_series(conn, series):
+    other = store.add_series(conn, tmdb_id=2, title="Other Show", now=NOW)
+    eps = [store.add_episode(conn, series, 1, 1), store.add_episode(conn, other, 1, 1)]
+    with pytest.raises(ValueError):
+        store.add_episode_file(conn, eps, "x.mkv", NOW)
+    with pytest.raises(ValueError):
+        store.add_episode_file(conn, [], "x.mkv", NOW)
+    assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 0
+
+
+def test_a_files_size_is_stored(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    mid = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    fe = store.add_episode_file(conn, ep, "a.mkv", NOW, size_bytes=1234, quality_name="WEBDL-1080p")
+    fm = store.record_movie_file(conn, mid, "m.mkv", NOW, size_bytes=5678)
+    assert store.get_episode_file(conn, fe)["size_bytes"] == 1234
+    assert store.get_movie_file(conn, fm)["size_bytes"] == 5678
+
+
+def test_recording_a_file_for_an_evicted_season_is_refused_and_writes_nothing(conn, series):
+    from mediaman.domain.engine.library import wanted
+
+    kept, gone = store.add_episode(conn, series, 1, 1), store.add_episode(conn, series, 2, 1)
+    wanted.mark_evicted(conn, "series", series, 2, NOW)
+    with pytest.raises(store.TitleEvicted):
+        store.record_episode_file(conn, [kept, gone], "x.mkv", NOW)
+    assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 0
+    assert store.get_episode(conn, kept)["file_id"] is None
+
+
+def test_recording_a_file_for_an_evicted_movie_is_refused(conn):
+    from mediaman.domain.engine.library import wanted
+
+    mid = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    wanted.mark_evicted(conn, "movie", mid, None, NOW)
+    with pytest.raises(store.TitleEvicted):
+        store.record_movie_file(conn, mid, "m.mkv", NOW)
+    assert store.get_movie(conn, mid)["file_id"] is None
+
+
+def test_recording_inside_a_callers_open_transaction_is_refused(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    conn.execute("BEGIN")
+    try:
+        with pytest.raises(state.OpenTransactionError):
+            store.record_episode_file(conn, [ep], "x.mkv", NOW)
+    finally:
+        conn.rollback()
+
+
+def test_recording_the_same_import_twice_keeps_one_row(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    gid = _grab(conn, [ep])
+    first = store.record_episode_file(conn, [ep], "x.mkv", NOW, imported_from_grab_id=gid)
+    again = store.record_episode_file(conn, [ep], "x.mkv", NOW, imported_from_grab_id=gid)
+    assert first == again
+    assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 1
+
+
+def test_a_file_an_open_import_step_replaces_cannot_be_removed(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    old = store.add_episode_file(conn, ep, "old.mkv", NOW)
+    gid = _grab(conn, [ep])
+    step = state.begin_import_step(conn, gid, "/in/new.mkv", NOW, old_file_id=old)
+    store.add_episode_file(conn, ep, "new.mkv", NOW)
+    for next_step in ("transferring", "verified", "recorded"):
+        state.advance_import_step(conn, step, next_step, NOW)
+        with pytest.raises(ValueError):
+            store.remove_file(conn, "episode", old)
+    state.advance_import_step(conn, step, "old_removed", NOW)
+    store.remove_file(conn, "episode", old)
+    assert store.get_episode_file(conn, old) is None
+
+
+def test_an_open_movie_import_step_does_not_hold_an_episode_file_of_the_same_id(conn, series):
+    ep = store.add_episode(conn, series, 1, 1)
+    old = store.add_episode_file(conn, ep, "old.mkv", NOW)
+    store.add_episode_file(conn, ep, "new.mkv", NOW)
+    mid = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    state.begin_import_step(conn, _grab(conn, movie=mid), "/in/m.mkv", NOW, old_file_id=old)
+    store.remove_file(conn, "episode", old)
+    assert store.get_episode_file(conn, old) is None
+
+
+# --- small gaps --------------------------------------------------------------
+
+
+def test_an_episode_added_to_a_series_that_monitors_nothing_new_has_an_unmonitored_season(conn):
+    sid = store.add_series(conn, tmdb_id=3, title="Quiet Show", now=NOW, monitor_new="none")
+    store.add_episode(conn, sid, 2, 1)
+    assert [r["monitored"] for r in store.get_seasons(conn, sid)] == [0]
+
+
+def test_a_title_path_without_a_root_folder_is_refused(conn):
+    with pytest.raises(ValueError):
+        store.add_series(conn, tmdb_id=3, title="S", now=NOW, path="Show")
+    with pytest.raises(ValueError):
+        store.add_movie(conn, tmdb_id=3, title="M", now=NOW, path="Film")
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+
+
+def test_a_root_folder_with_a_backslash_is_refused(conn):
+    with pytest.raises(ValueError):
+        store.add_root_folder(conn, "tv", "/media/tv\\shows", NOW)
