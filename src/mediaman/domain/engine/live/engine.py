@@ -167,15 +167,22 @@ class LiveEngine:
         return reads.landing_by_disk(self._conn())
 
     def health(self) -> api.Health:
-        from mediaman.domain.engine.health_check import engine_problems
+        from mediaman.domain.engine.health_check import client_answers, engine_problems
         from mediaman.domain.library.scanner.repository.settings import (
             read_delete_allowed_roots_setting,
         )
 
         conn = self._conn()
+        client = self._client()
+        down = client is not None and not client_answers(client)
         problems = engine_problems(
-            conn, self._secret_key, read_delete_allowed_roots_setting(conn, quiet=True)
+            conn,
+            self._secret_key,
+            read_delete_allowed_roots_setting(conn, quiet=True),
+            client_down=down,
         )
+        if down:
+            problems.append(api.CLIENT_NOT_ANSWERING)
         read = self._read()
         if read is not None and any(j.client_paused for j in read[0]):
             problems.append(api.CLIENT_PAUSED)

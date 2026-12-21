@@ -207,6 +207,9 @@ class _Client:
     def keep_history_days(self) -> int:
         return 7
 
+    def version(self) -> str:
+        return "24.1"
+
 
 class _QueuedPresses(SearchRunner):
     """A press only queues its search, so searches run when the driver says, as in the fake."""

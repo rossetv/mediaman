@@ -349,3 +349,33 @@ def test_the_queue_searches_what_the_planner_counts_missing(conn):
             refs = tuple(sorted(EpisodeRef(r["season_number"], r["episode_number"]) for r in rows))
         expected.append((w.unit.kind, tmdb.fetchone()[0], refs))
     assert sorted(map(place, items)) == sorted(expected) and len(items) == 4
+
+
+class _Client:
+    def __init__(self, down: bool) -> None:
+        self.down = down
+
+    def version(self) -> str:
+        from mediaman.domain.engine.clients.base import DownloadClientError
+
+        if self.down:
+            raise DownloadClientError("connection refused")
+        return "24.1"
+
+
+class _QuietRunner(_Runner):
+    def problems(self) -> tuple[str, ...]:
+        return ()
+
+
+@pytest.mark.parametrize("down", [True, False])
+def test_health_names_a_download_client_that_is_not_answering_at_once(conn, down):
+    from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING
+
+    client = _Client(down)
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=_QuietRunner(), grabber=None,  # type: ignore[arg-type]
+        watcher=None, workers=None, client_for=lambda: client, mapper=PathMapper([]), slots={},  # type: ignore[arg-type,return-value]
+    )  # fmt: skip
+    problems = LiveEngine(parts, clock=lambda: NOW).health().problems
+    assert (CLIENT_NOT_ANSWERING in problems) is down

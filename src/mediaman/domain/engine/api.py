@@ -48,6 +48,11 @@ INDEXER_DOWN = "{name} is not answering ({why}); it is tried again later."
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
 )
+#: The problem ``health`` names while the download client does not answer.
+CLIENT_NOT_ANSWERING = (
+    "The download client is not answering, so nothing downloads or imports. Check that it is"
+    " running and its address and login are right."
+)
 
 
 class EngineError(Exception):

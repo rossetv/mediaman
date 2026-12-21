@@ -12,7 +12,7 @@ import requests
 from cryptography.exceptions import InvalidTag
 
 from mediaman.domain.engine import config_store, read_cache
-from mediaman.domain.engine.clients.base import DownloadClientError
+from mediaman.domain.engine.clients.base import DownloadClient, DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.failures import held_problems
 from mediaman.domain.engine.library.store import list_root_folders
@@ -24,15 +24,31 @@ logger = logging.getLogger(__name__)
 
 
 def engine_problems(
-    conn: sqlite3.Connection, secret_key: str, delete_roots: list[str]
+    conn: sqlite3.Connection,
+    secret_key: str,
+    delete_roots: list[str],
+    *,
+    client_down: bool = False,
 ) -> list[str]:
     """Every problem found; empty when all is well. *delete_roots* are the folders mediaman
-    may delete from (``MEDIAMAN_DELETE_ROOTS``)."""
+    may delete from (``MEDIAMAN_DELETE_ROOTS``). With *client_down* the caller already names
+    a download client that does not answer, so its settings are not read."""
     return [
         *_roots_outside(conn, delete_roots),
-        *_history_dropped(conn, secret_key),
+        *([] if client_down else _history_dropped(conn, secret_key)),
         *held_problems(conn),
     ]
+
+
+def client_answers(client: DownloadClient) -> bool:
+    """Whether the download client answers now, asked for its version: cheap, and never
+    kept, so an outage shows at once."""
+    try:
+        client.version()
+    except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
+        logger.info("the download client did not answer: %s", exc)
+        return False
+    return True
 
 
 def _roots_outside(conn: sqlite3.Connection, delete_roots: list[str]) -> list[str]:
