@@ -23,7 +23,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.profiles import below_cutoff
@@ -74,6 +74,18 @@ def _active_slots(conn: sqlite3.Connection) -> tuple[set[int], set[int]]:
     )
 
 
+def aired_at(value: str | None) -> datetime | None:
+    """When an episode airs. A bare date gives no hour, so it counts from the end of that day
+    in UTC: searching earlier would spend the new-episode steps before it can be posted."""
+    if value and len(value.strip()) == len("YYYY-MM-DD"):
+        try:
+            day = date.fromisoformat(value.strip())
+        except ValueError:
+            return None
+        return datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
+    return parse_iso_utc(value)
+
+
 def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
     """The missing and cutoff-unmet units, a unit with anything missing in the first only.
 
@@ -90,7 +102,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
         if row["file_id"] is not None:
             cutoff.setdefault(unit, []).append(row["id"])
             continue
-        air = parse_iso_utc(row["air_date_utc"])
+        air = aired_at(row["air_date_utc"])
         if air is None or air > now:
             continue
         missing.setdefault(unit, []).append(row["id"])

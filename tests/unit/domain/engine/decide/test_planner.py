@@ -186,3 +186,18 @@ def test_a_cutoff_unmet_unit_is_swept_again_only_a_day_after_its_last_search(con
     conn.commit()
     assert planner.due_searches(conn, NOW) == []
     assert planner.due_searches(conn, NOW + timedelta(hours=23)) == [DueSearch(unit, "cutoff")]
+
+
+def test_an_episode_with_only_an_air_date_counts_as_airing_when_that_day_ends(conn):
+    sid = store.add_series(conn, tmdb_id=810, title="Example Dated Show", now=_iso(NOW))
+    store.refresh_episodes(
+        conn,
+        sid,
+        [{"tmdb_episode_id": 811, "season_number": 1, "episode_number": 1,
+          "air_date_utc": NOW.date().isoformat()}],
+        _iso(NOW),
+    )  # fmt: skip
+    unit, day_end = Unit("tv", sid, 1), datetime(2026, 3, 2, tzinfo=UTC)
+    assert planner.wanted_lists(conn, NOW).missing == ()
+    assert planner.wanted_lists(conn, day_end).missing[0].last_aired == day_end
+    assert planner.due_searches(conn, day_end + 15 * MINUTE) == [DueSearch(unit, "new_episode")]
