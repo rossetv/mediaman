@@ -1,5 +1,5 @@
-"""A file whose picture ends before its sound, inside its final credits: a play kept there starts
-again from the start, and a TV that reads past the end of the picture sees the title end."""
+"""A file whose picture ends before its sound, inside its final credits: a play kept there has
+ended, and a TV that reads past the end of the picture sees the title end."""
 
 # The fixtures of test_tv are imported, and named again as each test takes them.
 # ruff: noqa: F811
@@ -13,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
+from mediaman.domain.tv.players import COUNTDOWN_SECONDS
 from mediaman.web.routes import cast
 from mediaman.web.routes import tv as tv_routes
 from mediaman.web.routes.watch import stream_api, tracks_api
@@ -30,10 +31,14 @@ from tests.unit.web.test_tv import (  # noqa: F401
     plex,
 )
 
-# The film is 6000 seconds long, its final credits from 5000; it counts as watched from 5400
-# without them.
-IN_THE_CREDITS = 5100
+# Film 101 is 6000 seconds long, its final credits from 5000; film 102 has no credits marker.
+# Episodes are 2880 seconds long, their final credits from 2600.
+FILM, UNMARKED_FILM, EPISODE = "101", "102", "501"
+CREDITS_FROM = {FILM: 5000, EPISODE: 2600}
+IN_THE_CREDITS = {FILM: 5100, EPISODE: 2700}
 BEFORE_THE_CREDITS = 3000
+# In the film's last tenth, which counts as watched.
+NEAR_THE_END = 5700
 # One TS packet and no PAT, as Plex sends once the picture has ended.
 PAST_THE_PICTURE = bytes([0x47, 0x41, 0x01, 0x10]).ljust(188, b"\xff")
 
@@ -44,14 +49,16 @@ def app(app_factory, conn, plex, lookups, monkeypatch):
 
     def metadata(self, key, query=""):
         root, node = fake_metadata(self, key, query)
-        SubElement(
-            node,
-            "Marker",
-            type="credits",
-            final="1",
-            startTimeOffset="5000000",
-            endTimeOffset="6000000",
-        )
+        if key != UNMARKED_FILM:
+            start = CREDITS_FROM[EPISODE if key[0] == "5" else FILM]
+            SubElement(
+                node,
+                "Marker",
+                type="credits",
+                final="1",
+                startTimeOffset=str(start * 1000),
+                endTimeOffset=node.get("duration"),
+            )
         return root, node
 
     monkeypatch.setattr(PlexWatch, "_metadata", metadata)
@@ -82,47 +89,77 @@ def amy(person):
     return person("amy")
 
 
-def _failed_at(tv, amy, home, place: float) -> None:
-    _play(amy, home)
+def _failed_at(tv, amy, home, rating_key: str, place: float) -> None:
+    _play(amy, home, rating_key)
     tv.poll("playing", place)
     tv.poll("error", place)
     assert tv.poll()["play"]["state"] == "failed"
 
 
-def test_try_again_in_the_final_credits_starts_the_title_from_the_start(tv, amy, home):
-    _failed_at(tv, amy, home, IN_THE_CREDITS)
+def _goes_on_to_the_next_episode(tv, clock) -> None:
+    play = tv.poll()["play"]
+    assert (play["state"], play["url"]) == ("upnext", None)
+    clock.now += COUNTDOWN_SECONDS
+    assert tv.ask("auto").status_code == 200
+    play = tv.poll()["play"]
+    assert (play["rating_key"], play["state"]) == ("502", "loading")
+
+
+def test_try_again_in_an_episode_s_final_credits_goes_on_to_the_next_episode(tv, amy, home, clock):
+    _failed_at(tv, amy, home, EPISODE, IN_THE_CREDITS[EPISODE])
 
     assert tv.ask("again").status_code == 200
-    assert tv.poll()["play"]["start_s"] == 0
+    _goes_on_to_the_next_episode(tv, clock)
+
+
+def test_try_again_in_a_film_s_final_credits_shows_its_end(tv, amy, home):
+    _failed_at(tv, amy, home, FILM, IN_THE_CREDITS[FILM])
+
+    assert tv.ask("again").status_code == 200
+    play = tv.poll()["play"]
+    assert (play["state"], play["url"]) == ("ended", None)
 
 
 def test_try_again_before_the_credits_starts_where_it_was(tv, amy, home):
-    _failed_at(tv, amy, home, BEFORE_THE_CREDITS)
+    _failed_at(tv, amy, home, FILM, BEFORE_THE_CREDITS)
 
     assert tv.ask("again").status_code == 200
     assert tv.poll()["play"]["start_s"] == BEFORE_THE_CREDITS
 
 
-def test_a_restart_in_the_final_credits_picks_up_from_the_start(
+def test_a_restart_in_an_episode_s_final_credits_goes_on_to_the_next_episode(
     tv, amy, home, plex, monkeypatch, clock
 ):
-    _play(amy, home)
-    lost = tv.poll("playing", IN_THE_CREDITS)["play"]["play_id"]
+    _play(amy, home, EPISODE)
+    lost = tv.poll("playing", IN_THE_CREDITS[EPISODE])["play"]["play_id"]
     _restart(monkeypatch, plex, clock)
 
-    assert _still_showing(tv, lost, position_s=IN_THE_CREDITS + 1)["play"]["start_s"] == 0
+    _still_showing(tv, lost, position_s=IN_THE_CREDITS[EPISODE] + 1)
+    _goes_on_to_the_next_episode(tv, clock)
 
 
-def test_a_ticket_kept_in_the_final_credits_picks_up_from_the_start(
+def test_a_restart_near_the_end_of_a_film_with_no_credits_marker_goes_on_from_its_place(
     tv, amy, home, plex, monkeypatch, clock
 ):
-    _play(amy, home)
-    ticket = tv.poll("playing", IN_THE_CREDITS)["resume"]
+    _play(amy, home, UNMARKED_FILM)
+    lost = tv.poll("playing", NEAR_THE_END)["play"]["play_id"]
+    _restart(monkeypatch, plex, clock)
+
+    play = _still_showing(tv, lost, position_s=NEAR_THE_END + 1)["play"]
+    assert (play["start_s"], play["state"]) == (NEAR_THE_END + 1, "loading")
+
+
+def test_a_ticket_kept_in_a_film_s_final_credits_shows_its_end(
+    tv, amy, home, plex, monkeypatch, clock
+):
+    _play(amy, home, FILM)
+    ticket = tv.poll("playing", IN_THE_CREDITS[FILM])["resume"]
     _restart(monkeypatch, plex, clock)
     assert tv.poll()["play"] is None
 
-    assert _resume(tv, ticket, position_s=IN_THE_CREDITS + 1).status_code == 200
-    assert tv.poll()["play"]["start_s"] == 0
+    assert _resume(tv, ticket, position_s=IN_THE_CREDITS[FILM] + 1).status_code == 200
+    play = tv.poll()["play"]
+    assert (play["state"], play["url"]) == ("ended", None)
 
 
 def _read_past_the_picture(tv, amy, home, plex, monkeypatch) -> None:

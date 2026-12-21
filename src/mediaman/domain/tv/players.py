@@ -467,6 +467,13 @@ class Players:
                 self._put_aside(play, end=True)
                 play.state, play.error = "failed", "gone"
 
+    def at_end(self, token_hash: str, play_id: str) -> None:
+        """*play_id*, begun where it had ended already, is at its end, given no stream."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            if tv.play is not None and tv.play.id == play_id:
+                self._at_end(tv, tv.play)
+
     def picture_ends(self, stream_id: str, last_s: float, first_s: float) -> None:
         """A TV asked for a segment of *stream_id* that holds no picture, starting at *first_s*,
         the one before it starting at *last_s*: its play ends once the TV gets there."""
