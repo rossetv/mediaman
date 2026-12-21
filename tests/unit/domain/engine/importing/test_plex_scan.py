@@ -155,26 +155,25 @@ def test_a_pack_scans_its_first_episode_folder_and_then_its_end_folder(scanner, 
     assert [f for _, f in server.refreshes()] == ["/media/tv/Show A/Season 1", "/media/tv/Show A"]
 
 
-def test_a_library_root_or_a_folder_outside_every_library_is_never_requested(
+def test_a_library_root_or_a_folder_outside_every_library_is_never_scanned(
     scanner, conn, server, clock
 ):
-    assert scanner.request("/media/tv") is None
-    assert scanner.request("/media/tv/../movies") is None
-    assert scanner.request("/somewhere/else") is None
+    for folder in ("/media/tv", "/media/tv/../movies", "/somewhere/else"):
+        scanner.request(folder)
     assert scanner.request("Show A") is None
     clock.now += 60
     assert scanner.send_due() is False
     assert server.refreshes() == []
-    assert _states(conn) == []
+    assert _states(conn) == ["failed", "failed", "failed"]
 
 
-def test_plex_being_down_at_request_time_plans_nothing_and_raises_nothing(scanner, conn, server):
+def test_a_request_plans_the_scan_without_asking_plex(scanner, conn, server):
     def down(path):
         raise requests.ConnectionError("down")
 
     server.query = down
-    assert scanner.request("/media/tv/Show A") is None
-    assert _states(conn) == []
+    assert scanner.request("/media/tv/Show A") is not None
+    assert _states(conn) == ["planned"]
 
 
 def test_a_failed_send_is_planned_again_and_given_up_after_five_tries(scanner, conn, server, clock):
@@ -238,9 +237,11 @@ def test_a_folder_is_scanned_by_the_path_plex_knows_it_by(conn, server, clock):
     )
 
 
-def test_a_folder_no_library_holds_is_logged_as_a_warning(scanner, server, caplog):
+def test_a_folder_no_library_holds_is_logged_as_a_warning(scanner, server, clock, caplog):
+    scanner.request("/library/tv/Show A")
+    clock.now += 5
     with caplog.at_level(logging.WARNING, logger=plex_scan.logger.name):
-        assert scanner.request("/library/tv/Show A") is None
+        assert scanner.send_due() is False
     assert any(
         r.levelno == logging.WARNING and "/library/tv/Show A" in r.message for r in caplog.records
     )

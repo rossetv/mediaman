@@ -47,6 +47,9 @@ MAX_ATTEMPTS = 5
 KEEP_DAYS = 7
 _PRUNE_EVERY_SECONDS = 3600.0
 
+# A planned scan's section is found when it is sent; until then it is stored as this.
+_UNKNOWN_SECTION = ""
+
 _PLEX_ERRORS = (PlexApiException, http_requests.RequestException, SSRFRefused, OSError)
 
 PlexFor = Callable[[sqlite3.Connection], "PlexClient | None"]
@@ -117,30 +120,18 @@ class PlexScanner:
         self._thread: threading.Thread | None = None
 
     def request(self, folder: str) -> int | None:
-        """Ask for a scan of *folder*; the scan's id, or None when no library holds it or
-        Plex cannot be asked. Never raises for Plex being down: the import must not fail on it."""
+        """Plan a scan of *folder*; the scan's id, or None when the folder is not a usable
+        path. Plex is not asked here: the library that holds the folder is looked up when
+        the scan is sent, so an import never waits on Plex."""
         try:
             folder = posixpath.normpath(self._to_plex.map(posixpath.normpath(folder)))
         except ValueError:
             logger.warning("plex scan request not planned: the folder is not a usable path")
             return None
-        conn = self._connect()
-        try:
-            plex = self._plex_for(conn)
-            if plex is None:
-                return None
-            section_id = section_for(read_sections(plex), folder)
-        except _PLEX_ERRORS as exc:
-            logger.warning("plex scan request not planned: %s", type(exc).__name__)
+        if not posixpath.isabs(folder):
+            logger.warning("plex scan request not planned: %s is not a full path", folder)
             return None
-        if section_id is None:
-            logger.warning(
-                "plex scan request not planned: no Plex library holds %s; check that the"
-                " library folders are mapped to Plex's",
-                folder,
-            )
-            return None
-        return state.plan_scan(conn, section_id, folder, _iso(self._clock()))
+        return state.plan_scan(self._connect(), _UNKNOWN_SECTION, folder, _iso(self._clock()))
 
     def send_due(self) -> bool:
         """Send the oldest scan that is due, if the gap since the last one allows and its
@@ -170,7 +161,16 @@ class PlexScanner:
                 logger.warning("plex scan not sent: %s", type(exc).__name__)
                 self._last_sent = now
                 return False
-            for scan_id, section_id, folder in due:
+            for scan_id, planned_section, folder in due:
+                section_id = planned_section or section_for(sections, folder)
+                if section_id is None:
+                    logger.warning(
+                        "plex scan not sent: no Plex library holds %s; check that the"
+                        " library folders are mapped to Plex's",
+                        folder,
+                    )
+                    state.set_scan_state(conn, scan_id, "failed", _iso(now))
+                    continue
                 section = sections.get(section_id)
                 if section is None or not section_id.isdigit():
                     state.set_scan_state(conn, scan_id, "failed", _iso(now))

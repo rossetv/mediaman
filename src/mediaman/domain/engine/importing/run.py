@@ -622,7 +622,11 @@ class Importer:
             self._record(conn, grab, title, step, episode_ids)
             current = self._advance(conn, step_id, "recorded")
             if self._request_scan is not None:
-                self._request_scan(posixpath.dirname(target))
+                try:
+                    self._request_scan(posixpath.dirname(target))
+                except sqlite3.Error as exc:
+                    # The file is recorded already; Plex finds it at its next scan.
+                    logger.warning("plex scan of %s not planned: %s", target, exc)
         return self._remove_old(conn, grab, title, step, current, aside or None)
 
     def _run_delete_only(

@@ -978,3 +978,17 @@ def test_a_file_whose_episodes_are_all_gone_from_the_library_holds_the_grab(
     result = _importer(conn).import_job(_job(), str(job))
     assert result.result is Result.HELD and "episodes" in result.detail
     assert state.get_grab(conn, gid)["state"] == "held"
+
+
+def test_a_scan_request_that_fails_on_the_database_leaves_the_import_recorded(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+
+    def locked(_folder):
+        raise sqlite3.OperationalError("database is locked")
+
+    result = _importer(conn, request_scan=locked).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED
+    assert _steps(conn, gid) == ["done"]
