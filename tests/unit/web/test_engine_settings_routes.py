@@ -6,7 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store
+from mediaman.domain.engine.clients import checks as client_checks
+from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
+from mediaman.domain.engine.indexers import check as indexer_check
 from mediaman.domain.engine.indexers.check import IndexerCheck
 from mediaman.web.routes.settings import engine_clients, engine_indexers
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
@@ -157,7 +160,7 @@ def test_the_indexer_test_uses_the_stored_key_and_never_returns_it(client, monke
         seen.update(key=config.api_key, url=config.base_url, categories=categories)
         return IndexerCheck(True, "The indexer answered a test search and accepted the key.")
 
-    monkeypatch.setattr(engine_indexers, "check_indexer", fake)
+    monkeypatch.setattr(indexer_check, "check_indexer", fake)
     indexer_id = _new_indexer(client, categories=[5040]).json()["indexer"]["id"]
     resp = client.post(f"/api/engine/indexers/{indexer_id}/test")
     assert resp.json()["ok"] is True
@@ -167,7 +170,7 @@ def test_the_indexer_test_uses_the_stored_key_and_never_returns_it(client, monke
 
 def test_a_failed_indexer_test_reports_the_message_with_ok_false(client, monkeypatch):
     monkeypatch.setattr(
-        engine_indexers, "check_indexer", lambda *a: IndexerCheck(False, "The key was refused.")
+        indexer_check, "check_indexer", lambda *a: IndexerCheck(False, "The key was refused.")
     )
     indexer_id = _new_indexer(client).json()["indexer"]["id"]
     body = client.post(f"/api/engine/indexers/{indexer_id}/test").json()
@@ -246,7 +249,7 @@ def _stub_nzbget(monkeypatch, tmp_path, *, keep_history=7, categories=("tv-cat",
     cats = [ClientCategory(name, str(dest)) for name in categories]
     _Nzbget.built = []
     monkeypatch.setattr(
-        engine_clients,
+        nzbget,
         "NzbgetClient",
         lambda config: _Nzbget(config, categories=cats, keep_history=keep_history),
     )
@@ -320,7 +323,7 @@ def test_the_clients_path_mappings_are_given_to_the_check(client, conn, tmp_path
         seen.update(categories=categories, mappings=list(mappings))
         return []
 
-    monkeypatch.setattr(engine_clients, "check_nzbget", fake)
+    monkeypatch.setattr(client_checks, "check_nzbget", fake)
     _root(conn, tmp_path, "anime")
     client_id = _new_client(client, category_anime="ani").json()["client"]["id"]
     config_store.add_path_mapping(conn, client_id, "/downloads", "/data/dl")

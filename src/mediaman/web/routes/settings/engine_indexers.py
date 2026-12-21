@@ -18,9 +18,6 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.engine import config_store
-from mediaman.domain.engine.indexers.check import check_indexer
-from mediaman.domain.engine.indexers.newznab import NewznabConfig
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.shared.time import now_iso
@@ -105,6 +102,8 @@ def _shape(row: dict[str, Any], keyed: set[int], status: dict[str, Any]) -> dict
 
 
 def _one(conn: sqlite3.Connection, secret_key: str, indexer_id: int) -> dict[str, Any] | None:
+    from mediaman.domain.engine import config_store
+
     row = config_store.get_indexer(conn, secret_key, indexer_id)
     if row is None:
         return None
@@ -115,6 +114,8 @@ def _one(conn: sqlite3.Connection, secret_key: str, indexer_id: int) -> dict[str
 @router.get("")
 def list_indexers(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
     """``{"ok": true, "indexers": [...]}``, each indexer with ``has_key`` and its ``status``."""
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     rows = config_store.list_indexers(conn, request.app.state.config.secret_key)
@@ -135,6 +136,8 @@ def add_indexer(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Add an indexer; ``{"ok": true, "indexer": {...}}`` with status 201."""
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     refused = refused or reauth_refusal(conn, session_token, admin)
@@ -167,6 +170,8 @@ def update_indexer(
 ) -> Response:
     """Change the fields sent; an empty or absent ``api_key`` keeps the stored key. A limit
     sent as null is cleared."""
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     secret_key = request.app.state.config.secret_key
     current = config_store.get_indexer(conn, secret_key, indexer_id)
@@ -194,6 +199,8 @@ def update_indexer(
 def delete_indexer(
     indexer_id: int, request: Request, admin: str = Depends(get_current_admin)
 ) -> Response:
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
@@ -215,6 +222,10 @@ def try_indexer(
     "message": "..."}`` with status 200 when the indexer cannot be used. The message never
     holds the key or an address.
     """
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.indexers.check import check_indexer
+    from mediaman.domain.engine.indexers.newznab import NewznabConfig
+
     conn = get_db()
     refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many tests.")
     if refused is not None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -17,9 +17,6 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.engine import config_store
-from mediaman.domain.engine.clients.checks import CheckResult, Level, check_nzbget
-from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.web.cookies import read_session_token
@@ -33,6 +30,9 @@ from mediaman.web.routes.settings.engine_common import (
     require_engine,
     throttled,
 )
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.clients.checks import CheckResult
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,8 @@ def _shape(row: dict[str, Any], keyed: set[int]) -> dict[str, Any]:
 
 
 def _one(conn: sqlite3.Connection, secret_key: str, client_id: int) -> dict[str, Any] | None:
+    from mediaman.domain.engine import config_store
+
     row = config_store.get_client(conn, secret_key, client_id)
     keyed = keyed_ids(conn, "engine_download_clients", "password")
     return None if row is None else _shape(row, keyed)
@@ -104,6 +106,8 @@ def _without_nulls(fields: dict[str, Any]) -> str | None:
 @router.get("")
 def list_clients(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
     """``{"ok": true, "clients": [...]}``, each client with ``has_password``."""
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     keyed = keyed_ids(conn, "engine_download_clients", "password")
     rows = config_store.list_clients(conn, request.app.state.config.secret_key)
@@ -118,6 +122,8 @@ def add_client(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Add a client; ``{"ok": true, "client": {...}}`` with status 201."""
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     refused = refused or reauth_refusal(conn, session_token, admin)
@@ -150,6 +156,8 @@ def update_client(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Change the fields sent; an empty or absent ``password`` keeps the stored one."""
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     secret_key = request.app.state.config.secret_key
     current = config_store.get_client(conn, secret_key, client_id)
@@ -177,6 +185,8 @@ def update_client(
 def delete_client(
     client_id: int, request: Request, admin: str = Depends(get_current_admin)
 ) -> Response:
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
@@ -197,6 +207,10 @@ def _root_folder(conn: sqlite3.Connection, kind: str) -> str | None:
 
 def _check(conn: sqlite3.Connection, row: dict[str, Any], client_id: int) -> list[CheckResult]:
     """Check the client against the library folders its categories lead to."""
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.clients.checks import CheckResult, Level, check_nzbget
+    from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+
     categories: dict[str, str] = {}
     results: list[CheckResult] = []
     for kind, label in _KINDS.items():
@@ -239,6 +253,9 @@ def try_client(
     always with status 200 once the client exists. ``ok`` is false when any line is a
     ``problem``; ``slower`` means finished downloads will be copied instead of renamed.
     """
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.clients.checks import Level
+
     conn = get_db()
     refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many tests.")
     if refused is not None:

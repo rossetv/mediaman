@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import requests as _requests
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
@@ -21,16 +21,15 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.build import build_plex_from_db
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.engine import config_store
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.importing import naming
-from mediaman.domain.engine.library import store
-from mediaman.domain.engine.release import quality as q
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso
 from mediaman.web.responses import respond_err, respond_ok
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine import config_store
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +81,14 @@ class _ProfileNew(_ProfileChange):
 
 def _quality_names(kind: Literal["movie", "tv"]) -> list[str]:
     """The qualities a profile of *kind* may be bounded by, worst first."""
+    from mediaman.domain.engine.release import quality as q
+
     return [x.name for tier in q.ladder(kind) for x in tier if x != q.UNKNOWN]
 
 
 def _rank_for(kind: Literal["movie", "tv"]) -> config_store.Rank:
+    from mediaman.domain.engine.release import quality as q
+
     places = {
         x.name: place for place, tier in enumerate(q.ladder(kind)) for x in tier if x != q.UNKNOWN
     }
@@ -107,6 +110,8 @@ def _profile_out(row: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("/profiles")
 def list_profiles() -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     return respond_ok(
         {
             "profiles": [_profile_out(p) for p in config_store.list_profiles(get_db())],
@@ -117,6 +122,8 @@ def list_profiles() -> JSONResponse:
 
 @router.post("/profiles")
 def add_profile(body: _ProfileNew) -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     fields = body.model_dump(exclude_unset=True)
     try:
@@ -132,6 +139,8 @@ def add_profile(body: _ProfileNew) -> JSONResponse:
 
 @router.put("/profiles/{profile_id}")
 def update_profile(profile_id: int, body: _ProfileChange) -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     current = config_store.get_profile(conn, profile_id)
     if current is None:
@@ -154,6 +163,8 @@ def update_profile(profile_id: int, body: _ProfileChange) -> JSONResponse:
 
 @router.delete("/profiles/{profile_id}")
 def delete_profile(profile_id: int) -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     try:
         config_store.delete_profile(get_db(), profile_id)
     except KeyError:
@@ -177,11 +188,15 @@ def _root_out(row: Any) -> dict[str, Any]:
 
 @router.get("/roots")
 def list_roots() -> JSONResponse:
+    from mediaman.domain.engine.library import store
+
     return respond_ok({"roots": [_root_out(r) for r in store.list_root_folders(get_db())]})
 
 
 @router.post("/roots")
 def add_root(body: _RootNew) -> JSONResponse:
+    from mediaman.domain.engine.library import store
+
     if not body.path.startswith("/"):
         return respond_err("not_absolute", message="Give the full path, starting with /.")
     if not os.path.isdir(body.path):
@@ -197,6 +212,8 @@ def add_root(body: _RootNew) -> JSONResponse:
 
 @router.delete("/roots/{root_id}")
 def remove_root(root_id: int) -> JSONResponse:
+    from mediaman.domain.engine.library import store
+
     try:
         store.remove_root_folder(get_db(), root_id)
     except LookupError:
@@ -258,6 +275,8 @@ def _library_out(library_id: str, plex: dict[str, Any] | None, settings: Any) ->
 
 @router.get("/libraries")
 def list_libraries(request: Request) -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     plex = _plex_libraries(request)
     saved = {s["plex_library_id"]: s for s in config_store.list_library_settings(conn)}
@@ -270,6 +289,9 @@ def list_libraries(request: Request) -> JSONResponse:
 
 
 def _check_library(conn: Any, body: _LibrarySettings) -> JSONResponse | None:
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.library import store
+
     titles = "movie" if body.kind == "movie" else "tv"
     if body.profile_id is not None:
         profile = config_store.get_profile(conn, body.profile_id)
@@ -294,6 +316,8 @@ def _check_library(conn: Any, body: _LibrarySettings) -> JSONResponse | None:
 def set_library(
     plex_library_id: Annotated[str, Path(min_length=1, max_length=64)], body: _LibrarySettings
 ) -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     refused = _check_library(conn, body)
     if refused is not None:
@@ -314,11 +338,15 @@ class _MappingNew(BaseModel):
 
 @router.get("/path-mappings")
 def list_mappings() -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     return respond_ok({"mappings": config_store.list_path_mappings(get_db())})
 
 
 @router.post("/path-mappings")
 def add_mapping(request: Request, body: _MappingNew) -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     secret_key = request.app.state.config.secret_key
     if config_store.get_client(conn, secret_key, body.client_id) is None:
@@ -336,6 +364,8 @@ def add_mapping(request: Request, body: _MappingNew) -> JSONResponse:
 
 @router.delete("/path-mappings/{mapping_id}")
 def remove_mapping(mapping_id: int) -> JSONResponse:
+    from mediaman.domain.engine import config_store
+
     conn = get_db()
     if all(m["id"] != mapping_id for m in config_store.list_path_mappings(conn)):
         return respond_err("not_found", status=404, message="No such mapping.")
@@ -361,6 +391,8 @@ class _Accept(BaseModel):
 
 @router.get("/numbering-review")
 def list_numbering_review() -> JSONResponse:
+    from mediaman.domain.engine.library import store
+
     conn = get_db()
     titles: dict[int, str] = {}
     items = []
@@ -387,6 +419,8 @@ def list_numbering_review() -> JSONResponse:
 
 @router.post("/numbering-review/{episode_id}/accept")
 def accept_numbering(episode_id: int, body: _Accept | None = None) -> JSONResponse:
+    from mediaman.domain.engine.library import store
+
     conn = get_db()
     episode = store.get_episode(conn, episode_id)
     if episode is None or not episode["numbering_review"]:
@@ -407,6 +441,9 @@ def accept_numbering(episode_id: int, body: _Accept | None = None) -> JSONRespon
 @router.get("/naming")
 def naming_formats() -> JSONResponse:
     """The fixed formats files are named by, as text, with an invented example of each."""
+    from mediaman.domain.engine.importing import naming
+    from mediaman.domain.engine.release import quality as q
+
     episode = naming.episode_target(
         "Example Show",
         [naming.NamedEpisode(1, 2, "Pilot")],
