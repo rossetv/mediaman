@@ -41,6 +41,10 @@ Kind = Literal["movie", "tv"]
 
 #: ``events`` gives at least the events of this long before now; older ones are dropped.
 EVENTS_KEPT = timedelta(days=30)
+#: The problem ``health`` names while the whole download client is paused.
+CLIENT_PAUSED = (
+    "The download client is paused, so nothing downloads. Resume downloads in the download client."
+)
 
 
 class EngineError(Exception):
@@ -461,9 +465,10 @@ class Engine(Protocol):
 
     def resume(self, ref: str) -> bool:
         """Go on with a download paused in the download client; False when it was not paused.
-        When the whole client is paused, items keep their own status (not ``PAUSED``) and
-        ``health`` names the client pause, so this never reports success while nothing moves.
-        Raises ``UnknownDownload`` and ``EngineUnavailable``."""
+        When the whole client is paused, items keep their own status (not ``PAUSED``),
+        ``health`` names the client pause (``CLIENT_PAUSED``) and this raises
+        ``EngineUnavailable``, so it never reports success while nothing moves. Raises
+        ``UnknownDownload`` and ``EngineUnavailable``."""
         ...
 
     def files_of(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:

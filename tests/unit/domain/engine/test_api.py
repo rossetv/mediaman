@@ -22,6 +22,7 @@ import pytest
 
 from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
+    CLIENT_PAUSED,
     EVENTS_KEPT,
     AddOutcome,
     AlreadyImporting,
@@ -88,6 +89,7 @@ class Driver(Protocol):
     def run_searches(self) -> None: ...
     def progress(self, ref: str, remaining_bytes: int, *, bytes_per_second: int = 0) -> None: ...
     def pause(self, ref: str) -> None: ...
+    def pause_client(self) -> None: ...
     def downloaded(self, ref: str) -> None: ...
     def hold(self, ref: str, reason: str) -> None: ...
     def finish(self, ref: str) -> None: ...
@@ -164,6 +166,7 @@ class _Client:
         self.offers = offers
         self.jobs: dict[str, DownloadJob] = {}
         self.ids = itertools.count(1)
+        self.paused = False
 
     def add_nzb(self, content, name, category, priority, tracking_id) -> str:
         size = self.offers[name].size_bytes
@@ -177,7 +180,9 @@ class _Client:
         return self.jobs[ref]
 
     def queue(self) -> list[DownloadJob]:
-        return [j for j in self.jobs.values() if not j.in_history]
+        return [
+            replace(j, client_paused=self.paused) for j in self.jobs.values() if not j.in_history
+        ]
 
     def history(self) -> list[DownloadJob]:
         return [j for j in self.jobs.values() if j.in_history]
@@ -352,6 +357,10 @@ class LiveWorld:
 
     def pause(self, ref) -> None:
         self.client.change(ref, status=JobStatus.PAUSED)
+        self._round()
+
+    def pause_client(self) -> None:
+        self.client.paused = True
         self._round()
 
     def downloaded(self, ref) -> None:
@@ -1004,6 +1013,20 @@ def test_a_paused_download_is_listed_paused_until_resumed(world):
     assert engine.resume(ref) is False
     with pytest.raises(UnknownDownload):
         engine.resume("dl-none")
+
+
+def test_a_paused_download_client_is_named_by_health_and_resume_does_not_claim_success(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    ref = _grabbed(engine, driver, _film())
+    driver.progress(ref, 3_000, bytes_per_second=100)
+
+    driver.pause_client()
+
+    assert engine.queue()[0].status is QueueStatus.DOWNLOADING
+    assert CLIENT_PAUSED in engine.health().problems
+    with pytest.raises(EngineUnavailable):
+        engine.resume(ref)
 
 
 def test_a_queued_download_carries_what_the_downloads_page_shows(world):

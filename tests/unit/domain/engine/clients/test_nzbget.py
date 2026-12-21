@@ -232,13 +232,19 @@ class TestQueue:
         rpc.results["listgroups"] = [self.group(ActiveDownloads=0)]
         assert client.queue()[0].status is JobStatus.QUEUED
 
-    def test_global_pause_and_fully_paused_group_are_paused(self, client, rpc):
+    def test_a_fully_paused_group_is_paused(self, client, rpc):
         rpc.results["listgroups"] = [self.group(PausedSizeHi=1)]
         rpc.results["status"] = {"DownloadPaused": False}
-        assert client.queue()[0].status is JobStatus.PAUSED
+        (job,) = client.queue()
+        assert job.status is JobStatus.PAUSED and not job.client_paused
+
+    def test_a_global_pause_keeps_each_groups_own_status_and_marks_the_client_paused(
+        self, client, rpc
+    ):
         rpc.results["listgroups"] = [self.group()]
         rpc.results["status"] = {"DownloadPaused": True}
-        assert client.queue()[0].status is JobStatus.PAUSED
+        (job,) = client.queue()
+        assert job.status is JobStatus.DOWNLOADING and job.client_paused
 
     def test_job_added_elsewhere_has_no_tracking_id(self, client, rpc):
         rpc.results["status"] = {"DownloadPaused": False}

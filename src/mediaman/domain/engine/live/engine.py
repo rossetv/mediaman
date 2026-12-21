@@ -176,6 +176,9 @@ class LiveEngine:
         problems = engine_problems(
             conn, self._secret_key, read_delete_allowed_roots_setting(conn, quiet=True)
         )
+        read = self._read()
+        if read is not None and any(j.client_paused for j in read[0]):
+            problems.append(api.CLIENT_PAUSED)
         return api.Health((*problems, *self._parts.runner.problems()))
 
     # --- Searching and grabbing -------------------------------------------------
@@ -251,6 +254,8 @@ class LiveEngine:
             raise EngineUnavailable("the download client has not answered lately")
         jobs, at = read
         job = next((j for j in jobs if j.tracking_id == ref), None)
+        if job is not None and job.client_paused:
+            raise EngineUnavailable("the whole download client is paused; resume it there")
         with self._resumed_lock:
             resumed = self._resumed.get(ref) == at
         if job is None or job.status is not JobStatus.PAUSED or resumed:

@@ -232,7 +232,7 @@ class NzbgetClient:
             total = _int64(g.get("FileSizeHi"), g.get("FileSizeLo"))
             remaining = _int64(g.get("RemainingSizeHi"), g.get("RemainingSizeLo"))
             paused = _int64(g.get("PausedSizeHi"), g.get("PausedSizeLo"))
-            if globally_paused or (remaining == paused and remaining != 0):
+            if remaining == paused and remaining != 0:
                 job_status = JobStatus.PAUSED
             else:
                 remaining -= paused
@@ -248,6 +248,7 @@ class NzbgetClient:
                     total_bytes=total,
                     remaining_bytes=remaining,
                     in_history=False,
+                    client_paused=globally_paused,
                 )
             )
         return jobs

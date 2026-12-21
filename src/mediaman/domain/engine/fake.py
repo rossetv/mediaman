@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 from mediaman.domain.engine.api import (
+    CLIENT_PAUSED,
     EVENTS_KEPT,
     Added,
     AddOutcome,
@@ -133,6 +134,7 @@ class FakeEngine:
         self._pending: list[TitleKey] = []
         self._failures: dict[tuple[TitleKey, Unit], int] = {}
         self._trouble: str | None = None
+        self._client_paused = False
         self._disk: set[str] = set()
         self._next_ref = itertools.count(1)
 
@@ -208,6 +210,10 @@ class FakeEngine:
         """The download client pauses this download by itself."""
         grab = self._download(ref)
         grab.status, grab.speed = QueueStatus.PAUSED, 0
+
+    def pause_client(self) -> None:
+        """The whole download client is paused: each download keeps its own status."""
+        self._client_paused = True
 
     def downloaded(self, ref: str) -> None:
         """The download finished and its import began."""
@@ -482,6 +488,8 @@ class FakeEngine:
     def resume(self, ref: str) -> bool:
         self._answering()
         grab = self._download(ref)
+        if self._client_paused:
+            raise EngineUnavailable("the whole download client is paused")
         if grab.status is not QueueStatus.PAUSED:
             return False
         started = grab.remaining < grab.release.size_bytes
@@ -519,7 +527,8 @@ class FakeEngine:
         tracked.title = replace(tracked.title, overrides=overrides)
 
     def health(self) -> Health:
-        return Health((self._trouble,) if self._trouble else ())
+        problems = (self._trouble,) if self._trouble else ()
+        return Health(problems + ((CLIENT_PAUSED,) if self._client_paused else ()))
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         self._answering()

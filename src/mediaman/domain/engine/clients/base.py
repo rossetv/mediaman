@@ -59,6 +59,9 @@ class DownloadJob:
     #: A warning caused by our side (a full disk, a failed post-processing script), not by
     #: the release, so the release must not be blamed or blocklisted for it.
     our_fault: bool = False
+    #: The whole client is paused, so the job does not move whatever its own status says.
+    #: Queue only.
+    client_paused: bool = False
 
     @property
     def progress(self) -> float:
