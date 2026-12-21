@@ -453,6 +453,19 @@ def test_forgetting_one_season_leaves_the_others_and_forgets_only_its_files(conn
     assert _seasons(conn, SHOW)[1] == (False, True) and _seasons(conn, SHOW)[2] == (True, False)
 
 
+def test_forgetting_a_season_leaves_out_a_file_another_season_still_holds(conn, show, press):
+    eps = {
+        (e["season_number"], e["episode_number"]): e["id"] for e in store.list_episodes(conn, show)
+    }
+    store.add_episode_file(conn, eps[(1, 1)], "s1e1.mkv", STAMP)
+    store.add_episode_file(conn, [eps[(1, 2)], eps[(2, 1)]], "s1e2-s2e1.mkv", STAMP)
+
+    got = actions.forget_files(conn, "on", SHOW, 1, now=NOW, client=None, mapper=MAPPER)
+
+    assert [f.path.rsplit("/", 1)[1] for f in got] == ["s1e1.mkv"]
+    assert [f.path.rsplit("/", 1)[1] for f in reads.files_of(conn, SHOW, 2)] == ["s1e2-s2e1.mkv"]
+
+
 def test_forgetting_a_whole_show_evicts_every_season_and_the_ones_added_later(conn, show, press):
     actions.forget_files(conn, "on", SHOW, now=NOW, client=None, mapper=MAPPER)
     assert all(evicted for _, evicted in _seasons(conn, SHOW).values())

@@ -494,39 +494,30 @@ def forget_files(
 ) -> tuple[MediaFile, ...]:
     """Evict the movie, or the season (the whole show when *season* is None): record it,
     cancel its downloads not yet importing and forget its files, which come back for the caller
-    to delete."""
+    to delete. A file still in use, by an episode left wanted or by an import, is kept and not
+    returned."""
     _require_on(mode)
     row = _tracked(conn, key)
-    files = reads.files_of(conn, key, season)
+    files = reads.files_by_id(conn, key, season)
     stamp = now.isoformat()
-    file_ids = _file_ids(conn, key, row, season)
     if key.kind == "movie":
         grabs = wanted.mark_evicted(conn, "movie", row["id"], None, stamp)
     elif season is None:
         grabs = wanted.evict_series(conn, row["id"], stamp)
     else:
         grabs = wanted.mark_evicted(conn, "series", row["id"], season, stamp)
-    for file_id in file_ids:
+    forgotten = []
+    for file_id, file in files.items():
         try:
             store.remove_file(conn, "movie" if key.kind == "movie" else "episode", file_id)
         except ValueError:
-            # Another episode still holds it, or an import in flight names it as the one it replaces.
+            # Another episode still holds it, or an import in flight names it as the one it
+            # replaces: it is not the caller's to delete.
             logger.info("the file %s is kept: it is still in use", file_id)
+            continue
+        forgotten.append(file)
     _stop_grabs(conn, grabs, stamp, "the title was evicted", client=client, mapper=mapper)
-    return files
-
-
-def _file_ids(
-    conn: sqlite3.Connection, key: TitleKey, row: sqlite3.Row, season: int | None
-) -> list[int]:
-    if key.kind == "movie":
-        return [] if row["file_id"] is None else [row["file_id"]]
-    rows = conn.execute(
-        "SELECT DISTINCT file_id FROM engine_episodes WHERE series_id = ?"
-        " AND file_id IS NOT NULL AND (? IS NULL OR season_number = ?)",
-        (row["id"], season, season),
-    )
-    return [r[0] for r in rows]
+    return tuple(sorted(forgotten, key=lambda f: f.path))
 
 
 def set_overrides(

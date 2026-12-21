@@ -474,7 +474,8 @@ class Engine(Protocol):
         """Evict: record the movie, or the seasons, as evicted and not wanted, cancel their
         downloads not yet importing, and forget their files. Returns those files, which are
         still on disk for the caller to delete; call it before deleting, so a crash between
-        the two cannot bring them back."""
+        the two cannot bring them back. A file still in use elsewhere (by an episode of
+        another season, or an import replacing it) is kept and not returned."""
         ...
 
     def imported_at(self) -> Mapping[str, datetime]:

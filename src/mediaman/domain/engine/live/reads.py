@@ -388,6 +388,13 @@ def files_of(
     Raises UnknownTitle when it is not tracked, and ValueError for a season given for a
     movie or one the show does not have.
     """
+    return tuple(sorted(files_by_id(conn, key, season).values(), key=lambda m: m.path))
+
+
+def files_by_id(
+    conn: sqlite3.Connection, key: TitleKey, season: int | None = None
+) -> dict[int, MediaFile]:
+    """The files ``files_of`` gives, by their row's id."""
     row = conn.execute(
         "SELECT t.id, r.path AS root, t.path AS rel FROM "
         f"{_TABLE[key.kind]} t LEFT JOIN engine_root_folders r ON r.id = t.root_folder_id "
@@ -405,7 +412,7 @@ def files_of(
             "WHERE m.id = ?",
             (row["id"],),
         ).fetchall()
-        return tuple(sorted((_file(folder, f, ()) for f in found), key=lambda m: m.path))
+        return {f["id"]: _file(folder, f, ()) for f in found}
     if (
         season is not None
         and conn.execute(
@@ -426,12 +433,7 @@ def files_of(
     for r in rows:
         files[r["id"]] = r
         episodes[r["id"]].append(EpisodeRef(r["season_number"], r["episode_number"]))
-    return tuple(
-        sorted(
-            (_file(folder, f, tuple(sorted(episodes[i]))) for i, f in files.items()),
-            key=lambda m: m.path,
-        )
-    )
+    return {i: _file(folder, f, tuple(sorted(episodes[i]))) for i, f in files.items()}
 
 
 def _file(folder: str, row: sqlite3.Row, episodes: tuple[EpisodeRef, ...]) -> MediaFile:
