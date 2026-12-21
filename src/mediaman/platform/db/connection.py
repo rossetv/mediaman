@@ -29,6 +29,7 @@ from pathlib import Path
 
 from mediaman.shared.time import now_iso, now_utc
 
+from .engine_schema import apply_engine_schema, check_engine_schema
 from .schema_definition import SCHEMA
 
 logger = logging.getLogger(__name__)
@@ -88,6 +89,8 @@ def _refuse_old_schema(db_path: str, version: int) -> None:
 def check_schema_version(db_path: str) -> None:
     """Raise ``SchemaTooOldError`` if the file at ``db_path`` is stamped 1-35.
 
+    Also raises ``EngineSchemaChangedError`` where opening it would.
+
     Opens the file read-only, so nothing is written. A missing file is a
     new install and passes.
     """
@@ -97,9 +100,10 @@ def check_schema_version(db_path: str) -> None:
     conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
+        _refuse_old_schema(db_path, version)
+        check_engine_schema(conn)
     finally:
         conn.close()
-    _refuse_old_schema(db_path, version)
 
 
 # Columns added to existing tables after the baseline schema. CREATE TABLE IF
@@ -343,6 +347,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _configure_connection(conn)
         _set_db_path(db_path)
         conn.executescript(SCHEMA)
+        apply_engine_schema(conn)
         _add_missing_columns(conn)
         conn.executescript(_ADDED_INDEXES)
         _fill_first_listed(conn)
