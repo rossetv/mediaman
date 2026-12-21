@@ -33,6 +33,12 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library.wanted import (
+    _EPISODES_FROM,
+    _EPISODES_WHERE,
+    _MOVIES_FROM,
+    _MOVIES_WHERE,
+)
 from mediaman.domain.engine.live import actions, events, reads
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.search.context import unit_for
@@ -175,15 +181,13 @@ class LiveEngine:
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:
         _require_on(self._parts.mode)
         conn = self._conn()
-        title_id = unit_for(conn, key).title_id
+        title = unit_for(conn, key)
         for season in seasons or ():
             unit_for(conn, key, season)  # refuses a season the show does not have
         units = [
-            w.unit
-            for w in planner.wanted_lists(conn, self._clock()).missing
-            if w.unit.kind == key.kind
-            and w.unit.title_id == title_id
-            and (seasons is None or w.unit.season in seasons)
+            u
+            for u in _missing(conn, title, self._clock())
+            if seasons is None or u.season in seasons
         ]
         for unit in units:
             self._parts.runner.press(unit)
@@ -377,6 +381,7 @@ class LiveEngine:
                 slots,
             )
         }
+        progresses = _progress(conn, [w.unit for w in missing])
         items = []
         for w in missing:
             found = titles.get((w.unit.kind, w.unit.title_id))
@@ -384,7 +389,7 @@ class LiveEngine:
                 continue
             key, name = found
             held = sorted(numbers[s] for s in w.slots if s in numbers) if key.kind == "tv" else []
-            progress = search_state.search_progress(conn, w.unit)
+            progress = progresses[w.unit]
             items.append(
                 QueueItem(
                     ref=_search_ref(key, w.unit),
@@ -400,6 +405,94 @@ class LiveEngine:
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
         return items
+
+
+def _missing(conn: sqlite3.Connection, title: Unit, now: datetime) -> list[Unit]:
+    """The movie, or each season of the show, with something missing, as
+    ``planner.wanted_lists`` lists it, read for this title alone."""
+    if title.kind == "movie":
+        row = conn.execute(
+            "SELECT 1" + _MOVIES_FROM + _MOVIES_WHERE + " AND m.id = ? AND m.file_id IS NULL"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+            " WHERE i.active = 1 AND i.movie_id = m.id)",
+            (title.title_id,),
+        ).fetchone()
+        return [] if row is None else [title]
+    rows = conn.execute(
+        "SELECT e.season_number, e.air_date_utc"
+        + _EPISODES_FROM
+        + _EPISODES_WHERE
+        + " AND e.series_id = ? AND e.file_id IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+        " WHERE i.active = 1 AND i.episode_id = e.id)",
+        (title.title_id,),
+    ).fetchall()
+    seasons = {
+        r["season_number"]
+        for r in rows
+        if (aired := planner.aired_at(r["air_date_utc"])) is not None and aired <= now
+    }
+    return [Unit("tv", title.title_id, season) for season in sorted(seasons)]
+
+
+def _progress(
+    conn: sqlite3.Connection, units: list[Unit]
+) -> dict[Unit, search_state.SearchProgress]:
+    """How each unit has been searched for, counted as ``search_state.search_progress`` counts
+    it, in two statements however many units there are."""
+    # The latest grab or failure reset of each movie and season, from when searches count.
+    starts: dict[tuple[str, int], list[tuple[int | None, datetime]]] = defaultdict(list)
+    for r in conn.execute(
+        "SELECT kind, title_id, season, MAX(at) AS at FROM ("
+        " SELECT 'movie' AS kind, i.movie_id AS title_id, NULL AS season, g.created_at AS at"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE i.movie_id IS NOT NULL"
+        " UNION ALL SELECT 'tv', e.series_id, e.season_number, g.created_at"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " JOIN engine_episodes e ON e.id = i.episode_id"
+        " UNION ALL SELECT kind, title_id, CASE WHEN kind = 'movie' THEN NULL"
+        " ELSE season_number END, reset_at FROM engine_wanted_attempts"
+        " WHERE kind = 'tv' OR season_number = -1"
+        ") GROUP BY kind, title_id, season"
+    ):
+        at = parse_iso_utc(r["at"])
+        if at is not None:
+            starts[(r["kind"], r["title_id"])].append((r["season"], at))
+    title_ids = sorted({u.title_id for u in units})
+    jobs: dict[tuple[str, int], list[tuple[int | None, datetime, datetime | None]]] = defaultdict(
+        list
+    )
+    for r in conn.execute(
+        "SELECT kind, title_id, season_number, created_at, started_at FROM engine_search_jobs"
+        " WHERE NOT (started_at IS NULL AND finished_at IS NOT NULL)"
+        f" AND title_id IN ({_marks(title_ids)})",
+        title_ids,
+    ):
+        created = parse_iso_utc(r["created_at"])
+        if created is not None:
+            jobs[(r["kind"], r["title_id"])].append(
+                (r["season_number"], created, parse_iso_utc(r["started_at"]))
+            )
+    found = {}
+    for unit in units:
+        season = unit.season if unit.kind == "tv" else None
+        start = max(
+            (at for s, at in starts[(unit.kind, unit.title_id)] if season in (None, s)),
+            default=None,
+        )
+        asked, started = [], []
+        for job_season, created, ran in jobs[(unit.kind, unit.title_id)]:
+            if job_season not in (season, None) or (start is not None and created <= start):
+                continue
+            asked.append(created)
+            if ran is not None:
+                started.append(ran)
+        found[unit] = search_state.SearchProgress(
+            searching_since=min(asked, default=None),
+            searches=len(started),
+            last_searched_at=max(started, default=None),
+        )
+    return found
 
 
 def _close_waiting(

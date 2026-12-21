@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -10,6 +10,8 @@ from mediaman.domain.engine import state
 from mediaman.domain.engine.api import EngineUnavailable, Overrides, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -99,6 +101,9 @@ class _Watcher:
     def last_read(self):
         return self.read
 
+    def speeds(self):
+        return {}
+
 
 @pytest.mark.parametrize(("age", "progress"), [(10, 75), (600, 0)])
 def test_progress_comes_only_from_a_recent_read_of_the_download_client(conn, age, progress):
@@ -120,3 +125,123 @@ def test_progress_comes_only_from_a_recent_read_of_the_download_client(conn, age
 
     assert engine.states([FILM])[FILM].progress == progress
     assert engine.queue()[0].progress == progress
+
+
+def _at(hours_ago: float) -> str:
+    return (NOW - timedelta(hours=hours_ago)).isoformat()
+
+
+def _searched(conn, unit, created, started=None, finished=None) -> None:
+    job = search_state.enqueue(conn, unit, "backlog", created)
+    conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ? WHERE id = ?",
+        (started, finished, job),
+    )
+    conn.commit()
+
+
+def _on_engine(conn) -> LiveEngine:
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    return LiveEngine(parts, clock=lambda: NOW)
+
+
+def _missing_titles(conn, films: int, *, unaired: int | None = None) -> tuple[list[int], int]:
+    """*films* missing films and a show missing two seasons, with season *unaired* not out
+    yet when given; their ids."""
+    movies = [
+        store.add_movie(conn, tmdb_id=600 + n, title=f"Example Film {n}", now=_at(100))
+        for n in range(films)
+    ]
+    show = store.add_series(conn, tmdb_id=700, title="Example Show", now=_at(100))
+    aired = [(70 + n, s, n, _at(90)) for s, n in ((1, 1), (1, 2), (2, 1))]
+    later = [] if unaired is None else [(80, unaired, 1, (NOW + timedelta(days=7)).isoformat())]
+    store.refresh_episodes(
+        conn,
+        show,
+        [
+            {"tmdb_episode_id": i, "season_number": s, "episode_number": n, "air_date_utc": at}
+            for i, s, n, at in aired + later
+        ],
+        _at(100),
+    )
+    return movies, show
+
+
+def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_it(conn):
+    (film, reset_film), show = _missing_titles(conn, 2)
+    _searched(conn, Unit("movie", film), _at(50), started=_at(49), finished=_at(48))
+    _searched(conn, Unit("movie", film), _at(10))
+    _searched(conn, Unit("movie", film), _at(9), finished=_at(8))  # closed unstarted
+    _searched(conn, Unit("movie", reset_film), _at(40), started=_at(40), finished=_at(39))
+    state.reset_attempts(conn, "movie", reset_film, _at(30))
+    _searched(conn, Unit("movie", reset_film), _at(20), started=_at(20), finished=_at(19))
+    _searched(conn, Unit("tv", show, 1), _at(60), started=_at(60), finished=_at(59))
+    _searched(conn, Unit("tv", show, None), _at(30), started=_at(30), finished=_at(29))
+    grab = state.begin_grab(
+        conn, tracking_id="ref-9", kind="tv", title_id=show, release_title="x",
+        origin="backlog", now=_at(45), episode_ids=[
+            r[0] for r in conn.execute(
+                "SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = 2",
+                (show,),
+            )
+        ],
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "failed", _at(44))
+    _searched(conn, Unit("tv", show, 2), _at(70), started=_at(70), finished=_at(69))
+
+    items = _on_engine(conn).queue()
+
+    units = {(i.key.kind, i.key.tmdb_id, i.episodes[0].season if i.episodes else None): i
+             for i in items}  # fmt: skip
+    assert len(units) == 4
+    for (kind, tmdb_id, season), item in units.items():
+        table = "engine_movies" if kind == "movie" else "engine_series"
+        title_id = conn.execute(f"SELECT id FROM {table} WHERE tmdb_id = ?", (tmdb_id,))
+        unit = Unit(kind, title_id.fetchone()[0], season)
+        expected = search_state.search_progress(conn, unit)
+        assert (item.searching_since, item.searches, item.last_searched_at) == (
+            expected.searching_since, expected.searches, expected.last_searched_at,
+        ), unit  # fmt: skip
+    assert sorted(i.searches for i in items) == [1, 1, 1, 2]
+
+
+def test_the_queue_reads_the_searches_in_as_many_statements_however_many_are_missing(tmp_path):
+    from mediaman.platform.db import init_db
+
+    counts = []
+    for films in (1, 6):
+        conn = init_db(str(tmp_path / f"m{films}.db"))
+        movies, show = _missing_titles(conn, films)
+        for movie in movies:
+            _searched(conn, Unit("movie", movie), _at(5), started=_at(5), finished=_at(4))
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        _on_engine(conn).queue()
+        conn.set_trace_callback(None)
+        counts.append(len(statements))
+        conn.close()
+    assert counts[0] == counts[1]
+
+
+def test_search_now_presses_each_missing_season_of_the_title_and_no_other(conn):
+    _, show = _missing_titles(conn, 1, unaired=3)
+    state.begin_grab(
+        conn, tracking_id="ref-2", kind="tv", title_id=show, release_title="x",
+        origin="backlog", now=_at(1), episode_ids=[
+            r[0] for r in conn.execute(
+                "SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = 2",
+                (show,),
+            )
+        ],
+    )  # fmt: skip
+    engine = _on_engine(conn)
+    runner = engine._parts.runner
+
+    assert engine.search_now(TitleKey("tv", 700)) is True
+    assert engine.search_now(TitleKey("tv", 700), frozenset({2, 3})) is False
+    assert engine.search_now(TitleKey("movie", 600)) is True
+
+    assert runner.pressed == [Unit("tv", show, 1), Unit("movie", runner.pressed[-1].title_id)]
