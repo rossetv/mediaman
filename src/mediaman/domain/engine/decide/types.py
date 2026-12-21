@@ -51,10 +51,13 @@ class TitleContext:
     unit: Unit
     #: The title's names, its original one too; matched after normalising.
     names: tuple[str, ...]
-    #: The library's profile, without the title's overrides.
+    #: The library's profile, without the title's overrides: a refusal it makes too is a
+    #: PROFILE one, a refusal only ``merged`` makes is an OVERRIDE one.
     profile: QualityProfile
     #: The profile the title uses: its own choice of profile, with its overrides laid over.
     merged: QualityProfile
+    #: Other names for the whole title. An alias bound to one season does not belong here:
+    #: it would let a release under that name pass as any season.
     aliases: tuple[str, ...] = ()
     year: int | None = None
     tmdb_id: int | None = None
@@ -70,7 +73,8 @@ class TitleContext:
     wanted: frozenset[int] = frozenset()
     #: Slots evicted: never wanted again until a person asks.
     evicted: frozenset[int] = frozenset()
-    #: The file each slot has; a slot with no file is absent.
+    #: The file each slot has, scored with ``merged.language_score``; a slot with no file is
+    #: absent.
     standings: Mapping[int, Standing] = field(default_factory=dict)
     #: Slots an active grab already covers.
     active: frozenset[int] = frozenset()

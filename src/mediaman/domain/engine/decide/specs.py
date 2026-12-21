@@ -31,6 +31,13 @@ SAMPLE_MAX_BYTES = 70 * _MB
 #: What must stay free on the disk once the release has landed (the arr default).
 MIN_FREE_AFTER_BYTES = 100 * _MB
 _EARLIEST_YEAR = 1800
+# Sonarr's and Radarr's raw disc names, and the disc tags their TV quality parser does not read.
+_RAW_DISC = (
+    re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
+    re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
+    re.compile(r"\d?x?M?DVD-?[R59](?:[ ._]|$)", re.I),
+    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
+)
 
 _PROFILE = RejectionKind.PROFILE
 
@@ -48,6 +55,7 @@ def evaluate(
     if identity is not None:
         return Verdict(candidate, (identity,))
     found = [
+        *_raw_disc(candidate),
         *_profile(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
@@ -155,6 +163,12 @@ def _profile_rejection(
         size_mb=candidate.size_bytes / _MB if candidate.size_bytes else None,
         runtime_minutes=runtime,
     )
+
+
+def _raw_disc(candidate: Candidate) -> list[Refusal]:
+    if any(rx.search(candidate.name) for rx in _RAW_DISC):
+        return [Refusal(_PROFILE, "it is a raw Blu-ray or DVD disc", Reason.PROFILE)]
+    return []
 
 
 def _sample(candidate: Candidate) -> list[Refusal]:

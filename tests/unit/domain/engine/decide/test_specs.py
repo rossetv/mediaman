@@ -119,6 +119,8 @@ _AT_CUTOFF = {102: Standing(q.WEBDL_1080P, release_group="OTHER")}
     [
         ("Example.Show.S01E02.480p.WEB-DL-GRP", _tv(), {}, Reason.PROFILE),
         ("Example.Show.S01E02.1080i.HDTV.RawHD-GRP", _tv(), {}, Reason.PROFILE),
+        ("Example.Show.S01E02.1080p.BluRay.COMPLETE.BR-DISK-GRP", _tv(), {}, Reason.PROFILE),
+        ("Example.Show.S01E02.1080p.Full.BluRay-GRP", _tv(), {}, Reason.PROFILE),
         ("Example.Show.S01E02.sample.1080p.WEB-DL-GRP", _tv(), {"size": 10 * MB}, Reason.SAMPLE),
         ("Other.Thing.S01E02.1080p.WEB-DL-GRP", _tv(), {}, Reason.WRONG_TITLE),
         ("Example.Show.S01E09.1080p.WEB-DL-GRP", _tv(), {}, Reason.NO_EPISODE),
@@ -236,3 +238,24 @@ def test_enough_free_space_lets_it_through() -> None:
 def test_an_unreadable_name_is_refused_even_when_tagged_with_the_titles_id() -> None:
     verdict = _judge("3f2b9c1d7e8a4b6c9d0e1f2a3b4c5d6e", _movie(), imdbid="0123456")
     assert _reasons(verdict) == {Reason.UNPARSED}
+
+
+def test_a_movie_disc_is_refused() -> None:
+    verdict = _judge("The.Lord.of.Things.2014.1080p.BluRay.COMPLETE.BR-DISK-GRP", _movie())
+    assert _reasons(verdict) == {Reason.PROFILE}
+
+
+@pytest.mark.parametrize(("file_group", "taken"), [("Grp", True), ("OTHER", False)])
+def test_an_anime_v2_replaces_only_its_own_groups_file(file_group, taken) -> None:
+    ctx = _tv(
+        series_type="anime",
+        episodes=(Episode(117, 1, 17, absolute=17),),
+        wanted=frozenset({117}),
+        standings={117: Standing(q.HDTV_1080P, release_group=file_group)},
+    )
+    assert _judge("[Grp] Example Show - 17v2 [1080p]", ctx).accepted is taken
+
+
+def test_a_release_of_unknown_size_passes_the_size_limit() -> None:
+    sized = TV_PROFILE.merged({"min_mb_per_minute": 1})
+    assert _judge(EPISODE, _tv(profile=sized, merged=sized, runtime_minutes=45), size=0).accepted
