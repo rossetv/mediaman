@@ -61,6 +61,7 @@ from mediaman.domain.engine.api import (
     CLIENT_NOT_ANSWERING,
     CLIENT_PAUSED,
     Engine,
+    EngineError,
     EngineUnavailable,
 )
 from mediaman.platform.http import SafeHTTPError
@@ -421,6 +422,7 @@ def _read_nzbget(client: NzbgetClient) -> tuple[dict[str, object], list[dict[str
 
 # What the queue names as not answering while the engine cannot be read.
 ENGINE_NAME = "the download engine"
+ENGINE_DOWN = "Can’t reach the download engine"
 # Of the engine's health, the problems that leave nothing downloading.
 _CLIENT_DOWN = (CLIENT_NOT_ANSWERING, CLIENT_PAUSED)
 
@@ -438,8 +440,12 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
     recent: list[dict[str, object]] = []
     rate, outage, unreachable = 0, why, [ENGINE_NAME] if engine is None else []
     if engine is not None:
-        items, upcoming, recent, rate = engine_queue(engine, now_utc())
-        outage = " ".join(p for p in engine.health().problems if p in _CLIENT_DOWN)
+        try:
+            items, upcoming, recent, rate = engine_queue(engine, now_utc())
+            outage = " ".join(p for p in engine.health().problems if p in _CLIENT_DOWN)
+        except EngineError:
+            logger.warning("Failed to read the download engine's queue", exc_info=True)
+            return _engine_response(None, ENGINE_DOWN)
     with _state_lock:
         kept = _last_hero
     hero, queue = select_hero(cast(list[dict[str, object]], items), kept)

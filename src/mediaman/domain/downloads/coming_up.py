@@ -142,7 +142,11 @@ def soon(
         found, ok = [], False
     else:
         if engine is not None:
-            found, ok = _soonest(_from_engine(engine, today, end)), True
+            try:
+                found, ok = _soonest(_from_engine(engine, today, end)), True
+            except EngineError:
+                logger.warning("Failed to read the download engine's calendar", exc_info=True)
+                found, ok = [], False
         else:
             films, films_ok = _read("Radarr", build_radarr_from_db(conn, secret_key), today, end)
             shows, shows_ok = _read("Sonarr", build_sonarr_from_db(conn, secret_key), today, end)

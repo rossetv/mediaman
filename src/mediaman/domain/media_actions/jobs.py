@@ -181,6 +181,9 @@ def find_item(
         return found[0]
     if payload.get("outage") == arr_or_engine.STARTING:
         raise JobError("unavailable", arr_or_engine.STARTING)
+    if not payload.get("unreachable"):
+        # The whole queue was read, though a service is in trouble: it is gone.
+        return None
     if (outage := payload.get("outage")) and payload.get("refused"):
         raise JobError("unavailable", f"{outage}. Check its details in Settings.")
     if outage:

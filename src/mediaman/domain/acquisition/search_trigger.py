@@ -480,7 +480,8 @@ def _mail_engine_requesters(conn: sqlite3.Connection, secret_key: str) -> None:
     if engine is None:
         return
     try:
-        send_request_updates(conn, secret_key, engine_cards(engine), now=time.time())
+        cards = engine_cards(engine, now_utc().date())
+        send_request_updates(conn, secret_key, cards, now=time.time())
     except Exception:  # rationale: a mail failing must not fail the scheduler's pass
         logger.warning("request updates: pass failed", exc_info=True)
 

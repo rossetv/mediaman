@@ -140,3 +140,27 @@ def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, c
 
     open_rows = conn.execute("SELECT COUNT(*) FROM user_download_requests WHERE done_at IS NULL")
     assert open_rows.fetchone()[0] == 1
+
+
+def test_on_an_admin_abandons_a_film_the_engine_has_long_searched_for(on, admin, monkeypatch):
+    engine = FakeEngine(now=NOW - timedelta(hours=11))
+    engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    engine.add_title(FILM)
+    engine.advance(timedelta(hours=11))
+    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+
+    reply = admin.post(f"/api/downloads/engine:search-movie-{FILM.tmdb_id}/abandon", json={})
+
+    assert reply.status_code == 200
+    assert engine.queue() == ()
+
+
+def test_on_an_admin_has_the_engine_try_another_copy_of_a_stuck_download(fake, admin):
+    ref = _fill(fake)
+    fake.offer(_release(FILM, "Release.Other"))
+    fake.hold(ref, "the download is broken")
+
+    reply = admin.post(f"/api/downloads/engine:{ref}/try-again", json={})
+
+    assert reply.status_code == 200
+    assert [q.release_name for q in fake.queue() if q.key == FILM] == ["Release.Other"]

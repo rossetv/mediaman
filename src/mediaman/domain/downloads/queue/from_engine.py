@@ -9,7 +9,7 @@ is out yet is coming up instead. What was imported in the last week is recent.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import cast
 
 from mediaman.domain.downloads.format import build_episode_summary, build_item
@@ -188,6 +188,28 @@ def _not_out(key: TitleKey, state: TitleState | None) -> bool:
     return not any(s.with_file or (s.wanted and s.aired) for s in state.seasons)
 
 
+def _coming(
+    calendar: Iterable[CalendarEntry],
+    states: Mapping[TitleKey, TitleState],
+    downloading: set[TitleKey],
+) -> dict[TitleKey, CalendarEntry]:
+    """By title, the soonest entry of each title nothing of which is out yet, nor downloading."""
+    first: dict[TitleKey, CalendarEntry] = {}
+    for entry in calendar:
+        key = entry.key
+        if key not in first and key not in downloading and _not_out(key, states.get(key)):
+            first[key] = entry
+    return first
+
+
+def not_out_yet(engine: Engine, queue: Iterable[QueueItem], today: date) -> set[TitleKey]:
+    """The titles of *queue* listed as coming up, not as searched for: wanted, nothing of them
+    out yet, and none downloading."""
+    calendar = engine.calendar(today, today + timedelta(days=UPCOMING_DAYS))
+    downloading = {q.key for q in queue if q.status is not QueueStatus.SEARCHING}
+    return set(_coming(calendar, engine.states({c.key for c in calendar}), downloading))
+
+
 def _upcoming_card(entry: CalendarEntry) -> DownloadItem:
     day = format_day_month(datetime(entry.date.year, entry.date.month, entry.date.day, tzinfo=UTC))
     word = "Releases" if entry.key.kind == "movie" else "Premieres"
@@ -255,12 +277,8 @@ def engine_queue(
     recent, recent_keys = _recent(engine, now, (q.key for q in queue))
     states = engine.states({q.key for q in queue} | {c.key for c in calendar} | recent_keys)
 
-    downloading = {q.key for q in downloads}
-    upcoming: dict[TitleKey, DownloadItem] = {}
-    for entry in calendar:
-        key = entry.key
-        if key not in upcoming and key not in downloading and _not_out(key, states.get(key)):
-            upcoming[key] = _upcoming_card(entry)
+    coming = _coming(calendar, states, {q.key for q in downloads})
+    upcoming = {key: _upcoming_card(entry) for key, entry in coming.items()}
 
     stamp = now.timestamp()
     items = [_download_card(q) for q in downloads]

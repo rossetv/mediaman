@@ -7,16 +7,23 @@ from datetime import UTC, date, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import search_trigger, self_care
 from mediaman.domain.downloads import coming_up, strip
 from mediaman.domain.downloads import queue as dl_queue
 from mediaman.domain.downloads.notifications import check_download_notifications
-from mediaman.domain.downloads.queue import build_downloads_response
+from mediaman.domain.downloads.queue import ENGINE_DOWN, build_downloads_response
 from mediaman.domain.downloads.queue.from_engine import TRY_ANOTHER
 from mediaman.domain.downloads.request_updates import engine_cards
-from mediaman.domain.engine.api import EpisodeRef, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import (
+    EngineUnavailable,
+    EpisodeRef,
+    QueueStatus,
+    Release,
+    TitleKey,
+)
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.media_actions import jobs
 from tests.helpers.factories import insert_download_notification, insert_settings
@@ -166,6 +173,31 @@ def test_on_a_whole_download_client_pause_is_told_as_an_outage_but_not_as_unreac
     assert data["outage"] and data["unreachable"] == []
 
 
+class _Down:
+    """An engine whose every read fails."""
+
+    def __getattr__(self, name: str) -> object:
+        def fail(*_a: object, **_k: object) -> object:
+            raise EngineUnavailable("nothing answered")
+
+        return fail
+
+
+def test_on_an_engine_that_cannot_be_read_gives_an_empty_queue_it_names(conn, on, monkeypatch):
+    monkeypatch.setattr(arr_or_engine, "_published", [_Down()])
+
+    data = build_downloads_response(conn, KEY)
+
+    assert data["hero"] is None and data["outage"] == ENGINE_DOWN and data["unreachable"]
+
+
+def test_on_an_item_gone_while_the_download_client_is_paused_is_gone(conn, fake):
+    _fill(fake)
+    fake.pause_client()
+
+    assert jobs.find_item(build_downloads_response(conn, KEY), "engine:dl-999", None) is None
+
+
 def test_on_while_starting_the_queue_is_empty_and_says_the_engine_is_starting(conn, on):
     data = build_downloads_response(conn, KEY)
 
@@ -290,6 +322,20 @@ def test_on_coming_up_reads_the_engines_calendar(conn, fake):
     ]
 
 
+def test_on_a_calendar_that_cannot_be_read_is_asked_again_soon(conn, on, monkeypatch):
+    monkeypatch.setattr(arr_or_engine, "_published", [_Down()])
+    clock = [0.0]
+
+    assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0]) == []
+    fake = FakeEngine(now=NOW)
+    fake.know_movie(SOON.tmdb_id, "Far Lantern", year=2027, release_date=date(2026, 12, 20))
+    fake.add_title(SOON)
+    arr_or_engine.publish(fake)
+    clock[0] = coming_up.RETRY_S + 1
+
+    assert coming_up.soon(conn, KEY, today=NOW.date(), clock=lambda: clock[0])
+
+
 def test_on_while_starting_coming_up_is_empty_and_asked_again_soon(conn, on):
     clock = [0.0]
 
@@ -387,12 +433,20 @@ def test_still_looking_cards_hold_only_the_seasons_the_engine_searches_for(fake)
     fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
     fake.add_title(FILM)
 
-    cards = {c["tmdb_id"]: c for c in engine_cards(fake)}
+    cards = {c["tmdb_id"]: c for c in engine_cards(fake, NOW.date())}
 
     assert cards[SHOW.tmdb_id]["tvdb_id"] == 9502
     assert [s["number"] for s in cards[SHOW.tmdb_id]["stuck_seasons"]] == [2]
     assert cards[FILM.tmdb_id]["kind"] == "movie"
     assert cards[FILM.tmdb_id]["searching_since"] == NOW.timestamp()
+
+
+def test_a_film_not_out_yet_gets_no_still_looking_card(fake):
+    fake.know_movie(SOON.tmdb_id, "Far Lantern", year=2027, release_date=date(2027, 1, 15))
+    fake.add_title(SOON)
+    fake.advance(timedelta(hours=2))
+
+    assert engine_cards(fake, NOW.date()) == []
 
 
 def test_on_the_search_job_asks_no_arr_and_mails_from_the_engines_searches(conn, fake, monkeypatch):
@@ -423,3 +477,71 @@ def test_on_while_starting_the_search_job_mails_nobody(conn, on, monkeypatch):
 
 def test_on_the_arr_care_job_asks_no_arr(conn, on):
     self_care.look_after_arrs(conn, KEY)
+
+
+# --- Off and shadow: each job and reader keeps to the arr path ----------------------------
+
+
+@pytest.fixture(params=[None, "shadow"])
+def arr_path(request, monkeypatch):
+    """The engine off or in shadow, with one published that must not be asked; each arr client
+    built is noted, and none is set up."""
+    if request.param is None:
+        monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+    else:
+        monkeypatch.setenv("MEDIAMAN_ENGINE", request.param)
+    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    built: list[str] = []
+
+    def builder(name):
+        def build(*_a, **_k):
+            built.append(name)
+
+        return build
+
+    for module in (
+        "mediaman.domain.acquisition.build",
+        "mediaman.domain.downloads.coming_up",
+        "mediaman.domain.acquisition.self_care",
+        "mediaman.domain.acquisition.search_trigger",
+    ):
+        for name in ("radarr", "sonarr"):
+            target = f"{module}.build_{name}_from_db"
+            monkeypatch.setattr(target, builder(name), raising=False)
+    return built
+
+
+def test_off_and_shadow_the_search_job_reads_the_arr_queue(conn, arr_path, monkeypatch):
+    def fetch(*_a, **_k):
+        arr_path.append("queue")
+        raise requests.RequestException("not answering")
+
+    monkeypatch.setattr(search_trigger, "fetch_arr_queue_result", fetch)
+    told: list[object] = []
+    monkeypatch.setattr(
+        "mediaman.domain.downloads.request_updates.send_request_updates",
+        lambda *a, **k: told.append(a[2]),
+    )
+
+    search_trigger.trigger_pending_searches(conn, KEY)
+
+    assert "queue" in arr_path and told == [[]]
+
+
+def test_off_and_shadow_the_arr_care_job_asks_radarr_and_sonarr(conn, arr_path):
+    self_care.look_after_arrs(conn, KEY)
+
+    assert sorted(arr_path) == ["radarr", "sonarr"]
+
+
+def test_off_and_shadow_coming_up_asks_radarr_and_sonarr(conn, arr_path):
+    assert coming_up.soon(conn, KEY, today=NOW.date()) == []
+    assert sorted(arr_path) == ["radarr", "sonarr"]
+
+
+def test_off_and_shadow_the_ready_mail_asks_radarr(conn, arr_path, mailed):
+    insert_download_notification(conn, title="Ember Coast", tmdb_id=FILM.tmdb_id)
+
+    check_download_notifications(conn, KEY)
+
+    assert "radarr" in arr_path and mailed == []

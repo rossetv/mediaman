@@ -17,7 +17,7 @@ import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import requests
@@ -201,14 +201,22 @@ def _still_looking_due(
     return list(due.values())
 
 
-def engine_cards(engine: Engine) -> list[dict[str, object]]:
-    """What the engine still searches for, as cards of the shape ``send_request_updates`` reads
-    of Radarr's and Sonarr's: one a film, and one each season of a show it searches for, so each
-    season's requesters hear of it by how long that season has been looked for."""
+def engine_cards(engine: Engine, today: date) -> list[dict[str, object]]:
+    """What the engine still searches for on *today*, as cards of the shape
+    ``send_request_updates`` reads of Radarr's and Sonarr's: one a film, and one each season of a
+    show it searches for, so each season's requesters hear of it by how long that season has been
+    looked for. A title nothing of which is out yet is not looked for in vain, so has none."""
+    # Late import: the queue package loads the arr queue code, which this module needs not.
+    from mediaman.domain.downloads.queue.from_engine import not_out_yet
+
     cards: list[dict[str, object]] = []
     tvdb: dict[int, int | None] = {}
-    for item in engine.queue():
+    queue = engine.queue()
+    coming = not_out_yet(engine, queue, today)
+    for item in queue:
         if item.status is not QueueStatus.SEARCHING or item.searching_since is None:
+            continue
+        if item.key in coming:
             continue
         card: dict[str, object] = {
             "kind": "movie" if item.key.kind == "movie" else "series",

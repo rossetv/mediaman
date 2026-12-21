@@ -380,7 +380,10 @@ def _engine() -> Engine | None:
 
 
 def _engine_year(engine: Engine, kind: str, tmdb_id: int) -> int | None:
-    title = engine.title_for("movie" if kind == "movie" else "tv", tmdb_id=tmdb_id)
+    try:
+        title = engine.title_for("movie" if kind == "movie" else "tv", tmdb_id=tmdb_id)
+    except EngineError:
+        return None
     year = title.year if title else None
     return year if isinstance(year, int) and year > 0 else None
 
