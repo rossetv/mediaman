@@ -199,9 +199,9 @@ def search_all(
                 continue
             waited = time.monotonic() - started
             if fut.cancelled():
-                # Never sent: no fault of the indexer's.
+                # Never sent, so neither an answer nor a failure of the indexer's.
                 outcomes[slot.id] = IndexerOutcome(
-                    slot.id, slot.name, "timeout", elapsed_s=waited, error="not sent in time"
+                    slot.id, slot.name, "skipped", error="not sent before the deadline"
                 )
                 continue
             outcomes[slot.id] = IndexerOutcome(slot.id, slot.name, "timeout", elapsed_s=waited)

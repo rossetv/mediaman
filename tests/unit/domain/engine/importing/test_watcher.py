@@ -596,6 +596,22 @@ def test_an_evicted_titles_download_is_removed_from_the_client_and_its_grab_canc
     assert [j.tracking_id for j in client.removed] == ["trk-1"]
 
 
+def test_an_evicted_finished_download_waiting_on_a_retry_is_removed_once_the_history_is_read(
+    conn, client, imports, make
+):
+    w = _handed_over(conn, client, imports, make)
+    gid = conn.execute("SELECT id FROM engine_grabs WHERE tracking_id = ?", ("trk-1",)).fetchone()[
+        0
+    ]
+    _fail_import(imports, w)
+    _evict(conn, gid)
+    w.poll()
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "cancelled"
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
 def test_a_send_that_lands_after_the_title_was_evicted_is_removed_not_imported(
     conn, lib, client, imports, make
 ):

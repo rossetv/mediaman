@@ -183,7 +183,7 @@ def test_a_call_still_waiting_for_a_thread_at_the_deadline_is_not_sent_nor_blame
     res = search_all(
         [_slot(1, slow), _slot(2, waiting)], REQ, status=status, deadline_s=0.1, per_indexer_s=0.1
     )
-    assert [o.status for o in res.outcomes] == ["timeout", "timeout"]
+    assert [o.status for o in res.outcomes] == ["timeout", "skipped"]
     assert waiting.calls == 0
     assert status.is_blocked(1) and not status.is_blocked(2)
 
