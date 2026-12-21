@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,11 @@ RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
 
 class _Crash(Exception):
     pass
+
+
+@pytest.fixture(autouse=True)
+def _delete_roots(monkeypatch, tmp_path):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
 
 
 @pytest.fixture
@@ -444,3 +450,190 @@ def test_the_stored_quality_is_the_one_the_grab_judged(conn, lib, show):
     _importer(conn).import_job(_job(), str(job))
     row = _current(conn, eps[0])
     assert (row["quality_name"], row["quality_source"]) == ("WEBRip-1080p", "webrip")
+
+
+def test_an_old_file_outside_the_configured_delete_folders_is_kept(
+    conn, lib, show, tmp_path, monkeypatch
+):
+    root, job = lib
+    _, eps = show
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "elsewhere"))
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED and result.old_files_waiting
+    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    assert _steps(conn, gid) == ["recorded"]
+    assert store.get_episode_file(conn, old) is not None
+
+
+def _abort_step_insert(conn, when):
+    """Make the database refuse an import step's row, as a crash at that write would."""
+    conn.execute(
+        "CREATE TEMP TRIGGER abort_step BEFORE INSERT ON engine_import_steps"
+        f" WHEN {when} BEGIN SELECT RAISE(ABORT, 'crash'); END"
+    )
+    conn.commit()
+
+
+def _allow_step_insert(conn):
+    conn.execute("DROP TRIGGER abort_step")
+    conn.commit()
+
+
+def test_a_crash_while_planning_a_pack_does_not_finish_with_a_file_unplanned(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    for n in (1, 2):
+        _video(job / f"Example.Show.S01E0{n}.1080p.WEB-DL.x264-GRP.mkv", f"part {n}".encode())
+    gid = _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    _abort_step_insert(
+        conn, "(SELECT COUNT(*) FROM engine_import_steps WHERE grab_id = NEW.grab_id) >= 1"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        _importer(conn).import_job(_job(), str(job))
+    _allow_step_insert(conn)
+    resumed = _importer(conn).resume(gid)
+    assert not resumed.folder_removable
+    assert state.get_grab(conn, gid)["state"] != "imported"
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    placed = [root / "Example Show" / _current(conn, e)["relative_path"] for e in eps]
+    assert [p.read_bytes() for p in placed] == [b"part 1", b"part 2"]
+
+
+def test_a_crash_before_the_delete_only_steps_are_written_leaves_no_old_file(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    olds = [_old_file(conn, root, [e], f"Season 1/old{n}.mkv") for n, e in enumerate(eps)]
+    release = "Example.Show.S01E01E02.1080p.WEB-DL.x264-GRP"
+    _video(job / f"{release}.mkv")
+    gid = _grab(conn, eps, release=release)
+    _abort_step_insert(conn, "NEW.target_path IS NULL")
+    with pytest.raises(sqlite3.IntegrityError):
+        _importer(conn).import_job(_job(), str(job))
+    _allow_step_insert(conn)
+    _importer(conn).resume(gid)
+    _importer(conn).import_job(_job(), str(job))
+    new = _current(conn, eps[0])
+    assert [p.name for p in (root / "Example Show" / "Season 1").iterdir()] == [
+        Path(new["relative_path"]).name
+    ]
+    assert [store.get_episode_file(conn, o) for o in olds] == [None, None]
+    assert state.get_grab(conn, gid)["state"] == "imported"
+
+
+def test_a_resume_does_not_finish_a_pack_whose_other_file_failed(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    second = _video(job / "Example.Show.S01E02.1080p.WEB-DL.x264-GRP.mkv", b"part 2")
+    _video(job / "Example.Show.S01E01.1080p.WEB-DL.x264-GRP.mkv", b"part 1")
+    gid = _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+
+    def no_room_for_the_second(src, dest, **kw):
+        if src == str(second):
+            return Failed(Failure.NO_ROOM, "full")
+        return transfer(src, dest, **kw)
+
+    def busy(files, **_kw):
+        return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
+
+    first = _importer(conn, move=no_room_for_the_second, delete=busy).import_job(_job(), str(job))
+    assert first.result is Result.HELD
+    resumed = _importer(conn).resume(gid)
+    assert resumed.result is not Result.IMPORTED and not resumed.folder_removable
+    assert second.read_bytes() == b"part 2"
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert (root / "Example Show" / _current(conn, eps[1])["relative_path"]).exists()
+
+
+def test_an_eviction_while_the_old_file_is_aside_deletes_it_rather_than_put_it_back(
+    conn, lib, show
+):
+    root, job = lib
+    series, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]], tracking="trk-0")
+    _importer(conn).import_job(_job("trk-0"), str(job))
+    _video(job / f"{RELEASE}.mkv", b"better video")
+    gid = _grab(conn, [eps[0]], tracking="trk-1")
+
+    def evict_then_place(src, dest, **kw):
+        wanted.mark_evicted(conn, "series", series, 1, NOW)
+        return transfer(src, dest, **kw)
+
+    result = _importer(conn, move=evict_then_place).import_job(_job("trk-1"), str(job))
+    assert result.result is Result.STOPPED
+    assert list((root / "Example Show" / "Season 1").iterdir()) == []
+    assert (job / f"{RELEASE}.mkv").read_bytes() == b"better video"
+    assert state.get_grab(conn, gid)["state"] == "cancelled"
+
+
+def _case_insensitive(folder: Path) -> bool:
+    (folder / "Probe").touch()
+    try:
+        return (folder / "probe").exists()
+    finally:
+        (folder / "Probe").unlink()
+
+
+def test_an_upgrade_whose_name_differs_only_by_case_replaces_the_old_file(
+    conn, lib, show, tmp_path
+):
+    if not _case_insensitive(tmp_path):
+        pytest.skip("needs a filesystem that ignores letter case")
+    root, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]], tracking="trk-0")
+    _importer(conn).import_job(_job("trk-0"), str(job))
+    old = _current(conn, eps[0])
+    name = Path(old["relative_path"]).name
+    folder = root / "Example Show" / "Season 1"
+    (folder / name).rename(folder / name.lower())
+    conn.execute(
+        "UPDATE engine_episode_files SET relative_path = ? WHERE id = ?",
+        (f"Season 1/{name.lower()}", old["id"]),
+    )
+    conn.commit()
+    _video(job / f"{RELEASE}.mkv", b"better video")
+    _grab(conn, [eps[0]], tracking="trk-1")
+    assert _importer(conn).import_job(_job("trk-1"), str(job)).result is Result.IMPORTED
+    assert [(p.name, p.read_bytes()) for p in folder.iterdir()] == [(name, b"better video")]
+    assert store.get_episode_file(conn, old["id"]) is None
+
+
+def test_an_upgrade_moves_the_old_files_subtitles_to_the_new_name(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    folder = root / "Example Show" / "Season 1"
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    (folder / "old.en.srt").write_bytes(b"english")
+    (folder / "old.fr.forced.srt").write_bytes(b"french")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    stem = Path(_current(conn, eps[0])["relative_path"]).stem
+    assert (folder / f"{stem}.en.srt").read_bytes() == b"english"
+    assert (folder / f"{stem}.fr.forced.srt").read_bytes() == b"french"
+    assert not [p for p in folder.iterdir() if p.name.startswith("old.")]
+
+
+def test_moving_an_old_subtitle_never_overwrites_one_at_the_new_name(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    folder = root / "Example Show" / "Season 1"
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    (folder / "old.en.srt").write_bytes(b"old english")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+
+    def a_subtitle_arrives(_folder):
+        stem = Path(_current(conn, eps[0])["relative_path"]).stem
+        (folder / f"{stem}.en.srt").write_bytes(b"new english")
+
+    _importer(conn, request_scan=a_subtitle_arrives).import_job(_job(), str(job))
+    stem = Path(_current(conn, eps[0])["relative_path"]).stem
+    assert (folder / f"{stem}.en.srt").read_bytes() == b"new english"
