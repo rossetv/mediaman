@@ -1,0 +1,594 @@
+"""The engine's write side over real tables: what each call changes, and that none runs in shadow."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from mediaman.domain.engine import config_store, state
+from mediaman.domain.engine.api import (
+    AddOutcome,
+    AlreadyImporting,
+    EngineUnavailable,
+    Overrides,
+    TitleKey,
+    UnknownDownload,
+    UnknownTitle,
+)
+from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import actions, reads
+from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
+from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
+
+STAMP = "2026-03-01T12:00:00+00:00"
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+FILM = TitleKey("movie", 21)
+SHOW = TitleKey("tv", 11)
+MAPPER = PathMapper([])
+
+
+@dataclass
+class Client:
+    """A download client that holds some jobs and notes what is removed."""
+
+    jobs: list[DownloadJob] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+    def queue(self):
+        return list(self.jobs)
+
+    def history(self):
+        return []
+
+    def categories(self):
+        return [ClientCategory("tv", "/dl")]
+
+    def remove(self, job):
+        self.removed.append(job.tracking_id)
+        self.jobs.remove(job)
+
+
+def _job(tracking: str) -> DownloadJob:
+    return DownloadJob(
+        client_id=f"c-{tracking}",
+        tracking_id=tracking,
+        name="r",
+        status=JobStatus.DOWNLOADING,
+        category="tv",
+        total_bytes=10,
+        remaining_bytes=5,
+        in_history=False,
+    )
+
+
+class Tmdb:
+    """TMDB as far as add_title reads it: the known titles by id, or an outage."""
+
+    def __init__(self, *, down: bool = False):
+        self.down = down
+        self.movies = {21: MovieInfo(tmdb_id=21, title="The Glass: Orchard?", year=2024)}
+        self.series_by_id = {
+            11: SeriesInfo(tmdb_id=11, title="Harbour Lights", tvdb_id=99, year=2020)
+        }
+
+    def movie(self, tmdb_id):
+        return self._get(self.movies, tmdb_id)
+
+    def series(self, tmdb_id):
+        return self._get(self.series_by_id, tmdb_id)
+
+    def _get(self, known, tmdb_id):
+        if self.down:
+            raise TmdbError("down")
+        if tmdb_id not in known:
+            raise TmdbNotFoundError("no such title")
+        return known[tmdb_id]
+
+
+def _ep(season: int, number: int):
+    return {
+        "tmdb_episode_id": season * 100 + number,
+        "season_number": season,
+        "episode_number": number,
+    }
+
+
+EPISODES = [_ep(0, 1), _ep(1, 1), _ep(1, 2), _ep(2, 1)]
+
+
+class Refresher:
+    """Stands in for the metadata refresh: a show gets these episodes, a movie nothing."""
+
+    def __init__(self, result=True):
+        self.result, self.calls = result, []
+
+    def __call__(self, conn, kind, title_id, now, sources):
+        self.calls.append((kind, title_id))
+        if not self.result:
+            return None
+        if kind == "tv":
+            store.refresh_episodes(conn, title_id, EPISODES, now.isoformat())
+        return SimpleNamespace()
+
+
+class Pressed(list):
+    def __call__(self, unit):
+        self.append(unit)
+
+
+@pytest.fixture
+def libraries(conn):
+    for kind, path in (("movie", "/media/films"), ("tv", "/media/tv"), ("anime", "/media/anime")):
+        root = store.add_root_folder(conn, kind, path, STAMP)
+        config_store.set_library_settings(conn, f"lib-{kind}", kind=kind, root_folder_id=root)
+
+
+@pytest.fixture
+def press():
+    return Pressed()
+
+
+def _add(conn, key, seasons=None, *, press, refresh=None, tmdb=None, mode="on", **kw):
+    return actions.add_title(
+        conn, mode, key, seasons, now=NOW,
+        sources=SimpleNamespace(tmdb=tmdb or Tmdb()),
+        refresh_title=refresh or Refresher(), press=press, **kw,
+    )  # fmt: skip
+
+
+def _seasons(conn, key):
+    return {s.number: (s.wanted, s.evicted) for s in reads.states(conn, [key], NOW)[key].seasons}
+
+
+def _grab(conn, kind, title_id, tracking, st="downloading", origin="press"):
+    if kind == "movie":
+        ids = {"movie_id": title_id}
+    else:
+        ids = {
+            "episode_ids": [
+                e["id"] for e in store.list_episodes(conn, title_id) if e["season_number"] == 1
+            ]
+        }
+    gid = state.begin_grab(
+        conn, tracking_id=tracking, kind=kind, title_id=title_id, release_title="Rel.1",
+        origin=origin, now=STAMP, guid=f"g-{tracking}", **ids,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = ? WHERE id = ?", (st, gid))
+    conn.commit()
+    return gid
+
+
+@pytest.fixture
+def film(conn, libraries, press):
+    _add(conn, FILM, press=press)
+    return conn.execute("SELECT id FROM engine_movies").fetchone()["id"]
+
+
+@pytest.fixture
+def show(conn, libraries, press):
+    _add(conn, SHOW, press=press)
+    return conn.execute("SELECT id FROM engine_series").fetchone()["id"]
+
+
+def _state(conn, grab_id):
+    return state.get_grab(conn, grab_id)["state"]
+
+
+# --- shadow -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["shadow", "off"])
+def test_no_write_runs_unless_the_engine_is_on_and_each_leaves_the_tables_alone(
+    conn, film, press, mode
+):
+    gid = _grab(conn, "movie", film, "t1")
+    client = Client([_job("t1")])
+    calls = [
+        lambda: _add(conn, TitleKey("movie", 22), press=press, mode=mode),
+        lambda: actions.set_wanted(
+            conn, mode, FILM, False, now=NOW, press=press, client=client, mapper=MAPPER
+        ),
+        lambda: actions.set_overrides(conn, mode, FILM, Overrides(refused_terms=("cam",))),
+        lambda: actions.forget_files(conn, mode, FILM, now=NOW, client=client, mapper=MAPPER),
+        lambda: actions.cancel(conn, mode, "t1", now=NOW, client=client, mapper=MAPPER),
+        lambda: actions.retry(
+            conn, mode, "t1", now=NOW, client=client, mapper=MAPPER, next_release=lambda u, r: None
+        ),
+    ]
+    for call in calls:
+        with pytest.raises(EngineUnavailable):
+            call()
+
+    movie = store.get_movie(conn, film)
+    assert (movie["monitored"], movie["evicted_at"], movie["profile_overrides"]) == (1, None, None)
+    assert (
+        _state(conn, gid) == "downloading"
+        and client.removed == []
+        and list(press) == [Unit("movie", film, None)]
+    )
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
+
+
+# --- add_title ----------------------------------------------------------------------
+
+
+def test_a_new_movie_is_tracked_in_its_library_folder_wanted_and_searched_for(
+    conn, libraries, press
+):
+    added = _add(conn, FILM, press=press)
+
+    assert added.outcome is AddOutcome.ADDED and added.title.key == FILM
+    assert added.title.name == "The Glass: Orchard?" and not added.title.anime
+    # characters a folder cannot hold are dropped from its name
+    assert added.title.folder == "/media/films/The Glass Orchard (2024)"
+    movie = store.get_movie(conn, conn.execute("SELECT id FROM engine_movies").fetchone()[0])
+    assert movie["monitored"] == 1 and movie["plex_library_id"] == "lib-movie"
+    assert list(press) == [Unit("movie", movie["id"], None)]
+
+
+def test_a_new_show_wants_every_season_but_specials_and_the_ones_added_later(
+    conn, libraries, press
+):
+    added = _add(conn, SHOW, press=press)
+
+    assert added.outcome is AddOutcome.ADDED and added.title.folder == "/media/tv/Harbour Lights"
+    assert _seasons(conn, SHOW) == {0: (False, False), 1: (True, False), 2: (True, False)}
+    sid = conn.execute("SELECT id FROM engine_series").fetchone()[0]
+    assert store.get_series(conn, sid)["monitor_new"] == "all"
+    assert sorted(u.season for u in press) == [1, 2]
+
+
+def test_a_new_show_added_for_some_seasons_wants_those_alone_and_none_added_later(
+    conn, libraries, press
+):
+    _add(conn, SHOW, frozenset({1}), press=press)
+
+    assert _seasons(conn, SHOW) == {0: (False, False), 1: (True, False), 2: (False, False)}
+    assert store.get_series(conn, 1)["monitor_new"] == "none"
+    assert [u.season for u in press] == [1]
+
+
+def test_an_anime_goes_to_the_anime_library_as_an_anime_series(conn, libraries, press):
+    added = _add(conn, SHOW, press=press, anime=True)
+
+    assert added.title.anime and added.title.folder.startswith("/media/anime/")
+    assert store.get_series(conn, 1)["series_type"] == "anime"
+
+
+@pytest.mark.parametrize(
+    ("key", "tmdb", "refresh", "error"),
+    [
+        (TitleKey("movie", 999), None, None, UnknownTitle),
+        (FILM, Tmdb(down=True), None, EngineUnavailable),
+        (SHOW, None, Refresher(result=False), EngineUnavailable),
+    ],
+)
+def test_a_title_that_cannot_be_looked_up_or_read_is_refused_and_leaves_nothing(
+    conn, libraries, press, key, tmdb, refresh, error
+):
+    with pytest.raises(error):
+        _add(conn, key, press=press, tmdb=tmdb, refresh=refresh)
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert list(press) == []
+
+
+def test_seasons_for_a_movie_or_a_season_a_new_show_lacks_are_refused_and_leave_nothing(
+    conn, libraries, press
+):
+    with pytest.raises(ValueError):
+        _add(conn, FILM, frozenset({1}), press=press)
+    with pytest.raises(ValueError):
+        _add(conn, SHOW, frozenset({1, 7}), press=press)
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM engine_title_aliases").fetchone()[0] == 0
+
+
+def test_a_title_with_no_library_for_its_kind_is_refused(conn, press):
+    with pytest.raises(EngineUnavailable, match="library"):
+        _add(conn, FILM, press=press)
+
+
+def test_a_title_added_again_is_not_looked_up_or_read_again(conn, film, press):
+    refresher = Refresher()
+
+    again = _add(conn, FILM, press=press, refresh=refresher, tmdb=Tmdb(down=True))
+
+    assert again.outcome is AddOutcome.ALREADY_TRACKED and refresher.calls == []
+
+
+def test_adding_a_tracked_show_for_more_seasons_wants_them_and_says_so(conn, libraries, press):
+    first = _add(conn, SHOW, frozenset({1}), press=press)
+
+    again = _add(conn, SHOW, frozenset({2}), press=press)
+
+    assert again.title == first.title and again.outcome is AddOutcome.WANTED_AGAIN
+    assert _seasons(conn, SHOW)[2] == (True, False)
+    assert _add(conn, SHOW, frozenset({1}), press=press).outcome is AddOutcome.ALREADY_TRACKED
+    with pytest.raises(ValueError):
+        _add(conn, SHOW, frozenset({9}), press=press)
+
+
+def test_an_evicted_season_stays_unwanted_when_added_with_a_new_one(conn, show, press):
+    actions.forget_files(conn, "on", SHOW, 1, now=NOW, client=None, mapper=MAPPER)
+    press.clear()
+
+    added = _add(conn, SHOW, frozenset({1, 2}), press=press)
+
+    assert added.outcome is AddOutcome.EVICTED
+    assert (_seasons(conn, SHOW)[1], _seasons(conn, SHOW)[2]) == ((False, True), (True, False))
+    assert [u.season for u in press] == [2]
+
+
+def test_a_failing_search_start_does_not_undo_what_was_added(conn, libraries):
+    def broken(unit):
+        raise RuntimeError("pool stopped")
+
+    added = _add(conn, FILM, press=broken)
+
+    assert added.outcome is AddOutcome.ADDED
+    assert conn.execute("SELECT monitored FROM engine_movies").fetchone()[0] == 1
+
+
+# --- set_wanted ---------------------------------------------------------------------
+
+
+def test_a_movie_no_longer_wanted_cancels_its_download_and_keeps_its_file(conn, film, press):
+    store.add_movie_file(conn, film, "f.mkv", STAMP)
+    gid = _grab(conn, "movie", film, "t1")
+    client = Client([_job("t1")])
+
+    actions.set_wanted(conn, "on", FILM, False, now=NOW, press=press, client=client, mapper=MAPPER)
+
+    movie = store.get_movie(conn, film)
+    assert movie["monitored"] == 0 and movie["file_id"] is not None
+    assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
+    assert state.get_grab(conn, gid)["last_error"] == "no longer wanted"
+
+
+def test_a_download_being_imported_is_left_when_its_title_is_no_longer_wanted(conn, film, press):
+    gid = _grab(conn, "movie", film, "t1", "importing")
+    client = Client([_job("t1")])
+
+    actions.set_wanted(conn, "on", FILM, False, now=NOW, press=press, client=client, mapper=MAPPER)
+
+    assert _state(conn, gid) == "importing" and client.removed == []
+
+
+def test_a_season_no_longer_wanted_stops_only_its_own_downloads(conn, show, press):
+    one = _grab(conn, "tv", show, "t1")
+
+    actions.set_wanted(
+        conn, "on", SHOW, False, frozenset({2}), now=NOW, press=press, client=None, mapper=MAPPER
+    )
+    assert _state(conn, one) == "downloading"
+    assert _seasons(conn, SHOW)[2] == (False, False) and _seasons(conn, SHOW)[1] == (True, False)
+
+    actions.set_wanted(conn, "on", SHOW, False, now=NOW, press=press, client=None, mapper=MAPPER)
+    assert _state(conn, one) == "cancelled"
+    assert store.get_series(conn, show)["monitor_new"] == "none"
+
+
+def test_wanting_an_evicted_movie_again_clears_the_eviction_and_searches(conn, film, press):
+    actions.forget_files(conn, "on", FILM, now=NOW, client=None, mapper=MAPPER)
+    press.clear()
+
+    actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
+
+    movie = store.get_movie(conn, film)
+    assert (movie["monitored"], movie["evicted_at"]) == (1, None)
+    assert list(press) == [Unit("movie", film, None)]
+
+
+def test_wanting_a_show_again_searches_its_seasons_but_not_specials_unless_asked(conn, show, press):
+    actions.forget_files(conn, "on", SHOW, now=NOW, client=None, mapper=MAPPER)
+    press.clear()
+
+    actions.set_wanted(conn, "on", SHOW, True, now=NOW, press=press, client=None, mapper=MAPPER)
+    assert sorted(u.season for u in press) == [1, 2]
+    assert _seasons(conn, SHOW) == {0: (False, False), 1: (True, False), 2: (True, False)}
+
+    press.clear()
+    actions.set_wanted(
+        conn, "on", SHOW, True, frozenset({0}), now=NOW, press=press, client=None, mapper=MAPPER
+    )
+    assert [u.season for u in press] == [0] and _seasons(conn, SHOW)[0] == (True, False)
+
+
+def test_set_wanted_refuses_an_untracked_title_and_a_season_the_title_lacks(
+    conn, film, show, press
+):
+    args = {"now": NOW, "press": press, "client": None, "mapper": MAPPER}
+    with pytest.raises(UnknownTitle):
+        actions.set_wanted(conn, "on", TitleKey("movie", 5), True, **args)
+    with pytest.raises(ValueError):
+        actions.set_wanted(conn, "on", SHOW, True, frozenset({7}), **args)
+    with pytest.raises(ValueError):
+        actions.set_wanted(conn, "on", FILM, False, frozenset({1}), **args)
+
+
+# --- forget_files -------------------------------------------------------------------
+
+
+def test_forgetting_a_movies_files_returns_them_drops_their_rows_and_stops_its_download(
+    conn, film, press
+):
+    store.add_movie_file(conn, film, "f.mkv", STAMP, size_bytes=7)
+    gid = _grab(conn, "movie", film, "t1", "queued")
+    client = Client([_job("t1")])
+    [file] = reads.files_of(conn, FILM)
+
+    got = actions.forget_files(conn, "on", FILM, now=NOW, client=client, mapper=MAPPER)
+
+    assert got == (file,)
+    assert reads.files_of(conn, FILM) == () and reads.imported_at(conn) == {}
+    movie = store.get_movie(conn, film)
+    assert (movie["monitored"], movie["evicted_at"], movie["file_id"]) == (0, NOW.isoformat(), None)
+    assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
+    assert state.get_grab(conn, gid)["last_error"] == "the title was evicted"
+
+
+def test_forgetting_one_season_leaves_the_others_and_forgets_only_its_files(conn, show, press):
+    eps = store.list_episodes(conn, show)
+    for ep in eps:
+        store.add_episode_file(
+            conn, ep["id"], f"s{ep['season_number']}e{ep['episode_number']}.mkv", STAMP
+        )
+
+    got = actions.forget_files(conn, "on", SHOW, 1, now=NOW, client=None, mapper=MAPPER)
+
+    assert [f.path.rsplit("/", 1)[1] for f in got] == ["s1e1.mkv", "s1e2.mkv"]
+    assert [f.path.rsplit("/", 1)[1] for f in reads.files_of(conn, SHOW)] == [
+        "s0e1.mkv",
+        "s2e1.mkv",
+    ]
+    assert _seasons(conn, SHOW)[1] == (False, True) and _seasons(conn, SHOW)[2] == (True, False)
+
+
+def test_forgetting_a_whole_show_evicts_every_season_and_the_ones_added_later(conn, show, press):
+    actions.forget_files(conn, "on", SHOW, now=NOW, client=None, mapper=MAPPER)
+    assert all(evicted for _, evicted in _seasons(conn, SHOW).values())
+
+    store.refresh_episodes(conn, show, [_ep(1, 1), _ep(3, 1)], NOW.isoformat())
+
+    assert _seasons(conn, SHOW)[3] == (False, True)
+
+
+def test_forgetting_an_untracked_title_or_a_missing_season_is_refused(conn, film, show):
+    with pytest.raises(UnknownTitle):
+        actions.forget_files(conn, "on", TitleKey("tv", 5), now=NOW, client=None, mapper=MAPPER)
+    with pytest.raises(ValueError):
+        actions.forget_files(conn, "on", SHOW, 9, now=NOW, client=None, mapper=MAPPER)
+    assert _seasons(conn, SHOW)[1] == (True, False)
+
+
+# --- set_overrides ------------------------------------------------------------------
+
+
+def _profile(conn):
+    return conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality, max_quality)"
+        " VALUES ('p', 'movie', 'SDTV', 'WEBDL-1080p', 'WEBDL-1080p')"
+    ).lastrowid
+
+
+def test_overrides_round_trip_through_the_read_side_and_are_replaced_whole(conn, film):
+    profile = _profile(conn)
+    overrides = Overrides(profile, ("hd cam",), False)
+
+    actions.set_overrides(conn, "on", FILM, overrides)
+    assert reads.title_for(conn, "movie", tmdb_id=21).overrides == overrides
+
+    actions.set_overrides(conn, "on", FILM, Overrides())
+    assert reads.title_for(conn, "movie", tmdb_id=21).overrides == Overrides()
+    assert store.get_movie(conn, film)["profile_overrides"] is None
+
+
+def test_overrides_naming_a_profile_that_does_not_exist_or_an_untracked_title_are_refused(
+    conn, film
+):
+    with pytest.raises(ValueError):
+        actions.set_overrides(conn, "on", FILM, Overrides(quality_profile_id=404))
+    with pytest.raises(UnknownTitle):
+        actions.set_overrides(conn, "on", TitleKey("movie", 5), Overrides())
+    assert reads.title_for(conn, "movie", tmdb_id=21).overrides == Overrides()
+
+
+# --- cancel and retry ---------------------------------------------------------------
+
+
+def test_a_cancelled_download_ends_cancelled_its_job_goes_and_it_cannot_be_cancelled_twice(
+    conn, film
+):
+    gid = _grab(conn, "movie", film, "t1")
+    client = Client([_job("t1")])
+
+    actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+
+    assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
+    assert store.get_movie(conn, film)["monitored"] == 1
+    with pytest.raises(UnknownDownload):
+        actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+    with pytest.raises(UnknownDownload):
+        actions.cancel(conn, "on", "nope", now=NOW, client=client, mapper=MAPPER)
+
+
+@pytest.mark.parametrize("held_state", ["sending", "importing"])
+def test_a_download_being_sent_or_imported_cannot_be_cancelled_or_retried(conn, film, held_state):
+    gid = _grab(conn, "movie", film, "t1", held_state)
+    client = Client([_job("t1")])
+
+    with pytest.raises(AlreadyImporting):
+        actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+    with pytest.raises(AlreadyImporting):
+        actions.retry(
+            conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=lambda u, r: None
+        )
+
+    assert _state(conn, gid) == held_state and client.removed == []
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_completed_download_can_be_cancelled(conn, film):
+    gid = _grab(conn, "movie", film, "t1", "completed")
+
+    actions.cancel(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER)
+
+    assert _state(conn, gid) == "cancelled"
+
+
+def test_a_retry_blocklists_the_release_asks_for_the_next_and_returns_its_ref(conn, film):
+    old = _grab(conn, "movie", film, "t1")
+    client = Client([_job("t1")])
+    asked = []
+
+    def next_release(unit, replace):
+        asked.append((unit.kind, unit.title_id, replace))
+        _grab(conn, "movie", film, "t2")
+
+    new = actions.retry(
+        conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=next_release
+    )
+
+    assert new == "t2" and asked == [("movie", film, False)]
+    assert _state(conn, old) == "cancelled" and client.removed == ["t1"]
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    # a failure would count toward the cap; a retry does not
+    assert (
+        conn.execute("SELECT COALESCE(SUM(failures), 0) FROM engine_wanted_attempts").fetchone()[0]
+        == 0
+    )
+
+
+def test_a_retried_replacement_asks_for_a_replacement(conn, film):
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+    asked = []
+
+    new = actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda unit, replace: asked.append(replace),
+    )  # fmt: skip
+
+    assert asked == [True] and new is None
+
+
+def test_a_retry_with_nothing_taken_returns_none_and_one_that_fails_queues_a_search(conn, film):
+    _grab(conn, "movie", film, "t1")
+
+    def broken(unit, replace):
+        raise RuntimeError("indexers down")
+
+    assert (
+        actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=broken)
+        is None
+    )
+    row = conn.execute("SELECT kind, title_id FROM engine_search_jobs").fetchone()
+    assert (row["kind"], row["title_id"]) == ("movie", film)

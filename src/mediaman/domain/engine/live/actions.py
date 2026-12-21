@@ -1,0 +1,549 @@
+"""The write side of the engine API: each function changes the engine tables as the matching
+``Engine`` method says, and refuses unless the engine is on.
+
+In shadow the engine searches and records but changes nothing a person asked for, so every
+function here raises ``EngineUnavailable`` first, before it reads anything. Things that live
+elsewhere are handed in: the download client and path mapping, the metadata sources, and the
+search runner's calls. A download's ref is its tracking id.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import sqlite3
+from collections.abc import Callable, Collection
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from mediaman.domain.engine import config_store, failures, state
+from mediaman.domain.engine.api import (
+    Added,
+    AddOutcome,
+    AlreadyImporting,
+    EngineUnavailable,
+    Kind,
+    MediaFile,
+    Overrides,
+    TitleKey,
+    UnknownDownload,
+    UnknownTitle,
+)
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing import cleanup
+from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.live import reads
+from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
+
+if TYPE_CHECKING:
+    from mediaman.domain.engine.clients.base import DownloadClient
+    from mediaman.domain.engine.clients.path_mapping import PathMapper
+    from mediaman.domain.engine.gate import EngineMode
+    from mediaman.domain.engine.metadata.numbering import RefreshPlan
+    from mediaman.domain.engine.metadata.refresh import RefreshSources
+
+logger = logging.getLogger(__name__)
+
+#: Refreshes one new title's episodes and details: (conn, kind, title id, now, sources).
+RefreshTitle = Callable[
+    [sqlite3.Connection, str, int, datetime, "RefreshSources"], "RefreshPlan | None"
+]
+#: Starts a search a person asked for.
+Press = Callable[[Unit], object]
+#: Grabs the next release for a unit, as a replacement when the flag is set, or queues a
+#: search when none is taken.
+NextRelease = Callable[[Unit, bool], object]
+
+_TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
+_STORE_KIND: dict[Kind, str] = {"tv": "series", "movie": "movie"}
+_FINISHED = ("imported", "failed", "cancelled")
+_BEING_WORKED = ("sending", "importing")
+_UNSAFE_IN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def _require_on(mode: EngineMode) -> None:
+    if mode != "on":
+        raise EngineUnavailable(f"the engine is {mode}, so it changes nothing yet")
+
+
+# === Finding what a call is about ===
+
+
+def _find(conn: sqlite3.Connection, key: TitleKey) -> sqlite3.Row | None:
+    row: sqlite3.Row | None = conn.execute(
+        f"SELECT * FROM {_TABLE[key.kind]} WHERE tmdb_id = ?", (key.tmdb_id,)
+    ).fetchone()
+    return row
+
+
+def _tracked(conn: sqlite3.Connection, key: TitleKey) -> sqlite3.Row:
+    row = _find(conn, key)
+    if row is None:
+        raise UnknownTitle(f"{key} is not tracked")
+    return row
+
+
+def _seasons_of(conn: sqlite3.Connection, series_id: int) -> set[int]:
+    rows = conn.execute(
+        "SELECT season_number FROM engine_seasons WHERE series_id = ?", (series_id,)
+    )
+    return {r[0] for r in rows}
+
+
+def _scope(
+    conn: sqlite3.Connection,
+    key: TitleKey,
+    row: sqlite3.Row,
+    seasons: frozenset[int] | None,
+    *,
+    specials: bool,
+) -> frozenset[int]:
+    """The seasons a call covers: those given, else every one the show has (Specials only when
+    *specials*). Empty for a movie. ValueError for seasons given for a movie, or one the show
+    lacks."""
+    if key.kind == "movie":
+        if seasons is not None:
+            raise ValueError("a movie has no seasons")
+        return frozenset()
+    have = _seasons_of(conn, row["id"])
+    if seasons is None:
+        return frozenset(have if specials else have - {0})
+    if missing := seasons - have:
+        raise ValueError(f"no season {sorted(missing)} of {key}")
+    return seasons
+
+
+def _units(key: TitleKey, row: sqlite3.Row, seasons: Collection[int]) -> list[Unit]:
+    if key.kind == "movie":
+        return [Unit("movie", row["id"], None)]
+    return [Unit("tv", row["id"], s) for s in sorted(seasons)]
+
+
+def _press(press: Press, units: list[Unit]) -> None:
+    for unit in units:
+        try:
+            press(unit)
+        except Exception:
+            # What was asked for is written; the planner searches for it on its own.
+            logger.exception("starting a search for %s failed", unit)
+
+
+# === Downloads ===
+
+
+def _stop_grabs(
+    conn: sqlite3.Connection,
+    grab_ids: Collection[int],
+    now: str,
+    reason: str,
+    *,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> list[int]:
+    """Cancel these grabs and remove their jobs from the client (when there is one). A grab
+    being sent or imported cannot be cancelled from here, nor one an import took meanwhile:
+    its id is returned, with nothing of it touched."""
+    left: list[int] = []
+    removable: list[str] = []
+    for grab_id in grab_ids:
+        row = state.get_grab(conn, grab_id)
+        if row is None:
+            continue
+        if "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
+            if row["state"] in _BEING_WORKED:
+                left.append(grab_id)
+            continue
+        try:
+            # The row first: once cancelled, no import can start on the job removed below.
+            state.set_grab_state(conn, grab_id, "cancelled", now, error=reason)
+        except ValueError:
+            left.append(grab_id)
+            continue
+        marks = ", ".join("?" for _ in state.IMPORT_STEPS[:-1])
+        started = conn.execute(
+            f"SELECT 1 FROM engine_import_steps WHERE grab_id = ? AND step IN ({marks}) LIMIT 1",
+            (grab_id, *state.IMPORT_STEPS[:-1]),
+        ).fetchone()
+        if started is None:
+            removable.append(row["tracking_id"])
+        else:
+            logger.info("the job of cancelled grab %s is kept until its import stops", grab_id)
+    if client is not None:
+        for tracking, done in cleanup.remove_jobs(client, removable, mapper=mapper).items():
+            if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+                logger.warning(
+                    "the job %s was kept after its grab was cancelled: %s", tracking, done.detail
+                )
+    return left
+
+
+def _download(conn: sqlite3.Connection, ref: str) -> sqlite3.Row:
+    """The grab with this ref, if it can still be stopped."""
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT * FROM engine_grabs WHERE tracking_id = ? ORDER BY id DESC LIMIT 1", (ref,)
+    ).fetchone()
+    if row is None or row["state"] in _FINISHED:
+        raise UnknownDownload(f"no download {ref}")
+    if row["state"] in _BEING_WORKED:
+        raise AlreadyImporting(f"{ref} is being sent or imported")
+    return row
+
+
+def cancel(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    ref: str,
+    *,
+    now: datetime,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> None:
+    """Stop this download; what it was for stays wanted."""
+    _require_on(mode)
+    row = _download(conn, ref)
+    left = _stop_grabs(
+        conn, [row["id"]], now.isoformat(), "cancelled by request", client=client, mapper=mapper
+    )
+    if left:
+        raise AlreadyImporting(f"{ref} is being sent or imported")
+
+
+def retry(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    ref: str,
+    *,
+    now: datetime,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+    next_release: NextRelease,
+) -> str | None:
+    """Stop this download, blocklist its release with its twins and fetch the next one for each
+    season or movie it was for. Nothing is counted as a failure. Returns the new download's
+    ref, None when nothing was taken (the unit is searched for then)."""
+    _require_on(mode)
+    row = _download(conn, ref)
+    stamp = now.isoformat()
+    # Read before the grab ends: the twins come from the searches kept for the title.
+    entries = failures._blocklist_entries(conn, row)
+    left = _stop_grabs(
+        conn, [row["id"]], stamp, "tried another release", client=client, mapper=mapper
+    )
+    if left:
+        raise AlreadyImporting(f"{ref} is being sent or imported")
+    for entry in entries:
+        guid = entry.get("guid")
+        if guid is not None and state.is_blocklisted(
+            conn, row["kind"], str(entry["release_title"]), guid=str(guid)
+        ):
+            continue
+        state.add_blocklist(
+            conn,
+            row["kind"],
+            row["title_id"],
+            str(entry["release_title"]),
+            stamp,
+            guid=None if guid is None else str(guid),
+            indexer_id=entry.get("indexer_id"),  # type: ignore[arg-type]
+            published_at=entry.get("published_at"),  # type: ignore[arg-type]
+            size_bytes=entry.get("size_bytes"),  # type: ignore[arg-type]
+            reason="tried another release",
+        )
+    replace = row["origin"] == "upgrade"
+    fetched: str | None = None
+    for kind, title_id, season in state.grab_units(conn, row["id"]):
+        unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
+        try:
+            next_release(unit, replace)
+        except Exception:
+            logger.exception("fetching the next release after a retry failed")
+            _search_again(conn, unit, stamp)
+        fetched = fetched or _active_ref(conn, unit)
+    return fetched
+
+
+def _search_again(conn: sqlite3.Connection, unit: Unit, now: str) -> None:
+    from mediaman.domain.engine.decide import search_state
+
+    try:
+        search_state.enqueue(conn, unit, "retry", now)
+    except Exception:
+        # The planner searches the unit again on its own.
+        logger.exception("queueing a retry search failed")
+
+
+def _active_ref(conn: sqlite3.Connection, unit: Unit) -> str | None:
+    """The ref of the newest download holding the unit, None when none does."""
+    params: tuple[int, ...]
+    if unit.kind == "movie":
+        sql, params = (
+            "SELECT g.tracking_id FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " WHERE i.active = 1 AND i.movie_id = ? ORDER BY g.id DESC LIMIT 1",
+            (unit.title_id,),
+        )
+    else:
+        sql, params = (
+            "SELECT g.tracking_id FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " JOIN engine_episodes e ON e.id = i.episode_id"
+            " WHERE i.active = 1 AND e.series_id = ? AND e.season_number = ?"
+            " ORDER BY g.id DESC LIMIT 1",
+            (unit.title_id, unit.season or 0),
+        )
+    row = conn.execute(sql, params).fetchone()
+    return None if row is None else str(row[0])
+
+
+# === Wanting ===
+
+
+def set_wanted(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    key: TitleKey,
+    wanted_now: bool,
+    seasons: frozenset[int] | None = None,
+    *,
+    now: datetime,
+    press: Press,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> None:
+    """Want it again (clearing an eviction, forgetting failed searches, and searching at once)
+    or stop wanting it and cancel its downloads not yet importing."""
+    _require_on(mode)
+    row = _tracked(conn, key)
+    stamp = now.isoformat()
+    if wanted_now:
+        scope = _scope(conn, key, row, seasons, specials=False)
+        if key.kind == "movie":
+            wanted.redownload(conn, "movie", row["id"], now=stamp)
+        else:
+            wanted.redownload_series(conn, row["id"], seasons, stamp)
+        _press(press, _units(key, row, scope))
+        return
+    _scope(conn, key, row, seasons, specials=True)
+    grabs = wanted.unmonitor(
+        conn, _STORE_KIND[key.kind], row["id"], None if key.kind == "movie" else seasons, stamp
+    )
+    _stop_grabs(conn, grabs, stamp, "no longer wanted", client=client, mapper=mapper)
+
+
+def add_title(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    key: TitleKey,
+    seasons: frozenset[int] | None = None,
+    *,
+    anime: bool = False,
+    now: datetime,
+    sources: RefreshSources,
+    refresh_title: RefreshTitle,
+    press: Press,
+) -> Added:
+    """Track a title, want it (what is evicted stays unwanted) and search for it at once."""
+    _require_on(mode)
+    if key.kind == "movie" and seasons is not None:
+        raise ValueError("a movie has no seasons")
+    row = _find(conn, key)
+    created = row is None
+    if row is None:
+        row, created = _create(conn, key, seasons, anime, now, sources, refresh_title)
+    scope = _scope(conn, key, row, seasons, specials=seasons is not None)
+    outcome = AddOutcome.ADDED if created else _outcome(conn, key, row, scope)
+    if key.kind == "movie":
+        wanted.want(conn, "movie", row["id"])
+    else:
+        wanted.want(conn, "series", row["id"], scope, follow=seasons is None)
+    title = reads.title_for(conn, key.kind, tmdb_id=key.tmdb_id)
+    assert title is not None  # it was found or created above
+    _press(press, _units(key, row, _unevicted(conn, key, row, scope)))
+    return Added(title, outcome)
+
+
+def _outcome(
+    conn: sqlite3.Connection, key: TitleKey, row: sqlite3.Row, scope: frozenset[int]
+) -> AddOutcome:
+    if key.kind == "movie":
+        evicted, unwanted = row["evicted_at"] is not None, not row["monitored"]
+    else:
+        marks = ", ".join("?" for _ in scope)
+        found = conn.execute(
+            f"SELECT monitored, evicted_at FROM engine_seasons WHERE series_id = ?"
+            f" AND season_number IN ({marks})",
+            (row["id"], *scope),
+        ).fetchall()
+        evicted = any(r["evicted_at"] is not None for r in found)
+        unwanted = any(not r["monitored"] for r in found)
+    if evicted:
+        return AddOutcome.EVICTED
+    return AddOutcome.WANTED_AGAIN if unwanted else AddOutcome.ALREADY_TRACKED
+
+
+def _unevicted(
+    conn: sqlite3.Connection, key: TitleKey, row: sqlite3.Row, scope: frozenset[int]
+) -> frozenset[int]:
+    if key.kind == "movie":
+        return frozenset() if row["evicted_at"] is not None else scope
+    marks = ", ".join("?" for _ in scope)
+    rows = conn.execute(
+        f"SELECT season_number FROM engine_seasons WHERE series_id = ? AND evicted_at IS NULL"
+        f" AND season_number IN ({marks})",
+        (row["id"], *scope),
+    )
+    return frozenset(r[0] for r in rows)
+
+
+def _folder_name(key: TitleKey, name: str, year: int | None) -> str:
+    base = " ".join(_UNSAFE_IN_NAME.sub(" ", name).split()).strip(" .") or f"tmdb-{key.tmdb_id}"
+    return f"{base} ({year})" if key.kind == "movie" and year else base
+
+
+def _create(
+    conn: sqlite3.Connection,
+    key: TitleKey,
+    seasons: frozenset[int] | None,
+    anime: bool,
+    now: datetime,
+    sources: RefreshSources,
+    refresh_title: RefreshTitle,
+) -> tuple[sqlite3.Row, bool]:
+    """Look the title up, track it and read its episodes; the flag says this call added it
+    (not another call meanwhile). Nothing is left behind when it fails."""
+    if sources.tmdb is None:
+        raise EngineUnavailable("no TMDB key is set, so a title cannot be looked up")
+    try:
+        info = (
+            sources.tmdb.movie(key.tmdb_id)
+            if key.kind == "movie"
+            else sources.tmdb.series(key.tmdb_id)
+        )
+    except TmdbNotFoundError:
+        raise UnknownTitle(f"TMDB has no {key}") from None
+    except TmdbError as exc:
+        raise EngineUnavailable(f"TMDB did not answer: {exc}") from exc
+    wants = "movie" if key.kind == "movie" else "anime" if anime else "tv"
+    library = next(
+        (
+            lib
+            for lib in config_store.list_library_settings(conn)
+            if lib["kind"] == wants and lib["root_folder_id"] is not None
+        ),
+        None,
+    )
+    if library is None:
+        raise EngineUnavailable(f"no {wants} library with a root folder is set up")
+    stamp = now.isoformat()
+    where = {
+        "plex_library_id": library["plex_library_id"],
+        "root_folder_id": library["root_folder_id"],
+        "path": _folder_name(key, info.title, info.year),
+        "year": info.year,
+        "imdb_id": info.imdb_id,
+        "original_language": info.original_language,
+    }
+    try:
+        if key.kind == "movie":
+            title_id = store.add_movie(
+                conn, tmdb_id=key.tmdb_id, title=info.title, now=stamp, **where
+            )
+        else:
+            title_id = store.add_series(
+                conn,
+                tmdb_id=key.tmdb_id,
+                title=info.title,
+                now=stamp,
+                series_type="anime" if anime else "standard",
+                # Nothing is wanted until the episodes are read and the seasons asked for chosen.
+                monitor_new="none",
+                tvdb_id=info.tvdb_id,  # type: ignore[union-attr]
+                **where,
+            )
+    except sqlite3.IntegrityError:
+        row = _find(conn, key)
+        if row is None:
+            raise
+        return row, False
+    kind = _STORE_KIND[key.kind]
+    try:
+        if refresh_title(conn, key.kind, title_id, now, sources) is None:
+            raise EngineUnavailable("the title's details could not be read, try again")
+        have = _seasons_of(conn, title_id)
+        if seasons is not None and (missing := seasons - have):
+            raise ValueError(f"no season {sorted(missing)} of {key}")
+    except BaseException:
+        store.delete_title(conn, kind, title_id)
+        raise
+    row = _find(conn, key)
+    assert row is not None  # added above
+    return row, True
+
+
+# === Files and overrides ===
+
+
+def forget_files(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    key: TitleKey,
+    season: int | None = None,
+    *,
+    now: datetime,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> tuple[MediaFile, ...]:
+    """Evict the movie, or the season (the whole show when *season* is None): record it,
+    cancel its downloads not yet importing and forget its files, which come back for the caller
+    to delete."""
+    _require_on(mode)
+    row = _tracked(conn, key)
+    files = reads.files_of(conn, key, season)
+    stamp = now.isoformat()
+    file_ids = _file_ids(conn, key, row, season)
+    if key.kind == "movie":
+        grabs = wanted.mark_evicted(conn, "movie", row["id"], None, stamp)
+    elif season is None:
+        grabs = wanted.evict_series(conn, row["id"], stamp)
+    else:
+        grabs = wanted.mark_evicted(conn, "series", row["id"], season, stamp)
+    for file_id in file_ids:
+        try:
+            store.remove_file(conn, "movie" if key.kind == "movie" else "episode", file_id)
+        except ValueError:
+            # Another episode still holds it, or an import in flight names it as the one it replaces.
+            logger.info("the file %s is kept: it is still in use", file_id)
+    _stop_grabs(conn, grabs, stamp, "the title was evicted", client=client, mapper=mapper)
+    return files
+
+
+def _file_ids(
+    conn: sqlite3.Connection, key: TitleKey, row: sqlite3.Row, season: int | None
+) -> list[int]:
+    if key.kind == "movie":
+        return [] if row["file_id"] is None else [row["file_id"]]
+    rows = conn.execute(
+        "SELECT DISTINCT file_id FROM engine_episodes WHERE series_id = ?"
+        " AND file_id IS NOT NULL AND (? IS NULL OR season_number = ?)",
+        (row["id"], season, season),
+    )
+    return [r[0] for r in rows]
+
+
+def set_overrides(
+    conn: sqlite3.Connection, mode: EngineMode, key: TitleKey, overrides: Overrides
+) -> None:
+    """Replace the title's overrides: its own profile, and the changes laid over the profile."""
+    _require_on(mode)
+    row = _tracked(conn, key)
+    changes: dict[str, object] = {}
+    if overrides.refused_terms:
+        changes["refused_terms"] = list(overrides.refused_terms)
+    if overrides.dolby_vision_allowed is not None:
+        changes["dolby_vision_allowed"] = overrides.dolby_vision_allowed
+    store.set_title_profile(
+        conn,
+        _STORE_KIND[key.kind],
+        row["id"],
+        overrides.quality_profile_id,
+        json.dumps(changes) if changes else None,
+    )

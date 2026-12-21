@@ -363,3 +363,146 @@ def test_evicting_a_missing_title_raises_lookup_error(conn):
         wanted.mark_evicted(conn, "movie", 99, None, NOW)
     with pytest.raises(LookupError):
         wanted.mark_evicted(conn, "series", 99, 1, NOW)
+
+
+def _season(conn, series, number):
+    return next(s for s in store.get_seasons(conn, series) if s["season_number"] == number)
+
+
+def _monitored(conn, series, season):
+    return [
+        e["monitored"] for e in store.list_episodes(conn, series) if e["season_number"] == season
+    ]
+
+
+def _grab_for(conn, series, season, tracking="t1"):
+    ids = [e["id"] for e in store.list_episodes(conn, series) if e["season_number"] == season]
+    return state.begin_grab(
+        conn, tracking_id=tracking, kind="tv", title_id=series, release_title="r",
+        origin="press", now=NOW, episode_ids=ids,
+    )  # fmt: skip
+
+
+def test_evicting_a_whole_series_evicts_each_season_and_follows_no_new_one(conn, series):
+    grab = _grab_for(conn, series, 2)
+
+    assert wanted.evict_series(conn, series, LATER) == [grab]
+
+    assert [s["evicted_at"] for s in store.get_seasons(conn, series)] == [LATER, LATER]
+    assert store.get_series(conn, series)["monitor_new"] == "none"
+    assert wanted.wanted_episodes(conn, _never) == []
+    assert store.show_evicted(conn, series)
+
+
+def test_wanting_one_season_back_after_a_whole_eviction_keeps_the_rest_evicted(conn, series):
+    wanted.evict_series(conn, series, LATER)
+
+    wanted.redownload_series(conn, series, {1}, LATER)
+
+    assert (_season(conn, series, 1)["evicted_at"], _season(conn, series, 2)["evicted_at"]) == (
+        None,
+        LATER,
+    )
+    assert _monitored(conn, series, 1) == [1, 1] and _monitored(conn, series, 2) == [0]
+    assert store.show_evicted(conn, series)
+
+
+def test_wanting_the_whole_show_back_clears_every_eviction_and_follows_new_seasons(conn, series):
+    store.refresh_episodes(conn, series, [_ep(5, 0, 1), _ep(10, 1, 1), _ep(20, 2, 1)], NOW)
+    wanted.evict_series(conn, series, LATER)
+
+    wanted.redownload_series(conn, series, None, LATER)
+
+    assert all(s["evicted_at"] is None for s in store.get_seasons(conn, series))
+    # Specials are cleared of the eviction but not wanted
+    assert _monitored(conn, series, 0) == [0] and _monitored(conn, series, 2) == [1]
+    assert store.get_series(conn, series)["monitor_new"] == "all"
+    assert not store.show_evicted(conn, series)
+
+
+def test_wanting_back_a_season_the_show_lacks_is_refused_and_changes_nothing(conn, series):
+    wanted.evict_series(conn, series, LATER)
+
+    with pytest.raises(LookupError):
+        wanted.redownload_series(conn, series, {1, 9}, LATER)
+
+    assert _season(conn, series, 1)["evicted_at"] == LATER
+
+
+def test_not_wanting_a_season_keeps_its_files_and_returns_its_downloads(conn, series):
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    grab = _grab_for(conn, series, 2)
+
+    assert wanted.unmonitor(conn, "series", series, {2}, LATER) == [grab]
+
+    assert _season(conn, series, 2)["monitored"] == 0 and _monitored(conn, series, 2) == [0]
+    assert _monitored(conn, series, 1) == [1, 1]
+    assert store.get_episode(conn, ep)["file_id"] is not None
+    assert _season(conn, series, 2)["evicted_at"] is None
+    assert store.get_series(conn, series)["monitor_new"] == "all"
+
+
+def test_not_wanting_the_whole_show_follows_no_new_season_and_restarts_the_search_count(
+    conn, series
+):
+    wanted.unmonitor(conn, "series", series, None, LATER)
+
+    assert wanted.wanted_episodes(conn, _never) == []
+    assert store.get_series(conn, series)["monitor_new"] == "none"
+    reset = conn.execute(
+        "SELECT season_number FROM engine_wanted_attempts WHERE reset_at = ? ORDER BY 1", (LATER,)
+    )
+    assert [r[0] for r in reset] == [1, 2]
+
+
+def test_not_wanting_a_movie_leaves_its_file_and_an_unknown_one_is_refused(conn):
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    store.add_movie_file(conn, movie, "film.mkv", NOW)
+
+    wanted.unmonitor(conn, "movie", movie, None, LATER)
+
+    row = store.get_movie(conn, movie)
+    assert row["monitored"] == 0 and row["file_id"] is not None
+    with pytest.raises(LookupError):
+        wanted.unmonitor(conn, "movie", movie + 1, None, LATER)
+    with pytest.raises(ValueError):
+        wanted.unmonitor(conn, "movie", movie, {1}, LATER)
+
+
+def test_wanting_skips_an_evicted_season_and_only_a_redownload_clears_it(conn, series):
+    wanted.unmonitor(conn, "series", series, {1, 2}, NOW)
+    wanted.mark_evicted(conn, "series", series, 2, NOW)
+
+    wanted.want(conn, "series", series, {1, 2})
+
+    assert _monitored(conn, series, 1) == [1, 1] and _monitored(conn, series, 2) == [0]
+    assert _season(conn, series, 2)["evicted_at"] == NOW
+
+
+def test_wanting_a_show_that_was_not_wanted_follows_its_new_seasons_again(conn, series):
+    wanted.unmonitor(conn, "series", series, None, NOW)
+
+    wanted.want(conn, "series", series, {1}, follow=True)
+
+    assert store.get_series(conn, series)["monitor_new"] == "all"
+    assert _monitored(conn, series, 1) == [1, 1] and _monitored(conn, series, 2) == [0]
+
+
+def test_a_wholly_evicted_show_is_not_made_to_follow_new_seasons_by_wanting(conn, series):
+    wanted.evict_series(conn, series, NOW)
+
+    wanted.want(conn, "series", series, set(), follow=True)
+
+    assert store.get_series(conn, series)["monitor_new"] == "none"
+
+
+def test_wanting_an_evicted_movie_changes_nothing(conn):
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    wanted.mark_evicted(conn, "movie", movie, None, NOW)
+
+    wanted.want(conn, "movie", movie)
+
+    assert store.get_movie(conn, movie)["monitored"] == 0
+    with pytest.raises(LookupError):
+        wanted.want(conn, "movie", movie + 1)

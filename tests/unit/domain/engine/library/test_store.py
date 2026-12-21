@@ -1083,3 +1083,101 @@ def test_a_title_with_no_runtime_reads_none_and_none_never_blanks_one(conn, seri
     store.set_title_runtime(conn, "movie", movie, 100)
     store.set_title_runtime(conn, "movie", movie, None)
     assert store.runtime_minutes(conn, "movie", movie) == 100
+
+
+def test_a_movie_keeps_the_release_date_it_is_added_with(conn):
+    movie = store.add_movie(
+        conn, tmdb_id=9, title="Example Film", now=NOW, release_date="2026-03-05"
+    )
+    assert store.get_movie(conn, movie)["release_date"] == "2026-03-05"
+
+
+def _profile(conn):
+    return conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality, max_quality)"
+        " VALUES ('p', 'movie', 'SDTV', 'WEBDL-1080p', 'WEBDL-1080p')"
+    ).lastrowid
+
+
+def test_a_titles_profile_and_overrides_are_replaced_together(conn):
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    profile = _profile(conn)
+
+    store.set_title_profile(conn, "movie", movie, profile, '{"refused_terms": ["cam"]}')
+    row = store.get_movie(conn, movie)
+    assert (row["profile_id"], row["profile_overrides"]) == (profile, '{"refused_terms": ["cam"]}')
+
+    store.set_title_profile(conn, "movie", movie, None, None)
+    row = store.get_movie(conn, movie)
+    assert (row["profile_id"], row["profile_overrides"]) == (None, None)
+
+
+def test_a_profile_or_overrides_that_do_not_hold_are_refused_and_change_nothing(conn):
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    with pytest.raises(ValueError, match="no quality profile"):
+        store.set_title_profile(conn, "movie", movie, 999, None)
+    with pytest.raises(ValueError, match="unknown profile override"):
+        store.set_title_profile(conn, "movie", movie, None, '{"name": "x"}')
+    with pytest.raises(LookupError):
+        store.set_title_profile(conn, "movie", movie + 1, None, None)
+    assert store.get_movie(conn, movie)["profile_overrides"] is None
+
+
+def test_episodes_are_wanted_or_not_one_call_at_a_time_inside_a_transaction(conn, series):
+    ids = [store.add_episode(conn, series, 1, n) for n in (1, 2, 3)]
+
+    conn.execute("BEGIN")
+    store.set_episodes_monitored(conn, ids[:2], False)
+    conn.commit()
+
+    assert [store.get_episode(conn, i)["monitored"] for i in ids] == [0, 0, 1]
+    store.set_episodes_monitored(conn, ids[:1], True)
+    assert store.get_episode(conn, ids[0])["monitored"] == 1
+
+
+def test_deleting_a_title_takes_its_episodes_and_aliases_and_no_other(conn, series):
+    other = store.add_series(conn, tmdb_id=2, title="Other Show", now=NOW)
+    store.add_episode(conn, series, 1, 1)
+    store.add_episode(conn, other, 1, 1)
+    store.add_alias(conn, "series", series, "Example", "tmdb")
+    store.add_alias(conn, "series", other, "Other", "tmdb")
+
+    store.delete_title(conn, "series", series)
+
+    assert store.get_series(conn, series) is None
+    assert conn.execute("SELECT COUNT(*) FROM engine_episodes").fetchone()[0] == 1
+    assert [r["title_id"] for r in conn.execute("SELECT title_id FROM engine_title_aliases")] == [
+        other
+    ]
+
+
+def _evicted_show(conn, series):
+    store.refresh_episodes(conn, series, [_ep(10, 1, 1), _ep(20, 2, 1)], NOW)
+    conn.execute(
+        "UPDATE engine_seasons SET evicted_at = ?, monitored = 0 WHERE season_number = 2", (NOW,)
+    )
+
+
+def test_a_season_the_source_adds_to_a_wholly_evicted_show_is_evicted_too(conn, series):
+    _evicted_show(conn, series)
+    conn.execute("UPDATE engine_series SET monitor_new = 'none'")
+    assert store.show_evicted(conn, series)
+
+    store.refresh_episodes(conn, series, [_ep(10, 1, 1), _ep(20, 2, 1), _ep(30, 3, 1)], LATER)
+
+    three = {s["season_number"]: s for s in store.get_seasons(conn, series)}[3]
+    assert (three["monitored"], three["evicted_at"]) == (0, LATER)
+
+
+def test_a_season_added_to_a_show_that_merely_follows_nothing_is_not_evicted(conn, series):
+    _evicted_show(conn, series)
+    # an evicted season alone, with new seasons still followed, is not a whole-show eviction
+    assert not store.show_evicted(conn, series)
+    conn.execute("UPDATE engine_series SET monitor_new = 'none'")
+    conn.execute("UPDATE engine_seasons SET evicted_at = NULL")
+    assert not store.show_evicted(conn, series)
+
+    store.refresh_episodes(conn, series, [_ep(10, 1, 1), _ep(20, 2, 1), _ep(30, 3, 1)], LATER)
+
+    three = {s["season_number"]: s for s in store.get_seasons(conn, series)}[3]
+    assert (three["monitored"], three["evicted_at"]) == (0, None)
