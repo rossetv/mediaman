@@ -271,6 +271,8 @@ NEW_HOSTS = {
     "smtp.test": "10.0.0.6",
     "plex.tv": "93.184.215.20",
     "remote.plex.test": "93.184.215.21",
+    "lib-sonarr.test": "10.0.0.7",
+    "lib-radarr.test": "10.0.0.8",
     "api.mailgun.net": "93.184.215.22",
     "api.eu.mailgun.net": "93.184.215.22",
 }
@@ -558,6 +560,21 @@ def _arr(
     return base._answer(200, json.dumps(rows), "application/json")
 
 
+def _import_arr(app: str, path: str, query: dict[str, list[str]]) -> requests.Response:
+    """The Sonarr or Radarr a first run brings a library in from, narrowed as the apps narrow
+    a list: a show's episodes and files by ``seriesId``, a film's file by ``movieFileIds``."""
+    js = "application/json"
+    name = path.removeprefix("/api/v3/")
+    found = states.import_arr(app, os.environ["MEDIAMAN_DATA_DIR"], name)
+    if found is None:
+        return base._answer(404, "{}", js)
+    if isinstance(found, list) and "seriesId" in query:
+        found = [r for r in found if str(r.get("seriesId")) in query["seriesId"]]
+    if name == "moviefile":
+        found = [r for r in found if str(r["id"]) in query.get("movieFileIds", [])]
+    return base._answer(200, json.dumps(found), js)
+
+
 def _plex_tv(method: str, path: str) -> requests.Response:
     """plex.tv as a person signing in sees it: the PIN is approved on its second poll, and the
     account owns one server, reachable on this network and, in vain, from outside it."""
@@ -593,10 +610,12 @@ def _json_line(value: object) -> str:
 
 
 def _install_fakes(log: Path) -> None:
+    from mediaman.domain.engine.migrate import arr_read
     from mediaman.domain.library.metadata import _plex_session, plex_stream
     from mediaman.platform.http.client import _core
 
     services = {"radarr.test:7878": "radarr", "sonarr.test:8989": "sonarr"}
+    imports = {"lib-sonarr.test:8989": "sonarr", "lib-radarr.test:7878": "radarr"}
 
     def dispatch(
         _caller: object,
@@ -622,6 +641,8 @@ def _install_fakes(log: Path) -> None:
             raise requests.ConnectionError("e2e: the remote address does not answer")
         if parts.netloc == "nzbget.test:6789" and parts.path == "/jsonrpc":
             return base._answer(200, '{"result": {"ServerTime": 0}}', "application/json")
+        if parts.netloc in imports and method == "GET":
+            return _import_arr(imports[parts.netloc], parts.path, query)
         if parts.netloc in services:
             return _arr(services[parts.netloc], method, parts.path, query, json)
         if parts.hostname == "image.tmdb.org":
@@ -658,6 +679,23 @@ def _install_fakes(log: Path) -> None:
     def plex_request(_session: object, method: str, url: str, **kwargs: Any) -> requests.Response:
         return dispatch(None, method, url, params=kwargs.get("params"))
 
+    class ArrSession:
+        """What the migration's reader uses in place of a ``requests`` session."""
+
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {}
+
+        def get(self, url: str, *, params: Any = None, **_kwargs: object) -> requests.Response:
+            prepared = requests.Request("GET", url, params=params).prepare()
+            return dispatch(None, "GET", str(prepared.url))
+
+    make_reader = arr_read.ArrReader.__init__
+
+    def init_reader(self: Any, label: str, base_url: str, api_key: str, **kwargs: Any) -> None:
+        kwargs.setdefault("session", ArrSession())
+        make_reader(self, label, base_url, api_key, **kwargs)
+
+    arr_read.ArrReader.__init__ = init_reader  # type: ignore[method-assign]
     _core._dispatch = dispatch  # type: ignore[attr-defined,assignment]
     plex_stream.init_stream_manager = init_stream_manager
     # plexapi, behind Settings' Plex check and its list of libraries, has a session of its own.

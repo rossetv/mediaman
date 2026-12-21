@@ -1,12 +1,14 @@
 """First-time setup in Chromium and WebKit, against the stand-in app (tests/e2e/watch): an
 install with no account is set up from the code in its log to the app, the refusal screens
 show, an unfinished setup resumes where it stopped, and Sign in with Plex finds a server or says
-why it could not. plex.tv, Radarr, Sonarr and NZBGet are the stand-in's fakes."""
+why it could not. The library step brings titles in from a Sonarr and a Radarr, from Plex, or
+from nowhere. plex.tv, Radarr, Sonarr and NZBGet are the stand-in's fakes."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -58,6 +60,48 @@ def _create_account(page, app: WatchApp) -> None:
     _at(page, "plex")
 
 
+def _through_libraries(page, app: WatchApp) -> None:
+    """From the code to the library step: Plex typed in and its Films library picked."""
+    _create_account(page, app)
+    page.click("#plex-manual-toggle")
+    page.fill("#plex_url", "http://plex.test:32400")
+    page.fill("#plex_token", "plex-e2e")
+    page.click('[data-svc="plex"] .su-check-btn')
+    page.wait_for_selector('[data-svc="plex"] .su-res:not(:empty)')
+    page.click(f'{STEP} button[type="submit"]')
+    _at(page, "libraries")
+    page.wait_for_selector("#lib-pills button")
+    # Only Films: a pill that is on is turned off, and the one that is off is turned on.
+    for lib, want in (("1", "true"), ("2", "false"), ("3", "false")):
+        pill = page.locator(f'#lib-pills button[data-lib="{lib}"]')
+        if pill.get_attribute("aria-pressed") != want:
+            pill.click()
+    page.click(f'{STEP} button[type="submit"]:not([disabled])')
+    _at(page, "source")
+
+
+def _roots(app: WatchApp) -> dict[str, Path]:
+    """The folders the stand-in Sonarr and Radarr say their titles are in, under the app's data."""
+    return {name: app.data / path for name, path in states.IMPORT_ROOTS.items()}
+
+
+def _fill_arrs(page) -> None:
+    page.click('.su-src-card[data-src="arr"]')
+    page.fill("#src-sonarr-url", states.IMPORT_SONARR)
+    page.fill("#src-sonarr-key", "sonarr-lib-key")
+    page.fill("#src-radarr-url", states.IMPORT_RADARR)
+    page.fill("#src-radarr-key", "radarr-lib-key")
+
+
+def _stats(page) -> dict[str, str]:
+    """The summary's figures by label."""
+    page.wait_for_selector("#src-result .su-stats")
+    return {
+        row.locator("dt").inner_text(): row.locator("dd").inner_text()
+        for row in page.locator("#src-result .su-stats > div").all()
+    }
+
+
 def test_a_fresh_install_is_set_up_from_the_code_to_the_app(fresh) -> None:
     app, page = fresh
     # Nobody can sign in yet: the sign-in page sends the visitor to setup.
@@ -76,6 +120,8 @@ def test_a_fresh_install_is_set_up_from_the_code_to_the_app(fresh) -> None:
     page.wait_for_selector("#lib-pills button")
     page.click("#lib-pills button")
     page.click(f'{STEP} button[type="submit"]:not([disabled])')
+    _at(page, "source")
+    page.click('.su-src-card[data-src="empty"]')
     _at(page, "apps")
 
     page.click('[data-app="radarr"] .intg-fold')
@@ -204,7 +250,9 @@ def test_sign_in_with_plex_says_so_when_the_account_has_no_server(fresh) -> None
     assert not page.request.get(f"{app.url}/api/settings").json().get("plex_url")
 
 
-def test_an_unfinished_setup_resumes_at_the_first_step_not_done_or_skipped(browser, tmp_path):
+def test_an_unfinished_setup_resumes_at_the_library_step_when_it_was_never_answered(
+    browser, tmp_path
+):
     with running(tmp_path, "setup_partial") as app:
         context = browser.new_context(viewport={"width": 1280, "height": 900})
         context.add_cookies(
@@ -220,7 +268,8 @@ def test_an_unfinished_setup_resumes_at_the_first_step_not_done_or_skipped(brows
         )
         page = context.new_page()
         page.goto(f"{app.url}/setup")
-        _at(page, "address")
+        # The library question was never answered, so it comes first, once.
+        _at(page, "source")
         progress = app.get_json("/api/setup/state", who="amy")["progress"]
         done = [p["name"] for p in progress["steps"] if p["state"] == "done"]
         assert done == ["account", "plex", "libraries"]
@@ -232,3 +281,63 @@ def test_an_unfinished_setup_resumes_at_the_first_step_not_done_or_skipped(brows
         page.wait_for_selector('.stx-link[data-sec="overview"] .stx-badge')
         assert line.evaluate("e => e.scrollWidth <= e.clientWidth")
         context.close()
+
+
+def test_starting_empty_moves_on_and_is_remembered(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    assert page.locator(f"{STEP} button.su-next").is_disabled()
+    page.click('.su-src-card[data-src="empty"]')
+    _at(page, "apps")
+    page.reload()
+    # Answered once: the page does not ask again, and nothing was brought in.
+    _at(page, "apps")
+    assert page.request.get(f"{app.url}/api/setup/import").json()["job"] is None
+
+
+def test_an_import_from_sonarr_and_radarr_shows_what_would_come_across_then_brings_it(
+    fresh,
+) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    _fill_arrs(page)
+    page.click("#src-check")
+    page.wait_for_selector("#src-apply")
+    assert _stats(page) == {
+        "Shows": "1",
+        "Films": "2",
+        "Episodes with files": "1",
+        "Still wanted": "2",
+    }
+    # Their folders are not mounted here: the summary names them, and Import waits.
+    for folder in _roots(app).values():
+        assert page.locator("#src-result .su-roots").inner_text().count(str(folder)) == 1
+    assert page.locator("#src-apply").is_disabled()
+    assert str(_roots(app)["radarr"]) in page.locator("#src-result .login-msg").inner_text()
+
+    for folder in _roots(app).values():
+        folder.mkdir(parents=True)
+    page.click("#src-redo")
+    page.wait_for_selector("#src-apply:not([disabled])")
+    assert page.locator("#src-result .login-msg").count() == 0
+    page.click("#src-apply")
+    page.wait_for_selector("#src-result .su-ok")
+    assert page.locator(f"{STEP} button.su-next").is_enabled()
+    # The keys were used for the import and are neither kept nor shown again.
+    assert page.input_value("#src-sonarr-key") == ""
+    saved = page.request.get(f"{app.url}/api/settings").text()
+    assert "sonarr-lib-key" not in saved and "radarr-lib-key" not in saved
+    page.click(f"{STEP} button.su-next")
+    _at(page, "apps")
+
+
+def test_an_address_the_app_refuses_is_marked_on_its_field(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    page.click('.su-src-card[data-src="arr"]')
+    page.fill("#src-sonarr-url", "http://169.254.169.254:8989")
+    page.fill("#src-sonarr-key", "sonarr-lib-key")
+    page.click("#src-check")
+    page.wait_for_selector('#src-sonarr-url[aria-invalid="true"]')
+    assert page.locator("#src-job").is_hidden()
+    assert page.locator("#src-radarr-url").get_attribute("aria-invalid") is None
