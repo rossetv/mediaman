@@ -37,7 +37,7 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.session_store import validate_session
 from mediaman.domain.auth.tv_viewer import Viewer, device_tv, device_viewer
 from mediaman.domain.library.metadata import plex_stream
-from mediaman.domain.library.metadata.plex_quality import ORIGINAL, Decodes, TvQuality
+from mediaman.domain.library.metadata.plex_quality import ORIGINAL, TV_LADDER, Decodes, TvQuality
 from mediaman.domain.library.metadata.plex_stream import (
     StreamGone,
     StreamInfo,
@@ -405,6 +405,11 @@ _CheckBody = Annotated[_Check, Depends(_read(_Check, 4096))]
 _TogetherBody = Annotated[_Together, Depends(_read(_Together, 4096))]
 
 
+def _agent(request: Request) -> str:
+    # The requests a phone's start is made on, in control.py, carry no headers.
+    return str(getattr(request, "headers", {}).get("user-agent", ""))
+
+
 def _session(request: Request, username: str) -> str:
     """The hash of the person's session, which may have ended while the body was on its way."""
     token = read_session_token(request) or ""
@@ -610,7 +615,9 @@ def device_poll(request: Request, body: _PollBody, x_tv_token: _Token = "") -> R
     # just below starts with it.
     rich = repo.hdr_surround(get_db(), held.id)
     if body.decodes is not None:
-        players.note_decodes(key, _switched(body.decodes.decodes(), rich), settled=body.forgot)
+        players.note_decodes(
+            key, _switched(body.decodes.decodes(), rich), settled=body.forgot, agent=_agent(request)
+        )
     _carry_out(players)
     told = body.held is not None
     if play is None and report is not None and _server_resume(request, held, report, told):
@@ -735,7 +742,7 @@ def device_ask(request: Request, body: _AskBody, x_tv_token: _Token = "") -> Res
     if body.decodes is not None:
         # What failed as the TV asks is of now, whatever it was told to forget before.
         decodes = _switched(body.decodes.decodes(), repo.hdr_surround(get_db(), held.id))
-        get_players().note_decodes(key, decodes, settled=True)
+        get_players().note_decodes(key, decodes, settled=True, agent=_agent(request))
     if body.what == "stop" and body.report is not None:
         get_players().poll(key, ack=0, active=False, report=Report(**body.report.model_dump()))
     if body.what == "resume":
@@ -762,6 +769,9 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
         "subtitle": play.choice.subtitle,
         "audio": play.choice.audio,
         "autoplay": play.choice.autoplay,
+        "step": play.choice.step,
+        "adapt_run": play.choice.adapt_run,
+        "h264_only": play.choice.h264_only,
         "via": play.via,
         "paused": play.state == "paused" or (play.paused and play.state in ("starting", "loading")),
         "boot": players.boot,
@@ -782,6 +792,9 @@ def _kept_state(players: Players, play: Play) -> dict[str, Any]:
         "place": None,
         "subtitle": choice.subtitle,
         "audio": choice.audio,
+        "step": choice.step,
+        "adapt_run": choice.adapt_run,
+        "h264_only": choice.h264_only,
         "paused": play.upnext_at is None,
         "next": True,
     }
@@ -794,11 +807,15 @@ def _resumed_choice(state: dict[str, Any]) -> Choice:
     was = state.get("was")
     asked = was if isinstance(was, dict) else state
     audio, subtitle = asked.get("audio"), asked.get("subtitle")
+    step, run = asked.get("step"), asked.get("adapt_run")
     return Choice(
         quality=str(asked.get("quality") or "auto"),
         subtitle=subtitle if isinstance(subtitle, str) else None,
         autoplay=bool(state.get("autoplay", True)),
         audio=audio if isinstance(audio, str) and audio.isdigit() else None,
+        step=step if isinstance(step, str) else None,
+        adapt_run=run if isinstance(run, str) else None,
+        h264_only=asked.get("h264_only") is True,
     )
 
 
@@ -1342,7 +1359,18 @@ def _start_on(
             raise _not_signed_in()
         # What played counts among the owner's streams until it has ended.
         _carry_out(players)
-        answer = _start_cast(request, body, user, key, manager, began, decodes=players.decodes(key))
+        answer = _start_cast(
+            request,
+            body,
+            user,
+            key,
+            manager,
+            began,
+            decodes=players.decodes(key),
+            choice=choice,
+            tv_id=held.id,
+            agent=players.agent(key) or _agent(request),
+        )
         if answer.status_code == 200:
             answer = _take_stream(answer, manager, held, play)
         if answer.status_code == 200 and was is not None:
@@ -1404,7 +1432,10 @@ def _played_before(
     place = state.get("place")
     with contextlib.suppress(NotPlaying, Stale):
         place = players.current(key, over).place_s
-    kept = {name: state.get(name) for name in ("quality", "subtitle", "audio")}
+    kept = {
+        name: state.get(name)
+        for name in ("quality", "subtitle", "audio", "step", "adapt_run", "h264_only")
+    }
     return {"play_id": over, "place": place, **kept}
 
 
@@ -1443,6 +1474,7 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
     }
     # Kept apart from ``quality``, which is what was asked and which the tracks would overwrite.
     tracks["played_quality"] = started.get("played_quality")
+    tracks["adapt"] = started.get("adapt")
     try:
         manager.allow(
             stream_id, user, partial(_may_go_on, key, user, play.id, lambda: manager.now() < until)
@@ -1712,7 +1744,8 @@ def _start_next(
 def _next_choice(choice: Choice) -> Choice:
     """The choice the episode after one played in starts in: track ids are of one title; that
     subtitles are off is not."""
-    choice = replace(choice, audio=None)
+    # Another title is a fresh play: it starts at what the TV last played smoothly.
+    choice = replace(choice, audio=None, step=None, adapt_run=None, h264_only=False)
     return choice if choice.subtitle == "off" else replace(choice, subtitle=None)
 
 
@@ -2260,7 +2293,8 @@ def _change_quality(
         request,
         held,
         play_id,
-        lambda play: replace(play.choice, quality=quality),
+        # A pick starts afresh: the step an automatic play was on is not the pick's.
+        lambda play: replace(play.choice, quality=quality, step=None, adapt_run=None),
         asked_by=asked_by,
         asker=asker,
     )
@@ -2601,6 +2635,80 @@ def device_tracks(request: Request, viewer: _DeviceViewer, body: _TracksBody) ->
                 kept.status_code,
             )
     return respond_ok({"id": done})
+
+
+class _Step(_Body):
+    play_id: _PlayId
+    what: Literal["down", "up", "proven", "nohevc"]
+    to: Annotated[str, Field(pattern=r"^[a-z0-9-]{1,20}$")]
+    kbps: Annotated[float, Field(ge=0, le=1e7, allow_inf_nan=False)] | None = None
+
+
+_StepBody = Annotated[_Step, Depends(_read(_Step))]
+
+
+def _rank(step: object) -> int:
+    """Where *step* sits on the ladder, the original above all of it."""
+    ids = [rung["id"] for rung in TV_LADDER]
+    return ids.index(step) if step in ids else -1 if step == ORIGINAL else len(ids)
+
+
+@router.post("/api/tv/device/step")
+def device_step(request: Request, viewer: _DeviceViewer, body: _StepBody) -> Response:
+    """Move a play that adapts by itself to another quality, or note what the TV played smoothly.
+
+    The person's choice is never stored: the play was asked for Automatic or Original and stays so.
+    """
+    if isinstance(viewer, Response):
+        return viewer
+    limited = tv_viewer.limited(tv_viewer.PLAYS, viewer.key)
+    if limited is not None:
+        return limited
+    try:
+        play = get_players().current(viewer.key, body.play_id)
+    except (NotPlaying, Stale) as exc:
+        return _refusal(exc)
+    adapt = play.tracks.get("adapt")
+    if not isinstance(adapt, dict) or play.choice.quality not in ("auto", ORIGINAL):
+        return respond_err("not_adapting", status=409)
+    asked, now, to = adapt.get("from"), adapt.get("step"), body.to
+    if body.what in ("down", "up"):
+        unknown = len(TV_LADDER)
+        original_ok = to != ORIGINAL or (asked == ORIGINAL and adapt.get("original_ok") is True)
+        lower = _rank(to) > _rank(now)
+        if (
+            _rank(to) == unknown
+            or _rank(now) == unknown
+            or not original_ok
+            or to == now
+            or lower != (body.what == "down")
+        ):
+            return respond_err("bad_step", status=409)
+    elif body.what == "proven" and to != now:
+        return respond_err("bad_step", status=409)
+    logger.info(
+        "tv.step tv=%d play=%s %s %s->%s kbps=%s",
+        viewer.tv.id,
+        play.id,
+        body.what,
+        now,
+        to,
+        "null" if body.kbps is None else round(body.kbps),
+    )
+    conn = get_db()
+    if body.what == "proven":
+        repo.set_adapt_quality(conn, viewer.tv.id, to)
+        return respond_ok({"id": None})
+    if body.what == "down":
+        repo.set_adapt_quality(conn, viewer.tv.id, to)
+    run = adapt.get("run") if isinstance(adapt.get("run"), str) else play.choice.adapt_run
+    if body.what == "nohevc":
+        repo.mark_hevc_off(conn, viewer.tv.id, _agent(request))
+        again = replace(play.choice, step=now, adapt_run=run, h264_only=True)
+    else:
+        again = replace(play.choice, step=to, adapt_run=run)
+    done = _change_play(request, viewer.tv, play.id, lambda _: again, asker=viewer.username)
+    return done if isinstance(done, Response) else respond_ok({"id": done})
 
 
 @router.post("/api/tv/device/settings")

@@ -49,6 +49,7 @@ _OPEN = {
     ("POST", "/api/tv/device/viewer"),
     ("POST", "/api/tv/device/play"),
     ("POST", "/api/tv/device/tracks"),
+    ("POST", "/api/tv/device/step"),
     ("POST", "/api/tv/device/settings"),
     ("POST", "/api/tv/device/search-ask"),
     ("GET", "/api/tv/device/img/{tv_id}/{kind}/{ref}"),

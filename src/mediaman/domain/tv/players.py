@@ -256,6 +256,8 @@ class _Tv:
     search_text: str = ""
     #: What its browser last said it decodes; None before it has said.
     decodes: Decodes | None = None
+    #: The browser's own name as of its last say, which a start from a phone has no sight of.
+    agent: str = ""
     #: Original was picked for it: the sort it is to forget it keeps as failing, "" for every
     #: sort, till it says it has; None when it is to forget none.
     forget_failed: str | None = None
@@ -401,6 +403,7 @@ class Players:
                 "start_s": play.start_s,
                 "paused": play.paused,
                 **play.tracks,
+                "adapt": play.tracks.get("adapt"),
             }
             return shown, list(tv.commands)
 
@@ -604,8 +607,10 @@ class Players:
 
     # ── what plays ──
 
-    def note_decodes(self, token_hash: str, decodes: Decodes, *, settled: bool = False) -> None:
-        """Take in what the TV's browser says it decodes.
+    def note_decodes(
+        self, token_hash: str, decodes: Decodes, *, settled: bool = False, agent: str = ""
+    ) -> None:
+        """Take in what the TV's browser says it decodes, and, with *agent*, what it calls itself.
 
         While the TV has not yet said it forgot the sorts it was told to, the failures it names
         of them are from before, and are not taken; *settled* says it forgot, or that what it
@@ -618,6 +623,11 @@ class Players:
             elif tv.forget_failed is not None:
                 decodes = replace(decodes, failed=_without(decodes.failed, tv.forget_failed))
             tv.decodes = decodes
+            tv.agent = agent or tv.agent
+
+    def agent(self, token_hash: str) -> str:
+        with self._lock:
+            return self._tv(token_hash).agent
 
     def try_copies_again(self, token_hash: str, kind: str | None) -> None:
         """Let starts send the original of sort *kind*, every sort where None, though the TV
@@ -978,6 +988,7 @@ class Players:
                     "still_since_s": None if still is None else now - still,
                     "replaced": play.replaced,
                     **play.tracks,
+                    "adapt": play.tracks.get("adapt"),
                 }
             return {
                 "boot": self.boot,
