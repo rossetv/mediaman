@@ -264,6 +264,7 @@ class LiveWorld:
             watcher=self.watcher, workers=None, client_for=lambda: self.client, mapper=mapper,
             slots=slots,
         )  # fmt: skip
+        self.parts = parts
         self.engine = LiveEngine(parts, clock=lambda: self.now, sources=self.sources)
 
     def _library_setup(self) -> None:
@@ -917,6 +918,48 @@ def test_a_press_in_the_live_engine_searches_at_once_on_the_search_pool(tmp_path
         live.offer(_pack(1, [1], "p1"))
         assert live.engine.search_now(SHOW) is True
         _until(lambda: _downloading(live) == {FILM, SHOW})
+    finally:
+        live.close()
+
+
+def test_a_shadow_engine_reads_what_the_engine_holds_and_sends_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    live = LiveWorld(tmp_path)
+    aired = TODAY - timedelta(days=30)
+    try:
+        live.know_movie(FILM.tmdb_id, "The Glass Orchard", year=2024, release_date=aired)
+        live.know_show(SHOW.tmdb_id, "Harbour Lights", tvdb_id=9601,
+                       seasons={1: [aired, aired], 2: [aired]})  # fmt: skip
+        on = live.engine
+        on.add_title(FILM)
+        live.finish(_grabbed(on, live, _film()))
+        on.add_title(SHOW)
+        _grabbed(on, live, _pack(1, [1, 2], "s1"))
+        live.offer(_pack(2, [1], "s2"))
+        grabs = live.conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0]
+        jobs = dict(live.client.jobs)
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+        shadow = LiveEngine(
+            replace(live.parts, mode="shadow", grabber=None, watcher=None),
+            clock=lambda: live.now,
+            sources=live.sources,
+        )
+
+        assert shadow.states([FILM, SHOW]).keys() == {FILM, SHOW}
+        assert shadow.title_for("tv", tvdb_id=9601) == on.title_for("tv", tvdb_id=9601)
+        assert {i.ref for i in shadow.queue()} == {i.ref for i in on.queue()}
+        assert shadow.events() == on.events()
+        assert shadow.calendar(aired, TODAY) == on.calendar(aired, TODAY) != ()
+        assert shadow.landing_by_disk() == on.landing_by_disk()
+        assert shadow.files_of(FILM) == on.files_of(FILM) != ()
+        assert shadow.imported_at() == on.imported_at()
+        assert shadow.health().ok
+        assert [r.guid for r in shadow.search_releases(SHOW, 2)] == ["s2"]
+        assert shadow.can_redownload(SHOW, 2) is True
+
+        assert live.client.jobs == jobs
+        assert live.conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0] == grabs
     finally:
         live.close()
 
