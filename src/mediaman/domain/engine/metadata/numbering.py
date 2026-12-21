@@ -46,6 +46,7 @@ from datetime import date
 from typing import Any
 
 from mediaman.domain.engine.library.store import normalise_alias
+from mediaman.domain.engine.metadata.anime_lists import AnimeEntry
 from mediaman.domain.engine.metadata.tmdb import EpisodeGroup
 from mediaman.domain.engine.metadata.types import Dispute, EpisodeInfo, SeasonInfo, SeriesInfo
 
@@ -90,6 +91,7 @@ def plan_refresh(
     absolute_group: EpisodeGroup | None = None,
     stored: Iterable[sqlite3.Row | Mapping[str, Any]] = (),
     tvdb_ids: Mapping[Place, int | None] | None = None,
+    anime_entries: Sequence[AnimeEntry] = (),
 ) -> RefreshPlan:
     """Number *tmdb*'s episodes as *numbering_source* says.
 
@@ -102,9 +104,11 @@ def plan_refresh(
     group is the episode group a ``tmdb_group:<id>`` source names, and is needed then;
     tvmaze is TVmaze's seasons. absolute_group is TMDB's absolute episode group, if the
     series has one; stored is the series' current episode rows, used only for a frozen
-    series. Absolute numbers are given to anime only, all from one source, the most
-    trusted that has any: XEM, then TMDB's absolute group, then a running count when
-    TVmaze agrees with the whole season structure. A number the result gives two
+    series. anime_entries are the anime list's entries for the series (an anime's only).
+    Absolute numbers are given to anime only, all from one source, the most
+    trusted that has any: XEM, then TMDB's absolute group, then the anime list (see
+    _listed_absolute), then a running count when TVmaze agrees with the whole season
+    structure. A number the result gives two
     episodes is given to neither, and both are disputed. An episode with neither a tmdb
     nor a tvdb id cannot be matched on a later refresh and is left out.
     """
@@ -156,7 +160,12 @@ def plan_refresh(
     absolute: dict[Place, int] = {}
     if anime:
         absolute = _absolute_numbers(
-            episodes, scene, absolute_group, trusted, running=listing is not None and not disputes
+            episodes,
+            scene,
+            absolute_group,
+            trusted,
+            _listed_absolute(episodes, anime_entries, disputed),
+            running=listing is not None and not disputes,
         )
         given = Counter(absolute.values())
         for ep in episodes:
@@ -353,6 +362,7 @@ def _absolute_numbers(
     scene: Mapping[Place, EpisodeInfo],
     absolute_group: EpisodeGroup | None,
     trusted: Callable[[Place], bool],
+    listed: Mapping[Place, int],
     *,
     running: bool,
 ) -> dict[Place, int]:
@@ -374,7 +384,28 @@ def _absolute_numbers(
         return {
             _place(e): in_group[e.tmdb_episode_id] for e in regular if e.tmdb_episode_id in in_group
         }
+    if listed:
+        return dict(listed)
     return _running_count(regular) if running else {}
+
+
+def _listed_absolute(
+    episodes: Sequence[EpisodeInfo], entries: Sequence[AnimeEntry], disputed: Mapping[Any, Any]
+) -> dict[Place, int]:
+    """Absolute numbers from the anime list, for the one case it settles.
+
+    When every entry the list holds for the series is marked absolute-numbered (no season)
+    and TMDB keeps all the regular episodes in one season, that season's numbers are the
+    absolute ones. An entry's offset turns AniDB's own numbers into these, so it is not
+    needed here. Any entry that names a season, or a season split, says nothing about
+    absolute numbers, and a disputed episode gets none.
+    """
+    regular = [e for e in episodes if e.season_number > 0]
+    if not entries or any(e.season is not None for e in entries):
+        return {}
+    if len({e.season_number for e in regular}) != 1:
+        return {}
+    return {_place(e): e.episode_number for e in regular if _place(e) not in disputed}
 
 
 def _group_positions(

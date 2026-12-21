@@ -1,0 +1,350 @@
+"""The metadata refresh: what a title's sources write, what a failed source leaves, the cap."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+import pytest
+
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLookup
+from mediaman.domain.engine.metadata.refresh import (
+    RETRY_AFTER,
+    RefreshSources,
+    refresh_title,
+    run_due_refreshes,
+)
+from mediaman.domain.engine.metadata.tmdb import (
+    EpisodeGroupSummary,
+    TmdbAuthError,
+    TmdbError,
+    TmdbRateLimitedError,
+)
+from mediaman.domain.engine.metadata.tvmaze import TvmazeError, TvmazeNotFoundError, TvmazeShow
+from mediaman.domain.engine.metadata.types import (
+    AltTitle,
+    EpisodeInfo,
+    MovieInfo,
+    SeasonInfo,
+    SeriesInfo,
+)
+from mediaman.domain.engine.metadata.xem import XemError
+
+NOW = datetime.fromisoformat("2026-03-01T12:00:00+00:00")
+LONG_AGO = "2025-01-01T00:00:00+00:00"
+
+
+def _info(tmdb_id=1, *, runtime=42, status="Returning Series", episodes=3, **extra):
+    eps = tuple(
+        EpisodeInfo(1, n, title=f"Part {n}", tmdb_episode_id=tmdb_id * 100 + n,
+                    air_date_utc=f"2020-01-0{n}")
+        for n in range(1, episodes + 1)
+    )  # fmt: skip
+    return SeriesInfo(
+        tmdb_id=tmdb_id,
+        title="Example Show",
+        status=status,
+        runtime_minutes=runtime,
+        seasons=(SeasonInfo(1, eps),),
+        alt_titles=(AltTitle("Sample Show", "tmdb"),),
+        **extra,
+    )
+
+
+class FakeTmdb:
+    def __init__(self, conn=None):
+        self.conn = conn
+        self.series_calls: list[int] = []
+        self.infos: dict[int, SeriesInfo] = {}
+        self.movies: dict[int, MovieInfo] = {}
+        self.error: Exception | None = None
+        self.groups: tuple[EpisodeGroupSummary, ...] = ()
+        self.tvdb_asked: list[tuple[int, int]] = []
+
+    def series(self, tmdb_id):
+        # a read must never hold the database
+        assert self.conn is None or not self.conn.in_transaction
+        self.series_calls.append(tmdb_id)
+        if self.error:
+            raise self.error
+        return self.infos.get(tmdb_id) or _info(tmdb_id)
+
+    def movie(self, tmdb_id):
+        assert self.conn is None or not self.conn.in_transaction
+        if self.error:
+            raise self.error
+        return self.movies[tmdb_id]
+
+    def episode_groups(self, tmdb_id):
+        return self.groups
+
+    def tvdb_episode_ids(self, tmdb_id, episodes):
+        self.tvdb_asked = list(episodes)
+        return dict.fromkeys(self.tvdb_asked)
+
+
+class FakeTvmaze:
+    def __init__(self, error=None):
+        self.error = error
+
+    def lookup(self, *, tvdb_id=None, imdb_id=None):
+        if self.error:
+            raise self.error
+        return TvmazeShow(tvmaze_id=77, title="Example Show", tvdb_id=tvdb_id)
+
+    def episodes(self, tvmaze_id):
+        if self.error:
+            raise self.error
+        return ()
+
+
+class FakeXem:
+    def __init__(self, mapping=(), error=None):
+        self._mapping, self.error = mapping, error
+
+    def mapping(self, tvdb_id):
+        if self.error:
+            raise self.error
+        return self._mapping
+
+
+class FakeAnime:
+    def __init__(self, tmdb=None):
+        self._lookup = AnimeLookup({}, tmdb or {})
+
+    def lookup(self):
+        return self._lookup
+
+
+def _series(conn, tmdb_id=1, **fields):
+    return store.add_series(conn, tmdb_id=tmdb_id, title=f"Show {tmdb_id}", now=LONG_AGO, **fields)
+
+
+def _movie(conn, tmdb_id=500, **fields):
+    return store.add_movie(conn, tmdb_id=tmdb_id, title=f"Film {tmdb_id}", now=LONG_AGO, **fields)
+
+
+def _sources(conn, **kwargs):
+    kwargs.setdefault("tmdb", FakeTmdb(conn))
+    return RefreshSources(**kwargs)
+
+
+# --- one title ---------------------------------------------------------------------------
+
+
+def test_a_series_refresh_writes_its_episodes_runtime_status_and_names(conn):
+    series = _series(conn)
+    plan = refresh_title(conn, "series", series, NOW, _sources(conn))
+    row = store.get_series(conn, series)
+    assert plan is not None and len(plan.episodes) == 3
+    assert len(store.list_episodes(conn, series)) == 3
+    assert (row["runtime_minutes"], row["status"]) == (42, "Returning Series")
+    assert row["last_refreshed_at"] == NOW.isoformat()
+    aliases = conn.execute("SELECT alias FROM engine_title_aliases").fetchall()
+    assert [a["alias"] for a in aliases] == ["Sample Show"]
+
+
+def test_a_failed_read_writes_nothing_and_keeps_what_is_stored(conn):
+    series = _series(conn, runtime_minutes=30, status="Ended")
+    refresh_title(conn, "series", series, NOW, _sources(conn))
+    before = [dict(r) for r in store.list_episodes(conn, series)]
+    tmdb = FakeTmdb(conn)
+    tmdb.error = TmdbError("could not be reached")
+    later = NOW + timedelta(days=3)
+    assert refresh_title(conn, "series", series, later, _sources(conn, tmdb=tmdb)) is None
+    row = store.get_series(conn, series)
+    assert row["last_refreshed_at"] == NOW.isoformat()
+    assert row["runtime_minutes"] == 42
+    assert [dict(r) for r in store.list_episodes(conn, series)] == before
+
+
+@pytest.mark.parametrize("failing", ["tvmaze", "xem"])
+def test_an_optional_tvmaze_failure_still_refreshes_but_a_failed_xem_does_not(conn, failing):
+    series = _series(conn, series_type="anime", tvdb_id=9)
+    sources = _sources(
+        conn,
+        tvmaze=FakeTvmaze(TvmazeError("down")) if failing == "tvmaze" else FakeTvmaze(),
+        xem=FakeXem(error=XemError("down")) if failing == "xem" else FakeXem(),
+    )
+    plan = refresh_title(conn, "series", series, NOW, sources)
+    assert (plan is not None) == (failing == "tvmaze")
+    assert (store.get_series(conn, series)["last_refreshed_at"] is not None) == (
+        failing == "tvmaze"
+    )
+
+
+def test_tvmaze_not_knowing_the_show_is_not_a_failure(conn):
+    series = _series(conn)
+    sources = _sources(conn, tvmaze=FakeTvmaze(TvmazeNotFoundError("none")))
+    assert refresh_title(conn, "series", series, NOW, sources) is not None
+    assert store.get_series(conn, series)["tvmaze_id"] is None
+
+
+def test_the_tvmaze_id_found_is_kept_for_the_next_refresh(conn):
+    series = _series(conn, tvdb_id=9)
+    refresh_title(conn, "series", series, NOW, _sources(conn, tvmaze=FakeTvmaze()))
+    assert store.get_series(conn, series)["tvmaze_id"] == 77
+
+
+def test_the_anime_list_that_marks_an_anime_series_absolute_numbers_its_episodes(conn):
+    series = _series(conn, series_type="anime")
+    anime = FakeAnime({1: (AnimeEntry(1, None, 0),)})
+    refresh_title(conn, "series", series, NOW, _sources(conn, anime=anime))
+    assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [1, 2, 3]
+    other = _series(conn, tmdb_id=2, series_type="anime")
+    refresh_title(conn, "series", other, NOW, _sources(conn, anime=FakeAnime()))
+    assert [r["absolute_number"] for r in store.list_episodes(conn, other)] == [None] * 3
+
+
+def test_a_frozen_series_reads_tvdb_ids_only_for_episodes_no_stored_row_holds(conn):
+    series = _series(conn, numbering_source="frozen")
+    store.add_season(conn, series, 1, True)
+    store.add_episode(conn, series, 1, 1, tmdb_episode_id=101, title="Part 1")
+    tmdb = FakeTmdb(conn)
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb))
+    assert tmdb.tvdb_asked == [(1, 2), (1, 3)]
+
+
+def test_a_movie_refresh_writes_runtime_and_names_and_returns_an_empty_plan(conn):
+    movie = _movie(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(
+        500, "Film 500", runtime_minutes=101, year=1999, alt_titles=(AltTitle("Other", "tmdb"),)
+    )
+    plan = refresh_title(conn, "movie", movie, NOW, _sources(conn, tmdb=tmdb))
+    row = store.get_movie(conn, movie)
+    assert plan is not None and plan.episodes == ()
+    assert (row["runtime_minutes"], row["year"]) == (101, 1999)
+    assert row["last_refreshed_at"] == NOW.isoformat()
+
+
+def test_a_title_that_is_gone_or_a_kind_that_is_unknown(conn):
+    assert refresh_title(conn, "series", 999, NOW, _sources(conn)) is None
+    with pytest.raises(ValueError):
+        refresh_title(conn, "episode", 1, NOW, _sources(conn))
+
+
+def test_without_a_tmdb_client_nothing_is_refreshed(conn):
+    series = _series(conn)
+    assert refresh_title(conn, "series", series, NOW, RefreshSources(tmdb=None)) is None
+    assert run_due_refreshes(conn, NOW, 5, RefreshSources(tmdb=None)) == 0
+
+
+# --- the due pass ------------------------------------------------------------------------
+
+
+def test_a_pass_refreshes_at_most_the_limit_and_the_never_refreshed_come_first(conn):
+    old = _series(conn, 1)
+    refresh_title(conn, "series", old, NOW - timedelta(days=2), _sources(conn))
+    fresh = [_series(conn, n) for n in (2, 3, 4)]
+    sources = _sources(conn)
+    assert run_due_refreshes(conn, NOW, 2, sources) == 2
+    done = [i for i in fresh if store.get_series(conn, i)["last_refreshed_at"]]
+    assert len(done) == 2 and store.get_series(conn, old)["last_refreshed_at"] != NOW.isoformat()
+    assert run_due_refreshes(conn, NOW, 2, sources) == 2
+    assert all(store.get_series(conn, i)["last_refreshed_at"] for i in fresh)
+
+
+def test_series_and_movies_share_the_limit(conn):
+    _series(conn, 1)
+    _movie(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(500, "Film 500")
+    assert run_due_refreshes(conn, NOW, 5, _sources(conn, tmdb=tmdb)) == 2
+
+
+def test_a_title_refreshed_within_the_hour_is_not_picked_again(conn):
+    series = _series(conn)
+    sources = _sources(conn)
+    assert run_due_refreshes(conn, NOW, 5, sources) == 1
+    assert run_due_refreshes(conn, NOW + timedelta(minutes=30), 5, sources) == 0
+    assert sources.tmdb.series_calls == [1]
+    assert store.get_series(conn, series)["last_refreshed_at"] == NOW.isoformat()
+
+
+def test_an_aired_episode_still_titled_tba_does_not_make_a_series_due_every_pass(conn):
+    _series(conn)
+    sources = _sources(conn)
+    tba = EpisodeInfo(1, 1, title="TBA", tmdb_episode_id=101, air_date_utc="2026-02-27")
+    sources.tmdb.infos[1] = SeriesInfo(1, "Example Show", seasons=(SeasonInfo(1, (tba,)),))
+    assert run_due_refreshes(conn, NOW, 5, sources) == 1
+    assert run_due_refreshes(conn, NOW + timedelta(minutes=30), 5, sources) == 0
+    assert run_due_refreshes(conn, NOW + timedelta(hours=2), 5, sources) == 1
+
+
+def test_a_failed_title_is_left_for_an_hour_and_then_tried_again(conn):
+    series = _series(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.error = TmdbError("could not be reached")
+    sources = _sources(conn, tmdb=tmdb)
+    assert run_due_refreshes(conn, NOW, 5, sources) == 0
+    assert run_due_refreshes(conn, NOW + RETRY_AFTER / 2, 5, sources) == 0
+    assert tmdb.series_calls == [1]
+    tmdb.error = None
+    assert run_due_refreshes(conn, NOW + RETRY_AFTER, 5, sources) == 1
+    assert store.get_series(conn, series)["last_refreshed_at"] is not None
+    assert sources.retry_at == {}
+
+
+def test_one_failing_title_does_not_stop_the_others(conn):
+    bad, good = _series(conn, 1), _series(conn, 2)
+    tmdb = FakeTmdb(conn)
+    original = tmdb.series
+
+    def series(tmdb_id):
+        if tmdb_id == 1:
+            raise TmdbError("no")
+        return original(tmdb_id)
+
+    tmdb.series = series
+    assert run_due_refreshes(conn, NOW, 5, _sources(conn, tmdb=tmdb)) == 1
+    assert store.get_series(conn, bad)["last_refreshed_at"] is None
+    assert store.get_series(conn, good)["last_refreshed_at"] is not None
+
+
+@pytest.mark.parametrize(
+    ("error", "minutes"),
+    [(TmdbRateLimitedError("slow down", 120), 2), (TmdbAuthError("refused"), 60)],
+)
+def test_tmdb_refusing_or_limiting_pauses_the_whole_pass(conn, error, minutes):
+    _series(conn, 1)
+    _series(conn, 2)
+    tmdb = FakeTmdb(conn)
+    tmdb.error = error
+    sources = _sources(conn, tmdb=tmdb)
+    assert run_due_refreshes(conn, NOW, 5, sources) == 0
+    assert tmdb.series_calls == [1]
+    assert sources.paused_until == NOW + timedelta(minutes=minutes)
+    tmdb.error = None
+    assert run_due_refreshes(conn, NOW + timedelta(seconds=30), 5, sources) == 0
+    assert run_due_refreshes(conn, NOW + timedelta(hours=2), 5, sources) == 2
+
+
+def test_a_pass_stops_when_asked_to(conn):
+    _series(conn, 1)
+    _series(conn, 2)
+    assert run_due_refreshes(conn, NOW, 5, _sources(conn), should_stop=lambda: True) == 0
+
+
+def test_an_ended_series_with_nothing_recent_is_not_refreshed_again_soon(conn):
+    series = _series(conn)
+    sources = _sources(conn, tmdb=FakeTmdb(conn))
+    sources.tmdb.infos[1] = _info(status="Ended")
+    run_due_refreshes(conn, NOW, 5, sources)
+    assert run_due_refreshes(conn, NOW + timedelta(days=40), 5, sources) == 1  # past 30 days
+    assert run_due_refreshes(conn, NOW + timedelta(days=41), 5, sources) == 0
+    assert store.get_series(conn, series)["status"] == "Ended"
+
+
+def test_a_movie_read_before_is_not_due_until_its_release_dates_say_so(conn):
+    movie = _movie(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(
+        500, "Film 500", cinema_date="2020-01-01", physical_date="2020-06-01"
+    )
+    sources = _sources(conn, tmdb=tmdb)
+    assert run_due_refreshes(conn, NOW, 5, sources) == 1
+    # released long ago: only the 180-day rule makes it due again
+    assert run_due_refreshes(conn, NOW + timedelta(days=20), 5, sources) == 0
+    assert run_due_refreshes(conn, NOW + timedelta(days=181), 5, sources) == 1
+    assert store.get_movie(conn, movie)["last_refreshed_at"] is not None
