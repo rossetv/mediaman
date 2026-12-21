@@ -307,6 +307,8 @@ def test_an_eviction_during_an_import_stops_it_before_the_file_lands(world):
     assert engine.files_of(SHOW) == ()
     assert driver.disk() == frozenset()
     assert EventKind.IMPORTED not in [e.kind for e in engine.events()]
+    last = engine.events()[-1]
+    assert (last.kind, last.ref) == (EventKind.CANCELLED, ref)
 
 
 def test_a_replacement_keeps_the_old_file_until_the_new_one_is_in_place(world):
@@ -693,6 +695,21 @@ def test_a_wholly_evicted_show_wants_nothing_added_later_until_a_person_wants_it
     assert _seasons(engine)[3] == (True, False)
 
 
+def test_specials_added_after_a_whole_show_eviction_stay_evicted(world):
+    engine, driver = world
+    plain = TitleKey("tv", 602)
+    driver.know_show(plain.tmdb_id, "Quiet Meridian", tvdb_id=9602, seasons={1: [TODAY]})
+    engine.add_title(plain)
+    engine.forget_files(plain)
+
+    driver.add_episodes(plain.tmdb_id, 0, [TODAY])
+
+    assert engine.add_title(plain, frozenset({0})).outcome is AddOutcome.EVICTED
+    driver.offer(replace(_pack(0, [1], "sp"), key=plain))
+    with pytest.raises(Evicted):
+        engine.grab(replace(_pack(0, [1], "sp"), key=plain))
+
+
 def test_adding_an_evicted_season_with_a_new_one_wants_the_new_one_and_says_evicted(world):
     engine, _ = world
     engine.add_title(SHOW, frozenset({1}))
@@ -709,6 +726,7 @@ def test_events_older_than_the_kept_window_are_dropped_and_seq_keeps_rising(worl
     _film_in_library(engine, driver)
     last_seq = engine.events()[-1].seq
     driver.advance(EVENTS_KEPT + timedelta(days=1))
+    assert engine.events() == ()
 
     driver.offer(_film("newer"))
     engine.grab(_film("newer"), replace_existing=True)

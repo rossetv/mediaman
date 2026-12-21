@@ -155,7 +155,8 @@ class FakeEngine:
         titles: Mapping[EpisodeRef, str] | None = None,
     ) -> None:
         """The metadata source knows this show: each season's episodes' air dates, from 1, and
-        the titles of those that have one."""
+        the titles of those that have one. Episodes it adds once the show is tracked come
+        through ``add_episodes``."""
         episodes = {
             EpisodeRef(season, number): aired
             for season, dates in seasons.items()
@@ -173,11 +174,11 @@ class FakeEngine:
         for number, aired in enumerate(dates, start=first):
             episodes[EpisodeRef(season, number)] = aired
         tracked = self._titles.get(key)
-        if tracked is None or season in known or season == 0:
+        if tracked is None or season in known:
             return
         if tracked.evict_new:
             tracked.evicted.add(season)
-        elif tracked.follow:
+        elif tracked.follow and season != 0:
             tracked.wanted.add(season)
             self._ask(key)
 
