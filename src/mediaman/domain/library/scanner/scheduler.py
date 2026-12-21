@@ -517,7 +517,11 @@ def start_scheduler(
         if _scheduler is not None:
             logger.debug("start_scheduler: scheduler already running, skipping duplicate start")
             return _scheduler
-        _scheduler = BackgroundScheduler()
+        # Four workers: jobs mostly run one at a time (max_instances is 1-2 each), so the default
+        # ten would only sit as idle threads.
+        _scheduler = BackgroundScheduler(
+            executors={"default": {"type": "threadpool", "max_workers": 4}}
+        )
         _register_scan_jobs(
             _scheduler,
             scan_fn=scan_fn,

@@ -48,7 +48,8 @@ MAX_QUERY_LEN = 100
 # list waits for them: a lookup still out then fills the cache for the next view.
 _POSTER_LOOKUPS = 4
 _POSTER_WAIT_S = 1.0
-_POSTER_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="watch-poster")
+# As many threads as a list asks at once (_POSTER_LOOKUPS); a second list waits its turn.
+_POSTER_READS = ThreadPoolExecutor(max_workers=_POSTER_LOOKUPS, thread_name_prefix="watch-poster")
 _POSTER_QUEUE = threading.BoundedSemaphore(16)
 _POSTER_LIMITER = RateLimiter(max_attempts=30, window_seconds=60, key="actor")
 
