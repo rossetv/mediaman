@@ -815,6 +815,50 @@ def test_the_validated_import_body_never_shows_its_keys():
         assert SONARR_KEY not in shown and RADARR_KEY not in shown
 
 
+_EVERY_ROUTE = [
+    ("get", "/api/setup/import"),
+    ("post", "/api/setup/import/arr/dry-run"),
+    ("post", "/api/setup/import/plex"),
+    ("post", "/api/setup/import/plex/scan"),
+    ("get", "/api/setup/import/plex/libraries"),
+    ("post", "/api/setup/import/empty"),
+    ("get", "/api/setup/import/some-id"),
+    ("post", "/api/setup/import/some-id/apply"),
+    ("post", "/api/setup/import/some-id/cancel"),
+]
+
+
+@pytest.mark.parametrize(("how", "url"), _EVERY_ROUTE)
+def test_nobody_signed_in_is_refused_every_route_and_nothing_starts(
+    app, conn, plex_set_up, how, url
+):
+    client_body = BODY if url.endswith("dry-run") else {"choices": []}
+
+    resp = _send(TestClient(app, follow_redirects=False), how, url, client_body)
+
+    assert resp.status_code == 401
+    _nothing_written(conn)
+
+
+@pytest.mark.parametrize(("how", "url"), _EVERY_ROUTE)
+def test_a_viewer_is_refused_every_route_and_nothing_starts(app, conn, plex_set_up, how, url):
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('vic', 'unused', 'viewer', '2026')"
+    )
+    conn.commit()
+    token = create_session(conn, "vic")
+    grant_recent_reauth(conn, token, "vic")
+    client = TestClient(app, follow_redirects=False)
+    client.cookies.set(HOST_SESSION_COOKIE, token)
+    client_body = BODY if url.endswith("dry-run") else {"choices": []}
+
+    resp = _send(client, how, url, client_body)
+
+    assert resp.status_code == 403
+    _nothing_written(conn)
+
+
 def test_two_scans_asked_at_once_by_one_session_are_one_job(
     app, client_for, plex_set_up, monkeypatch
 ):
