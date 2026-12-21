@@ -249,8 +249,11 @@ def video_files(root: Path) -> list[VideoFile]:
 # === Selection ===
 
 
-def _is_named_sample(file: VideoFile) -> bool:
-    return bool(_SAMPLE_FOLDER.search(file.relative) or _SAMPLE_FILE.search(file.path.name))
+def _is_named_sample(file: VideoFile, files: Sequence[VideoFile]) -> bool:
+    """Named like a sample, with a larger video in the job to be the main one: a release
+    whose only video is called ``Sample.mkv`` is that release."""
+    named = _SAMPLE_FOLDER.search(file.relative) or _SAMPLE_FILE.search(file.path.name)
+    return bool(named) and any(other.size > file.size for other in files)
 
 
 def _is_extra(file: VideoFile) -> bool:
@@ -400,7 +403,7 @@ def select_files(
     unknown: set[Path] = set()
     special = grab.kind == "tv" and all(e.season == 0 for e in grab.episodes)
     for file in files:
-        if _is_named_sample(file):
+        if _is_named_sample(file, files):
             skipped.append(Left(file, Reason.SAMPLE))
             continue
         if _is_extra(file):

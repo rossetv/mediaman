@@ -188,14 +188,16 @@ def _has_content(root: str) -> bool:
 
 def mark_root(root: str) -> bool:
     """Write the marker into a root folder a person has just added, so that it counts as
-    mounted while it is still empty. A root that holds anything, mediaman's own folders
-    alone among them, is marked. A completely empty folder is what a mount point looks
-    like when its disk is not mounted, so it is marked only when the mount table shows it
-    is a mount itself. A missing root is never marked. Returns whether the root is marked."""
+    mounted while it is still empty. A root that holds real content is marked. One that
+    holds nothing, or only mediaman's own folders (what an unmounted mount point looks like
+    once the download client recreates its incoming folder), is marked only when the mount
+    table shows it is a mount itself. A missing root is never marked. Returns whether the
+    root is marked."""
     try:
         with os.scandir(root) as entries:
             names = [entry.name for entry in entries]
-        if not names and not disks.is_own_mount(root):
+        real = any(not name.startswith(".mediaman-") for name in names)
+        if not real and ROOT_MARKER not in names and not disks.is_own_mount(root):
             return False
     except OSError:
         return False

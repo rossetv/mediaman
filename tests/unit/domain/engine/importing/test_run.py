@@ -526,9 +526,14 @@ def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_pat
 
 
 @pytest.mark.parametrize("mounts", [(), ("/",)], ids=["no-mount-table", "on-its-parents-mount"])
-def test_an_empty_folder_that_is_not_its_own_mount_is_never_marked(tmp_path, monkeypatch, mounts):
+@pytest.mark.parametrize("own", [False, True], ids=["empty", "only-mediamans-own"])
+def test_a_folder_without_real_content_that_is_not_its_own_mount_is_never_marked(
+    tmp_path, monkeypatch, mounts, own
+):
     root = tmp_path / "tv"
     root.mkdir()
+    if own:
+        (root / ".mediaman-incoming").mkdir()
     _mount_table(monkeypatch, *mounts)
     assert not mark_root(str(root))
     assert not (root / ROOT_MARKER).exists()
@@ -541,13 +546,19 @@ def test_a_missing_root_is_never_marked(tmp_path, monkeypatch):
     assert not root.exists()
 
 
-@pytest.mark.parametrize("contents", ["only-mediamans-own", "real-content"])
-def test_a_root_holding_anything_is_marked_without_the_mount_table(tmp_path, contents):
+def test_a_root_with_real_content_is_marked_without_the_mount_table(tmp_path):
     root = tmp_path / "tv"
-    if contents == "only-mediamans-own":
-        (root / ".mediaman-incoming" / "mm-tv").mkdir(parents=True)
-    else:
-        (root / "Example Show").mkdir(parents=True)
+    (root / "Example Show").mkdir(parents=True)
+    assert mark_root(str(root))
+    assert (root / ROOT_MARKER).is_file()
+
+
+def test_a_root_holding_only_mediamans_own_folders_is_marked_when_it_is_its_own_mount(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "tv"
+    (root / ".mediaman-incoming" / "mm-tv").mkdir(parents=True)
+    _mount_table(monkeypatch, "/", root)
     assert mark_root(str(root))
     assert (root / ROOT_MARKER).is_file()
 
