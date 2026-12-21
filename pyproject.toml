@@ -1,5 +1,5 @@
 [build-system]
-# TODO: adopt PEP 639 (license = "MIT") and setuptools-scm for the version;
+# TODO: adopt PEP 639 (license = "GPL-3.0-or-later") and setuptools-scm for the version;
 #       setuptools>=84.2.1 already supports both.
 requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
@@ -10,7 +10,7 @@ name = "mediaman"
 version = "0.1.0"
 description = "Self-hosted media lifecycle management for Plex, with scanner, newsletter, and admin web UI."
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "GPL-3.0-or-later" }
 authors = [
     { name = "Vilmar Rosset", email = "3482026+rossetv@users.noreply.github.com" },
 ]
@@ -20,7 +20,7 @@ classifiers = [
     "Environment :: Web Environment",
     "Framework :: FastAPI",
     "Intended Audience :: End Users/Desktop",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",

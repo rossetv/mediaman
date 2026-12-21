@@ -14,6 +14,7 @@ from mediaman.domain.acquisition._sonarr_methods import SeriesChange
 from mediaman.domain.acquisition.base import ArrClient, ArrError, SearchUnanswered
 from mediaman.domain.acquisition.spec import SONARR_SPEC
 from mediaman.platform.http import SafeHTTPError
+from mediaman.shared import deadline as _deadline
 
 SERIES = "/api/v3/series/9"
 
@@ -211,7 +212,7 @@ def test_only_a_change_somebody_waits_for_is_hurried(
     client, fake_http, fake_response, monkeypatch, change
 ):
     clock = count(0.0, 4.0)
-    for module in (_sonarr_methods, _transport):
+    for module in (_sonarr_methods, _deadline):
         monkeypatch.setattr(module, "monotonic", lambda: next(clock))
     timeouts = []
     held = Held(fake_response, s3=False)
@@ -234,7 +235,7 @@ def test_a_hung_sonarr_holds_a_series_for_a_short_time_in_all(
     client, fake_http, fake_response, monkeypatch
 ):
     clock = count(0.0, 4.0)
-    for module in (_sonarr_methods, _transport):
+    for module in (_sonarr_methods, _deadline):
         monkeypatch.setattr(module, "monotonic", lambda: next(clock))
     monkeypatch.setattr(_transport, "sleep", lambda _s: None)
     timeouts = []

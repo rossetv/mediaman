@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from mediaman.domain.acquisition import _transport
 from mediaman.domain.library.catalog import _arr as held_arr
+from mediaman.shared import deadline as _deadline_module
 from mediaman.web.repository.asked import Request
 
 # Each call is held to these; without them a stalled service held a page for 90 s and more.
@@ -53,7 +53,7 @@ def client(conn, stalled, monkeypatch, app_factory, authed_client):
         )
     conn.commit()
     monkeypatch.setattr("mediaman.domain.library.metadata.tmdb._BASE", f"{stalled}/3")
-    monkeypatch.setattr(_transport, "PAGE_SECONDS", _BUDGET_S)
+    monkeypatch.setattr(_deadline_module, "PAGE_SECONDS", _BUDGET_S)
     monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _BUDGET_S)
     film = Request("movie", "Fight Club", 550, None, None, datetime(2026, 1, 1, tzinfo=UTC), False)
     monkeypatch.setattr("mediaman.web.routes.watch.asked_api.asked.requests_of", lambda *_a: [film])
@@ -158,7 +158,7 @@ def test_an_ask_of_a_sonarr_slow_at_each_step_ends_within_its_one_time(
     client, slow_sonarr, monkeypatch
 ):
     monkeypatch.setattr("mediaman.web.routes.search.download.ASK_SECONDS", _ASK_S)
-    monkeypatch.setattr(_transport, "PAGE_SECONDS", _ASK_S)
+    monkeypatch.setattr(_deadline_module, "PAGE_SECONDS", _ASK_S)
     body = {"media_type": "tv", "tmdb_id": 550, "title": "BB"}
     _resp, took = _timed(client, "POST", "/api/search/download", body)
     # The duplicate check runs out the ask's time. Each step with a time of its own took 3.4 s.

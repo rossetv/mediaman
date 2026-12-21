@@ -53,4 +53,4 @@ docker logs mediaman
 
 Open `http://<host>:8282`, type the code, and make the admin account there. The code works for 30 minutes after start, from your home network. mediaman makes its secret key in `/data`; back it up apart from the data, as [the guide](docs/install.md#backup-update-roll-back) says. The [install guide](docs/install.md) covers the rest: connecting Plex and the others, https, eviction, TVs, backups and updates.
 
-mediaman is under the [MIT licence](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).
+mediaman is GPL-3.0-or-later under [LICENSE](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).

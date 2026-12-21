@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.acquisition import _room
 from mediaman.domain.eviction import disks as disks_module
+from mediaman.domain.eviction import room as _room
 from tests.helpers.factories import insert_media_item
 
 GB = 2**30
