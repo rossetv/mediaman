@@ -1169,3 +1169,20 @@ def test_the_job_of_a_cancelled_grab_whose_import_is_still_open_is_kept(conn, cl
     client.queued = [_job(status=JobStatus.DOWNLOADING)]
     make().poll()
     assert client.removed == []
+
+
+def _switched_on(conn):
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = 'switched_on_at'").fetchone()
+    return None if row is None else row[0]
+
+
+def test_the_first_start_marks_the_engine_switched_on_and_a_later_one_keeps_that_time(
+    make, monkeypatch, conn
+):
+    for hours in (0, 1):
+        w = make()
+        w.clock[0] = START + hours * 3600
+        monkeypatch.setattr(w, "poll", lambda: False)
+        w.start()
+        w.stop()
+        assert _switched_on(conn) == NOW

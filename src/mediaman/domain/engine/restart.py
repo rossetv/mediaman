@@ -33,6 +33,8 @@ from collections.abc import Mapping
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.search_state import requeue_interrupted
+from mediaman.platform.db.connection import write_transaction
+from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,15 @@ def reconcile(conn: sqlite3.Connection, *, now: str) -> int:
             count,
         )
     return count
+
+
+def mark_switched_on(conn: sqlite3.Connection, *, now: str) -> None:
+    """Note when the engine first ran switched on, to download and import; a later start
+    keeps the first time. From then on its tables hold what a schema change must keep."""
+    with write_transaction(conn):
+        conn.execute(
+            "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, ?)", (SWITCHED_ON_KEY, now)
+        )
 
 
 def lost_send(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:

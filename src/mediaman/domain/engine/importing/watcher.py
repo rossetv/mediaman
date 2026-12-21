@@ -199,8 +199,11 @@ class Watcher:
             self._pending.setdefault(tracking, (_stand_in(tracking), future))
 
     def start(self) -> None:
+        """Start the rounds. Only an engine switched on starts a watcher, so the first start
+        marks it so (engine.restart.mark_switched_on)."""
         if self._thread is not None:
             return
+        restart.mark_switched_on(self._connect(), now=_iso(self._clock()))
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="download-watcher", daemon=True)
         self._thread.start()
