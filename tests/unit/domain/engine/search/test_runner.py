@@ -171,9 +171,14 @@ def test_a_press_reaches_the_append_while_an_indexer_never_answers(world):
     runner = world.runner(slots, grabber, **FAST)
     try:
         started = time.monotonic()
-        runner.press(Unit("tv", world.series, 1))
+        job = runner.press(Unit("tv", world.series, 1))
         appended = client.added.wait(10)
         took = time.monotonic() - started
+        # The job thread still writes its end; let it before the database is closed.
+        for _ in range(200):
+            if world.job(job)["finished_at"] is not None:
+                break
+            time.sleep(0.05)
     finally:
         hang.set()
 
@@ -345,3 +350,26 @@ def test_whether_it_can_be_downloaded_again_is_unknown_when_no_indexer_answers(w
 
     with pytest.raises(EngineUnavailable):
         runner.can_redownload(TitleKey("tv", 901), 1)
+
+
+def test_a_release_is_listed_as_takeable_while_a_download_covers_the_same_episodes(world):
+    state.begin_grab(
+        world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
+        release_title=E01, origin="press", now=ISO, episode_ids=world.episodes,
+    )  # fmt: skip
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+
+    [listed] = runner.search_releases(TitleKey("tv", 901), 1)
+
+    assert listed.rejections == ()
+
+
+def test_a_season_with_nothing_aired_cannot_be_downloaded_again_and_no_indexer_is_asked(world):
+    store.add_episode(
+        world.conn, world.series, 2, 1, air_date_utc=(NOW + timedelta(days=30)).isoformat()
+    )
+    indexer = _Indexer(PACK)
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+
+    assert runner.can_redownload(TitleKey("tv", 901), 2) is False
+    assert indexer.asked == []

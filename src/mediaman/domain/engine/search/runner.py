@@ -213,7 +213,7 @@ class SearchRunner:
                     logger.info("%s was not taken: %s", pick.name, exc)
                     continue
                 except Evicted:
-                    return "grabbed" if grabbed else "evicted"
+                    return "grabbed" if grabbed else "grab_evicted"
                 except EngineUnavailable as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
                     return "grabbed" if grabbed else "unavailable"
@@ -227,7 +227,8 @@ class SearchRunner:
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> tuple[Release, ...]:
         """What the indexers offer for the title, or one season or episode of it: what the
-        engine would take first, best first, then the rest with their rejections."""
+        engine would take first, best first, then the rest with their rejections. Eviction,
+        wanting and downloads under way are left to ``grab``, as the contract has it."""
         if episode is not None and season is None:
             raise ValueError("an episode needs its season")
         conn, now, ctx = self._looking(key, season)
@@ -242,6 +243,8 @@ class SearchRunner:
             requests = episode_queries(ctx, episodes)
         else:
             requests = season_queries(ctx, episodes)
+        if not requests:
+            return ()
         verdicts = [
             v
             for v in self._judge(conn, self._answered(requests).hits, ctx)
@@ -264,13 +267,11 @@ class SearchRunner:
         conn, _now, ctx = self._looking(key, season)
         if ctx.unit.kind == "movie":
             requests = [movie_query(ctx)]
-            slots = frozenset({ctx.unit.title_id})
         else:
-            episodes = [e for e in ctx.episodes if season is None or e.season == season]
-            requests = season_queries(ctx, [e for e in episodes if e.aired])
-            slots = frozenset(e.id for e in episodes)
-        # As if a person had just asked for it again: wanted, not evicted, nothing on its way.
-        ctx = replace(ctx, wanted=ctx.wanted | slots, evicted=frozenset(), active=frozenset())
+            aired = [e for e in ctx.episodes if e.aired and (season is None or e.season == season)]
+            requests = season_queries(ctx, aired)
+        if not requests:
+            return False
         return any(
             all(r.kind is RejectionKind.EXISTING_FILE for r in v.rejections)
             for v in self._judge(conn, self._answered(requests).hits, ctx)
@@ -284,9 +285,17 @@ class SearchRunner:
         conn = self._connect()
         now = self._clock()
         try:
-            return conn, now, load_context(conn, unit_for(conn, key, season), now)
+            ctx = load_context(conn, unit_for(conn, key, season), now)
         except NoProfile as exc:
             raise EngineUnavailable(str(exc)) from exc
+        # Judged as if a person had just asked for all of it again: wanted, not evicted and
+        # nothing on its way.
+        slots = [e.id for e in ctx.episodes] if ctx.unit.kind == "tv" else [ctx.unit.title_id]
+        return (
+            conn,
+            now,
+            replace(ctx, wanted=frozenset(slots), evicted=frozenset(), active=frozenset()),
+        )
 
     def _answered(self, requests: list[SearchRequest]) -> _Found:
         found = self._search(requests, pressed=True)
