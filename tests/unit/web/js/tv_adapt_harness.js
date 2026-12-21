@@ -1,6 +1,6 @@
 // Drives TV.adapt (tv/adapt.js) through a script of steps and prints every decision it makes.
 // Usage: node tv_adapt_harness.js '<json list of steps>'
-// Steps: {start: adapt|null}, {restarted: true}, {speed: kbps},
+// Steps: {start: adapt|null}, {restarted: true}, {speed: kbps} (as hls.js does; 0 for none yet),
 //        {play: secs, ahead?, left?, seeking?, paused?, grow?, cap?, buffered?},
 //        {stall: secs, ahead?, left?, seeking?}, {stutter: secs, freeze, ahead?}, {seek: secs},
 //        {storage: {key: value}|'throw', readonly?}, {stored: true}

@@ -170,6 +170,25 @@ def test_a_buffer_reaching_the_end_of_the_film_is_no_buffer_ahead() -> None:
     assert what(out)[0][0] == "down"
 
 
+def test_an_hls_buffer_reaching_the_end_of_the_film_is_real() -> None:
+    end = [{"play": 20, "ahead": 30, "left": 30}, {"stall": 20, "ahead": 30, "left": 30}]
+    out = go({"start": adapt()}, {"speed": 0}, {"play": 40, "ahead": 30}, *end)
+    assert out == []
+
+
+def test_a_buffer_turning_unknown_measures_the_speed_afresh() -> None:
+    # without fresh readings the held media reads flat and the speed 0
+    end = [{"play": 20, "ahead": 30, "left": 30}, {"stall": 6, "ahead": 30, "left": 30}]
+    out = go({"start": adapt()}, {"play": 40, "ahead": 30}, *end)
+    assert what(out)[0][0] == "down" and out[0]["kbps"] >= 2500, out
+    out = go(
+        {"start": adapt()},
+        {"play": 60, "ahead": 10, "grow": 3, "cap": 200},
+        {"stall": 6, "ahead": 200},
+    )
+    assert what(out)[0][0] == "down" and out[0]["kbps"] >= 2500, out
+
+
 def test_repeated_short_freezes_step_down_within_a_minute() -> None:
     out = go({"start": adapt()}, {"play": 30}, {"stutter": 60, "freeze": 0.25})
     assert what(out)[0][0] == "down" and out[0]["at"] <= 30 + 60, out

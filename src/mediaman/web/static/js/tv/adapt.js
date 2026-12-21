@@ -34,7 +34,7 @@
   var LAG_S = 3;             // clock within this long, count as one speed stall
 
   var cfg = null, run = null, step = null, upAfter = FIRST_UP_S, trial = null, climbed = null;
-  var kept = false;
+  var kept = false, viaHls = false, aheadKnown = true;
   var cleanFrom = 0, stalls = [], inStall = false, startup = true, decided = false;
   var hls = null, held = [], lag = [];
 
@@ -166,6 +166,7 @@
       if (!adapt) return;
       step = adapt.step;
       kept = false;
+      viaHls = false;
       if (same && climbed && climbed.to === step) trial = { from: climbed.from, since: 0 };
       else trial = null;
       climbed = null;
@@ -180,6 +181,7 @@
     },
 
     speed: function (kbps) {
+      viaHls = true;
       hls = kbps > 0 ? kbps : null;
     },
 
@@ -187,8 +189,12 @@
       if (!cfg || decided) return null;
       if (t.seeking) { inStall = false; held = []; lag = []; return null; }
       // Some built-in players report the whole film as buffered: then how much is ahead is unknown.
-      var ahead = t.ahead_s > MAX_AHEAD_S || (t.left_s > 0 && t.ahead_s >= t.left_s) ? null : t.ahead_s;
+      // hls.js holds only what it fetched, so its buffer reaching the end is real.
+      var whole = t.ahead_s > MAX_AHEAD_S || (!viaHls && t.left_s > 0 && t.ahead_s >= t.left_s);
+      var ahead = whole ? null : t.ahead_s;
       var thin = ahead === null || ahead < SPEED_AHEAD_S;
+      // Held media jumps when the buffer turns known or unknown: measure the rate afresh.
+      if (whole === aheadKnown) { held = []; aheadKnown = !whole; }
       // What is held only ever grows; a smaller reading is the browser's buffer report, not media lost.
       var top = held.length ? held[held.length - 1].d : 0;
       held.push({ at: t.now, d: Math.max(top, t.media_s + (ahead || 0)) });
