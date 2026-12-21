@@ -3,13 +3,16 @@ and mails need to find, fetch, track and remove titles, and the values it takes 
 
 A title is named by its kind and TMDB id (``TitleKey``); a download or a search by an opaque
 ``ref`` string that callers keep and hand back, never parse. Times are timezone-aware UTC.
+Callers catch the errors below and no others: an implementation maps its store's own refusals
+(such as ``state.GrabRefused``, raised when a grab overlaps an active one) to them.
 
 Rules every implementation keeps, and every caller may rely on:
 
 - Evicted media is never wanted again until a person asks for it. ``forget_files`` evicts;
   only ``set_wanted(..., True)``, called on a person's press, clears it. Adding the title again,
   ``search_now``, a grab, an import, new episodes airing, retries and upgrades all leave an
-  evicted movie or season unwanted.
+  evicted movie or season unwanted. Evicting a whole show evicts with it every season and
+  episode the metadata source adds later, until a person wants the whole show again.
 - An eviction stops an import. A download already being imported when its title or season is
   evicted is checked against the eviction before its file is placed or recorded, and stops
   there: nothing of it lands in the library.
@@ -25,11 +28,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Literal, Protocol
 
 Kind = Literal["movie", "tv"]
+
+#: ``events`` gives at least the events of this long before now; older ones are dropped.
+EVENTS_KEPT = timedelta(days=30)
 
 
 class EngineError(Exception):
@@ -55,9 +61,18 @@ class Evicted(EngineError):
 
 
 class GrabRefused(EngineError):
-    """The grab is not taken: the release is rejected for this title, a download already
-    covers it, or everything it covers has a file and ``replace_existing`` was not given.
-    The message says which."""
+    """The grab is not taken: the release is rejected for this title (with
+    ``replace_existing``, for more than the file already there), or a download already covers
+    it. The message says which."""
+
+
+class UnknownDownload(EngineError, LookupError):
+    """No download has this ref: it was imported, cancelled or failed, or the ref is a search's."""
+
+
+class AlreadyImporting(EngineError):
+    """The download is being imported and can no longer be stopped; it lands unless an
+    eviction stops it."""
 
 
 @dataclass(frozen=True)
@@ -76,6 +91,8 @@ class EpisodeRef:
 class Overrides:
     """Per-title changes to the quality profile, named as the profile names them."""
 
+    #: The profile to use in place of the library's; None keeps the library's.
+    quality_profile_id: int | None = None
     refused_terms: tuple[str, ...] = ()
     #: None keeps the profile's setting. False is the fallback for a title whose Dolby
     #: Vision file would not play.
@@ -109,6 +126,24 @@ class TitleStatus(StrEnum):
     NOT_WANTED = "not_wanted"
 
 
+class AddOutcome(StrEnum):
+    #: It was not tracked; it is now, and wanted.
+    ADDED = "added"
+    #: It was tracked, and something asked for that was not wanted now is.
+    WANTED_AGAIN = "wanted_again"
+    #: It was tracked with everything asked for already wanted: nothing changed.
+    ALREADY_TRACKED = "already_tracked"
+    #: Some or all of what was asked for is evicted and stays unwanted until a person's
+    #: ``set_wanted(..., True)``; anything else asked for is wanted.
+    EVICTED = "evicted"
+
+
+@dataclass(frozen=True)
+class Added:
+    title: Title
+    outcome: AddOutcome
+
+
 @dataclass(frozen=True)
 class SeasonState:
     number: int
@@ -140,6 +175,8 @@ class QueueStatus(StrEnum):
     #: Handed to the download client, waiting its turn.
     QUEUED = "queued"
     DOWNLOADING = "downloading"
+    #: Paused in the download client by itself; ``resume`` goes on with it.
+    PAUSED = "paused"
     #: Downloaded; being moved into the library.
     IMPORTING = "importing"
     NEEDS_ATTENTION = "needs_attention"
@@ -147,17 +184,26 @@ class QueueStatus(StrEnum):
 
 @dataclass(frozen=True)
 class QueueItem:
+    """A download, or what is still searched for of one movie or one season: each season of a
+    show is searched for, and listed, on its own."""
+
     ref: str
     key: TitleKey
     title: str
     status: QueueStatus
     #: What it is for; empty for a movie.
     episodes: tuple[EpisodeRef, ...] = ()
+    #: Each episode's title, in the order of ``episodes``; "" where the source has none.
+    episode_titles: tuple[str, ...] = ()
     #: The release's name and quality; empty while searching.
     release_name: str = ""
     quality: str = ""
     size_bytes: int = 0
     remaining_bytes: int = 0
+    #: How fast it downloads now; 0 when it is not downloading.
+    bytes_per_second: int = 0
+    #: When the download was taken; None while searching.
+    added_at: datetime | None = None
     #: The new file will take the place of one the title has.
     replaces_existing: bool = False
     #: What is wrong, in plain words, when it needs attention.
@@ -175,6 +221,13 @@ class QueueItem:
         done = self.size_bytes - min(max(self.remaining_bytes, 0), self.size_bytes)
         return done * 100 // self.size_bytes
 
+    @property
+    def seconds_left(self) -> int | None:
+        """Time left at the speed it downloads now; None when it is not downloading."""
+        if self.status is not QueueStatus.DOWNLOADING or self.bytes_per_second <= 0:
+            return None
+        return -(-max(self.remaining_bytes, 0) // self.bytes_per_second)
+
 
 class EventKind(StrEnum):
     GRABBED = "grabbed"
@@ -182,14 +235,23 @@ class EventKind(StrEnum):
     FAILED = "failed"
     #: The retry cap was reached: the engine stops looking often, and the requester is told.
     GAVE_UP = "gave_up"
+    #: The download stopped before it was imported: cancelled, retried, no longer wanted, or
+    #: evicted (an eviction stops an import too).
+    CANCELLED = "cancelled"
 
 
 @dataclass(frozen=True)
 class Event:
-    #: Increases with every event; hand the last one seen to ``events`` to read on.
+    """Something that happened to one download. Each download ends in exactly one
+    ``IMPORTED``, ``FAILED`` or ``CANCELLED`` event."""
+
+    #: Increases with every event, across restarts, and is never reused; hand the last one
+    #: seen to ``events`` to read on.
     seq: int
     at: datetime
     kind: EventKind
+    #: The download's, as ``grab`` returned it and ``queue`` lists it.
+    ref: str
     key: TitleKey
     title: str
     episodes: tuple[EpisodeRef, ...] = ()
@@ -222,6 +284,25 @@ class Landing:
     bytes: int
 
 
+class RejectionKind(StrEnum):
+    #: Only about the file the title already has (it is as good, or no upgrade is wanted): the
+    #: release itself is fine, and a grab with ``replace_existing`` takes it.
+    EXISTING_FILE = "existing_file"
+    #: A download of it failed before.
+    BLOCKLISTED = "blocklisted"
+    #: The title's overrides refuse it: a refused term, or Dolby Vision.
+    OVERRIDE = "override"
+    #: The quality profile does not take it: its quality, size, language or age.
+    PROFILE = "profile"
+
+
+@dataclass(frozen=True)
+class Rejection:
+    kind: RejectionKind
+    #: In plain words, for a person.
+    text: str
+
+
 @dataclass(frozen=True)
 class Release:
     """A release an indexer offers. ``rejections`` says why the engine would not take it for
@@ -240,7 +321,14 @@ class Release:
     languages: tuple[str, ...] = ()
     dolby_vision: bool = False
     season_pack: bool = False
-    rejections: tuple[str, ...] = ()
+    rejections: tuple[Rejection, ...] = ()
+
+    def takeable(self, *, replace_existing: bool = False) -> bool:
+        """Whether ``grab`` takes it: with no rejection, or with ``replace_existing`` and
+        rejections only about the file already there."""
+        return all(
+            replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in self.rejections
+        )
 
 
 @dataclass(frozen=True)
@@ -270,11 +358,12 @@ class Engine(Protocol):
 
     def add_title(
         self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
-    ) -> Title:
+    ) -> Added:
         """Track a title a person asked for, want it, and start searching for it at once.
 
-        For a show, ``None`` wants every season but Specials. Idempotent: adding a tracked
-        title wants the seasons asked for, except evicted ones, and returns the same title.
+        For a show, ``None`` wants every season but Specials, and each season the metadata
+        source adds later. Idempotent: adding a tracked title wants the seasons asked for,
+        except evicted ones, and gives the same title; the outcome says which case it was.
         """
         ...
 
@@ -285,8 +374,10 @@ class Engine(Protocol):
 
         ``True`` is a person redownloading: it is the one call that clears an eviction, it
         forgets past failed searches, and it starts searching at once. Call it only on a
-        person's press. ``False`` stops searching and upgrading and cancels its downloads not
-        yet importing; files stay and nothing is evicted.
+        person's press. Only ``seasons=None`` clears a whole-show eviction, so seasons added
+        later are wanted again; given seasons, it clears theirs alone. ``False`` stops
+        searching and upgrading and cancels its downloads not yet importing; files stay and
+        nothing is evicted.
         """
         ...
 
@@ -311,7 +402,8 @@ class Engine(Protocol):
         ...
 
     def events(self, after: int = 0) -> tuple[Event, ...]:
-        """Events with a ``seq`` above *after*, oldest first."""
+        """Kept events (see ``EVENTS_KEPT``) with a ``seq`` above *after*, oldest first.
+        ``after=0`` gives every kept event, not every event since the start."""
         ...
 
     def calendar(self, start: date, end: date) -> tuple[CalendarEntry, ...]:
@@ -339,9 +431,29 @@ class Engine(Protocol):
         """Fetch *release* and return the download's ref.
 
         Without ``replace_existing`` the download fills only episodes, or a movie, with no
-        file; with it, its file takes the place of the one there (see the rules above).
-        Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and ``EngineUnavailable``.
+        file, and a release with any rejection is refused; with it, its file takes the place
+        of the one there (see the rules above), and a release whose rejections are all
+        ``EXISTING_FILE`` is taken. Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and
+        ``EngineUnavailable``.
         """
+        ...
+
+    def cancel(self, ref: str) -> None:
+        """Stop this download. What it was for stays wanted, and its release may be fetched
+        again by a later search. Raises ``UnknownDownload`` and ``AlreadyImporting``."""
+        ...
+
+    def retry(self, ref: str) -> str | None:
+        """Stop this download, blocklist its release and fetch the next one the engine would
+        take for the same episodes or movie, as a replacement where the download was one.
+        Not counted as a failed download. Returns the new download's ref, None when nothing
+        else is offered (it is searched for then). Raises ``UnknownDownload``,
+        ``AlreadyImporting`` and ``EngineUnavailable``."""
+        ...
+
+    def resume(self, ref: str) -> bool:
+        """Go on with a download paused in the download client; False when it was not paused.
+        Raises ``UnknownDownload`` and ``EngineUnavailable``."""
         ...
 
     def files_of(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
@@ -366,6 +478,7 @@ class Engine(Protocol):
     def health(self) -> Health: ...
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
-        """Whether a search finds a release the engine would take for it, evicted or not.
-        Raises ``EngineUnavailable`` when no indexer answered."""
+        """Whether a search finds a release the engine would take for it, evicted or not, and
+        with or without its file still there. Raises ``EngineUnavailable`` when no indexer
+        answered."""
         ...

@@ -12,6 +12,9 @@ from typing import Protocol
 import pytest
 
 from mediaman.domain.engine.api import (
+    EVENTS_KEPT,
+    AddOutcome,
+    AlreadyImporting,
     Engine,
     EngineUnavailable,
     EpisodeRef,
@@ -20,10 +23,12 @@ from mediaman.domain.engine.api import (
     GrabRefused,
     Overrides,
     QueueStatus,
+    RejectionKind,
     Release,
     ReleaseGone,
     TitleKey,
     TitleStatus,
+    UnknownDownload,
     UnknownTitle,
 )
 from mediaman.domain.engine.fake import FakeEngine
@@ -47,15 +52,19 @@ class Driver(Protocol):
         tvdb_id: int,
         seasons: Mapping[int, Sequence[date | None]],
         year: int | None = None,
+        titles: Mapping[EpisodeRef, str] | None = None,
     ) -> None: ...
+    def add_episodes(self, tmdb_id: int, season: int, dates: Sequence[date | None]) -> None: ...
     def offer(self, release: Release) -> None: ...
     def run_searches(self) -> None: ...
-    def progress(self, ref: str, remaining_bytes: int) -> None: ...
+    def progress(self, ref: str, remaining_bytes: int, *, bytes_per_second: int = 0) -> None: ...
+    def pause(self, ref: str) -> None: ...
     def downloaded(self, ref: str) -> None: ...
     def hold(self, ref: str, reason: str) -> None: ...
     def finish(self, ref: str) -> None: ...
     def fail(self, ref: str, reason: str) -> None: ...
     def set_trouble(self, problem: str | None) -> None: ...
+    def advance(self, delta: timedelta) -> None: ...
     def disk(self) -> frozenset[str]: ...
 
 
@@ -74,6 +83,7 @@ def world(request):
         "Harbour Lights",
         tvdb_id=9601,
         seasons={0: [past], 1: [past, past], 2: [past, TODAY + timedelta(days=7)]},
+        titles={EpisodeRef(1, 1): "The Lamp Room", EpisodeRef(1, 2): "Low Tide"},
     )
     return engine, driver
 
@@ -125,12 +135,22 @@ def _status(engine: Engine, key: TitleKey) -> TitleStatus:
     return engine.states([key])[key].status
 
 
+def _seasons(engine: Engine) -> dict[int, tuple[bool, bool]]:
+    """Each season of the show: (wanted, evicted)."""
+    return {s.number: (s.wanted, s.evicted) for s in engine.states([SHOW])[SHOW].seasons}
+
+
+def _searching(engine: Engine) -> list:
+    return [item for item in engine.queue() if item.status is QueueStatus.SEARCHING]
+
+
 def test_an_added_title_is_wanted_and_searched_for_and_an_untracked_one_has_no_state(world):
     engine, _ = world
 
-    title = engine.add_title(FILM)
+    added = engine.add_title(FILM)
 
-    assert title.key == FILM and title.name == "The Glass Orchard"
+    assert added.outcome is AddOutcome.ADDED
+    assert added.title.key == FILM and added.title.name == "The Glass Orchard"
     assert engine.states([SHOW]) == {}
     assert engine.states([FILM, SHOW])[FILM].status is TitleStatus.QUEUED
     [item] = engine.queue()
@@ -152,9 +172,10 @@ def test_adding_a_tracked_title_again_wants_the_new_seasons_and_keeps_the_title(
 
     again = engine.add_title(SHOW, frozenset({2}))
 
-    assert again == first
+    assert again.title == first.title and again.outcome is AddOutcome.WANTED_AGAIN
     seasons = {s.number: s.wanted for s in engine.states([SHOW])[SHOW].seasons}
     assert seasons == {0: False, 1: True, 2: True}
+    assert engine.add_title(SHOW, frozenset({1})).outcome is AddOutcome.ALREADY_TRACKED
 
 
 def test_a_search_grabs_the_best_takeable_release_and_says_so(world):
@@ -168,7 +189,7 @@ def test_a_search_grabs_the_best_takeable_release_and_says_so(world):
     [item] = engine.queue()
     assert (item.status, item.release_name) == (QueueStatus.QUEUED, _film("best").name)
     [event] = engine.events()
-    assert (event.kind, event.key) == (EventKind.GRABBED, FILM)
+    assert (event.kind, event.key, event.ref) == (EventKind.GRABBED, FILM, item.ref)
     driver.progress(item.ref, remaining_bytes=1_000)
     state = engine.states([FILM])[FILM]
     assert (state.status, state.progress) == (TitleStatus.DOWNLOADING, 75)
@@ -177,7 +198,7 @@ def test_a_search_grabs_the_best_takeable_release_and_says_so(world):
 
 def test_a_finished_download_is_imported_into_the_title_folder(world):
     engine, driver = world
-    title = engine.add_title(FILM)
+    title = engine.add_title(FILM).title
 
     driver.finish(_grabbed(engine, driver, _film()))
 
@@ -210,9 +231,9 @@ def test_specials_are_not_wanted_until_asked_for(world):
 
     engine.add_title(SHOW)
 
-    [searching] = engine.queue()
-    assert EpisodeRef(0, 1) not in searching.episodes
-    assert EpisodeRef(1, 1) in searching.episodes
+    episodes = [e for item in engine.queue() for e in item.episodes]
+    assert EpisodeRef(0, 1) not in episodes
+    assert EpisodeRef(1, 1) in episodes
 
 
 def test_a_title_no_longer_wanted_stops_downloading_and_is_not_searched(world):
@@ -236,7 +257,7 @@ def test_eviction_returns_the_files_and_nothing_but_a_person_wants_them_again(wo
 
     assert engine.files_of(FILM) == ()
     assert engine.states([FILM])[FILM].evicted
-    engine.add_title(FILM)
+    assert engine.add_title(FILM).outcome is AddOutcome.EVICTED
     assert engine.search_now(FILM) is False
     driver.offer(_film("other"))
     driver.run_searches()
@@ -294,8 +315,10 @@ def test_a_replacement_keeps_the_old_file_until_the_new_one_is_in_place(world):
     [old] = engine.files_of(FILM)
 
     driver.offer(_film("broken"))
-    driver.fail(engine.grab(_film("broken"), replace_existing=True), "unpack failed")
+    broken = engine.grab(_film("broken"), replace_existing=True)
+    driver.fail(broken, "unpack failed")
     assert engine.files_of(FILM) == (old,) and old.path in driver.disk()
+    assert [e.kind for e in engine.events() if e.ref == broken][-1] is EventKind.FAILED
 
     driver.offer(_film("good"))
     ref = engine.grab(_film("good"), replace_existing=True)
@@ -307,7 +330,8 @@ def test_a_replacement_keeps_the_old_file_until_the_new_one_is_in_place(world):
     [new] = engine.files_of(FILM)
     assert new.path != old.path
     assert driver.disk() == {new.path}
-    assert engine.events()[-1].kind is EventKind.IMPORTED and engine.events()[-1].replaced
+    last = engine.events()[-1]
+    assert (last.kind, last.ref, last.replaced) == (EventKind.IMPORTED, ref, True)
 
 
 def test_a_grab_without_replace_fills_only_what_has_no_file(world):
@@ -353,8 +377,8 @@ def test_a_failed_release_is_blocklisted_and_the_next_one_fetched_at_once(world)
         "par repair failed",
     )
     assert (grabbed.kind, grabbed.release_name) == (EventKind.GRABBED, _film("next").name)
-    rejected = {r.guid: r.rejections for r in engine.search_releases(FILM)}
-    assert rejected["bad"] and rejected["next"] == ()
+    rejected = {r.guid: [x.kind for x in r.rejections] for r in engine.search_releases(FILM)}
+    assert rejected == {"bad": [RejectionKind.BLOCKLISTED], "next": []}
 
 
 def test_the_engine_gives_up_after_the_failure_cap(world):
@@ -379,10 +403,13 @@ def test_title_overrides_reject_refused_terms_and_dolby_vision_everywhere(world)
     driver.offer(_film("plain"))
     engine.add_title(FILM)
 
-    engine.set_overrides(FILM, Overrides(refused_terms=("hd cam",), dolby_vision_allowed=False))
+    overrides = Overrides(
+        quality_profile_id=7, refused_terms=("hd cam",), dolby_vision_allowed=False
+    )
+    engine.set_overrides(FILM, overrides)
     driver.run_searches()
 
-    assert engine.title_for("movie", tmdb_id=FILM.tmdb_id).overrides.dolby_vision_allowed is False
+    assert engine.title_for("movie", tmdb_id=FILM.tmdb_id).overrides == overrides
     rejected = {r.guid: bool(r.rejections) for r in engine.search_releases(FILM)}
     assert rejected == {"dv": True, "cam": True, "plain": False}
     assert engine.queue()[0].release_name == _film("plain").name
@@ -414,7 +441,7 @@ def test_the_calendar_lists_wanted_episodes_in_range_and_not_evicted_ones(world)
 
 def test_a_download_counts_against_its_root_until_imported(world):
     engine, driver = world
-    title = engine.add_title(FILM)
+    title = engine.add_title(FILM).title
     ref = _grabbed(engine, driver, _film())
 
     [(root, landings)] = engine.landing_by_disk().items()
@@ -427,8 +454,8 @@ def test_a_download_counts_against_its_root_until_imported(world):
 
 def test_a_library_item_is_matched_by_its_folder_first_then_by_id(world):
     engine, _ = world
-    show = engine.add_title(SHOW)
-    film = engine.add_title(FILM)
+    show = engine.add_title(SHOW).title
+    film = engine.add_title(FILM).title
 
     assert engine.title_for("tv", path=show.folder + "/Season 01/x.mkv") == show
     assert engine.title_for("movie", tmdb_id=999, path=film.folder) == film
@@ -490,3 +517,201 @@ def test_a_search_that_finds_nothing_is_counted_on_the_searching_item(world):
     [item] = engine.queue()
     assert (item.searches, item.last_searched_at) == (1, NOW)
     assert engine.search_now(FILM) is True
+
+
+def test_a_rejection_only_about_the_file_there_is_taken_by_a_replacement_alone(world):
+    engine, driver = world
+    _film_in_library(engine, driver)
+    driver.offer(_film("other"))
+
+    [_, other] = engine.search_releases(FILM)
+
+    assert [r.kind for r in other.rejections] == [RejectionKind.EXISTING_FILE]
+    assert not other.takeable() and other.takeable(replace_existing=True)
+    assert engine.can_redownload(FILM) is True
+    with pytest.raises(GrabRefused):
+        engine.grab(other)
+    engine.grab(other, replace_existing=True)
+
+
+def test_a_replacement_still_refuses_a_release_rejected_for_more_than_the_file_there(world):
+    engine, driver = world
+    _film_in_library(engine, driver)
+    driver.offer(_film("broken"))
+    driver.fail(engine.grab(_film("broken"), replace_existing=True), "unpack failed")
+
+    broken = next(r for r in engine.search_releases(FILM) if r.guid == "broken")
+
+    assert {r.kind for r in broken.rejections} == {
+        RejectionKind.BLOCKLISTED,
+        RejectionKind.EXISTING_FILE,
+    }
+    with pytest.raises(GrabRefused):
+        engine.grab(broken, replace_existing=True)
+
+
+def test_a_cancelled_download_ends_and_what_it_was_for_is_searched_for_again(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    ref = _grabbed(engine, driver, _film())
+
+    engine.cancel(ref)
+
+    [item] = engine.queue()
+    assert item.status is QueueStatus.SEARCHING
+    assert engine.events()[-1].kind is EventKind.CANCELLED and engine.events()[-1].ref == ref
+    with pytest.raises(UnknownDownload):
+        engine.cancel(ref)
+    with pytest.raises(UnknownDownload):
+        engine.cancel(item.ref)
+
+
+def test_a_download_being_imported_cannot_be_cancelled_or_retried(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    ref = _grabbed(engine, driver, _film())
+    driver.downloaded(ref)
+
+    with pytest.raises(AlreadyImporting):
+        engine.cancel(ref)
+    with pytest.raises(AlreadyImporting):
+        engine.retry(ref)
+
+
+def test_a_retried_replacement_blocklists_its_release_and_fetches_the_next_in_its_place(world):
+    engine, driver = world
+    _film_in_library(engine, driver)
+    driver.offer(_film("first"))
+    driver.offer(_film("second"))
+    ref = engine.grab(_film("first"), replace_existing=True)
+
+    new = engine.retry(ref)
+
+    [item] = engine.queue()
+    assert (item.ref, item.release_name, item.replaces_existing) == (
+        new,
+        _film("second").name,
+        True,
+    )
+    first = next(r for r in engine.search_releases(FILM) if r.guid == "first")
+    assert RejectionKind.BLOCKLISTED in {r.kind for r in first.rejections}
+    assert [e.kind for e in engine.events() if e.ref == ref][-1] is EventKind.CANCELLED
+
+
+def test_a_retry_with_nothing_else_offered_leaves_it_searching_and_is_not_a_failure(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    ref = _grabbed(engine, driver, _film())
+
+    assert engine.retry(ref) is None
+
+    [item] = engine.queue()
+    assert item.status is QueueStatus.SEARCHING
+    assert EventKind.FAILED not in [e.kind for e in engine.events()]
+
+
+def test_a_paused_download_is_listed_paused_until_resumed(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    ref = _grabbed(engine, driver, _film())
+    driver.pause(ref)
+    assert engine.queue()[0].status is QueueStatus.PAUSED
+
+    assert engine.resume(ref) is True
+
+    assert engine.queue()[0].status is not QueueStatus.PAUSED
+    assert engine.resume(ref) is False
+    with pytest.raises(UnknownDownload):
+        engine.resume("dl-none")
+
+
+def test_a_queued_download_carries_what_the_downloads_page_shows(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1}))
+    ref = _grabbed(engine, driver, _pack(1, [1, 2], "s1"))
+    driver.advance(timedelta(minutes=5))
+
+    driver.progress(ref, remaining_bytes=1_500, bytes_per_second=100)
+
+    [item] = engine.queue()
+    assert item.episode_titles == ("The Lamp Room", "Low Tide")
+    assert (item.added_at, item.bytes_per_second, item.seconds_left) == (NOW, 100, 15)
+
+
+def test_each_season_is_searched_for_since_it_was_asked_for(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1}))
+    driver.run_searches()
+    driver.advance(timedelta(days=3))
+
+    engine.add_title(SHOW, frozenset({2}))
+
+    by_season = {i.episodes[0].season: i for i in _searching(engine)}
+    assert (by_season[1].searching_since, by_season[1].searches) == (NOW, 1)
+    assert (by_season[2].searching_since, by_season[2].searches) == (NOW + timedelta(days=3), 0)
+
+
+def test_a_season_no_longer_wanted_and_asked_for_again_is_searched_for_from_then(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    engine.set_wanted(FILM, False)
+    driver.advance(timedelta(days=3))
+
+    engine.add_title(FILM)
+
+    [item] = _searching(engine)
+    assert item.searching_since == NOW + timedelta(days=3)
+
+
+def test_a_show_added_whole_wants_the_seasons_added_later(world):
+    engine, driver = world
+    engine.add_title(SHOW)
+
+    driver.add_episodes(SHOW.tmdb_id, 3, [TODAY])
+
+    assert _seasons(engine)[3] == (True, False)
+
+
+def test_a_wholly_evicted_show_wants_nothing_added_later_until_a_person_wants_it_all(world):
+    engine, driver = world
+    engine.add_title(SHOW)
+    engine.forget_files(SHOW)
+    engine.set_wanted(SHOW, True, frozenset({1}))
+
+    driver.add_episodes(SHOW.tmdb_id, 3, [TODAY])
+    driver.add_episodes(SHOW.tmdb_id, 2, [TODAY])
+
+    assert _seasons(engine)[3] == (False, True)
+    assert engine.add_title(SHOW).outcome is AddOutcome.EVICTED
+    assert _seasons(engine)[3] == (False, True)
+    assert {e.season for i in _searching(engine) for e in i.episodes} == {1}
+    driver.offer(_pack(3, [1], "s3"))
+    with pytest.raises(Evicted):
+        engine.grab(_pack(3, [1], "s3"))
+
+    engine.set_wanted(SHOW, True)
+    assert _seasons(engine)[3] == (True, False)
+
+
+def test_adding_an_evicted_season_with_a_new_one_wants_the_new_one_and_says_evicted(world):
+    engine, _ = world
+    engine.add_title(SHOW, frozenset({1}))
+    engine.forget_files(SHOW, 1)
+
+    added = engine.add_title(SHOW, frozenset({1, 2}))
+
+    assert added.outcome is AddOutcome.EVICTED
+    assert (_seasons(engine)[1], _seasons(engine)[2]) == ((False, True), (True, False))
+
+
+def test_events_older_than_the_kept_window_are_dropped_and_seq_keeps_rising(world):
+    engine, driver = world
+    _film_in_library(engine, driver)
+    last_seq = engine.events()[-1].seq
+    driver.advance(EVENTS_KEPT + timedelta(days=1))
+
+    driver.offer(_film("newer"))
+    engine.grab(_film("newer"), replace_existing=True)
+
+    [event] = engine.events()
+    assert event.kind is EventKind.GRABBED and event.seq > last_seq
