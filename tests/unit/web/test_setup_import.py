@@ -466,3 +466,22 @@ def test_cancel_stops_a_plex_adoption_with_no_tmdb_at_the_next_library(
 
     assert _until(_job(job_id), "failed").error["code"] == "cancelled"
     assert _setting(conn, "setup_source") is None
+
+
+def test_an_install_that_finished_setup_before_the_library_step_is_not_sent_back_to_it(
+    client_for, conn
+):
+    for key, value in (
+        ("plex_url", "u"),
+        ("plex_token", "t"),
+        ("plex_libraries", '["1"]'),
+        ("setup_finished", "true"),
+    ):
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, '2026')",
+            (key, value),
+        )
+    conn.commit()
+
+    assert client_for().get("/setup").headers["location"] == "/"
+    assert _setting(conn, "setup_source") is None
