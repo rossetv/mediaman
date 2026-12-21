@@ -127,6 +127,8 @@ class Watcher:
         self._recovered = False
         # When the client's history was last read.
         self._history_at: float | None = None
+        # When a read of it last failed, so the next waits as long as after a good one.
+        self._history_failed_at: float | None = None
         # When the client was first seen lacking a grab's job, by tracking id.
         self._missing: dict[str, float] = {}
         # The imports handed over and not yet cleaned up after, by tracking id.
@@ -251,12 +253,19 @@ class Watcher:
         try:
             # The queue first: a job that finishes between the two reads is then in the history.
             queue = _by_tracking(client.queue())
-            if self._history_due(grabs, queue):
-                history = _by_tracking(client.history())
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             return None
-        if history is not None:
+        if self._history_due(grabs, queue):
+            try:
+                history = _by_tracking(client.history())
+            except DownloadClientError as exc:
+                # A reply over the size cap would otherwise be fetched again every round.
+                if self._history_failed_at is None:
+                    logger.warning("download client history not read: %s", exc)
+                self._history_failed_at = self._clock()
+                return None
+            self._history_failed_at = None
             self._history_at = self._clock()
         return queue, history
 
@@ -265,6 +274,11 @@ class Watcher:
         in the queue may have just finished, and a finished grab due to be handed over
         needs its job from there. One being imported, or held for a missing job, waits for
         the next read every ``HISTORY_SECONDS``."""
+        if (
+            self._history_failed_at is not None
+            and self._clock() - self._history_failed_at < HISTORY_SECONDS
+        ):
+            return False
         if not self._recovered or self._history_at is None:
             return True
         if self._clock() - self._history_at >= HISTORY_SECONDS:

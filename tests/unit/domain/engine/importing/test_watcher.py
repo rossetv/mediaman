@@ -54,6 +54,7 @@ class _Client:
         self.reads = 0
         self.history_reads = 0
         self.down = False
+        self.history_down = False
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
         self.keep_days = 7
         self.inter = "/downloads/intermediate"
@@ -66,6 +67,8 @@ class _Client:
 
     def history(self):
         self.history_reads += 1
+        if self.history_down:
+            raise DownloadClientError("reply too large")
         return self.finished
 
     def categories(self):
@@ -519,6 +522,26 @@ def test_the_history_is_read_when_a_job_leaves_the_queue_and_otherwise_only_now_
     w.poll()
     assert client.history_reads == 3 and len(imports.calls) == 1
     assert _state(conn, gid) == "completed"
+
+
+def test_a_history_read_that_failed_is_not_tried_again_until_the_usual_wait_has_passed(
+    conn, client, make, caplog
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.history_down = True
+    w = make()
+    for _ in range(4):
+        w.poll()
+        w.clock[0] += watcher.ACTIVE_SECONDS
+    assert client.history_reads == 1
+    assert len([r for r in caplog.records if "history not read" in r.getMessage()]) == 1
+
+    w.clock[0] += watcher.HISTORY_SECONDS
+    client.history_down = False
+    w.poll()
+
+    assert client.history_reads == 2
 
 
 def test_an_import_still_running_does_not_have_the_history_read_each_round(
