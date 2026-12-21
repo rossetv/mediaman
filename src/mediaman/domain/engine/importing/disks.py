@@ -9,34 +9,112 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import posixpath
 import queue
+import re
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Hashable, Iterable
 from concurrent.futures import Future
+from dataclasses import dataclass
 
 from .transfer import Outcome, outcome_of_error, transfer
 
 logger = logging.getLogger(__name__)
 
 Transfer = Callable[..., Outcome]
+_MOUNTINFO = "/proc/self/mountinfo"
+_ESCAPED = re.compile(r"\\([0-7]{3})")
 
 
-def disk_key(folder: str) -> int:
-    """The key of the disk *folder* is on: its filesystem's device id."""
-    return os.stat(folder).st_dev
+@dataclass(frozen=True)
+class _Mount:
+    point: str
+    device: str
+    source: str
+    #: The folder of its filesystem that the mount shows: a bind mount's host-side folder.
+    root: str
+
+
+def _mounts() -> list[_Mount] | None:
+    """The mount table, in mount order; None where there is none to read."""
+    try:
+        with open(_MOUNTINFO, "rb") as handle:
+            text = os.fsdecode(handle.read())
+    except OSError:
+        return None
+    mounts = []
+    for line in text.splitlines():
+        # The optional fields before " - " vary in number, so split there first.
+        head, sep, tail = line.partition(" - ")
+        fields, after = head.split(), tail.split()
+        if not sep or len(fields) < 5 or len(after) < 2:
+            continue
+        mounts.append(
+            _Mount(_unescape(fields[4]), fields[2], _unescape(after[1]), _unescape(fields[3]))
+        )
+    return mounts
+
+
+def _unescape(field: str) -> str:
+    return _ESCAPED.sub(lambda found: chr(int(found.group(1), 8)), field)
+
+
+def _place(path: str) -> tuple[_Mount, str] | None:
+    """The mount *path* lives on and where in that mount it is, or None where there is no
+    mount table. A container's file-sharing mounts all report one device id, so the device
+    id alone cannot tell them apart. Raises OSError when *path* cannot be read."""
+    os.stat(path)
+    mounts = _mounts()
+    if not mounts:
+        return None
+    real = os.path.realpath(path)
+    best: tuple[_Mount, str] | None = None
+    for mount in mounts:
+        if real == mount.point:
+            rest = ""
+        elif real.startswith(mount.point.rstrip("/") + "/"):
+            rest = real[len(mount.point.rstrip("/")) + 1 :]
+        else:
+            continue
+        # A later mount on the same point hides the earlier one.
+        if best is None or len(mount.point) >= len(best[0].point):
+            best = (mount, rest)
+    return best
+
+
+def disk_key(folder: str) -> Hashable:
+    """The key of the disk *folder* is on: the mount it lives on, so two bind mounts of
+    different host folders are two disks, and two mounts of one host folder are one.
+    The device id where there is no mount table."""
+    found = _place(folder)
+    if found is None:
+        return os.stat(folder).st_dev
+    mount, _ = found
+    return (mount.device, mount.source, mount.root)
 
 
 def same_folder_roots(roots: Iterable[str]) -> list[list[str]]:
     """Groups of library roots that are one folder: the same path written twice, a
     symlink to another root, or a second mount of it. A root that cannot be read is
     left out."""
-    groups: dict[tuple[int, int], list[str]] = {}
+    groups: dict[Hashable, list[str]] = {}
     for root in roots:
         try:
-            found = os.stat(root)
+            found = _place(root)
+            if found is None:
+                info = os.stat(root)
+                key: Hashable = (info.st_dev, info.st_ino)
+            else:
+                # Inode numbers from different host disks can match under one device id.
+                mount, rest = found
+                key = (
+                    mount.device,
+                    mount.source,
+                    posixpath.normpath(posixpath.join(mount.root, rest)),
+                )
         except OSError:
             continue
-        groups.setdefault((found.st_dev, found.st_ino), []).append(root)
+        groups.setdefault(key, []).append(root)
     return [group for group in groups.values() if len(group) > 1]
 
 
@@ -65,8 +143,8 @@ class DiskQueues:
     def __init__(self, run: Transfer = transfer) -> None:
         self._run = run
         self._lock = threading.Lock()
-        self._queues: dict[int, queue.SimpleQueue[Job | None]] = {}
-        self._workers: dict[int, threading.Thread] = {}
+        self._queues: dict[Hashable, queue.SimpleQueue[Job | None]] = {}
+        self._workers: dict[Hashable, threading.Thread] = {}
         self._started = False
 
     def submit(self, src: str, dest: str, *, keep_source: bool = False) -> Job:
@@ -109,11 +187,11 @@ class DiskQueues:
         for _, worker in workers:
             worker.join()
 
-    def _start_worker(self, key: int) -> None:
+    def _start_worker(self, key: Hashable) -> None:
         if key in self._workers:
             return
         worker = threading.Thread(
-            target=self._work, args=(self._queues[key],), name=f"import-disk-{key}", daemon=True
+            target=self._work, args=(self._queues[key],), name="import-disk", daemon=True
         )
         self._workers[key] = worker
         worker.start()

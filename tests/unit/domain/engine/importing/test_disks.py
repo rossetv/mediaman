@@ -153,3 +153,63 @@ def test_roots_that_are_one_folder_are_found(tmp_path):
     os.symlink(tv, tmp_path / "shows")
     roots = [str(tv), str(movies), str(tmp_path / "shows"), str(tv) + "/", str(tmp_path / "gone")]
     assert same_folder_roots(roots) == [[str(tv), str(tmp_path / "shows"), str(tv) + "/"]]
+
+
+@pytest.fixture
+def container(tmp_path, monkeypatch):
+    """Folders laid out as a container's bind mounts that all report one device id, and a
+    mount table, written by the test, to say which host folder each one is."""
+    base = os.path.realpath(tmp_path)
+    for name in ("tv/Show", "tv2", "movies", "media library", "ro-tv", "all/TV"):
+        os.makedirs(os.path.join(base, name))
+    table = tmp_path / "mountinfo"
+
+    def mount(*lines: str) -> None:
+        rows = ["20 1 0:30 / / rw,relatime - overlay overlay rw", *lines]
+        table.write_text("".join(f"{row.format(base=base)}\n" for row in rows))
+
+    monkeypatch.setattr(disks, "_MOUNTINFO", str(table))
+    return base, mount
+
+
+def test_two_bind_mounts_with_one_device_id_are_two_disks(container):
+    base, mount = container
+    mount(
+        "31 20 0:52 /Volumes/Disk1/TV {base}/tv rw - virtiofs share rw",
+        "32 20 0:52 /Volumes/Disk2/Movies {base}/movies rw - virtiofs share rw",
+    )
+    assert disks.disk_key(f"{base}/tv") != disks.disk_key(f"{base}/movies")
+    assert disks.disk_key(f"{base}/tv") == disks.disk_key(f"{base}/tv/Show")
+
+
+def test_a_folder_beside_a_mount_with_a_longer_name_is_not_on_it(container):
+    base, mount = container
+    mount("31 20 0:52 /Volumes/Disk1/TV {base}/tv rw - virtiofs share rw")
+    assert disks.disk_key(f"{base}/tv2") != disks.disk_key(f"{base}/tv")
+    assert disks.disk_key(f"{base}/tv2") == disks.disk_key(f"{base}/all")
+
+
+def test_a_mount_point_with_a_space_is_read(container):
+    base, mount = container
+    mount(r"31 20 0:52 /Volumes/Disk1/Lib {base}/media\040library rw - virtiofs share rw")
+    assert disks.disk_key(f"{base}/media library") != disks.disk_key(f"{base}/all")
+
+
+def test_a_missing_folder_still_fails_with_a_mount_table(container):
+    base, mount = container
+    mount()
+    with pytest.raises(OSError):
+        disks.disk_key(f"{base}/gone")
+
+
+def test_two_mounts_of_one_host_folder_are_one_folder_and_one_disk(container):
+    base, mount = container
+    mount(
+        "31 20 0:52 /Volumes/Disk1/TV {base}/tv rw - virtiofs share rw",
+        "32 20 0:52 /Volumes/Disk1/TV {base}/ro-tv ro - virtiofs share rw",
+        "33 20 0:52 /Volumes/Disk1 {base}/all ro - virtiofs share rw",
+        "34 20 0:52 /Volumes/Disk2/TV {base}/movies rw - virtiofs share rw",
+    )
+    roots = [f"{base}/tv", f"{base}/ro-tv", f"{base}/all/TV", f"{base}/movies"]
+    assert disks.same_folder_roots(roots) == [[f"{base}/tv", f"{base}/ro-tv", f"{base}/all/TV"]]
+    assert disks.disk_key(f"{base}/tv") == disks.disk_key(f"{base}/ro-tv")

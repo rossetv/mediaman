@@ -142,10 +142,12 @@ class _Title:
 
 
 def _mounted(root: str) -> bool:
-    """A media mount that dropped leaves its mount point missing or empty."""
+    """A media mount that dropped leaves its mount point missing or empty. What mediaman
+    makes itself (all named ``.mediaman-...``) does not count: the download client can
+    recreate the incoming folder on the boot disk under a mount point left empty."""
     try:
         with os.scandir(root) as entries:
-            return next(entries, None) is not None
+            return any(not entry.name.startswith(".mediaman-") for entry in entries)
     except OSError:
         return False
 

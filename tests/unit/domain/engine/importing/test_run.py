@@ -27,6 +27,7 @@ def lib(tmp_path):
     root = tmp_path / "tv"
     job = root / ".mediaman-incoming" / "mm-tv" / "Example.Show.S01E01"
     job.mkdir(parents=True)
+    (root / "Other Show").mkdir()
     return root, job
 
 
@@ -302,6 +303,19 @@ def test_unreadable_runtimes_hold_the_grab_as_our_fault(conn, lib, show):
     assert (job / f"{RELEASE}.mkv").exists()
 
 
+def test_a_root_holding_only_mediamans_own_folders_counts_as_not_mounted(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    (root / "Other Show").rmdir()
+    (root / ".mediaman-swap").mkdir()
+    (root / ".mediaman-part-a1b2c3").write_bytes(b"x")
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.HELD
+    assert state.get_grab(conn, gid)["state"] == "held"
+    assert (job / f"{RELEASE}.mkv").exists()
+
+
 def test_a_title_with_no_root_folder_holds_the_grab_and_moves_nothing(conn, lib):
     _, job = lib
     series = store.add_series(conn, tmdb_id=5, title="Rootless Show", now=NOW)
@@ -317,6 +331,7 @@ def test_a_title_with_no_root_folder_holds_the_grab_and_moves_nothing(conn, lib)
 def test_a_movie_takes_its_librarys_root_folder_and_gets_its_folder(conn, tmp_path):
     root = tmp_path / "movies"
     job = root / ".mediaman-incoming" / "mm-movies" / "job"
+    (root / "Other Film (2001)").mkdir(parents=True)
     release = "Example.Film.2020.2160p.BluRay.x265-GRP"
     _video(job / f"{release}.mkv", b"film")
     root_id = store.add_root_folder(conn, "movie", str(root), NOW)
@@ -399,6 +414,7 @@ def test_an_upgrade_cut_short_after_any_step_resumes_to_one_file(
 def test_a_movie_cut_short_after_its_rename_does_not_take_the_smaller_file_left(conn, tmp_path):
     root = tmp_path / "movies"
     job = root / ".mediaman-incoming" / "mm-movies" / "job"
+    (root / "Other Film (2001)").mkdir(parents=True)
     release = "Example.Film.2020.1080p.WEB-DL-GRP"
     _video(job / f"{release}.mkv", b"the film" * 10)
     _video(job / "other.mkv", b"short")
