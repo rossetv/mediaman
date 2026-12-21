@@ -3,6 +3,7 @@ the episodes, fetching from twins, and handing the NZB to a client that may not 
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -34,6 +35,7 @@ from mediaman.domain.engine.decide.types import (
     Unit,
     Verdict,
 )
+from mediaman.domain.engine.grab import grabber as grabber_module
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
@@ -120,17 +122,16 @@ class World:
         self.sources = {i: _Indexer() for i in self.indexer_ids}
         self.client = _Client()
         self.slept: list[float] = []
+        self.now = NOW
 
-    def grabber(self) -> Grabber:
+    def grabber(self, **options) -> Grabber:  # type: ignore[no-untyped-def]
         slots = {
             i: IndexerSlot(id=i, name=f"Indexer {i}", client=s, daily_grab_limit=5)  # type: ignore[arg-type]
             for i, s in self.sources.items()
         }
         pacer = HostPacer(clock=lambda: 0.0, sleep=self.slept.append)
-        return Grabber(
-            self.client, slots, self.status, connect=lambda: self.conn, pacer=pacer,
-            clock=lambda: NOW,
-        )  # fmt: skip
+        options = {"connect": lambda: self.conn, "clock": lambda: self.now, **options}
+        return Grabber(self.client, slots, self.status, pacer=pacer, **options)
 
     def tv(self, **changes) -> TitleContext:  # type: ignore[no-untyped-def]
         fields = {
@@ -437,3 +438,167 @@ def test_building_a_grabber_starts_no_thread(world):
     before = set(threading.enumerate())
     world.grabber()
     assert set(threading.enumerate()) == before
+
+
+def test_a_grab_served_by_a_twin_names_the_twin_it_came_from(world):
+    ctx = world.tv()
+    beta = world.indexer_ids[1]
+    world.sources[world.indexer_ids[0]].answers = [NewznabIndexerError("gone", 404)]
+    twin = world.release(ctx, name="Example.Show.S01E01.1080p.WEB.DL-GRP", on=1)
+    release = replace(world.release(ctx), fallbacks=(twin,))
+    ref = world.grabber().grab(Verdict(release), ctx, origin="press")
+    row = world.grab_row(ref)
+    assert (row["guid"], row["indexer_id"], row["release_title"]) == (twin.guid, beta, twin.name)
+    assert world.client.adds[0][1] == row["release_title"]
+
+
+def test_a_grab_records_the_download_client_it_was_sent_to(world):
+    client_id = int(
+        world.conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url) VALUES (?, ?, ?)",
+            ("nzbget", "Example client", "http://client.example.invalid"),
+        ).lastrowid
+    )
+    world.conn.commit()
+    ctx = world.tv()
+    ref = world.grabber(client_id=client_id).grab(Verdict(world.release(ctx)), ctx, origin="rss")
+    assert world.grab_row(ref)["client_id"] == client_id
+
+
+def test_an_add_that_breaks_unexpectedly_waits_and_is_sent_again(world):
+    ctx = world.tv()
+    world.client.answers = [RuntimeError("unexpected")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    assert world.grab_row(ref)["state"] == "sending"
+    g.resend_waiting()
+    assert world.grab_row(ref)["state"] == "queued"
+
+
+def test_an_add_that_breaks_unexpectedly_after_landing_is_not_added_twice(world):
+    ctx = world.tv()
+    client = world.client
+    original = client.add_nzb
+
+    def land_then_break(*args):  # type: ignore[no-untyped-def]
+        original(*args)
+        client.has(args[4], "92")
+        raise RuntimeError("unexpected")
+
+    client.add_nzb = land_then_break  # type: ignore[method-assign]
+    ref = world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="press")
+    row = world.grab_row(ref)
+    assert (row["state"], row["client_job_id"], len(client.adds)) == ("queued", "92", 1)
+
+
+def _moved_on_by_the_watcher(world, answer):  # type: ignore[no-untyped-def]
+    """An add on the resend that the watcher, reading the client, moves on before it ends."""
+    client = world.client
+
+    def add(content, name, category, priority, tracking_id):  # type: ignore[no-untyped-def]
+        grab_id = world.grab_row(tracking_id)["id"]
+        state.set_grab_state(world.conn, grab_id, "downloading", ISO, client_job_id="61")
+        client.adds.append((content, name, category, priority, tracking_id))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return add
+
+
+def test_a_resent_grab_the_watcher_moved_on_meanwhile_is_left_where_it_is(world):
+    ctx = world.tv()
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    world.client.add_nzb = _moved_on_by_the_watcher(world, "61")  # type: ignore[method-assign]
+    g.resend_waiting()
+    g.resend_waiting()
+    assert world.grab_row(ref)["state"] == "downloading"
+    assert len(world.client.adds) == 2
+
+
+def test_a_refusal_on_the_resend_does_not_fail_a_grab_the_watcher_saw_downloading(world):
+    ctx = world.tv()
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    refused = DownloadRefusedError("refused")
+    world.client.add_nzb = _moved_on_by_the_watcher(world, refused)  # type: ignore[method-assign]
+    g.resend_waiting()
+    assert world.grab_row(ref)["state"] == "downloading"
+
+
+def test_a_grab_past_the_cap_of_waiting_grabs_is_failed_as_ours(world, monkeypatch):
+    monkeypatch.setattr(grabber_module, "WAITING_CAP", 2)
+    world.client.answers = [DownloadClientError("connection refused")] * 3
+    tv, movie = world.tv(), world.movie_ctx()
+    g = world.grabber()
+    g.grab(Verdict(world.release(tv)), tv, origin="rss")
+    second = world.release(tv, name="Example.Show.S01E02.1080p.WEB-DL-GRP")
+    g.grab(Verdict(second), tv, origin="rss")
+    film = world.release(movie, name="Example.Film.2014.1080p.BluRay-GRP")
+    with pytest.raises(EngineUnavailable):
+        g.grab(Verdict(film), movie, origin="press")
+    states = world.conn.execute("SELECT state, our_fault FROM engine_grabs ORDER BY id").fetchall()
+    assert [tuple(r) for r in states] == [("sending", 0), ("sending", 0), ("failed", 1)]
+    world.client.lookup_fails = True
+    g.resend_waiting()  # the ones already waiting keep their places
+    states = world.conn.execute("SELECT state FROM engine_grabs ORDER BY id").fetchall()
+    assert [r[0] for r in states] == ["sending", "sending", "failed"]
+
+
+def test_a_grab_that_waits_too_long_is_failed_as_ours_and_frees_its_episodes(world):
+    ctx = world.tv()
+    world.client.answers = [DownloadClientError("connection refused")] * 2
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    world.now = NOW + grabber_module.WAITING_LIMIT
+    world.client.lookup_fails = True
+    g.resend_waiting()
+    row = world.grab_row(ref)
+    assert (row["state"], row["our_fault"]) == ("failed", 1)
+    world.client.lookup_fails = False
+    g.resend_waiting()
+    assert len(world.client.adds) == 1
+    g.grab(Verdict(world.release(ctx)), ctx, origin="press")  # the episode is free again
+
+
+def test_a_grab_at_its_time_limit_is_still_sent_if_the_client_is_back(world):
+    ctx = world.tv()
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    world.now = NOW + grabber_module.WAITING_LIMIT
+    g.resend_waiting()
+    assert world.grab_row(ref)["state"] == "queued"
+
+
+def test_a_stopped_grabber_can_be_started_again_and_sends_waiting_grabs(world, db_path):
+    def connect() -> sqlite3.Connection:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    sent = threading.Event()
+    original = world.client.add_nzb
+
+    def add(*args):  # type: ignore[no-untyped-def]
+        answer = original(*args)
+        sent.set()
+        return answer
+
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber(connect=connect, resend_interval=0.01)
+    g.start()
+    g.stop()
+    ctx = world.tv()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    world.client.add_nzb = add  # type: ignore[method-assign]
+    g.start()
+    try:
+        assert sent.wait(5)
+    finally:
+        g.stop()
+    assert not any(t.name == "engine-grab-resend" for t in threading.enumerate())
+    assert world.grab_row(ref)["state"] == "queued"

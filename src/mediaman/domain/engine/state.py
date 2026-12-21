@@ -266,6 +266,41 @@ def set_grab_state(
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
 
 
+def set_grab_source(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    *,
+    guid: str,
+    indexer_id: int,
+    release_title: str,
+    now: str,
+) -> None:
+    """Name the copy of the release the grab's NZB came from, so a later blocklist entry or
+    failure points at the indexer that served it."""
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs SET guid = ?, indexer_id = ?, release_title = ?, updated_at = ?"
+            " WHERE id = ?",
+            (guid, indexer_id, release_title, now, grab_id),
+        )
+
+
+def fail_sending_grab(
+    conn: sqlite3.Connection, grab_id: int, now: str, *, error: str, our_fault: bool
+) -> bool:
+    """Fail the grab and free its items only while it is still ``sending``; False when it
+    had moved on, as when the client was found to have it."""
+    with own_transaction(conn):
+        moved = conn.execute(
+            "UPDATE engine_grabs SET state = 'failed', state_since = ?, updated_at = ?,"
+            " last_error = ?, our_fault = ? WHERE id = ? AND state = 'sending'",
+            (now, now, error, int(our_fault), grab_id),
+        ).rowcount
+        if moved:
+            conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+    return bool(moved)
+
+
 # === Imports ===
 
 

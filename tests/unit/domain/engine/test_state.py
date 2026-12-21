@@ -301,6 +301,10 @@ _WRITES = {
     "purge_expired_candidates": lambda c: state.purge_expired_candidates(c, NOW),
     "begin_grab": lambda c: _grab(c, "tx", movie=1),
     "set_grab_state": lambda c: state.set_grab_state(c, 1, "queued", NOW),
+    "set_grab_source": lambda c: state.set_grab_source(
+        c, 1, guid="g", indexer_id=1, release_title="r", now=NOW
+    ),
+    "fail_sending_grab": lambda c: state.fail_sending_grab(c, 1, NOW, error="x", our_fault=True),
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
