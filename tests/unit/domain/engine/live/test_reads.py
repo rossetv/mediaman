@@ -1,0 +1,163 @@
+"""The engine's read side over real tables."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+import pytest
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.api import (
+    EpisodeRef,
+    Overrides,
+    TitleKey,
+    TitleStatus,
+    UnknownTitle,
+)
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import reads
+
+STAMP = "2026-03-01T12:00:00+00:00"
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+SHOW = TitleKey("tv", 11)
+FILM = TitleKey("movie", 21)
+
+
+@pytest.fixture
+def tv_root(conn):
+    return store.add_root_folder(conn, "tv", "/media/tv", STAMP)
+
+
+@pytest.fixture
+def show(conn, tv_root):
+    """Season 1: ep1 aired with a file, ep2 aired no file, ep3 airs later."""
+    sid = store.add_series(conn, tmdb_id=11, title="Example Show", now=STAMP, tvdb_id=99)
+    store.set_title_path(conn, "series", sid, tv_root, "Example Show")
+    e1 = store.add_episode(conn, sid, 1, 1, air_date_utc="2026-03-01")
+    store.add_episode(conn, sid, 1, 2, air_date_utc="2026-03-08T20:00:00+00:00")
+    store.add_episode(conn, sid, 1, 3, air_date_utc="2026-03-20")
+    store.add_episode_file(conn, e1, "S01E01.mkv", STAMP, size_bytes=5, quality_name="WEB 1080p")
+    return sid
+
+
+def _grab(conn, kind, title_id, tracking, st, size=100, **ids):
+    gid = state.begin_grab(
+        conn, tracking_id=tracking, kind=kind, title_id=title_id, release_title="r",
+        origin="press", now=STAMP, size_bytes=size, **ids,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = ? WHERE id = ?", (st, gid))
+    conn.commit()
+
+
+def test_a_partly_filled_show_is_partial_with_its_season_counts(conn, show):
+    got = reads.states(conn, [SHOW, FILM], NOW)
+    assert list(got) == [SHOW]
+    st = got[SHOW]
+    assert st.status is TitleStatus.PARTIAL and st.progress is None and not st.evicted
+    season = st.seasons[0]
+    assert (season.episodes, season.aired, season.with_file, season.missing) == (3, 2, 1, 1)
+    assert season.next_airing == date(2026, 3, 20)
+
+
+def test_download_progress_uses_the_bytes_the_client_has_left(conn, show):
+    eps = [r["id"] for r in store.list_episodes(conn, show) if r["episode_number"] == 2]
+    _grab(conn, "tv", show, "t1", "downloading", size=200, episode_ids=eps)
+    st = reads.states(conn, [SHOW], NOW, {"t1": 50})[SHOW]
+    assert st.progress == 75
+    # Partial wins over downloading, as for a show with some files.
+    assert st.status is TitleStatus.PARTIAL
+
+
+def test_a_movie_is_queued_then_in_library_and_evicted_is_reported(conn):
+    mid = store.add_movie(conn, tmdb_id=21, title="Example Film", now=STAMP)
+    assert reads.states(conn, [FILM], NOW)[FILM].status is TitleStatus.QUEUED
+    _grab(conn, "movie", mid, "m1", "held", movie_id=mid)
+    assert reads.states(conn, [FILM], NOW)[FILM].status is TitleStatus.NEEDS_ATTENTION
+    conn.execute("UPDATE engine_grabs SET state = 'cancelled'")
+    store.add_movie_file(conn, mid, "film.mkv", STAMP)
+    assert reads.states(conn, [FILM], NOW)[FILM].status is TitleStatus.IN_LIBRARY
+    conn.execute("UPDATE engine_movies SET monitored = 0, evicted_at = ?", (STAMP,))
+    got = reads.states(conn, [FILM], NOW)[FILM]
+    assert got.evicted and got.status is TitleStatus.IN_LIBRARY
+
+
+def test_nothing_wanted_and_nothing_there_is_not_wanted(conn):
+    store.add_movie(conn, tmdb_id=21, title="Example Film", now=STAMP, monitored=0)
+    assert reads.states(conn, [FILM], NOW)[FILM].status is TitleStatus.NOT_WANTED
+
+
+def test_title_for_prefers_the_folder_that_holds_the_path_over_the_id(conn, tv_root, show):
+    other = store.add_series(conn, tmdb_id=12, title="Other", now=STAMP)
+    store.set_title_path(conn, "series", other, tv_root, "Other")
+    got = reads.title_for(conn, "tv", tmdb_id=12, path="/media/tv/Example Show/Season 1/a.mkv")
+    assert got is not None and got.key == SHOW
+    assert got.folder == "/media/tv/Example Show" and got.tvdb_id == 99 and not got.anime
+    assert reads.title_for(conn, "tv", path="/media/tv/Example Showtime/a.mkv") is None
+    assert reads.title_for(conn, "tv", tvdb_id=99).key == SHOW  # type: ignore[union-attr]
+    assert reads.title_for(conn, "movie", tmdb_id=11) is None
+
+
+def test_title_for_reads_overrides(conn, tv_root):
+    store.add_series(
+        conn, tmdb_id=12, title="Other", now=STAMP, series_type="anime",
+        profile_overrides='{"refused_terms": ["cam"], "dolby_vision_allowed": 0}',
+    )  # fmt: skip
+    got = reads.title_for(conn, "tv", tmdb_id=12)
+    assert got is not None and got.anime
+    assert got.overrides == Overrides(None, ("cam",), False)
+
+
+def test_the_calendar_lists_wanted_episodes_in_range_by_date(conn, show):
+    got = reads.calendar(conn, date(2026, 3, 5), date(2026, 3, 20))
+    assert [(e.date, e.episode) for e in got] == [
+        (date(2026, 3, 8), EpisodeRef(1, 2)),
+        (date(2026, 3, 20), EpisodeRef(1, 3)),
+    ]
+    conn.execute("UPDATE engine_seasons SET monitored = 0")
+    assert reads.calendar(conn, date(2026, 3, 1), date(2026, 3, 31)) == ()
+
+
+def test_landing_counts_active_downloads_by_root_and_skips_finished(conn, show):
+    ep = [r["id"] for r in store.list_episodes(conn, show) if r["episode_number"] == 2]
+    _grab(conn, "tv", show, "t1", "downloading", size=300, episode_ids=ep)
+    ep3 = [r["id"] for r in store.list_episodes(conn, show) if r["episode_number"] == 3]
+    _grab(conn, "tv", show, "t2", "failed", size=900, episode_ids=ep3)
+    got = reads.landing_by_disk(conn)
+    assert list(got) == ["/media/tv"]
+    (landing,) = got["/media/tv"]
+    assert (landing.ref, landing.bytes, landing.folder) == ("t1", 300, "/media/tv/Example Show")
+
+
+def test_files_of_gives_paths_with_their_episodes_and_checks_the_season(conn, tv_root, show):
+    eps = {r["episode_number"]: r["id"] for r in store.list_episodes(conn, show)}
+    store.add_episode_file(conn, [eps[2], eps[3]], "S01E02-03.mkv", STAMP)
+    files = reads.files_of(conn, SHOW)
+    assert [f.path for f in files] == [
+        "/media/tv/Example Show/S01E01.mkv",
+        "/media/tv/Example Show/S01E02-03.mkv",
+    ]
+    assert files[0].quality == "WEB 1080p" and files[1].episodes == (
+        EpisodeRef(1, 2),
+        EpisodeRef(1, 3),
+    )
+    assert reads.files_of(conn, SHOW, 1) == files
+    with pytest.raises(ValueError):
+        reads.files_of(conn, SHOW, 7)
+    with pytest.raises(UnknownTitle):
+        reads.files_of(conn, TitleKey("tv", 404))
+
+
+def test_movie_files_and_imported_at_cover_every_tracked_file(conn, show):
+    root = store.add_root_folder(conn, "movie", "/media/film", STAMP)
+    mid = store.add_movie(conn, tmdb_id=21, title="Example Film", now=STAMP)
+    store.set_title_path(conn, "movie", mid, root, "Example Film")
+    store.add_movie_file(conn, mid, "film.mkv", "2026-03-02T10:00:00+00:00", size_bytes=9)
+    (file,) = reads.files_of(conn, FILM)
+    assert file.path == "/media/film/Example Film/film.mkv" and file.size_bytes == 9
+    with pytest.raises(ValueError):
+        reads.files_of(conn, FILM, 1)
+    got = reads.imported_at(conn)
+    assert got == {
+        "/media/film/Example Film/film.mkv": datetime(2026, 3, 2, 10, tzinfo=UTC),
+        "/media/tv/Example Show/S01E01.mkv": datetime(2026, 3, 1, 12, tzinfo=UTC),
+    }
