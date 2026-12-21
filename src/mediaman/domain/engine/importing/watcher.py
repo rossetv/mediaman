@@ -522,7 +522,7 @@ class Watcher:
             return self._lacking(conn, grab, queue, history, evicted=True)
         after = str(grab["state"])
         if "cancelled" not in state.GRAB_TRANSITIONS[after]:
-            # A grab being sent is cancelled by way of a hold.
+            # A grab being imported is cancelled by way of a hold.
             after = self._move(conn, grab, "held", error="the title was evicted")
         if after != "cancelled":
             after = self._move(conn, grab, "cancelled", error="the title was evicted")

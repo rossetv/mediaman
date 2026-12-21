@@ -251,15 +251,15 @@ def stop_for_eviction(
     and job folders from the download client, so nothing more of the evicted title is
     downloaded or left on disk. *client* is None when none is set up.
 
-    A grab being sent or imported cannot be cancelled from outside, and its files are not
-    touched: an import stops at its next eviction check, and the watcher removes the job of
-    a grab being sent once its send lands. Returns those grabs' ids."""
+    A grab still being sent is cancelled too, and its sender takes back out a send that
+    lands. A grab being imported cannot be cancelled from outside, and its files are not
+    touched: an import stops at its next eviction check. Returns those grabs' ids."""
     left: list[int] = []
     cancelled: list[str] = []
     for grab_id in grab_ids:
         row = state.get_grab(conn, grab_id)
         if row is None or "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
-            if row is not None and row["state"] in ("sending", "importing"):
+            if row is not None and row["state"] == "importing":
                 left.append(grab_id)
             continue
         try:

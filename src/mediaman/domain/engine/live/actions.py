@@ -58,7 +58,6 @@ NextRelease = Callable[[Unit, bool], object]
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _STORE_KIND: dict[Kind, str] = {"tv": "series", "movie": "movie"}
 _FINISHED = ("imported", "failed", "cancelled")
-_BEING_WORKED = ("sending", "importing")
 _UNSAFE_IN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -142,8 +141,9 @@ def _stop_grabs(
     mapper: PathMapper,
 ) -> list[int]:
     """Cancel these grabs and remove their jobs from the client (when there is one). A grab
-    being sent or imported cannot be cancelled from here, nor one an import took meanwhile:
-    its id is returned, with nothing of it touched."""
+    still being sent is cancelled too: the grabber then never sends it, and takes back out a
+    send that landed. One being imported cannot be cancelled from here, nor one an import took
+    meanwhile: its id is returned, with nothing of it touched."""
     left: list[int] = []
     removable: list[str] = []
     for grab_id in grab_ids:
@@ -151,7 +151,7 @@ def _stop_grabs(
         if row is None:
             continue
         if "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
-            if row["state"] in _BEING_WORKED:
+            if row["state"] == "importing":
                 left.append(grab_id)
             continue
         try:
@@ -185,8 +185,8 @@ def _download(conn: sqlite3.Connection, ref: str) -> sqlite3.Row:
     ).fetchone()
     if row is None or row["state"] in _FINISHED:
         raise UnknownDownload(f"no download {ref}")
-    if row["state"] in _BEING_WORKED:
-        raise AlreadyImporting(f"{ref} is being sent or imported")
+    if row["state"] == "importing":
+        raise AlreadyImporting(f"{ref} is being imported")
     return row
 
 
@@ -206,7 +206,7 @@ def cancel(
         conn, [row["id"]], now.isoformat(), "cancelled by request", client=client, mapper=mapper
     )
     if left:
-        raise AlreadyImporting(f"{ref} is being sent or imported")
+        raise AlreadyImporting(f"{ref} is being imported")
 
 
 def retry(
@@ -231,7 +231,7 @@ def retry(
         conn, [row["id"]], stamp, "tried another release", client=client, mapper=mapper
     )
     if left:
-        raise AlreadyImporting(f"{ref} is being sent or imported")
+        raise AlreadyImporting(f"{ref} is being imported")
     for entry in entries:
         guid = entry.get("guid")
         if guid is not None and state.is_blocklisted(

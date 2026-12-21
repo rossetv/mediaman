@@ -10,7 +10,8 @@ still have landed. A grab the client could not take waits in state ``sending`` a
 again every ``RESEND_INTERVAL_S`` by the resend thread, which ``start`` starts. At most
 ``WAITING_CAP`` grabs wait, and a grab past that is refused with ``WaitingFull`` before
 anything is written or fetched. One still waiting after ``WAITING_LIMIT`` is failed as ours,
-unless the client is known to have it.
+unless the client is known to have it. A grab cancelled while it is sent or waits is not sent
+again, and a send of it that landed is taken back out of the client.
 
 The waiting grabs live in memory only: after a restart, a grab still in ``sending`` must be
 looked for by its tracking id in the client, and failed as ours when the client lacks it.
@@ -247,6 +248,9 @@ class Grabber:
             except Exception as exc:
                 self._fail(conn, grab_id, type(exc).__name__, our_fault=True)
                 raise
+        row = state.get_grab(conn, grab_id)
+        if row is not None and row["state"] == "cancelled":
+            return tracking_id  # cancelled while its NZB was fetched: nothing goes out
         waiting = _Waiting(
             grab_id,
             tracking_id,
@@ -276,6 +280,9 @@ class Grabber:
 
     def _resend(self, conn: sqlite3.Connection, w: _Waiting) -> None:
         row = state.get_grab(conn, w.grab_id)
+        if row is not None and row["state"] == "cancelled":
+            self._withdraw(w)
+            return
         if row is None or row["state"] != "sending":
             self._forget(w)
             return
@@ -310,7 +317,12 @@ class Grabber:
         try:
             state.set_grab_state(conn, w.grab_id, "queued", self._now(), client_job_id=job_id)
         except (ValueError, LookupError):
-            pass  # The watcher found it in the client first and moved it on, or it is gone.
+            # The watcher found it in the client first and moved it on, or it is gone, or it
+            # was cancelled while the add was on its way.
+            row = state.get_grab(conn, w.grab_id)
+            if row is not None and row["state"] == "cancelled":
+                self._withdraw(w)
+                return True
         except Exception:
             # The client has it: the resend finds it there and writes the state.
             logger.exception("%s is in the download client and its grab not moved on", w.name)
@@ -341,6 +353,19 @@ class Grabber:
         if job is None:
             raise unanswered
         return job.client_id
+
+    def _withdraw(self, w: _Waiting) -> None:
+        """Take a cancelled grab's job out of the client, where a send may have put it, and
+        forget the grab; while the client cannot tell, it waits for the next round."""
+        try:
+            job = self._find(w.tracking_id)
+            if job is not None:
+                self._current_client().remove(job)
+        except Exception as exc:
+            logger.warning("%s was cancelled and waits to leave the client: %s", w.name, exc)
+            self._hold(w, in_client=True)
+            return
+        self._forget(w)
 
     def _wait(self, conn: sqlite3.Connection, w: _Waiting) -> None:
         with self._lock:

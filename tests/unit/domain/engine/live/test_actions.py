@@ -534,8 +534,8 @@ def test_a_cancelled_download_ends_cancelled_its_job_goes_and_it_cannot_be_cance
         actions.cancel(conn, "on", "nope", now=NOW, client=client, mapper=MAPPER)
 
 
-@pytest.mark.parametrize("held_state", ["sending", "importing"])
-def test_a_download_being_sent_or_imported_cannot_be_cancelled_or_retried(conn, film, held_state):
+def test_a_download_being_imported_cannot_be_cancelled_or_retried(conn, film):
+    held_state = "importing"
     gid = _grab(conn, "movie", film, "t1", held_state)
     client = Client([_job("t1")])
 
@@ -548,6 +548,33 @@ def test_a_download_being_sent_or_imported_cannot_be_cancelled_or_retried(conn, 
 
     assert _state(conn, gid) == held_state and client.removed == []
     assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        lambda conn, press, client: actions.cancel(
+            conn, "on", "t1", now=NOW, client=client, mapper=MAPPER
+        ),
+        lambda conn, press, client: actions.set_wanted(
+            conn, "on", FILM, False, now=NOW, press=press, client=client, mapper=MAPPER
+        ),
+        lambda conn, press, client: actions.forget_files(
+            conn, "on", FILM, now=NOW, client=client, mapper=MAPPER
+        ),
+    ],
+    ids=["cancel", "not-wanted", "evicted"],
+)
+def test_a_download_still_waiting_to_be_sent_is_stopped_with_one_cancelled_event(
+    conn, film, press, stop
+):
+    gid = _grab(conn, "movie", film, "t1", "sending")
+
+    stop(conn, press, Client())
+
+    assert _state(conn, gid) == "cancelled"
+    kinds = [r[0] for r in conn.execute("SELECT kind FROM engine_events WHERE ref = 't1'")]
+    assert kinds == ["cancelled"]
 
 
 def test_a_completed_download_can_be_cancelled(conn, film):

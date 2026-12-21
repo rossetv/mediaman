@@ -43,7 +43,8 @@ SCAN_STATES = frozenset(SCAN_TRANSITIONS)
 # (disk full, permissions, a path mapping, an unmounted folder); it keeps the items
 # and goes back to the state it can retry from.
 GRAB_TRANSITIONS: dict[str, frozenset[str]] = {
-    "sending": frozenset({"queued", "downloading", "completed", "failed", "held"}),
+    # A grab cancelled while sending is taken back out of the client by its sender.
+    "sending": frozenset({"queued", "downloading", "completed", "failed", "held", "cancelled"}),
     "queued": frozenset({"downloading", "completed", "failed", "cancelled"}),
     "downloading": frozenset({"completed", "failed", "cancelled", "held"}),
     "completed": frozenset({"importing", "held", "cancelled"}),

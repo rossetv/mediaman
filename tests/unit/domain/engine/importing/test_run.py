@@ -583,7 +583,7 @@ def test_stopping_for_an_eviction_removes_the_jobs_and_folders_of_the_grabs_it_c
     assert not job.exists()
 
 
-def test_stopping_for_an_eviction_leaves_the_grabs_being_sent_or_imported_and_their_files(
+def test_stopping_for_an_eviction_leaves_a_grab_being_imported_and_cancels_one_being_sent(
     conn, lib, show
 ):
     root, job = lib
@@ -600,10 +600,10 @@ def test_stopping_for_an_eviction_leaves_the_grabs_being_sent_or_imported_and_th
         finished=[_client_job("a", True, f"/downloads/.mediaman-incoming/mm-tv/{job.name}")],
     )
     left = stop_for_eviction(conn, [importing, sending], NOW, client=client, mapper=_mapper(root))
-    assert left == [importing, sending]
+    assert left == [importing]
     assert state.get_grab(conn, importing)["state"] == "importing"
-    assert state.get_grab(conn, sending)["state"] == "sending"
-    assert client.removed == [] and (job / f"{RELEASE}.mkv").exists()
+    assert state.get_grab(conn, sending)["state"] == "cancelled"
+    assert client.removed == ["b"] and (job / f"{RELEASE}.mkv").exists()
 
 
 def test_stopping_for_an_eviction_keeps_the_folder_of_a_grab_whose_import_is_open(conn, lib, show):
