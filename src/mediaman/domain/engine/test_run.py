@@ -241,6 +241,13 @@ class TestRun:
     def _find(self) -> SearchHit:
         s = self.setup
         self._set(FIND, "running", "Searching the indexers…")
+        work = _real(s.work_dir)
+        if any(_inside(work, _real(root)) for root in s.roots):
+            raise self._fail(
+                FIND,
+                "mediaman's data folder is inside a library folder, so the test would write "
+                "there. Nothing was searched.",
+            )
         if not s.indexers:
             raise self._fail(FIND, "No indexer is set up for searching. Add one under Indexers.")
         request = SearchRequest(
@@ -407,14 +414,19 @@ class TestRun:
             return
         if job is None or not job.in_history or not job.output_path:
             return
-        if self._remove_download(job):
+        removed = self._remove_download(job)
+        if removed is True:
             done.append("NZBGet's download folder")
-        else:
-            problems.append("NZBGet's download folder was left where it is; delete it by hand.")
+        elif removed is False:
+            problems.append(
+                "NZBGet's copy of the download was not removed, as mediaman could not be sure "
+                f"its folder holds nothing else. Delete it in the {CATEGORY} category's folder."
+            )
 
-    def _remove_download(self, job: DownloadJob) -> bool:
+    def _remove_download(self, job: DownloadJob) -> bool | None:
         """Remove the job's folder only when it is plainly the test's own: a real folder named
-        for the job, under SIZE_CAP in all, and in no library but a library's incoming folder."""
+        for the job, under SIZE_CAP in all, and in no library but a library's incoming folder.
+        True when removed, None when it is not there, False when it was left."""
         try:
             local = self.setup.mapper.map(cast(str, job.output_path))
         except ValueError:
@@ -422,7 +434,12 @@ class TestRun:
         path = Path(local)
         if not path.is_absolute() or ".." in path.parts or path.name != job.name:
             return False
-        if path.is_symlink() or not path.is_dir() or not self._outside_libraries(local):
+        if not os.path.lexists(local):
+            return None
+        # With no library folder known, nothing says the folder is not one.
+        if not self.setup.roots or path.is_symlink() or not path.is_dir():
+            return False
+        if not self._outside_libraries(local):
             return False
         total = 0
         for folder, _dirs, files in os.walk(local, followlinks=False):

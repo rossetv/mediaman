@@ -60,6 +60,11 @@ def configured(conn, secret_key):
         password="pw-0123",
     )
     add_root_folder(conn, "tv", "/media/tv", NOW)
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)",
+        ("disk_thresholds", '{"1": {"path": "/media/films", "threshold": 90}}', NOW),
+    )
+    conn.commit()
 
 
 @pytest.fixture
@@ -101,7 +106,7 @@ def test_a_run_is_given_the_searching_indexers_the_client_and_the_library_roots(
     assert [i.name for i in setup.indexers] == ["Example indexer"]
     assert setup.indexers[0].client._config.api_key == KEY
     assert setup.title == "Example Show" and setup.kind == "tv"
-    assert "/media/tv" in setup.roots
+    assert {"/media/tv", "/media/films"} <= set(setup.roots)
     assert KEY not in got.text
     run = got.json()["run"]
     status = client.get(f"/api/engine/test-run/{run['run_id']}").json()["run"]

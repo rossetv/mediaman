@@ -102,10 +102,17 @@
       drawRun(got.run);
       if (got.run.running) timer = setTimeout(poll, POLL_MS);
       else runId = null;
-    }, function () {
+    }, function (err) {
       if (id !== runId) return;
-      // A blip in the connection should not end the watch on a run that is still going.
-      timer = setTimeout(poll, POLL_MS);
+      var status = err && err.status;
+      // A blip in the connection or the server should not end the watch on a run still going;
+      // a refusal will not change, as when mediaman restarted and forgot the run.
+      if (!(status >= 400 && status < 500)) { timer = setTimeout(poll, POLL_MS); return; }
+      runId = null;
+      var go = byId('btn-engine-test');
+      if (go) { go.setAttribute('aria-disabled', 'false'); go.textContent = 'Run test'; }
+      var why = byId('engine-test-why');
+      if (why) why.textContent = 'The test can no longer be followed, as mediaman restarted or you were signed out. Run it again.';
     });
   }
 

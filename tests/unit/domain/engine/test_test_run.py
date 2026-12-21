@@ -103,7 +103,7 @@ def work(tmp_path):
     return path
 
 
-def _setup(client, work, *, roots=(), items=None):
+def _setup(client, work, *, roots=None, items=None):
     indexer = _Indexer(*(items if items is not None else [_item(SMALL, 50 * MB)]))
     return Setup(
         title="Example Show",
@@ -111,7 +111,7 @@ def _setup(client, work, *, roots=(), items=None):
         indexers=[IndexerSlot(id=1, name="Example indexer", client=indexer)],
         client=client,
         mapper=PathMapper([]),
-        roots=list(roots),
+        roots=[str(work.parent / "library")] if roots is None else list(roots),
         work_dir=str(work),
     )
 
@@ -198,12 +198,33 @@ def test_a_folder_holding_more_than_the_cap_is_never_removed(download, work):
     assert big.exists()
 
 
-def test_a_test_folder_that_would_sit_in_a_library_imports_nothing(download, work):
-    run = TestRun(_setup(_Nzbget(download), work, roots=[str(work)]))
+def test_a_data_folder_inside_a_library_stops_the_run_before_anything_is_sent(download, work):
+    client = _Nzbget(download)
+    run = TestRun(_setup(client, work, roots=[str(work.parent)]))
     run.run()
 
-    assert _states(run)[test_run.IMPORT] == "problem"
-    assert list(work.iterdir()) == []
+    assert _states(run)[test_run.FIND] == "problem"
+    assert client.tracking is None and list(work.iterdir()) == []
+
+
+def test_with_no_library_folder_known_the_download_folder_is_left(download, work):
+    run = TestRun(_setup(_Nzbget(download), work, roots=[]))
+    run.run()
+
+    assert download.exists()
+    assert run.status()["steps"][test_run.CLEAN]["state"] == "problem"
+
+
+def test_a_failed_download_whose_folder_is_gone_cleans_up_without_a_problem(download, work):
+    client = _Nzbget(download, status=JobStatus.FAILED)
+    for f in download.iterdir():
+        f.unlink()
+    download.rmdir()
+    run = TestRun(_setup(client, work))
+    run.run()
+
+    assert _states(run)[test_run.CLEAN] == "ok", _texts(run)
+    assert client.removed
 
 
 def test_a_download_that_never_finishes_times_out_and_is_removed_from_the_queue(download, work):

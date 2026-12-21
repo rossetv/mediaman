@@ -8,6 +8,7 @@ loads none of them.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -19,7 +20,7 @@ from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER
-from mediaman.shared.settings_reader import ConfigDecryptError
+from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.settings.engine_common import require_engine, throttled
 
@@ -40,6 +41,15 @@ class _Start(BaseModel):
 
     title: Annotated[str, Field(min_length=1, max_length=200), AfterValidator(_clean_title)]
     kind: Literal["movie", "tv"] = "movie"
+
+
+def _library_folders(conn: sqlite3.Connection) -> list[str]:
+    """The folder set for each library under Libraries & Paths."""
+    thresholds = get_setting(conn, "disk_thresholds", default={})
+    if not isinstance(thresholds, dict):
+        return []
+    paths = (cfg.get("path") if isinstance(cfg, dict) else None for cfg in thresholds.values())
+    return [p.strip() for p in paths if isinstance(p, str) and p.strip().startswith("/")]
 
 
 def _not_ready(message: str) -> JSONResponse:
@@ -97,6 +107,7 @@ def _setup(request: Request, body: _Start) -> Any:
     ]
     roots = [r["path"] for r in list_root_folders(conn)]
     roots += read_delete_allowed_roots_setting(conn, quiet=True)
+    roots += _library_folders(conn)
     return test_run.Setup(
         title=body.title,
         kind=body.kind,
