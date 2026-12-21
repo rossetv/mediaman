@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.service import ArrTarget
 from mediaman.platform.db import get_db, init_db, open_thread_connection
+from mediaman.platform.http.client import _core as http_core
 
 SECRET_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"
 SONARR_KEY = "sonarr-key-for-service-tests-3333"
@@ -127,7 +129,7 @@ def _apps(monkeypatch, sonarr=None, radarr=None) -> list[str]:
     """Stand the fakes in for the readers; returns the keys each was given."""
     keys: list[str] = []
 
-    def reader(label, url, key):
+    def reader(label, url, key, **_):
         keys.append(key)
         return {"Sonarr": sonarr, "Radarr": radarr}[label]
 
@@ -351,13 +353,12 @@ def test_keys_reach_the_apps_and_nothing_else(tmp_path, monkeypatch, caplog):
 def test_an_app_that_refuses_the_key_is_unreachable_and_nothing_is_changed(
     tmp_path, monkeypatch, caplog
 ):
-    def refuse(self, url, params=None, timeout=None, allow_redirects=True):
-        class Reply:
-            status_code = 401
+    def refuse(caller, method, url, **_):
+        reply = requests.Response()
+        reply.status_code, reply.raw = 401, io.BytesIO(b"")
+        return reply
 
-        return Reply()
-
-    monkeypatch.setattr(requests.Session, "get", refuse)
+    monkeypatch.setattr(http_core, "_dispatch", refuse)
     db = _database(tmp_path)
 
     with pytest.raises(service.ArrUnreachable) as refused:

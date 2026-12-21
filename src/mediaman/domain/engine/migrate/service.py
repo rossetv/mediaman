@@ -520,14 +520,34 @@ def _following_titles(
     return follow
 
 
-def _readers(sonarr: ArrTarget | None, radarr: ArrTarget | None) -> list[ArrReader | None]:
+class _Resent:
+    """*progress*, keeping its last call so it can be made again before each request to an
+    app: a progress that raises to stop the run then stops it there too, between tries."""
+
+    def __init__(self, progress: Progress) -> None:
+        self._progress = progress
+        self._last: tuple[str, int, int] = ("", 0, 0)
+
+    def __call__(self, phase: str, done: int, total: int) -> None:
+        self._last = (phase, done, total)
+        self._progress(phase, done, total)
+
+    def again(self) -> None:
+        self._progress(*self._last)
+
+
+def _readers(
+    sonarr: ArrTarget | None, radarr: ArrTarget | None, check: Callable[[], None]
+) -> list[ArrReader | None]:
     for label, target in (("Sonarr", sonarr), ("Radarr", radarr)):
         why = None if target is None else validate_arr_url(target.url)
         if why:
             raise ArrAddressRefused(f"{label}'s address cannot be used: {why} {_NOTHING_CHANGED}")
     try:
         return [
-            None if target is None else ArrReader(label, target.url.strip(), target.key.strip())
+            None
+            if target is None
+            else ArrReader(label, target.url.strip(), target.key.strip(), check=check)
             for label, target in (("Sonarr", sonarr), ("Radarr", radarr))
         ]
     except ArrReadError as exc:
@@ -538,12 +558,12 @@ def _read(
     sonarr: ArrTarget | None,
     radarr: ArrTarget | None,
     report: MigrationReport,
-    progress: Progress,
+    progress: _Resent,
 ) -> dict[str, Any]:
     names = " and ".join(n for n, t in (("Sonarr", sonarr), ("Radarr", radarr)) if t is not None)
     if not names:
         raise MigrationError("Give Sonarr, Radarr or both.")
-    son, rad = _readers(sonarr, radarr)
+    son, rad = _readers(sonarr, radarr, progress.again)
     progress(f"Reading {names}", 0, 0)
     try:
         return read_arrs(son, rad, report)
@@ -623,7 +643,8 @@ def dry_run(
         ArrUnreachable, NoRoomForCopy, SchemaTooOld: nothing was changed.
     """
     report = _SummaryReport()
-    data = _read(sonarr, radarr, report, progress)
+    progress = resent = _Resent(progress)
+    data = _read(sonarr, radarr, report, resent)
     progress("Copying the database", 0, 0)
     with dry_run_copy(Path(db_path), upgrade=False) as conn:
         try:
@@ -678,7 +699,8 @@ def apply(
         MissingRootsError: nothing was changed.
     """
     report = _SummaryReport()
-    data = _read(sonarr, radarr, report, progress)
+    progress = resent = _Resent(progress)
+    data = _read(sonarr, radarr, report, resent)
     try:
         profiles = run_adopters(
             conn,

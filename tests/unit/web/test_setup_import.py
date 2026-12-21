@@ -92,7 +92,9 @@ def _start_arr(client: TestClient, body: dict | None = None) -> str:
 
 def _fake_readers(monkeypatch, sonarr=None, radarr=None) -> None:
     monkeypatch.setattr(
-        service, "ArrReader", lambda label, url, key: {"Sonarr": sonarr, "Radarr": radarr}[label]
+        service,
+        "ArrReader",
+        lambda label, url, key, **_: {"Sonarr": sonarr, "Radarr": radarr}[label],
     )
 
 
@@ -277,6 +279,37 @@ def test_cancel_stops_a_running_import_and_lets_go_of_its_keys(client_for, monke
 
     assert job.error["code"] == "cancelled"
     assert job.targets is None
+
+
+def test_cancel_stops_a_read_of_an_app_that_keeps_failing_before_its_next_try(
+    client_for, monkeypatch, tmp_path
+):
+    tries: list[str] = []
+    retrying = threading.Event()
+
+    class Retrying(FakeSonarr):
+        def __init__(self, check):
+            super().__init__(tmp_path, 1)
+            self.check = check
+
+        def blocklist(self):
+            # What the reader does between tries of an app that does not answer.
+            while True:
+                self.check()
+                tries.append(job.phase)
+                retrying.set()
+                time.sleep(0.01)
+
+    monkeypatch.setattr(service, "ArrReader", lambda label, url, key, check, **_: Retrying(check))
+    client = client_for()
+    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    job = _job(job_id)
+    assert retrying.wait(5)
+
+    client.post(f"/api/setup/import/{job_id}/cancel")
+
+    assert _until(job, "failed").error["code"] == "cancelled"
+    assert set(tries) == {"Reading Sonarr"}
 
 
 def test_an_unexpected_error_ends_the_job_with_a_fixed_message_and_no_key(

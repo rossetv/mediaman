@@ -9,12 +9,18 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import requests
 
-#: 5 s to connect, 120 s to read: a whole library is one answer.
+from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+
+#: 5 s to connect, 120 s between bytes: a whole library is one answer.
 _TIMEOUT_SECONDS = (5.0, 120.0)
+#: How long one request may take in all, so a server that trickles its answer is let go.
+_DEADLINE_SECONDS = 300.0
+#: A library of tens of thousands of titles fits well within this.
+_MAX_BYTES = 64 * 1024 * 1024
 _ATTEMPTS = 4
 _PAUSE_SECONDS = 1.0
 _PAGE_SIZE = 500
@@ -38,8 +44,17 @@ def _check_url(label: str, url: str) -> str:
     return url.rstrip("/")
 
 
+def _nothing() -> None:
+    return None
+
+
 class ArrReader:
-    """Reads one Sonarr or Radarr. ``label`` ("Sonarr" or "Radarr") only names it in errors."""
+    """Reads one Sonarr or Radarr. ``label`` ("Sonarr" or "Radarr") only names it in errors.
+
+    Each request goes through the outbound client, which checks the address again and pins
+    it, caps the answer and holds it to a deadline. *check* is called before each request and
+    may raise to stop the read.
+    """
 
     def __init__(
         self,
@@ -49,56 +64,83 @@ class ArrReader:
         *,
         session: requests.Session | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        check: Callable[[], None] = _nothing,
     ) -> None:
         self._label = label
-        self._base = _check_url(label, base_url)
-        self._session = session or requests.Session()
-        self._session.headers["X-Api-Key"] = api_key
+        self._http = SafeHTTPClient(
+            _check_url(label, base_url),
+            session=session,
+            default_timeout=_TIMEOUT_SECONDS,
+            default_max_bytes=_MAX_BYTES,
+        )
+        self._key = api_key
         self._sleep = sleep
+        self._check = check
         #: What was read otherwise than asked, in plain words, for the run's report.
         self.notes: list[str] = []
 
+    def _refused(self, path: str, exc: SafeHTTPError) -> ArrReadError | None:
+        """The error to stop at for *exc*, or None when it is worth another try."""
+        status = exc.status_code
+        if status == 0:
+            if exc.body_snippet.startswith("transport error"):
+                return None
+            return ArrReadError(f"{self._label}'s address is one mediaman will not connect to")
+        if 200 <= status < 300:
+            if "too large" in exc.body_snippet:
+                return ArrReadError(f"{self._label} {path}: the answer was too large to read")
+            return ArrReadError(f"{self._label} {path}: the answer could not be read")
+        if status >= 500:
+            return None
+        if status in (401, 403):
+            return ArrReadError(f"{self._label} refused the API key (HTTP {status})")
+        if 300 <= status < 400:
+            return ArrReadError(
+                f"{self._label} {path}: redirected (HTTP {status}); give the address it answers on"
+            )
+        if status == 404:
+            return _NotFoundError(f"{self._label} {path}: HTTP 404")
+        return ArrReadError(f"{self._label} {path}: HTTP {status}")
+
     # Any: the apps' JSON is passed through as it came.
-    def _get(self, path: str, params: Any = None) -> Any:
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        name = path.partition("?")[0]
         problem = ""
         for attempt in range(_ATTEMPTS):
             if attempt:
                 self._sleep(_PAUSE_SECONDS * attempt)
+            self._check()
             try:
-                # The key is a header: a redirect would carry it to wherever it points.
-                response = self._session.get(
-                    f"{self._base}/api/v3/{path}",
+                # No redirect is followed: the key is a header and would go wherever it points.
+                response = self._http.get(
+                    f"/api/v3/{path}",
+                    retry=False,
+                    headers={"X-Api-Key": self._key},
                     params=params,
-                    timeout=_TIMEOUT_SECONDS,
-                    allow_redirects=False,
+                    total_timeout=_DEADLINE_SECONDS,
+                    redact=(self._key,),
                 )
+            except SafeHTTPError as exc:
+                refused = self._refused(name, exc)
+                if refused is not None:
+                    raise refused from None
+                # The status or the class name alone: a message can hold the whole URL.
+                problem = (
+                    f"HTTP {exc.status_code}"
+                    if exc.status_code
+                    else f"could not connect ({exc.body_snippet.rpartition(' ')[2]})"
+                )
+                continue
             except requests.RequestException as exc:
-                # The class name alone: a requests message can hold the whole URL.
                 problem = f"could not connect ({type(exc).__name__})"
                 continue
-            if response.status_code >= 500:
-                problem = f"HTTP {response.status_code}"
-                continue
-            if response.status_code in (401, 403):
-                raise ArrReadError(
-                    f"{self._label} refused the API key (HTTP {response.status_code})"
-                )
-            if 300 <= response.status_code < 400:
-                raise ArrReadError(
-                    f"{self._label} {path}: redirected (HTTP {response.status_code});"
-                    " give the address it answers on"
-                )
-            if response.status_code == 404:
-                raise _NotFoundError(f"{self._label} {path}: HTTP 404")
-            if response.status_code >= 400:
-                raise ArrReadError(f"{self._label} {path}: HTTP {response.status_code}")
             try:
                 return response.json()
             except ValueError:
-                raise ArrReadError(f"{self._label} {path}: the answer was not JSON") from None
-        raise ArrReadError(f"{self._label} {path}: {problem} after {_ATTEMPTS} tries")
+                raise ArrReadError(f"{self._label} {name}: the answer was not JSON") from None
+        raise ArrReadError(f"{self._label} {name}: {problem} after {_ATTEMPTS} tries")
 
-    def _list(self, path: str, params: Any = None) -> list[dict[str, Any]]:
+    def _list(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         data = self._get(path, params)
         if not isinstance(data, list):
             raise ArrReadError(f"{self._label} {path}: expected a list")
@@ -145,7 +187,8 @@ class ArrReader:
         files: list[dict[str, Any]] = []
         for start in range(0, len(file_ids), _FILE_ID_CHUNK):
             chunk = file_ids[start : start + _FILE_ID_CHUNK]
-            files.extend(self._list("moviefile", [("movieFileIds", i) for i in chunk]))
+            query = urlencode([("movieFileIds", i) for i in chunk])
+            files.extend(self._list(f"moviefile?{query}"))
         return files
 
     def blocklist(self) -> list[dict[str, Any]]:
