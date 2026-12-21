@@ -21,13 +21,28 @@ server.mount(FastAPI())
 print(sorted(m for m in ("anthropic", "mcp") if m in sys.modules))
 """
 
+_APP_PROBE = """
+import sys
+from mediaman.app import create_app
 
-def test_importing_the_settings_model_and_mounting_mcp_loads_neither_library() -> None:
-    out = subprocess.run(
-        [sys.executable, "-c", _PROBE],
+create_app()
+print(sorted(m for m in ("anthropic", "mcp") if m in sys.modules))
+"""
+
+
+def _loaded_by(probe: str) -> str:
+    return subprocess.run(
+        [sys.executable, "-c", probe],
         cwd=_SRC,
         capture_output=True,
         text=True,
         check=True,
-    ).stdout
-    assert out.strip() == "[]"
+    ).stdout.strip()
+
+
+def test_importing_the_settings_model_and_mounting_mcp_loads_neither_library() -> None:
+    assert _loaded_by(_PROBE) == "[]"
+
+
+def test_building_the_whole_app_loads_neither_library() -> None:
+    assert _loaded_by(_APP_PROBE) == "[]"
