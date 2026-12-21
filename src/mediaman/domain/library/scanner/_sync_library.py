@@ -194,8 +194,9 @@ def mark_replaced(
     params: list[object] = [value for _, value in ids]
     params.append(int(show))
     if library_id is not None:
+        # The column's INTEGER affinity matches "3" to 3; an id that is no number matches none.
         sql += " AND plex_library_id = ?"
-        params.append(int(library_id))
+        params.append(library_id)
     found = conn.execute(sql, params).fetchall()
     rereads = _rereads(conn)
     at = now_iso()

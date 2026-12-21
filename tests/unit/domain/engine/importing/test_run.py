@@ -469,6 +469,22 @@ def test_an_imported_film_has_the_library_sync_read_it_again_in_its_own_library_
     assert _marked(conn) == {"7": ["F7"]}
 
 
+def test_a_film_in_a_library_whose_id_is_not_a_number_is_imported_and_scanned(conn, tmp_path):
+    root = tmp_path / "movies"
+    job = root / ".mediaman-incoming" / "mm-movies" / "job"
+    (root / "Other Film (2001)").mkdir(parents=True)
+    release = "Example.Film.2020.2160p.BluRay.x265-GRP"
+    _video(job / f"{release}.mkv", b"film")
+    root_id = store.add_root_folder(conn, "movie", str(root), NOW)
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", year=2020, now=NOW,
+                            root_folder_id=root_id, plex_library_id="abc")  # fmt: skip
+    _listed(conn, "F7", 7, 9)
+    _grab(conn, movie=movie, release=release)
+    scans: list[str] = []
+    result = _importer(conn, request_scan=scans.append).import_job(_job(), str(job))
+    assert (result.result, len(scans)) == (Result.IMPORTED, 1)
+
+
 def test_a_title_the_library_sync_does_not_hold_is_marked_for_nothing(conn, lib, show):
     _, job = lib
     _, eps = show

@@ -478,6 +478,16 @@ def _mark(conn, **ids):
     conn.commit()
 
 
+def test_a_replaced_title_is_found_in_its_library_named_as_text(synced):
+    conn, _ = synced
+    conn.execute("UPDATE media_items SET tmdb_id = 55 WHERE id = 'm3'")
+    found = [
+        mark_replaced(conn, show=False, tmdb_id=55, tvdb_id=None, library_id=library)
+        for library in ("1", "2", "abc")
+    ]
+    assert found == [1, 0, 0]
+
+
 def test_a_film_whose_file_was_replaced_is_read_on_the_next_sync_though_plex_dated_no_change(
     undated, freezer
 ):

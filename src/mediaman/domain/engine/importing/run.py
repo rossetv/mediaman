@@ -701,7 +701,7 @@ class Importer:
                     tvdb_id=row["tvdb_id"] if title.kind == "series" else None,
                     library_id=row["plex_library_id"],
                 )
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, ValueError) as exc:
             # The file is recorded already; the daily full walk reads it.
             logger.warning("library re-read of %s not marked: %s", row["title"], exc)
 
