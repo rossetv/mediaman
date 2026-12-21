@@ -24,7 +24,7 @@ import pytest
 import requests
 from PIL import Image
 
-from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.cookies import session_cookie_name
 from tests.e2e.conftest import VIEWPORT, Server, Tv
 from tests.e2e.watch.app import running
 
@@ -533,6 +533,11 @@ class _Mediaman:
         self.url = f"http://127.0.0.1:{self.port}"
         self.proc: subprocess.Popen | None = None
 
+    @property
+    def session_cookie(self) -> str:
+        """The name of a session cookie on this server: plain where its cookies are not Secure."""
+        return session_cookie_name(secure=self.env.get("MEDIAMAN_FORCE_SECURE_COOKIES") != "false")
+
     def start(self) -> None:
         root = Path(__file__).resolve().parents[2]
         env = {k: v for k, v in os.environ.items() if not k.startswith("MEDIAMAN_")}
@@ -610,7 +615,7 @@ def _paired(http, mediaman: _Mediaman) -> _Screen:
     paired = http.post(
         f"{mediaman.url}/api/tvs/pair",
         data={"code": asked["code"]},
-        headers={"Cookie": f"{HOST_SESSION_COOKIE}={amy}", "Origin": mediaman.url},
+        headers={"Cookie": f"{mediaman.session_cookie}={amy}", "Origin": mediaman.url},
     )
     assert paired.status == 200, paired.text()
     me = http.get(f"{mediaman.url}/api/tv/device/me", headers={"X-TV-Token": screen.token}).json()

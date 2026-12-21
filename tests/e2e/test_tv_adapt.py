@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.e2e.conftest import VIEWPORT
 from tests.e2e.test_tv import FILM, NO_HLS_OF_ITS_OWN, _Mediaman, _paired
 from tests.e2e.watch.capture import VIEWPORTS
@@ -80,7 +79,10 @@ STALL = """(() => {
 @pytest.fixture
 def film(tmp_path):
     """The stand-in server, with a film that plays on for three minutes."""
-    held = _Mediaman(tmp_path, {"E2E_FILM_SEGMENTS": "60"})
+    # Plain http: WebKit on Linux keeps no Secure cookie from it, so the phone's session cookie is plain.
+    held = _Mediaman(
+        tmp_path, {"E2E_FILM_SEGMENTS": "60", "MEDIAMAN_FORCE_SECURE_COOKIES": "false"}
+    )
     held.start()
     try:
         yield held
@@ -114,7 +116,7 @@ class _Adapting:
         if stalling:
             self.page.add_init_script(STALL)
         self.amy = {
-            "Cookie": f"{HOST_SESSION_COOKIE}={json.loads((mediaman.data / 'people.json').read_text())['amy']}"
+            "Cookie": f"{mediaman.session_cookie}={json.loads((mediaman.data / 'people.json').read_text())['amy']}"
         }
         self.api = playwright.request.new_context()
         self.page.goto(f"{mediaman.url}/tv")
@@ -313,17 +315,7 @@ def phone(browser, film, adapting):
         has_touch=True,
     )
     token = tv.amy["Cookie"].split("=", 1)[1]
-    context.add_cookies(
-        [
-            {
-                "name": HOST_SESSION_COOKIE,
-                "value": token,
-                "domain": "127.0.0.1",
-                "path": "/",
-                "secure": True,
-            }
-        ]
-    )
+    context.add_cookies([{"name": film.session_cookie, "value": token, "url": film.url}])
     page = context.new_page()
     said: list[str] = []
     page.on("console", lambda m: said.append(f"{m.type}: {m.text}"))
