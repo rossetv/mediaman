@@ -1484,7 +1484,7 @@ _SETTINGS_SECTIONS = frozenset(
     {"overview", "general", "libraries", "cleanup", "integrations", "tvs", "users", "newsletter"}
 )
 # The engine's panes of Settings, there only while the engine is awake.
-_ENGINE_SETTINGS_SECTIONS = frozenset({"indexers", "clients", "profiles", "media"})
+_ENGINE_SETTINGS_SECTIONS = frozenset({"indexers", "clients", "profiles", "media", "engine"})
 _SETTINGS_CARDS = frozenset(
     {
         "plex",

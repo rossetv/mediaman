@@ -1,0 +1,48 @@
+{# Engine: a test run of the whole engine on one small release, what stands in its way, and its
+   shadow picks beside what the arrs grabbed (settings/engine_test.js fills all three). #}
+{% import "_components.html" as c %}
+
+{% call c.setg_block("setg-engine", "Engine", "Try it end to end, and see how it compares with the arrs") %}
+
+  {% call c.setg_card(title="Test the engine", sub="Finds the smallest release of a title, under 200 MB, downloads it in NZBGet’s mm-test category, places it in a test folder outside your libraries, then removes it all. Your library is never touched.", pad=True) %}
+    <form class="inline-form eng-run" id="engine-test-form" novalidate>
+      <div class="fld eng-run-title">
+        <label class="fld-lbl" for="engine-test-title">Title</label>
+        <input class="inp" id="engine-test-title" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="e.g. a TV show with short episodes" aria-describedby="engine-test-why">
+      </div>
+      <div class="fld eng-run-kind">
+        <span class="fld-lbl" id="engine-test-kind-lbl">Kind</span>
+        <div class="eng-seg" role="radiogroup" aria-labelledby="engine-test-kind-lbl" data-eng-seg="kind">
+          <button type="button" class="eng-seg-b" role="radio" data-value="tv" aria-checked="true" tabindex="0">TV</button>
+          <button type="button" class="eng-seg-b" role="radio" data-value="movie" aria-checked="false" tabindex="-1">Movie</button>
+        </div>
+      </div>
+      {{ c.btn("Run test", variant="primary", size="sm", id="btn-engine-test", extra_class="eng-run-go") }}
+    </form>
+    <div class="eng-err" id="engine-test-why" role="alert"></div>
+    <ol class="eng-steps" id="engine-test-steps" aria-live="polite" hidden></ol>
+  {% endcall %}
+
+  {% call c.setg_card(title="What stands in its way", sub="Checked each time this section opens.", pad=True) %}
+    <div id="engine-health" tabindex="-1"><div class="fld-sub">Checking…</div></div>
+  {% endcall %}
+
+  {% call c.setg_card(title="Shadow check", sub="What the engine would have grabbed, beside what Sonarr and Radarr did grab.", pad=True) %}
+    <div class="eng-shadow-tools">
+      <div class="eng-seg eng-seg--days" role="radiogroup" aria-label="How far back" data-eng-seg="days">
+        <button type="button" class="eng-seg-b" role="radio" data-value="1" aria-checked="false" tabindex="-1">1 day</button>
+        <button type="button" class="eng-seg-b" role="radio" data-value="7" aria-checked="true" tabindex="0">7 days</button>
+        <button type="button" class="eng-seg-b" role="radio" data-value="30" aria-checked="false" tabindex="-1">30 days</button>
+      </div>
+      <div class="eng-arrs" id="engine-arrs"></div>
+    </div>
+    <div class="eng-chips" id="engine-verdicts" role="group" aria-label="Show"></div>
+    <div id="engine-shadow" tabindex="-1"><div class="fld-sub">Loading…</div></div>
+    <div class="eng-pager" id="engine-pager" hidden>
+      {{ c.btn("Previous", size="sm", id="btn-engine-prev") }}
+      <span class="eng-pager-at" id="engine-pager-at"></span>
+      {{ c.btn("Next", size="sm", id="btn-engine-next") }}
+    </div>
+  {% endcall %}
+
+{% endcall %}

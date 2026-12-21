@@ -1,0 +1,481 @@
+"""A test of the whole engine path on one small release: search, grab, download, import, tidy.
+
+The run finds the smallest release of a title the admin names that is under SIZE_CAP, sends it
+to NZBGet in its own category, waits for the download, places its video in a fresh folder of
+its own outside every library, then removes the NZBGet job, the folder it made and, when it is
+plainly the test's own, NZBGet's download folder.
+
+It writes no database row: whatever it needs from the database is read beforehand and handed
+in as a ``Setup``, the indexers are asked with no status store, and the NZB is fetched without
+counting a grab. Its state lives in memory only, one run at a time. Step texts are written
+here, never taken from an exception or a remote answer, so they hold no address, key or path.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, cast
+
+from mediaman.domain.engine.clients.base import (
+    DownloadClient,
+    DownloadClientError,
+    DownloadJob,
+    DownloadNoAnswerError,
+    DownloadRefusedError,
+    JobStatus,
+)
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.grab.nzb_fetch import NzbSource
+from mediaman.domain.engine.importing.cleanup import INCOMING
+from mediaman.domain.engine.importing.select import (
+    GrabMatch,
+    JobTooLarge,
+    UnsafeJobPath,
+    select_files,
+    video_files,
+)
+from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
+from mediaman.domain.engine.indexers.newznab import NewznabError, SearchKind
+from mediaman.domain.engine.indexers.search import IndexerSlot, SearchHit, SearchRequest, search_all
+from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_tv import normalize_title
+from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.platform.http import SafeHTTPError
+
+logger = logging.getLogger(__name__)
+
+#: The NZBGet category every test download goes to.
+CATEGORY = "mm-test"
+#: The largest release a test may fetch.
+SIZE_CAP = 200 * 1024 * 1024
+#: How long a whole run may take before it gives up.
+RUN_TIMEOUT_S = 30 * 60
+#: How often NZBGet is asked how the download is going.
+POLL_S = 3.0
+#: How many finished runs are kept to be read back.
+_KEPT = 5
+
+StepState = Literal["pending", "running", "ok", "problem"]
+Kind = Literal["movie", "tv"]
+
+FIND, SEND, DOWNLOAD, IMPORT, CLEAN = range(5)
+_STEP_NAMES = (
+    "Find a small release",
+    "Send it to NZBGet",
+    "Download it",
+    "Import it into a test folder",
+    "Clean up",
+)
+
+_TRANSFER_WORDS = {
+    Failure.NO_ROOM: "There is not enough free space for the test folder.",
+    Failure.PERMISSION_DENIED: "mediaman may not read the download or write the test folder.",
+    Failure.SOURCE_VANISHED: "The downloaded file went away before it could be imported.",
+    Failure.VERIFY_FAILED: "The imported copy did not match the download.",
+}
+
+
+@dataclass(frozen=True)
+class Setup:
+    """Everything a run needs, read from the settings before it starts."""
+
+    title: str
+    kind: Kind
+    indexers: Sequence[IndexerSlot]
+    client: DownloadClient
+    mapper: PathMapper
+    #: Folders that hold the owner's media: the test folder may not be in, at or above one,
+    #: and a download folder is removed only outside them, bar their incoming folders.
+    roots: Sequence[str]
+    #: Where the test folder is made, inside a fresh folder of its own.
+    work_dir: str
+
+
+@dataclass
+class Step:
+    name: str
+    state: StepState = "pending"
+    text: str = ""
+
+
+class _Stop(Exception):
+    """A step met a problem its text already says; the run goes on to clean up."""
+
+
+def _real(path: str) -> str:
+    return os.path.realpath(path)
+
+
+def _inside(path: str, root: str) -> bool:
+    return os.path.commonpath([path, root]) == root
+
+
+def _overlaps(path: str, roots: Sequence[str]) -> bool:
+    """Whether *path* is a root, inside one, or holds one."""
+    real = _real(path)
+    for root in roots:
+        r = _real(root)
+        if _inside(real, r) or _inside(r, real):
+            return True
+    return False
+
+
+def _titles_match(hit: SearchHit, title: str, kind: Kind) -> bool:
+    parsed = parse_release(hit.item.title, kind)
+    if parsed.unparsed:
+        return False
+    if parsed.movie is not None:
+        names: tuple[str, ...] = (parsed.movie.title, *parsed.movie.alternative_titles)
+        normalise: Callable[[str], str] = normalise_title
+        year = parsed.movie.year
+    elif parsed.series is not None:
+        names, normalise, year = (parsed.series.title,), normalize_title, parsed.series.year or 0
+    else:
+        return False
+    offered = {normalise(n) for n in names} - {""}
+    if year:
+        offered |= {n + str(year) for n in offered}
+    return normalise(title) in offered
+
+
+def pick_release(hits: Sequence[SearchHit], title: str, kind: Kind) -> SearchHit | None:
+    """The smallest release of *title* whose size is known and under SIZE_CAP; on a tie the
+    preferred indexer's."""
+    fit = [
+        h
+        for h in hits
+        if h.item.size and 0 < h.item.size <= SIZE_CAP and _titles_match(h, title, kind)
+    ]
+    return min(fit, key=lambda h: (h.item.size or 0, h.priority), default=None)
+
+
+def _mb(size: int) -> str:
+    return f"{max(size, 0) / (1024 * 1024):.0f} MB"
+
+
+class TestRun:
+    """One run. ``run`` does the work and never raises; ``status`` may be read at any time."""
+
+    __test__ = False  # not a pytest class, despite its name
+
+    def __init__(
+        self,
+        setup: Setup,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        timeout_s: float = RUN_TIMEOUT_S,
+    ) -> None:
+        self.run_id = uuid.uuid4().hex
+        self.setup = setup
+        self.steps = [Step(name) for name in _STEP_NAMES]
+        self.finished = False
+        self._clock = clock
+        self._sleep = sleep
+        self._ends = clock() + timeout_s
+        self._timeout_min = round(timeout_s / 60)
+        self._lock = threading.Lock()
+        self._tracking = f"{CATEGORY}-{self.run_id}"
+        self._sent = False
+        self._job: DownloadJob | None = None
+        self._folder: str | None = None
+
+    # --- what the page reads ---
+
+    def status(self) -> dict[str, object]:
+        with self._lock:
+            return {
+                "run_id": self.run_id,
+                "title": self.setup.title,
+                "kind": self.setup.kind,
+                "running": not self.finished,
+                "steps": [{"name": s.name, "state": s.state, "text": s.text} for s in self.steps],
+            }
+
+    def _set(self, step: int, state: StepState, text: str = "") -> None:
+        with self._lock:
+            self.steps[step].state = state
+            self.steps[step].text = text
+
+    def _fail(self, step: int, text: str) -> _Stop:
+        self._set(step, "problem", text)
+        return _Stop()
+
+    # --- the run ---
+
+    def run(self) -> None:
+        try:
+            hit = self._find()
+            self._send(hit)
+            local = self._download()
+            self._import(local)
+        except _Stop:
+            pass
+        except Exception:
+            logger.exception("the engine test run failed")
+            with self._lock:
+                for s in self.steps[:CLEAN]:
+                    if s.state == "running":
+                        s.state, s.text = (
+                            "problem",
+                            "Something went wrong. The log has the details.",
+                        )
+        finally:
+            try:
+                self._clean()
+            except Exception:
+                logger.exception("the engine test run could not clean up")
+                self._set(CLEAN, "problem", "Cleaning up went wrong. The log has the details.")
+            with self._lock:
+                self.finished = True
+
+    def _find(self) -> SearchHit:
+        s = self.setup
+        self._set(FIND, "running", "Searching the indexers…")
+        if not s.indexers:
+            raise self._fail(FIND, "No indexer is set up for searching. Add one under Indexers.")
+        request = SearchRequest(
+            SearchKind.MOVIE if s.kind == "movie" else SearchKind.TV, query=s.title
+        )
+        result = search_all(list(s.indexers), request, deadline_s=30.0, per_indexer_s=25.0)
+        if not any(o.status == "ok" for o in result.outcomes):
+            raise self._fail(FIND, "No indexer answered the search. Test them under Indexers.")
+        hit = pick_release(result.hits, s.title, s.kind)
+        if hit is None:
+            raise self._fail(
+                FIND,
+                f"No release of “{s.title}” under {_mb(SIZE_CAP)} was found. "
+                "Try a title with small releases, such as a short TV episode.",
+            )
+        self._set(FIND, "ok", f"{hit.item.title} ({_mb(hit.item.size or 0)})")
+        return hit
+
+    def _send(self, hit: SearchHit) -> None:
+        self._set(SEND, "running", "Fetching the release…")
+        slot = next(i for i in self.setup.indexers if i.id == hit.indexer_id)
+        try:
+            nzb = cast(NzbSource, slot.client).fetch_nzb(hit.item.link)
+        except (NewznabError, SafeHTTPError, OSError):
+            logger.warning("the engine test could not fetch the NZB", exc_info=True)
+            raise self._fail(SEND, f"{slot.name} did not hand over the release.") from None
+        try:
+            self.setup.client.add_nzb(nzb, hit.item.title, CATEGORY, 0, self._tracking)
+        except DownloadNoAnswerError:
+            # It may have been added: the download step looks for it either way.
+            logger.warning("NZBGet did not confirm the test download", exc_info=True)
+        except DownloadRefusedError:
+            raise self._fail(SEND, "NZBGet refused the release.") from None
+        except DownloadClientError:
+            logger.warning("the engine test could not reach NZBGet", exc_info=True)
+            raise self._fail(
+                SEND, "NZBGet could not be reached. Test it under Download clients."
+            ) from None
+        self._sent = True
+        self._set(SEND, "ok", f"Sent to NZBGet in the {CATEGORY} category.")
+
+    def _find_job(self) -> DownloadJob | None:
+        client = self.setup.client
+        for job in (*client.history(), *client.queue()):
+            if job.tracking_id == self._tracking:
+                return job
+        return None
+
+    def _download(self) -> str:
+        self._set(DOWNLOAD, "running", "Waiting for NZBGet…")
+        while True:
+            try:
+                job = self._find_job()
+            except DownloadClientError:
+                logger.warning("NZBGet did not answer while the test waited", exc_info=True)
+                job = None
+                self._set(DOWNLOAD, "running", "NZBGet is not answering. Still trying…")
+            if job is not None:
+                self._job = job
+                if job.total_bytes > SIZE_CAP * 1.25:
+                    raise self._fail(DOWNLOAD, "The download is bigger than the release said.")
+                if job.in_history:
+                    return self._finished(job)
+                self._set(DOWNLOAD, "running", f"Downloading, {job.progress:.0%} done.")
+            if self._clock() >= self._ends:
+                raise self._fail(
+                    DOWNLOAD, f"The download did not finish within {self._timeout_min} minutes."
+                )
+            self._sleep(POLL_S)
+
+    def _finished(self, job: DownloadJob) -> str:
+        if job.status is JobStatus.DELETED:
+            raise self._fail(DOWNLOAD, "The download was deleted in NZBGet before it finished.")
+        if job.status is JobStatus.FAILED:
+            raise self._fail(DOWNLOAD, "NZBGet could not finish the download; it may be damaged.")
+        if not job.output_path:
+            raise self._fail(DOWNLOAD, "NZBGet did not say where it put the download.")
+        try:
+            local = self.setup.mapper.map(job.output_path)
+        except ValueError:
+            raise self._fail(DOWNLOAD, "NZBGet's download folder could not be read.") from None
+        self._set(DOWNLOAD, "ok", f"Downloaded {_mb(job.total_bytes)}.")
+        return local
+
+    def _import(self, local: str) -> None:
+        self._set(IMPORT, "running", "Placing the video in a test folder…")
+        try:
+            files = video_files(Path(local))
+        except FileNotFoundError:
+            raise self._fail(
+                IMPORT,
+                "mediaman cannot see the download. Check the path mappings under Media management.",
+            ) from None
+        except (OSError, JobTooLarge, UnsafeJobPath):
+            logger.warning("the engine test could not read the download", exc_info=True)
+            raise self._fail(IMPORT, "The download could not be read.") from None
+        grab = GrabMatch(0, "movie", 0, "", "test", movie_id=0)
+        chosen = select_files(files, grab).chosen
+        if not chosen:
+            raise self._fail(IMPORT, "The download holds no video to import.")
+        try:
+            self._folder = tempfile.mkdtemp(prefix="engine-test-", dir=self.setup.work_dir)
+        except OSError:
+            logger.warning("the engine test folder could not be made", exc_info=True)
+            raise self._fail(IMPORT, "The test folder could not be made.") from None
+        if _overlaps(self._folder, self.setup.roots):
+            raise self._fail(
+                IMPORT, "The test folder would be in a library folder, so nothing was imported."
+            )
+        video = chosen[0].file
+        outcome = transfer(
+            str(video.path), os.path.join(self._folder, video.path.name), keep_source=True
+        )
+        if isinstance(outcome, Failed):
+            logger.warning("the engine test import failed: %s", outcome.failure)
+            raise self._fail(
+                IMPORT, _TRANSFER_WORDS.get(outcome.failure, "The video could not be imported.")
+            )
+        self._set(IMPORT, "ok", f"Imported a {_mb(video.size)} video.")
+
+    # --- cleaning up ---
+
+    def _clean(self) -> None:
+        self._set(CLEAN, "running", "Cleaning up…")
+        done: list[str] = []
+        problems: list[str] = []
+        if self._folder is not None:
+            try:
+                shutil.rmtree(self._folder)
+                done.append("the test folder")
+            except FileNotFoundError:
+                done.append("the test folder")
+            except OSError:
+                logger.warning("the engine test folder was not removed", exc_info=True)
+                problems.append("The test folder could not be removed.")
+        if self._sent:
+            self._clean_nzbget(done, problems)
+        if problems:
+            self._set(CLEAN, "problem", " ".join(problems))
+        elif done:
+            self._set(
+                CLEAN,
+                "ok",
+                "Removed "
+                + ", ".join(done[:-1])
+                + (" and " if len(done) > 1 else "")
+                + done[-1]
+                + ".",
+            )
+        else:
+            self._set(CLEAN, "ok", "Nothing was left to remove.")
+
+    def _clean_nzbget(self, done: list[str], problems: list[str]) -> None:
+        try:
+            job = self._find_job()
+            if job is not None:
+                self.setup.client.remove(job)
+                done.append("the NZBGet job")
+        except DownloadClientError:
+            logger.warning("the engine test job was not removed", exc_info=True)
+            problems.append(
+                f"The NZBGet job could not be removed; delete it in the {CATEGORY} category."
+            )
+            return
+        if job is None or not job.in_history or not job.output_path:
+            return
+        if self._remove_download(job):
+            done.append("NZBGet's download folder")
+        else:
+            problems.append("NZBGet's download folder was left where it is; delete it by hand.")
+
+    def _remove_download(self, job: DownloadJob) -> bool:
+        """Remove the job's folder only when it is plainly the test's own: a real folder named
+        for the job, under SIZE_CAP in all, and in no library but a library's incoming folder."""
+        try:
+            local = self.setup.mapper.map(cast(str, job.output_path))
+        except ValueError:
+            return False
+        path = Path(local)
+        if not path.is_absolute() or ".." in path.parts or path.name != job.name:
+            return False
+        if path.is_symlink() or not path.is_dir() or not self._outside_libraries(local):
+            return False
+        total = 0
+        for folder, _dirs, files in os.walk(local, followlinks=False):
+            for name in files:
+                total += os.lstat(os.path.join(folder, name)).st_size
+            if total > SIZE_CAP * 1.25:
+                return False
+        try:
+            shutil.rmtree(local)
+        except OSError:
+            logger.warning("the engine test download folder was not removed", exc_info=True)
+            return False
+        return True
+
+    def _outside_libraries(self, path: str) -> bool:
+        real = _real(path)
+        for root in self.setup.roots:
+            r = _real(root)
+            if _inside(r, real):
+                return False
+            if _inside(real, r) and INCOMING not in Path(os.path.relpath(real, r)).parts[:-1]:
+                return False
+        return True
+
+
+# --- the one run at a time ---
+
+_runs: dict[str, TestRun] = {}
+_registry = threading.Lock()
+
+
+def current() -> TestRun | None:
+    """The run still going, if any."""
+    with _registry:
+        return next((r for r in _runs.values() if not r.finished), None)
+
+
+def get(run_id: str) -> TestRun | None:
+    with _registry:
+        return _runs.get(run_id)
+
+
+def start(setup: Setup) -> tuple[TestRun, bool]:
+    """Start a run on *setup* in a thread of its own unless one is going: ``(run, True)``
+    when started, else ``(the run going, False)``."""
+    with _registry:
+        going = next((r for r in _runs.values() if not r.finished), None)
+        if going is not None:
+            return going, False
+        finished = [k for k, r in _runs.items() if r.finished]
+        for old in finished[: max(0, len(finished) - _KEPT + 1)]:
+            del _runs[old]
+        run = TestRun(setup)
+        _runs[run.run_id] = run
+    threading.Thread(target=run.run, name="engine-test-run", daemon=True).start()
+    return run, True
