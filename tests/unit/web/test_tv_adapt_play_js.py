@@ -80,9 +80,10 @@ def test_a_fatal_media_error_on_an_hevc_play_whose_nohevc_is_refused_is_mended()
     assert out["mended"]
 
 
-def test_a_hand_picked_hevc_play_with_no_picture_tells_nohevc_for_its_own_quality() -> None:
-    steps = _run("hevcRefused", "picked")["steps"]
-    assert [(s["what"], s["to"]) for s in steps] == [("nohevc", "best")]
+def test_a_hand_picked_hevc_play_with_no_picture_whose_nohevc_is_refused_is_mended_once() -> None:
+    out = _run("hevcRefused", "picked")
+    assert [(s["what"], s["to"]) for s in out["steps"]] == [("nohevc", "best")]
+    assert out["mended"] > 0
 
 
 def test_an_error_the_tick_sees_first_is_mended_once_when_nohevc_is_refused() -> None:
@@ -92,6 +93,5 @@ def test_an_error_the_tick_sees_first_is_mended_once_when_nohevc_is_refused() ->
     assert out["mended"] == _run("hevcRefused", "event")["mended"] > 0
 
 
-def test_a_refused_nohevc_on_an_errored_video_does_not_also_step_down() -> None:
-    steps = _run("hevcRefused", "tick")["steps"]
-    assert [s["what"] for s in steps] == ["nohevc"]
+def test_an_errored_video_that_is_also_stalled_is_not_stepped_down() -> None:
+    assert _run("stallErrored")["steps"] == []

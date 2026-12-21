@@ -7113,6 +7113,15 @@ const ADAPTING = {
     }
     return { steps: steps(t), asks: asks(t).map((a) => a.what) };
   },
+  // The stream that stalls for want of speed is also errored: it is the mending's, not the connection's.
+  async stallErrored() {
+    const t = await playing({ adapt: ADAPT }, 3000);
+    t.answers.step = { ok: true };
+    t.video.error = { code: 3 };
+    t.video.stuck = true;
+    await t.step(9000);
+    return { steps: steps(t) };
+  },
   async hevc(how) {
     const t = await playing({ adapt: { ...ADAPT, hevc: true } }, 1000);
     t.answers.step = { ok: true };
@@ -7133,7 +7142,7 @@ const ADAPTING = {
     return { steps: steps(t), asks: asks(t).map((a) => a.what), mended: t.video.calls.includes('pause') };
   },
   // `how`: 'media' (hls.js fatal media error), 'picked' (hand-picked, no picture), 'tick' (the tick sees
-  // the error before its event), 'down' (an errored video must not also step down). nohevc is refused.
+  // the error before its event), 'event' (the error event comes first). nohevc is refused.
   async hevcRefused(how) {
     if (how === 'media') {
       const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
@@ -7166,10 +7175,11 @@ const ADAPTING = {
     }
     if (how === 'picked') {
       const t = await playing({ quality: 'best', adapt: null, hevc: true }, 1000);
-      t.answers.step = { ok: true };
+      t.answers.step = [409, { ok: false }];
+      t.answers.ask = { ok: true };
       t.video.videoWidth = 0;
       await t.step(12000);
-      return { steps: steps(t) };
+      return { steps: steps(t), mended: t.video.calls.filter((c) => c === 'pause').length };
     }
     const t = await playing({ adapt: { ...ADAPT, hevc: true } }, 1000);
     t.answers.step = [409, { ok: false }];
