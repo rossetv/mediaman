@@ -76,7 +76,7 @@ _EXPIRED = {
     "message": "This import is no longer held here, so its keys are gone. Start it again.",
 }
 _NO_PLEX = {"code": "no_plex", "message": "Connect Plex first, in the Plex step."}
-_PLEX_PHASES = {"sync": "Reading your Plex libraries", "adopt": "Adding titles"}
+_PHASE_WORDS = {"sync": "Reading your Plex libraries", "adopt": "Adding titles"}
 
 
 class _Stopped(Exception):
@@ -102,10 +102,14 @@ class _Job:
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def note(self, phase: str, done: int, total: int) -> None:
-        """Progress from the migration: it may hold the write lock, so this only notes it."""
+        """Progress: the migration may hold the write lock, so this only notes it in memory.
+
+        Raising here once asked to stop ends the migration at its next step, and a Plex
+        adoption at its next library.
+        """
         if self.stop:
             raise _Stopped
-        self.phase, self.done, self.total = phase, done, total
+        self.phase, self.done, self.total = _PHASE_WORDS.get(phase, phase), done, total
 
     def ask_to_stop(self) -> None:
         with self.lock:
@@ -175,7 +179,7 @@ def _migration_error(exc: Exception) -> dict[str, Any]:
         return {"code": "missing_roots", "message": str(exc), "paths": list(exc.paths)}
     for cls, code in (
         (service.ArrUnreachable, "unreachable"),
-        (service.EngineOnError, "engine_on"),
+        (service.ArrAddressRefused, "bad_url"),
         (service.NoRoomForCopy, "no_room"),
         (service.SchemaTooOld, "schema"),
     ):
@@ -203,6 +207,7 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
 
     try:
         assert job.targets is not None
+        _sync_first(job, db_path, secret_key)
         job.summary = service.dry_run(db_path, secret_key, *job.targets, job.note)
         with job.lock:
             if job.stop:
@@ -235,6 +240,26 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
         _end(job)
 
 
+def _sync_first(job: _Job, db_path: str, secret_key: str) -> None:
+    """Sync the chosen Plex libraries if nothing of them is scanned yet, so the import can link
+    each to its folder; when Plex cannot be read, the import goes on without those links."""
+    from mediaman.domain.setup import adopt_run
+
+    conn = open_thread_connection(db_path)
+    try:
+        plex = build_plex_from_db(conn, secret_key)
+        if plex is not None:
+            adopt_run.ensure_scanned(conn, plex, job.note)
+    except _Stopped:
+        raise
+    except (
+        Exception
+    ) as exc:  # rationale: Plex's client raises many types; the import needs no Plex.
+        logger.warning("setup_import.sync_failed error=%s", type(exc).__name__)
+    finally:
+        conn.close()
+
+
 class _StoppableTmdb:
     """The TMDB client, refusing every call once the job is asked to stop.
 
@@ -255,9 +280,6 @@ def _run_plex(job: _Job, db_path: str, secret_key: str, ip: str) -> None:
     from mediaman.domain.engine.migrate.service import tmdb_client
     from mediaman.domain.setup import adopt_run
 
-    def note(phase: str, done: int, total: int) -> None:
-        job.phase, job.done, job.total = _PLEX_PHASES.get(phase, phase), done, total
-
     try:
         conn = open_thread_connection(db_path)
         try:
@@ -270,7 +292,7 @@ def _run_plex(job: _Job, db_path: str, secret_key: str, ip: str) -> None:
                 conn,
                 plex,
                 _StoppableTmdb(tmdb, job) if tmdb else None,  # type: ignore[arg-type]  # forwards
-                note,
+                job.note,
             )
             _mark(
                 conn,
@@ -541,7 +563,9 @@ def cancel_import(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Ask the import to stop: a waiting one lets go of its keys now, a running one at its next
-    step (a Plex adoption at its next title), keeping what it committed."""
+    step (a Plex adoption at its next title or library), keeping what it committed."""
+    if not _POLL_LIMITER.check(admin):
+        return respond_err("too_many_requests", status=429)
     job = _find(_session(session_token), admin, job_id[:64])
     if job is None:
         return _expired()

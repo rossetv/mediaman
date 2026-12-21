@@ -299,6 +299,61 @@ def test_an_unexpected_error_ends_the_job_with_a_fixed_message_and_no_key(
         assert SONARR_KEY not in where
 
 
+def test_an_apply_that_breaks_part_way_leaves_the_key_out_of_every_trace(
+    client_for, conn, tmp_path, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    (tmp_path / "tv").mkdir()
+
+    class BreakingSonarr(FakeSonarr):
+        breaking = False
+
+        def episodes(self, series_id):
+            if self.breaking:
+                raise RuntimeError(f"connection reset reading with {SONARR_KEY}")
+            return super().episodes(series_id)
+
+    sonarr = BreakingSonarr(tmp_path / "tv", 2)
+    _fake_readers(monkeypatch, sonarr)
+    client = client_for()
+    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    _until(_job(job_id), "ready")
+    sonarr.breaking = True
+
+    client.post(f"/api/setup/import/{job_id}/apply")
+    job = _until(_job(job_id), "failed")
+    resp = client.get(f"/api/setup/import/{job_id}")
+
+    assert resp.json()["error"]["code"] == "failed"
+    assert job.targets is None
+    audits = str([tuple(row) for row in conn.execute("SELECT * FROM audit_log")])
+    settings = str([tuple(row) for row in conn.execute("SELECT * FROM settings")])
+    for where in (resp.text, caplog.text, audits, settings):
+        assert SONARR_KEY not in where
+
+
+def test_an_import_syncs_plex_first_and_goes_on_when_plex_cannot_be_read(client_for, monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda conn, key: object())
+
+    def ensure_scanned(conn, plex, progress):
+        calls.append("sync")
+        progress("sync", 0, 1)
+        raise ConnectionError("Plex went away")
+
+    def dry_run(*args):
+        calls.append("dry run")
+        return {"series": 0}
+
+    monkeypatch.setattr(adopt_run, "ensure_scanned", ensure_scanned)
+    monkeypatch.setattr(service, "dry_run", dry_run)
+
+    job = _until(_job(_start_arr(client_for())), "ready")
+
+    assert calls == ["sync", "dry run"]
+    assert job.error is None
+
+
 @pytest.fixture
 def plex_set_up(monkeypatch):
     monkeypatch.setattr(setup_import, "build_plex_from_db", lambda conn, key: object())
@@ -387,3 +442,27 @@ def test_starting_empty_records_it_and_setup_moves_past_the_library_step(client_
     assert _setting(conn, "setup_source") == "empty"
     assert client.get("/setup").headers["location"] == "/setup/apps"
     assert client.get("/api/setup/state").json()["source"] == "empty"
+
+
+def test_cancel_stops_a_plex_adoption_with_no_tmdb_at_the_next_library(
+    client_for, conn, plex_set_up, tmp_path, monkeypatch
+):
+    started, release = threading.Event(), threading.Event()
+
+    class Plex:
+        def get_movie_items(self, library):
+            started.set()
+            release.wait(10)
+            return []
+
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda conn, key: Plex())
+    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path)}
+    client = client_for()
+    job_id = client.post("/api/setup/import/plex", json={"choices": [choice]}).json()["id"]
+    assert started.wait(5)
+
+    client.post(f"/api/setup/import/{job_id}/cancel")
+    release.set()
+
+    assert _until(_job(job_id), "failed").error["code"] == "cancelled"
+    assert _setting(conn, "setup_source") is None
