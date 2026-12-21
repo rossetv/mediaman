@@ -286,3 +286,63 @@ def test_a_restart_with_the_same_run_keeps_the_stall_free_wait_fresh_but_the_run
         {"play": 300},
     )
     assert what(out) == [("down", "1080p-5000"), ("up", "best")]
+
+
+def test_a_proven_step_still_steps_down_on_later_stalls() -> None:
+    out = go(
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 300},
+        {"start": adapt("1080p-5000")},
+        {"play": 130},
+        {"stall": 2},
+        {"play": 20},
+        {"stall": 2},
+    )
+    assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000"), ("down", "medium")]
+
+
+def _native_fill(rate: float, then: int = 400, *, step: str = "medium") -> list[dict]:
+    """Fill the buffer at `rate` x playback up to 30 s, then hold it full."""
+    return go(
+        {"start": adapt(step)},
+        {"restarted": True},
+        {"play": 1, "ahead": 0, "sample": True},
+        {"play": 60, "ahead": 0, "grow": rate - 1, "cap": 30, "sample": True},
+        {"play": then, "ahead": 30, "sample": True},
+    )
+
+
+def test_native_full_buffer_after_a_fast_fill_climbs() -> None:
+    # 4x fill of the 4000 kbps step is ~16000 kbps; the next step (5000) needs 7500
+    assert what(_native_fill(4)) == [("up", "1080p-5000")]
+
+
+def test_native_slow_fill_does_not_climb() -> None:
+    # 1.1x is ~4400 kbps: below 1.5 x 5000
+    assert _native_fill(1.1) == []
+
+
+def test_native_down_estimate_follows_a_speed_drop_within_the_window() -> None:
+    out = go(
+        {"start": adapt("best")},
+        {"restarted": True},
+        {"play": 1, "ahead": 0, "sample": True},
+        {"play": 60, "ahead": 0, "grow": 1, "cap": 30, "sample": True},
+        # the connection collapses: the buffer drains half a second per second (~4000 kbps in)
+        {"play": 14, "ahead": 30, "grow": -0.5, "cap": 30, "sample": True},
+        {"stall": 6, "ahead": 0},
+    )
+    assert (out[0]["what"], out[0]["to"]) == ("down", "720p-2000")
+    assert 3500 <= out[0]["kbps"] <= 4500
+
+
+def test_native_full_buffer_is_never_estimated_below_the_playing_step() -> None:
+    out = go(
+        {"start": adapt("medium")},
+        {"restarted": True},
+        {"play": 20, "ahead": 30, "sample": True},
+        {"stall": 6, "ahead": 1},
+    )
+    # steady 30 s buffer, no growth: the TV keeps up, so the estimate is the step's own rate
+    assert out[0]["kbps"] >= 4000

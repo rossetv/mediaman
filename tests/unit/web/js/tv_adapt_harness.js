@@ -1,7 +1,9 @@
 // Drives TV.adapt (tv/adapt.js) through a script of steps and prints every decision it makes.
 // Usage: node tv_adapt_harness.js '<json list of steps>'
 // Steps: {start: adapt|null}, {restarted: true}, {speed: kbps}, {buffer: ahead_s},
-//        {play: secs, ahead?, left?, seeking?}, {stall: ms, ahead?, seeking?}
+//        {play: secs, ahead?, left?, seeking?, sample?, grow?, cap?}, {stall: ms, ahead?, seeking?}
+// With sample, play also feeds buffer(ahead) each second; with grow, ahead starts at `ahead` and
+// gains `grow` seconds per second up to `cap`.
 // play and stall tick once a second (a stall does not advance the played time). Prints
 // [{at, what, to, kbps}...] with `at` the played seconds.
 'use strict';
@@ -28,7 +30,10 @@ for (const s of JSON.parse(process.argv[2])) {
   else if ('play' in s) {
     for (let i = 0; i < s.play; i += 1) {
       now += 1000; played += 1;
-      tick({ ahead_s: s.ahead === undefined ? 10 : s.ahead, left_s: s.left === undefined ? 5000 : s.left, seeking: !!s.seeking });
+      let ahead = s.ahead === undefined ? 10 : s.ahead;
+      if (s.grow) ahead = Math.min(s.cap, ahead + s.grow * (i + 1));
+      if (s.sample) A.buffer(ahead, now);
+      tick({ ahead_s: ahead, left_s: s.left === undefined ? 5000 : s.left, seeking: !!s.seeking });
     }
   } else if ('stall' in s) {
     for (let ms = 1000; ms <= s.stall * 1000; ms += 1000) {
