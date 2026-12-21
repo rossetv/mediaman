@@ -949,6 +949,40 @@ def test_starting_empty_while_another_session_s_import_runs_is_refused(
     _until(job, "ready")
 
 
+def test_starting_empty_writes_its_choice_without_holding_the_jobs_lock_and_refuses_a_racing_start(
+    client_for, monkeypatch
+):
+    inside, release = threading.Event(), threading.Event()
+    seen: dict[str, bool] = {}
+
+    def slow_write(*_a, **_k):
+        seen["locked"] = setup_import._jobs_lock.locked()
+        inside.set()
+        release.wait(10)
+
+    monkeypatch.setattr(setup_import, "_mark", slow_write)
+    first, other = client_for(), client_for("bea")
+    answer: dict[str, int] = {}
+    worker = threading.Thread(
+        target=lambda: answer.update(code=first.post("/api/setup/import/empty").status_code)
+    )
+    worker.start()
+    try:
+        assert inside.wait(5)
+        racing = [
+            other.post("/api/setup/import/empty"),
+            other.post("/api/setup/import/arr/dry-run", json=BODY),
+        ]
+    finally:
+        release.set()
+        worker.join(10)
+
+    assert seen["locked"] is False
+    assert [(r.status_code, r.json()["error"]) for r in racing] == [(409, "busy")] * 2
+    assert answer["code"] == 204
+    assert other.post("/api/setup/import/empty").status_code == 204
+
+
 def test_cancel_is_not_held_back_by_the_polling_limit(client_for, monkeypatch):
     started, release = _held_dry_run(monkeypatch)
     client = client_for()

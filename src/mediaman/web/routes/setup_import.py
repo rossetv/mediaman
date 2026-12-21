@@ -129,11 +129,14 @@ class _Job:
 
 _jobs: dict[str, _Job] = {}
 _jobs_lock = threading.Lock()
+#: Set, under ``_jobs_lock``, while "bring nothing in" is being written outside it: no start
+#: gets in meanwhile.
+_empty_reserved = False
 
 
 def _busy_now() -> bool:
-    """Whether a job is at work; hold ``_jobs_lock``."""
-    return any(job.state in ("running", "applying") for job in _jobs.values())
+    """Whether a job is at work, or the empty choice is being written; hold ``_jobs_lock``."""
+    return _empty_reserved or any(job.state in ("running", "applying") for job in _jobs.values())
 
 
 def _keep_locked(session: str, job: _Job) -> str | None:
@@ -582,8 +585,9 @@ def start_empty(
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
-    # Held while the choice is written, so no import, this session's or another's, starts
-    # or ends meanwhile and writes its own.
+    global _empty_reserved
+    # Reserved, not locked, while the choice is written: no import, this session's or another's,
+    # starts meanwhile and writes its own, and the slow write never holds up a poll.
     with _jobs_lock:
         if _busy_now():
             return _refusal("busy")
@@ -593,6 +597,8 @@ def start_empty(
         job = _jobs.get(_session(session_token))
         if job is not None and job.username == admin:
             job.ask_to_stop()
+        _empty_reserved = True
+    try:
         _mark(
             get_db(),
             request.app.state.config.secret_key,
@@ -604,6 +610,9 @@ def start_empty(
                 "detail": {"keys": [SOURCE_KEY], "via": "setup_import"},
             },
         )
+    finally:
+        with _jobs_lock:
+            _empty_reserved = False
     return Response(status_code=204)
 
 
