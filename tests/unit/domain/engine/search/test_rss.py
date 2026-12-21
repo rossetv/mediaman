@@ -529,6 +529,33 @@ def test_a_post_dated_in_the_future_is_not_read_again_before_its_date(world):
     assert len(world.grabs()) == 1
 
 
+def test_a_future_post_stays_covered_while_the_cursor_moves_past_other_posts():
+    future = _item(E01, 0, guid="future", ago=-timedelta(hours=2))
+    cursor = rss._advance(None, [future], NOW)
+    for minutes in (10, 20, 30):
+        now = NOW + timedelta(minutes=minutes)
+        other = replace(_item(E02, 0, guid=f"o{minutes}"), pubdate=now)
+        assert not cursor.covers(other)
+        assert cursor.covers(future)
+        cursor = rss._advance(cursor, [other], now)
+    assert cursor.covers(future)
+    # Once its date has passed the cursor is past it, and it is no longer kept by id.
+    later = NOW + timedelta(hours=3)
+    cursor = rss._advance(cursor, [replace(_item(E02, 0, guid="late"), pubdate=later)], later)
+    assert "future" not in cursor.posts and cursor.covers(future)
+
+
+def test_a_cursor_keeps_at_most_a_set_number_of_posts_dated_soonest_first():
+    now = NOW
+    items = [
+        replace(_item("x", 0, guid=f"g{n}"), pubdate=now + timedelta(minutes=n + 1))
+        for n in range(rss.MAX_KEPT_POSTS + 5)
+    ]
+    cursor = rss._advance(None, items, now)
+    assert len(cursor.posts) == rss.MAX_KEPT_POSTS
+    assert "g0" in cursor.posts and f"g{rss.MAX_KEPT_POSTS + 4}" not in cursor.posts
+
+
 def test_a_full_waiting_list_stops_the_grabs_of_a_title(world):
     class _Full(Grabber):
         tried: list[str] = []
