@@ -131,6 +131,8 @@ def _download_card(q: QueueItem) -> DownloadItem:
         attention=q.attention,
     )
     if state == "needs_attention":
+        # The hint build_item gives sends an admin to Radarr or Sonarr; the engine's is a retry.
+        item["attention_hint"] = ""
         item["stopped"] = TRY_ANOTHER
     return _with_id(item, q.key)
 

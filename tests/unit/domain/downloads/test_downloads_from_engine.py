@@ -245,6 +245,7 @@ def test_on_try_again_has_the_engine_fetch_another_copy_of_one_that_needs_a_pers
     fake.hold(ref, "the download is broken")
     card = _card(build_downloads_response(conn, KEY), FILM)
     assert card["state"] == "needs_attention" and card["stopped"] == TRY_ANOTHER
+    assert card["attention_hint"] == ""
 
     assert jobs.retry_item(conn, card) == ref
 
