@@ -1,0 +1,489 @@
+"""Copy Sonarr's series and Radarr's movies, with their numbering and files, into the engine.
+
+Each title goes in whole or not at all: a series with half its files would look like it
+lacks the rest and fetch them again. A title the id map already holds is left alone, so
+running this twice adds nothing. A series keeps Sonarr's numbering as it is (frozen),
+scene numbers and specials included.
+"""
+
+from __future__ import annotations
+
+import json
+import posixpath
+import sqlite3
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from functools import partial
+from typing import Any, Protocol
+
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbMetadataClient
+from mediaman.domain.engine.migrate import id_map
+from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.release.language import UNKNOWN as UNKNOWN_LANGUAGE
+from mediaman.domain.engine.release.language import parse_languages
+from mediaman.domain.engine.release.quality_parse import parse_quality
+from mediaman.platform.db import write_transaction
+from mediaman.shared.time import parse_iso_utc
+
+
+class Report(Protocol):
+    def adopted(self, kind: str, count: int = 1) -> None: ...
+    def skipped(self, kind: str, count: int = 1) -> None: ...
+    def unresolved(self, kind: str, line: str) -> None: ...
+
+
+class _Unresolved(Exception):
+    """A title that cannot be adopted as the arr holds it; the text says why."""
+
+
+_QUALITIES: dict[str, q.Quality] = {
+    v.name.casefold(): v for v in vars(q).values() if isinstance(v, q.Quality)
+}
+# Sonarr names its remuxes after the source; Radarr, and the engine, after the remux.
+_QUALITIES["bluray-1080p remux"] = q.REMUX_1080P
+_QUALITIES["bluray-2160p remux"] = q.REMUX_2160P
+
+_HDR_TYPES = frozenset({"hdr", "hdr10", "hdr10plus", "hlg", "pq"})
+
+
+def adopt_titles(
+    conn: sqlite3.Connection,
+    data: Mapping[str, Any],
+    report: Report,
+    now: str,
+    *,
+    tmdb: TmdbMetadataClient | None = None,
+) -> None:
+    """Adopt every Sonarr series and Radarr movie in *data* (raw v3 JSON) into the engine.
+
+    *tmdb*, when given, finds the TMDB id of a series Sonarr holds none for; without it
+    such a series is reported and left out. Joins the caller's transaction, never commits.
+    """
+    episodes = data.get("sonarr_episodes") or {}
+    files = data.get("sonarr_episodefiles") or {}
+    for series in data.get("sonarr_series") or []:
+        arr_id = series.get("id")
+        _adopt_one(
+            conn,
+            report,
+            "sonarr",
+            "series",
+            series,
+            partial(
+                _adopt_series,
+                conn,
+                series,
+                episodes.get(arr_id) or [],
+                files.get(arr_id) or [],
+                now,
+                tmdb,
+            ),
+        )
+    movie_files: dict[int, dict[str, Any]] = {}
+    for f in data.get("radarr_moviefiles") or []:
+        if _positive(f.get("movieId")):
+            movie_files[f["movieId"]] = f
+    for movie in data.get("radarr_movies") or []:
+        movie_file = movie_files.get(movie.get("id")) or movie.get("movieFile")
+        _adopt_one(
+            conn,
+            report,
+            "radarr",
+            "movie",
+            movie,
+            partial(_adopt_movie, conn, movie, movie_file, now),
+        )
+
+
+def _adopt_one(
+    conn: sqlite3.Connection,
+    report: Report,
+    service: str,
+    kind: str,
+    record: Mapping[str, Any],
+    adopt: Callable[[Report], None],
+) -> None:
+    arr_id = _positive(record.get("id"))
+    name = _name(record)
+    if arr_id is None:
+        report.unresolved(kind, f"{name}: the {service} record has no id")
+        return
+    if id_map.engine_id(conn, service, kind, arr_id) is not None:
+        report.skipped(kind)
+        return
+    held = _Held()
+    try:
+        with _atomic(conn):
+            adopt(held)
+    except _Unresolved as exc:
+        report.unresolved(kind, f"{name}: {exc}")
+    except (ValueError, LookupError, sqlite3.IntegrityError) as exc:
+        report.unresolved(kind, f"{name}: refused by the library ({exc})")
+    else:
+        held.pass_on(report)
+
+
+class _Held:
+    """What one title reports, passed on only once the title is kept."""
+
+    def __init__(self) -> None:
+        self._calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    def adopted(self, kind: str, count: int = 1) -> None:
+        self._calls.append(("adopted", (kind, count)))
+
+    def skipped(self, kind: str, count: int = 1) -> None:
+        self._calls.append(("skipped", (kind, count)))
+
+    def unresolved(self, kind: str, line: str) -> None:
+        self._calls.append(("unresolved", (kind, line)))
+
+    def pass_on(self, report: Report) -> None:
+        for method, args in self._calls:
+            getattr(report, method)(*args)
+
+
+@contextmanager
+def _atomic(conn: sqlite3.Connection) -> Iterator[None]:
+    """Everything in the block is kept, or none of it, inside the caller's transaction too."""
+    with write_transaction(conn):
+        conn.execute("SAVEPOINT adopt_title")
+        try:
+            yield
+        except BaseException:
+            conn.execute("ROLLBACK TO adopt_title")
+            conn.execute("RELEASE adopt_title")
+            raise
+        conn.execute("RELEASE adopt_title")
+
+
+# --- Series --------------------------------------------------------------
+
+
+def _adopt_series(
+    conn: sqlite3.Connection,
+    series: Mapping[str, Any],
+    episodes: list[dict[str, Any]],
+    files: list[dict[str, Any]],
+    now: str,
+    tmdb: TmdbMetadataClient | None,
+    report: Report,
+) -> None:
+    tmdb_id = _series_tmdb_id(series, tmdb)
+    root_id, relative = _location(conn, "series", series)
+    taken = conn.execute("SELECT id FROM engine_series WHERE tmdb_id = ?", (tmdb_id,)).fetchone()
+    if taken is not None:
+        raise _Unresolved(
+            f"TMDB id {tmdb_id} is already another series in the engine;"
+            " its episodes and files were not copied"
+        )
+    monitor_new = "none" if series.get("monitorNewItems") == "none" else "all"
+    series_id = store.add_series(
+        conn,
+        tmdb_id=tmdb_id,
+        title=_text(series.get("title")) or f"TMDB {tmdb_id}",
+        now=_time(series.get("added")) or now,
+        series_type="anime" if series.get("seriesType") == "anime" else "standard",
+        monitor_new=monitor_new,
+        numbering_source="frozen",
+        **_without_none(
+            tvdb_id=_positive(series.get("tvdbId")),
+            imdb_id=_text(series.get("imdbId")),
+            tvmaze_id=_positive(series.get("tvMazeId")),
+            sort_title=_text(series.get("sortTitle")),
+            year=_positive(series.get("year")),
+            original_language=_language_code(series.get("originalLanguage")),
+            status=_text(series.get("status")),
+            runtime_minutes=_positive(series.get("runtime")),
+            monitored=int(bool(series.get("monitored"))),
+            root_folder_id=root_id,
+            path=relative,
+        ),
+    )
+    id_map.record(conn, "sonarr", "series", series["id"], series_id)
+    report.adopted("series")
+    for alt in series.get("alternateTitles") or []:
+        # A scene title is named with the scene season, as XEM's aliases are.
+        season = _number(alt.get("sceneSeasonNumber"))
+        _alias(
+            conn,
+            "series",
+            series_id,
+            alt.get("title"),
+            season if season is not None else _number(alt.get("seasonNumber")),
+        )
+
+    seasons = {
+        n: bool(s.get("monitored"))
+        for s in series.get("seasons") or []
+        if (n := _number(s.get("seasonNumber"))) is not None
+    }
+    for ep in episodes:
+        n = _number(ep.get("seasonNumber"))
+        if n is not None and n not in seasons:
+            # A season Sonarr does not list is wanted only as its episodes are; specials never.
+            seasons[n] = n != 0 and bool(series.get("monitored"))
+    for number, monitored in sorted(seasons.items()):
+        store.add_season(conn, series_id, number, monitored)
+
+    by_file: dict[int, list[int]] = {}
+    for ep in episodes:
+        engine_episode = _adopt_episode(conn, series_id, ep)
+        if engine_episode is None:
+            report.unresolved("episode", f"{_name(series)}: an episode has no season or number")
+            continue
+        report.adopted("episode")
+        if (file_id := _positive(ep.get("episodeFileId"))) is not None:
+            by_file.setdefault(file_id, []).append(engine_episode)
+
+    listed: set[int] = set()
+    for f in files:
+        file_id = _positive(f.get("id"))
+        if file_id is None:
+            continue
+        listed.add(file_id)
+        held = by_file.get(file_id)
+        if not held:
+            report.unresolved(
+                "episodefile", f"{_name(series)}: {f.get('relativePath')} has no episode"
+            )
+            continue
+        fields = _file_fields(report, f, "tv")
+        engine_file = store.add_episode_file(
+            conn,
+            held,
+            _text(f.get("relativePath")) or "",
+            _time(f.get("dateAdded")) or now,
+            **fields,
+        )
+        id_map.record(conn, "sonarr", "episodefile", file_id, engine_file)
+        report.adopted("episodefile")
+    for file_id in by_file.keys() - listed:
+        report.unresolved(
+            "episodefile", f"{_name(series)}: file {file_id} is named by an episode but not listed"
+        )
+
+
+def _series_tmdb_id(series: Mapping[str, Any], tmdb: TmdbMetadataClient | None) -> int:
+    found = _positive(series.get("tmdbId"))
+    if found is not None:
+        return found
+    tvdb_id = _positive(series.get("tvdbId"))
+    if tvdb_id is None:
+        raise _Unresolved("no TMDB id and no TVDB id to find one by")
+    if tmdb is None:
+        raise _Unresolved(f"no TMDB id, and no TMDB key to find one by TVDB id {tvdb_id}")
+    try:
+        found = tmdb.find_by_tvdb(tvdb_id).series_tmdb_id
+    except TmdbError as exc:
+        raise _Unresolved(f"no TMDB id; looking up TVDB id {tvdb_id} failed ({exc})") from None
+    if found is None:
+        raise _Unresolved(f"no TMDB id, and TMDB has no series for TVDB id {tvdb_id}")
+    return found
+
+
+def _adopt_episode(conn: sqlite3.Connection, series_id: int, ep: Mapping[str, Any]) -> int | None:
+    season = _number(ep.get("seasonNumber"))
+    number = _number(ep.get("episodeNumber"))
+    if season is None or number is None:
+        return None
+    engine_episode = store.add_episode(
+        conn,
+        series_id,
+        season,
+        number,
+        monitored=int(bool(ep.get("monitored"))),
+        **_without_none(
+            absolute_number=_positive(ep.get("absoluteEpisodeNumber")),
+            scene_season=_number(ep.get("sceneSeasonNumber")),
+            scene_episode=_number(ep.get("sceneEpisodeNumber")),
+            scene_absolute=_positive(ep.get("sceneAbsoluteEpisodeNumber")),
+            tvdb_episode_id=_positive(ep.get("tvdbId")),
+            title=_text(ep.get("title")),
+            air_date_utc=_time(ep.get("airDateUtc")) or _text(ep.get("airDate")),
+            runtime_minutes=_positive(ep.get("runtime")),
+        ),
+    )
+    if (arr_id := _positive(ep.get("id"))) is not None:
+        id_map.record(conn, "sonarr", "episode", arr_id, engine_episode)
+    return engine_episode
+
+
+# --- Movies --------------------------------------------------------------
+
+
+def _adopt_movie(
+    conn: sqlite3.Connection,
+    movie: Mapping[str, Any],
+    movie_file: Mapping[str, Any] | None,
+    now: str,
+    report: Report,
+) -> None:
+    tmdb_id = _positive(movie.get("tmdbId"))
+    if tmdb_id is None:
+        raise _Unresolved("no TMDB id")
+    root_id, relative = _location(conn, "movie", movie)
+    if conn.execute("SELECT 1 FROM engine_movies WHERE tmdb_id = ?", (tmdb_id,)).fetchone():
+        raise _Unresolved(
+            f"TMDB id {tmdb_id} is already another movie in the engine; its file was not copied"
+        )
+    movie_id = store.add_movie(
+        conn,
+        tmdb_id=tmdb_id,
+        title=_text(movie.get("title")) or f"TMDB {tmdb_id}",
+        now=_time(movie.get("added")) or now,
+        **_without_none(
+            imdb_id=_text(movie.get("imdbId")),
+            sort_title=_text(movie.get("sortTitle")),
+            year=_positive(movie.get("year")),
+            original_language=_language_code(movie.get("originalLanguage")),
+            runtime_minutes=_positive(movie.get("runtime")),
+            monitored=int(bool(movie.get("monitored"))),
+            root_folder_id=root_id,
+            path=relative,
+        ),
+    )
+    id_map.record(conn, "radarr", "movie", movie["id"], movie_id)
+    report.adopted("movie")
+    for alt in movie.get("alternateTitles") or []:
+        _alias(conn, "movie", movie_id, alt.get("title"), None)
+    if movie_file is None:
+        return
+    fields = _file_fields(report, movie_file, "movie")
+    engine_file = store.add_movie_file(
+        conn,
+        movie_id,
+        _text(movie_file.get("relativePath")) or "",
+        _time(movie_file.get("dateAdded")) or now,
+        **fields,
+    )
+    if (arr_id := _positive(movie_file.get("id"))) is not None:
+        id_map.record(conn, "radarr", "moviefile", arr_id, engine_file)
+    report.adopted("moviefile")
+
+
+# --- Shared --------------------------------------------------------------
+
+
+def _location(conn: sqlite3.Connection, kind: str, title: Mapping[str, Any]) -> tuple[int, str]:
+    """The engine root folder the title's path lies in, and the path relative to it."""
+    path = _text(title.get("path"))
+    if path is None:
+        raise _Unresolved("no path")
+    path = posixpath.normpath(path)
+    kinds = ("tv", "anime") if kind == "series" else ("movie",)
+    # Root folders never overlap, so at most one holds the path.
+    for row in conn.execute(
+        f"SELECT id, path FROM engine_root_folders WHERE kind IN ({', '.join('?' * len(kinds))})",
+        kinds,
+    ):
+        root = row["path"].rstrip("/")
+        if path.startswith(root + "/"):
+            return row["id"], path[len(root) + 1 :]
+    raise _Unresolved(f"no engine root folder holds {path}; adopt the root folders first")
+
+
+def _alias(
+    conn: sqlite3.Connection, kind: str, title_id: int, alias: object, season: int | None
+) -> None:
+    text = _text(alias)
+    if text is not None and store.normalise_alias(text):
+        store.add_alias(conn, kind, title_id, text, "migrated", season)
+
+
+def _file_fields(report: Report, f: Mapping[str, Any], kind: q.Kind) -> dict[str, Any]:
+    """The store's columns for an arr file: size, quality, revision, languages, HDR."""
+    wrapper = f.get("quality") or {}
+    arr_name = _text((wrapper.get("quality") or {}).get("name")) or ""
+    scene_name = _text(f.get("sceneName"))
+    named = scene_name or posixpath.basename(_text(f.get("relativePath")) or "")
+    parsed = parse_quality(named, kind)
+    quality = _QUALITIES.get(arr_name.casefold())
+    if quality is None or quality == q.UNKNOWN:
+        quality = parsed.quality
+        if quality == q.UNKNOWN:
+            report.unresolved(
+                "quality", f"{f.get('relativePath')}: {arr_name or 'no quality'} kept as unknown"
+            )
+    revision = wrapper.get("revision") or {}
+    dolby_vision, hdr = _dynamic_range(f.get("mediaInfo"), parsed.dolby_vision, parsed.hdr)
+    size = f.get("size")
+    return {
+        "size_bytes": size if isinstance(size, int) and size >= 0 else 0,
+        "quality_source": quality.source.name.lower(),
+        "quality_resolution": quality.resolution,
+        "quality_modifier": quality.modifier.name.lower(),
+        "quality_name": quality.name,
+        "quality_known": int(quality != q.UNKNOWN),
+        "revision_version": _positive(revision.get("version")) or 1,
+        "revision_real": int((_number(revision.get("real")) or 0) > 0),
+        "dolby_vision": int(dolby_vision),
+        "hdr": int(hdr),
+        "languages": json.dumps(_languages(f)),
+        "release_group": _text(f.get("releaseGroup")),
+        "release_title": scene_name,
+    }
+
+
+def _dynamic_range(media_info: object, dolby_vision: bool, hdr: bool) -> tuple[bool, bool]:
+    """Dolby Vision and HDR as the arr's media info read them, else as the name says."""
+    if not isinstance(media_info, Mapping):
+        return dolby_vision, hdr
+    kind = _text(media_info.get("videoDynamicRangeType"))
+    if kind is not None:
+        words = {w.casefold() for w in kind.split()}
+        return "dv" in words, bool(words & _HDR_TYPES)
+    if "videoDynamicRange" in media_info:
+        return dolby_vision, _text(media_info.get("videoDynamicRange")) == "HDR"
+    return dolby_vision, hdr
+
+
+def _languages(f: Mapping[str, Any]) -> list[str]:
+    """The engine's codes for the file's languages (Sonarr v3 gives one, later both apps a list)."""
+    entries = f.get("languages")
+    if not isinstance(entries, list):
+        entries = [f.get("language")]
+    found: list[str] = []
+    for entry in entries:
+        code = _language_code(entry)
+        if code is not None and code not in found:
+            found.append(code)
+    return found or [UNKNOWN_LANGUAGE]
+
+
+def _language_code(entry: object) -> str | None:
+    name = _text(entry.get("name")) if isinstance(entry, Mapping) else None
+    if name is None:
+        return None
+    codes = [c for c in parse_languages(name) if c != UNKNOWN_LANGUAGE]
+    return codes[0] if len(codes) == 1 else None
+
+
+def _name(record: Mapping[str, Any]) -> str:
+    title = _text(record.get("title")) or "untitled"
+    year = _positive(record.get("year"))
+    return f"{title} ({year})" if year else title
+
+
+def _time(value: object) -> str | None:
+    parsed = parse_iso_utc(value) if isinstance(value, str) else None
+    return parsed.isoformat() if parsed else None
+
+
+def _text(value: object) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def _number(value: object) -> int | None:
+    """A season or episode number: zero counts."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _positive(value: object) -> int | None:
+    number = _number(value)
+    return number if number else None
+
+
+def _without_none(**fields: Any) -> dict[str, Any]:
+    return {k: v for k, v in fields.items() if v is not None}

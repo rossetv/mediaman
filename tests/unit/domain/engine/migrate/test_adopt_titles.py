@@ -1,0 +1,329 @@
+"""Adopting Sonarr's series and Radarr's movies into the engine library, from invented arr JSON."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbError
+from mediaman.domain.engine.migrate import id_map
+from mediaman.domain.engine.migrate.adopt_titles import adopt_titles
+
+NOW = "2026-03-01T12:00:00+00:00"
+
+
+class FakeReport:
+    def __init__(self) -> None:
+        self.counts: dict[tuple[str, str], int] = {}
+        self.lines: list[str] = []
+
+    def adopted(self, kind: str, count: int = 1) -> None:
+        self.counts[kind, "adopted"] = self.counts.get((kind, "adopted"), 0) + count
+
+    def skipped(self, kind: str, count: int = 1) -> None:
+        self.counts[kind, "skipped"] = self.counts.get((kind, "skipped"), 0) + count
+
+    def unresolved(self, kind: str, line: str) -> None:
+        self.lines.append(f"{kind}: {line}")
+
+
+class FakeTmdb:
+    def __init__(self, found: int | None = None, fail: bool = False) -> None:
+        self.found, self.fail = found, fail
+
+    def find_by_tvdb(self, tvdb_id: int) -> FindResult:
+        if self.fail:
+            raise TmdbError("TMDB could not be reached")
+        return FindResult(series_tmdb_id=self.found)
+
+
+def _series(**over):
+    return {
+        "id": 11,
+        "title": "Harbour Lights",
+        "year": 2019,
+        "tvdbId": 70001,
+        "tmdbId": 80001,
+        "imdbId": "tt0000001",
+        "seriesType": "anime",
+        "status": "continuing",
+        "monitored": True,
+        "path": "/media/anime/Harbour Lights (2019)",
+        "rootFolderPath": "/media/anime/",
+        "seasons": [
+            {"seasonNumber": 0, "monitored": False},
+            {"seasonNumber": 1, "monitored": True},
+        ],
+        "alternateTitles": [{"title": "Minato no Akari", "sceneSeasonNumber": -1}],
+        "added": "2020-01-02T03:04:05Z",
+        **over,
+    }
+
+
+def _episodes():
+    return [
+        {
+            "id": 101, "seasonNumber": 1, "episodeNumber": 1, "absoluteEpisodeNumber": 1,
+            "sceneSeasonNumber": 2, "sceneEpisodeNumber": 5, "sceneAbsoluteEpisodeNumber": 14,
+            "tvdbId": 90001, "title": "Arrival", "airDateUtc": "2019-04-06T15:30:00Z",
+            "monitored": True, "episodeFileId": 501,
+        },
+        {
+            "id": 102, "seasonNumber": 1, "episodeNumber": 2, "absoluteEpisodeNumber": 2,
+            "tvdbId": 90002, "title": "Departure", "airDateUtc": "2019-04-13T15:30:00Z",
+            "monitored": True, "episodeFileId": 501,
+        },
+        {
+            "id": 103, "seasonNumber": 0, "episodeNumber": 1, "tvdbId": 90003,
+            "title": "Recap", "monitored": False, "episodeFileId": 0,
+        },
+    ]  # fmt: skip
+
+
+def _episode_file(**over):
+    return {
+        "id": 501,
+        "relativePath": "Season 01/Harbour Lights - S01E01-E02.mkv",
+        "size": 2_000_000_000,
+        "dateAdded": "2021-05-06T07:08:09Z",
+        "sceneName": None,
+        "releaseGroup": "GRP",
+        "languages": [{"id": 8, "name": "Japanese"}, {"id": 1, "name": "English"}],
+        "quality": {
+            "quality": {"id": 7, "name": "Bluray-1080p Remux"},
+            "revision": {"version": 2, "real": 1, "isRepack": True},
+        },
+        "mediaInfo": {"videoDynamicRangeType": "DV HDR10"},
+        **over,
+    }
+
+
+def _movie(**over):
+    return {
+        "id": 21,
+        "title": "Quiet Orchard",
+        "year": 2018,
+        "tmdbId": 60001,
+        "monitored": True,
+        "path": "/media/movies/Quiet Orchard (2018)",
+        "alternateTitles": [{"title": "Le Verger Calme"}],
+        **over,
+    }
+
+
+def _movie_file(**over):
+    return {
+        "id": 601,
+        "movieId": 21,
+        "relativePath": "Quiet Orchard (2018).mkv",
+        "size": 8_000_000_000,
+        "dateAdded": "2022-02-03T04:05:06Z",
+        "language": {"id": 2, "name": "French"},
+        "quality": {"quality": {"name": "Remux-2160p"}, "revision": {"version": 1, "real": 0}},
+        **over,
+    }
+
+
+def _data(series=None, episodes=None, files=None, movies=(), movie_files=()):
+    series = [_series()] if series is None else series
+    return {
+        "sonarr_series": series,
+        "sonarr_episodes": {11: _episodes() if episodes is None else episodes},
+        "sonarr_episodefiles": {11: [_episode_file()] if files is None else files},
+        "radarr_movies": list(movies),
+        "radarr_moviefiles": list(movie_files),
+    }
+
+
+@pytest.fixture
+def roots(conn):
+    store.add_root_folder(conn, "anime", "/media/anime", NOW)
+    store.add_root_folder(conn, "movie", "/media/movies", NOW)
+    conn.commit()
+
+
+def _only_series(conn):
+    rows = conn.execute("SELECT * FROM engine_series").fetchall()
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_a_series_keeps_sonarr_numbering_scene_numbers_and_specials_unwanted(conn, roots):
+    report = FakeReport()
+    adopt_titles(conn, _data(), report, NOW)
+
+    series = _only_series(conn)
+    assert (series["tmdb_id"], series["tvdb_id"], series["series_type"]) == (80001, 70001, "anime")
+    assert series["numbering_source"] == "frozen"
+    assert store.get_title_path(conn, "series", series["id"]) == (
+        "/media/anime/Harbour Lights (2019)"
+    )
+    seasons = {s["season_number"]: s["monitored"] for s in store.get_seasons(conn, series["id"])}
+    assert seasons == {0: 0, 1: 1}
+    eps = {
+        (e["season_number"], e["episode_number"]): e
+        for e in store.list_episodes(conn, series["id"])
+    }
+    first = eps[1, 1]
+    assert (first["scene_season"], first["scene_episode"], first["scene_absolute"]) == (2, 5, 14)
+    assert (first["absolute_number"], first["tvdb_episode_id"]) == (1, 90001)
+    assert first["air_date_utc"] == "2019-04-06T15:30:00+00:00"
+    assert eps[0, 1]["monitored"] == 0 and eps[0, 1]["file_id"] is None
+    aliases = conn.execute(
+        "SELECT alias, season_number, source FROM engine_title_aliases"
+    ).fetchall()
+    assert [tuple(a) for a in aliases] == [("Minato no Akari", None, "migrated")]
+    assert id_map.engine_id(conn, "sonarr", "series", 11) == series["id"]
+    assert id_map.engine_id(conn, "sonarr", "episode", 101) == first["id"]
+    assert report.counts == {
+        ("series", "adopted"): 1,
+        ("episode", "adopted"): 3,
+        ("episodefile", "adopted"): 1,
+    }
+
+
+def test_a_multi_episode_file_is_linked_to_each_episode_with_its_quality(conn, roots):
+    adopt_titles(conn, _data(), FakeReport(), NOW)
+
+    series = _only_series(conn)
+    eps = {
+        (e["season_number"], e["episode_number"]): e
+        for e in store.list_episodes(conn, series["id"])
+    }
+    assert eps[1, 1]["file_id"] == eps[1, 2]["file_id"] is not None
+    f = store.get_episode_file(conn, eps[1, 1]["file_id"])
+    assert f["relative_path"] == "Season 01/Harbour Lights - S01E01-E02.mkv"
+    assert (f["quality_name"], f["quality_source"], f["quality_modifier"]) == (
+        "Remux-1080p", "bluray", "remux"
+    )  # fmt: skip
+    assert (f["quality_known"], f["revision_version"], f["revision_real"]) == (1, 2, 1)
+    assert (f["dolby_vision"], f["hdr"]) == (1, 1)
+    assert json.loads(f["languages"]) == ["ja", "en"]
+    assert (f["size_bytes"], f["release_group"]) == (2_000_000_000, "GRP")
+    assert f["added_at"] == "2021-05-06T07:08:09+00:00"
+    assert id_map.engine_id(conn, "sonarr", "episodefile", 501) == f["id"]
+
+
+def test_a_quality_name_the_ladder_lacks_is_read_from_the_file_name(conn, roots):
+    files = [
+        _episode_file(
+            sceneName="Harbour.Lights.S01E01E02.1080p.BluRay.Remux-GRP",
+            quality={"quality": {"name": "Bluray-1080p Something"}},
+        )
+    ]
+    adopt_titles(conn, _data(files=files), FakeReport(), NOW)
+
+    f = conn.execute("SELECT * FROM engine_episode_files").fetchone()
+    assert f["quality_name"] == "Remux-1080p" and f["quality_known"] == 1
+
+
+def test_a_quality_nothing_can_read_is_kept_unknown_and_reported(conn, roots):
+    files = [
+        _episode_file(
+            sceneName=None,
+            relativePath="Season 01/episode.mkv",
+            quality={"quality": {"name": "Unknown"}},
+        )
+    ]
+    report = FakeReport()
+    adopt_titles(conn, _data(files=files), report, NOW)
+
+    f = conn.execute("SELECT * FROM engine_episode_files").fetchone()
+    assert f["quality_known"] == 0
+    assert any(line.startswith("quality:") for line in report.lines)
+
+
+def test_running_twice_adds_nothing_and_counts_the_titles_as_skipped(conn, roots):
+    data = _data(movies=[_movie()], movie_files=[_movie_file()])
+    adopt_titles(conn, data, FakeReport(), NOW)
+    report = FakeReport()
+    adopt_titles(conn, data, report, NOW)
+
+    counts = {
+        t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+        for t in ("engine_series", "engine_episodes", "engine_episode_files", "engine_movies",
+                  "engine_movie_files", "engine_title_aliases", "arr_id_map")
+    }  # fmt: skip
+    assert counts == {
+        "engine_series": 1, "engine_episodes": 3, "engine_episode_files": 1, "engine_movies": 1,
+        "engine_movie_files": 1, "engine_title_aliases": 2, "arr_id_map": 7,
+    }  # fmt: skip
+    assert report.counts == {("series", "skipped"): 1, ("movie", "skipped"): 1}
+    assert report.lines == []
+
+
+def test_a_series_without_a_tmdb_id_and_no_key_is_reported_not_invented(conn, roots):
+    report = FakeReport()
+    adopt_titles(conn, _data(series=[_series(tmdbId=0)]), report, NOW)
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert len(report.lines) == 1 and "TMDB" in report.lines[0]
+
+
+def test_a_series_without_a_tmdb_id_takes_the_one_found_by_its_tvdb_id(conn, roots):
+    adopt_titles(
+        conn, _data(series=[_series(tmdbId=None)]), FakeReport(), NOW, tmdb=FakeTmdb(80555)
+    )
+
+    assert _only_series(conn)["tmdb_id"] == 80555
+
+
+@pytest.mark.parametrize("tmdb", [FakeTmdb(None), FakeTmdb(fail=True)])
+def test_a_series_tmdb_cannot_find_is_reported(conn, roots, tmdb):
+    report = FakeReport()
+    adopt_titles(conn, _data(series=[_series(tmdbId=None)]), report, NOW, tmdb=tmdb)
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert len(report.lines) == 1
+
+
+def test_a_series_outside_every_engine_root_folder_is_reported(conn, roots):
+    report = FakeReport()
+    adopt_titles(conn, _data(series=[_series(path="/elsewhere/Harbour Lights")]), report, NOW)
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert len(report.lines) == 1 and "root folder" in report.lines[0]
+
+
+def test_a_title_the_library_refuses_leaves_nothing_and_the_next_still_lands(conn, roots):
+    bad_file = _episode_file(relativePath="../outside.mkv")
+    report = FakeReport()
+    conn.execute("BEGIN")  # the command runs every adopter in one transaction
+    adopt_titles(
+        conn, _data(files=[bad_file], movies=[_movie()], movie_files=[_movie_file()]), report, NOW
+    )
+
+    for table in ("engine_series", "engine_episodes", "engine_episode_files", "engine_seasons"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
+    assert id_map.engine_id(conn, "sonarr", "series", 11) is None
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
+    assert len(report.lines) == 1 and report.lines[0].startswith("series:")
+    assert report.counts == {("movie", "adopted"): 1, ("moviefile", "adopted"): 1}
+
+
+def test_a_movie_comes_with_its_file_and_alternate_titles(conn, roots):
+    adopt_titles(
+        conn, _data(series=[], movies=[_movie()], movie_files=[_movie_file()]), FakeReport(), NOW
+    )
+
+    movie = conn.execute("SELECT * FROM engine_movies").fetchone()
+    assert store.get_title_path(conn, "movie", movie["id"]) == "/media/movies/Quiet Orchard (2018)"
+    f = store.get_movie_file(conn, movie["file_id"])
+    assert (f["quality_name"], f["revision_real"]) == ("Remux-2160p", 0)
+    assert json.loads(f["languages"]) == ["fr"]
+    assert f["added_at"] == "2022-02-03T04:05:06+00:00"
+    alias = conn.execute("SELECT alias, source FROM engine_title_aliases").fetchone()
+    assert tuple(alias) == ("Le Verger Calme", "migrated")
+    assert id_map.engine_id(conn, "radarr", "moviefile", 601) == f["id"]
+
+
+def test_nothing_is_committed_inside_the_callers_transaction(conn, roots):
+    conn.execute("BEGIN")
+    adopt_titles(conn, _data(movies=[_movie()], movie_files=[_movie_file()]), FakeReport(), NOW)
+    assert conn.in_transaction
+    conn.rollback()
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM arr_id_map").fetchone()[0] == 0

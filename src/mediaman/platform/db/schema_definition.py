@@ -993,6 +993,18 @@ CREATE TABLE IF NOT EXISTS arr_partial_stopped (
     stopped_at TEXT NOT NULL
 );
 
+-- Which engine row each Sonarr or Radarr record became when the library moved into the
+-- engine, so tables keyed by arr ids can be rebuilt. Not an engine_ table: those are
+-- dropped and rebuilt when the engine schema changes.
+CREATE TABLE IF NOT EXISTS arr_id_map (
+    service TEXT NOT NULL CHECK (service IN ('sonarr', 'radarr')),
+    arr_kind TEXT NOT NULL
+        CHECK (arr_kind IN ('series', 'episode', 'movie', 'episodefile', 'moviefile')),
+    arr_id INTEGER NOT NULL,
+    engine_id INTEGER NOT NULL,
+    PRIMARY KEY (service, arr_kind, arr_id)
+);
+
 CREATE TABLE IF NOT EXISTS keep_tokens_used (
     token_hash TEXT PRIMARY KEY,
     used_at TEXT NOT NULL
