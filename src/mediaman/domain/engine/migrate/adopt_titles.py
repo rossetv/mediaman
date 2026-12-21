@@ -13,7 +13,7 @@ import os
 import posixpath
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from functools import partial
 from typing import Any, Protocol
 
@@ -50,6 +50,9 @@ _QUALITIES: dict[str, q.Quality] = {
 _QUALITIES["bluray-1080p remux"] = q.REMUX_1080P
 _QUALITIES["bluray-2160p remux"] = q.REMUX_2160P
 
+# Titles whose arr data is read together, before any of them is written.
+TITLES_PER_GROUP = 25
+
 _HDR_TYPES = frozenset({"hdr", "hdr10", "hdr10plus", "hlg", "pq"})
 
 
@@ -62,14 +65,19 @@ def adopt_titles(
     tmdb_ids: Mapping[int, int | str] | None = None,
     profiles: Mapping[str, Mapping[Any, int]] | None = None,
     checkpoint: Callable[[], None] | None = None,
+    idle: Callable[[], AbstractContextManager[None]] = nullcontext,
 ) -> None:
     """Adopt every Sonarr series and Radarr movie in *data* (raw v3 JSON) into the engine.
 
-    *tmdb_ids* is what ``find_tmdb_ids`` found for the series Sonarr holds no TMDB id
-    for; without it such a series is reported and left out. *profiles* is each app's arr
-    profile id -> engine profile id, as ``config.adopt_config`` returns it: a title whose
+    *data*'s ``sonarr_episodes`` and ``sonarr_episodefiles`` need only answer ``get(series_id)``;
+    they are asked, for the next ``TITLES_PER_GROUP`` titles still to adopt, inside ``with
+    idle():``, which is where a caller releases its write so an arr read never holds it, and
+    each group is dropped once adopted. *tmdb_ids* is what ``find_tmdb_ids`` found for the series Sonarr holds no
+    TMDB id for; without it such a series is reported and left out. *profiles* is each app's
+    arr profile id -> engine profile id, as ``config.adopt_config`` returns it: a title whose
     arr profile is not its library's keeps its own. Joins the caller's transaction, never
-    commits; *checkpoint* is called before each title, where the caller may commit.
+    commits; *checkpoint* is called before each title, where the caller may commit; *idle*
+    returns a context manager that is entered around each group's arr reads.
     """
     profiles = profiles or {}
     # Rows left by an earlier run whose engine rows are gone would point at reused ids.
@@ -77,43 +85,77 @@ def adopt_titles(
         id_map.drop_orphans(conn)
     episodes = data.get("sonarr_episodes") or {}
     files = data.get("sonarr_episodefiles") or {}
-    for series in data.get("sonarr_series") or []:
-        if checkpoint is not None:
-            checkpoint()
-        arr_id = series.get("id")
-        _adopt_one(
-            conn,
-            report,
-            "sonarr",
-            "series",
-            series,
-            partial(
-                _adopt_series,
+    series_list = data.get("sonarr_series") or []
+    for group in _groups(series_list):
+        # Read from the arr with the caller's write released, so a slow app cannot hold it.
+        with idle():
+            loaded = {
+                s["id"]: (episodes.get(s["id"]) or [], files.get(s["id"]) or [])
+                for s in group
+                if _to_adopt(conn, "sonarr", "series", s)
+            }
+        for series in group:
+            if checkpoint is not None:
+                checkpoint()
+            _adopt_one(
                 conn,
+                report,
+                "sonarr",
+                "series",
                 series,
-                episodes.get(arr_id) or [],
-                files.get(arr_id) or [],
-                now,
-                tmdb_ids,
-                profiles.get("sonarr") or {},
-            ),
-        )
-    movie_files: dict[int, dict[str, Any]] = {}
-    for f in data.get("radarr_moviefiles") or []:
-        if _positive(f.get("movieId")):
-            movie_files[f["movieId"]] = f
-    for movie in data.get("radarr_movies") or []:
-        if checkpoint is not None:
-            checkpoint()
-        movie_file = movie_files.get(movie.get("id")) or movie.get("movieFile")
-        _adopt_one(
-            conn,
-            report,
-            "radarr",
-            "movie",
-            movie,
-            partial(_adopt_movie, conn, movie, movie_file, now, profiles.get("radarr") or {}),
-        )
+                partial(
+                    _adopt_series,
+                    conn,
+                    series,
+                    *loaded.pop(series.get("id"), ([], [])),
+                    now,
+                    tmdb_ids,
+                    profiles.get("sonarr") or {},
+                ),
+            )
+    # Movie files come as a list, or as an object read page by page that answers ``get``.
+    movie_files: Any = data.get("radarr_moviefiles") or {}
+    if isinstance(movie_files, list):
+        movie_files = {f["movieId"]: f for f in movie_files if _positive(f.get("movieId"))}
+    for group in _groups(data.get("radarr_movies") or []):
+        with idle():
+            found = {
+                m["id"]: movie_files.get(m["id"]) or m.get("movieFile")
+                for m in group
+                if _to_adopt(conn, "radarr", "movie", m)
+            }
+        for movie in group:
+            if checkpoint is not None:
+                checkpoint()
+            _adopt_one(
+                conn,
+                report,
+                "radarr",
+                "movie",
+                movie,
+                partial(
+                    _adopt_movie,
+                    conn,
+                    movie,
+                    found.pop(movie.get("id"), None),
+                    now,
+                    profiles.get("radarr") or {},
+                ),
+            )
+
+
+def _groups(titles: list[Any]) -> Iterator[list[Any]]:
+    for start in range(0, len(titles), TITLES_PER_GROUP):
+        yield titles[start : start + TITLES_PER_GROUP]
+
+
+def _to_adopt(conn: sqlite3.Connection, service: str, kind: str, record: Mapping[str, Any]) -> bool:
+    """Whether the title is one ``_adopt_one`` will adopt, so its arr data is worth reading."""
+    arr_id = _positive(record.get("id"))
+    if arr_id is None:
+        return False
+    engine_id = id_map.engine_id(conn, service, kind, arr_id)
+    return not _still_adopted(conn, kind, engine_id, record)
 
 
 def _adopt_one(

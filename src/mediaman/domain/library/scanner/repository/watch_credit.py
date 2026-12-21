@@ -58,6 +58,14 @@ def last_credited_by_media_item(
     )
 
 
+def credited_since(conn: sqlite3.Connection, since: str) -> set[str]:
+    """Return the ids of the media items with a play credited at *since* or later."""
+    rows = conn.execute(
+        "SELECT DISTINCT media_item_id FROM watch_progress WHERE credited_at >= ?", (since,)
+    )
+    return {row[0] for row in rows}
+
+
 def last_watched_by_media_item(
     conn: sqlite3.Connection, media_ids: Sequence[str]
 ) -> dict[str, datetime]:

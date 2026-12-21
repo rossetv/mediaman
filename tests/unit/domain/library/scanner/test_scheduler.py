@@ -6,6 +6,7 @@ import contextlib
 import sqlite3
 import threading
 import time
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -571,6 +572,34 @@ def test_the_evictor_runs_every_minute_one_pass_at_a_time(mock_cls):
     assert job.kwargs["misfire_grace_time"] <= 60
 
 
+def test_the_jobs_that_run_every_minute_have_an_executor_the_long_jobs_cannot_fill():
+    scheduler = start_scheduler(scan_fn=lambda: None, secret_key="test", evict_fn=lambda: None)
+
+    executors = {job.id: job.executor for job in scheduler.get_jobs()}
+
+    assert {i for i, name in executors.items() if name == "fast"} == {
+        "eviction",
+        "activity_sample",
+        "fill_title_meta",
+    }
+    assert scheduler._lookup_executor("fast")._pool._max_workers == 2
+    assert scheduler._lookup_executor("default")._pool._max_workers == 4
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_sync_eviction_and_the_title_fill_do_not_start_in_the_same_second(mock_cls):
+    mock_instance = MagicMock()
+    mock_cls.return_value = mock_instance
+    start_scheduler(scan_fn=lambda: None, secret_key="test", evict_fn=MagicMock())
+
+    calls = {c.kwargs["id"]: c for c in mock_instance.add_job.call_args_list if "id" in c.kwargs}
+    evict = calls["eviction"].kwargs["trigger"]
+    fill = calls["fill_title_meta"].args[1]
+    assert evict.interval == fill.interval == timedelta(minutes=1)
+    assert evict.start_date != fill.start_date
+    assert abs((fill.start_date - evict.start_date).total_seconds()) >= 10
+
+
 def _with_upgrade(monkeypatch, run_upgrade):
     import sys
     import types
@@ -683,3 +712,27 @@ def test_no_picks_are_asked_for_where_no_scheduler_runs(monkeypatch):
 
     monkeypatch.setattr(scheduler, "_scheduler", None)
     assert scheduler.make_picks_soon() is False
+
+
+def test_the_activity_history_is_sampled_every_minute_and_every_step_while_the_tab_is_open(
+    monkeypatch,
+):
+    from mediaman.domain.library import activity
+    from mediaman.domain.library.activity import history
+
+    monkeypatch.setattr(activity, "_watched_until", 0.0)
+    start_scheduler(scan_fn=lambda: None, secret_key="test")
+    idle = _live_job().trigger.interval.total_seconds()
+
+    _sched_module.watch_activity()
+    watched = _live_job().trigger.interval.total_seconds()
+
+    monkeypatch.setattr(activity, "_watched_until", 0.0)  # the tab was closed a while ago
+    _sched_module._follow_activity_cadence()
+    closed = _live_job().trigger.interval.total_seconds()
+
+    assert (idle, watched, closed) == (history.IDLE_STEP, history.STEP, history.IDLE_STEP)
+
+
+def _live_job():
+    return _sched_module._scheduler.get_job("activity_sample")

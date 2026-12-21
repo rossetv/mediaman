@@ -14,9 +14,8 @@ import logging
 import sqlite3
 from collections.abc import Callable
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import anthropic
 import httpx2
 
 from mediaman.domain.ai.client import (
@@ -35,11 +34,15 @@ from mediaman.domain.ai.models import (
 )
 from mediaman.domain.ai.usage import Usage, log_usage
 
+if TYPE_CHECKING:
+    import anthropic
+
 logger = logging.getLogger(__name__)
 
 # Every call is streamed, so the read timeout is the longest wait between two events, not
 # for the whole answer; the stream sends pings while the model thinks.
-_TIMEOUT = anthropic.Timeout(120.0, connect=5.0)
+_READ_TIMEOUT = 120.0
+_CONNECT_TIMEOUT = 5.0
 _MAX_RETRIES = 2
 # A whole call, paused web searches included, ends after this long, however it streams.
 DEADLINE_SECONDS = 600.0
@@ -83,6 +86,8 @@ def _no_resend_on_timeout(request: Any, call_next: Any) -> Any:
     """Client middleware: a request that timed out once sent is not sent again, since
     Anthropic may have answered it, and billed it, all the same. One that timed out
     before it was sent, waiting for a connection, is left to the SDK to send again."""
+    import anthropic
+
     try:
         return call_next(request)
     except anthropic.APITimeoutError as exc:
@@ -146,10 +151,13 @@ def clear_refusal(api_key: str) -> None:
 def _client_for(api_key: str) -> anthropic.Anthropic:
     global _client, _client_key
     if _client is None or _client_key != api_key:
+        # Imported here: the SDK is heavy, and most processes never make a Claude call.
+        import anthropic
+
         _client = anthropic.Anthropic(
             api_key=api_key,
             max_retries=_MAX_RETRIES,
-            timeout=_TIMEOUT,
+            timeout=anthropic.Timeout(_READ_TIMEOUT, connect=_CONNECT_TIMEOUT),
             middleware=[_no_resend_on_timeout],
         )
         _client_key = api_key
@@ -256,6 +264,8 @@ def _check_stop(message: Any) -> None:
 
 def _log_error(exc: Exception) -> None:
     """One plain line for what Anthropic or the network did; a traceback only for the rest."""
+    import anthropic
+
     if isinstance(exc, anthropic.AuthenticationError):
         logger.warning("Anthropic API key rejected (401) — check settings")
     elif isinstance(exc, anthropic.APIStatusError):
@@ -378,6 +388,8 @@ def ask_claude(
     shape that cannot be read, or, with web search, a title looked adversarial.
     """
     global _refused_key, _refused_at
+    import anthropic
+
     try:
         api_key = get_anthropic_key(conn, secret_key)
     except ValueError:

@@ -163,8 +163,9 @@ _OUTAGE_STREAK = 3
 _OUTAGE_PAUSE_SECONDS = 60.0
 _unanswered_streak = 0
 _outage_until = 0.0
-# A show's Plex reads run on these threads while the request asks TMDB.
-_SHOW_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="watch-show")
+# A show's Plex reads run on these threads while the request asks TMDB; one read per open, so a
+# few threads cover the opens at once.
+_SHOW_READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="watch-show")
 
 
 class _OutsideLibraries(Exception):

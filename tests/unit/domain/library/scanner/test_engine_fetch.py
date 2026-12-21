@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.platform.db import init_db
+from tests.helpers.plex_library import PlexLibrary
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def conn(db_path):
 
 @pytest.fixture
 def mock_plex():
-    client = MagicMock()
+    client = PlexLibrary()
     client.get_movie_items.return_value = []
     client.get_show_seasons.return_value = []
     client.get_watch_history.return_value = []
@@ -141,25 +141,22 @@ class TestScanEngine:
 
 class TestSyncWriteIsolation:
     def test_one_bad_item_does_not_stop_the_rest_of_the_sync(self, conn, mock_plex):
-        from mediaman.domain.library.scanner.fetch import FetchedLibrary, PlexItemFetch
-
-        def fetch(key, file_path):
-            return PlexItemFetch(
-                item={
-                    "plex_rating_key": key,
-                    "title": f"Movie {key}",
-                    "added_at": datetime(2024, 1, 1, tzinfo=UTC),
-                    "file_path": file_path,
-                    "file_size_bytes": 1,
-                    "poster_path": "",
-                },
-                library_id="1",
-                media_type="movie",
-                watch_history=[],
-            )
+        def movie(key, file_path):
+            return {
+                "plex_rating_key": key,
+                "title": f"Movie {key}",
+                "added_at": datetime(2024, 1, 1, tzinfo=UTC),
+                "file_path": file_path,
+                "file_size_bytes": 1,
+                "poster_path": "",
+            }
 
         # file_path None violates NOT NULL on media_items.
-        items = [fetch("1", "/m/a"), fetch("2", None), fetch("3", "/m/c")]
+        mock_plex.get_movie_items.return_value = [
+            movie("1", "/m/a"),
+            movie("2", None),
+            movie("3", "/m/c"),
+        ]
         engine = ScanEngine(
             conn=conn,
             plex_client=mock_plex,
@@ -167,10 +164,8 @@ class TestSyncWriteIsolation:
             library_types={"1": "movie"},
             secret_key="test-key",
         )
-        summary = {"synced": 0, "errors": 0, "removed": 0}
-        engine._sync_phase_write(
-            {"1": FetchedLibrary(items=items, skipped_keys=frozenset())}, summary
-        )
+
+        summary = engine.sync_library()
 
         ids = {r["id"] for r in conn.execute("SELECT id FROM media_items")}
         assert ids == {"1", "3"}

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import time
 
 from mediaman.domain.library.activity import history
 from mediaman.domain.library.activity.sampler import LIVE_EVERY, SAMPLER, Reading, Sampler
@@ -129,10 +130,40 @@ def live_payload(
     }
 
 
+# How long after a request from the tab the history is still read every step.
+WATCH_FOR = 120
+_watched_until = 0.0
+
+
+def watch(now: float | None = None) -> bool:
+    """Note that someone has the tab open: the history is read every step until a couple of
+    minutes after the last request. True when it was not watched until now."""
+    global _watched_until
+    at = time.time() if now is None else now
+    was = at < _watched_until
+    _watched_until = at + WATCH_FOR
+    return not was
+
+
+def sample_every(now: float | None = None) -> int:
+    """Seconds between the readings kept in the history: a step while the tab is watched, else a
+    minute, as nobody sees them come in."""
+    at = time.time() if now is None else now
+    return history.STEP if at < _watched_until else history.IDLE_STEP
+
+
 def sample_and_store(conn: sqlite3.Connection, secret_key: str, sampler: Sampler = SAMPLER) -> None:
-    """The scheduler's job: a reading every step, kept in the history."""
+    """The scheduler's job: a reading kept in the history, as often as ``sample_every`` says."""
     reading = sampler.read(conn, secret_key, max_age=history.STEP / 3)
     history.store(conn, reading.point, reading.at)
 
 
-__all__ = ["SAMPLER", "Sampler", "history", "live_payload", "sample_and_store"]
+__all__ = [
+    "SAMPLER",
+    "Sampler",
+    "history",
+    "live_payload",
+    "sample_and_store",
+    "sample_every",
+    "watch",
+]

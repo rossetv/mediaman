@@ -80,6 +80,7 @@ def cli_main() -> None:
     # operator has EXPLICITLY set ``MEDIAMAN_TRUSTED_PROXIES`` to a
     # non-wildcard value (see mediaman.bootstrap.validators.sanitise_trusted_proxies).
     # The app logs each request itself, with its time (see RequestTimingMiddleware).
+    # No route speaks WebSocket, so ws="none" keeps the websockets library from loading.
     if trusted_proxies:
         uvicorn.run(
             app,
@@ -87,6 +88,7 @@ def cli_main() -> None:
             port=config.port,
             forwarded_allow_ips=trusted_proxies,
             proxy_headers=True,
+            ws="none",
             server_header=False,
             date_header=False,
             access_log=False,
@@ -98,6 +100,7 @@ def cli_main() -> None:
             host=bind_host,
             port=config.port,
             proxy_headers=False,
+            ws="none",
             server_header=False,
             date_header=False,
             access_log=False,

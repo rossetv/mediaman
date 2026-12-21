@@ -165,9 +165,141 @@ class ArrReader:
         return self._list("rootfolder")
 
 
+def _file_id(movie: dict[str, Any]) -> int | None:
+    file_id = movie.get("movieFileId") or (movie.get("movieFile") or {}).get("id")
+    return int(file_id) if file_id else None
+
+
 def movie_file_ids(movies: list[dict[str, Any]]) -> Iterator[int]:
     """The id of each movie's file, for the movies that have one."""
     for movie in movies:
-        file_id = movie.get("movieFileId") or (movie.get("movieFile") or {}).get("id")
-        if file_id:
-            yield int(file_id)
+        file_id = _file_id(movie)
+        if file_id is not None:
+            yield file_id
+
+
+class PerSeries:
+    """A series' episodes or episode files, read from the app each time they are asked for
+    and never kept, so only the series being adopted is in memory."""
+
+    def __init__(self, read: Callable[[int], list[dict[str, Any]]]) -> None:
+        self._read = read
+
+    def get(self, series_id: int, default: Any = None) -> list[dict[str, Any]]:
+        return self._read(series_id)
+
+
+class MovieFilesByMovie:
+    """Each movie's file, read from Radarr one page of ``_FILE_ID_CHUNK`` movies at a time,
+    in the order the movies are asked for, keeping only the page last read."""
+
+    def __init__(self, reader: ArrReader, movies: list[dict[str, Any]]) -> None:
+        self._reader = reader
+        self._pairs = [(m["id"], f) for m in movies if (f := _file_id(m)) is not None]
+        self._position = {movie_id: n for n, (movie_id, _) in enumerate(self._pairs)}
+        self._page: set[int] = set()
+        self._files: dict[Any, dict[str, Any]] = {}
+
+    def get(self, movie_id: int, default: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        if movie_id not in self._page:
+            start = self._position.get(movie_id)
+            if start is None:
+                return default
+            page = self._pairs[start : start + _FILE_ID_CHUNK]
+            self._page = {m for m, _ in page}
+            self._files = {}
+            for f in self._reader.movie_files([file_id for _, file_id in page]):
+                self._files[f.get("movieId")] = slim_file(f)
+        return self._files.get(movie_id) or default
+
+
+def _pick(record: Any, keys: tuple[str, ...]) -> dict[str, Any]:
+    return {k: record[k] for k in keys if k in record} if isinstance(record, dict) else {}
+
+
+def _pick_each(records: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    return [_pick(r, keys) for r in records] if isinstance(records, list) else []
+
+
+_TITLE_KEYS = (
+    "id", "title", "year", "tvdbId", "tmdbId", "imdbId", "sortTitle", "runtime", "monitored",
+    "added", "path", "rootFolderPath", "qualityProfileId", "profileId",
+)  # fmt: skip
+_SERIES_KEYS = (
+    *_TITLE_KEYS, "tvMazeId", "status", "monitorNewItems", "seriesType",
+)  # fmt: skip
+_MOVIE_KEYS = (*_TITLE_KEYS, "hasFile", "movieFileId")
+_FILE_KEYS = (
+    "id", "movieId", "relativePath", "size", "dateAdded", "sceneName", "releaseGroup",
+)  # fmt: skip
+
+
+def slim_file(f: dict[str, Any]) -> dict[str, Any]:
+    """An episode or movie file with only the fields the adopters read."""
+    slim = _pick(f, _FILE_KEYS)
+    if "language" in f:
+        slim["language"] = _pick(f["language"], ("name",))
+    if isinstance(f.get("languages"), list):
+        slim["languages"] = _pick_each(f["languages"], ("name",))
+    quality = f.get("quality")
+    if isinstance(quality, dict):
+        slim["quality"] = {
+            "quality": _pick(quality.get("quality"), ("name",)),
+            "revision": _pick(quality.get("revision"), ("version", "real")),
+        }
+    if "mediaInfo" in f:
+        info = f["mediaInfo"]
+        slim["mediaInfo"] = (
+            _pick(info, ("videoDynamicRangeType", "videoDynamicRange"))
+            if isinstance(info, dict)
+            else None
+        )
+    return slim
+
+
+def _slim_title(raw: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    slim = _pick(raw, keys)
+    if "originalLanguage" in raw:
+        slim["originalLanguage"] = _pick(raw["originalLanguage"], ("name",))
+    if isinstance(raw.get("alternateTitles"), list):
+        slim["alternateTitles"] = _pick_each(
+            raw["alternateTitles"], ("title", "sceneSeasonNumber", "seasonNumber")
+        )
+    return slim
+
+
+def slim_series(raw: dict[str, Any]) -> dict[str, Any]:
+    """A series with only the fields the adopters read, as the apps' JSON names them."""
+    slim = _slim_title(raw, _SERIES_KEYS)
+    if isinstance(raw.get("seasons"), list):
+        slim["seasons"] = _pick_each(raw["seasons"], ("seasonNumber", "monitored"))
+    return slim
+
+
+def slim_movie(raw: dict[str, Any]) -> dict[str, Any]:
+    """A movie with only the fields the adopters read; its embedded file is slimmed too."""
+    slim = _slim_title(raw, _MOVIE_KEYS)
+    if isinstance(raw.get("movieFile"), dict):
+        slim["movieFile"] = slim_file(raw["movieFile"])
+    return slim
+
+
+def slim_blocklist_entry(raw: dict[str, Any]) -> dict[str, Any]:
+    """A blocklist entry with only the fields the adopters read."""
+    slim = _pick(
+        raw,
+        (
+            "sourceTitle",
+            "movieId",
+            "seriesId",
+            "publishedDate",
+            "indexer",
+            "size",
+            "message",
+            "date",
+        ),
+    )
+    for key in ("movie", "series"):
+        if key in raw:
+            slim[key] = _pick(raw[key], ("tmdbId", "tvdbId"))
+    return slim

@@ -16,7 +16,6 @@ import time
 from collections.abc import Callable
 from typing import Protocol
 
-import anthropic
 import requests as _requests
 from defusedxml.ElementTree import ParseError
 from fastapi.responses import JSONResponse
@@ -425,6 +424,8 @@ def test_anthropic(settings: dict[str, object]) -> JSONResponse:
         return respond_failure("Anthropic API key is required", status=200)
     if not _API_KEY_RE.match(api_key):
         return _failure("auth_failed: API key contains invalid characters", _BAD_KEY_CHARS)
+    import anthropic
+
     try:
         with anthropic.Anthropic(
             api_key=api_key, max_retries=0, timeout=anthropic.Timeout(15.0, connect=5.0)

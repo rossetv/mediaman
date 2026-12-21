@@ -24,6 +24,11 @@ the engine's own numbering would differ from Sonarr's.
 - ``sonarr_profiles``, ``radarr_profiles``
 - ``sonarr_rootfolders``, ``radarr_rootfolders``
 
+``sonarr_episodes``, ``sonarr_episodefiles`` and ``radarr_moviefiles`` may instead be objects
+whose ``get`` reads from the app when asked, which the command uses so that only one title's
+episodes and files are in memory at a time (``arr_read.PerSeries``, ``MovieFilesByMovie``).
+The title lists and blocklists hold only the fields the adopters read.
+
 An app that was not given has empty values under all its keys. An adopter
 neither commits nor rolls back: the command does, and a dry run runs it all on a
 copy of the database.

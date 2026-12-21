@@ -46,8 +46,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # Caches are built on _READS and wait on their queue reads, so those need a pool of their own.
-_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="arr-read")
-_QUEUE_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="arr-queue")
+# Each search starts one read per service (Radarr, Sonarr), so four threads cover overlapping ones.
+_READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="arr-read")
+_QUEUE_READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="arr-queue")
 
 #: Item has every file present.
 ACTION_IN_LIBRARY: Final = "in_library"

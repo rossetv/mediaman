@@ -30,6 +30,9 @@ TEMP_PREFIX = ".mediaman-part-"
 #: Free space a copy leaves on the disk on top of the file itself.
 ROOM_MARGIN = 1 << 30
 _CHUNK = 8 << 20
+#: How much a copy writes between two syncs, after each of which the bytes copied are let go
+#: from the page cache, so a long copy does not push everything else on the host out of it.
+_FLUSH = 64 << 20
 # How much of each end of a file the check reads.
 _SAMPLE = 4 << 20
 
@@ -239,7 +242,7 @@ def _copy(
 
 
 def _copy_bytes(reader: int, writer: int, total: int, progress: Progress | None) -> None:
-    done = 0
+    done = flushed = 0
     while chunk := os.read(reader, _CHUNK):
         view = memoryview(chunk)
         while view:
@@ -248,8 +251,25 @@ def _copy_bytes(reader: int, writer: int, total: int, progress: Progress | None)
                 raise OSError(errno.EIO, "the disk took no bytes")
             view = view[written:]
         done += len(chunk)
+        if done - flushed >= _FLUSH:
+            _flush(reader, writer, flushed, done - flushed)
+            flushed = done
         if progress is not None:
             progress(done, total)
+
+
+def _flush(reader: int, writer: int, offset: int, length: int) -> None:
+    """Sync what was written of the copy, then drop the range from the page cache on both
+    sides; a cache that cannot be dropped is no failure."""
+    sync = getattr(os, "fdatasync", os.fsync)
+    sync(writer)
+    fadvise = getattr(os, "posix_fadvise", None)
+    dontneed = getattr(os, "POSIX_FADV_DONTNEED", None)
+    if fadvise is None or dontneed is None:
+        return
+    for fd in (reader, writer):
+        with contextlib.suppress(OSError):
+            fadvise(fd, offset, length, dontneed)
 
 
 def _ends_hash(path: str, size: int) -> bytes:

@@ -90,6 +90,11 @@ class FetchedLibrary:
         return [*(f.item for f in self.items), *self.skipped_items]
 
 
+def season_media_type(season: Mapping[str, object], library_title: str) -> str:
+    """Return whether *season*, of the library titled *library_title* (lower case), is anime."""
+    return "anime_season" if "anime" in library_title or season.get("is_anime") else "tv_season"
+
+
 class PlexFetcher:
     """Wraps the Plex client for the scanner's two-phase fetch.
 
@@ -182,9 +187,8 @@ class PlexFetcher:
         """Fetch each season's watch history; record skips on failure."""
         seasons = self._plex.get_show_seasons(library_id)
         lib_title = self._library_titles.get(library_id, "")
-        default_anime = "anime" in lib_title
         for season in seasons:
-            media_type = "anime_season" if default_anime or season.get("is_anime") else "tv_season"
+            media_type = season_media_type(season, lib_title)
             rating_key = season["plex_rating_key"]
             try:
                 watch_history = self._plex.get_season_watch_history(rating_key)

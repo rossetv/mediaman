@@ -8,8 +8,8 @@ two ends a file whose last statement has none.
 
 from __future__ import annotations
 
+import hashlib
 import re
-from functools import cache
 from pathlib import Path
 
 import rcssmin
@@ -203,14 +203,19 @@ def build_bundles(static_dir: Path) -> dict[str, bytes]:
     return built
 
 
-@cache
+# Keyed by a digest of the text, not the text, so the raw bundles are not kept alive.
+_minified: dict[tuple[str, bytes], bytes] = {}
+
+
 def minify(name: str, body: bytes) -> bytes:
     """*body* of the bundle *name* with its comments and the spaces it can do without taken out.
 
-    Cached, since every app made in one process joins the same text.
+    Kept, since every app made in one process joins the same text.
     """
-    minified: bytes = rjsmin.jsmin(body) if name.endswith(".js") else rcssmin.cssmin(body)
-    return minified
+    key = (name, hashlib.sha256(body).digest())
+    if key not in _minified:
+        _minified[key] = rjsmin.jsmin(body) if name.endswith(".js") else rcssmin.cssmin(body)
+    return _minified[key]
 
 
 _FIRST_SHEET = re.compile(rb'<link rel="stylesheet" href="(/static/[^"]+)"')
