@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol, cast
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import shadow, state
 from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
@@ -557,7 +557,8 @@ class RssLoop:
             if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
                 accepted.append(candidate)
         grabs = 0
-        for candidate in best_set(rank(accepted, ctx, now=now), ctx):
+        ranked = rank(accepted, ctx, now=now)
+        for candidate in best_set(ranked, ctx):
             offered = self._within_budget(candidate)
             if offered is None:
                 logger.info(
@@ -566,6 +567,7 @@ class RssLoop:
                 continue
             if not grab:
                 logger.info("shadow: would grab %s", offered.name)
+                shadow.record(conn, [offered], ranked, ctx, origin="rss", now=now)
                 continue
             if not has_room(free, offered.size_bytes):
                 logger.info("RSS: %s waits: the picks before it leave no room", offered.name)

@@ -296,6 +296,13 @@ def test_in_shadow_mode_it_decides_and_grabs_nothing(world, monkeypatch):
     assert world.grabs() == [] and world.client.adds == []
 
 
+def test_in_shadow_mode_the_pick_is_kept_for_the_engine_check(world, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    world.loop(world.indexers(_Indexer(_item(E01, 0)))).poll()
+    rows = world.conn.execute("SELECT release_title, origin FROM engine_shadow_decisions")
+    assert [tuple(r) for r in rows] == [(E01, "rss")]
+
+
 def test_with_the_engine_off_no_feed_is_read(world, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     feed = _Indexer(_item(E01, 0))

@@ -1,0 +1,89 @@
+"""The engine's health problems, in plain words."""
+
+from __future__ import annotations
+
+import pytest
+
+from mediaman.domain.engine import config_store
+from mediaman.domain.engine.clients.base import DownloadClientError
+from mediaman.domain.engine.clients.nzbget import NzbgetClient
+from mediaman.domain.engine.health_check import engine_problems
+from mediaman.domain.engine.library import store
+
+NOW = "2026-01-01T12:00:00+00:00"
+
+
+@pytest.fixture
+def media(tmp_path):
+    root = tmp_path.resolve() / "media"
+    (root / "movies").mkdir(parents=True)
+    (root / "elsewhere").mkdir()
+    return root
+
+
+def test_with_nothing_set_up_there_is_no_problem(conn, secret_key):
+    assert engine_problems(conn, secret_key, []) == []
+
+
+def test_a_root_folder_outside_the_delete_roots_is_named(conn, secret_key, media):
+    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
+
+    problems = engine_problems(conn, secret_key, [str(media / "movies")])
+
+    assert len(problems) == 1 and str(media / "elsewhere") in problems[0]
+
+
+def test_a_root_folder_that_is_itself_a_delete_root_is_fine(conn, secret_key, media):
+    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    assert engine_problems(conn, secret_key, [str(media / "movies")]) == []
+
+
+def test_with_no_delete_roots_set_one_problem_says_so(conn, secret_key, media):
+    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
+    (problem,) = engine_problems(conn, secret_key, [])
+    assert "MEDIAMAN_DELETE_ROOTS" in problem
+
+
+def _nzbget(conn, secret_key, name="Box", enabled=True):
+    config_store.add_client(
+        conn, secret_key, kind="nzbget", name=name, url="http://nzbget.example:6789",
+        password="pw", enabled=enabled,
+    )  # fmt: skip
+
+
+def test_an_nzbget_keeping_no_history_is_a_problem(conn, secret_key, monkeypatch):
+    _nzbget(conn, secret_key)
+    _nzbget(conn, secret_key, name="Off", enabled=False)
+    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: 0)
+    (problem,) = engine_problems(conn, secret_key, [])
+    assert "Box" in problem and "KeepHistory" in problem
+
+
+def test_an_nzbget_keeping_history_is_fine(conn, secret_key, monkeypatch):
+    _nzbget(conn, secret_key)
+    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: 7)
+    assert engine_problems(conn, secret_key, []) == []
+
+
+def test_an_nzbget_that_cannot_be_read_is_a_problem_not_an_error(conn, secret_key, monkeypatch):
+    _nzbget(conn, secret_key)
+
+    def _down(self):
+        raise DownloadClientError("refused")
+
+    monkeypatch.setattr(NzbgetClient, "keep_history_days", _down)
+    (problem,) = engine_problems(conn, secret_key, [])
+    assert "Box" in problem
+
+
+def test_a_grab_held_for_our_fault_is_listed(conn, secret_key):
+    conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " state_since, our_fault, last_error, created_at, updated_at)"
+        " VALUES ('t1', 'tv', 1, 'Show.S01E01-GRP', 'rss', 'held', ?, 1, 'no room', ?, ?)",
+        (NOW, NOW, NOW),
+    )
+    (problem,) = engine_problems(conn, secret_key, [])
+    assert "Show.S01E01-GRP" in problem and "no room" in problem

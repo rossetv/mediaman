@@ -22,13 +22,14 @@ import sqlite3
 
 # Raise whenever ENGINE_SCHEMA changes, record the new hash in ENGINE_SCHEMA_HASHES, and
 # write a migration step if an engine may already be switched on or configured.
-ENGINE_SCHEMA_VERSION = 4
+ENGINE_SCHEMA_VERSION = 5
 # The ENGINE_SCHEMA hash (see engine_schema_hash) each version was released with.
 ENGINE_SCHEMA_HASHES = {
     1: "bc396bebb1cfbf885b00af6aa91c41502aae5eb35423578ec10c3170d4325901",
     2: "faac89e1a7a703efaa86f9e0780f33b71650ca7ac7a82f24545e6e7efd851c14",
     3: "1f0249470b3d16a6236c8aca80a7ff5ea2482550f6b5ce9766edd68b0058ca1d",
     4: "0eb3b5d337bd918757184c266716b835f85208ca44d53e4d04974f2766132f0b",
+    5: "e094ff63fff260e4ae28885f14b6fb1d494edf1574c21e6d8c64c69cebc252bd",
 }
 # Every table the owner fills through settings, as opposed to engine state (titles,
 # grabs, jobs, scans, blocklist, files). A row in any of them is owner data that a
@@ -545,6 +546,37 @@ CREATE TABLE IF NOT EXISTS engine_plex_scans (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_state ON engine_plex_scans(state);
 CREATE INDEX IF NOT EXISTS idx_engine_plex_scans_requested_at ON engine_plex_scans(requested_at);
+
+-- What the engine would have grabbed while it only shadows the arrs, kept to be compared
+-- with what they grabbed. The same pick decided again updates its row. The title's
+-- outside ids, name and episode numbers are copied in, as the arrs know no engine ids.
+CREATE TABLE IF NOT EXISTS engine_shadow_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('movie', 'tv')),
+    title_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    year INTEGER,
+    tmdb_id INTEGER,
+    tvdb_id INTEGER,
+    -- NULL for a movie.
+    season_number INTEGER,
+    -- A JSON list of [season, episode] pairs; empty for a movie.
+    episodes TEXT NOT NULL DEFAULT '[]',
+    release_title TEXT NOT NULL,
+    guid TEXT NOT NULL,
+    indexer_id INTEGER NOT NULL,
+    indexer TEXT,
+    quality TEXT NOT NULL,
+    release_group TEXT,
+    size_bytes INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    first_decided_at TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    UNIQUE (kind, title_id, indexer_id, guid)
+);
+CREATE INDEX IF NOT EXISTS idx_engine_shadow_decisions_decided_at
+    ON engine_shadow_decisions(decided_at);
 """
 
 

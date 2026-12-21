@@ -39,6 +39,7 @@ ENGINE_TABLES = {
     "engine_blocklist",
     "engine_wanted_attempts",
     "engine_plex_scans",
+    "engine_shadow_decisions",
     "engine_meta",
 }
 
