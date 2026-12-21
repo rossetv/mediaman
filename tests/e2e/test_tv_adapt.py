@@ -351,3 +351,33 @@ def test_the_phone_remote_quality_menu_says_which_step_automatic_plays_now(phone
     now.wait_for()
     assert now.all_inner_texts() == ["Playing 1080p \u00b7 5 Mbps now"]
     tv.shot(page, "remote-menu-stepped")
+
+
+@pytest.fixture(autouse=True)
+def _trace(monkeypatch, request):
+    """Temporary: logs each Playwright call of these tests as it starts and ends."""
+    import functools
+    import logging
+
+    from playwright.sync_api import APIRequestContext, Browser, BrowserContext, Locator, Page
+
+    log = logging.getLogger("trace")
+    log.warning("start %s", request.node.name)
+    for cls in (Page, Browser, BrowserContext, Locator, APIRequestContext):
+        for name, fn in list(vars(cls).items()):
+            if name.startswith("_") or not callable(fn) or name == "on":
+                continue
+
+            def wrap(fn=fn, label=f"{cls.__name__}.{name}"):
+                @functools.wraps(fn)
+                def traced(*args, **kwargs):
+                    log.warning("-> %s", label)
+                    out = fn(*args, **kwargs)
+                    log.warning("<- %s", label)
+                    return out
+
+                return traced
+
+            monkeypatch.setattr(cls, name, wrap())
+    yield
+    log.warning("end %s", request.node.name)
