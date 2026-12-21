@@ -8,10 +8,13 @@ A series' numbering_source says whose numbers it keeps:
   against TVmaze, regular seasons only (season 0 is not comparable).
 - ``frozen``: the numbering copied at migration. No source renumbers a stored episode;
   a source episode is tied to a stored one by tvdb episode id, else tmdb episode id,
-  else air date and title. One that matches none is added only when it plainly follows
+  else title and an air date within a day, when that fits one stored episode and no
+  other source episode. One that matches none is added only when it plainly follows
   the stored episodes (see _follows); any other is handed back, never added. A regular
   one is added flagged unless TVmaze has an episode at its number that aired within a
-  day of it.
+  day of it, and each refresh that consults TVmaze checks it so again, at its stored
+  number. An episode kept from migration has no verdict to check: its number is the
+  migrated one, trusted over every source.
 
 Two sources dispute an episode when one has nothing at its number, when their air
 dates are more than a day apart, or when its title is one the other source gives a
@@ -88,7 +91,7 @@ def plan_refresh(
     ones the caller fetched (TmdbClient.tvdb_episode_ids), keyed by TMDB's season and
     episode number, None where TMDB has none. A frozen series needs them for each
     episode whose tmdb id no stored row holds yet: one not fetched is tied to a stored
-    episode by air date and title only, and is never added as a new episode.
+    episode by title and air date only, and is never added as a new episode.
 
     group is the episode group a ``tmdb_group:<id>`` source names, and is needed then;
     tvmaze is TVmaze's seasons. absolute_group is TMDB's absolute episode group, if the
@@ -397,14 +400,16 @@ def _plan_frozen(
     confirm its number or, for anime, when it can get no absolute number of its own."""
     rows = list(stored)
     by_id: dict[tuple[str, int | None], list[Any]] = {}
-    by_key: dict[tuple[str, str], list[Any]] = {}
+    by_title: dict[str, list[Any]] = {}
     for row in rows:
         for column in ("tvdb_episode_id", "tmdb_episode_id"):
             if row[column] is not None:
                 by_id.setdefault((column, row[column]), []).append(row)
-        key = _key(row["title"], row["air_date_utc"])
-        if key is not None:
-            by_key.setdefault(key, []).append(row)
+        name = normalise_alias(row["title"] or "")
+        if name:
+            by_title.setdefault(name, []).append(row)
+    theirs = None if tvmaze is None else {_place(e): e for e in _episodes(tvmaze)}
+    anime = scene is not None
     used: set[int] = set()
     items: list[dict[str, Any]] = []
     matched: list[tuple[Place, list[Any]]] = []
@@ -419,17 +424,28 @@ def _plan_frozen(
         matched.append((_place(ep), found))
         if not all(r["id"] in used for r in found):
             # Another part of an episode the stored numbering keeps as one adds nothing.
-            items += _frozen_items(ep, [r for r in found if r["id"] not in used], used)
+            fresh = [r for r in found if r["id"] not in used]
+            items += _frozen_items(ep, fresh, used, theirs, anime)
+    # Sonarr keeps a UTC date and TMDB the network's local one, so an evening airing in
+    # the Americas is a day apart; within a day, the title must fit one episode each way.
+    near = [
+        [
+            r
+            for r in by_title.get(normalise_alias(ep.title or ""), [])
+            if r["id"] not in used and _within_a_day(ep.air_date_utc, r["air_date_utc"])
+        ]
+        for ep in left
+    ]
+    claims = Counter(r["id"] for found in near for r in found)
     unmatched: list[EpisodeInfo] = []
-    theirs = None if tvmaze is None else {_place(e): e for e in _episodes(tvmaze)}
     in_group = _group_positions(absolute_group, _episodes(tmdb.seasons))
-    absolutes = _Absolutes(rows, in_group) if scene is not None else None
-    for ep in left:
-        key = _key(ep.title, ep.air_date_utc)
-        candidates = [r for r in by_key.get(key, []) if r["id"] not in used] if key else []
-        if len(candidates) == 1:
+    absolutes = _Absolutes(rows, in_group) if anime else None
+    for ep, candidates in zip(left, near, strict=True):
+        if len(candidates) == 1 and claims[candidates[0]["id"]] == 1:
             matched.append((_place(ep), candidates))
-            items += _frozen_items(ep, candidates, used)
+            items += _frozen_items(ep, candidates, used, theirs, anime)
+        elif candidates:
+            unmatched.append(ep)
         elif _place(ep) in unfetched:
             # It may be a stored episode under another title: only its TVDB id would say.
             unmatched.append(ep)
@@ -455,20 +471,25 @@ def _plan_frozen(
     return RefreshPlan(episodes=tuple(items), disputes=(), unmatched=tuple(unmatched))
 
 
-def _unconfirmed(ep: EpisodeInfo, theirs: Mapping[Place, EpisodeInfo] | None) -> str | None:
-    """Why TVmaze does not confirm a new frozen episode's number, or None if it does.
+def _unconfirmed(
+    ep: EpisodeInfo, theirs: Mapping[Place, EpisodeInfo] | None, place: Place | None = None
+) -> str | None:
+    """Why TVmaze does not confirm a frozen episode's number, or None if it does.
 
     TVmaze numbers as TVDB does, and so as the stored numbering: it must have an episode
-    at the same number that aired within a day. Specials are not compared.
+    at the same number (*place*, the stored one, else the episode's) that aired within a
+    day of *ep*. Specials are not compared.
     """
-    if ep.season_number == 0:
+    if place is None:
+        place = _place(ep)
+    if place[0] == 0:
         return None
     if theirs is None:
         return (
             "TVmaze was not consulted, so nothing confirms this new episode's number"
             f" (TMDB: {_describe(ep)})"
         )
-    other = theirs.get(_place(ep))
+    other = theirs.get(place)
     if (
         other is not None
         and other.air_date_utc
@@ -476,9 +497,8 @@ def _unconfirmed(ep: EpisodeInfo, theirs: Mapping[Place, EpisodeInfo] | None) ->
     ):
         return None
     seen = _describe(other) if other is not None else "nothing at this number"
-    return (
-        f"TVmaze does not confirm this new episode's number (TMDB: {_describe(ep)}; TVmaze: {seen})"
-    )
+    number = f"S{place[0]:02d}E{place[1]:02d}"
+    return f"TVmaze does not confirm {number} (TMDB: {_describe(ep)}; TVmaze: {seen})"
 
 
 class _Absolutes:
@@ -557,11 +577,19 @@ def _follows(
     )
 
 
-def _frozen_items(ep: EpisodeInfo, rows: Sequence[Any], used: set[int]) -> list[dict[str, Any]]:
+def _frozen_items(
+    ep: EpisodeInfo,
+    rows: Sequence[Any],
+    used: set[int],
+    theirs: Mapping[Place, EpisodeInfo] | None,
+    anime: bool,
+) -> list[dict[str, Any]]:
     """Items that keep each stored row's own number and ids, so the store pairs them.
 
     A row tied to the episode alone also gets the episode's id it lacks, so a later
-    refresh ties them by that id too.
+    refresh ties them by that id too. A row a refresh gave a verdict (an episode added
+    after migration) gets a fresh one when TVmaze was consulted, except a regular anime
+    one still without an absolute number, whose flag stays for that.
     """
     items = []
     for row in rows:
@@ -574,6 +602,12 @@ def _frozen_items(ep: EpisodeInfo, rows: Sequence[Any], used: set[int]) -> list[
         }
         if item["tmdb_episode_id"] is None and item["tvdb_episode_id"] is None:
             continue
+        unnumbered = anime and row["season_number"] > 0 and row["absolute_number"] is None
+        if theirs is not None and row["source_disputed"] is not None and not unnumbered:
+            doubt = _unconfirmed(ep, theirs, _place_of(row))
+            item["disputed"] = doubt is not None
+            if doubt is not None:
+                item["dispute"] = doubt
         # A source episode the stored numbering splits in two gives neither part its title.
         if len(rows) == 1:
             item |= {"title": ep.title, "air_date_utc": ep.air_date_utc}
@@ -598,19 +632,23 @@ def _place_of(row: Any) -> Place:
     return row["season_number"], row["episode_number"]
 
 
-def _key(title: str | None, air_date: str | None) -> tuple[str, str] | None:
-    name = normalise_alias(title or "")
-    day = (air_date or "")[:10]
-    return (name, day) if name and day else None
+def _day(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat((value or "")[:10])
+    except ValueError:
+        return None
 
 
 def _days_apart(a: str | None, b: str | None) -> int:
     """Days between two ISO dates; 0 when either is missing or unreadable."""
-    try:
-        first, second = date.fromisoformat((a or "")[:10]), date.fromisoformat((b or "")[:10])
-    except ValueError:
-        return 0
-    return abs((first - second).days)
+    first, second = _day(a), _day(b)
+    return abs((first - second).days) if first and second else 0
+
+
+def _within_a_day(a: str | None, b: str | None) -> bool:
+    """Whether two ISO dates, both given and readable, are at most a day apart."""
+    first, second = _day(a), _day(b)
+    return bool(first and second) and _days_apart(a, b) <= _AIR_DATE_SLACK_DAYS
 
 
 def _describe(ep: EpisodeInfo) -> str:

@@ -835,3 +835,42 @@ def test_each_flag_a_refresh_sets_says_why(conn, series):
     assert reasons[filed] == dispute and "no longer lists" in reasons[gone]
     store.accept_source_numbering(conn, filed)
     assert store.get_episode(conn, filed)["review_reason"] is None
+
+
+def test_a_dispute_raised_on_a_stored_episode_is_kept_through_a_refresh_that_could_not_compare(
+    conn, series
+):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, disputed=False)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, disputed=True)], LATER)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], LATER)
+    assert store.get_episode(conn, ep)["numbering_review"] == 1
+    assert ep not in _wanted_ids(conn)
+
+
+def test_a_settled_episode_the_source_drops_is_not_wanted_until_a_person_keeps_it(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.accept_source_numbering(conn, ep)
+    state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=series, release_title="Example.S01E01",
+        origin="press", now=NOW, episode_ids=[ep],
+    )  # fmt: skip
+    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
+    assert store.get_episode(conn, ep)["gone_from_source_at"] == LATER
+    assert ep not in _wanted_ids(conn)
+    store.accept_source_numbering(conn, ep)
+    assert ep in _wanted_ids(conn)
+
+
+def test_a_gone_episode_a_person_kept_is_never_deleted_by_a_later_refresh(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (ep,))
+    conn.commit()
+    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
+    store.accept_source_numbering(conn, ep)
+    conn.execute("UPDATE engine_episodes SET monitored = 1 WHERE id = ?", (ep,))
+    conn.commit()
+    store.refresh_episodes(conn, series, [_ep(101, 1, 2)], LATER)
+    assert ep in _wanted_ids(conn)
