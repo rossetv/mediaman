@@ -17,7 +17,7 @@ import logging
 import sqlite3
 import threading
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
@@ -188,7 +188,7 @@ class LiveEngine:
             unit_for(conn, key, season)  # refuses a season the show does not have
         units = [
             u
-            for u in _missing(conn, title, self._clock())
+            for u in sorted(_missing(conn, self._clock(), title), key=lambda u: u.season or 0)
             if seasons is None or u.season in seasons
         ]
         for unit in units:
@@ -322,16 +322,16 @@ class LiveEngine:
         ).fetchall()
         if not grabs:
             return []
-        ids = [g["id"] for g in grabs]
         episodes: dict[int, list[tuple[EpisodeRef, str]]] = defaultdict(list)
-        for r in conn.execute(
-            "SELECT i.grab_id, e.season_number, e.episode_number, e.title FROM engine_grab_items i"
-            " JOIN engine_episodes e ON e.id = i.episode_id"
-            f" WHERE i.grab_id IN ({_marks(ids)}) ORDER BY e.season_number, e.episode_number",
-            ids,
-        ):
-            ref = EpisodeRef(r["season_number"], r["episode_number"])
-            episodes[r["grab_id"]].append((ref, r["title"] or ""))
+        for ids in reads.chunks([g["id"] for g in grabs]):
+            for r in conn.execute(
+                "SELECT i.grab_id, e.season_number, e.episode_number, e.title"
+                " FROM engine_grab_items i JOIN engine_episodes e ON e.id = i.episode_id"
+                f" WHERE i.grab_id IN ({_marks(ids)}) ORDER BY e.season_number, e.episode_number",
+                ids,
+            ):
+                ref = EpisodeRef(r["season_number"], r["episode_number"])
+                episodes[r["grab_id"]].append((ref, r["title"] or ""))
         titles = _titles(conn, {(g["kind"], g["title_id"]) for g in grabs})
         items = []
         for g in grabs:
@@ -376,31 +376,22 @@ class LiveEngine:
 
     def _searching(self, conn: sqlite3.Connection) -> list[QueueItem]:
         """One item per wanted movie or season with something missing and nothing on its way."""
-        missing = planner.wanted_lists(conn, self._clock()).missing
+        missing = _missing(conn, self._clock())
         if not missing:
             return []
-        titles = _titles(conn, {(w.unit.kind, w.unit.title_id) for w in missing})
-        slots = [s for w in missing if w.unit.kind == "tv" for s in w.slots]
-        numbers = {
-            r["id"]: (EpisodeRef(r["season_number"], r["episode_number"]), r["title"] or "")
-            for r in conn.execute(
-                "SELECT id, season_number, episode_number, title FROM engine_episodes"
-                f" WHERE id IN ({_marks(slots)})",
-                slots,
-            )
-        }
-        progresses = _progress(conn, [w.unit for w in missing])
+        titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
+        progresses = _progress(conn, list(missing))
         items = []
-        for w in missing:
-            found = titles.get((w.unit.kind, w.unit.title_id))
+        for unit, held in missing.items():
+            found = titles.get((unit.kind, unit.title_id))
             if found is None:
                 continue
             key, name = found
-            held = sorted(numbers[s] for s in w.slots if s in numbers) if key.kind == "tv" else []
-            progress = progresses[w.unit]
+            held.sort()
+            progress = progresses[unit]
             items.append(
                 QueueItem(
-                    ref=_search_ref(key, w.unit),
+                    ref=_search_ref(key, unit),
                     key=key,
                     title=name,
                     status=QueueStatus.SEARCHING,
@@ -415,39 +406,58 @@ class LiveEngine:
         return items
 
 
-def _missing(conn: sqlite3.Connection, title: Unit, now: datetime) -> list[Unit]:
-    """The movie, or each season of the show, with something missing, as
-    ``planner.wanted_lists`` lists it, read for this title alone."""
-    if title.kind == "movie":
-        row = conn.execute(
-            "SELECT 1" + _MOVIES_FROM + _MOVIES_WHERE + " AND m.id = ? AND m.file_id IS NULL"
-            " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+def _missing(
+    conn: sqlite3.Connection, now: datetime, title: Unit | None = None
+) -> dict[Unit, list[tuple[EpisodeRef, str]]]:
+    """Each movie, or season of a show, with something missing, as ``planner.wanted_lists``
+    lists it, with its missing episodes and their titles; of *title* alone when given. Only
+    what has no file is read, so the cost follows what is missing, not the library."""
+    found: dict[Unit, list[tuple[EpisodeRef, str]]] = {}
+    one = () if title is None else (title.title_id,)
+    if title is None or title.kind == "movie":
+        for r in conn.execute(
+            "SELECT m.id"
+            + _MOVIES_FROM
+            + _MOVIES_WHERE
+            + ("" if title is None else " AND m.id = ?")
+            + " AND m.file_id IS NULL AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
             " WHERE i.active = 1 AND i.movie_id = m.id)",
-            (title.title_id,),
-        ).fetchone()
-        return [] if row is None else [title]
-    rows = conn.execute(
-        "SELECT e.season_number, e.air_date_utc"
-        + _EPISODES_FROM
-        + _EPISODES_WHERE
-        + " AND e.series_id = ? AND e.file_id IS NULL"
-        " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
-        " WHERE i.active = 1 AND i.episode_id = e.id)",
-        (title.title_id,),
-    ).fetchall()
-    seasons = {
-        r["season_number"]
-        for r in rows
-        if (aired := planner.aired_at(r["air_date_utc"])) is not None and aired <= now
-    }
-    return [Unit("tv", title.title_id, season) for season in sorted(seasons)]
+            one,
+        ):
+            found[Unit("movie", r["id"])] = []
+    if title is None or title.kind == "tv":
+        for r in conn.execute(
+            "SELECT e.series_id, e.season_number, e.episode_number, e.title, e.air_date_utc"
+            + _EPISODES_FROM
+            + _EPISODES_WHERE
+            + ("" if title is None else " AND e.series_id = ?")
+            + " AND e.file_id IS NULL AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+            " WHERE i.active = 1 AND i.episode_id = e.id)",
+            one,
+        ):
+            aired = planner.aired_at(r["air_date_utc"])
+            if aired is None or aired > now:
+                continue
+            unit = Unit("tv", r["series_id"], r["season_number"])
+            ref = EpisodeRef(r["season_number"], r["episode_number"])
+            found.setdefault(unit, []).append((ref, r["title"] or ""))
+    return found
 
 
 def _progress(
     conn: sqlite3.Connection, units: list[Unit]
 ) -> dict[Unit, search_state.SearchProgress]:
     """How each unit has been searched for, counted as ``search_state.search_progress`` counts
-    it, in two statements however many units there are."""
+    it, in two statements for each run of units ``reads.chunks`` makes."""
+    found: dict[Unit, search_state.SearchProgress] = {}
+    for chunk in reads.chunks(units):
+        found.update(_progress_of(conn, chunk))
+    return found
+
+
+def _progress_of(
+    conn: sqlite3.Connection, units: Sequence[Unit]
+) -> dict[Unit, search_state.SearchProgress]:
     movies = sorted({u.title_id for u in units if u.kind == "movie"})
     shows = sorted({u.title_id for u in units if u.kind == "tv"})
     # The latest grab or failure reset of each movie and season, from when searches count.
@@ -557,11 +567,9 @@ def _titles(
     """The key and name of each (kind, title id)."""
     found: dict[tuple[str, int], tuple[TitleKey, str]] = {}
     for kind in ("movie", "tv"):
-        ids = [i for k, i in wanted if k == kind]
-        if not ids:
-            continue
-        for r in conn.execute(
-            f"SELECT id, tmdb_id, title FROM {_TITLES[kind]} WHERE id IN ({_marks(ids)})", ids
-        ):
-            found[(kind, r["id"])] = (TitleKey(kind, r["tmdb_id"]), r["title"])
+        for ids in reads.chunks([i for k, i in wanted if k == kind]):
+            for r in conn.execute(
+                f"SELECT id, tmdb_id, title FROM {_TITLES[kind]} WHERE id IN ({_marks(ids)})", ids
+            ):
+                found[(kind, r["id"])] = (TitleKey(kind, r["tmdb_id"]), r["title"])
     return found

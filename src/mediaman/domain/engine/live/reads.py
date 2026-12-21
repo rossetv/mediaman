@@ -44,7 +44,8 @@ _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _FILES: dict[Kind, str] = {"tv": "engine_episode_files", "movie": "engine_movie_files"}
 
 
-def _chunks(items: Sequence[int]) -> Iterator[Sequence[int]]:
+def chunks[T](items: Sequence[T]) -> Iterator[Sequence[T]]:
+    """*items* in runs short enough to bind in one statement, however low SQLite's limit."""
     for i in range(0, len(items), _CHUNK):
         yield items[i : i + _CHUNK]
 
@@ -180,7 +181,7 @@ def states(
         ids[key.kind].append(key.tmdb_id)
     found: dict[TitleKey, TitleState] = {}
     for kind in ("tv", "movie"):
-        for chunk in _chunks(ids[kind]):
+        for chunk in chunks(ids[kind]):
             marks = ", ".join("?" for _ in chunk)
             titles = conn.execute(
                 f"SELECT id, tmdb_id, monitored{', evicted_at, file_id' if kind == 'movie' else ''} "
@@ -206,7 +207,7 @@ def _grabs_of(
 ) -> dict[int, list[tuple[str, int, int]]]:
     """Per title, its active downloads as (state, size, bytes left)."""
     out: dict[int, list[tuple[str, int, int]]] = defaultdict(list)
-    for chunk in _chunks(title_ids):
+    for chunk in chunks(title_ids):
         marks = ", ".join("?" for _ in chunk)
         rows = conn.execute(
             "SELECT title_id, tracking_id, state, COALESCE(size_bytes, 0) AS size "
@@ -233,7 +234,7 @@ def _seasons_of(
     """Per series, its seasons with the count of wanted aired episodes (``wanted_aired``);
     *now* as ``_sql_time`` writes it."""
     out: dict[int, list[tuple[SeasonState, int]]] = defaultdict(list)
-    for chunk in _chunks(series_ids):
+    for chunk in chunks(series_ids):
         marks = ", ".join("?" for _ in chunk)
         rows = conn.execute(
             "SELECT s.series_id, s.season_number, s.monitored, s.evicted_at, "
