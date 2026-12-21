@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="918" viewBox="0 0 830 918" role="img" aria-label="How Automatic steps the stream: the TV's quality stepper asks mediaman for a lower or higher step, mediaman restarts the stream from Plex at the same spot, and remembers the step that worked for that TV"><style>
+:root{--page:#ffffff;--box:#ffffff;--cont:#f6f8fa;--bd:#d1d9e0;--tx:#1f2328;--q:#59636e;--ln:#6e7781;--bl:#0969da;--tint:#ddf4ff;--fail:#cf222e}
+@media (prefers-color-scheme: dark){:root{--page:#0d1117;--box:#0d1117;--cont:#151b23;--bd:#3d444d;--tx:#f0f6fc;--q:#9198a1;--ln:#7d8590;--bl:#4493f8;--tint:#121d2f;--fail:#f85149}}
+svg{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}
+.page{fill:var(--page)} .box{fill:var(--box);stroke:var(--bd);stroke-width:1} .cont{fill:var(--cont);stroke:var(--bd);stroke-width:1}
+.newbox{fill:var(--tint);stroke:var(--bl);stroke-width:1.5} .chbox{fill:var(--box);stroke:var(--bl);stroke-width:1.5}
+.tagbg{fill:var(--box);stroke:var(--bl);stroke-width:1} .tagbgc{fill:var(--cont);stroke:var(--bl);stroke-width:1}
+.tx{fill:var(--tx)} .q{fill:var(--q)} .bl{fill:var(--bl)} .fl{fill:var(--fail)}
+.ln{stroke:var(--ln);stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+.blk{stroke:var(--bl);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.flk{stroke:var(--fail);stroke-width:1.5;stroke-linecap:round}
+.mark{fill:none;stroke:var(--bl);stroke-width:2}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+
+.rest{animation:rest 18s linear infinite} @keyframes rest{0%,100%{opacity:0}}
+.st0{opacity:0;animation:st0 18s linear infinite} @keyframes st0{0%{opacity:0}0%{opacity:0}0%{opacity:1}32.933%{opacity:1}33.533%{opacity:0}100%{opacity:0}}
+.st1{opacity:0;animation:st1 18s linear infinite} @keyframes st1{0%{opacity:0}32.733%{opacity:0}33.333%{opacity:1}66.267%{opacity:1}66.867%{opacity:0}100%{opacity:0}}
+.st2{opacity:0;animation:st2 18s linear infinite} @keyframes st2{0%{opacity:0}66.067%{opacity:0}66.667%{opacity:1}99.6%{opacity:1}100%{opacity:0}100%{opacity:0}}
+.d0{animation:d0 18s linear infinite} @keyframes d0{0%{opacity:0;transform:translate(214px,453.5px)}1.657%{opacity:0;transform:translate(214px,453.5px)}1.667%{opacity:1;transform:translate(214px,453.5px)}5%{opacity:1;transform:translate(316px,453.5px)}5.3%{opacity:0;transform:translate(316px,453.5px)}100%{opacity:0;transform:translate(316px,453.5px)}}
+.d1{animation:d1 18s linear infinite} @keyframes d1{0%{opacity:0;transform:translate(514px,453.5px)}5.657%{opacity:0;transform:translate(514px,453.5px)}5.667%{opacity:1;transform:translate(514px,453.5px)}9%{opacity:1;transform:translate(616px,453.5px)}9.3%{opacity:0;transform:translate(616px,453.5px)}100%{opacity:0;transform:translate(616px,453.5px)}}
+.d2{animation:d2 18s linear infinite} @keyframes d2{0%{opacity:0;transform:translate(715px,528.5px)}9.657%{opacity:0;transform:translate(715px,528.5px)}9.667%{opacity:1;transform:translate(715px,528.5px)}13%{opacity:1;transform:translate(715px,625px)}13.3%{opacity:0;transform:translate(715px,625px)}100%{opacity:0;transform:translate(715px,625px)}}
+.d3{animation:d3 18s linear infinite} @keyframes d3{0%{opacity:0;transform:translate(616px,711.5px)}13.657%{opacity:0;transform:translate(616px,711.5px)}13.667%{opacity:1;transform:translate(616px,711.5px)}17%{opacity:1;transform:translate(514px,711.5px)}17.3%{opacity:0;transform:translate(514px,711.5px)}100%{opacity:0;transform:translate(514px,711.5px)}}
+.d4{animation:d4 18s linear infinite} @keyframes d4{0%{opacity:0;transform:translate(715px,826px)}17.657%{opacity:0;transform:translate(715px,826px)}17.667%{opacity:1;transform:translate(715px,826px)}17.773%{opacity:1;transform:translate(715px,848px)}20.687%{opacity:1;transform:translate(115px,848px)}21%{opacity:1;transform:translate(115px,783.5px)}21.3%{opacity:0;transform:translate(115px,783.5px)}100%{opacity:0;transform:translate(115px,783.5px)}}
+.d5{animation:d5 18s linear infinite} @keyframes d5{0%{opacity:0;transform:translate(115px,667.5px)}21.657%{opacity:0;transform:translate(115px,667.5px)}21.667%{opacity:1;transform:translate(115px,667.5px)}25%{opacity:1;transform:translate(115px,503px)}25.3%{opacity:0;transform:translate(115px,503px)}100%{opacity:0;transform:translate(115px,503px)}}
+.d6{animation:d6 18s linear infinite} @keyframes d6{0%{opacity:0;transform:translate(391px,272.5px)}34.99%{opacity:0;transform:translate(391px,272.5px)}35%{opacity:1;transform:translate(391px,272.5px)}38.333%{opacity:1;transform:translate(391px,344px)}38.633%{opacity:0;transform:translate(391px,344px)}100%{opacity:0;transform:translate(391px,344px)}}
+.d7{animation:d7 18s linear infinite} @keyframes d7{0%{opacity:0;transform:translate(514px,453.5px)}38.99%{opacity:0;transform:translate(514px,453.5px)}39%{opacity:1;transform:translate(514px,453.5px)}42.333%{opacity:1;transform:translate(616px,453.5px)}42.633%{opacity:0;transform:translate(616px,453.5px)}100%{opacity:0;transform:translate(616px,453.5px)}}
+.d8{animation:d8 18s linear infinite} @keyframes d8{0%{opacity:0;transform:translate(715px,528.5px)}42.99%{opacity:0;transform:translate(715px,528.5px)}43%{opacity:1;transform:translate(715px,528.5px)}46.333%{opacity:1;transform:translate(715px,625px)}46.633%{opacity:0;transform:translate(715px,625px)}100%{opacity:0;transform:translate(715px,625px)}}
+.d9{animation:d9 18s linear infinite} @keyframes d9{0%{opacity:0;transform:translate(715px,826px)}46.99%{opacity:0;transform:translate(715px,826px)}47%{opacity:1;transform:translate(715px,826px)}47.107%{opacity:1;transform:translate(715px,848px)}50.02%{opacity:1;transform:translate(115px,848px)}50.333%{opacity:1;transform:translate(115px,783.5px)}50.633%{opacity:0;transform:translate(115px,783.5px)}100%{opacity:0;transform:translate(115px,783.5px)}}
+.d10{animation:d10 18s linear infinite} @keyframes d10{0%{opacity:0;transform:translate(115px,667.5px)}50.99%{opacity:0;transform:translate(115px,667.5px)}51%{opacity:1;transform:translate(115px,667.5px)}54.333%{opacity:1;transform:translate(115px,503px)}54.633%{opacity:0;transform:translate(115px,503px)}100%{opacity:0;transform:translate(115px,503px)}}
+.d11{animation:d11 18s linear infinite} @keyframes d11{0%{opacity:0;transform:translate(616px,711.5px)}58.323%{opacity:0;transform:translate(616px,711.5px)}58.333%{opacity:1;transform:translate(616px,711.5px)}61.667%{opacity:1;transform:translate(514px,711.5px)}61.967%{opacity:0;transform:translate(514px,711.5px)}100%{opacity:0;transform:translate(514px,711.5px)}}
+.d12{animation:d12 18s linear infinite} @keyframes d12{0%{opacity:0;transform:translate(214px,453.5px)}68.323%{opacity:0;transform:translate(214px,453.5px)}68.333%{opacity:1;transform:translate(214px,453.5px)}71.667%{opacity:1;transform:translate(316px,453.5px)}71.967%{opacity:0;transform:translate(316px,453.5px)}100%{opacity:0;transform:translate(316px,453.5px)}}
+.d13{animation:d13 18s linear infinite} @keyframes d13{0%{opacity:0;transform:translate(514px,453.5px)}72.323%{opacity:0;transform:translate(514px,453.5px)}72.333%{opacity:1;transform:translate(514px,453.5px)}75.667%{opacity:1;transform:translate(616px,453.5px)}75.967%{opacity:0;transform:translate(616px,453.5px)}100%{opacity:0;transform:translate(616px,453.5px)}}
+.d14{animation:d14 18s linear infinite} @keyframes d14{0%{opacity:0;transform:translate(439px,344px)}76.323%{opacity:0;transform:translate(439px,344px)}76.333%{opacity:1;transform:translate(439px,344px)}79.667%{opacity:1;transform:translate(439px,272.5px)}79.967%{opacity:0;transform:translate(439px,272.5px)}100%{opacity:0;transform:translate(439px,272.5px)}}
+.d15{animation:d15 18s linear infinite} @keyframes d15{0%{opacity:0;transform:translate(715px,528.5px)}80.323%{opacity:0;transform:translate(715px,528.5px)}80.333%{opacity:1;transform:translate(715px,528.5px)}83.667%{opacity:1;transform:translate(715px,625px)}83.967%{opacity:0;transform:translate(715px,625px)}100%{opacity:0;transform:translate(715px,625px)}}
+.d16{animation:d16 18s linear infinite} @keyframes d16{0%{opacity:0;transform:translate(715px,826px)}84.323%{opacity:0;transform:translate(715px,826px)}84.333%{opacity:1;transform:translate(715px,826px)}84.44%{opacity:1;transform:translate(715px,848px)}87.353%{opacity:1;transform:translate(115px,848px)}87.667%{opacity:1;transform:translate(115px,783.5px)}87.967%{opacity:0;transform:translate(115px,783.5px)}100%{opacity:0;transform:translate(115px,783.5px)}}
+.d17{animation:d17 18s linear infinite} @keyframes d17{0%{opacity:0;transform:translate(115px,667.5px)}88.323%{opacity:0;transform:translate(115px,667.5px)}88.333%{opacity:1;transform:translate(115px,667.5px)}91.667%{opacity:1;transform:translate(115px,503px)}91.967%{opacity:0;transform:translate(115px,503px)}100%{opacity:0;transform:translate(115px,503px)}}
+.g-stepper{animation:gstepper 18s linear infinite} @keyframes gstepper{0%{opacity:0}4%{opacity:0}5%{opacity:1}10%{opacity:1}11%{opacity:0}37.333%{opacity:0}38.333%{opacity:1}43.333%{opacity:1}44.333%{opacity:0}70.667%{opacity:0}71.667%{opacity:1}76.667%{opacity:1}77.667%{opacity:0}100%{opacity:0}}
+.g-request{animation:grequest 18s linear infinite} @keyframes grequest{0%{opacity:0}8%{opacity:0}9%{opacity:1}14%{opacity:1}15%{opacity:0}41.333%{opacity:0}42.333%{opacity:1}47.333%{opacity:1}48.333%{opacity:0}74.667%{opacity:0}75.667%{opacity:1}80.667%{opacity:1}81.667%{opacity:0}100%{opacity:0}}
+.g-server{animation:gserver 18s linear infinite} @keyframes gserver{0%{opacity:0}12%{opacity:0}13%{opacity:1}18%{opacity:1}19%{opacity:0}45.333%{opacity:0}46.333%{opacity:1}51.333%{opacity:1}52.333%{opacity:0}82.667%{opacity:0}83.667%{opacity:1}88.667%{opacity:1}89.667%{opacity:0}100%{opacity:0}}
+.g-memory{animation:gmemory 18s linear infinite} @keyframes gmemory{0%{opacity:0}16%{opacity:0}17%{opacity:1}22%{opacity:1}23%{opacity:0}60.667%{opacity:0}61.667%{opacity:1}66.667%{opacity:1}67.667%{opacity:0}100%{opacity:0}}
+.g-plex{animation:gplex 18s linear infinite} @keyframes gplex{0%{opacity:0}20%{opacity:0}21%{opacity:1}26%{opacity:1}27%{opacity:0}49.333%{opacity:0}50.333%{opacity:1}55.333%{opacity:1}56.333%{opacity:0}86.667%{opacity:0}87.667%{opacity:1}92.667%{opacity:1}93.667%{opacity:0}100%{opacity:0}}
+.g-player{animation:gplayer 18s linear infinite} @keyframes gplayer{0%{opacity:0}24%{opacity:0}25%{opacity:1}30%{opacity:1}31%{opacity:0}53.333%{opacity:0}54.333%{opacity:1}59.333%{opacity:1}60.333%{opacity:0}90.667%{opacity:0}91.667%{opacity:1}96.667%{opacity:1}97.667%{opacity:0}100%{opacity:0}}
+.g-wait{animation:gwait 18s linear infinite} @keyframes gwait{0%{opacity:0}78.667%{opacity:0}79.667%{opacity:1}84.667%{opacity:1}85.667%{opacity:0}100%{opacity:0}}
+.f-player{animation:fplayer 18s linear infinite} @keyframes fplayer{0%{opacity:0}0%{opacity:0}0%{opacity:1}5%{opacity:1}6%{opacity:0}65.667%{opacity:0}66.667%{opacity:1}71.667%{opacity:1}72.667%{opacity:0}100%{opacity:0}}
+.glow{fill:none;stroke:var(--bl);stroke-width:3;opacity:0} .glowf{fill:none;stroke:var(--fail);stroke-width:3;opacity:0} .dot{opacity:0}</style><rect x="0" y="0" width="830" height="918" rx="0" class="page"/><text x="16" y="34" class="tx" font-size="18" font-weight="600" textLength="341.3" lengthAdjust="spacingAndGlyphs">How Automatic steps the stream on a TV</text>
+<g class="rest"><text x="16" y="60" class="q" font-size="13" textLength="732.4" lengthAdjust="spacingAndGlyphs">Three stories play in turn: a slow link steps down; recovered, it tries up; a failed try goes back down and the wait doubles.</text></g>
+<g class="st0"><text x="16" y="60" class="bl" font-size="13" font-weight="600" textLength="136.4" lengthAdjust="spacingAndGlyphs">Slow link: steps down</text><text x="158.4" y="60" class="q" font-size="13" textLength="540.2" lengthAdjust="spacingAndGlyphs">— two stalls in a minute, so 1080p · 8 Mbps drops to 720p · 4 Mbps, remembered at once</text></g>
+<g class="st1"><text x="16" y="60" class="bl" font-size="13" font-weight="600" textLength="122.5" lengthAdjust="spacingAndGlyphs">Recovered: tries up</text><text x="144.5" y="60" class="q" font-size="13" textLength="581.8" lengthAdjust="spacingAndGlyphs">— 5 clean minutes, so it tries 1080p · 5 Mbps; 2 clean minutes later it is proven and remembered</text></g>
+<g class="st2"><text x="16" y="60" class="bl" font-size="13" font-weight="600" textLength="214" lengthAdjust="spacingAndGlyphs">Try fails: back down, wait doubles</text><text x="236" y="60" class="q" font-size="13" textLength="463.4" lengthAdjust="spacingAndGlyphs">— a stall within 2 min of the try: straight back down; the next try waits 10 min</text></g>
+<rect x="16" y="139.5" width="198" height="99" rx="8" class="chbox" stroke-dasharray="5 4"/>
+<text x="28" y="169.5" class="tx" font-size="14" font-weight="600" textLength="139.3" lengthAdjust="spacingAndGlyphs">Resume after restart</text>
+<text x="28" y="190.5" class="q" font-size="12.5" textLength="120.4" lengthAdjust="spacingAndGlyphs">If mediaman restarts</text>
+<text x="28" y="207.5" class="q" font-size="12.5" textLength="152" lengthAdjust="spacingAndGlyphs">mid-step, the TV resumes</text>
+<text x="28" y="224.5" class="q" font-size="12.5" textLength="93.9" lengthAdjust="spacingAndGlyphs">the new stream.</text>
+<rect x="316" y="105.5" width="198" height="167" rx="8" class="newbox"/>
+<text x="328" y="135.5" class="tx" font-size="14" font-weight="600" textLength="78.4" lengthAdjust="spacingAndGlyphs">Per-TV wait</text>
+<text x="328" y="156.5" class="q" font-size="12.5" textLength="119.7" lengthAdjust="spacingAndGlyphs">Kept in the TV’s own</text>
+<text x="328" y="173.5" class="q" font-size="12.5" textLength="147.1" lengthAdjust="spacingAndGlyphs">storage: how long to wait</text>
+<text x="328" y="190.5" class="q" font-size="12.5" textLength="130.4" lengthAdjust="spacingAndGlyphs">before the next try up.</text>
+<text x="328" y="207.5" class="q" font-size="12.5" textLength="147.3" lengthAdjust="spacingAndGlyphs">Doubles after a failed try,</text>
+<text x="328" y="224.5" class="q" font-size="12.5" textLength="155.9" lengthAdjust="spacingAndGlyphs">up to 1 hour; back to 5 min</text>
+<text x="328" y="241.5" class="q" font-size="12.5" textLength="144.2" lengthAdjust="spacingAndGlyphs">after 10 clean minutes at</text>
+<text x="328" y="258.5" class="q" font-size="12.5" textLength="79" lengthAdjust="spacingAndGlyphs">the new step.</text>
+<rect x="16" y="404" width="198" height="99" rx="8" class="chbox"/>
+<text x="28" y="434" class="tx" font-size="14" font-weight="600" textLength="64" lengthAdjust="spacingAndGlyphs">TV player</text>
+<text x="28" y="455" class="q" font-size="12.5" textLength="149" lengthAdjust="spacingAndGlyphs">mediaman’s TV app plays</text>
+<text x="28" y="472" class="q" font-size="12.5" textLength="138.9" lengthAdjust="spacingAndGlyphs">one stream from Plex at</text>
+<text x="28" y="489" class="q" font-size="12.5" textLength="97.5" lengthAdjust="spacingAndGlyphs">the current step.</text>
+<rect x="316" y="344" width="198" height="219" rx="8" class="newbox"/>
+<text x="328" y="374" class="tx" font-size="14" font-weight="600" textLength="124.2" lengthAdjust="spacingAndGlyphs">Quality stepper on</text>
+<text x="328" y="392" class="tx" font-size="14" font-weight="600" textLength="44.3" lengthAdjust="spacingAndGlyphs">the TV</text>
+<text x="328" y="413" class="q" font-size="12.5" textLength="122.3" lengthAdjust="spacingAndGlyphs">Watches stalls, short</text>
+<text x="328" y="430" class="q" font-size="12.5" textLength="144.1" lengthAdjust="spacingAndGlyphs">freezes and how fast the</text>
+<text x="328" y="447" class="q" font-size="12.5" textLength="144.1" lengthAdjust="spacingAndGlyphs">download keeps up. Two</text>
+<text x="328" y="464" class="q" font-size="12.5" textLength="141.8" lengthAdjust="spacingAndGlyphs">stalls within a minute, or</text>
+<text x="328" y="481" class="q" font-size="12.5" textLength="141.5" lengthAdjust="spacingAndGlyphs">one of 6 s, step down to</text>
+<text x="328" y="498" class="q" font-size="12.5" textLength="131.7" lengthAdjust="spacingAndGlyphs">the step the measured</text>
+<text x="328" y="515" class="q" font-size="12.5" textLength="144.4" lengthAdjust="spacingAndGlyphs">speed fits (×0.8). After 5</text>
+<text x="328" y="532" class="q" font-size="12.5" textLength="146.8" lengthAdjust="spacingAndGlyphs">clean minutes it tries one</text>
+<text x="328" y="549" class="q" font-size="12.5" textLength="47.4" lengthAdjust="spacingAndGlyphs">step up.</text>
+<rect x="616" y="378.5" width="198" height="150" rx="8" class="newbox"/>
+<text x="628" y="408.5" class="tx" font-size="14" font-weight="600" textLength="86.7" lengthAdjust="spacingAndGlyphs">Step request</text>
+<text x="628" y="429.5" class="q" font-size="12.5" textLength="151.1" lengthAdjust="spacingAndGlyphs">The TV asks mediaman to</text>
+<text x="628" y="446.5" class="q" font-size="12.5" textLength="156.3" lengthAdjust="spacingAndGlyphs">step down or up, to mark a</text>
+<text x="628" y="463.5" class="q" font-size="12.5" textLength="134.2" lengthAdjust="spacingAndGlyphs">step proven, or to drop</text>
+<text x="628" y="480.5" class="q" font-size="12.5" textLength="145.8" lengthAdjust="spacingAndGlyphs">HEVC. A failed request is</text>
+<text x="628" y="497.5" class="q" font-size="12.5" textLength="131.5" lengthAdjust="spacingAndGlyphs">asked again after 10 s,</text>
+<text x="628" y="514.5" class="q" font-size="12.5" textLength="105.4" lengthAdjust="spacingAndGlyphs">doubling to 2 min.</text>
+<rect x="16" y="667.5" width="198" height="116" rx="8" class="box"/>
+<text x="28" y="697.5" class="tx" font-size="14" font-weight="600" textLength="28.4" lengthAdjust="spacingAndGlyphs">Plex</text>
+<text x="28" y="718.5" class="q" font-size="12.5" textLength="141.2" lengthAdjust="spacingAndGlyphs">Makes the stream at the</text>
+<text x="28" y="735.5" class="q" font-size="12.5" textLength="121.3" lengthAdjust="spacingAndGlyphs">asked resolution and</text>
+<text x="28" y="752.5" class="q" font-size="12.5" textLength="140.7" lengthAdjust="spacingAndGlyphs">bitrate: HEVC where the</text>
+<text x="28" y="769.5" class="q" font-size="12.5" textLength="154.9" lengthAdjust="spacingAndGlyphs">TV decodes it, else H.264.</text>
+<rect x="316" y="650.5" width="198" height="150" rx="8" class="newbox"/>
+<text x="328" y="680.5" class="tx" font-size="14" font-weight="600" textLength="77.8" lengthAdjust="spacingAndGlyphs">TV memory</text>
+<text x="328" y="701.5" class="q" font-size="12.5" textLength="119.9" lengthAdjust="spacingAndGlyphs">Per TV, the step that</text>
+<text x="328" y="718.5" class="q" font-size="12.5" textLength="143" lengthAdjust="spacingAndGlyphs">worked; the next play on</text>
+<text x="328" y="735.5" class="q" font-size="12.5" textLength="123.6" lengthAdjust="spacingAndGlyphs">Automatic or Original</text>
+<text x="328" y="752.5" class="q" font-size="12.5" textLength="100.1" lengthAdjust="spacingAndGlyphs">starts there. Also</text>
+<text x="328" y="769.5" class="q" font-size="12.5" textLength="123" lengthAdjust="spacingAndGlyphs">remembers a TV that</text>
+<text x="328" y="786.5" class="q" font-size="12.5" textLength="115" lengthAdjust="spacingAndGlyphs">cannot show HEVC.</text>
+<rect x="616" y="625" width="198" height="201" rx="8" class="chbox"/>
+<text x="628" y="655" class="tx" font-size="14" font-weight="600" textLength="116.5" lengthAdjust="spacingAndGlyphs">mediaman server</text>
+<text x="628" y="676" class="q" font-size="12.5" textLength="152" lengthAdjust="spacingAndGlyphs">Restarts the stream at the</text>
+<text x="628" y="693" class="q" font-size="12.5" textLength="125.5" lengthAdjust="spacingAndGlyphs">same spot at the new</text>
+<text x="628" y="710" class="q" font-size="12.5" textLength="156" lengthAdjust="spacingAndGlyphs">step, quietly: the TV keeps</text>
+<text x="628" y="727" class="q" font-size="12.5" textLength="137.7" lengthAdjust="spacingAndGlyphs">the last picture, with no</text>
+<text x="628" y="744" class="q" font-size="12.5" textLength="124.1" lengthAdjust="spacingAndGlyphs">card and no controls.</text>
+<text x="628" y="761" class="q" font-size="12.5" textLength="144.2" lengthAdjust="spacingAndGlyphs">Remembers a step down</text>
+<text x="628" y="778" class="q" font-size="12.5" textLength="132.8" lengthAdjust="spacingAndGlyphs">at once, a step up only</text>
+<text x="628" y="795" class="q" font-size="12.5" textLength="91.7" lengthAdjust="spacingAndGlyphs">after it played 2</text>
+<text x="628" y="812" class="q" font-size="12.5" textLength="84.9" lengthAdjust="spacingAndGlyphs">minutes clean.</text>
+<rect x="616" y="96" width="198" height="186" rx="8" class="cont"/>
+<text x="628" y="126" class="tx" font-size="14" font-weight="600" textLength="148" lengthAdjust="spacingAndGlyphs">The steps, high to low</text>
+<rect x="628" y="140" width="174" height="22" rx="5" class="box"/>
+<text x="636" y="155.5" class="tx" font-size="12" textLength="88.5" lengthAdjust="spacingAndGlyphs">1080p · 8 Mbps</text>
+<rect x="628" y="167" width="174" height="22" rx="5" class="newbox"/>
+<text x="636" y="182.5" class="tx" font-size="12" textLength="88.2" lengthAdjust="spacingAndGlyphs">1080p · 5 Mbps</text>
+<rect x="762.3" y="169" width="35.7" height="18" rx="9" class="tagbg"/><text x="768.3" y="182.3" class="bl" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="628" y="194" width="174" height="22" rx="5" class="box"/>
+<text x="636" y="209.5" class="tx" font-size="12" textLength="81.8" lengthAdjust="spacingAndGlyphs">720p · 4 Mbps</text>
+<rect x="628" y="221" width="174" height="22" rx="5" class="newbox"/>
+<text x="636" y="236.5" class="tx" font-size="12" textLength="81.4" lengthAdjust="spacingAndGlyphs">720p · 2 Mbps</text>
+<rect x="762.3" y="223" width="35.7" height="18" rx="9" class="tagbg"/><text x="768.3" y="236.3" class="bl" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text>
+<rect x="628" y="248" width="174" height="22" rx="5" class="box"/>
+<text x="636" y="263.5" class="tx" font-size="12" textLength="91.3" lengthAdjust="spacingAndGlyphs">480p · 1.5 Mbps</text>
+<path d="M214 453.5 L316 453.5" class="ln" fill="none"/><path d="M309.9 456.9 L316 453.5 L309.9 450.1" class="ln" fill="none"/>
+<text x="265" y="431.5" class="q" font-size="12" text-anchor="middle" textLength="33.1" lengthAdjust="spacingAndGlyphs">stalls,</text>
+<text x="265" y="445.5" class="q" font-size="12" text-anchor="middle" textLength="34.7" lengthAdjust="spacingAndGlyphs">speed</text>
+<path d="M514 453.5 L616 453.5" class="ln" fill="none"/><path d="M609.9 456.9 L616 453.5 L609.9 450.1" class="ln" fill="none"/>
+<g class="rest"><text x="565" y="431.5" class="q" font-size="12" text-anchor="middle" textLength="58.6" lengthAdjust="spacingAndGlyphs">step down</text></g>
+<g class="st0"><text x="565" y="431.5" class="tx" font-size="12" text-anchor="middle" textLength="73.3" lengthAdjust="spacingAndGlyphs">step down to</text></g>
+<g class="st1"><text x="565" y="431.5" class="tx" font-size="12" text-anchor="middle" textLength="47.9" lengthAdjust="spacingAndGlyphs">try up to</text></g>
+<g class="st2"><text x="565" y="431.5" class="tx" font-size="12" text-anchor="middle" textLength="75.9" lengthAdjust="spacingAndGlyphs">back down to</text></g>
+<g class="rest"><text x="565" y="445.5" class="q" font-size="12" text-anchor="middle" textLength="29.4" lengthAdjust="spacingAndGlyphs">or up</text></g>
+<g class="st0"><text x="565" y="445.5" class="tx" font-size="12" text-anchor="middle" textLength="81.8" lengthAdjust="spacingAndGlyphs">720p · 4 Mbps</text></g>
+<g class="st1"><text x="565" y="445.5" class="tx" font-size="12" text-anchor="middle" textLength="88.2" lengthAdjust="spacingAndGlyphs">1080p · 5 Mbps</text></g>
+<g class="st2"><text x="565" y="445.5" class="tx" font-size="12" text-anchor="middle" textLength="81.8" lengthAdjust="spacingAndGlyphs">720p · 4 Mbps</text></g>
+<path d="M391 272.5 L391 344" class="ln" fill="none"/><path d="M387.6 337.9 L391 344 L394.4 337.9" class="ln" fill="none"/>
+<path d="M439 344 L439 272.5" class="ln" fill="none"/><path d="M442.4 278.6 L439 272.5 L435.6 278.6" class="ln" fill="none"/>
+<text x="383" y="312.3" class="q" font-size="12" text-anchor="end" textLength="75.9" lengthAdjust="spacingAndGlyphs">time to try up</text>
+<g class="rest"><text x="447" y="312.3" class="q" font-size="12" textLength="98.1" lengthAdjust="spacingAndGlyphs">try failed: wait ×2</text></g>
+<g class="st0"><text x="447" y="312.3" class="q" font-size="12" textLength="98.1" lengthAdjust="spacingAndGlyphs">try failed: wait ×2</text></g>
+<g class="st1"><text x="447" y="312.3" class="q" font-size="12" textLength="98.1" lengthAdjust="spacingAndGlyphs">try failed: wait ×2</text></g>
+<g class="st2"><text x="447" y="312.3" class="tx" font-size="12" textLength="88.4" lengthAdjust="spacingAndGlyphs">wait 5 → 10 min</text></g>
+<path d="M115 238.5 L115 404" class="ln" fill="none"/><path d="M111.6 397.9 L115 404 L118.4 397.9" class="ln" fill="none"/>
+<text x="123" y="325.3" class="q" font-size="12" textLength="87.1" lengthAdjust="spacingAndGlyphs">the new stream</text>
+<path d="M715 528.5 L715 625" class="ln" fill="none"/><path d="M711.6 618.9 L715 625 L718.4 618.9" class="ln" fill="none"/>
+<g class="rest"><text x="707" y="580.8" class="q" font-size="12" text-anchor="end" textLength="120.8" lengthAdjust="spacingAndGlyphs">the step and the spot</text></g>
+<g class="st0"><text x="707" y="580.8" class="tx" font-size="12" text-anchor="end" textLength="122.6" lengthAdjust="spacingAndGlyphs">step down, at 0:42:10</text></g>
+<g class="st1"><text x="707" y="580.8" class="tx" font-size="12" text-anchor="end" textLength="105.8" lengthAdjust="spacingAndGlyphs">step up, at 0:47:10</text></g>
+<g class="st2"><text x="707" y="580.8" class="tx" font-size="12" text-anchor="end" textLength="127.8" lengthAdjust="spacingAndGlyphs">back down, at 0:48:40</text></g>
+<path d="M115 667.5 L115 503" class="ln" fill="none"/><path d="M118.4 509.1 L115 503 L111.6 509.1" class="ln" fill="none"/>
+<text x="123" y="589.3" class="q" font-size="12" textLength="151.1" lengthAdjust="spacingAndGlyphs">the stream at the new step</text>
+<path d="M616 711.5 L514 711.5" class="ln" fill="none"/><path d="M520.1 708.1 L514 711.5 L520.1 714.9" class="ln" fill="none"/>
+<path d="M514 739.5 L616 739.5" class="ln" fill="none"/><path d="M609.9 742.9 L616 739.5 L609.9 736.1" class="ln" fill="none"/>
+<text x="565" y="689.5" class="q" font-size="12" text-anchor="middle" textLength="50.4" lengthAdjust="spacingAndGlyphs">step that</text>
+<text x="565" y="703.5" class="q" font-size="12" text-anchor="middle" textLength="41.2" lengthAdjust="spacingAndGlyphs">worked</text>
+<text x="565" y="757.5" class="q" font-size="12" text-anchor="middle" textLength="71.8" lengthAdjust="spacingAndGlyphs">remembered</text>
+<text x="565" y="771.5" class="q" font-size="12" text-anchor="middle" textLength="24.7" lengthAdjust="spacingAndGlyphs">step</text>
+<path d="M715 826 L715 840 Q715 848 707 848 L123 848 Q115 848 115 840 L115 783.5" class="ln" fill="none"/><path d="M118.4 789.6 L115 783.5 L111.6 789.6" class="ln" fill="none"/>
+<g class="rest"><text x="415" y="866" class="q" font-size="12" text-anchor="middle" textLength="229.7" lengthAdjust="spacingAndGlyphs">restart at the same spot, at the new step</text></g>
+<g class="st0"><text x="415" y="866" class="tx" font-size="12" text-anchor="middle" textLength="186.3" lengthAdjust="spacingAndGlyphs">restart at 0:42:10, 720p · 4 Mbps</text></g>
+<g class="st1"><text x="415" y="866" class="tx" font-size="12" text-anchor="middle" textLength="192.2" lengthAdjust="spacingAndGlyphs">restart at 0:47:10, 1080p · 5 Mbps</text></g>
+<g class="st2"><text x="415" y="866" class="tx" font-size="12" text-anchor="middle" textLength="188.9" lengthAdjust="spacingAndGlyphs">restart at 0:48:40, 720p · 4 Mbps</text></g>
+<text x="16" y="898" class="q" font-size="13" textLength="226" lengthAdjust="spacingAndGlyphs">A quality picked by hand never steps.</text><rect x="16" y="139.5" width="198" height="99" rx="8" class="glow g-resume"/><rect x="316" y="105.5" width="198" height="167" rx="8" class="glow g-wait"/><rect x="16" y="404" width="198" height="99" rx="8" class="glow g-player"/><rect x="316" y="344" width="198" height="219" rx="8" class="glow g-stepper"/><rect x="616" y="378.5" width="198" height="150" rx="8" class="glow g-request"/><rect x="16" y="667.5" width="198" height="116" rx="8" class="glow g-plex"/><rect x="316" y="650.5" width="198" height="150" rx="8" class="glow g-memory"/><rect x="616" y="625" width="198" height="201" rx="8" class="glow g-server"/><rect x="16" y="404" width="198" height="99" rx="8" class="glowf f-player"/><rect x="142" y="130.5" width="62" height="18" rx="9" class="tagbg"/><text x="148" y="143.8" class="bl" font-size="12" font-weight="500" textLength="50" lengthAdjust="spacingAndGlyphs">changed</text><rect x="468.3" y="96.5" width="35.7" height="18" rx="9" class="tagbg"/><text x="474.3" y="109.8" class="bl" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text><rect x="142" y="395" width="62" height="18" rx="9" class="tagbg"/><text x="148" y="408.3" class="bl" font-size="12" font-weight="500" textLength="50" lengthAdjust="spacingAndGlyphs">changed</text><rect x="468.3" y="335" width="35.7" height="18" rx="9" class="tagbg"/><text x="474.3" y="348.3" class="bl" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text><rect x="768.3" y="369.5" width="35.7" height="18" rx="9" class="tagbg"/><text x="774.3" y="382.8" class="bl" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text><rect x="468.3" y="641.5" width="35.7" height="18" rx="9" class="tagbg"/><text x="474.3" y="654.8" class="bl" font-size="12" font-weight="500" textLength="23.7" lengthAdjust="spacingAndGlyphs">new</text><rect x="742" y="616" width="62" height="18" rx="9" class="tagbg"/><text x="748" y="629.3" class="bl" font-size="12" font-weight="500" textLength="50" lengthAdjust="spacingAndGlyphs">changed</text><circle r="5" cx="0" cy="0" class="dot fl d0"/><circle r="5" cx="0" cy="0" class="dot bl d1"/><circle r="5" cx="0" cy="0" class="dot bl d2"/><circle r="5" cx="0" cy="0" class="dot bl d3"/><circle r="5" cx="0" cy="0" class="dot bl d4"/><circle r="5" cx="0" cy="0" class="dot bl d5"/><circle r="5" cx="0" cy="0" class="dot bl d6"/><circle r="5" cx="0" cy="0" class="dot bl d7"/><circle r="5" cx="0" cy="0" class="dot bl d8"/><circle r="5" cx="0" cy="0" class="dot bl d9"/><circle r="5" cx="0" cy="0" class="dot bl d10"/><circle r="5" cx="0" cy="0" class="dot bl d11"/><circle r="5" cx="0" cy="0" class="dot fl d12"/><circle r="5" cx="0" cy="0" class="dot bl d13"/><circle r="5" cx="0" cy="0" class="dot bl d14"/><circle r="5" cx="0" cy="0" class="dot bl d15"/><circle r="5" cx="0" cy="0" class="dot bl d16"/><circle r="5" cx="0" cy="0" class="dot bl d17"/></svg>
