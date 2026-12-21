@@ -59,6 +59,17 @@ def test_a_partly_filled_show_is_partial_with_its_season_counts(conn, show):
     assert season.next_airing == date(2026, 3, 20)
 
 
+def test_an_episode_with_an_air_time_counts_as_aired_from_that_moment(conn, show):
+    for number, stamp in enumerate(
+        ("2026-03-10T11:00:00Z", "2026-03-10T13:00:00+00:00", "2026-03-10T08:00:00-05:00"), 1
+    ):
+        store.add_episode(conn, show, 2, number, air_date_utc=stamp)
+
+    two = reads.states(conn, [SHOW], NOW)[SHOW].seasons[1]
+
+    assert (two.number, two.aired, two.next_airing) == (2, 1, date(2026, 3, 10))
+
+
 def test_download_progress_uses_the_bytes_the_client_has_left(conn, show):
     eps = [r["id"] for r in store.list_episodes(conn, show) if r["episode_number"] == 2]
     _grab(conn, "tv", show, "t1", "downloading", size=200, episode_ids=eps)

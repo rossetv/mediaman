@@ -566,6 +566,23 @@ def test_a_show_with_one_wanted_season_in_and_one_missing_is_partial_with_its_se
     assert len(engine.files_of(SHOW, 1)) == 2 and engine.files_of(SHOW, 2) == ()
 
 
+def test_an_episode_dated_today_counts_as_aired_only_once_that_day_is_over(world):
+    engine, driver = world
+    engine.add_title(SHOW)
+    driver.add_episodes(SHOW.tmdb_id, 3, [TODAY])
+
+    def three():
+        return next(s for s in engine.states([SHOW])[SHOW].seasons if s.number == 3)
+
+    assert (three().aired, three().missing, three().next_airing) == (0, 0, TODAY)
+    assert engine.search_now(SHOW, frozenset({3})) is False
+
+    driver.advance(timedelta(days=1))
+
+    assert (three().aired, three().missing, three().next_airing) == (1, 1, None)
+    assert engine.search_now(SHOW, frozenset({3})) is True
+
+
 def test_specials_are_not_wanted_until_asked_for(world):
     engine, _ = world
 

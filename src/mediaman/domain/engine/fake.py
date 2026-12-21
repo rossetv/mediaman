@@ -605,8 +605,7 @@ class FakeEngine:
         episodes = {e: d for e, d in self._catalog[key].episodes.items() if e.season == number}
         aired = [e for e in episodes if self._aired(key, e)]
         wanted = number in tracked.wanted
-        today = self._now.date()
-        upcoming = [d for d in episodes.values() if d is not None and d > today]
+        upcoming = [d for e, d in episodes.items() if d is not None and not self._aired(key, e)]
         return SeasonState(
             number=number,
             wanted=wanted,
@@ -630,7 +629,8 @@ class FakeEngine:
         if slot is None:
             return True
         day = self._catalog[key].episodes.get(slot)
-        return day is not None and day <= self._now.date()
+        # A bare date gives no hour, so the episode counts as aired once that day is over.
+        return day is not None and day < self._now.date()
 
     def _missing(self, key: TitleKey) -> list[Slot]:
         """Wanted, aired and without a file."""

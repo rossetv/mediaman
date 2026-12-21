@@ -33,6 +33,12 @@ from mediaman.domain.engine.state import GRAB_STATES
 # A grab in one of the others still holds its episodes or movie.
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _ACTIVE_MARKS = ", ".join("?" for _ in _ACTIVE)
+#: Whether an episode has aired by the time bound to its ``?``, as ``planner.aired_at`` counts
+#: it: a bare date from the end of that day, a timestamp from that moment.
+_AIRED = (
+    "(CASE WHEN length(trim(e.air_date_utc)) = 10"
+    " THEN datetime(trim(e.air_date_utc), '+1 day') ELSE datetime(e.air_date_utc) END <= ?)"
+)
 _CHUNK = 500
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _FILES: dict[Kind, str] = {"tv": "engine_episode_files", "movie": "engine_movie_files"}
@@ -41,6 +47,11 @@ _FILES: dict[Kind, str] = {"tv": "engine_episode_files", "movie": "engine_movie_
 def _chunks(items: Sequence[int]) -> Iterator[Sequence[int]]:
     for i in range(0, len(items), _CHUNK):
         yield items[i : i + _CHUNK]
+
+
+def _sql_time(moment: datetime) -> str:
+    """*moment* in UTC as SQLite's ``datetime()`` writes it, to compare with what it gives."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _when(text: str) -> datetime:
@@ -163,7 +174,7 @@ def states(
     *remaining* maps a download's tracking id to the bytes the client still has to fetch;
     a download it does not list counts as not started.
     """
-    today = now.date().isoformat()
+    at = _sql_time(now)
     ids: dict[Kind, list[int]] = {"tv": [], "movie": []}
     for key in dict.fromkeys(keys):
         ids[key.kind].append(key.tmdb_id)
@@ -178,7 +189,7 @@ def states(
             ).fetchall()
             by_id = {r["id"]: r for r in titles}
             grabs = _grabs_of(conn, kind, list(by_id), remaining or {})
-            seasons = _seasons_of(conn, list(by_id), today) if kind == "tv" else {}
+            seasons = _seasons_of(conn, list(by_id), at) if kind == "tv" else {}
             for title_id, row in by_id.items():
                 key = TitleKey(kind, row["tmdb_id"])
                 if kind == "tv":
@@ -217,28 +228,27 @@ def _progress(grabs: list[tuple[str, int, int]]) -> int | None:
 
 
 def _seasons_of(
-    conn: sqlite3.Connection, series_ids: list[int], today: str
+    conn: sqlite3.Connection, series_ids: list[int], now: str
 ) -> dict[int, list[tuple[SeasonState, int]]]:
-    """Per series, its seasons with the count of wanted aired episodes (``wanted_aired``)."""
+    """Per series, its seasons with the count of wanted aired episodes (``wanted_aired``);
+    *now* as ``_sql_time`` writes it."""
     out: dict[int, list[tuple[SeasonState, int]]] = defaultdict(list)
     for chunk in _chunks(series_ids):
         marks = ", ".join("?" for _ in chunk)
         rows = conn.execute(
             "SELECT s.series_id, s.season_number, s.monitored, s.evicted_at, "
             "COUNT(e.id) AS episodes, "
-            "COALESCE(SUM(substr(e.air_date_utc, 1, 10) <= ?), 0) AS aired, "
+            f"COALESCE(SUM({_AIRED}), 0) AS aired, "
             "COUNT(e.file_id) AS with_file, "
-            "COALESCE(SUM(e.monitored AND substr(e.air_date_utc, 1, 10) <= ?), 0) AS wanted_aired, "
-            "COALESCE(SUM(e.monitored AND e.file_id IS NULL "
-            "AND substr(e.air_date_utc, 1, 10) <= ?), 0) AS missing, "
-            "MIN(CASE WHEN substr(e.air_date_utc, 1, 10) > ? "
-            "THEN substr(e.air_date_utc, 1, 10) END) AS next_airing "
+            f"COALESCE(SUM(e.monitored AND {_AIRED}), 0) AS wanted_aired, "
+            f"COALESCE(SUM(e.monitored AND e.file_id IS NULL AND {_AIRED}), 0) AS missing, "
+            f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing "
             "FROM engine_seasons s LEFT JOIN engine_episodes e "
             "ON e.series_id = s.series_id AND e.season_number = s.season_number "
             "AND e.gone_from_source_at IS NULL "
             f"WHERE s.series_id IN ({marks}) GROUP BY s.series_id, s.season_number "
             "ORDER BY s.series_id, s.season_number",
-            (today, today, today, today, *chunk),
+            (now, now, now, now, *chunk),
         ).fetchall()
         for r in rows:
             wanted = bool(r["monitored"])
