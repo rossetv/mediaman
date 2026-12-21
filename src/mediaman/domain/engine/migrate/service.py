@@ -18,6 +18,7 @@ no count.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import shutil
 import sqlite3
@@ -76,6 +77,8 @@ KEPT = "What was adopted before this is kept, each title whole; run it again to 
 
 Progress = Callable[[str, int, int], None]
 
+logger = logging.getLogger(__name__)
+
 
 def _no_progress(phase: str, done: int, total: int) -> None:
     return None
@@ -113,8 +116,8 @@ class MissingRootsError(MigrationError):
         )
 
 
-class EngineOnError(MigrationError):
-    """The engine is on and the move may not run alongside it."""
+class ArrAddressRefused(MigrationError):
+    """An app's address is one Settings would refuse."""
 
 
 class NoRoomForCopy(MigrationError):
@@ -511,6 +514,10 @@ def _following_titles(
 
 
 def _readers(sonarr: ArrTarget | None, radarr: ArrTarget | None) -> list[ArrReader | None]:
+    for label, target in (("Sonarr", sonarr), ("Radarr", radarr)):
+        why = None if target is None else validate_arr_url(target.url)
+        if why:
+            raise ArrAddressRefused(f"{label}'s address cannot be used: {why} {_NOTHING_CHANGED}")
     try:
         return [
             None if target is None else ArrReader(label, target.url.strip(), target.key.strip())
@@ -588,7 +595,8 @@ def _summary(
         "roots": roots,
         "skipped": list(report.skipped_titles),
         "skipped_total": sum(report.count(kind, "unresolved") for kind in _TITLE_KINDS),
-        "notes": report.to_dict(SUMMARY_LIMIT)["notes"],
+        "notes": report.notes[:SUMMARY_LIMIT],
+        "notes_total": len(report.notes),
     }
 
 
@@ -635,6 +643,20 @@ def dry_run(
         return _summary(conn, report, profiles)
 
 
+def _audit_failed_move(conn: sqlite3.Connection, actor: str, report: MigrationReport) -> None:
+    """Record a move that stopped part-way, with what it had done; never hides the failure."""
+    try:
+        with write_transaction(conn):
+            security_event_or_raise(
+                conn,
+                event="migrate.arr_applied",
+                actor=actor,
+                detail={**report.totals(), "failed": True},
+            )
+    except Exception:  # rationale: the move's own failure is what the caller must see
+        logger.exception("The audit entry for a move that stopped part-way could not be written")
+
+
 def apply(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -667,8 +689,12 @@ def apply(
             progress=_following_titles(progress, report, data),
             roots_fix=_ROOTS_FIX,
         )
-    except ArrReadError as exc:
-        raise ArrUnreachable(f"{exc}. {KEPT}") from exc
+    except Exception as exc:
+        if not isinstance(exc, MissingRootsError):  # that one refuses before it writes anything
+            _audit_failed_move(conn, actor, report)
+        if isinstance(exc, ArrReadError):
+            raise ArrUnreachable(f"{exc}. {KEPT}") from exc
+        raise
     with write_transaction(conn):
         security_event_or_raise(
             conn, event="migrate.arr_applied", actor=actor, detail=dict(report.totals())

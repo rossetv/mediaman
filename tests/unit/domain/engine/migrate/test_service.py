@@ -390,3 +390,65 @@ def test_another_scheme_credentials_or_a_metadata_address_are_refused_in_words(u
     reason = service.validate_arr_url(url)
 
     assert reason and "secret" not in reason
+
+
+def test_an_address_the_settings_would_refuse_stops_the_move_before_any_app_is_read(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("MEDIAMAN_STRICT_EGRESS", raising=False)
+    given = _apps(monkeypatch)
+    db = _database(tmp_path)
+    target = ArrTarget("http://someone:secret@192.168.1.20:8989", SONARR_KEY)
+
+    with pytest.raises(service.MigrationError) as refused:
+        service.dry_run(db, SECRET_KEY, target, None, _no_progress)
+
+    assert given == []
+    assert "Sonarr" in str(refused.value) and "Nothing was changed" in str(refused.value)
+    assert "secret" not in str(refused.value) and SONARR_KEY not in str(refused.value)
+
+
+def test_a_move_that_fails_part_way_leaves_an_audit_row_with_what_it_did_and_no_key(
+    tmp_path, monkeypatch
+):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 4, with_files=4))
+    monkeypatch.setattr(service, "BATCH_TITLES", 1)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    db = _database(tmp_path)
+
+    class Cancelled(Exception):
+        pass
+
+    def cancel_at_the_third(phase, done, total):
+        if phase == service.ADDING_TITLES and done == 2:
+            raise Cancelled
+
+    conn = open_thread_connection(db)
+    with pytest.raises(Cancelled):
+        service.apply(conn, SECRET_KEY, None, RADARR, cancel_at_the_third, actor="admin")
+    ((actor, detail),) = [
+        tuple(r)
+        for r in conn.execute(
+            "SELECT actor, detail FROM audit_log WHERE action = 'sec:migrate.arr_applied'"
+        )
+    ]
+    conn.close()
+
+    body = json.loads(detail.split(" ", 2)[2])
+    assert actor == "admin"
+    assert body["failed"] is True
+    assert body["movie"]["adopted"] == 2
+    assert RADARR_KEY not in detail
+
+
+def test_the_summary_counts_all_notes_beside_the_ones_it_lists(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 1, with_files=0))
+    monkeypatch.setattr(service, "SUMMARY_LIMIT", 1)
+    db = _database(tmp_path)
+
+    summary = service.dry_run(db, SECRET_KEY, SONARR, RADARR, _no_progress)
+
+    assert len(summary["notes"]) == 1
+    assert summary["notes_total"] > 1

@@ -46,9 +46,12 @@ class MigrationReport:
     def totals(self) -> dict[str, dict[str, int]]:
         return {kind: dict(counts) for kind, counts in sorted(self._counts.items())}
 
-    def lines(self, *, full: bool = False) -> list[str]:
-        """The report's lines in plain words; on screen (not *full*) each list is cut at a
-        length."""
+    @property
+    def notes(self) -> list[str]:
+        return list(self._notes)
+
+    def render(self, *, full: bool = False) -> str:
+        """The report in plain words; on screen (not *full*) each list is cut at a length."""
         limit = None if full else _MAX_LINES
         lines: list[str] = []
         if self._counts:
@@ -71,22 +74,4 @@ class MigrationReport:
                 if limit is not None and len(found) > limit:
                     lines.append(f"  ... and {len(found) - limit} more")
         lines.extend(self._notes)
-        return lines
-
-    def render(self, *, full: bool = False) -> str:
-        """The report in plain words, as ``lines`` gives it."""
-        return "\n".join(self.lines(full=full))
-
-    def to_dict(self, limit: int) -> dict[str, object]:
-        """The report as data: the counts by kind, and each list cut at *limit* lines with
-        its full length beside it."""
-        found: dict[str, object] = {"counts": self.totals()}
-        for name, kept in (
-            ("titles", self._titles),
-            ("unresolved", self._unresolved),
-            ("numbering", self._numbering),
-            ("notes", self._notes),
-        ):
-            found[name] = kept[:limit]
-            found[f"{name}_total"] = len(kept)
-        return found
+        return "\n".join(lines)

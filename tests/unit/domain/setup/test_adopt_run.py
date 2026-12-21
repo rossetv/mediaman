@@ -355,3 +355,135 @@ def test_run_scans_first_when_a_chosen_library_has_no_items(conn, folders, monke
     assert calls[0]["library_ids"] == ["1"] and calls[0]["library_types"] == {"1": "movie"}
     assert [s["plex_library"] for s in adopt_run.suggest_libraries(conn)] == ["1"]
     assert seen == [("sync", 0, 1), ("sync", 1, 1)]
+
+
+# === choices, sync and progress edge cases ===
+
+
+def _tv_profile(conn):
+    from mediaman.domain.engine.release import quality
+
+    tiers = quality.ladder("tv")
+    names = {q.name: i for i, tier in enumerate(tiers) for q in tier}
+    return config_store.add_profile(
+        conn, name="tv profile", kind="tv", min_quality=tiers[1][0].name,
+        cutoff_quality=tiers[1][0].name, max_quality=tiers[-1][0].name, rank=names.get,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("bad", [None, "movies", ["1"], 7])
+def test_a_choice_that_is_not_an_object_is_refused_in_words(conn, bad):
+    with pytest.raises(ValueError, match="Each choice"):
+        adopt_run.prepare(conn, [bad])
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "series_type"), [("tv", "anime", "anime"), ("anime", "tv", "standard")]
+)
+def test_switching_between_tv_and_anime_keeps_the_profile_and_resets_the_series_type(
+    conn, folders, before, after, series_type
+):
+    _, tv = folders
+    adopt_run.prepare(conn, [{"plex_library": "2", "kind": before, "folder": tv}])
+    profile = _tv_profile(conn)
+    root = config_store.get_library_settings(conn, "2")["root_folder_id"]
+    config_store.set_library_settings(
+        conn, "2", kind=before, root_folder_id=root, profile_id=profile,
+        series_type_default="anime" if before == "anime" else "standard",
+    )  # fmt: skip
+
+    adopt_run.prepare(conn, [{"plex_library": "2", "kind": after, "folder": tv}])
+
+    now = config_store.get_library_settings(conn, "2")
+    assert (now["kind"], now["series_type_default"], now["profile_id"]) == (
+        after, series_type, profile,
+    )  # fmt: skip
+
+
+def test_preparing_with_the_same_kind_keeps_the_series_type_chosen_for_it(conn, folders):
+    _, tv = folders
+    adopt_run.prepare(conn, [{"plex_library": "2", "kind": "tv", "folder": tv}])
+    root = config_store.get_library_settings(conn, "2")["root_folder_id"]
+    config_store.set_library_settings(
+        conn, "2", kind="tv", root_folder_id=root, series_type_default="anime"
+    )
+    adopt_run.prepare(conn, [{"plex_library": "2", "kind": "tv", "folder": tv}])
+    assert config_store.get_library_settings(conn, "2")["series_type_default"] == "anime"
+
+
+def test_wanted_leaves_out_episodes_that_have_not_aired(conn, folders):
+    _, tv = folders
+    _choose(conn, "2")
+    _item(conn, "s1", 2, "season", f"{tv}/Show/Season 01")
+    adopt_run.prepare(conn, [{"plex_library": "2", "kind": "tv", "folder": tv}])
+    plex = FakePlex(seasons={"2": [_season("Show", "k", 1, 7, 70, f"{tv}/Show/S01E01.mkv")]})
+    adopt_run.run(conn, plex, FakeTmdb({70: _info(7, 70, "Show")}), lambda *a: None)
+    # One episode has a file; the other is monitored, has none and has not aired yet.
+    conn.execute("UPDATE engine_episodes SET air_date_utc = '2999-01-01' WHERE file_id IS NULL")
+    conn.commit()
+
+    assert adopt_run._count_wanted(conn) == 0
+    conn.execute("UPDATE engine_episodes SET air_date_utc = '2020-01-01' WHERE file_id IS NULL")
+    conn.commit()
+    assert adopt_run._count_wanted(conn) == 1
+
+
+class _SyncPlex(FakePlex):
+    def get_libraries(self):
+        return [{"id": "1", "type": "movie", "title": "Films"}]
+
+
+def test_a_library_empty_in_plex_is_synced_once_not_on_every_run(conn, monkeypatch):
+    _choose(conn, "1")
+    syncs = []
+
+    class EmptyScan:
+        def __init__(self, **kw):
+            pass
+
+        def sync_library(self):
+            syncs.append(1)
+            return {}
+
+    monkeypatch.setattr("mediaman.domain.library.scanner.engine.ScanEngine", EmptyScan)
+
+    adopt_run.ensure_scanned(conn, _SyncPlex())
+    adopt_run.ensure_scanned(conn, _SyncPlex())
+
+    assert syncs == [1]
+
+
+def test_a_sync_that_another_run_finished_while_this_one_waited_is_not_done_again(
+    conn, folders, monkeypatch
+):
+    movies, _ = folders
+    _choose(conn, "1")
+
+    class OtherRunSyncs:
+        def __enter__(self):
+            _item(conn, "m", 1, "movie", f"{movies}/A/a.mkv")
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr("mediaman.domain.eviction.run.PASS_LOCK", OtherRunSyncs())
+    monkeypatch.setattr(
+        "mediaman.domain.library.scanner.engine.ScanEngine",
+        lambda **kw: pytest.fail("synced again after the other run's sync"),
+    )
+
+    adopt_run.ensure_scanned(conn, _SyncPlex())
+
+
+def test_a_library_with_no_root_folder_counts_as_done_in_progress(conn, folders):
+    movies, _ = folders
+    _choose(conn, "1", "2")
+    _item(conn, "m", 1, "movie", f"{movies}/A/a.mkv")
+    _item(conn, "s", 2, "season", "/nowhere/Show/Season 01")
+    adopt_run.prepare(conn, [{"plex_library": "1", "kind": "movie", "folder": movies}])
+    config_store.set_library_settings(conn, "2", kind="tv")  # no root folder
+    seen = []
+
+    adopt_run.run(conn, FakePlex(movies={"1": []}), None, lambda *a: seen.append(a))
+
+    assert seen == [("adopt", 1, 2), ("adopt", 2, 2)]

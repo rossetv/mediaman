@@ -14,6 +14,7 @@ media file is moved and nothing is written to Plex, whatever the engine's mode.
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import sqlite3
@@ -39,6 +40,7 @@ Progress = Callable[[str, int, int], None]
 SKIPPED_LISTED = 50
 
 _KINDS = ("movie", "tv", "anime")
+_SYNCED_KEY = "setup_synced_plex_libraries"
 
 
 def _chosen_libraries(conn: sqlite3.Connection) -> list[str]:
@@ -47,11 +49,32 @@ def _chosen_libraries(conn: sqlite3.Connection) -> list[str]:
     return [str(v) for v in parsed] if isinstance(parsed, list) else []
 
 
-def _is_scanned(conn: sqlite3.Connection, library: str) -> bool:
+def _synced(conn: sqlite3.Connection) -> set[str]:
+    """The libraries a sync has read already, empty ones too."""
+    parsed = get_setting(conn, _SYNCED_KEY, default=[])
+    return {str(v) for v in parsed} if isinstance(parsed, list) else set()
+
+
+def _is_scanned(conn: sqlite3.Connection, library: str, synced: set[str]) -> bool:
+    if library in synced:
+        return True
     row = conn.execute(
         "SELECT 1 FROM media_items WHERE plex_library_id = ? LIMIT 1", (library,)
     ).fetchone()
     return row is not None
+
+
+def _remember_synced(conn: sqlite3.Connection, libraries: list[str]) -> None:
+    """Note that a sync read these libraries, so one that Plex holds nothing in is not read
+    again on every run."""
+    both = json.dumps(sorted(_synced(conn) | set(libraries)))
+    with write_transaction(conn):
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+            " updated_at = excluded.updated_at",
+            (_SYNCED_KEY, both, now_iso()),
+        )
 
 
 def _library_folder(conn: sqlite3.Connection, library: str) -> tuple[str, str] | None:
@@ -110,6 +133,8 @@ def suggest_libraries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _check_choice(choice: dict[str, Any], seen: set[str]) -> tuple[str, str, str]:
+    if not isinstance(choice, dict):
+        raise ValueError("Each choice needs a Plex library.")
     library = str(choice.get("plex_library") or "")
     kind = choice.get("kind")
     folder = choice.get("folder")
@@ -156,14 +181,21 @@ def prepare(conn: sqlite3.Connection, choices: Iterable[dict[str, Any]]) -> None
         for library, kind, folder in checked:
             root_id = _root_for(conn, kind, folder, now)
             current = config_store.get_library_settings(conn, library) or {}
+            before = current.get("kind")
+            # TV and anime libraries both use TV profiles, so a switch between them keeps it.
+            same_profiles = (before == "movie") == (kind == "movie")
             config_store.set_library_settings(
                 conn,
                 library,
                 kind=kind,
                 root_folder_id=root_id,
-                profile_id=current.get("profile_id") if current.get("kind") == kind else None,
-                series_type_default=current.get(
-                    "series_type_default", "anime" if kind == "anime" else "standard"
+                profile_id=current.get("profile_id") if before and same_profiles else None,
+                series_type_default=(
+                    current["series_type_default"]
+                    if before == kind
+                    else "anime"
+                    if kind == "anime"
+                    else "standard"
                 ),
                 monitor_new=current.get("monitor_new", "all"),
             )
@@ -177,7 +209,12 @@ def ensure_scanned(
     Raises what the sync raises when Plex cannot be read.
     """
     chosen = _chosen_libraries(conn)
-    if not chosen or all(_is_scanned(conn, lib) for lib in chosen):
+
+    def unscanned() -> bool:
+        synced = _synced(conn)
+        return any(not _is_scanned(conn, lib, synced) for lib in chosen)
+
+    if not unscanned():
         return
     # Imported here: the scanner is heavy and only a first run with nothing scanned needs it.
     from mediaman.domain.eviction.run import PASS_LOCK
@@ -187,15 +224,17 @@ def ensure_scanned(
         progress("sync", 0, 1)
     sections = plex.get_libraries()
     with PASS_LOCK:
-        ScanEngine(
-            conn=conn,
-            plex_client=plex,
-            library_ids=chosen,
-            library_types={s["id"]: s["type"] for s in sections},
-            library_titles={s["id"]: s["title"] for s in sections},
-            library_uuids={s["id"]: s["uuid"] for s in sections if "uuid" in s},
-            secret_key="",  # a sync reads nothing sealed; only a full scan's follow-ups do
-        ).sync_library()
+        if unscanned():  # not, when a run that held the lock first has done the sync
+            ScanEngine(
+                conn=conn,
+                plex_client=plex,
+                library_ids=chosen,
+                library_types={s["id"]: s["type"] for s in sections},
+                library_titles={s["id"]: s["title"] for s in sections},
+                library_uuids={s["id"]: s["uuid"] for s in sections if "uuid" in s},
+                secret_key="",  # a sync reads nothing sealed; only a full scan's follow-ups do
+            ).sync_library()
+            _remember_synced(conn, chosen)
     if progress:
         progress("sync", 1, 1)
 
@@ -206,11 +245,11 @@ class _ReportingPlex:
     It keeps nothing of what it lists, so only the library being adopted is ever in memory.
     """
 
-    def __init__(self, plex: PlexClient, total: int, progress: Progress) -> None:
+    def __init__(self, plex: PlexClient, total: int, skipped: int, progress: Progress) -> None:
         self._plex = plex
         self._total = total
         self._progress = progress
-        self.listed = 0
+        self.listed = skipped  # a library with no root folder is passed over, so counts as done
 
     def _begin(self) -> None:
         self._progress("adopt", self.listed, self._total)
@@ -252,7 +291,8 @@ def _count_wanted(conn: sqlite3.Connection) -> int:
         " JOIN engine_series s ON s.id = e.series_id"
         " JOIN engine_seasons n ON n.series_id = e.series_id AND n.season_number = e.season_number"
         " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL"
-        " AND e.monitored = 1 AND e.file_id IS NULL"
+        " AND e.monitored = 1 AND e.file_id IS NULL AND e.air_date_utc <= ?",
+        (now_iso(),),
     ).fetchone()
     return int(movies + episodes)
 
@@ -282,8 +322,10 @@ def run(
     is skipped with its reason. It is safe to run again: what is tracked is left alone.
     """
     ensure_scanned(conn, plex, progress)
-    total = len(config_store.list_library_settings(conn))
-    reporting = _ReportingPlex(plex, total, progress)
+    libraries = config_store.list_library_settings(conn)
+    total = len(libraries)
+    rootless = sum(1 for lib in libraries if lib["root_folder_id"] is None)
+    reporting = _ReportingPlex(plex, total, rootless, progress)
     adopted = adopt_from_plex(
         conn,
         reporting,  # type: ignore[arg-type]  # stands in for the client; it forwards what is used
