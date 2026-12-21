@@ -3441,3 +3441,88 @@ def test_each_users_streams_are_told_with_whose_they_are(manager, plex):
     _start(manager, "bob", rating_key="456")
 
     assert manager.playing_items() == {("alice", "123"), ("bob", "456")}
+
+
+FMP4_PLAYLIST = CHILD_PLAYLIST.replace(
+    "#EXT-X-VERSION:3\n", '#EXT-X-VERSION:7\n#EXT-X-MAP:URI="header"\n'
+)
+
+
+def _profile(plex: FakePlex) -> str:
+    return plex.calls_to("start.m3u8")[-1]["params"]["X-Plex-Client-Profile-Extra"]
+
+
+def test_a_converted_tv_play_asks_for_h264_in_ts_unless_hevc_is_asked(manager, plex):
+    _start(manager, tv=plex_stream.TvTracks())
+
+    profile = _profile(plex)
+    assert "container=mpegts&videoCodec=h264" in profile
+    assert "hevc" not in profile
+
+
+def test_an_hevc_tv_play_asks_for_fmp4_hevc_with_the_same_step_limits(manager, plex):
+    plex.decision = _decision("transcode")
+    plex.child_playlist = FMP4_PLAYLIST
+
+    _start(manager, quality="720p-4000", tv=plex_stream.TvTracks(), hevc=True)
+
+    params = plex.calls_to("start.m3u8")[-1]["params"]
+    assert "container=mp4&videoCodec=hevc" in params["X-Plex-Client-Profile-Extra"]
+    assert (params["videoResolution"], params["maxVideoBitrate"]) == ("1280x720", "4000")
+    assert params["directStream"] == "0"
+
+
+@pytest.mark.parametrize("video", ["ignore", "copy", ""])
+def test_hevc_that_plex_does_not_transcode_is_signalled_and_leaves_no_session(manager, plex, video):
+    plex.decision = _decision(video) if video else b"<MediaContainer/>"
+    plex.child_playlist = FMP4_PLAYLIST
+
+    with pytest.raises(plex_stream.HevcNotTranscoded):
+        _start(manager, tv=plex_stream.TvTracks(), hevc=True)
+
+    assert len(plex.calls_to("stop")) == 1
+    assert not plex.calls_to("start.m3u8")
+
+
+def test_hevc_with_a_playlist_that_is_not_fmp4_is_signalled(manager, plex):
+    plex.decision = _decision("transcode")
+
+    with pytest.raises(plex_stream.HevcNotTranscoded):
+        _start(manager, tv=plex_stream.TvTracks(), hevc=True)
+
+    assert len(plex.calls_to("stop")) == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{}, {"tv": plex_stream.TvTracks(), "quality": "original"}], ids=["no tv", "original"]
+)
+def test_hevc_is_refused_where_nothing_is_converted(manager, kwargs):
+    with pytest.raises(ValueError):
+        _start(manager, hevc=True, **kwargs)
+
+
+def test_an_hevc_play_serves_its_init_section_and_fragments_as_mp4(manager, plex):
+    plex.decision = _decision("transcode")
+    plex.child_playlist = FMP4_PLAYLIST
+    stream_id = _start(manager, tv=plex_stream.TvTracks(), hevc=True)
+
+    text = manager.playlist(stream_id, "alice")
+    header = _segment(manager, stream_id, "alice", "header")
+    fragment = _segment(manager, stream_id, "alice", "00001.ts")
+
+    assert '#EXT-X-MAP:URI="seg/header"' in text
+    assert header[1] == fragment[1] == "video/mp4"
+
+
+def test_an_h264_play_keeps_serving_ts_as_mpeg_ts(manager):
+    stream_id = _start(manager, tv=plex_stream.TvTracks())
+
+    assert _segment(manager, stream_id, "alice", "00000.ts")[1] == "video/mp2t"
+
+
+def test_an_init_section_is_refused_in_a_playlist_that_is_not_hevc(manager, plex):
+    stream_id = _start(manager)
+    plex.child_playlist = FMP4_PLAYLIST
+
+    with pytest.raises(PlexUnavailable):
+        manager.playlist(stream_id, "alice")
