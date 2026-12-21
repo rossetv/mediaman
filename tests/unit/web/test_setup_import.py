@@ -392,7 +392,7 @@ def test_a_plex_choice_the_engine_would_refuse_ends_the_job_in_its_words_and_fre
     error = client.get(f"/api/setup/import/{job.id}").json()["error"]
     assert error["code"] == "bad_choice"
     assert str(tmp_path / "missing") in error["message"]
-    assert client.post("/api/setup/import/arr/dry-run", json={}).status_code == 400  # not busy
+    assert client.post("/api/setup/import/plex", json={"choices": [choice]}).status_code == 202
     assert conn.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 0
     assert _setting(conn, "setup_source") is None
 

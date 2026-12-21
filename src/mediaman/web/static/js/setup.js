@@ -1093,6 +1093,7 @@
   function srcStatus(r) {
     var st = r.state, running = st === 'running' || st === 'applying';
     var code = (r.error && r.error.code) || '';
+    if (r.kind) src.kind = r.kind === 'scan' ? 'scan' : '';
     if (running) {
       src.state = st;
       /* A scan's one step has no count worth showing: the bar waits instead. */
@@ -1330,6 +1331,8 @@
   function srcScan() {
     MM.reauth.run(function () { return MM.api.post('/api/setup/import/plex/scan', {}); }, REAUTH).then(function (r) {
       src.loading = false;
+      /* The progress card says it now; the line would stay behind the form if the read fails. */
+      $('#src-plex-load').hidden = true;
       srcAttach(String(r.id), 'plex', 'running', 'scan');
     }, srcLoadFailed);
   }
