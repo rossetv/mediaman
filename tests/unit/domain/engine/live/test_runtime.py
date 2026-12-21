@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.engine import given_up_mail
+from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -52,8 +53,10 @@ class _Indexer:
     def __init__(self) -> None:
         self.id = 0
         self.feeds = 0
+        self.searches = 0
 
     def search(self, kind, **_):
+        self.searches += 1
         return [_item(E01, self.id)]
 
     def rss(self, categories=None, *, limit=100, offset=0):
@@ -136,10 +139,12 @@ class World:
         self.indexer = _Indexer()
         self.indexer.id = indexer_id
         self.slots = {indexer_id: IndexerSlot(id=indexer_id, name="Indexer", client=self.indexer)}
+        #: What the settings hold by the next reload.
+        self.saved = dict(self.slots)
         self.client = _Client()
         self.mailed: list[int] = []
         self.plex_asked: list[object] = []
-        monkeypatch.setattr(runtime, "build_slots", lambda conn, key, slots=None: self.slots)
+        monkeypatch.setattr(runtime, "build_slots", self._build_slots)
         monkeypatch.setattr(
             runtime,
             "build_download_setup",
@@ -154,6 +159,13 @@ class World:
             lambda conn, kind, title_id, seasons: self.mailed.append(title_id),
         )
         self.runtime = runtime.Runtime("k" * 64, str(tmp_path), clock=lambda: NOW)
+
+    def _build_slots(self, conn, key, slots=None):
+        if slots is None:
+            return self.slots
+        slots.clear()
+        slots.update(self.saved)
+        return slots
 
     def _profile(self, kind: str) -> int:
         cur = self.conn.execute(
@@ -223,6 +235,33 @@ def test_an_on_engine_sends_marks_its_roots_and_closes_the_given_up_requests(
     assert world.mailed == [
         conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 903").fetchone()[0]
     ]
+
+
+def test_an_indexer_added_in_the_settings_after_the_start_is_searched_without_a_restart(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    stopped(world)
+    added = _Indexer()
+    added.id = conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('added', 'https://added.example.invalid', 'x', ?)",
+        (ISO,),
+    ).lastrowid
+    conn.commit()
+    world.saved[added.id] = IndexerSlot(id=added.id, name="Added", client=added)
+
+    parts = world.runtime.start()
+    assert parts is not None
+
+    def searched() -> bool:
+        parts.runner.search_releases(TitleKey("tv", 901))
+        return added.searches > 0
+
+    world.wait_for(searched)
+    assert world.runtime.rss is not None
+    world.runtime.rss.poll()
+    assert added.feeds > 0
 
 
 def test_a_client_that_keeps_no_history_stops_the_start_and_starts_nothing(

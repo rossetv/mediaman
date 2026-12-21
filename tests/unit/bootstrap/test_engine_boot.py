@@ -92,3 +92,16 @@ def test_a_facade_that_fails_to_build_stops_the_engine_it_would_have_served(app,
 
     assert app.state.engine is None
     assert _Runtime.made[0].stops == [boot.STOP_SECONDS]
+
+
+def test_an_engine_that_cannot_be_built_leaves_the_app_starting_without_it(app, monkeypatch):
+    def broken(secret_key, data_dir):
+        raise RuntimeError("no engine")
+
+    monkeypatch.setattr(runtime, "Runtime", broken)
+    before = set(threading.enumerate())
+
+    boot.start_engine(app, _config())()
+
+    assert app.state.engine is None
+    assert set(threading.enumerate()) <= before

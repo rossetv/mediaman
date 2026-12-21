@@ -40,9 +40,14 @@ def start_engine(app: FastAPI, config: Config) -> Callable[[], None]:
         logger.error("the engine is not started: the saved keys cannot be opened")
         return _nothing
 
-    from mediaman.domain.engine.live.runtime import Runtime
+    try:
+        from mediaman.domain.engine.live.runtime import Runtime
 
-    runtime = Runtime(config.secret_key, config.data_dir)
+        runtime = Runtime(config.secret_key, config.data_dir)
+    # rationale: the engine is optional; a fault in it must never keep the app from serving.
+    except Exception:
+        logger.exception("the engine could not be built; mediaman runs on without it")
+        return _nothing
     threading.Thread(
         target=_run, args=(app, runtime, config), name="engine-start", daemon=True
     ).start()
