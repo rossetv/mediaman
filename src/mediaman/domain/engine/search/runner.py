@@ -30,7 +30,7 @@ import logging
 import sqlite3
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
@@ -99,12 +99,13 @@ CANDIDATES_KEPT = timedelta(hours=6)
 AUTOMATIC_SHARE = 0.8
 #: A press starts no new grab once it has been grabbing this long; see ``FETCH_BUDGET_S``.
 GRAB_BUDGET_S = 4.0
-#: Searches run side by side, and the queries of one search all at once, up to this many; the
-#: queries come most useful first, and those past it are left out and logged.
+#: Searches run side by side, up to this many; the queries come most useful first, and those
+#: past ``MAX_QUERIES`` are left out and logged.
 JOB_WORKERS = 2
 MAX_QUERIES = 32
-#: Enough for every job's queries at once, with room for the looks that grab nothing.
-QUERY_WORKERS = JOB_WORKERS * MAX_QUERIES + 16
+#: Queries in flight at once, across all searches; each fans out to the indexers on the
+#: shared indexer pool. Queries not yet sent at the deadline are dropped.
+QUERY_WORKERS = 6
 #: The most titles whose search results are kept in memory for ``retry_next``.
 KEPT_TITLES = 256
 #: Rejections that say a release is not for this title, season or episode at all.
@@ -146,8 +147,12 @@ class SearchRunner:
         self._clock = clock
         self._per_indexer_s = per_indexer_s
         self._deadline_s = deadline_s
-        self._jobs: ThreadPoolExecutor | None = None
-        self._queries: ThreadPoolExecutor | None = None
+        # One pool for searches and their queries; it makes threads only as work arrives.
+        # Searches wait on queries, so at most JOB_WORKERS of them hold a thread at a time.
+        self._pool: ThreadPoolExecutor | None = None
+        self._pending: deque[int] = deque()
+        self._running = 0
+        self._pending_lock = threading.Lock()
         #: What recent searches found, by title, oldest title first, for ``retry_next``.
         self._kept: OrderedDict[tuple[str, int], list[tuple[datetime, list[SearchHit]]]] = (
             OrderedDict()
@@ -155,17 +160,20 @@ class SearchRunner:
         self._kept_lock = threading.Lock()
 
     def start(self) -> None:
-        """Build the pools; does nothing while they are already built."""
-        if self._jobs is not None:
+        """Build the pool, which starts no thread until work comes; does nothing while it is
+        already built."""
+        if self._pool is not None:
             return
-        self._jobs = ThreadPoolExecutor(JOB_WORKERS, thread_name_prefix="engine-search")
-        self._queries = ThreadPoolExecutor(QUERY_WORKERS, thread_name_prefix="engine-query")
+        self._pool = ThreadPoolExecutor(
+            JOB_WORKERS + QUERY_WORKERS, thread_name_prefix="engine-search"
+        )
 
     def stop(self) -> None:
-        for pool in (self._jobs, self._queries):
-            if pool is not None:
-                pool.shutdown(wait=False, cancel_futures=True)
-        self._jobs = self._queries = None
+        pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+        with self._pending_lock:
+            self._pending.clear()
 
     # --- Searches that grab -----------------------------------------------
 
@@ -175,9 +183,37 @@ class SearchRunner:
         job_id = search_state.enqueue(
             self._connect(), unit, "press", self._clock().isoformat(), requested_by=requested_by
         )
-        if self._jobs is not None:
-            self._jobs.submit(self.run_job, job_id)
+        if self._pool is not None:
+            with self._pending_lock:
+                self._pending.append(job_id)
+            self._dispatch()
         return job_id
+
+    def _dispatch(self) -> None:
+        """Start waiting presses while fewer than JOB_WORKERS searches run."""
+        while True:
+            with self._pending_lock:
+                pool = self._pool
+                if pool is None or not self._pending or self._running >= JOB_WORKERS:
+                    return
+                job_id = self._pending.popleft()
+                self._running += 1
+            try:
+                pool.submit(self._run_pressed, job_id)
+            except RuntimeError:
+                with self._pending_lock:
+                    self._running -= 1
+                return
+
+    def _run_pressed(self, job_id: int) -> None:
+        try:
+            self.run_job(job_id)
+        except Exception:
+            logger.exception("a pressed search failed")
+        finally:
+            with self._pending_lock:
+                self._running -= 1
+            self._dispatch()
 
     def run_next(self) -> str | None:
         """Run the waiting search that ranks first and return how it ended; None when none
@@ -418,7 +454,7 @@ class SearchRunner:
     def _looking(
         self, key: TitleKey, season: int | None
     ) -> tuple[sqlite3.Connection, datetime, TitleContext]:
-        if engine_mode() == "off" or self._queries is None:
+        if engine_mode() == "off" or self._pool is None:
             raise EngineUnavailable("the engine is off")
         conn = self._connect()
         now = self._clock()
@@ -475,7 +511,7 @@ class SearchRunner:
     def _search(self, requests: list[SearchRequest], *, pressed: bool) -> _Found:
         """Every query on every indexer that may be asked, all at once; what answered by the
         deadline."""
-        pool = self._queries
+        pool = self._pool
         if pool is None:
             raise EngineUnavailable("the search runner is not started")
         if len(requests) > MAX_QUERIES:

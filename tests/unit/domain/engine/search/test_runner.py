@@ -318,9 +318,30 @@ def test_picks_for_one_title_are_not_all_checked_against_the_same_free_space(wor
 
 def test_a_started_runner_is_not_started_twice(world):
     runner = world.runner(world.slots(_Indexer(E01)), _Grabber(), **FAST)
-    pools = (runner._jobs, runner._queries)
+    pool = runner._pool
     runner.start()
-    assert (runner._jobs, runner._queries) == pools
+    assert runner._pool is pool
+
+
+def test_a_burst_of_presses_runs_on_one_small_pool_and_builds_none_per_query(world, monkeypatch):
+    made: list[int] = []
+    real = runner_module.ThreadPoolExecutor
+
+    def counting(*args, **kwargs):
+        made.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "ThreadPoolExecutor", counting)
+    base = threading.active_count()
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    assert threading.active_count() == base  # no thread before the first search
+    series_jobs = [runner.press(Unit("tv", world.series, 1)) for _ in range(6)]
+    for job in series_jobs:
+        assert world.finished(job)
+
+    assert len(made) == 1
+    runner_threads = [t for t in threading.enumerate() if t.name.startswith("engine-search")]
+    assert 0 < len(runner_threads) <= runner_module.JOB_WORKERS + runner_module.QUERY_WORKERS
 
 
 def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
