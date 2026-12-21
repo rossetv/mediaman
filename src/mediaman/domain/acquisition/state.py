@@ -26,7 +26,7 @@ import logging
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 import requests
 
@@ -39,6 +39,13 @@ from mediaman.domain.acquisition._types import (
     SonarrSeries,
 )
 from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.title_states import (
+    ACTION_DOWNLOADING,
+    ACTION_IN_LIBRARY,
+    ACTION_NEEDS_ATTENTION,
+    ACTION_PARTIAL,
+    ACTION_QUEUED,
+)
 
 if TYPE_CHECKING:
     from mediaman.domain.acquisition.base import ArrClient
@@ -49,17 +56,6 @@ logger = logging.getLogger(__name__)
 # Each search starts one read per service (Radarr, Sonarr), so four threads cover overlapping ones.
 _READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="arr-read")
 _QUEUE_READS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="arr-queue")
-
-#: Item has every file present.
-ACTION_IN_LIBRARY: Final = "in_library"
-#: TV item has *some* episode files but not all aired episodes.
-ACTION_PARTIAL: Final = "partial"
-#: Item is currently in the Arr download queue.
-ACTION_DOWNLOADING: Final = "downloading"
-#: Item is tracked by Arr but has no files and is not in the queue.
-ACTION_QUEUED: Final = "queued"
-#: Item is in the queue, but Radarr or Sonarr will not bring it in without a person.
-ACTION_NEEDS_ATTENTION: Final = "needs_attention"
 
 
 class RadarrCaches(TypedDict):
