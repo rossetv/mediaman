@@ -314,6 +314,29 @@ def _fill_last_active(conn: sqlite3.Connection) -> None:
     )
 
 
+#: ``eviction_meta`` key set by the first start that checked whether setup was already done.
+_SETUP_CHECKED_KEY = "setup_finished_checked"
+
+
+def _finish_setup_once(conn: sqlite3.Connection) -> None:
+    """At the first start that checks: an install that already has people was set up before
+    setup was saved as finished, so it is marked finished and is never offered setup's steps.
+
+    Once only, so a new install restarted part-way through setup keeps going.
+    """
+    if conn.execute("SELECT 1 FROM eviction_meta WHERE key = ?", (_SETUP_CHECKED_KEY,)).fetchone():
+        return
+    now = now_iso()
+    if conn.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone():
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('setup_finished', 'true', 0, ?)",
+            (now,),
+        )
+        logger.info("db.setup_marked_finished")
+    conn.execute("INSERT INTO eviction_meta (key, value) VALUES (?, ?)", (_SETUP_CHECKED_KEY, now))
+
+
 def _take_over_plays(conn: sqlite3.Connection) -> None:
     """Fill played_titles from the plays of a database made before it."""
     rows = conn.execute(
@@ -362,6 +385,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _fill_last_active(conn)
         _take_over_plays(conn)
         _drop_guest_list(conn)
+        _finish_setup_once(conn)
         conn.commit()
     except Exception:
         conn.close()

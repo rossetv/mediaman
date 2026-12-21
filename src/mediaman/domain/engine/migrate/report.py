@@ -46,6 +46,10 @@ class MigrationReport:
     def totals(self) -> dict[str, dict[str, int]]:
         return {kind: dict(counts) for kind, counts in sorted(self._counts.items())}
 
+    @property
+    def notes(self) -> list[str]:
+        return list(self._notes)
+
     def render(self, *, full: bool = False) -> str:
         """The report in plain words; on screen (not *full*) each list is cut at a length."""
         limit = None if full else _MAX_LINES

@@ -9,9 +9,15 @@
  * POST /api/settings/test/{service}; a save or a check that needs the password again asks for it.
  * `?single=1` is one step on its own, which goes back to Settings → Overview once saved.
  *
+ * The Bring your library step starts an import or an adoption on the server and polls it
+ * (GET /api/setup/import/{id}), as the Plex sign-in is polled; the keys typed for Sonarr and
+ * Radarr go to the server once, for that job only, and are never kept in the page or saved.
+ *
  * Exposes MM.setup.checkWords(svc, answer, typed), MM.setup.baseUrl(text),
- * MM.setup.testBody(svc, read) and MM.setup.parse(text): what a check's answer, a web address
- * and a service's typed fields come to, without the page.
+ * MM.setup.testBody(svc, read), MM.setup.parse(text), MM.setup.importBody(read),
+ * MM.setup.importWords(code, paths) and MM.setup.importPhase(phase, done, total): what a
+ * check's answer, a web address, a service's typed fields and an import's words come to,
+ * without the page. MM.setup.watcher(ask) is the polling both the Plex sign-in and an import use.
  *
  * Requires: core/api.js (MM.api), core/dom.js (MM.dom), core/reauth.js (MM.reauth) and
  * password-form.js (MM.password.read).
@@ -179,7 +185,119 @@
     return { ok: true };
   }
 
-  MM.setup = { checkWords: checkWords, baseUrl: baseUrl, testBody: testBody, parse: parse };
+  /* ── What an import says: its progress, its refusals and what it is sent ── */
+
+  var PHASES = { sync: 'Reading your Plex libraries', adopt: 'Adding titles from Plex' };
+  var UNITS = { adopt: 'libraries', 'Adding titles': 'titles' };
+
+  /* The words for a phase and its count: {text, count, pct}; pct is null while the total is not known. */
+  function importPhase(phase, done, total) {
+    var text = PHASES[phase] || String(phase || 'Working').replace(/…$/, '');
+    var n = Number(done) || 0, t = Number(total) || 0;
+    if (t > 0 && n > t) n = t;
+    function num(x) { return x.toLocaleString('en-GB'); }
+    return {
+      text: text + '…',
+      count: t > 0 ? num(n) + ' of ' + num(t) + (UNITS[phase] ? ' ' + UNITS[phase] : '') : '',
+      pct: t > 0 ? Math.round((n / t) * 100) : null
+    };
+  }
+
+  var IMPORT_WORDS = {
+    unreachable: 'mediaman couldn’t read Sonarr or Radarr, or one of them didn’t accept its API key. Check each address and key, and that they are running, then try again.',
+    bad_url: 'mediaman can’t use one of those addresses. Use http:// or https:// and the machine’s name or IP, with no user name in it.',
+    no_room: 'There isn’t enough free space next to mediaman’s database to try the import first. Free some space on the data volume, then try again.',
+    schema: 'mediaman’s database can’t take this import yet. Restart mediaman so it can update itself, then try again.',
+    busy: 'Another import is already running. Wait for it to finish, then try again.',
+    setup_done: 'Setup has already been finished, so a library can’t be brought in from here.',
+    expired: 'That import stopped, most likely because mediaman restarted. Try again: what was already brought in is kept.',
+    paused: 'Progress isn’t shown because you didn’t enter your password. The import carries on; try again to see it.',
+    needs_password: 'Not started: this needs your password.',
+    no_app: 'Fill in Sonarr, Radarr or both.',
+    no_plex: 'Plex isn’t connected yet. Go back and connect it first.',
+    failed: 'The import stopped partway. Try again: what was already brought in is kept.',
+    limit: 'Too many tries in a row. Wait a minute and try again.',
+    offline: OFFLINE
+  };
+
+  /* An import's refusal in plain words; `paths` are the folders mediaman can't see, and `listed`
+     says the page shows them already, so they are pointed to rather than named again. */
+  function importWords(code, paths, listed) {
+    if (code === 'missing_roots') {
+      var list = (paths || []).filter(Boolean), one = list.length === 1;
+      var which = listed ? (one ? 'the folder marked above' : 'the folders marked above')
+        : (one ? 'this folder' : 'these folders') + (list.length ? ': ' + list.join(', ') : '');
+      return 'mediaman can’t see ' + which + '. Mount ' + (one ? 'it' : 'each one') + ' in mediaman’s container at the same path ' + (one ? 'it has' : 'they have') + ' in Sonarr or Radarr, then check again.';
+    }
+    return IMPORT_WORDS[code] || 'The import didn’t work. Try again.';
+  }
+
+  /* A refusal the server words itself: which app it could not reach or why an address or a choice
+     of folders was refused. Those words name the app and the reason, never a key. Any other code
+     gets the page's own words. The command line shares them, and its "run it again" is this
+     page's Try again. */
+  var OWN_WORDS = ['unreachable', 'bad_url', 'bad_choice'];
+  function importError(code, error) {
+    var text = error && typeof error.message === 'string' ? error.message.trim() : '';
+    if (OWN_WORDS.indexOf(code) < 0 || !text) return importWords(code);
+    return text.replace(/\b([Rr])un (?:it )?again\b/g, function (m, r) { return (r === 'R' ? 'T' : 't') + 'ry again'; });
+  }
+
+  /* What the Check sends from the typed fields: {body, problem}. Either app, or both; a half-filled one is a problem. */
+  function importBody(read) {
+    var body = {}, problem = null, typed = 0;
+    ['sonarr', 'radarr'].forEach(function (app) {
+      var url = String(read('src-' + app + '-url') || '').trim(), key = String(read('src-' + app + '-key') || '').trim();
+      if (!url && !key) return;
+      typed += 1;
+      if (!url && !problem) problem = { id: 'src-' + app + '-url', text: 'Enter the address of ' + APPS[app].name + '.' };
+      else if (!key && !problem) problem = { id: 'src-' + app + '-key', text: 'Enter ' + APPS[app].name + '’s API key. You’ll find it in ' + APPS[app].name + ', under Settings → General.' };
+      else body[app] = { url: url, key: key };
+    });
+    if (!typed) problem = { id: 'src-sonarr-url', text: 'Fill in Sonarr, Radarr or both.' };
+    return { body: body, problem: problem };
+  }
+
+  /* The folders a summary says mediaman can't see. */
+  function missingRoots(summary) {
+    return ((summary && summary.roots) || []).filter(function (r) { return r && r.present === false; }).map(function (r) { return r.path; });
+  }
+
+  /* Asks again and again, never with two calls out at once and never while the page is hidden.
+     `ask()` makes one call and gives a promise of the wait in ms before the next, or 0 to stop.
+     `poke()` asks now unless a call is out or a wait is set, as when the page comes back into view;
+     `after(ms)` asks once the wait is over; `stop()` ends it. */
+  function watcher(ask) {
+    var w = { timer: 0, out: false, over: false };
+    function end() {
+      w.over = true;
+      clearTimeout(w.timer);
+      w.timer = 0;
+      document.removeEventListener('visibilitychange', w.poke);
+    }
+    w.poke = function () {
+      if (w.over || w.out || w.timer || document.visibilityState === 'hidden') return;
+      w.out = true;
+      new Promise(function (done) { done(ask()); }).then(function (wait) {
+        w.out = false;
+        if (w.over) return;
+        if (wait > 0) w.after(wait); else end();
+      }, function () { w.out = false; end(); });
+    };
+    w.after = function (ms) {
+      clearTimeout(w.timer);
+      w.timer = setTimeout(function () { w.timer = 0; w.poke(); }, ms);
+    };
+    w.stop = end;
+    document.addEventListener('visibilitychange', w.poke);
+    return w;
+  }
+
+  MM.setup = {
+    checkWords: checkWords, baseUrl: baseUrl, testBody: testBody, parse: parse,
+    importBody: importBody, importWords: importWords, importError: importError, importPhase: importPhase, missingRoots: missingRoots,
+    watcher: watcher
+  };
 
   var card = document.getElementById('su-card');
   if (!card) return;
@@ -188,9 +306,9 @@
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
-  var ORDER = ['welcome', 'account', 'plex', 'libraries', 'apps', 'email', 'address', 'done'];
-  var BAR = ['account', 'plex', 'libraries', 'apps', 'email', 'address'];
-  var NAMES = { account: 'Account', plex: 'Plex', libraries: 'Libraries', apps: 'Downloads', email: 'Email', address: 'Web address' };
+  var ORDER = ['welcome', 'account', 'plex', 'libraries', 'source', 'apps', 'email', 'address', 'done'];
+  var BAR = ['account', 'plex', 'libraries', 'source', 'apps', 'email', 'address'];
+  var NAMES = { account: 'Account', plex: 'Plex', libraries: 'Libraries', source: 'Import', apps: 'Downloads', email: 'Email', address: 'Web address' };
   var REAUTH = { title: 'Enter your password to keep going' };
   var POLL_MS = 2000;
   var TICK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>';
@@ -204,7 +322,8 @@
   var S = {
     code: '', hasUsers: false, done: {}, skipped: [], saved: {},
     plex: null, server: '', version: '', libs: [], chosen: {}, libsState: 'new',
-    apps: {}, mail: 'mailgun', mailRes: null
+    apps: {}, mail: 'mailgun', mailRes: null,
+    src: { view: 'choose', flow: '', kind: '', job: '', state: '', summary: null, done: false, poll: null, rows: null, stopping: null, asked: false, retry: '' }
   };
 
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -259,9 +378,9 @@
       if (s === name) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
     });
     if (i >= 0) {
-      $('#su-bar-n').textContent = 'Step ' + (i + 1) + ' of 6';
+      $('#su-bar-n').textContent = 'Step ' + (i + 1) + ' of ' + BAR.length;
       $('#su-bar-name').textContent = NAMES[name];
-      $('#su-track').style.setProperty('--p', ((i + 1) / 6) * 100 + '%');
+      $('#su-track').style.setProperty('--p', ((i + 1) / BAR.length) * 100 + '%');
     }
     $$('[data-back], [data-skip]', stepEl(name)).forEach(function (b) { b.hidden = single; });
     document.title = (NAMES[name] ? NAMES[name] + ' · ' : '') + 'Set up · mediaman';
@@ -277,6 +396,7 @@
     var text = single ? 'Save' : lbl.getAttribute('data-base'), can = true;
     if (name === 'plex') can = Boolean(S.plex);
     if (name === 'libraries') can = S.libsState === 'ready' && chosenIds().length > 0;
+    if (name === 'source') can = S.src.done || Boolean(S.sourceMarker);
     if (name === 'apps') {
       var filled = appsFilled();
       can = filled.length > 0;
@@ -290,6 +410,7 @@
   function enter(name) {
     if (name === 'libraries' && S.libsState !== 'ready' && S.libsState !== 'loading') loadLibs();
     if (name === 'plex') plexEnter();
+    if (name === 'source') srcEnter();
     if (name === 'done') {
       renderDone();
       MM.api.get('/api/settings').then(function (saved) { S.saved = saved || S.saved; renderDone(); }, function () {});
@@ -376,6 +497,7 @@
   /* Saved, so on to the next step; on its own, back to Overview. */
   function saved(name) {
     S.done[name] = true;
+    if (name === 'source') S.sourceMarker = true;
     S.skipped = S.skipped.filter(function (s) { return s !== name; });
     if (single) { location.href = RETURN; return; }
     go(ORDER[ORDER.indexOf(name) + 1]);
@@ -650,8 +772,7 @@
 
   function stopSignIn() {
     if (!signIn) return;
-    clearTimeout(signIn.timer);
-    document.removeEventListener('visibilitychange', signIn.onShow);
+    if (signIn.watch) signIn.watch.stop();
     signIn = null;
   }
 
@@ -701,7 +822,7 @@
     $('#plex-wait').focus({ preventScroll: true });
     $('#plex-wait-h').textContent = 'Opening Plex…';
     $('#plex-wait-s').textContent = 'Plex’s page opens in a new tab.';
-    var mine = signIn = { timer: 0, onShow: null };
+    var mine = signIn = { id: '', watch: null };
     MM.reauth.run(function () { return MM.api.post('/api/setup/plex/pin', {}); }, REAUTH).then(function (pin) {
       if (signIn !== mine) { if (tab) tab.close(); return; }
       if (!sendTab(tab, pin.url)) {
@@ -714,9 +835,8 @@
       $('#plex-wait-s').textContent = 'Approve mediaman in the Plex tab, then come back here.';
       say('Waiting for Plex');
       mine.id = pin.id;
-      mine.onShow = function () { if (document.visibilityState === 'visible' && signIn === mine && !mine.timer) poll(mine); };
-      document.addEventListener('visibilitychange', mine.onShow);
-      mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS);
+      mine.watch = watcher(function () { return poll(mine); });
+      mine.watch.after(POLL_MS);
     }, function (err) {
       if (tab) tab.close();
       if (signIn !== mine) return;
@@ -727,12 +847,10 @@
     });
   }
 
-  /* Asked while the page is in view; a hidden page asks again when it is looked at. */
+  /* One ask of the sign-in; the wait before the next, or 0 once it is over. */
   function poll(mine) {
-    if (signIn !== mine) return;
-    if (document.visibilityState === 'hidden') return;
-    MM.reauth.run(function () { return MM.api.get('/api/setup/plex/pin/' + encodeURIComponent(mine.id)); }, REAUTH).then(function (r) {
-      if (signIn !== mine) return;
+    return MM.reauth.run(function () { return MM.api.get('/api/setup/plex/pin/' + encodeURIComponent(mine.id)); }, REAUTH).then(function (r) {
+      if (signIn !== mine) return 0;
       if (r.state === 'ok') {
         stopSignIn();
         S.plex = 'auto';
@@ -753,24 +871,22 @@
         /* The waiting status is gone; unless the person went elsewhere, Continue is next. */
         var at = document.activeElement;
         if (!at || at === document.body || $('#plex-wait').contains(at)) $('.su-next', stepEl('plex')).focus({ preventScroll: true });
-        return;
+        return 0;
       }
-      if (r.state === 'failed') { stopSignIn(); plexFail(PLEX_FAILED[r.reason] || PLEX_FAILED.expired); return; }
+      if (r.state === 'failed') { stopSignIn(); plexFail(PLEX_FAILED[r.reason] || PLEX_FAILED.expired); return 0; }
       if (r.state === 'testing') {
         $('#plex-wait-h').textContent = 'Finding your server…';
         $('#plex-wait-s').textContent = r.servers && r.servers.length ? 'Trying ' + r.servers.join(', ') : 'Trying its addresses';
       }
-      mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS);
+      return POLL_MS;
     }, function (err) {
-      if (signIn !== mine) return;
-      if (err && err.error === 'reauth_cancelled') { stopSignIn(); plexView('idle'); return; }
+      if (signIn !== mine) return 0;
+      if (err && err.error === 'reauth_cancelled') { stopSignIn(); plexView('idle'); return 0; }
       /* A dropped answer is asked again; a refused one ends the sign-in. */
-      if (err && (err.error === 'network_error' || err.status === 429)) {
-        mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS * 2);
-        return;
-      }
+      if (err && (err.error === 'network_error' || err.status === 429)) return POLL_MS * 2;
       stopSignIn();
       plexFail('The Plex sign-in stopped. Sign in again.');
+      return 0;
     });
   }
 
@@ -862,6 +978,491 @@
     $('#lib-count').textContent = n + ' of ' + S.libs.length + ' chosen';
     $('#lib-none').hidden = n > 0;
     refreshNext('libraries');
+  }
+
+  /* ── Step 4: bring your library ── */
+  var src = S.src;
+  var KINDS = [['movie', 'Films'], ['tv', 'TV shows'], ['anime', 'Anime']];
+  var WAITING = ['paused', 'needs_password', 'limit', 'offline', 'busy'];
+
+  function srcSay(t) { if (cur === stepEl('source')) say(t); }
+
+  /* The code a refused call comes to: the server's own, or one for a dropped connection, a wait or a cancelled password. */
+  function errCode(err) {
+    if (!err) return '';
+    if (err.status === 429) return 'limit';
+    if (err.error === 'network_error') return 'offline';
+    if (err.error === 'reauth_cancelled') return 'needs_password';
+    return typeof err.error === 'string' && !/^http_/.test(err.error) ? err.error : '';
+  }
+
+  /* A line for what went wrong; `retry` names what its Try again does, or '' for none. */
+  function srcFail(code, retry, paths, text) {
+    var words = text || importWords(code, paths);
+    src.retry = retry;
+    $('#src-fail-t').textContent = words;
+    $('#src-retry').hidden = !retry;
+    $('#src-fail').classList.toggle('is-wait', WAITING.indexOf(code) >= 0);
+    $('#src-fail').hidden = false;
+    srcSay(words);
+  }
+
+  function srcFailClear() { $('#src-fail').hidden = true; }
+
+  function srcStopPoll() {
+    if (!src.poll) return;
+    src.poll.stop();
+    src.poll = null;
+  }
+
+  function srcForget() {
+    srcStopPoll();
+    src.job = '';
+    src.state = '';
+    src.kind = '';
+    src.summary = null;
+  }
+
+  function srcView(view) {
+    src.view = view;
+    $('#src-choose').hidden = view !== 'choose';
+    $('#src-arr').hidden = view !== 'arr';
+    $('#src-plex').hidden = view !== 'plex';
+    $('#src-lede').hidden = view !== 'choose';
+    if (view !== 'choose') srcTmdbShow();
+    srcRender();
+  }
+
+  /* What is on show follows the job's state: the form, its progress, or what it came to. */
+  function srcRender() {
+    var st = src.state, running = st === 'running' || st === 'applying';
+    $$('.su-src-in, .su-src-top', stepEl('source')).forEach(function (el) { el.hidden = Boolean(st); });
+    $('#src-job').hidden = !st || src.view === 'choose';
+    $('#src-prog').hidden = !running;
+    /* Reading Plex can't stop part way, so a scan offers no Cancel; Back still leaves it running. */
+    $('#src-cancel').hidden = Boolean(src.stopping) || src.kind === 'scan';
+    $('#src-result').hidden = running || !st;
+    if (st === 'ready' || st === 'done') srcResult();
+    refreshNext('source');
+  }
+
+  function srcProgress(r) {
+    var p = importPhase(r.phase, r.done, r.total), title = $('#src-prog-t'), bar = $('#src-prog-bar');
+    var changed = title.textContent !== p.text;
+    title.textContent = p.text;
+    $('#src-prog-n').textContent = p.count;
+    bar.classList.toggle('is-wait', p.pct === null);
+    if (p.pct === null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', String(p.pct));
+    $('#src-prog-fill').style.setProperty('--p', (p.pct === null ? 100 : p.pct) + '%');
+    if (changed) srcSay(p.text);
+  }
+
+  function srcStat(label, n) { return '<div><dt>' + esc(label) + '</dt><dd>' + esc(Number(n || 0).toLocaleString('en-GB')) + '</dd></div>'; }
+
+  function srcResult() {
+    var sum = src.summary || {}, done = src.state === 'done', arr = src.flow === 'arr';
+    var missing = arr ? missingRoots(sum) : [];
+    var found = (Number(sum.series) || 0) + (Number(sum.movies) || 0);
+    var skipped = sum.skipped || [], skippedN = sum.skipped_total || skipped.length;
+    /* Finished with nothing in: not a success, so no tick; what was left out, and a way back, are offered. */
+    var none = done && found === 0;
+    var html = '<h3 class="su-res-h">' + (none ? 'Nothing came across' : done ? '<span class="su-ok">' + TICK + '<span>Brought in</span></span>' : 'Here’s what would come across') + '</h3>';
+    if (none) {
+      html += '<div class="login-msg is-wait" role="status">' + BANG + '<span>' + (skippedN
+        ? 'None of your titles could be brought in. The list below says why for each one. Go back to choose another folder, or continue and start empty.'
+        : 'There was nothing in the folders you chose to bring in. Go back to choose another folder, or continue and start empty.') + '</span></div>';
+    }
+    html += '<dl class="su-stats">' + srcStat('Shows', sum.series) + srcStat('Films', sum.movies) +
+      (arr ? srcStat('Episodes with files', sum.episodes_with_files) : '') + srcStat('Still wanted', sum.wanted) + '</dl>';
+    if (!done) html += '<p class="su-fine">Still wanted: marked in your apps, but with no file yet.</p>';
+    if (arr && sum.profiles && sum.profiles.length) {
+      html += '<p class="su-fine">Quality profiles: ' + esc(sum.profiles.map(function (p) { return p && p.name || p; }).join(', ')) + '</p>';
+    }
+    if (arr && sum.roots && sum.roots.length) {
+      html += '<ul class="su-roots" aria-label="Root folders">' + sum.roots.map(function (r) {
+        return '<li><code>' + esc(r.path) + '</code>' + (r.present ? '<span class="su-tag is-ok">' + TICK + 'Found</span>' : '<span class="su-tag is-warn">Can’t see it</span>') + '</li>';
+      }).join('') + '</ul>';
+    }
+    if (missing.length && !done) html += '<div class="login-msg is-wait">' + CLOCK + '<span>' + esc(importWords('missing_roots', missing, true)) + '</span></div>';
+    if (skippedN) {
+      html += '<details class="su-skipped"' + (none ? ' open' : '') + '><summary>' + skippedN.toLocaleString('en-GB') + (skippedN === 1 ? ' title' : ' titles') + ' can’t come across</summary><ul>' +
+        skipped.map(function (s) { return '<li><b>' + esc(s.title) + '</b><span>' + esc(s.reason) + '</span></li>'; }).join('') +
+        (skippedN > skipped.length ? '<li class="su-more">and ' + (skippedN - skipped.length).toLocaleString('en-GB') + ' more</li>' : '') + '</ul></details>';
+    }
+    /* Titles that did come across, less some files: a note of their own, not among those that couldn't. */
+    var partial = sum.partial || [], partialN = sum.partial_total || partial.length;
+    if (partialN) {
+      html += '<details class="su-skipped"><summary>' + partialN.toLocaleString('en-GB') + (partialN === 1 ? ' title came' : ' titles came') + ' across with some files left out</summary><ul>' +
+        partial.map(function (s) { return '<li><b>' + esc(s.title) + '</b><span>' + esc(s.reason) + '</span></li>'; }).join('') +
+        (partialN > partial.length ? '<li class="su-more">and ' + (partialN - partial.length).toLocaleString('en-GB') + ' more</li>' : '') + '</ul></details>';
+    }
+    var notes = sum.notes || [], notesMore = (sum.notes_total || notes.length) - notes.length;
+    notes.forEach(function (n) { html += '<p class="su-fine">' + esc(n) + '</p>'; });
+    if (notesMore > 0) html += '<p class="su-fine">and ' + notesMore.toLocaleString('en-GB') + ' more ' + (notesMore === 1 ? 'note' : 'notes') + '</p>';
+    if (none) html += '<div class="su-res-acts"><button type="button" class="su-link" id="src-back">' + (src.flow === 'plex' ? 'Back to choose another folder' : 'Back') + '</button></div>';
+    if (!done) {
+      var stuck = missing.length > 0 || found === 0;
+      html += '<div class="su-res-acts"><button type="button" class="login-btn su-go" id="src-apply"' + (stuck ? ' disabled' : '') + '>Import</button>' +
+        '<button type="button" class="su-link" id="src-redo"' + (missing.length ? ' data-again' : '') + '>' + (missing.length ? 'Check again' : 'Start over') + '</button></div>';
+      if (!missing.length && found === 0) html += '<p class="su-fine">There is nothing to bring across.</p>';
+    }
+    $('#src-result').innerHTML = html;
+  }
+
+  /* The cancelling is over: the form is back, and what was to follow it goes on. */
+  function srcStopped() {
+    var next = src.stopping && src.stopping.next;
+    src.stopping = null;
+    srcForget();
+    srcFailClear();
+    srcRender();
+    if (next) next();
+  }
+
+  function srcStatus(r) {
+    var st = r.state, running = st === 'running' || st === 'applying';
+    var code = (r.error && r.error.code) || '';
+    if (r.kind) src.kind = r.kind === 'scan' ? 'scan' : '';
+    if (running) {
+      src.state = st;
+      /* A scan's one step has no count worth showing: the bar waits instead. */
+      srcProgress(src.stopping ? { phase: 'Stopping' } : src.kind === 'scan' ? { phase: 'sync' } : r);
+      srcRender();
+      return;
+    }
+    if (src.kind === 'scan') { srcScanned(r); return; }
+    if (st !== 'done' && (src.stopping || code === 'cancelled')) { srcStopped(); return; }
+    if (st === 'ready' || st === 'done') {
+      src.state = st;
+      src.summary = r.summary || src.summary || {};
+      if (st === 'done') {
+        src.done = true;
+        src.stopping = null;
+        S.done.source = true;
+        ['src-sonarr-key', 'src-radarr-key'].forEach(function (id) { $('#' + id).value = ''; });
+        head('source');
+        srcSay((Number(src.summary.series) || 0) + (Number(src.summary.movies) || 0) ? 'Brought in' : 'Nothing came across');
+      } else srcSay('Here is what would come across');
+      srcRender();
+      if (cur === stepEl('source')) $('#src-result').focus({ preventScroll: true });
+      return;
+    }
+    /* Failed, or a state this page does not know: the form is back, with the reason above it. */
+    var paths = (r.error && r.error.paths) || missingRoots(src.summary);
+    /* Some refusals are said in the server's own words; a refused choice of folders is put right, not tried again. */
+    var own = code === 'missing_roots' ? '' : importError(code, r.error);
+    srcForget();
+    srcRender();
+    srcFail(code || 'failed', code === 'bad_choice' ? '' : 'run', paths, own);
+  }
+
+  /* Plex has been read: its folders fill the list to put right, or the reason it couldn't be read shows. */
+  function srcScanned(r) {
+    var code = (r.error && r.error.code) || 'failed';
+    srcForget();
+    srcRender();
+    if (r.state === 'done') {
+      var list = (r.summary && r.summary.libraries) || [];
+      plexInfo().then(function () { srcPlexRows(list); });
+      srcSay('Libraries read');
+      return;
+    }
+    srcFail(code, 'load', null, code === 'no_plex' || code === 'setup_done' ? '' : 'Couldn’t read your Plex libraries. Check that Plex is running, then try again.');
+  }
+
+  /* One ask of the job's state; the wait before the next, or 0 once watching is over. */
+  function srcPoll(mine) {
+    return MM.reauth.run(function () { return MM.api.get('/api/setup/import/' + encodeURIComponent(mine.id)); }, REAUTH).then(function (r) {
+      if (src.poll !== mine) return 0;
+      srcStatus(r);
+      if (r.state === 'running' || r.state === 'applying') return POLL_MS;
+      if (src.poll === mine) srcStopPoll();
+      return 0;
+    }, function (err) {
+      if (src.poll !== mine) return 0;
+      var code = errCode(err);
+      if (code === 'needs_password') { srcStopPoll(); srcFail('paused', 'poll'); return 0; }
+      /* A dropped answer is asked again; a refused one ends the watching. */
+      if (code === 'offline' || code === 'limit') return POLL_MS * 2;
+      if (src.stopping && err && err.status === 404) { srcStopped(); return 0; }
+      var scan = src.kind === 'scan';
+      srcForget();
+      srcRender();
+      srcFail(err && err.status === 404 ? 'expired' : code, scan ? 'load' : 'run');
+      return 0;
+    });
+  }
+
+  /* Watch a job from here on: now, and again whenever the page comes back into view. `kind` is 'scan' for a read of Plex. */
+  function srcAttach(id, flow, state, kind) {
+    srcStopPoll();
+    src.job = id;
+    src.flow = flow;
+    src.kind = kind || '';
+    src.state = state || 'running';
+    srcFailClear();
+    srcProgress({ phase: src.stopping ? 'Stopping' : src.kind === 'scan' ? 'sync' : 'Starting' });
+    srcView(flow);
+    var mine = src.poll = watcher(function () { return srcPoll(mine); });
+    mine.id = id;
+    mine.poke();
+  }
+
+  /* On arriving: a job the server still holds for this session is picked up, wherever the page was left. */
+  function srcEnter() {
+    if (!src.job && !src.asked) {
+      src.asked = true;
+      MM.api.get('/api/setup/import').then(function (r) {
+        var job = r && r.job;
+        if (!job || !job.id || src.job || job.state === 'failed') return;
+        /* A read of Plex that is over has nothing to show: the list asks for what it read. */
+        if (job.kind === 'scan') { if (job.state === 'running') srcAttach(String(job.id), 'plex', 'running', 'scan'); return; }
+        srcAttach(String(job.id), job.kind === 'plex' ? 'plex' : 'arr', job.state === 'ready' || job.state === 'done' || job.state === 'applying' ? job.state : 'running');
+      }, function () {});
+    }
+    srcView(src.view);
+    if (src.view === 'plex' && !src.state) srcPlexLoad();
+  }
+
+  /* One press starts a job: the busy button, then the page watches what the server says. */
+  function srcStart(box, url, body, flow) {
+    if (box.classList.contains('is-busy') || src.state) return;
+    var btn = $('.su-check-btn', box);
+    function over() { box.classList.remove('is-busy'); btn.removeAttribute('aria-disabled'); }
+    box.classList.add('is-busy');
+    btn.setAttribute('aria-disabled', 'true');
+    srcFailClear();
+    srcSaveTmdb().then(function () {
+      return MM.reauth.run(function () { return MM.api.post(url, body); }, REAUTH).then(function (r) {
+        over();
+        srcAttach(String(r.id), flow);
+      }, function (err) {
+        over();
+        var code = errCode(err);
+        var app = code === 'bad_url' && err.data && err.data.app;
+        if (app === 'sonarr' || app === 'radarr') {
+          var input = document.getElementById('src-' + app + '-url');
+          markField(input, importError('bad_url', err));
+          input.focus();
+          return;
+        }
+        srcFail(code, '', null, importError(code, err));
+      });
+    }, function (err) {
+      over();
+      srcTmdbFailed(err);
+    });
+  }
+
+  /* The TMDB Read Token typed on this step is saved as Settings saves it, before the job starts,
+     so the job reads it. A blank field keeps what is saved. */
+  function srcSaveTmdb() {
+    var input = $('#src-tmdb-token'), token = input.value.trim();
+    if (!token) return Promise.resolve();
+    return put({ tmdb_read_token: token }).then(function () {
+      S.saved.tmdb_read_token = '****';
+      input.value = '';
+      srcTmdbShow();
+    });
+  }
+
+  function srcTmdbFailed(err) {
+    var input = $('#src-tmdb-token'), code = err && err.error;
+    markField(input, code === 'reauth_cancelled' ? 'Not saved: saving the token needs your password.'
+      : code === 'network_error' ? OFFLINE
+      : err && err.status === 429 ? 'Too many saves in a row. Wait a minute and try again.'
+      : 'mediaman couldn’t save that token. Check it is the API Read Token, not the API key.');
+    input.focus();
+  }
+
+  /* One token field serves both ways in: it sits above the button of the one on show. */
+  function srcTmdbShow() {
+    var field = $('#src-tmdb'), panel = src.view === 'plex' ? '#src-plex' : '#src-arr';
+    var check = $(panel + ' .su-check');
+    if (check.previousElementSibling !== field) check.parentNode.insertBefore(field, check);
+    var saved = S.saved && S.saved.tmdb_read_token;
+    $('#src-tmdb-token').placeholder = saved ? 'Saved. Type a new one to change it' : 'eyJhbGci…';
+  }
+
+  function srcCheck() {
+    var r = importBody(function (id) { return document.getElementById(id).value; });
+    if (r.problem) {
+      var input = document.getElementById(r.problem.id);
+      markField(input, r.problem.text);
+      input.focus();
+      return;
+    }
+    srcStart($('#src-arr .su-check'), '/api/setup/import/arr/dry-run', r.body, 'arr');
+  }
+
+  function srcApply() {
+    var btn = $('#src-apply');
+    if (!btn || btn.disabled || !src.job) return;
+    btn.disabled = true;
+    srcFailClear();
+    MM.reauth.run(function () { return MM.api.post('/api/setup/import/' + encodeURIComponent(src.job) + '/apply', {}); }, REAUTH).then(function () {
+      srcAttach(src.job, src.flow, 'applying');
+    }, function (err) {
+      btn.disabled = false;
+      var code = errCode(err);
+      srcFail(code, '', code === 'missing_roots' ? missingRoots(src.summary) : null, code === 'missing_roots' ? '' : importError(code, err));
+    });
+  }
+
+  /* Ask the server to stop the job; it says "Stopping…" until the job has, then `next` runs with the form back. */
+  function srcCancel(next) {
+    var id = src.job;
+    if (!id) { srcStopped(); if (next) next(); return; }
+    MM.api.post('/api/setup/import/' + encodeURIComponent(id) + '/cancel', {}).then(function () {
+      src.stopping = { next: next };
+      if (src.poll) { src.state = 'running'; srcProgress({ phase: 'Stopping' }); srcRender(); }
+      else srcAttach(id, src.flow, 'running');
+    }, function (err) {
+      srcFail(errCode(err), '');
+    });
+  }
+
+  function srcRedo() {
+    if ($('#src-redo').hasAttribute('data-again')) srcCancel(srcCheck);
+    else srcCancel(function () { $('#src-check').focus(); });
+  }
+
+  /* From a result that brought nothing: the form is back, as it was left, to try another folder. */
+  function srcBack() {
+    src.done = false;
+    srcForget();
+    srcFailClear();
+    srcRender();
+    var first = $(src.flow === 'plex' ? '#plib-f-0' : '#src-sonarr-url');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function srcRetry() {
+    var how = src.retry;
+    srcFailClear();
+    if (how === 'poll') srcAttach(src.job, src.flow, src.state);
+    else if (how === 'load') { src.rows = null; srcPlexLoad(); }
+    else if (src.flow === 'plex') srcPlexRun();
+    else srcCheck();
+  }
+
+  function srcPick(which) {
+    srcFailClear();
+    if (which === 'empty') { srcEmpty(); return; }
+    src.flow = which;
+    srcView(which);
+    if (which === 'plex') { srcPlexLoad(); $('#src-plex-h').focus({ preventScroll: true }); }
+    else $('#src-sonarr-url').focus({ preventScroll: true });
+  }
+
+  function srcOther() {
+    var from = src.view;
+    srcFailClear();
+    srcView('choose');
+    $('.su-src-card[data-src="' + from + '"]').focus({ preventScroll: true });
+  }
+
+  function srcEmpty() {
+    var form = stepEl('source');
+    busy(form, true);
+    MM.reauth.run(function () { return MM.api.post('/api/setup/import/empty', {}); }, REAUTH).then(function () {
+      busy(form, false);
+      saved('source');
+    }, function (err) {
+      busy(form, false);
+      var code = errCode(err);
+      srcFail(code, '', null, WAITING.indexOf(code) >= 0 ? '' : 'Couldn’t save your choice. Try again.');
+    });
+  }
+
+  /* The Plex libraries to adopt: each with its kind and folder, as suggested, for the person to put right. */
+  function srcPlexLoad() {
+    if (src.rows || src.loading) { srcPlexRender(); return; }
+    src.loading = true;
+    $('#src-plex-load').hidden = false;
+    $('#src-plex-list').innerHTML = '';
+    $('#src-plex-run').disabled = true;
+    Promise.all([MM.reauth.run(function () { return MM.api.get('/api/setup/import/plex/libraries'); }, REAUTH), plexInfo()]).then(function (both) {
+      var r = both[0] || {};
+      /* A chosen library not read yet: Plex is read first, as a job the page watches, since it can take minutes. */
+      if (r.state === 'unscanned') { srcScan(); return; }
+      src.loading = false;
+      srcPlexRows(r.libraries || []);
+    }, function (err) {
+      srcLoadFailed(err);
+    });
+  }
+
+  function srcLoadFailed(err) {
+    src.loading = false;
+    $('#src-plex-load').hidden = true;
+    var code = errCode(err);
+    srcFail(code, 'load', null, code === 'offline' || code === 'no_plex' || code === 'needs_password' || code === 'setup_done' || code === 'busy' ? '' : 'Couldn’t load your libraries. Plex may be busy.');
+  }
+
+  function srcScan() {
+    MM.reauth.run(function () { return MM.api.post('/api/setup/import/plex/scan', {}); }, REAUTH).then(function (r) {
+      src.loading = false;
+      /* The progress card says it now; the line would stay behind the form if the read fails. */
+      $('#src-plex-load').hidden = true;
+      srcAttach(String(r.id), 'plex', 'running', 'scan');
+    }, srcLoadFailed);
+  }
+
+  /* The rows to put right, from what the server suggests for each library it has read. */
+  function srcPlexRows(list) {
+    var title = {};
+    S.libs.forEach(function (l) { title[String(l.id)] = l; });
+    function name(id) { return title[id] ? title[id].title : 'Library ' + id; }
+    src.rows = list.map(function (s) {
+      var id = String(s.plex_library);
+      return { id: id, title: name(id), kind: s.kind, folder: s.folder || '', present: s.folder_present };
+    });
+    /* A library the server has not read yet has no suggestion: its kind from Plex, its folder to type. */
+    (Array.isArray(S.saved.plex_libraries) ? S.saved.plex_libraries : []).map(String).forEach(function (id) {
+      if (src.rows.some(function (row) { return row.id === id; })) return;
+      src.rows.push({ id: id, title: name(id), kind: title[id] && title[id].type === 'show' ? 'tv' : 'movie', folder: '', present: null });
+    });
+    srcPlexRender();
+  }
+
+  function srcPlexRender() {
+    var rows = src.rows || [];
+    if (!src.rows) return;
+    $('#src-plex-load').hidden = true;
+    $('#src-plex-list').innerHTML = rows.map(function (r, i) {
+      var mark = r.present === true ? '<span class="su-tag is-ok">' + TICK + 'Folder found</span>'
+        : r.present === false && r.folder ? '<span class="su-tag is-warn">Can’t see the folder</span>' : '';
+      var options = KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (k[0] === r.kind ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('');
+      return '<li class="su-plib" data-i="' + i + '"><div class="su-plib-hd"><b>' + esc(r.title) + '</b><span class="su-plib-mark">' + mark + '</span></div>' +
+        '<div class="su-plib-f"><div class="login-field"><label for="plib-k-' + i + '">Holds</label><select class="su-sel" id="plib-k-' + i + '">' + options + '</select></div>' +
+        '<div class="login-field"><label for="plib-f-' + i + '">Folder</label><div class="login-box"><input id="plib-f-' + i + '" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="/media/films" value="' + esc(r.folder) + '"></div></div></div></li>';
+    }).join('');
+    srcPlexReady();
+  }
+
+  function srcPlexReady() {
+    var rows = src.rows || [], note = $('#src-plex-note');
+    var ok = rows.length > 0 && rows.every(function (r) { return /^\//.test(r.folder.trim()); });
+    $('#src-plex-run').disabled = !ok;
+    note.hidden = ok;
+    note.textContent = rows.length ? 'Give each library’s full folder, starting with /, to go on.' : 'No libraries are picked yet. Go back and pick some.';
+  }
+
+  function srcPlexEdit(t) {
+    var li = t.closest('.su-plib'), row = src.rows[Number(li.getAttribute('data-i'))];
+    if (t.matches('select')) row.kind = t.value;
+    else {
+      row.folder = t.value;
+      row.present = null;
+      $('.su-plib-mark', li).innerHTML = '';
+    }
+    srcPlexReady();
+  }
+
+  function srcPlexRun() {
+    var choices = (src.rows || []).map(function (r) { return { plex_library: r.id, kind: r.kind, folder: r.folder.trim() }; });
+    srcStart($('#src-plex .su-check'), '/api/setup/import/plex', { choices: choices }, 'plex');
   }
 
   /* ── Checks: the shared Check button and its one line of answer ── */
@@ -1030,11 +1631,16 @@
         if (s.state === 'skipped') S.skipped.push(s.name);
       });
       S.next = state.progress ? state.progress.next : null;
+      S.sourceMarker = Boolean(state.source || state.progress && state.progress.finished);
       prefill(saved);
     });
   }
 
-  function progressNext() { return S.next || 'done'; }
+  /* The offer comes once, between Libraries and Apps, as the server sends a plain /setup: until it is answered. */
+  function progressNext() {
+    var next = S.next || 'done';
+    return ORDER.indexOf(next) > ORDER.indexOf('source') && !S.sourceMarker ? 'source' : next;
+  }
 
   /* The saved values in their fields; a saved secret shows as the mask the server keeps it under. */
   function prefill(saved) {
@@ -1105,9 +1711,11 @@
       put({ plex_libraries: ids, plex_libraries_base: base }).then(function () {
         busy(form, false);
         S.saved.plex_libraries = ids;
+        src.rows = null;
         saved('libraries');
       }, function (err) { busy(form, false); saveFailed(form, err); });
     },
+    source: function () { saved('source'); },
     apps: saveApps,
     email: function (form) { save(form, 'email', testBody('email', val)); },
     address: function (form) {
@@ -1159,6 +1767,15 @@
       var step = cur && cur.getAttribute('data-step');
       if (t.matches('[data-back]')) go(ORDER[ORDER.indexOf(step) - 1]);
       else if (t.matches('[data-skip]')) { if (!cur.hasAttribute('data-busy')) skip(step); }
+      else if (t.matches('.su-src-card')) srcPick(t.getAttribute('data-src'));
+      else if (t.matches('[data-src-other]')) srcOther();
+      else if (t.id === 'src-check') srcCheck();
+      else if (t.id === 'src-plex-run') srcPlexRun();
+      else if (t.id === 'src-apply') srcApply();
+      else if (t.id === 'src-redo') srcRedo();
+      else if (t.id === 'src-back') srcBack();
+      else if (t.id === 'src-cancel') srcCancel();
+      else if (t.id === 'src-retry') srcRetry();
       else if (t.matches('.su-check-btn')) check(t.closest('.su-check').getAttribute('data-svc'));
       else if (t.id === 'plex-signin') startSignIn();
       else if (t.id === 'plex-cancel') { stopSignIn(); plexView('idle'); say('Sign-in cancelled'); $('#plex-signin').focus(); }
@@ -1184,6 +1801,9 @@
 
     card.addEventListener('keydown', function (e) {
       var t = e.target;
+      /* Enter in the import's fields runs its Check, as the form's own Continue is off until it is done. */
+      if (e.key === 'Enter' && t.matches && t.matches('#src-arr input')) { e.preventDefault(); srcCheck(); return; }
+      if (e.key === 'Enter' && t.matches && t.matches('#src-plex input')) { e.preventDefault(); if (!$('#src-plex-run').disabled) srcPlexRun(); return; }
       if (!t.matches || !t.matches('[role="radio"]')) return;
       var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
       if (!step) return;
@@ -1199,6 +1819,7 @@
       if (t.hasAttribute('data-addr')) addrHint(t);
       if (t.closest('.login-box') && t.getAttribute('aria-invalid') === 'true' && t.id !== 'su-pass') unmarkField(t);
       if (t.id === 'su-code') codeHint('');
+      if (t.closest('.su-plib')) srcPlexEdit(t);
       if (t.closest('[data-step="account"]')) {
         pwRules();
         if (t.id === 'su-pass') why('');

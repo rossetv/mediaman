@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tracemalloc
 
-from mediaman.cli import migrate_arr
+from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.report import MigrationReport
 from mediaman.platform.db import init_db
 
@@ -81,8 +81,8 @@ def _peak_bytes(tmp_path, count: int) -> int:
     arr.conn = conn
     tracemalloc.start()
     try:
-        data = migrate_arr.read_arrs(arr, None, report)
-        migrate_arr.run_adopters(conn, data, report)
+        data = service.read_arrs(arr, None, report)
+        service.run_adopters(conn, data, report)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -131,8 +131,8 @@ def test_no_arr_is_read_while_a_write_is_open(tmp_path):
     sonarr.conn = radarr.conn = conn
     report = MigrationReport()
 
-    data = migrate_arr.read_arrs(sonarr, radarr, report)
-    migrate_arr.run_adopters(conn, data, report)
+    data = service.read_arrs(sonarr, radarr, report)
+    service.run_adopters(conn, data, report)
 
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 60
     assert conn.execute("SELECT COUNT(*) FROM engine_movie_files").fetchone()[0] == 130

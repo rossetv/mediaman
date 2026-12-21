@@ -6,15 +6,23 @@ anything else. It returns the apps' JSON untouched.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import requests
 
-#: 5 s to connect, 120 s to read: a whole library is one answer.
+from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+
+#: 5 s to connect, 120 s between bytes: a whole library is one answer.
 _TIMEOUT_SECONDS = (5.0, 120.0)
+#: How long one request may take in all, its tries included, so a server that trickles its
+#: answer is let go.
+_DEADLINE_SECONDS = 300.0
+#: A library of tens of thousands of titles fits well within this.
+_MAX_BYTES = 64 * 1024 * 1024
 _ATTEMPTS = 4
 _PAUSE_SECONDS = 1.0
 _PAGE_SIZE = 500
@@ -22,9 +30,12 @@ _PAGE_SIZE = 500
 _MAX_PAGES = 10_000
 _FILE_ID_CHUNK = 100
 
+logger = logging.getLogger(__name__)
+
 
 class ArrReadError(RuntimeError):
-    """An arr could not be read. The text names the app and the path, never the key."""
+    """An arr could not be read. The text is for the person setting up: it names the app, never
+    the key, a path on it or the kind of exception; the detail goes to the log."""
 
 
 class _NotFoundError(ArrReadError):
@@ -38,8 +49,26 @@ def _check_url(label: str, url: str) -> str:
     return url.rstrip("/")
 
 
+def _transport_words(error_class: str) -> str:
+    """A connection failure in plain words, from the name of the exception class."""
+    if "Timeout" in error_class:
+        return "no answer in time"
+    if "SSL" in error_class:
+        return "the secure connection failed"
+    return "connection failed"
+
+
+def _nothing() -> None:
+    return None
+
+
 class ArrReader:
-    """Reads one Sonarr or Radarr. ``label`` ("Sonarr" or "Radarr") only names it in errors."""
+    """Reads one Sonarr or Radarr. ``label`` ("Sonarr" or "Radarr") only names it in errors.
+
+    Each request goes through the outbound client, which checks the address again and pins
+    it, caps the answer and holds it to a deadline. *check* is called before each request and
+    may raise to stop the read.
+    """
 
     def __init__(
         self,
@@ -49,63 +78,107 @@ class ArrReader:
         *,
         session: requests.Session | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        check: Callable[[], None] = _nothing,
     ) -> None:
         self._label = label
-        self._base = _check_url(label, base_url)
-        self._session = session or requests.Session()
-        self._session.headers["X-Api-Key"] = api_key
+        self._http = SafeHTTPClient(
+            _check_url(label, base_url),
+            session=session,
+            default_timeout=_TIMEOUT_SECONDS,
+            default_max_bytes=_MAX_BYTES,
+        )
+        self._key = api_key
         self._sleep = sleep
+        self._check = check
         #: What was read otherwise than asked, in plain words, for the run's report.
         self.notes: list[str] = []
 
+    def _refused(self, exc: SafeHTTPError) -> ArrReadError | None:
+        """The error to stop at for *exc*, or None when it is worth another try."""
+        status = exc.status_code
+        if status == 0:
+            if exc.body_snippet.startswith("transport error"):
+                return None
+            if "deadline" in exc.body_snippet:
+                return ArrReadError(f"{self._label} did not answer in time")
+            return ArrReadError(f"{self._label}'s address is one mediaman will not connect to")
+        if 200 <= status < 300:
+            if "too large" in exc.body_snippet:
+                return ArrReadError(f"{self._label} gave an answer too large to read")
+            return ArrReadError(f"{self._label} gave an answer mediaman could not read")
+        if status >= 500:
+            return None
+        if status in (401, 403):
+            return ArrReadError(f"{self._label} refused the API key (HTTP {status})")
+        if 300 <= status < 400:
+            return ArrReadError(
+                f"{self._label} redirected the request (HTTP {status}); give the address it answers on"
+            )
+        if status == 404:
+            return _NotFoundError(f"{self._label} did not recognise the request (HTTP 404)")
+        return ArrReadError(f"{self._label} answered with an error (HTTP {status})")
+
     # Any: the apps' JSON is passed through as it came.
-    def _get(self, path: str, params: Any = None) -> Any:
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        name = path.partition("?")[0]
         problem = ""
+        # One deadline for the request, all its tries included: each gets what is left.
+        deadline = time.monotonic() + _DEADLINE_SECONDS
         for attempt in range(_ATTEMPTS):
             if attempt:
                 self._sleep(_PAUSE_SECONDS * attempt)
+            self._check()
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise ArrReadError(f"{self._label} did not answer in time")
             try:
-                # The key is a header: a redirect would carry it to wherever it points.
-                response = self._session.get(
-                    f"{self._base}/api/v3/{path}",
+                # No redirect is followed: the key is a header and would go wherever it points.
+                response = self._http.get(
+                    f"/api/v3/{path}",
+                    retry=False,
+                    headers={"X-Api-Key": self._key},
                     params=params,
-                    timeout=_TIMEOUT_SECONDS,
-                    allow_redirects=False,
+                    total_timeout=left,
+                    redact=(self._key,),
                 )
+            except SafeHTTPError as exc:
+                refused = self._refused(exc)
+                if refused is not None:
+                    raise refused from None
+                # The status or the class name alone: a message can hold the whole URL.
+                problem = (
+                    f"it answered with an error, HTTP {exc.status_code}"
+                    if exc.status_code
+                    else _transport_words(exc.body_snippet.rpartition(" ")[2])
+                )
+                continue
             except requests.RequestException as exc:
-                # The class name alone: a requests message can hold the whole URL.
-                problem = f"could not connect ({type(exc).__name__})"
+                problem = _transport_words(type(exc).__name__)
                 continue
-            if response.status_code >= 500:
-                problem = f"HTTP {response.status_code}"
-                continue
-            if response.status_code in (401, 403):
-                raise ArrReadError(
-                    f"{self._label} refused the API key (HTTP {response.status_code})"
-                )
-            if 300 <= response.status_code < 400:
-                raise ArrReadError(
-                    f"{self._label} {path}: redirected (HTTP {response.status_code});"
-                    " give the address it answers on"
-                )
-            if response.status_code == 404:
-                raise _NotFoundError(f"{self._label} {path}: HTTP 404")
-            if response.status_code >= 400:
-                raise ArrReadError(f"{self._label} {path}: HTTP {response.status_code}")
             try:
                 return response.json()
             except ValueError:
-                raise ArrReadError(f"{self._label} {path}: the answer was not JSON") from None
-        raise ArrReadError(f"{self._label} {path}: {problem} after {_ATTEMPTS} tries")
+                raise ArrReadError(
+                    f"{self._label} gave an answer mediaman could not read"
+                ) from None
+        logger.warning("%s %s: %s after %d tries", self._label, name, problem, _ATTEMPTS)
+        raise ArrReadError(
+            f"{self._label} could not be reached ({problem}) after {_ATTEMPTS} tries"
+        )
 
-    def _list(self, path: str, params: Any = None) -> list[dict[str, Any]]:
+    def _list(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         data = self._get(path, params)
         if not isinstance(data, list):
-            raise ArrReadError(f"{self._label} {path}: expected a list")
+            raise ArrReadError(f"{self._label} gave an answer mediaman could not read")
         return data
 
-    def _paged(self, path: str) -> list[dict[str, Any]]:
+    def _paged(
+        self, path: str, keep: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Every record, each cut down by *keep* as its page arrives, so no more than one
+        page of whole records is ever held."""
         records: list[dict[str, Any]] = []
+        first: list[Any] = []
         for page in range(1, _MAX_PAGES + 1):
             try:
                 data = self._get(path, {"page": page, "pageSize": _PAGE_SIZE})
@@ -115,16 +188,19 @@ class ArrReader:
                 # Gone part-way through is not a build without it.
                 raise ArrReadError(str(exc)) from None
             if not isinstance(data, dict) or not isinstance(data.get("records"), list):
-                raise ArrReadError(f"{self._label} {path}: expected a page of records")
-            if page > 1 and data["records"][:1] == records[:1]:
+                raise ArrReadError(f"{self._label} gave an answer mediaman could not read")
+            batch = data["records"]
+            if page == 1:
+                first = batch[:1]
+            elif batch[:1] == first:
                 self.notes.append(
-                    f"{self._label} {path} gave its first page again when asked for page {page};"
+                    f"{self._label}'s {path} gave its first page again when asked for page {page};"
                     f" only the first {len(records)} records were read"
                 )
                 break
-            records.extend(data["records"])
+            records.extend(keep(r) for r in batch if isinstance(r, dict))
             # A short page is the last; a reported total is not relied on, as it can be missing.
-            if len(data["records"]) < _PAGE_SIZE:
+            if len(batch) < _PAGE_SIZE:
                 break
         return records
 
@@ -145,13 +221,15 @@ class ArrReader:
         files: list[dict[str, Any]] = []
         for start in range(0, len(file_ids), _FILE_ID_CHUNK):
             chunk = file_ids[start : start + _FILE_ID_CHUNK]
-            files.extend(self._list("moviefile", [("movieFileIds", i) for i in chunk]))
+            query = urlencode([("movieFileIds", i) for i in chunk])
+            files.extend(self._list(f"moviefile?{query}"))
         return files
 
     def blocklist(self) -> list[dict[str, Any]]:
-        """The blocklist; empty, with a note, from an older build that has no such path."""
+        """The blocklist, each entry cut down to the fields the adopters read; empty, with a
+        note, from an older build that has no such path."""
         try:
-            return self._paged("blocklist")
+            return self._paged("blocklist", slim_blocklist_entry)
         except _NotFoundError:
             self.notes.append(
                 f"{self._label} has no blocklist to read (HTTP 404), so none was adopted"
