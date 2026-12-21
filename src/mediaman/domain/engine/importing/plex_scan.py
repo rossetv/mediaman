@@ -1,0 +1,217 @@
+"""Tell Plex about new files by scanning the one folder they landed in.
+
+A request is recorded as a planned scan, so one a restart interrupts is not lost. A planned
+scan goes out once it has waited out the debounce (requests for one folder meanwhile are the
+same request), at most one scan goes out per gap, and none while its section is already
+refreshing. Plex is only ever asked to scan a folder inside a library, never the library.
+For a pack, request the first episode's folder as it lands and the pack's folder at the end:
+the second request is a new scan once the first has been sent.
+
+Nothing runs until start() is called; send_due() does one round by hand.
+"""
+
+from __future__ import annotations
+
+import logging
+import posixpath
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, NamedTuple
+from urllib.parse import quote_plus
+
+import requests as http_requests
+from plexapi.exceptions import PlexApiException
+
+from mediaman.domain.engine import state
+from mediaman.platform.http import SSRFRefused
+
+if TYPE_CHECKING:
+    from mediaman.domain.library.metadata.plex import PlexClient
+
+logger = logging.getLogger(__name__)
+
+DEBOUNCE_SECONDS = 5.0
+MIN_GAP_SECONDS = 10.0
+TICK_SECONDS = 2.0
+# A scan Plex keeps refusing is given up on, so a dead server is not asked for ever.
+MAX_ATTEMPTS = 5
+
+_PLEX_ERRORS = (PlexApiException, http_requests.RequestException, SSRFRefused, OSError)
+
+PlexFor = Callable[[sqlite3.Connection], "PlexClient | None"]
+
+
+class Section(NamedTuple):
+    id: str
+    locations: tuple[str, ...]
+    refreshing: bool
+
+
+def read_sections(plex: Any) -> dict[str, Section]:
+    """Every library Plex has now, with the folders it holds and whether it is refreshing."""
+    root = plex.server.query("/library/sections")
+    found: dict[str, Section] = {}
+    if root is None:
+        return found
+    for node in root.iter("Directory"):
+        key = node.get("key")
+        if not key:
+            continue
+        locations = tuple(
+            posixpath.normpath(path) for loc in node.iter("Location") if (path := loc.get("path"))
+        )
+        found[key] = Section(key, locations, node.get("refreshing") == "1")
+    return found
+
+
+def section_for(sections: dict[str, Section], folder: str) -> str | None:
+    """The library whose folder holds *folder*, the deepest one when several do. A folder
+    that is a library's own root, or outside every library, has none: scanning it would
+    scan the library."""
+    best: tuple[int, str] | None = None
+    for section in sections.values():
+        for location in section.locations:
+            if folder.startswith(location.rstrip("/") + "/") and (
+                best is None or len(location) > best[0]
+            ):
+                best = (len(location), section.id)
+    return None if best is None else best[1]
+
+
+def _iso(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).isoformat()
+
+
+class PlexScanner:
+    def __init__(
+        self,
+        connect: Callable[[], sqlite3.Connection],
+        plex_for: PlexFor,
+        *,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        """*connect* gives the calling thread's connection; *plex_for* the Plex client."""
+        self._connect = connect
+        self._plex_for = plex_for
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._last_sent: float | None = None
+        self._attempts: dict[int, int] = {}
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def request(self, folder: str) -> int | None:
+        """Ask for a scan of *folder*; the scan's id, or None when no library holds it or
+        Plex cannot be asked. Never raises for Plex being down: the import must not fail on it."""
+        folder = posixpath.normpath(folder)
+        conn = self._connect()
+        try:
+            plex = self._plex_for(conn)
+            if plex is None:
+                return None
+            section_id = section_for(read_sections(plex), folder)
+        except _PLEX_ERRORS as exc:
+            logger.warning("plex scan request not planned: %s", type(exc).__name__)
+            return None
+        if section_id is None:
+            logger.info("plex scan request not planned: no library holds the folder")
+            return None
+        return state.plan_scan(conn, section_id, folder, _iso(self._clock()))
+
+    def send_due(self) -> bool:
+        """Send the oldest scan that is due, if the gap since the last one allows and its
+        section is not refreshing. True when one was sent."""
+        with self._lock:
+            now = self._clock()
+            if self._last_sent is not None and now - self._last_sent < MIN_GAP_SECONDS:
+                return False
+            conn = self._connect()
+            due = [
+                (int(scan_id), str(section_id), str(folder))
+                for scan_id, section_id, folder, requested in conn.execute(
+                    "SELECT id, section_id, folder, requested_at FROM engine_plex_scans"
+                    " WHERE state = 'planned' ORDER BY id"
+                )
+                if now - datetime.fromisoformat(requested).timestamp() >= DEBOUNCE_SECONDS
+            ]
+            if not due:
+                return False
+            try:
+                plex = self._plex_for(conn)
+                if plex is None:
+                    return False
+                sections = read_sections(plex)
+            except _PLEX_ERRORS as exc:
+                logger.warning("plex scan not sent: %s", type(exc).__name__)
+                self._last_sent = now
+                return False
+            for scan_id, section_id, folder in due:
+                section = sections.get(section_id)
+                if section is None or not section_id.isdigit():
+                    state.set_scan_state(conn, scan_id, "failed", _iso(now))
+                    continue
+                if section.refreshing or not state.claim_scan(conn, scan_id):
+                    continue
+                self._last_sent = now
+                return self._send(conn, plex, scan_id, section_id, folder, now)
+            return False
+
+    def _send(
+        self,
+        conn: sqlite3.Connection,
+        plex: Any,
+        scan_id: int,
+        section_id: str,
+        folder: str,
+        now: float,
+    ) -> bool:
+        try:
+            plex.server.query(f"/library/sections/{section_id}/refresh?path={quote_plus(folder)}")
+        except _PLEX_ERRORS as exc:
+            attempts = self._attempts.get(scan_id, 0) + 1
+            logger.warning(
+                "plex scan of section %s failed (try %d): %s",
+                section_id,
+                attempts,
+                type(exc).__name__,
+            )
+            if attempts >= MAX_ATTEMPTS:
+                self._attempts.pop(scan_id, None)
+                state.set_scan_state(conn, scan_id, "failed", _iso(now))
+            else:
+                self._attempts[scan_id] = attempts
+                state.set_scan_state(conn, scan_id, "planned", _iso(now))
+            return False
+        self._attempts.pop(scan_id, None)
+        state.set_scan_state(conn, scan_id, "sent", _iso(now))
+        return True
+
+    def start(self) -> None:
+        """Take back scans a crash left half sent, then send due scans in the background."""
+        if self._thread is not None:
+            return
+        conn = self._connect()
+        for (scan_id,) in conn.execute(
+            "SELECT id FROM engine_plex_scans WHERE state = 'sending'"
+        ).fetchall():
+            state.set_scan_state(conn, int(scan_id), "planned", _iso(self._clock()))
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="plex-scan", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.send_due()
+            except Exception:
+                logger.exception("plex scan round failed")
+            self._stop.wait(TICK_SECONDS)
