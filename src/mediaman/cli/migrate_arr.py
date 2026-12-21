@@ -149,6 +149,17 @@ class _Batches:
         self._conn.execute("BEGIN IMMEDIATE")
         self._held, self._started = 0, time.monotonic()
 
+    @contextlib.contextmanager
+    def idle(self) -> Iterator[None]:
+        """Commits the open write, if any, and pauses so other writers get in; opens the next
+        when the block ends. Anything slow, such as a read from an arr, belongs in the block."""
+        if self._conn.in_transaction:
+            self._conn.commit()
+            if self._held:
+                self._pause(BATCH_PAUSE_SECONDS)
+        yield
+        self.begin()
+
     def __call__(self) -> None:
         if self._held >= BATCH_TITLES or time.monotonic() - self._started >= BATCH_SECONDS:
             self._conn.commit()
@@ -201,7 +212,14 @@ def run_adopters(
         batches = _Batches(conn, pause)
         batches.begin()
         adopt_titles(
-            conn, data, report, now, tmdb_ids=tmdb_ids, profiles=profiles, checkpoint=batches
+            conn,
+            data,
+            report,
+            now,
+            tmdb_ids=tmdb_ids,
+            profiles=profiles,
+            checkpoint=batches,
+            idle=batches.idle,
         )
         conn.commit()
         conn.execute("BEGIN IMMEDIATE")
