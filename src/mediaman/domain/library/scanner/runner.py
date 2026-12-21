@@ -162,7 +162,7 @@ class PlexClientBundle(NamedTuple):
     """Return type for _build_plex_client.
 
     NamedTuple (not TypedDict) because callers use positional tuple unpacking
-    (``plex, lib_ids, lib_types, lib_titles = result``), which TypedDict
+    (``plex, lib_ids, lib_types, lib_titles = result[:4]``), which TypedDict
     doesn't support.
     """
 
@@ -170,6 +170,7 @@ class PlexClientBundle(NamedTuple):
     lib_ids: list[str]
     lib_types: dict[str, str]
     lib_titles: dict[str, str]
+    lib_uuids: dict[str, str]
 
 
 logger = logging.getLogger(__name__)
@@ -397,8 +398,9 @@ def _build_plex_client(conn: sqlite3.Connection, secret_key: str) -> PlexClientB
     plex_libs = plex.get_libraries()
     lib_types: dict[str, str] = {lib["id"]: lib["type"] for lib in plex_libs}
     lib_titles: dict[str, str] = {lib["id"]: lib["title"] for lib in plex_libs}
+    lib_uuids = {lib["id"]: lib["uuid"] for lib in plex_libs if "uuid" in lib}
 
-    return PlexClientBundle(plex, lib_ids, lib_types, lib_titles)
+    return PlexClientBundle(plex, lib_ids, lib_types, lib_titles, lib_uuids)
 
 
 def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
@@ -436,7 +438,7 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
             return {"skipped_reason": SCAN_SKIPPED_NO_PLEX}
         logger.warning("Scan skipped — Plex client could not be built")
         return {"skipped_reason": SCAN_SKIPPED_PLEX_UNREACHABLE}
-    plex, lib_ids, lib_types, lib_titles = result
+    plex, lib_ids, lib_types, lib_titles = result[:4]
 
     from mediaman.domain.eviction.run import PASS_LOCK
 
@@ -528,7 +530,7 @@ class SyncBusy(Exception):
 
 
 def run_library_sync(
-    conn: sqlite3.Connection, secret_key: str, *, wait: bool = True
+    conn: sqlite3.Connection, secret_key: str, *, wait: bool = True, full: bool = False
 ) -> ScanSummary:
     """Sync library from Plex without the weekly scan's follow-ups.
 
@@ -538,7 +540,8 @@ def run_library_sync(
 
     It drops titles Plex no longer lists, so it waits for an eviction pass to end, and none
     begins while it runs. With *wait* off it raises `SyncBusy` instead of waiting, for a
-    person's press that must answer.
+    person's press that must answer. With *full* every library is read whole, not just for
+    what changed.
     """
     from mediaman.domain.eviction.run import PASS_LOCK
     from mediaman.domain.library.scanner.engine import ScanEngine
@@ -551,17 +554,16 @@ def run_library_sync(
         if bundle is None:
             logger.debug("Library sync skipped — Plex not configured")
             return {}
-        plex, lib_ids, lib_types, lib_titles = bundle
-
         engine = ScanEngine(
             conn=conn,
-            plex_client=plex,
-            library_ids=lib_ids,
-            library_types=lib_types,
-            library_titles=lib_titles,
+            plex_client=bundle.plex,
+            library_ids=bundle.lib_ids,
+            library_types=bundle.lib_types,
+            library_titles=bundle.lib_titles,
+            library_uuids=bundle.lib_uuids,
             secret_key=secret_key,
         )
-        result = engine.sync_library()
+        result = engine.sync_library(full=full)
         _link_arr_ids(conn, secret_key)
     finally:
         PASS_LOCK.release()

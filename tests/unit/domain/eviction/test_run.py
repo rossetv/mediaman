@@ -68,6 +68,11 @@ def disk(conn, media, monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def _first_pass_in_full(monkeypatch):
+    monkeypatch.setattr(run, "_last_in_full", None)
+
+
 def _mode(conn, mode: str) -> None:
     conn.execute("UPDATE settings SET value = ? WHERE key = 'eviction_mode'", (mode,))
     conn.commit()
@@ -1818,3 +1823,123 @@ def test_the_line_passes_over_a_title_whose_delete_radarr_took_and_books_it_once
     assert [a[0] for a in _audits(conn, "evicted")] == ["next", "film"]
     assert conn.execute("SELECT COUNT(*) FROM deleted_media").fetchone()[0] == 2
     assert radarr.deleted == []
+
+
+LATER = NOW + timedelta(minutes=1)
+
+
+def _just_passed(monkeypatch) -> None:
+    """Make the evictor have made a full pass a minute before LATER."""
+    monkeypatch.setattr(run, "_last_in_full", NOW)
+
+
+def _no_reads(monkeypatch) -> list[str]:
+    """Make Plex's sessions and the titles' line fail the test if read; the names of any read."""
+    read: list[str] = []
+
+    def line(*args, **kwargs):
+        read.append("line")
+        return []
+
+    monkeypatch.setattr(run, "line_for", line)
+    return read
+
+
+def _sessions_read():
+    read: list[str] = []
+
+    def sessions():
+        read.append("sessions")
+        return []
+
+    return read, sessions
+
+
+def test_a_pass_with_room_on_every_disk_and_nothing_to_do_reads_neither_plex_nor_the_titles(
+    conn, disk, monkeypatch
+):
+    disk.base = 50 * GB
+    _movie(conn, disk, "old", days_untouched=300)
+    _pass(conn)  # the first pass of a run is made in full
+    lines = _no_reads(monkeypatch)
+    read, sessions = _sessions_read()
+
+    assert _pass(conn, sessions=sessions, now=NOW + timedelta(minutes=1)) is True
+
+    assert read == [] and lines == []
+
+
+def test_a_pass_with_nothing_to_do_is_made_in_full_every_ten_minutes_all_the_same(
+    conn, disk, monkeypatch
+):
+    disk.base = 50 * GB
+    _pass(conn)
+    lines = _no_reads(monkeypatch)
+    read, sessions = _sessions_read()
+
+    _pass(conn, sessions=sessions, now=NOW + timedelta(minutes=9))
+    assert read == []
+    _pass(conn, sessions=sessions, now=NOW + timedelta(minutes=10))
+
+    assert read == ["sessions"] and lines == ["line"]
+
+
+def test_a_disk_under_its_keep_free_space_is_read_in_full(conn, disk, monkeypatch):
+    _just_passed(monkeypatch)
+    disk.base = 15 * GB
+    lines = _no_reads(monkeypatch)
+    read, sessions = _sessions_read()
+
+    _pass(conn, sessions=sessions, now=LATER)
+
+    assert read == ["sessions"] and lines == ["line"]
+
+
+def test_a_download_about_to_land_keeps_the_pass_in_full_though_the_disk_has_room(
+    conn, disk, monkeypatch
+):
+    _just_passed(monkeypatch)
+    disk.base = 50 * GB
+    _incoming(monkeypatch, str(disk.root), Landing("Dune", 40 * GB, "d"))
+    read, sessions = _sessions_read()
+
+    _pass(conn, sessions=sessions, now=LATER)
+
+    assert read == ["sessions"]
+
+
+def test_what_radarr_took_of_an_eviction_is_counted_though_the_disk_has_room(
+    conn, disk, monkeypatch
+):
+    _just_passed(monkeypatch)
+    disk.base = 50 * GB
+    conn.execute(
+        "INSERT INTO eviction_meta (key, value) VALUES ('arr_freed:7', '{}')",
+    )
+    conn.commit()
+    read, sessions = _sessions_read()
+
+    _pass(conn, sessions=sessions, now=LATER)
+
+    assert read == ["sessions"]
+
+
+def test_a_notice_is_cleared_by_the_first_pass_that_finds_room_on_the_disk(conn, disk, monkeypatch):
+    _just_passed(monkeypatch)
+    disk.base = 50 * GB
+    run._set_notice(conn, str(disk.root), "waiting", "for:Dune", need=10 * GB, free=50 * GB)
+
+    _pass(conn, now=LATER)
+
+    assert _notice(conn, str(disk.root)) is None
+
+
+def test_a_disk_that_cannot_be_trusted_keeps_the_pass_in_full(conn, disk, monkeypatch):
+    _just_passed(monkeypatch)
+    disk.base = 50 * GB
+    disk.trusted = False
+    read, sessions = _sessions_read()
+
+    _pass(conn, sessions=sessions, now=LATER)
+
+    assert read == ["sessions"]

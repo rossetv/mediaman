@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import itertools
+import json
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -28,6 +29,7 @@ from mediaman.web.repository.library_api import apply_keep_in_tx
 from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.routes import kept as kept_routes
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
+from tests.helpers.plex_library import PlexLibrary, PlexLibraryReads
 
 # ============================================================================
 # Keep beside a new key: a kept film or season, with its other key listed beside it
@@ -74,7 +76,7 @@ class _Library:
         return [{"viewed_at": self.watched[key]}] if key in self.watched else []
 
     def _run(self, run, keys, **options):
-        plex = MagicMock()
+        plex = PlexLibrary()
         items = [self._item(key) for key in keys]
         others = [
             {
@@ -2492,6 +2494,30 @@ class TestPlacesFollowTheTitle:
 
         assert self._progress(conn) == []
 
+    @_season("season")
+    def test_episodes_with_an_air_date_are_stored_and_their_progress_moves(
+        self, conn, freezer, played
+    ):
+        for episode in played.ids["new"]["episodes"]:
+            episode["air_date"] = datetime(2020, 1, episode["number"], tzinfo=UTC)
+        freezer.tick(60)
+        played.sync("new")
+
+        stored = conn.execute("SELECT episode_keys FROM media_items WHERE id = 'new'").fetchone()
+        assert json.loads(stored["episode_keys"]) == [
+            {"key": f"new-e{n}", "number": n, "path": f"/new/E{n}"} for n in (1, 2)
+        ]
+        freezer.tick(60)
+        played.sync("new")
+        assert self._progress(conn) == [("new-e2", "new", "show-new", 600.0)]
+
+    def test_episode_keys_json_leaves_out_what_json_cannot_hold(self):
+        episodes = [{"key": "a", "number": 1, "path": "/a", "air_date": datetime(2020, 1, 1)}]
+
+        assert json.loads(rekeyed.episode_keys_json({"episodes": episodes})) == [
+            {"key": "a", "number": 1, "path": "/a"}
+        ]
+
 
 # ============================================================================
 # Orphan keeps: kept films when Plex's list is short or older than the keep
@@ -2501,7 +2527,7 @@ class TestPlacesFollowTheTitle:
 _FILMS = [f"o{i}" for i in range(6)]
 
 
-class _FilmPlex:
+class _FilmPlex(PlexLibraryReads):
     """A movie library listing *films*; *on_history* runs once, after the list was read."""
 
     # Nothing is part-watched on this Plex.
@@ -2903,7 +2929,7 @@ def _show_season(show, number, *, prefix="", folder=None, files="", episodes=(1,
     }
 
 
-class _ShowPlex:
+class _ShowPlex(PlexLibraryReads):
     """Lists *films* and *seasons*; *watched* says when the plays of each key were."""
 
     # Nothing is part-watched on this Plex.

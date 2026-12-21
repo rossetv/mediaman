@@ -31,6 +31,11 @@ def _own_engine_modules():
     for name in [n for n in sys.modules if n.startswith(_ENGINE + ".") and n != _GATE]:
         del sys.modules[name]
     sys.modules.update(held)
+    # A package keeps each submodule it loaded as an attribute; point those back at the held ones.
+    for name, module in held.items():
+        parent, _, leaf = name.rpartition(".")
+        if parent in sys.modules:
+            setattr(sys.modules[parent], leaf, module)
 
 
 def test_importing_every_engine_module_starts_no_thread_and_no_connection(monkeypatch):

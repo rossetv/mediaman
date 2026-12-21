@@ -28,6 +28,7 @@ from mediaman.web.repository.library_api import (
     finalise_delete_in_tx,
 )
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
+from tests.helpers.plex_library import PlexLibrary
 
 _ADDED = datetime(2020, 1, 1, tzinfo=UTC)
 
@@ -114,7 +115,7 @@ def _remove_all_but(conn, monkeypatch, suffix):
 
 def _scan(conn, root, *, radarr=None, listed=()):
     """Return an engine whose Plex lists five other movies, kept, and *listed*."""
-    plex = MagicMock()
+    plex = PlexLibrary()
     plex.get_watch_history.return_value = []
     plex.get_movie_items.return_value = [
         {

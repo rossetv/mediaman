@@ -1,0 +1,28 @@
+{# Quality profiles — what the engine grabs and how far it upgrades, and what each Plex library
+   gives the titles added to it. settings/engine_profiles.js draws both lists and their forms;
+   every field sits in an .inline-form or a .tv-list, so the save bar leaves them alone: each
+   form saves on its own. #}
+{% import "_components.html" as c %}
+
+{% call c.setg_block("setg-profiles", "Quality profiles", "What the engine grabs, and how far it upgrades") %}
+
+  {% set profile_actions %}
+    {{ c.btn("Add profile", variant="primary", size="sm", id="engm-add-profile",
+             icon=c.icon("i-plus") ~ " ") }}
+  {% endset %}
+  {% call c.setg_card(title="Profiles",
+                      sub="A profile sets the worst and best quality worth grabbing, and the quality where upgrades stop.",
+                      header_actions=profile_actions, pad=True) %}
+    <div class="setg-fold is-shut" id="engm-profile-fold" hidden>
+      <div class="setg-fold-inner" id="engm-profile-new"></div>
+    </div>
+    <div id="engm-profile-list" tabindex="-1"><div class="fld-sub">Loading profiles…</div></div>
+  {% endcall %}
+
+  {% call c.setg_card(title="Libraries",
+                      sub="For each Plex library: the profile and folder its new titles get, and what is searched for.",
+                      pad=True) %}
+    <div id="engm-library-list" tabindex="-1"><div class="fld-sub">Loading libraries…</div></div>
+  {% endcall %}
+
+{% endcall %}

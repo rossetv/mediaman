@@ -55,6 +55,11 @@ class TestInitDb:
         enabled = cursor.fetchone()[0]
         assert enabled == 1
 
+    def test_connection_keeps_a_small_page_cache_and_maps_the_file(self, db_path):
+        conn = init_db(str(db_path))
+        assert conn.execute("PRAGMA cache_size").fetchone()[0] == -256
+        assert conn.execute("PRAGMA mmap_size").fetchone()[0] == 268435456
+
     def test_init_db_closes_connection_on_schema_error(self, db_path, monkeypatch):
         """If schema application fails, init_db must close the connection.
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
+from mediaman.domain.engine.indexers import search as search_module
 from mediaman.domain.engine.indexers.newznab import (
     NZB_READ_TIMEOUT_S,
     NZB_TIMEOUT_S,
@@ -254,18 +256,21 @@ def test_a_press_for_an_evicted_movie_is_closed_without_asking_an_indexer(world)
     assert indexer.asked == []
 
 
-def test_a_query_counts_against_the_daily_budget_only_once_it_is_sent(world, monkeypatch):
-    monkeypatch.setattr(runner_module, "QUERY_WORKERS", 1)
+def test_a_call_never_sent_is_neither_counted_nor_blamed_on_its_indexer(world, monkeypatch):
+    monkeypatch.setattr(search_module, "_calls", threading.BoundedSemaphore(1))
     hang = threading.Event()
-    slow = _Indexer(hang=hang)
-    runner = world.runner(world.slots(slow), _Grabber(), per_indexer_s=0.2, deadline_s=0.3)
+    slow, waiting = _Indexer(hang=hang), _Indexer(PACK)
+    runner = world.runner(world.slots(slow, waiting), _Grabber(), per_indexer_s=0.2, deadline_s=0.3)
     world.queue()
     try:
         runner.run_next()
     finally:
         hang.set()
 
-    assert world.status.get(slow.id).query_count == len(slow.asked)
+    assert waiting.asked == []
+    assert world.status.get(waiting.id).query_count == 0
+    assert world.status.get(waiting.id).failure_count == 0
+    assert world.status.get(slow.id).failure_count == 1
 
 
 def test_a_pick_that_cannot_be_fetched_now_gives_way_to_the_next_best(world):
@@ -318,9 +323,95 @@ def test_picks_for_one_title_are_not_all_checked_against_the_same_free_space(wor
 
 def test_a_started_runner_is_not_started_twice(world):
     runner = world.runner(world.slots(_Indexer(E01)), _Grabber(), **FAST)
-    pools = (runner._jobs, runner._queries)
+    pool = runner._pool
     runner.start()
-    assert (runner._jobs, runner._queries) == pools
+    assert runner._pool is pool
+
+
+def test_after_a_burst_of_presses_only_the_pressed_search_threads_are_left(world):
+    base = set(threading.enumerate())
+    runner = world.runner(world.slots(_Indexer(PACK), _Indexer(E01)), _Grabber(), **FAST)
+    assert set(threading.enumerate()) <= base  # no thread before the first search
+    series_jobs = [runner.press(Unit("tv", world.series, 1)) for _ in range(6)]
+    for job in series_jobs:
+        assert world.finished(job)
+
+    for _ in range(100):
+        left = set(threading.enumerate()) - base
+        if all(t.name.startswith("engine-search") for t in left):
+            break
+        time.sleep(0.02)
+    assert all(t.name.startswith("engine-search") for t in left)
+    assert len(left) <= runner_module.JOB_WORKERS
+
+
+class _QueuingPool:
+    """A pool that runs nothing: every submitted job waits, until ``shutdown`` cancels it."""
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        self.futures: list[Future] = []
+
+    def submit(self, fn, *args):
+        future: Future = Future()
+        self.futures.append(future)
+        return future
+
+    def shutdown(self, wait=True, *, cancel_futures=False):
+        for future in self.futures:
+            future.cancel()
+
+
+def test_presses_cancelled_by_stop_leave_the_search_slots_free_after_the_next_start(
+    world, monkeypatch
+):
+    monkeypatch.setattr(runner_module, "ThreadPoolExecutor", _QueuingPool)
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    for _ in range(runner_module.JOB_WORKERS):
+        runner.press(Unit("tv", world.series, 1))
+    first_pool = runner._pool
+    assert len(first_pool.futures) == runner_module.JOB_WORKERS
+
+    runner.stop()
+    runner.start()
+    runner.press(Unit("tv", world.series, 1))
+
+    assert len(runner._pool.futures) == 1
+
+
+def test_at_most_two_pressed_searches_run_at_once(world, monkeypatch):
+    release = threading.Event()
+    lock = threading.Lock()
+    now_running = [0]
+    most = [0]
+    done = []
+
+    def run_job(job_id):
+        with lock:
+            now_running[0] += 1
+            most[0] = max(most[0], now_running[0])
+        release.wait(10)
+        with lock:
+            now_running[0] -= 1
+            done.append(job_id)
+
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    monkeypatch.setattr(runner, "run_job", run_job)
+    try:
+        for _ in range(5):
+            runner.press(Unit("tv", world.series, 1))
+        for _ in range(100):
+            if now_running[0] == 2:
+                break
+            time.sleep(0.05)
+        assert (now_running[0], len(runner._pending)) == (2, 3)
+    finally:
+        release.set()
+    for _ in range(100):
+        if len(done) == 5:
+            break
+        time.sleep(0.05)
+
+    assert (len(done), most[0]) == (5, 2)
 
 
 def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
@@ -526,6 +617,29 @@ def test_in_shadow_mode_the_search_decides_and_grabs_nothing(world, monkeypatch)
     assert grabber.calls == []
 
 
+def test_in_shadow_mode_the_pick_is_kept_once_however_often_it_is_decided(world, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    old = (NOW - timedelta(days=31)).isoformat()
+    world.conn.execute(
+        "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
+        " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
+        " VALUES ('movie', 9, 'Old', 'Old.Film', 'g', 1, 'DVD', 1, 'r', 'rss', ?, ?)",
+        (old, old),
+    )
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    for _ in range(2):
+        world.queue()
+        assert runner.run_next() == "shadow"
+
+    rows = world.conn.execute("SELECT * FROM engine_shadow_decisions").fetchall()
+    assert len(rows) == 1
+    (row,) = rows
+    assert (row["release_title"], row["tvdb_id"], row["season_number"]) == (PACK, 4242, 1)
+    assert json.loads(row["episodes"])[0] == [1, 1]
+    assert (row["quality"], row["release_group"], row["origin"]) == ("WEBDL-1080p", "GRP", "search")
+    assert row["reason"]
+
+
 def test_a_search_nobody_pressed_for_leaves_a_fifth_of_the_daily_queries_for_presses(world):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
@@ -684,3 +798,49 @@ def test_with_nothing_kept_from_a_search_a_failed_download_queues_a_retry_search
 
     assert grabber.calls == []
     assert search_state.waiting_units(world.conn) == {unit}
+
+
+class _BySeason(_Indexer):
+    """Answers a season's query with that season's first episode, after ``delay`` or once
+    every call has reached ``gate``."""
+
+    def __init__(self, delay: float = 0.0, gate: threading.Barrier | None = None) -> None:
+        super().__init__()
+        self.delay = delay
+        self.gate = gate
+
+    def search(self, kind, *, season=None, **_):
+        self.asked.append((season, None, True))
+        if self.gate is not None:
+            self.gate.wait()
+        else:
+            time.sleep(self.delay)
+        return [_item(f"Example.Show.S{season:02d}E01.720p.HDTV.x264-GRP{self.id}", self.id)]
+
+
+def _seasons(world, count: int) -> None:
+    aired = (NOW - timedelta(days=3)).isoformat()
+    for season in range(2, count + 1):
+        store.add_episode(world.conn, world.series, season, 1, air_date_utc=aired)
+
+
+def test_a_search_sends_every_query_to_every_indexer_at_once(world):
+    _seasons(world, 12)
+    gate = threading.Barrier(12 * 5, timeout=3)
+    indexers = [_BySeason(gate=gate) for _ in range(5)]
+    runner = world.runner(world.slots(*indexers), _Grabber(), per_indexer_s=4.0, deadline_s=5.0)
+
+    listed = runner.search_releases(TitleKey("tv", 901))
+
+    assert len(listed) == 12 * 5
+
+
+def test_the_most_queries_a_search_may_send_are_all_answered_by_its_deadline(world):
+    _seasons(world, runner_module.MAX_QUERIES)
+    indexers = [_BySeason(delay=0.1) for _ in range(5)]
+    runner = world.runner(world.slots(*indexers), _Grabber(), per_indexer_s=0.5, deadline_s=0.6)
+
+    listed = runner.search_releases(TitleKey("tv", 901))
+
+    assert len(listed) == runner_module.MAX_QUERIES * 5
+    assert all(world.status.get(i.id).failure_count == 0 for i in indexers)

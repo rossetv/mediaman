@@ -95,6 +95,7 @@ from mediaman.web.routes.watch.pages import open_plex, resumable
 from mediaman.web.routes.watch.stream_api import (
     ITEM_TIMEOUT,
     DecodesIn,
+    _credits_start,
     _gone_answer,
     _guarded_start,
     _save,
@@ -1007,6 +1008,7 @@ def _server_resume(request: Request, held: repo.Tv, report: Report, told: bool) 
             rating_key,
             choice,
             start_s=start_s,
+            kept=True,
             unchanged=_lost_change(state),
             asked_s=min(max(0.0, away), _SERVER_RESUME_SECONDS),
             paused=report.state == "paused"
@@ -1096,6 +1098,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
             rating_key,
             choice,
             start_s=start_s,
+            kept=True,
             unchanged=_lost_change(state),
             # Anything its person started elsewhere while the TV was away is newer.
             asked_s=min(away, _RESUME_SECONDS),
@@ -1284,11 +1287,14 @@ def _start_on(
     resumed: str | None = None,
     retry_tracks: bool = False,
     asks: bool = False,
+    kept: bool = False,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
-    *start_s* None goes on from the saved place. With *over* it starts only while that plays, and
-    with *after* only while that is the last play to have ended, with nothing started since.
+    *start_s* None goes on from the saved place. *kept*: *start_s* is where a play was kept, and
+    one kept in the title's final credits begins at its end, as a play that ended: the next
+    episode's card, or the film's end. With *over* it starts only while that plays, and with
+    *after* only while that is the last play to have ended, with nothing started since.
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
     A *resumed* start, of the lost play of that id, that fails for what may pass is taken back from the TV, to
     be tried again, rather than left on it as failed; with *retry_tracks*, so is one whose tracks
@@ -1325,6 +1331,10 @@ def _start_on(
         ):
             return respond_err("not_found", status=404)
         place = start_s
+        credits_s = _credits_start(item) if kept else None
+        # A file's picture may end before its sound, inside the final credits: started there, the
+        # TV gets no picture, and asked again it lands on the same place.
+        ended = place is not None and credits_s is not None and place >= credits_s
         if place is None:
             saved = get_progress(conn, user, [rating_key]).get(rating_key)
             place = saved.position_s if saved is not None and resumable(saved) else 0
@@ -1376,6 +1386,10 @@ def _start_on(
             raise _not_signed_in()
         # What played counts among the owner's streams until it has ended.
         _carry_out(players)
+        if ended:
+            players.at_end(key, play.id)
+            _carry_out(players)
+            return respond_ok()
         answer = _start_cast(
             request,
             body,
@@ -1592,6 +1606,7 @@ def _carry_on(
         play.rating_key,
         choice,
         start_s=0 if over else play.place_s,
+        kept=what == "again",
         # What nobody pressed must not take the title from where it was asked for since.
         asked_s=0 if pressed else players.now() - play.asked,
         over=play.id,

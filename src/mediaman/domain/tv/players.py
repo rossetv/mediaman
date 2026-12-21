@@ -204,6 +204,9 @@ class Play:
     #: Whether its person started it from a phone or computer just now: their remote then asks
     #: whom they watch it with.
     asks: bool = False
+    #: Where its title's picture runs out, as a segment the TV asked for found: where the last
+    #: segment that may hold a picture starts, and where the first that holds none starts.
+    picture_ends: tuple[float, float] | None = None
 
     @property
     def over(self) -> bool:
@@ -417,6 +420,12 @@ class Players:
         play, now = tv.play, self._clock()
         if play is None or play.id != report.play_id or play.url is None:
             return
+        if play.picture_ends is not None and _ran_out(play.picture_ends, report):
+            # Played to where the picture runs out, the TV is at the title's end, whatever it says.
+            play.position_s, play.placed, play.reported_at = report.position_s, True, now
+            play.played_s = max(play.played_s, report.played_s)
+            self._at_end(tv, play)
+            return
         if report.state == "error":
             self._put_aside(play, end=True)
             play.state, play.error = "failed", report.error or "tv"
@@ -471,6 +480,24 @@ class Players:
             else:
                 self._put_aside(play, end=True)
                 play.state, play.error = "failed", "gone"
+
+    def at_end(self, token_hash: str, play_id: str) -> None:
+        """*play_id*, begun where it had ended already, is at its end, given no stream."""
+        with self._lock:
+            tv = self._tv(token_hash)
+            if tv.play is not None and tv.play.id == play_id:
+                self._at_end(tv, tv.play)
+
+    def picture_ends(self, stream_id: str, last_s: float, first_s: float) -> None:
+        """A TV asked for a segment of *stream_id* that holds no picture, starting at *first_s*,
+        the one before it starting at *last_s*: its play ends once the TV gets there."""
+        with self._lock:
+            for tv in self._tvs.values():
+                play = tv.play
+                if play is None or play.stream_id != stream_id:
+                    continue
+                if play.picture_ends is None or first_s < play.picture_ends[1]:
+                    play.picture_ends = (last_s, first_s)
 
     def stream(self, token_hash: str) -> tuple[str, str, str] | None:
         """The play, stream and person of what plays on the TV."""
@@ -1083,6 +1110,14 @@ def _changing(play: Play) -> bool:
 def _goes_on(play: Play) -> bool:
     """Whether a restart is to pick up *play*, or, at its end, the episode after it."""
     return not play.over or (play.state in ("upnext", "still") and play.next_item is not None)
+
+
+def _ran_out(picture_ends: tuple[float, float], report: Report) -> bool:
+    """Whether *report* finds the TV where its title's picture runs out: past the first segment
+    with none, or held up in the last that may have one."""
+    last_s, first_s = picture_ends
+    held_up = report.state in ("loading", "buffering", "error")
+    return report.position_s >= first_s or (held_up and report.position_s >= last_s)
 
 
 def _without(failed: frozenset[str], kind: str) -> frozenset[str]:

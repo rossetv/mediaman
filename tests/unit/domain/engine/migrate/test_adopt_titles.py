@@ -14,6 +14,7 @@ from mediaman.domain.engine.migrate.adopt_titles import (
     find_tmdb_ids,
     missing_root_folders,
 )
+from mediaman.domain.engine.migrate.arr_read import slim_file, slim_movie, slim_series
 
 NOW = "2026-03-01T12:00:00+00:00"
 
@@ -391,6 +392,45 @@ def test_a_title_the_library_refuses_leaves_nothing_and_the_next_still_lands(con
     lines = _besides_profiles(report)
     assert len(lines) == 1 and lines[0].startswith("series:")
     assert report.counts == {("movie", "adopted"): 1, ("moviefile", "adopted"): 1}
+
+
+def test_adopting_the_cut_down_arr_records_keeps_every_field_that_is_read(conn, roots):
+    data = _data(movies=[_movie()], movie_files=[slim_file(_movie_file())])
+    data["sonarr_series"] = [slim_series(_series())]
+    data["sonarr_episodefiles"] = {11: [slim_file(_episode_file())]}
+    data["radarr_movies"] = [slim_movie(_movie())]
+
+    _adopt(conn, data, FakeReport(), NOW)
+
+    series = _only_series(conn)
+    eps = {e["episode_number"]: e for e in store.list_episodes(conn, series["id"])}
+    f = store.get_episode_file(conn, eps[1]["file_id"])
+    assert (f["quality_name"], f["revision_real"], f["dolby_vision"], f["hdr"]) == (
+        "Remux-1080p", 1, 1, 1
+    )  # fmt: skip
+    assert json.loads(f["languages"]) == ["ja", "en"]
+    assert series["series_type"] == "anime" and series["tvdb_id"] == 70001
+    movie = conn.execute("SELECT * FROM engine_movies").fetchone()
+    assert json.loads(store.get_movie_file(conn, movie["file_id"])["languages"]) == ["fr"]
+    assert conn.execute("SELECT COUNT(*) FROM engine_title_aliases").fetchone()[0] == 2
+
+
+def test_the_episodes_of_a_series_already_adopted_are_not_read_again(conn, roots):
+    class Asked(dict):
+        asked: list[int] = []
+
+        def get(self, key, default=None):
+            self.asked.append(key)
+            return super().get(key, default)
+
+    data = _data()
+    data["sonarr_episodes"] = Asked(data["sonarr_episodes"])
+    _adopt(conn, data, FakeReport(), NOW)
+    data["sonarr_episodes"].asked.clear()
+
+    _adopt(conn, data, FakeReport(), NOW)
+
+    assert data["sonarr_episodes"].asked == []
 
 
 def test_a_movie_comes_with_its_file_and_alternate_titles(conn, roots):

@@ -44,6 +44,7 @@ def stub(monkeypatch, tmp_path):
     monkeypatch.setattr(_title_meta, "_down", None)
     monkeypatch.setattr(_title_meta, "_library", {})
     monkeypatch.setattr(_title_meta, "_resume_at", 0.0)
+    monkeypatch.setattr(_title_meta, "_idle", None)
     monkeypatch.setattr(_title_meta, "_clock", lambda: stub.seconds)
     monkeypatch.setattr(_title_meta, "now_utc", lambda: stub.now)
     return stub
@@ -103,6 +104,44 @@ def _coverage(conn):
 
 
 class TestFill:
+    def test_a_run_with_nothing_due_does_not_look_at_the_titles_again(
+        self, conn, stub, library, monkeypatch
+    ):
+        library(1)
+        _run(conn)
+        _run(conn)
+
+        def looked(_conn):
+            raise AssertionError("every title was read again")
+
+        monkeypatch.setattr(_title_meta, "_due", looked)
+        stub.now += timedelta(minutes=1)
+        _run(conn)
+
+    def test_a_title_added_while_idle_is_filled_at_the_next_run(self, conn, stub, library):
+        library(1)
+        _run(conn)
+        _run(conn)
+
+        library(2)
+        _run(conn)
+
+        assert _coverage(conn)[:2] == (2, 2)
+
+    def test_an_idle_library_is_looked_at_again_after_a_while(
+        self, conn, stub, library, monkeypatch
+    ):
+        library(1)
+        _run(conn)
+        _run(conn)
+        looked = []
+        monkeypatch.setattr(_title_meta, "_due", lambda _conn: looked.append(1) or [])
+
+        stub.now += _title_meta._IDLE + timedelta(seconds=1)
+        _run(conn)
+
+        assert looked
+
     def test_a_run_asks_for_a_few_titles_and_the_next_goes_on(self, conn, stub, library):
         for n in range(1, 9):
             library(n)

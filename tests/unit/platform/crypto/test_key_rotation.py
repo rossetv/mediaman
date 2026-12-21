@@ -76,6 +76,37 @@ def _all_values(conn: sqlite3.Connection) -> dict[str, str]:
     return {r["key"]: r["value"] for r in rows}
 
 
+def _engine_rows(conn: sqlite3.Connection, secret: str) -> None:
+    """An indexer, a client with a password and one without, sealed as the engine seals them."""
+    conn.execute(
+        "INSERT INTO engine_indexers (id, name, base_url, api_key, added_at)"
+        " VALUES (7, 'idx', 'http://idx', ?, '2026-01-01')",
+        (encrypt_value("indexer-secret", secret, conn=conn, aad=b"engine_indexers:api_key:7"),),
+    )
+    conn.execute(
+        "INSERT INTO engine_download_clients (id, kind, name, url, password)"
+        " VALUES (3, 'sabnzbd', 'dl', 'http://dl', ?)",
+        (
+            encrypt_value(
+                "client-secret", secret, conn=conn, aad=b"engine_download_clients:password:3"
+            ),
+        ),
+    )
+    conn.execute(
+        "INSERT INTO engine_download_clients (id, kind, name, url, password)"
+        " VALUES (4, 'sabnzbd', 'open', 'http://open', NULL)"
+    )
+    conn.commit()
+
+
+def _engine_secret(conn: sqlite3.Connection, table: str, column: str, row_id: int, secret: str):
+    value = conn.execute(f"SELECT {column} FROM {table} WHERE id=?", (row_id,)).fetchone()[0]
+    try:
+        return decrypt_value(value, secret, conn=conn, aad=f"{table}:{column}:{row_id}".encode())
+    except InvalidTag:
+        return None
+
+
 def _reads_under(conn: sqlite3.Connection, key: str, secret: str) -> str | None:
     """The row decrypted under *secret* alone (no previous key in force), or None."""
     try:
@@ -221,6 +252,87 @@ class TestReencryptSettings:
         assert report.reencrypted == ()
         assert report.already_current == (CANARY, "plex_token", "sonarr_api_key")
         assert _all_values(old_install) == after_first
+
+    def test_moves_engine_secrets_to_the_current_key(self, old_install):
+        _engine_rows(old_install, OLD_KEY)
+
+        report = reencrypt_settings(old_install, NEW_KEY, OLD_KEY)
+
+        assert "engine_indexers:api_key:7" in report.reencrypted
+        assert "engine_download_clients:password:3" in report.reencrypted
+        assert not any(":4" in name for name in report.reencrypted)
+        assert _engine_secret(old_install, "engine_indexers", "api_key", 7, NEW_KEY) == (
+            "indexer-secret"
+        )
+        assert _engine_secret(old_install, "engine_download_clients", "password", 3, NEW_KEY) == (
+            "client-secret"
+        )
+        assert _engine_secret(old_install, "engine_indexers", "api_key", 7, OLD_KEY) is None
+        null_password = old_install.execute(
+            "SELECT password FROM engine_download_clients WHERE id=4"
+        ).fetchone()[0]
+        assert null_password is None
+
+    def test_an_unreadable_engine_secret_blocks_every_row_and_is_named(self, old_install):
+        _engine_rows(old_install, OLD_KEY)
+        old_install.execute(
+            "UPDATE engine_indexers SET api_key=? WHERE id=7",
+            (encrypt_value("x", OTHER_KEY, conn=old_install, aad=b"engine_indexers:api_key:7"),),
+        )
+        old_install.commit()
+        before = _all_values(old_install)
+
+        with pytest.raises(RotationError, match="engine_indexers:api_key:7") as excinfo:
+            reencrypt_settings(old_install, NEW_KEY, OLD_KEY)
+
+        assert "client-secret" not in str(excinfo.value)
+        assert _all_values(old_install) == before
+        assert (
+            _engine_secret(old_install, "engine_download_clients", "password", 3, OLD_KEY)
+            == "client-secret"
+        )
+
+    def test_a_failure_after_the_settings_rolls_the_engine_rows_back(
+        self, old_install, monkeypatch
+    ):
+        _engine_rows(old_install, OLD_KEY)
+        real_encrypt = rotation_mod.encrypt_value
+        calls = []
+
+        def encrypt_then_fail(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 4:  # the canary, two settings, then the first engine row
+                raise sqlite3.OperationalError("disk I/O error")
+            return real_encrypt(*args, **kwargs)
+
+        monkeypatch.setattr(rotation_mod, "encrypt_value", encrypt_then_fail)
+
+        with pytest.raises(sqlite3.OperationalError):
+            reencrypt_settings(old_install, NEW_KEY, OLD_KEY)
+
+        assert _reads_under(old_install, "plex_token", OLD_KEY) == "plex-secret-value"
+        assert _engine_secret(old_install, "engine_indexers", "api_key", 7, OLD_KEY) == (
+            "indexer-secret"
+        )
+
+    def test_works_when_the_engine_tables_do_not_exist(self, old_install):
+        old_install.execute("PRAGMA foreign_keys=OFF")
+        for table in ("engine_indexers", "engine_download_clients"):
+            old_install.execute(f"DROP TABLE {table}")
+        old_install.commit()
+
+        report = reencrypt_settings(old_install, NEW_KEY, OLD_KEY)
+
+        assert report.reencrypted == (CANARY, "plex_token", "sonarr_api_key")
+
+    def test_engine_rows_already_current_are_left_alone(self, old_install):
+        _engine_rows(old_install, NEW_KEY)
+        before = old_install.execute("SELECT api_key FROM engine_indexers").fetchone()[0]
+
+        report = reencrypt_settings(old_install, NEW_KEY, OLD_KEY)
+
+        assert "engine_indexers:api_key:7" in report.already_current
+        assert old_install.execute("SELECT api_key FROM engine_indexers").fetchone()[0] == before
 
     def test_plain_rows_are_not_touched(self, old_install):
         old_install.execute(

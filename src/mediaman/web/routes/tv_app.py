@@ -78,7 +78,8 @@ _TMDB_MIN_CHARS = 3
 _LIBRARY_ROWS = {"recent": "Recently added", "movies": "Movies", "tv": "TV", "anime": "Anime"}
 # Home waits this long for its rows, made side by side; one still being made is left to come later.
 _ROW_DEADLINE_S = 4.0
-_HOME_ROWS = ThreadPoolExecutor(max_workers=16, thread_name_prefix="tv-home")
+# Eight threads: one Home has eight rows, so all are made side by side; a second Home at once waits.
+_HOME_ROWS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tv-home")
 # A person's row still being made, by (username, row id): a Home opened meanwhile waits on it, so a
 # row that hangs holds one thread of the pool, never one more for each Home opened.
 _MAKING: dict[tuple[str, str], Future[tuple[Any, str | None]]] = {}

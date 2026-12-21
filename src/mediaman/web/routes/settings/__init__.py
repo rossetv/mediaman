@@ -38,8 +38,17 @@ from mediaman.web.repository.settings import fetch_encrypted_key_set, load_setti
 from mediaman.web.routes.settings.ai_budget import router as ai_budget_router
 from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
+from mediaman.web.routes.settings.engine_check import router as engine_check_router
+from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
+from mediaman.web.routes.settings.engine_indexers import router as engine_indexers_router
+from mediaman.web.routes.settings.engine_media import router as engine_media_router
+from mediaman.web.routes.settings.engine_test import router as engine_test_router
 from mediaman.web.routes.settings.secrets import ALL_KEYS, mask_encrypted_keys
-from mediaman.web.routes.watch.pages import settings_section_valid, watch_shell
+from mediaman.web.routes.watch.pages import (
+    engine_settings_shown,
+    settings_section_valid,
+    watch_shell,
+)
 
 __all__ = ["router", "settings_page"]
 
@@ -156,6 +165,7 @@ def settings_page(request: Request) -> Response:
             "ai_people": conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0],
             "ai_active_people": len(active_people(conn, now_utc())),
             "ai_picks_people": len(picks_people(conn, now_utc())),
+            "engine_settings": engine_settings_shown(),
         },
     )
     response.headers["Cache-Control"] = "no-store, private"
@@ -164,3 +174,8 @@ def settings_page(request: Request) -> Response:
 
 router.include_router(api_router)
 router.include_router(ai_budget_router)
+router.include_router(engine_indexers_router)
+router.include_router(engine_clients_router)
+router.include_router(engine_media_router)
+router.include_router(engine_check_router)
+router.include_router(engine_test_router)

@@ -31,7 +31,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -44,7 +44,7 @@ from urllib3 import HTTPConnectionPool, HTTPResponse, HTTPSConnectionPool
 from urllib3.connection import HTTPConnection, HTTPSConnection
 
 from mediaman import __version__
-from mediaman.domain.library.metadata import held_selections
+from mediaman.domain.library.metadata import held_selections, ts_audio
 from mediaman.domain.library.metadata.plex_level import Leveller, tail_of
 from mediaman.domain.library.metadata.plex_quality import (
     LEVELLED_SEGMENT_MAX_BYTES,
@@ -94,6 +94,8 @@ REAP_PING_BUDGET_SECONDS = 60.0
 SHUTDOWN_BUDGET_SECONDS = 5.0
 _SEGMENT_MAX_BYTES = 32 * 1024 * 1024
 _SEGMENT_CHUNK_BYTES = 256 * 1024
+# Enough of a segment's start for its PAT and program map, which Plex writes first.
+_PICTURE_HEAD_BYTES = 16 * ts_audio.PACKET
 # A levelled original's segment is held twice over, as Plex sent it and as levelled: two at once
 # take 384 MiB, which the container's 1 GiB has room for beside the rest.
 MAX_LEVELLED_ORIGINAL_READS = 2
@@ -264,6 +266,19 @@ class StreamGone(Exception):
 class StreamStopped(StreamGone):
     """The stream was stopped on purpose, from any device: unlike one mediaman lost as it
     restarted, it is not to be opened again unasked."""
+
+
+class NoPicture(StreamGone):
+    """A segment a TV asked for holds no picture: the title's picture ends before its sound.
+
+    *last_s* is where the segment before it starts, the last that may hold a picture, and
+    *first_s* where this one starts; None where the playlist did not say.
+    """
+
+    def __init__(self, last_s: float | None, first_s: float | None) -> None:
+        super().__init__("the segment holds no picture")
+        self.last_s = last_s
+        self.first_s = first_s
 
 
 class StreamReplaced(StreamGone):
@@ -629,6 +644,24 @@ class Segment:
 def _length(response: requests.Response) -> int | None:
     declared = (response.headers.get("Content-Length") or "").strip()
     return int(declared) if declared.isdigit() else None
+
+
+def _with_picture(
+    chunks: Generator[bytes], last_s: float | None, first_s: float | None
+) -> Iterator[bytes]:
+    """*chunks*, a TS segment's body, once its start is seen to hold a picture; raises
+    ``NoPicture`` where it holds none for sure, and nothing of it is passed on."""
+    head: list[bytes] = []
+    size = 0
+    for chunk in chunks:
+        head.append(chunk)
+        size += len(chunk)
+        if size >= _PICTURE_HEAD_BYTES:
+            break
+    if ts_audio.no_picture(b"".join(head)):
+        chunks.close()
+        raise NoPicture(last_s, first_s)
+    return itertools.chain(head, chunks)
 
 
 def _once(call: Callable[[], None]) -> Callable[[], None]:
@@ -1119,11 +1152,12 @@ class StreamManager:
             # Plex names the fragments of an fMP4 play like MPEG-TS ones.
             content_type = _CONTENT_TYPES["mp4"]
         with self._lock:
-            start = (
-                None
-                if _INIT_NAME_RE.fullmatch(name)
-                else stream.starts.get(int(name.split(".", 1)[0]))
-            )
+            if _INIT_NAME_RE.fullmatch(name):
+                start = before = None
+            else:
+                number = int(name.split(".", 1)[0])
+                start = stream.starts.get(number)
+                before = stream.starts.get(number - 1, start)
             if stream.tv_read and start is not None:
                 stream.read_from_s = start
                 stream.read_last = start == stream.starts[max(stream.starts)]
@@ -1158,28 +1192,33 @@ class StreamManager:
             finally:
                 _reading.read = None
 
-        def passed_on(response: requests.Response, go_on: Callable[[], None]) -> Segment:
-            return Segment(
-                self._chunks(response, go_on, still_wanted), content_type, _length(response)
-            )
+        def opened() -> tuple[Iterator[bytes], int | None]:
+            """The segment's body as it comes, and its length where Plex says it."""
+            response, go_on = send()
+            chunks = self._chunks(response, go_on, still_wanted)
+            if read.by_tv and name.endswith(".ts") and not stream.hevc:
+                return _with_picture(chunks, before, start), _length(response)
+            return chunks, _length(response)
+
+        def passed_on() -> Segment:
+            chunks, length = opened()
+            return Segment(chunks, content_type, length)
 
         levels = name.endswith(".ts") and stream.loud == "on" and self._leveller is not None
         if not levels:
-            return passed_on(*send())
+            return passed_on()
         big = stream.quality == ORIGINAL
         if big and not self._levelled_originals.acquire(timeout=WARM_UP_WAIT_SECONDS):
             self._unlevelled(stream, "no_room")
-            return passed_on(*send())
+            return passed_on()
         release = _once(self._levelled_originals.release if big else lambda: None)
         try:
-            response, go_on = send()
+            chunks, declared = opened()
             cap = LEVELLED_SEGMENT_MAX_BYTES if big else _SEGMENT_MAX_BYTES
-            declared = _length(response)
             if declared is not None and declared > cap:
                 release()
                 self._unlevelled(stream, "too_big")
-                return passed_on(response, go_on)
-            chunks = self._chunks(response, go_on, still_wanted)
+                return Segment(chunks, content_type, declared)
             held: list[bytes] = []
             size = 0
             for chunk in chunks:
@@ -1209,7 +1248,7 @@ class StreamManager:
     @staticmethod
     def _chunks(
         response: requests.Response, go_on: Callable[[], None], still_wanted: Callable[[], None]
-    ) -> Iterator[bytes]:
+    ) -> Generator[bytes]:
         """*response*'s body as it comes, closed once read or given up."""
         failure = ""
         try:

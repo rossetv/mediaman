@@ -66,6 +66,7 @@ from mediaman.domain.library.activity.sources import PlexActivity, PlexSession
 from mediaman.domain.library.scanner.arr_dates import ArrDateCache
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, DeletionResult
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    _ARR_FREED_KEY,
     DeletionRow,
     arr_delete_asked_at,
     cleanup_expired_snoozes,
@@ -103,6 +104,10 @@ _LIBRARY_TYPES = frozenset({"movie", "show"})
 _ARR_DELETE_WAIT = timedelta(hours=72)
 #: The disks that did not answer in the last pass: a drive waking from sleep can miss one deadline.
 _unanswered: set[str] = set()
+#: How long a pass that has nothing to do may be skipped before one is made in full: the full pass
+#: is also what checks ahead that the titles first in line have a copy to come back from.
+_IDLE_SKIPS = timedelta(minutes=10)
+_last_in_full: datetime | None = None
 
 
 class CheckedAgain(NamedTuple):
@@ -1041,6 +1046,29 @@ def _unusable_arrs(
     }
 
 
+def _nothing_to_do(
+    conn: sqlite3.Connection,
+    cfg: EvictionConfig,
+    disks: Sequence[LibraryDisk],
+    report: IncomingReport,
+) -> bool:
+    """Whether a pass has nothing to do: every disk can be trusted and has its keep-free space
+    and more, no download is about to land or cannot be told, no eviction or notice is left over.
+    Plex's sessions and the titles' line are then not worth reading, which is what makes a pass
+    costly."""
+    return (
+        all(d.trusted and d.free_bytes >= cfg.keep_free_gb * GB for d in disks)
+        and not report.by_disk
+        and not report.cannot_tell
+        and not fetch_eviction_ids(conn)
+        and conn.execute("SELECT 1 FROM eviction_notices LIMIT 1").fetchone() is None
+        and conn.execute(
+            "SELECT 1 FROM eviction_meta WHERE key LIKE ? LIMIT 1", (f"{_ARR_FREED_KEY}%",)
+        ).fetchone()
+        is None
+    )
+
+
 def _one_pass(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -1057,14 +1085,23 @@ def _one_pass(
     if cfg.mode == "off":
         _clear_notices_but_stopped(conn)
         return
-    playing = playing_now(conn, read_sessions)
-    if not playing.readable:
-        logger.warning("eviction: Plex's sessions could not be read; evicting nothing this pass")
-        return
     disks = library_disks(conn)
     clients = _arr_clients(conn, secret_key)
     views: list[ArrView] = [_read(name, c) for name, c in clients.items() if c is not None]
     report = foresee(views, disks)
+    global _last_in_full
+    if (
+        _last_in_full is not None
+        and timedelta(0) <= now - _last_in_full < _IDLE_SKIPS
+        and _nothing_to_do(conn, cfg, disks, report)
+    ):
+        _unanswered.clear()
+        return
+    _last_in_full = now
+    playing = playing_now(conn, read_sessions)
+    if not playing.readable:
+        logger.warning("eviction: Plex's sessions could not be read; evicting nothing this pass")
+        return
     queue = None if any(not v.readable for v in views) else [r for v in views for r in v.queue]
     run = _Pass(
         conn,

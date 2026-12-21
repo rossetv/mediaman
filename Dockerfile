@@ -76,6 +76,9 @@ FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee78
 # .pyc, so imports are fast; leaving bytecode writing enabled lets Python cache
 # any lazily-imported module on first use instead of recompiling it every time.
 ENV PYTHONUNBUFFERED=1
+# glibc makes one malloc arena per thread (up to 8 per core); with many pool threads that fragments
+# and holds memory the process never gives back, so cap them at two.
+ENV MALLOC_ARENA_MAX=2
 
 # Create a fixed UID/GID 1000:1000 so the container always owns /data
 # with a predictable numeric identity. The compose file does not need to

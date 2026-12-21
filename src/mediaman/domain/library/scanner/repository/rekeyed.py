@@ -68,9 +68,17 @@ LATEST_WATCH = (
 
 
 def episode_keys_json(item: Mapping[str, object]) -> str | None:
-    """Return the season's episodes as stored in ``media_items``, None when not known."""
+    """Return the season's episodes as stored in ``media_items``, None when not known.
+
+    Only the key, number and path are stored: they are all the stored readers use, and an episode
+    carries more (such as its air date, a ``datetime``) that JSON cannot hold.
+    """
     episodes = item.get("episodes")
-    return json.dumps(episodes) if isinstance(episodes, list) and episodes else None
+    if not isinstance(episodes, list) or not episodes:
+        return None
+    return json.dumps(
+        [{"key": e["key"], "number": e["number"], "path": e["path"]} for e in episodes]
+    )
 
 
 def _episode_places(stored: str | None) -> dict[str, Place]:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 
 import pytest
 import requests
@@ -26,7 +27,7 @@ class FakeNzbget:
         self._resp = fake_response
 
         def handler(method, url, **kwargs):
-            body = kwargs["json"]
+            body = kwargs["json"] if kwargs.get("json") is not None else json.loads(kwargs["data"])
             self.calls.append((body["method"], body["params"], kwargs))
             return self._resp(json_data={"result": self.results[body["method"]]})
 
@@ -83,6 +84,17 @@ class TestAdd:
         assert p[2:4] == ["tv", 50]
         assert p[8] == "all"
         assert p[9] == [["drone", "abc123"]]
+
+    def test_the_body_sent_is_the_json_requests_would_have_built(self, client, rpc):
+        rpc.results["append"] = 42
+        nzb = b"<nzb>" + bytes(range(256)) * 40 + b"</nzb>"
+        client.add_nzb(nzb, 'Show "Ü" \\ Part', "tv", 50, "abc123")
+        _, params, sent = rpc.calls[-1]
+        expected = requests.Request(
+            "POST", "http://nzbget.example.invalid", json={"method": "append", "params": params}
+        ).prepare()
+        assert sent["data"] == expected.body
+        assert sent["headers"]["Content-Type"] == "application/json"
 
     @pytest.mark.parametrize("result", [0, -1, True, "7", None])
     def test_a_non_positive_or_non_integer_result_is_a_refusal(self, client, rpc, result):
@@ -294,6 +306,16 @@ class TestHistory:
         job = one_history(client, rpc, MoveStatus="FAILURE")
         assert job.status is JobStatus.WARNING
         assert not job.our_fault
+
+    def test_a_history_past_the_cap_of_other_replies_is_still_read(self, client, rpc):
+        stats = [{"ServerID": i, "SuccessArticles": 1000, "FailedArticles": 0} for i in range(40)]
+        entry = hist(ServerStats=stats, ScriptStatuses=[{"Name": "x.py", "Status": "SUCCESS"}])
+        count = 17 * 1024 * 1024 // len(json.dumps(entry)) + 1
+        rpc.results["history"] = [entry | {"NZBID": i} for i in range(count)]
+        jobs = client.history()
+        assert len(jobs) == count
+        assert jobs[-1].client_id == str(count - 1)
+        assert jobs[0].status is JobStatus.COMPLETED
 
     @pytest.mark.parametrize("status", ["HEALTH", "DUPE", "SCAN", "COPY", "BAD"])
     def test_delete_reasons_fail_the_job(self, client, rpc, status):

@@ -1,91 +1,91 @@
-"""Build the MCP server, mount it at ``/mcp`` and run its session manager with the app."""
+"""Mount the MCP server at ``/mcp`` and run its session manager with the app.
+
+The server is built, and its libraries loaded, on the first request that holds a valid
+bearer token, so an install that never connects Claude never pays for them.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import logging
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING
 
-from mcp.server.mcpserver import MCPServer
-from mcp.server.transport_security import TransportSecuritySettings
-from mcp_types import Tool
-from starlette.applications import Starlette
+import anyio.to_thread
 from starlette.responses import JSONResponse
+from starlette.types import Receive, Scope, Send
 
-from mediaman.web.mcp import registry
 from mediaman.web.mcp.auth import BearerWrapper
-from mediaman.web.mcp.caller import current_caller
-from mediaman.web.mcp.tools import load_all
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+    from starlette.applications import Starlette
 
 logger = logging.getLogger(__name__)
 
 
-class _RoleServer(MCPServer):
-    """An MCP server that lists a tool only to a caller whose role may call it."""
-
-    async def list_tools(self) -> list[Tool]:
-        is_admin = current_caller().role == "admin"
-        tools = await super().list_tools()
-        return [t for t in tools if is_admin or registry.TOOLS[t.name].role == "any"]
-
-
-def build_app() -> Starlette:
-    """The streamable-HTTP app for every registered tool, stateless and answering in JSON."""
-    load_all()
-    server = _RoleServer(name="mediaman")
-    for spec in registry.TOOLS.values():
-        server.add_tool(
-            spec.handler,
-            name=spec.name,
-            description=spec.description,
-            annotations=spec.annotations,
-        )
-    # The Host is checked per request against the configured base URL by the bearer wrapper.
-    return server.streamable_http_app(
-        stateless_http=True,
-        streamable_http_path="/",
-        json_response=True,
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-    )
-
-
-async def _unavailable(scope, receive, send):  # type: ignore[no-untyped-def]
+async def _unavailable(scope: Scope, receive: Receive, send: Send) -> None:
     await JSONResponse({"error": "mcp_unavailable"}, status_code=503)(scope, receive, send)
 
 
+class _Mcp:
+    """The MCP app of one FastAPI app, built and started by the first call it serves.
+
+    The session manager runs in a task of its own: it holds a task group, which must be
+    entered and left by the same task, and a request's task ends with the request.
+    """
+
+    def __init__(self) -> None:
+        self.sub: Starlette | None = None
+        self._settled = asyncio.Event()
+        self._stop = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+
+    async def serve(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self._task is None:
+            # A fresh context: the task outlives this request and must not hold its caller.
+            self._task = asyncio.create_task(self._run(), context=contextvars.Context())
+        await self._settled.wait()
+        await (self.sub or _unavailable)(scope, receive, send)
+
+    async def _run(self) -> None:
+        """A failure here is logged and leaves /mcp at 503; the rest of the app is unharmed."""
+        try:
+            from mediaman.web.mcp.build import build_app
+
+            # Off the event loop: the imports and tool registration take long enough to stall it.
+            sub = await anyio.to_thread.run_sync(build_app)
+            async with sub.router.lifespan_context(sub):
+                self.sub = sub
+                self._settled.set()
+                await self._stop.wait()
+        except Exception:  # rationale: /mcp alone goes down; the rest of the app must still run
+            logger.exception("MCP server could not run; /mcp is disabled")
+        finally:
+            self.sub = None
+            self._settled.set()
+
+    async def close(self) -> None:
+        if self._task is not None:
+            self._stop.set()
+            await self._task
+
+
 def mount(app: FastAPI) -> None:
-    """Serve ``/mcp`` on *app*; a failure here turns only ``/mcp`` off.
+    """Serve ``/mcp`` on *app*.
 
     It is a route and not a mount, so that a POST to ``/mcp`` is not redirected to ``/mcp/``.
     """
-    app.state.mcp_ready = False
-    try:
-        sub: Starlette | None = build_app()
-    except Exception:  # rationale: /mcp alone goes down; the rest of the app must still start
-        logger.exception("MCP server could not be built; /mcp is disabled")
-        sub = None
-    app.state.mcp_app = sub
-    inner = sub if sub is not None else _unavailable
-    app.add_route(
-        "/mcp",
-        BearerWrapper(inner, available=lambda: bool(app.state.mcp_ready)),  # type: ignore[arg-type]
-        include_in_schema=False,
-    )
+    mcp = _Mcp()
+    app.state.mcp = mcp
+    app.add_route("/mcp", BearerWrapper(mcp.serve), include_in_schema=False)  # type: ignore[arg-type]
 
 
 async def start(app: FastAPI) -> AsyncExitStack:
-    """Run the session manager; the stack closes it. A failure is logged and leaves /mcp at 503."""
+    """The stack that stops the session manager, if a request has started it by then."""
     stack = AsyncExitStack()
-    sub: Starlette | None = getattr(app.state, "mcp_app", None)
-    if sub is None:
-        return stack
-    try:
-        await stack.enter_async_context(sub.router.lifespan_context(sub))
-    except Exception:  # rationale: /mcp alone goes down; the rest of the app must still start
-        logger.exception("MCP session manager failed to start; /mcp is disabled")
-        return stack
-    app.state.mcp_ready = True
+    mcp: _Mcp | None = getattr(app.state, "mcp", None)
+    if mcp is not None:
+        stack.push_async_callback(mcp.close)
     return stack

@@ -18,6 +18,7 @@ from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.helpers.library_index import library_movies
+from tests.helpers.plex_library import PlexLibrary
 
 
 @pytest.fixture
@@ -27,7 +28,7 @@ def conn(db_path):
 
 @pytest.fixture
 def mock_plex():
-    client = MagicMock()
+    client = PlexLibrary()
     client.get_movie_items.return_value = []
     client.get_show_seasons.return_value = []
     client.get_watch_history.return_value = []
@@ -408,10 +409,10 @@ class TestArrIdsAndTrackedFiles:
     ):
         assert library_movies(conn) == {}
         mock_plex.get_movie_items.return_value = [self._movie()]
-        write = ScanEngine._sync_phase_write
+        prune = ScanEngine._remove_items_of_gone_libraries
 
         def write_then_fail(engine, *args, **kwargs):
-            write(engine, *args, **kwargs)
+            prune(engine, *args, **kwargs)
             raise RuntimeError("boom")
 
         engine = ScanEngine(
@@ -422,7 +423,7 @@ class TestArrIdsAndTrackedFiles:
             secret_key="k",
         )
         with (
-            patch.object(ScanEngine, "_sync_phase_write", write_then_fail),
+            patch.object(ScanEngine, "_remove_items_of_gone_libraries", write_then_fail),
             pytest.raises(RuntimeError, match="boom"),
         ):
             engine.sync_library()
@@ -484,7 +485,7 @@ class TestArrIdsAndTrackedFiles:
         )
 
         with (
-            patch.object(ScanEngine, "_sync_phase_write", failing),
+            patch.object(ScanEngine, "_sync_libraries", failing),
             pytest.raises(RuntimeError, match="boom"),
         ):
             engine.sync_library()
@@ -506,7 +507,7 @@ class TestArrIdsAndTrackedFiles:
         engine._conn = broken
 
         with (
-            patch.object(ScanEngine, "_sync_phase_write", failing),
+            patch.object(ScanEngine, "_sync_libraries", failing),
             pytest.raises(RuntimeError, match="boom"),
         ):
             engine.sync_library()
@@ -639,7 +640,10 @@ class TestAWriteByAnotherConnection:
         self, conn, db_path, mock_plex, monkeypatch, carry, run
     ):
         self._interrupt(monkeypatch, db_path, (repository, carry), outcomes := [])
+        engine = self._engine(conn, mock_plex, {"1": "show", "2": "show"})
+        season = {**mock_plex.get_movie_items.return_value[0], "season_number": 1}
+        mock_plex.get_show_seasons.return_value = [season]
 
-        getattr(self._engine(conn, mock_plex, {"1": "show", "2": "show"}), run)()
+        getattr(engine, run)()
 
         assert set(outcomes) == {"database is locked"}

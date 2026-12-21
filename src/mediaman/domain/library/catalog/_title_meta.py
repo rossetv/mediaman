@@ -51,6 +51,9 @@ _READY_SHARE = 0.9
 _READY_MISSING = 2
 
 _HELD_S = 60.0
+# Nothing due is rechecked after this long at most, so a change the fingerprint misses is
+# found within it.
+_IDLE = timedelta(minutes=10)
 
 LIBRARY_PAGE = 40
 PEOPLE_IN_LIBRARY = 6
@@ -69,6 +72,8 @@ _failed: dict[tuple[str, int], tuple[int, float]] = {}
 _down: tuple[tuple[str, int], bool] | None = None
 # (stored value, when it may be tried again).
 _unreadable_token: tuple[str, float] | None = None
+# (fingerprint of the library when nothing was due, when to look again).
+_idle: tuple[tuple[Any, ...], datetime] | None = None
 
 _lock = threading.Lock()
 # Held while building, so callers that find nothing held build it once.
@@ -102,6 +107,11 @@ def fill_title_meta(
     is due. The run ends when its asks of TMDB are spent or *stopped* says so; when TMDB is
     down, busy or refuses the token, or every title asked for failed, it is left alone for a
     while."""
+    global _idle
+    mark = _fingerprint(conn)
+    if _idle is not None and _idle[0] == mark and now_utc() < _idle[1]:
+        return
+    _idle = None
     with conn:
         dropped = conn.execute(
             "DELETE FROM title_meta WHERE (id_type, id) NOT IN"
@@ -112,8 +122,30 @@ def fill_title_meta(
     client = _client(conn, secret_key)
     if client is None or (client.token == _paused_token and _clock() < _resume_at):
         return
-    if _fill_due(conn, client, stopped):
+    due = _due(conn)
+    if not due and not _failed:
+        _idle = (mark, now_utc() + _IDLE)
+        return
+    if _fill_due(conn, client, stopped, due):
         clear_held()
+
+
+def _fingerprint(conn: sqlite3.Connection) -> tuple[Any, ...]:
+    """What a change to the titles, the chosen libraries or the token would alter, read in
+    one cheap pass: the idle run need not look at each title to know nothing is new."""
+    items = conn.execute(
+        "SELECT COUNT(*), TOTAL(tmdb_id), TOTAL(tvdb_id), TOTAL(CAST(plex_library_id AS INTEGER)),"
+        " COUNT(show_rating_key), (SELECT COUNT(*) FROM title_meta) FROM media_items"
+    ).fetchone()
+    settings = conn.execute(
+        "SELECT key, value FROM settings WHERE key IN ('plex_libraries', 'tmdb_read_token')"
+        " ORDER BY key"
+    ).fetchall()
+    return (
+        str(conn.execute("PRAGMA database_list").fetchone()[2]),
+        tuple(items),
+        tuple((r["key"], r["value"]) for r in settings),
+    )
 
 
 def _client(conn: sqlite3.Connection, secret_key: str) -> TmdbClient | None:
@@ -132,7 +164,12 @@ def _client(conn: sqlite3.Connection, secret_key: str) -> TmdbClient | None:
     return client
 
 
-def _fill_due(conn: sqlite3.Connection, client: TmdbClient, stopped: Callable[[], bool]) -> int:
+def _fill_due(
+    conn: sqlite3.Connection,
+    client: TmdbClient,
+    stopped: Callable[[], bool],
+    due: list[tuple[str, int]],
+) -> int:
     """How many titles were settled."""
     global _resume_at, _paused_token, _down
     asked = settled = failures = answered = 0
@@ -144,7 +181,7 @@ def _fill_due(conn: sqlite3.Connection, client: TmdbClient, stopped: Callable[[]
         asked += 1
         return True
 
-    for key in _due(conn)[:_TITLES_PER_RUN]:
+    for key in due[:_TITLES_PER_RUN]:
         if stopped():
             break
         before = asked

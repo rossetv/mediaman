@@ -560,7 +560,7 @@ def _scan(conn, monkeypatch, films):
     conn.commit()
     plex = MagicMock()
     plex.get_movie_items.return_value = films
-    bundle = runner.PlexClientBundle(plex, ["1"], {"1": "movie"}, {"1": "Films"})
+    bundle = runner.PlexClientBundle(plex, ["1"], {"1": "movie"}, {"1": "Films"}, {})
     monkeypatch.setattr(runner, "_build_plex_client", lambda *_: bundle)
     for name in ("_read_plays", "_drop_adult_picks", "_refresh_people"):
         monkeypatch.setattr(engine, name, lambda *a, **k: None)

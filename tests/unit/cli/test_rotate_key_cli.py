@@ -89,6 +89,34 @@ class TestRotateKeyCli:
         assert _reads_under(old_db, "plex_token", NEW_KEY) == "plex-secret-value"
         assert _reads_under(old_db, "plex_token", OLD_KEY) is None
 
+    def test_re_encrypts_engine_secrets_too(self, old_db, monkeypatch, capsys):
+        conn = init_db(str(old_db / "mediaman.db"))
+        conn.execute(
+            "INSERT INTO engine_indexers (id, name, base_url, api_key, added_at)"
+            " VALUES (2, 'idx', 'http://idx', ?, '2026-01-01')",
+            (
+                encrypt_value(
+                    "indexer-secret", OLD_KEY, conn=conn, aad=b"engine_indexers:api_key:2"
+                ),
+            ),
+        )
+        conn.commit()
+        conn.close()
+        _env(monkeypatch, old_db)
+
+        rotate_key.rotate_key_cli()
+
+        out = capsys.readouterr()
+        assert "engine_indexers:api_key:2" in out.out
+        assert "indexer-secret" not in out.out + out.err
+        conn = init_db(str(old_db / "mediaman.db"))
+        try:
+            token = conn.execute("SELECT api_key FROM engine_indexers").fetchone()[0]
+            got = decrypt_value(token, NEW_KEY, conn=conn, aad=b"engine_indexers:api_key:2")
+        finally:
+            conn.close()
+        assert got == "indexer-secret"
+
     def test_a_patterned_old_key_is_not_told_to_rotate(self, old_db, monkeypatch, caplog):
         """The old key is on its way out; telling the operator to rotate it is wrong advice."""
         _env(monkeypatch, old_db, previous=PATTERNED_KEY)
