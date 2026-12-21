@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -14,6 +13,7 @@ from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import GB, line_for
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner.engine import ScanEngine
+from tests.helpers.plex_library import PlexLibrary
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 
@@ -26,7 +26,7 @@ def root(tmp_path, monkeypatch):
 
 @pytest.fixture
 def plex(root):
-    client = MagicMock()
+    client = PlexLibrary()
     client.get_movie_items.return_value = [
         {
             "plex_rating_key": key,
@@ -75,14 +75,17 @@ def _history_fails_for(plex, key):
     plex.get_watch_history.side_effect = history
 
 
-@pytest.mark.parametrize("run", ["run_scan", "sync_library"])
-def test_a_title_whose_history_could_not_be_read_is_not_evictable(conn, plex, run):
+# The sync reads a library's watch history in one go, so it has all of it or none.
+@pytest.mark.parametrize(
+    ("run", "other"), [("run_scan", "reclaimable"), ("sync_library", "unreadable")]
+)
+def test_a_title_whose_history_could_not_be_read_is_not_evictable(conn, plex, run, other):
     _engine(conn, plex).run_scan()
     _history_fails_for(plex, "film")
 
     getattr(_engine(conn, plex), run)()
 
-    assert _statuses(conn) == {"film": "unreadable", "other": "reclaimable"}
+    assert _statuses(conn) == {"film": "unreadable", "other": other}
 
 
 @pytest.mark.parametrize("run", ["run_scan", "sync_library"])

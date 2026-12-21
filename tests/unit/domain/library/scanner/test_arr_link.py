@@ -130,7 +130,11 @@ def test_a_title_the_arr_no_longer_lists_keeps_its_id(conn):
 def test_library_sync_runs_the_link_step(conn, monkeypatch):
     seen = {}
     monkeypatch.setattr(runner, "_unmonitor_deleted", lambda c, k: None)
-    monkeypatch.setattr(runner, "_build_plex_client", lambda c, k: (MagicMock(), [], {}, {}))
+    monkeypatch.setattr(
+        runner,
+        "_build_plex_client",
+        lambda c, k: runner.PlexClientBundle(MagicMock(), [], {}, {}, {}),
+    )
     monkeypatch.setattr(runner, "_build_radarr", lambda c, k: "radarr")
     monkeypatch.setattr(runner, "_build_sonarr", lambda c, k: None)
     monkeypatch.setattr(

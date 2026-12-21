@@ -64,7 +64,11 @@ def test_a_scans_unmonitoring_waits_for_an_eviction_pass(monkeypatch):
         raise _Stop
 
     monkeypatch.setattr(runner, "_unmonitor_deleted", unmonitor)
-    monkeypatch.setattr(runner, "_build_plex_client", lambda conn, key: (MagicMock(), [], {}, {}))
+    monkeypatch.setattr(
+        runner,
+        "_build_plex_client",
+        lambda conn, key: runner.PlexClientBundle(MagicMock(), [], {}, {}, {}),
+    )
     monkeypatch.setattr(runner.repository, "read_setting", lambda conn, name: "x")
 
     def scan():

@@ -60,14 +60,20 @@ from mediaman.domain.library.scanner import repository
 from mediaman.domain.library.scanner._scan_library import (
     begin_write,
     item_savepoint,
-    note_unread,
     scan_movie_library,
     scan_tv_library,
     settle_watches,
-    with_mediaman_play,
+)
+from mediaman.domain.library.scanner._sync_library import (
+    LibraryRead,
+    next_mark,
+    read_library,
+    read_marks,
+    store_library,
+    write_marks,
 )
 from mediaman.domain.library.scanner.arr_dates import ArrDateCache, write_held, write_unreachable
-from mediaman.domain.library.scanner.fetch import FetchedLibrary, PlexFetcher, PlexItemFetch
+from mediaman.domain.library.scanner.fetch import PlexFetcher, PlexItemFetch
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.phases.upsert import upsert_item as _phase_upsert_item
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_gone_library_ids
@@ -134,6 +140,8 @@ class ScanEngine:
             lists, scanned or not. A library it lacks is gone from Plex, unless
             it is empty.
         library_titles: Mapping of library_id -> library title (e.g. ``"Anime"``).
+        library_uuids: Mapping of library_id -> what tells it from a library made
+            again under the same id; the sync reads one whose value changed in full.
         secret_key: Application secret, for decrypting what the follow-ups read.
     """
 
@@ -145,6 +153,7 @@ class ScanEngine:
         library_ids: list[str],
         library_types: dict[str, str],
         library_titles: dict[str, str] | None = None,
+        library_uuids: dict[str, str] | None = None,
         secret_key: str,
         sonarr_client: ArrClient | None = None,
         radarr_client: ArrClient | None = None,
@@ -157,6 +166,7 @@ class ScanEngine:
         self._library_titles = {
             lib_id: title.lower() for lib_id, title in (library_titles or {}).items()
         }
+        self._library_uuids = library_uuids or {}
         self._secret_key = secret_key
         # When the current run began, before it listed anything in Plex.
         self._started_at: str | None = None
@@ -183,32 +193,23 @@ class ScanEngine:
     def sync_library(self) -> dict[str, int]:
         """Sync media items from Plex without the weekly scan's follow-ups.
 
-        A lightweight alternative to run_scan that only fetches
-        current library state from Plex and updates the ``media_items``
-        table. No newsletter, no picks.
+        A lightweight alternative to run_scan that brings the ``media_items``
+        table to what Plex holds now. No newsletter, no picks.
 
-        Also removes orphaned entries whose ``plex_rating_key`` no longer
-        exists in Plex (e.g. after a delete-and-redownload cycle where
-        Plex assigns a new key).
-
-        Split into two phases so network I/O never overlaps with an open
-        SQLite write transaction:
-
-        1. **Fetch phase** — pull every library's items and their watch
-           history from Plex into an in-memory buffer, then load the
-           Radarr/Sonarr dates and index. No DB writes.
-        2. **Write phase** — UPSERTs with one ``commit()`` per library
-           so the SQLite write lock is held only for a single library's
-           worth of writes at a time.
+        Each library is read in full once a week, and otherwise only for what
+        changed since the last sync of it that ended well; what Plex lists now
+        comes from a listing of keys, so a title gone from Plex is removed at
+        once, as an orphan. Titles are read and stored a page at a time, each
+        page committed before the next is read, so no SQLite write lock is held
+        while Plex is waited on and what the sync holds does not grow with the
+        library. See _sync_library.
         """
         self._started_at = now_iso()
         self._listed_keys = set()
         self._unread_places = set()
         summary = {"synced": 0, "errors": 0, "removed": 0}
         try:
-            per_lib_fetches = self._sync_phase_fetch(summary)
-            self._arr_cache.ensure_loaded()
-            self._sync_phase_write(per_lib_fetches, summary)
+            self._sync_libraries(summary)
             self._record_unread_history()
         except BaseException:
             self._roll_back_failed_run()
@@ -242,76 +243,49 @@ class ScanEngine:
         except sqlite3.Error:
             logger.exception("Rollback after a failed scan or library sync failed")
 
-    def _sync_phase_fetch(self, summary: dict[str, int]) -> dict[str, FetchedLibrary]:
-        """Pull every library's items + watch history from Plex into memory.
+    def _sync_libraries(self, summary: dict[str, int]) -> None:
+        """Read what every library lists, then store each a page at a time and drop its orphans.
 
-        One of unknown or unsupported type is left out: what it holds would be
-        stored as films, and what it held pruned.
-
-        Returns a ``lib_id -> FetchedLibrary`` mapping. No DB writes
-        happen here. Fetch failures are logged per-library and
-        accumulate into ``summary["errors"]`` so a single bad library
-        cannot abort the whole sync. The mapping only contains
-        successfully-fetched libraries so the write phase will not
-        observe a partial fetch.
+        A library of unknown or unsupported type is left out: what it holds would
+        be stored as films, and what it held pruned. One Plex fails to answer for
+        is logged and counted in ``summary["errors"]``, and nothing of it is pruned;
+        the others still sync. A library's mark moves on only once it is stored
+        and Plex gave its watch history.
         """
-        per_lib_fetches: dict[str, FetchedLibrary] = {}
+        marks = read_marks(self._conn)
+        reads: dict[str, LibraryRead] = {}
         for lib_id in self._library_ids:
             if self._unreadable(lib_id) is not None:
                 summary["errors"] += 1
                 self._unread_library(lib_id)
                 continue
             try:
-                fetched = self._fetcher.fetch_library_items(lib_id)
+                reads[lib_id] = read_library(self, lib_id, marks.get(lib_id))
             except (*_FETCH_ERRORS, sqlite3.Error):
                 # skip-one-bad-library — a fetch failure must not abort other libraries
                 logger.exception("Library sync failed for library %s", lib_id)
                 summary["errors"] += 1
                 self._unread_library(lib_id)
-                continue
-            per_lib_fetches[lib_id] = fetched
-            note_unread(self, fetched)
-        return per_lib_fetches
-
-    def _sync_phase_write(
-        self,
-        per_lib_fetches: dict[str, FetchedLibrary],
-        summary: dict[str, int],
-    ) -> None:
-        """Apply per-library UPSERTs + orphan cleanup, one transaction each.
-
-        No network calls happen here, so the SQLite write lock is held
-        only for one library's UPSERTs at a time. A malformed ``lib_id``
-        (rare — would mean the Plex section tree contains a non-numeric
-        key, which the API does not currently emit but could on a
-        corrupted server) skips orphan removal for that library rather
-        than crashing the whole sync.
-        """
-        # Read once per run: the sync's fetch phase is over and plays made
-        # while it writes are picked up by the next sync.
-        credited = repository.last_credited_by_media_item(
-            self._conn,
-            [
-                f.item["plex_rating_key"]
-                for fetched in per_lib_fetches.values()
-                for f in fetched.items
-            ],
-        )
+        for read in reads.values():
+            self._listed_keys.update(read.listed)
+        self._arr_cache.ensure_loaded()
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
-        for fetched in per_lib_fetches.values():
-            self._listed_keys.update(fetched.listed_keys)
-        for lib_id, fetched in per_lib_fetches.items():
-            begin_write(self._conn)
-            repository.carry_show_keeps(self._conn, fetched.seasons, self._listed_keys)
-            # Includes the history-fetch skips: those items are still present in
-            # Plex, just not fetched this pass, so they must never be pruned as orphans.
-            seen_lib_keys = fetched.listed_keys
-            for f in fetched.items:
-                if not self._upsert_item_isolated(with_mediaman_play(f, credited)):
-                    summary["errors"] += 1
-                    continue
-                summary["synced"] += 1
+        self._conn.commit()
+        new_marks = {lib_id: marks[lib_id] for lib_id in self._library_ids if lib_id in marks}
+        for lib_id, read in reads.items():
+            try:
+                failed = store_library(self, read, summary)
+            except _FETCH_ERRORS:
+                logger.exception("Library sync failed for library %s", lib_id)
+                self._roll_back_failed_run()
+                summary["errors"] += 1
+                self._unread_library(lib_id)
+                continue
+            if read.history_read:
+                new_marks[lib_id] = next_mark(self, read, marks.get(lib_id), failed)
+            else:
+                self._unread_library(lib_id)
             try:
                 lib_set = _coerce_lib_ids([lib_id])
             except ValueError:
@@ -320,15 +294,17 @@ class ScanEngine:
                     "orphan removal for this library",
                     lib_id,
                 )
-                self._conn.commit()
                 continue
             summary["removed"] += remove_orphans(
-                self._conn, seen_lib_keys, lib_set, listed_since=self._started_at
+                self._conn, read.listed, lib_set, listed_since=self._started_at
             )
             self._conn.commit()
         summary["removed"] += self._remove_items_of_gone_libraries()
         repository.restore_progress(self._conn)
         self._settle_keeps()
+        begin_write(self._conn)
+        write_marks(self._conn, new_marks)
+        self._conn.commit()
 
     def _settle_keeps(self) -> None:
         """Let every key of a kept title have what its keep means, now that all are stored."""

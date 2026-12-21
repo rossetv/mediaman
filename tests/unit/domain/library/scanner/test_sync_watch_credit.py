@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -11,6 +10,7 @@ from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.shared.time import parse_iso_utc
 from mediaman.web.repository.watch_progress import save_progress
 from tests.helpers.factories import insert_media_item
+from tests.helpers.plex_library import PlexLibrary
 
 MOVIE = "100"
 
@@ -41,7 +41,7 @@ def _play(conn, when: datetime) -> None:
 
 
 def _sync(conn) -> dict[str, int]:
-    plex = MagicMock()
+    plex = PlexLibrary()
     plex.get_movie_items.return_value = [
         {
             "plex_rating_key": MOVIE,

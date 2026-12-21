@@ -28,6 +28,7 @@ from mediaman.web.repository.library_api import apply_keep_in_tx
 from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.routes import kept as kept_routes
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
+from tests.helpers.plex_library import PlexLibrary, PlexLibraryReads
 
 # ============================================================================
 # Keep beside a new key: a kept film or season, with its other key listed beside it
@@ -74,7 +75,7 @@ class _Library:
         return [{"viewed_at": self.watched[key]}] if key in self.watched else []
 
     def _run(self, run, keys, **options):
-        plex = MagicMock()
+        plex = PlexLibrary()
         items = [self._item(key) for key in keys]
         others = [
             {
@@ -2501,7 +2502,7 @@ class TestPlacesFollowTheTitle:
 _FILMS = [f"o{i}" for i in range(6)]
 
 
-class _FilmPlex:
+class _FilmPlex(PlexLibraryReads):
     """A movie library listing *films*; *on_history* runs once, after the list was read."""
 
     # Nothing is part-watched on this Plex.
@@ -2903,7 +2904,7 @@ def _show_season(show, number, *, prefix="", folder=None, files="", episodes=(1,
     }
 
 
-class _ShowPlex:
+class _ShowPlex(PlexLibraryReads):
     """Lists *films* and *seasons*; *watched* says when the plays of each key were."""
 
     # Nothing is part-watched on this Plex.

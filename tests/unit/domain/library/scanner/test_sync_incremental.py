@@ -1,0 +1,327 @@
+"""A library sync reads only what changed in Plex, and stores what a full one would."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock
+
+import pytest
+import requests
+from plexapi.exceptions import BadRequest
+
+from mediaman.domain.library.scanner import engine as engine_module
+from mediaman.domain.library.scanner._sync_library import MARKS_KEY
+from mediaman.domain.library.scanner.engine import ScanEngine
+from mediaman.platform.db import init_db
+from tests.helpers.plex_library import PlexLibraryReads
+
+T0 = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
+OLD = T0 - timedelta(days=400)
+# Enough titles that a removal is not taken for a Plex that answered short.
+_MORE_FILMS = [f"f{n}" for n in range(6)]
+_MORE_SHOWS = ["E", "F", "G", "H", "I", "J"]
+_TABLES = (
+    "media_items",
+    "scheduled_actions",
+    "pruned_keeps",
+    "pruned_watches",
+    "pruned_show_seasons",
+)
+
+
+def _movie(key, title=None, updated=OLD):
+    return {
+        "plex_rating_key": key,
+        "title": title or f"Film {key}",
+        "added_at": OLD,
+        "updated_at": updated,
+        "file_path": f"/media/films/{key}.mkv",
+        "file_size_bytes": 10,
+        "poster_path": "",
+        "tracked_files": [{"path": f"/media/films/{key}.mkv", "size": 10}],
+    }
+
+
+def _season(show, number, episodes, added=OLD):
+    key = f"{show}{number}"
+    folder = f"/media/tv/{show}/Season {number}"
+    return {
+        "plex_rating_key": key,
+        "title": f"Show {show}",
+        "show_title": f"Show {show}",
+        "season_number": number,
+        "added_at": added,
+        "updated_at": OLD,
+        "file_path": folder,
+        "file_size_bytes": 5 * episodes,
+        "poster_path": "",
+        "episode_count": episodes,
+        "episodes": [
+            {"key": f"{key}e{n}", "number": n, "path": f"{folder}/E{n}.mkv"}
+            for n in range(1, episodes + 1)
+        ],
+        "show_rating_key": show,
+        "is_anime": False,
+        "year": None,
+        "tmdb_id": None,
+        "tvdb_id": None,
+        "tracked_files": [
+            {"path": f"{folder}/E{n}.mkv", "size": 5} for n in range(1, episodes + 1)
+        ],
+    }
+
+
+class _Plex(PlexLibraryReads):
+    """A films library "1" and a shows library "2"; *plays* holds when each key was watched."""
+
+    def __init__(self, films, seasons, plays=None):
+        self.films, self.seasons, self.plays = films, seasons, dict(plays or {})
+        self.reads: list[list[str]] = []
+        self.listed_films = 0
+
+    def get_movie_items(self, library_id):
+        return list(self.films) if library_id == "1" else []
+
+    def get_show_seasons(self, library_id):
+        return list(self.seasons) if library_id == "2" else []
+
+    def get_watch_history(self, key):
+        return [{"viewed_at": self.plays[key]}] if key in self.plays else []
+
+    get_season_watch_history = get_watch_history
+
+    def list_movie_keys(self, library_id):
+        self.listed_films += 1
+        return super().list_movie_keys(library_id)
+
+    def read_movies(self, library_id, keys):
+        self.reads.append(list(keys))
+        return super().read_movies(library_id, keys)
+
+    def read_shows(self, library_id, keys):
+        self.reads.append(list(keys))
+        return super().read_shows(library_id, keys)
+
+
+def _sync(conn, plex, **engine):
+    return ScanEngine(
+        conn=conn,
+        plex_client=plex,
+        library_ids=["1", "2"],
+        library_types={"1": "movie", "2": "show"},
+        library_titles={"1": "Films", "2": "TV"},
+        secret_key="k",
+        **engine,
+    ).sync_library()
+
+
+def _rows(conn):
+    return {
+        table: sorted(tuple(row) for row in conn.execute(f"SELECT * FROM {table}"))
+        for table in _TABLES
+    }
+
+
+def _ids(conn):
+    return {row[0] for row in conn.execute("SELECT id FROM media_items")}
+
+
+def _unchanged():
+    return [_movie(key) for key in _MORE_FILMS], [_season(show, 1, 1) for show in _MORE_SHOWS]
+
+
+def _library_before():
+    films, seasons = _unchanged()
+    films += [_movie(key) for key in ("m1", "m2", "m3", "m5")]
+    seasons += [_season("A", 1, 2), _season("A", 2, 3), _season("B", 1, 1), _season("D", 1, 0)]
+    return films, seasons
+
+
+def _change(plex, now):
+    """Add, change and remove a film, a show and an episode, and watch a film and a season."""
+    films, seasons = _unchanged()
+    plex.films = [
+        *films,
+        _movie("m1"),
+        _movie("m2", title="Film m2, recut", updated=now),
+        _movie("m5"),
+        {**_movie("m4"), "added_at": now},
+    ]
+    plex.seasons = [
+        *seasons,
+        _season("A", 1, 3, added=now),  # an episode added
+        _season("A", 2, 2),  # an episode removed
+        _season("C", 1, 2, added=now),  # a show added; show B removed
+        _season("D", 1, 0),
+    ]
+    plex.plays = {"m1": now, "A2": now}
+
+
+@pytest.fixture
+def two_libraries(tmp_path, freezer):
+    """The same Plex synced in full into two databases, then changed."""
+    freezer.move_to(T0)
+    conns = [init_db(str(tmp_path / f"{name}.db")) for name in ("incremental", "full")]
+    plexes = [_Plex(*_library_before()) for _ in conns]
+    for conn, plex in zip(conns, plexes, strict=True):
+        _sync(conn, plex)
+    freezer.tick(timedelta(minutes=30))
+    for plex in plexes:
+        _change(plex, datetime.now(UTC))
+        plex.reads.clear()
+    freezer.tick(timedelta(minutes=30))
+    yield conns, plexes
+    for conn in conns:
+        conn.close()
+
+
+def test_an_incremental_sync_stores_what_a_full_one_does(two_libraries):
+    (incremental, full), (plex, full_plex) = two_libraries
+    full.execute("DELETE FROM settings WHERE key = ?", (MARKS_KEY,))
+    full.commit()
+
+    _sync(incremental, plex)
+    _sync(full, full_plex)
+
+    assert _rows(incremental) == _rows(full)
+    assert not {"m5", "D"} & {key for page in plex.reads for key in page}
+
+
+def test_what_plex_removed_is_gone_and_what_it_added_is_there_after_the_next_sync(
+    two_libraries,
+):
+    (conn, _), (plex, _) = two_libraries
+
+    _sync(conn, plex)
+
+    more = {*_MORE_FILMS, *(f"{show}1" for show in _MORE_SHOWS)}
+    assert _ids(conn) == {"m1", "m2", "m4", "m5", "A1", "A2", "C1", "D1", *more}
+    counts = dict(conn.execute("SELECT id, episode_count FROM media_items WHERE id LIKE 'A%'"))
+    assert counts == {"A1": 3, "A2": 2}
+
+
+def test_a_sync_after_one_that_changed_nothing_reads_no_title_and_lists_no_film(tmp_path, freezer):
+    freezer.move_to(T0)
+    conn = init_db(str(tmp_path / "db"))
+    plex = _Plex(*_library_before(), plays={"m1": OLD})
+    _sync(conn, plex)
+    plex.reads.clear()
+    plex.listed_films = 0
+    freezer.tick(timedelta(minutes=1))
+
+    summary = _sync(conn, plex)
+
+    assert (plex.reads, plex.listed_films, summary["removed"]) == ([], 0, 0)
+
+
+@pytest.fixture
+def synced(tmp_path, freezer):
+    freezer.move_to(T0)
+    conn = init_db(str(tmp_path / "db"))
+    plex = _Plex(*_library_before())
+    _sync(conn, plex)
+    plex.reads.clear()
+    yield conn, plex
+    conn.close()
+
+
+def _read(plex):
+    return {key for page in plex.reads for key in page}
+
+
+def test_a_library_is_read_whole_again_a_week_after_it_last_was(synced, freezer):
+    conn, plex = synced
+    freezer.tick(timedelta(days=6, hours=23))
+    _sync(conn, plex)
+    assert _read(plex) == set()
+
+    freezer.tick(timedelta(hours=1))
+    _sync(conn, plex)
+
+    assert _read(plex) == {"m1", "m2", "m3", "m5", "A", "B", "D", *_MORE_FILMS, *_MORE_SHOWS}
+
+
+def test_a_library_plex_holds_another_under_the_same_id_is_read_whole(synced, freezer):
+    conn, plex = synced
+    freezer.tick(timedelta(minutes=1))
+
+    _sync(conn, plex, library_uuids={"1": "made-again"})
+
+    assert _read(plex) == {"m1", "m2", "m3", "m5", *_MORE_FILMS}
+
+
+def test_a_library_is_read_whole_when_plex_refuses_the_filter_on_changes(synced, freezer):
+    conn, plex = synced
+    plex.changed_keys = MagicMock(side_effect=BadRequest("(400) bad_request"))
+    freezer.tick(timedelta(minutes=1))
+
+    _sync(conn, plex)
+
+    assert _read(plex) == {"m1", "m2", "m3", "m5", "A", "B", "D", *_MORE_FILMS, *_MORE_SHOWS}
+
+
+def _since(conn, library_id):
+    stored = conn.execute("SELECT value FROM settings WHERE key = ?", (MARKS_KEY,)).fetchone()
+    return json.loads(stored[0])[library_id]["since"]
+
+
+def test_a_change_made_while_plex_withheld_the_watch_history_is_read_once_it_gives_it(
+    synced, freezer
+):
+    conn, plex = synced
+    freezer.tick(timedelta(minutes=10))
+    plex.films = [_movie("m1"), _movie("m2", title="Recut", updated=datetime.now(UTC))]
+    plex.films += [_movie("m3"), _movie("m5"), *_unchanged()[0]]
+    plex.get_watch_history = MagicMock(side_effect=requests.ConnectionError("Plex went away"))
+    since = _since(conn, "1")
+    freezer.tick(timedelta(minutes=10))
+    _sync(conn, plex)
+    assert _since(conn, "1") == since
+
+    del plex.get_watch_history
+    freezer.tick(timedelta(minutes=10))
+    _sync(conn, plex)
+
+    assert conn.execute("SELECT title FROM media_items WHERE id = 'm2'").fetchone()[0] == "Recut"
+
+
+def test_a_title_that_failed_to_store_is_read_again_next_time(synced, freezer, monkeypatch):
+    conn, plex = synced
+    freezer.tick(timedelta(minutes=10))
+    plex.films = [_movie("m1"), _movie("m2", title="Recut", updated=datetime.now(UTC))]
+    plex.films += [_movie("m3"), _movie("m5"), *_unchanged()[0]]
+    upsert = engine_module._phase_upsert_item
+
+    def fails_once(conn, f, *args):
+        monkeypatch.setattr(engine_module, "_phase_upsert_item", upsert)
+        raise ValueError("bad record")
+
+    monkeypatch.setattr(engine_module, "_phase_upsert_item", fails_once)
+    freezer.tick(timedelta(minutes=10))
+    assert _sync(conn, plex)["errors"] == 1
+
+    freezer.tick(timedelta(hours=1))
+    _sync(conn, plex)
+
+    assert conn.execute("SELECT title FROM media_items WHERE id = 'm2'").fetchone()[0] == "Recut"
+
+
+class _UndatedPlex(_Plex):
+    """A Plex that dates no change: what changed shows only in what it lists."""
+
+    def changed_keys(self, library_id, *, shows, since):
+        return set()
+
+
+def test_an_episode_plex_dropped_without_dating_it_is_gone_after_the_next_sync(tmp_path, freezer):
+    freezer.move_to(T0)
+    conn = init_db(str(tmp_path / "db"))
+    plex = _UndatedPlex(*_library_before())
+    _sync(conn, plex)
+    plex.seasons = [_season("A", 2, 2) if s["plex_rating_key"] == "A2" else s for s in plex.seasons]
+    freezer.tick(timedelta(minutes=1))
+
+    _sync(conn, plex)
+
+    assert conn.execute("SELECT episode_count FROM media_items WHERE id = 'A2'").fetchone()[0] == 2
