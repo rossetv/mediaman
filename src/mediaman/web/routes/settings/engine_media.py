@@ -118,9 +118,12 @@ def list_profiles() -> JSONResponse:
 
 
 @router.post("/profiles")
-def add_profile(body: _ProfileNew) -> JSONResponse:
+def add_profile(body: _ProfileNew, admin: str = Depends(get_current_admin)) -> JSONResponse:
     from mediaman.domain.engine import config_store
 
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
     conn = get_db()
     fields = body.model_dump(exclude_unset=True)
     try:
@@ -135,9 +138,14 @@ def add_profile(body: _ProfileNew) -> JSONResponse:
 
 
 @router.put("/profiles/{profile_id}")
-def update_profile(profile_id: int, body: _ProfileChange) -> JSONResponse:
+def update_profile(
+    profile_id: int, body: _ProfileChange, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
     from mediaman.domain.engine import config_store
 
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
     conn = get_db()
     current = config_store.get_profile(conn, profile_id)
     if current is None:
@@ -161,9 +169,12 @@ def update_profile(profile_id: int, body: _ProfileChange) -> JSONResponse:
 
 
 @router.delete("/profiles/{profile_id}")
-def delete_profile(profile_id: int) -> JSONResponse:
+def delete_profile(profile_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
     from mediaman.domain.engine import config_store
 
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
     try:
         config_store.delete_profile(get_db(), profile_id)
     except KeyError:
@@ -319,10 +330,15 @@ def _check_library(conn: Any, body: _LibrarySettings) -> JSONResponse | None:
 
 @router.put("/libraries/{plex_library_id}")
 def set_library(
-    plex_library_id: Annotated[str, Path(min_length=1, max_length=64)], body: _LibrarySettings
+    plex_library_id: Annotated[str, Path(min_length=1, max_length=64)],
+    body: _LibrarySettings,
+    admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
     from mediaman.domain.engine import config_store
 
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
     conn = get_db()
     refused = _check_library(conn, body)
     if refused is not None:
@@ -440,9 +456,14 @@ def list_numbering_review() -> JSONResponse:
 
 
 @router.post("/numbering-review/{episode_id}/accept")
-def accept_numbering(episode_id: int, body: _Accept | None = None) -> JSONResponse:
+def accept_numbering(
+    episode_id: int, body: _Accept | None = None, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
     from mediaman.domain.engine.library import store
 
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
     conn = get_db()
     episode = store.get_episode(conn, episode_id)
     if episode is None or not episode["numbering_review"]:

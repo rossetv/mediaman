@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -367,6 +368,22 @@ def test_a_run_clears_the_test_folders_and_jobs_a_restart_left_before_it_searche
     ]
     assert (tmp_path / "elsewhere" / "keep.txt").read_text() == "mine"
     assert sorted(j.tracking_id for j in client.removed) == ["mm-test-old", "mm-test-older"]
+
+
+def test_a_run_removes_the_download_folder_an_earlier_run_left_in_nzbget_s_history(
+    download, work, tmp_path
+):
+    client = _LeftoverNzbget(download)
+    stale = client.left[0]
+    client.left[0] = replace(stale, name=download.name, output_path=str(download))
+    other = tmp_path / "nzbget" / "mm-test" / "not-the-job-name"
+    other.mkdir()
+    client.left[1] = replace(client.left[1], in_history=True, output_path=str(other))
+
+    TestRun(_setup(client, work, items=[])).run()
+
+    assert not download.exists()
+    assert other.exists()
 
 
 def test_an_nzbget_that_cannot_be_asked_for_leftovers_does_not_stop_the_run(download, work):

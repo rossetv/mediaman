@@ -12,7 +12,7 @@ import re
 import shutil
 import tempfile
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -60,13 +60,13 @@ class CheckResult:
 
 def check_nzbget(
     client: NzbgetClient,
-    categories: Mapping[str, str],
+    categories: Mapping[str, str | Sequence[str]],
     mappings: Iterable[tuple[str, str]],
 ) -> list[CheckResult]:
     """Check *client* against what mediaman needs of it.
 
-    *categories* maps each category mediaman uses to the root folder, as mediaman sees it,
-    that its finished downloads are imported into. *mappings* are the (remote, local)
+    *categories* maps each category mediaman uses to the root folder, or the folders, as
+    mediaman sees them, that its finished downloads are imported into; each is checked. *mappings* are the (remote, local)
     path prefixes that turn a path NZBGet reports into one mediaman can open.
     """
     results = _check_login(client)
@@ -80,8 +80,9 @@ def check_nzbget(
         return results
 
     mapper = PathMapper(mappings)
-    roots = list(categories.values())
-    for category, root in categories.items():
+    wanted = {c: [r] if isinstance(r, str) else list(r) for c, r in categories.items()}
+    roots = [r for rs in wanted.values() for r in rs]
+    for category, folders in wanted.items():
         if category not in found:
             results.append(
                 _problem(
@@ -90,7 +91,9 @@ def check_nzbget(
                 )
             )
             continue
-        results.append(_Category(category, found[category], root, roots, mapper).check())
+        results += [
+            _Category(category, found[category], root, roots, mapper).check() for root in folders
+        ]
     return results
 
 

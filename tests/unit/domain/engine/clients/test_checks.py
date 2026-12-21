@@ -263,3 +263,12 @@ class TestWithTheRealClient:
         results = run(client, {})
         assert "delete from the history" in texts(results, Level.OK)
         assert "cannot" not in texts(results, Level.PROBLEM)
+
+
+class TestSeveralRoots:
+    def test_every_root_a_category_leads_to_is_checked_and_a_missing_one_is_named(self, layout):
+        root, dest = layout
+        gone = root.parent / "gone"
+        results = run(tv_client(dest), {"mm-tv": [str(root), str(gone)]})
+        assert str(gone) in texts(results, Level.PROBLEM)
+        assert str(root) in " ".join(r.text for r in results if r.level is Level.OK)

@@ -35,7 +35,7 @@ def _grabbed(episode, group):
     }
 
 
-def _decided(conn, kind, release, *, title_id=1, season=1, episode=1, group="GRP"):
+def _decided(conn, kind, release, *, title_id=1, season=1, episode=1, group="GRP", first_at=None):
     at = (now_utc() - timedelta(hours=2)).isoformat()
     conn.execute(
         "INSERT INTO engine_shadow_decisions (kind, title_id, title, tmdb_id, tvdb_id,"
@@ -50,7 +50,7 @@ def _decided(conn, kind, release, *, title_id=1, season=1, episode=1, group="GRP
             release,
             release,
             group,
-            at,
+            first_at or at,
             at,
         ),
     )
@@ -188,3 +188,13 @@ def test_the_settings_package_mounts_both_routes(app_factory, authed_client, con
     client = authed_client(app_factory(settings_router, conn=conn), conn)
     assert client.get("/api/engine/shadow").status_code == 200
     assert client.get("/api/engine/health").status_code == 200
+
+
+def test_a_pick_first_decided_before_the_window_is_not_engine_only_after_a_later_decision(conn):
+    from mediaman.domain.engine import shadow
+
+    long_ago = (now_utc() - timedelta(days=30)).isoformat()
+    _decided(conn, "tv", "Show.S01E01.1080p.WEB-DL-GRP", first_at=long_ago)
+
+    assert shadow.engine_picks(conn, now_utc() - timedelta(days=7)) == []
+    assert len(shadow.engine_picks(conn, now_utc() - timedelta(days=60))) == 1

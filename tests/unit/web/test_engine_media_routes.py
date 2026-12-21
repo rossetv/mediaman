@@ -327,6 +327,23 @@ def test_root_folder_writes_are_rate_limited(api, tmp_path):
     assert api.delete("/api/engine/roots/1").status_code == 429
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/api/engine/profiles", PROFILE),
+        ("put", "/api/engine/profiles/1", {"name": "Other"}),
+        ("delete", "/api/engine/profiles/1", None),
+        ("put", "/api/engine/libraries/lib1", {"kind": "tv"}),
+        ("post", "/api/engine/numbering-review/1/accept", None),
+    ],
+)
+def test_profile_library_and_numbering_writes_are_rate_limited(api, method, path, body):
+    for _ in range(25):
+        api.post("/api/engine/roots", json={"kind": "tv", "path": "nope"})
+    resp = api.request(method.upper(), path, json=body)
+    assert resp.status_code == 429
+
+
 # --- numbering review ---
 
 

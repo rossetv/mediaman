@@ -200,11 +200,20 @@ def delete_client(
     return respond_ok()
 
 
-def _root_folder(conn: sqlite3.Connection, kind: str) -> str | None:
-    row = conn.execute(
-        "SELECT path FROM engine_root_folders WHERE kind = ? ORDER BY id LIMIT 1", (kind,)
-    ).fetchone()
-    return None if row is None else row[0]
+def _root_folders(conn: sqlite3.Connection, kind: str) -> list[str]:
+    """The folders the libraries of *kind* import into; with none chosen, the folders of
+    that kind."""
+    rows = (
+        conn.execute(
+            "SELECT DISTINCT r.path FROM engine_library_settings s"
+            " JOIN engine_root_folders r ON r.id = s.root_folder_id WHERE s.kind = ? ORDER BY r.id",
+            (kind,),
+        ).fetchall()
+        or conn.execute(
+            "SELECT path FROM engine_root_folders WHERE kind = ? ORDER BY id", (kind,)
+        ).fetchall()
+    )
+    return [r[0] for r in rows]
 
 
 def _check(conn: sqlite3.Connection, row: dict[str, Any], client_id: int) -> list[CheckResult]:
@@ -213,14 +222,14 @@ def _check(conn: sqlite3.Connection, row: dict[str, Any], client_id: int) -> lis
     from mediaman.domain.engine.clients.checks import CheckResult, Level, check_nzbget
     from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 
-    categories: dict[str, str] = {}
+    categories: dict[str, list[str]] = {}
     results: list[CheckResult] = []
     for kind, label in _KINDS.items():
         category = row[f"category_{kind}"]
         if not category:
             continue
-        root = _root_folder(conn, kind)
-        if root is None:
+        roots = _root_folders(conn, kind)
+        if not roots:
             results.append(
                 CheckResult(
                     Level.PROBLEM,
@@ -229,7 +238,8 @@ def _check(conn: sqlite3.Connection, row: dict[str, Any], client_id: int) -> lis
                 )
             )
         else:
-            categories[category] = root
+            known = categories.setdefault(category, [])
+            known += [r for r in roots if r not in known]
     if not categories and not results:
         results.append(
             CheckResult(

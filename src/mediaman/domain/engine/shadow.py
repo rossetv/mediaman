@@ -179,9 +179,9 @@ class Pick:
 
 
 def engine_picks(conn: sqlite3.Connection, since: datetime) -> list[Pick]:
-    """The engine's shadow picks last decided at or after *since*."""
+    """The engine's shadow picks first decided at or after *since*."""
     rows = conn.execute(
-        "SELECT * FROM engine_shadow_decisions WHERE decided_at >= ? ORDER BY decided_at",
+        "SELECT * FROM engine_shadow_decisions WHERE first_decided_at >= ? ORDER BY first_decided_at",
         (since.isoformat(),),
     ).fetchall()
     return [
@@ -197,7 +197,7 @@ def engine_picks(conn: sqlite3.Connection, since: datetime) -> list[Pick]:
             release_group=r["release_group"],
             indexer=r["indexer"],
             size_bytes=r["size_bytes"],
-            at=r["decided_at"],
+            at=r["first_decided_at"],
             reason=r["reason"],
         )
         for r in rows

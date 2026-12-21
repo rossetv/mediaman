@@ -271,12 +271,22 @@ def _stub_nzbget(monkeypatch, tmp_path, *, keep_history=7, categories=("tv-cat",
     )
 
 
-def _root(conn, tmp_path, kind):
-    folder = tmp_path / f"lib-{kind}"
+def _root(conn, tmp_path, kind, name=None):
+    folder = tmp_path / (name or f"lib-{kind}")
     folder.mkdir()
-    conn.execute(
+    cursor = conn.execute(
         "INSERT INTO engine_root_folders (kind, path, added_at) VALUES (?, ?, ?)",
         (kind, str(folder), NOW),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def _library(conn, library_id, kind, root_id):
+    conn.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, root_folder_id)"
+        " VALUES (?, ?, ?)",
+        (library_id, kind, root_id),
     )
     conn.commit()
 
@@ -358,4 +368,55 @@ def test_the_clients_path_mappings_are_given_to_the_check(client, conn, tmp_path
     client.post(f"/api/engine/clients/{client_id}/test")
     assert seen["mappings"] == [("/downloads", "/data/dl")]
     assert list(seen["categories"]) == ["ani"]
-    assert seen["categories"]["ani"].endswith("lib-anime")
+    assert [r.rsplit("/", 1)[-1] for r in seen["categories"]["ani"]] == ["lib-anime"]
+
+
+def _seen_categories(client, conn, monkeypatch, tmp_path, **categories):
+    _stub_nzbget(monkeypatch, tmp_path)
+    seen = {}
+
+    def fake(nzbget, cats, mappings):
+        seen.update(cats)
+        return []
+
+    monkeypatch.setattr(client_checks, "check_nzbget", fake)
+    client_id = _new_client(client, **categories).json()["client"]["id"]
+    body = client.post(f"/api/engine/clients/{client_id}/test").json()
+    return seen, body
+
+
+def test_the_client_test_checks_the_folder_a_library_uses_not_the_first_of_its_kind(
+    client, conn, tmp_path, monkeypatch
+):
+    _root(conn, tmp_path, "tv", "first-tv")
+    used = _root(conn, tmp_path, "tv", "used-tv")
+    _library(conn, "7", "tv", used)
+
+    seen, _ = _seen_categories(client, conn, monkeypatch, tmp_path, category_tv="tv-cat")
+
+    assert [r.rsplit("/", 1)[-1] for r in seen["tv-cat"]] == ["used-tv"]
+
+
+def test_an_anime_library_on_a_tv_folder_is_checked_against_that_folder(
+    client, conn, tmp_path, monkeypatch
+):
+    tv = _root(conn, tmp_path, "tv")
+    _library(conn, "9", "anime", tv)
+
+    seen, body = _seen_categories(client, conn, monkeypatch, tmp_path, category_anime="ani")
+
+    assert [r.rsplit("/", 1)[-1] for r in seen["ani"]] == ["lib-tv"]
+    assert not any("library folder" in r["text"] for r in body["results"])
+
+
+def test_kinds_sharing_a_category_have_every_one_of_their_folders_checked(
+    client, conn, tmp_path, monkeypatch
+):
+    _library(conn, "1", "tv", _root(conn, tmp_path, "tv"))
+    _library(conn, "2", "anime", _root(conn, tmp_path, "anime"))
+
+    seen, _ = _seen_categories(
+        client, conn, monkeypatch, tmp_path, category_tv="shared", category_anime="shared"
+    )
+
+    assert sorted(r.rsplit("/", 1)[-1] for r in seen["shared"]) == ["lib-anime", "lib-tv"]

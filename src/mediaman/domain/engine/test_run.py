@@ -384,6 +384,8 @@ class TestRun:
             for job in (*client.history(), *client.queue()):
                 if job.category == CATEGORY and job.tracking_id not in owned:
                     client.remove(job)
+                    if job.in_history and job.output_path:
+                        self._remove_download(job)
                     logger.info("the engine test removed an NZBGet job an earlier run left")
         except DownloadClientError:
             logger.warning("the engine test could not clear NZBGet of earlier jobs", exc_info=True)
