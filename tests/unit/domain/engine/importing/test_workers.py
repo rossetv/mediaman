@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import threading
 
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.importing import disks
-from mediaman.domain.engine.importing.run import ImportResult, Result
+from mediaman.domain.engine.importing import transfer as transfer_module
+from mediaman.domain.engine.importing.run import Importer, ImportResult, Result
+from mediaman.domain.engine.importing.transfer import Failed, Failure
 from mediaman.domain.engine.importing.workers import ImportWorkers
+from mediaman.domain.engine.library import store
+from mediaman.platform.db.connection import open_thread_connection
 
 _WAIT = 5
 
@@ -100,3 +107,165 @@ def test_unfinished_imports_are_resumed_on_their_disk(importer, workers):
     (resumed,) = workers.resume_all()
     importer.open("resumed-7")
     assert resumed.result(_WAIT).detail == "resumed-7"
+
+
+# --- with the real importer: copies wait on their disk's transfer queue ------------
+
+_NOW = "2026-01-01T12:00:00+00:00"
+_real_rename = os.rename
+
+
+@pytest.fixture
+def connect(db_path, conn):
+    """A connection per thread, as the workers use the importer; each goes with its thread."""
+    local = threading.local()
+
+    def get():
+        if not hasattr(local, "conn"):
+            local.conn = open_thread_connection(str(db_path))
+        return local.conn
+
+    return get
+
+
+@pytest.fixture
+def library(conn, tmp_path, monkeypatch):
+    """A show of two episodes; the download of the first sits on another disk."""
+    monkeypatch.setattr(transfer_module, "_CHUNK", 1000)
+    root = tmp_path / "tv"
+    (root / "Other Show").mkdir(parents=True)
+    root_id = store.add_root_folder(conn, "tv", str(root), _NOW)
+    series = store.add_series(
+        conn, tmdb_id=1, title="Example Show", now=_NOW, root_folder_id=root_id, path="Example Show"
+    )
+    downloads = {}
+    for number, tracking in ((1, "trk-far"), (2, "trk-near")):
+        episode = store.add_episode(conn, series, 1, number, title=f"Part {number}")
+        release = f"Example.Show.S01E0{number}.1080p.WEB-DL.x264-GRP"
+        folder = root / ".mediaman-incoming" / release
+        folder.mkdir(parents=True)
+        (folder / f"{release}.mkv").write_bytes(os.urandom(5000))
+        grab = state.begin_grab(
+            conn, tracking_id=tracking, kind="tv", title_id=series, release_title=release,
+            origin="press", now=_NOW, episode_ids=[episode], movie_id=None,
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "completed", _NOW)
+        downloads[tracking] = (grab, folder)
+    far = str(downloads["trk-far"][1] / "Example.Show.S01E01.1080p.WEB-DL.x264-GRP.mkv")
+
+    def rename(src, dest):
+        if os.fspath(src) == far:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        _real_rename(src, dest)
+
+    monkeypatch.setattr(os, "rename", rename)
+    return downloads
+
+
+class _Copier:
+    """Real copies that stop part-way until opened, and count what they were given."""
+
+    def __init__(self):
+        self.copying, self.gate = threading.Event(), threading.Event()
+        self.given: list[str] = []
+
+    def __call__(self, src, dest, *, keep_source, progress):
+        self.given.append(src)
+
+        def held(done, total):
+            self.copying.set()
+            assert self.gate.wait(_WAIT)
+            progress(done, total)
+
+        return transfer_module.transfer(src, dest, keep_source=keep_source, progress=held)
+
+
+def _real_workers(connect, copier):
+    importer = Importer(connect, clock=lambda: _NOW, read=lambda _p: 3000.0)
+    return ImportWorkers(importer, disks.DiskQueues(copier))
+
+
+def _grab_steps(connect, grab):
+    rows = connect().execute(
+        "SELECT step FROM engine_import_steps WHERE grab_id = ? ORDER BY id", (grab,)
+    )
+    return [r["step"] for r in rows]
+
+
+def _placed(tmp_path):
+    folder = tmp_path / "tv" / "Example Show" / "Season 1"
+    names = sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+    return [n for n in names if not n.startswith(".")], [n for n in names if n.startswith(".")]
+
+
+def test_a_rename_onto_a_disk_is_not_held_up_by_a_copy_onto_it(connect, library, tmp_path):
+    copier = _Copier()
+    workers = _real_workers(connect, copier)
+    workers.start()
+    try:
+        far_grab, far_folder = library["trk-far"]
+        far = workers.hand_over(_job("trk-far"), str(far_folder))
+        assert copier.copying.wait(_WAIT)
+        near = workers.hand_over(_job("trk-near"), str(library["trk-near"][1]))
+        assert near.result(_WAIT).result is Result.IMPORTED
+        assert not far.done() and _grab_steps(connect, far_grab) == ["transferring"]
+        copier.gate.set()
+        assert far.result(_WAIT).result is Result.IMPORTED
+        assert _grab_steps(connect, far_grab) == ["done"]
+        assert state.get_grab(connect(), far_grab)["state"] == "imported"
+        assert len(_placed(tmp_path)[0]) == 2
+    finally:
+        copier.gate.set()
+        workers.stop()
+
+
+def test_stop_ends_a_running_copy_and_a_restart_finishes_it(connect, library, tmp_path):
+    copier = _Copier()
+    workers = _real_workers(connect, copier)
+    workers.start()
+    far_grab, far_folder = library["trk-far"]
+    far = workers.hand_over(_job("trk-far"), str(far_folder))
+    assert copier.copying.wait(_WAIT)
+    stopper = threading.Thread(target=workers.stop)
+    stopper.start()
+    # The stop has to be under way when the copy takes its next block.
+    for _ in range(_WAIT * 100):
+        if workers._transfers._stopping.is_set():
+            break
+        stopper.join(0.01)
+    copier.gate.set()
+    stopper.join(_WAIT)
+    assert not stopper.is_alive()
+    assert far.cancelled()
+    assert _placed(tmp_path) == ([], [])
+    assert _grab_steps(connect, far_grab) == ["transferring"]
+
+    again = _real_workers(connect, copier)
+    again.start()
+    try:
+        (resumed,) = again.resume_all()
+        assert resumed.result(_WAIT).result is Result.IMPORTED
+        assert _grab_steps(connect, far_grab) == ["done"]
+        assert len(_placed(tmp_path)[0]) == 1
+    finally:
+        again.stop()
+
+
+def test_a_copy_that_fails_holds_the_grab_and_is_not_tried_again(connect, library):
+    given = []
+
+    def no_room(src, dest, *, keep_source, progress):
+        given.append(src)
+        return Failed(Failure.NO_ROOM, "full")
+
+    importer = Importer(connect, clock=lambda: _NOW, read=lambda _p: 3000.0)
+    workers = ImportWorkers(importer, disks.DiskQueues(no_room))
+    workers.start()
+    try:
+        far_grab, far_folder = library["trk-far"]
+        result = workers.hand_over(_job("trk-far"), str(far_folder)).result(_WAIT)
+        assert result.result is Result.HELD
+        assert _grab_steps(connect, far_grab) == ["failed"]
+        assert len(given) == 1
+    finally:
+        workers.stop()

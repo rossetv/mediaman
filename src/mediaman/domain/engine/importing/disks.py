@@ -1,7 +1,7 @@
 """One transfer queue per target disk, so copies onto one disk run one at a time and a
 slow copy on one disk never holds up another.
 
-Nothing runs until start() is called.
+Nothing runs until start() is called, and stop() ends a copy part-way.
 """
 
 from __future__ import annotations
@@ -118,6 +118,10 @@ def same_folder_roots(roots: Iterable[str]) -> list[list[str]]:
     return [group for group in groups.values() if len(group) > 1]
 
 
+class Aborted(Exception):
+    """The job's copy was ended part-way by stop(); its temp file is gone."""
+
+
 class Job:
     """One file waiting for, or going through, its disk's queue."""
 
@@ -146,6 +150,7 @@ class DiskQueues:
         self._queues: dict[Hashable, queue.SimpleQueue[Job | None]] = {}
         self._workers: dict[Hashable, threading.Thread] = {}
         self._started = False
+        self._stopping = threading.Event()
 
     def submit(self, src: str, dest: str, *, keep_source: bool = False) -> Job:
         """Queue *src* for *dest* on the queue of the disk *dest* is on. A target folder
@@ -166,13 +171,16 @@ class DiskQueues:
     def start(self) -> None:
         with self._lock:
             self._started = True
+            self._stopping.clear()
             for key in self._queues:
                 self._start_worker(key)
 
     def stop(self) -> None:
-        """End each worker once the job it is on is done. Jobs still queued are cancelled."""
+        """End each worker. A copy running ends at its next block with Aborted, leaving no
+        temp file; jobs still queued are cancelled."""
         with self._lock:
             self._started = False
+            self._stopping.set()
             workers = list(self._workers.items())
             self._workers.clear()
             for key, _ in workers:
@@ -202,8 +210,21 @@ class DiskQueues:
                 continue
             try:
                 job.result.set_result(
-                    self._run(job.src, job.dest, keep_source=job.keep_source, progress=job._report)
+                    self._run(
+                        job.src, job.dest, keep_source=job.keep_source, progress=self._report(job)
+                    )
                 )
+            except Aborted as exc:
+                logger.info("copy of %s ended by stop", job.src)
+                job.result.set_exception(exc)
             except Exception as exc:
                 logger.exception("transfer of %s failed", job.src)
                 job.result.set_exception(exc)
+
+    def _report(self, job: Job) -> Callable[[int, int], None]:
+        def report(done: int, total: int) -> None:
+            if self._stopping.is_set():
+                raise Aborted(job.src)
+            job._report(done, total)
+
+        return report

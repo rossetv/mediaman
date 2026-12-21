@@ -93,6 +93,25 @@ def test_across_disks_the_file_is_copied_checked_and_the_source_kept(paths, othe
     assert _leftovers(dest.parent) == []
 
 
+def test_across_disks_without_copy_nothing_is_moved_or_written(paths, other_disk):
+    src, dest = paths
+    assert transfer(str(src), str(dest), copy=False) == Failed(Failure.NEEDS_COPY, str(src))
+    assert src.exists() and not dest.exists()
+    assert _leftovers(dest.parent) == []
+
+
+def test_a_progress_that_raises_ends_the_copy_and_leaves_no_temp(paths, other_disk):
+    src, dest = paths
+
+    def stop(_done, _total):
+        raise RuntimeError("stopped")
+
+    with pytest.raises(RuntimeError):
+        transfer(str(src), str(dest), progress=stop)
+    assert src.exists() and not dest.exists()
+    assert _leftovers(dest.parent) == []
+
+
 def test_a_copy_without_room_writes_nothing(paths, other_disk, monkeypatch):
     src, dest = paths
     _free(monkeypatch, 5000 + tr.ROOM_MARGIN - 1)

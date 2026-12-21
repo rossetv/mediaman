@@ -5,7 +5,10 @@ changes, and moves one step at a time, each committed before the next begins:
 
     planned -> transferring -> verified -> recorded -> old_removed -> done
 
-so an import a crash cut short picks up where it stopped. The order keeps the owner's
+so an import a crash cut short picks up where it stopped. A file that has to be copied
+to another disk is not copied here: its step waits at transferring and the import comes
+back COPYING with the copies to make; once they are made, resume() is given their
+outcomes and carries on from that step. The order keeps the owner's
 media safe:
 
 * every file's step is written in one transaction, before any of them runs, and the
@@ -34,7 +37,7 @@ import logging
 import os
 import posixpath
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -113,6 +116,8 @@ class Result(StrEnum):
     FAILED = "failed"
     #: The title was evicted or the grab cancelled: the import stopped.
     STOPPED = "stopped"
+    #: Files wait at their transfer for copies to another disk (ImportResult.copies).
+    COPYING = "copying"
 
 
 @dataclass(frozen=True)
@@ -124,6 +129,8 @@ class ImportResult:
     flagged: tuple[Left, ...] = ()
     #: An old file whose delete waits (its root folder was not mounted, or the delete failed).
     old_files_waiting: bool = False
+    #: The copies a COPYING import waits for, as (step id, source, target).
+    copies: tuple[tuple[int, str, str], ...] = ()
 
     @property
     def folder_removable(self) -> bool:
@@ -134,6 +141,10 @@ class ImportResult:
 
 class _Stop(Exception):
     """The title was evicted or the grab cancelled; the step is stopped."""
+
+
+class _Copy(Exception):
+    """The file is on another disk; its step waits at transferring for the copy."""
 
 
 class _Hold(Exception):
@@ -318,8 +329,9 @@ class Importer:
             return ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
         return self._finish(conn, grab, flagged)
 
-    def resume(self, grab_id: int) -> ImportResult:
-        """Carry on the unfinished steps of a grab's import, as after a crash."""
+    def resume(self, grab_id: int, copied: Mapping[int, Outcome] | None = None) -> ImportResult:
+        """Carry on the unfinished steps of a grab's import, as after a crash. *copied*
+        holds, by step id, the outcome of each copy a COPYING import asked for."""
         conn = self._connect()
         row = conn.execute(
             "SELECT tracking_id FROM engine_grabs WHERE id = ?", (grab_id,)
@@ -328,7 +340,7 @@ class Importer:
             return ImportResult(Result.NOT_OURS, grab_id)
         grab = find_grab(conn, _tracking(row["tracking_id"]))
         assert grab is not None  # found by its own tracking id
-        return self._finish(conn, grab, ())
+        return self._finish(conn, grab, (), copied or {})
 
     def root_for(self, tracking_id: str) -> str | None:
         """The root folder a grab's files go to, or None when it is not known yet."""
@@ -500,7 +512,11 @@ class Importer:
     # --- running the steps ----------------------------------------------------
 
     def _finish(
-        self, conn: sqlite3.Connection, grab: GrabMatch, flagged: Sequence[Left]
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        flagged: Sequence[Left],
+        copied: Mapping[int, Outcome] | None = None,
     ) -> ImportResult:
         """Run every open step of the grab, then settle the grab's state."""
         steps = [r for r in _steps(conn, grab.grab_id) if r["step"] in _OPEN]
@@ -508,13 +524,17 @@ class Importer:
         title = _title(conn, grab)
         held = stopped = ""
         waiting = False
+        copies: list[tuple[int, str, str]] = []
         mains = [s for s in steps if s["target_path"] is not None]
         items = _items(grab, [s["source_path"] for s in mains])
         for step in mains:
             try:
                 if title is None:
                     raise _Hold("the title has no root folder to import into")
-                waiting |= not self._run_main(conn, grab, title, step, items, cancelled)
+                outcome = (copied or {}).get(step["id"])
+                waiting |= not self._run_main(conn, grab, title, step, items, cancelled, outcome)
+            except _Copy:
+                copies.append((step["id"], step["source_path"], step["target_path"]))
             except _Stop as stop:
                 self._fail_and_put_back(conn, step, str(stop), grab=grab, items=items)
                 stopped = str(stop)
@@ -531,6 +551,10 @@ class Importer:
                 self._fail(conn, step, "the file it was to be replaced by was not imported")
             elif parent["step"] in _RECORDED and title is not None:
                 waiting |= not self._run_delete_only(conn, grab, title, step)
+        if copies and not stopped:
+            return ImportResult(
+                Result.COPYING, grab.grab_id, flagged=tuple(flagged), copies=tuple(copies)
+            )
         return self._settle(conn, grab, flagged, held=held, stopped=stopped, waiting=waiting)
 
     def _run_main(
@@ -541,8 +565,11 @@ class Importer:
         step: sqlite3.Row,
         items: dict[str, tuple[int, ...]],
         cancelled: bool,
+        copied: Outcome | None = None,
     ) -> bool:
-        """Take one file's step to done; False when its old file's delete has to wait."""
+        """Take one file's step to done; False when its old file's delete has to wait.
+        *copied* is the outcome of the copy the step waited for; without one, a file on
+        another disk raises _Copy."""
         step_id, src, target, aside = (
             step["id"],
             step["source_path"],
@@ -565,7 +592,12 @@ class Importer:
                 raise _Hold(f"the folder for {target} cannot be made: {exc}", fail=True) from None
             current = self._advance(conn, step_id, "transferring")
         if current == "transferring":
-            outcome = self._move(src, target)
+            outcome = copied
+            if outcome is None:
+                outcome = self._move(src, target, copy=False)
+                if isinstance(outcome, Failed) and outcome.failure is Failure.NEEDS_COPY:
+                    self._check_live(conn, grab, episode_ids, cancelled)
+                    raise _Copy
             if isinstance(outcome, Failed):
                 # A rename a crash cut short of its step: the file is at the target already.
                 vanished = outcome.failure is Failure.SOURCE_VANISHED

@@ -49,6 +49,8 @@ class Failure(StrEnum):
     #: not mounted it would land on the wrong disk.
     TARGET_FOLDER_MISSING = "target_folder_missing"
     IO_ERROR = "io_error"
+    #: The two are on different disks and the caller asked for no copy: nothing was moved.
+    NEEDS_COPY = "needs_copy"
 
 
 @dataclass(frozen=True)
@@ -69,11 +71,17 @@ Outcome = Placed | Failed
 
 
 def transfer(
-    src: str, dest: str, *, keep_source: bool = False, progress: Progress | None = None
+    src: str,
+    dest: str,
+    *,
+    keep_source: bool = False,
+    progress: Progress | None = None,
+    copy: bool = True,
 ) -> Outcome:
     """Move *src* to *dest*, or with *keep_source* hard-link it there, falling back to a
-    checked copy when the two are on different disks. *progress* gets (bytes done, total)
-    while a copy runs."""
+    checked copy when the two are on different disks, or to NEEDS_COPY without *copy*.
+    *progress* gets (bytes done, total) while a copy runs; an exception it raises ends
+    the copy and takes the temp file with it."""
     try:
         source = os.lstat(src)
         if not stat.S_ISREG(source.st_mode):
@@ -90,6 +98,8 @@ def transfer(
         except OSError as exc:
             if not _copy_instead(exc, keep_source):
                 raise
+            if not copy:
+                return Failed(Failure.NEEDS_COPY, src)
             return _copy(src, source, dest, progress)
         _sync_folder(os.path.dirname(dest))
         return Placed("linked" if keep_source else "renamed")
