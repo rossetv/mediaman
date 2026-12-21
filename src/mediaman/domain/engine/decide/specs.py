@@ -167,7 +167,6 @@ def _profile_rejection(
 ) -> str | None:
     series = candidate.parsed.series
     special = series is not None and series.is_special
-    # Nothing stores a runtime yet, so per-minute size limits apply once one is.
     runtime = None
     if ctx.runtime_minutes and not special:
         runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))

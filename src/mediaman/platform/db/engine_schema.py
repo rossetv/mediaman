@@ -22,12 +22,13 @@ import sqlite3
 
 # Raise whenever ENGINE_SCHEMA changes, record the new hash in ENGINE_SCHEMA_HASHES, and
 # write a migration step if an engine may already be switched on or configured.
-ENGINE_SCHEMA_VERSION = 3
+ENGINE_SCHEMA_VERSION = 4
 # The ENGINE_SCHEMA hash (see engine_schema_hash) each version was released with.
 ENGINE_SCHEMA_HASHES = {
     1: "bc396bebb1cfbf885b00af6aa91c41502aae5eb35423578ec10c3170d4325901",
     2: "faac89e1a7a703efaa86f9e0780f33b71650ca7ac7a82f24545e6e7efd851c14",
     3: "1f0249470b3d16a6236c8aca80a7ff5ea2482550f6b5ce9766edd68b0058ca1d",
+    4: "0eb3b5d337bd918757184c266716b835f85208ca44d53e4d04974f2766132f0b",
 }
 # Every table the owner fills through settings, as opposed to engine state (titles,
 # grabs, jobs, scans, blocklist, files). A row in any of them is owner data that a
@@ -126,6 +127,8 @@ CREATE TABLE IF NOT EXISTS engine_series (
     year INTEGER,
     original_language TEXT,
     status TEXT,
+    -- Typical length of an episode in minutes, for per-minute size limits; NULL when unknown.
+    runtime_minutes INTEGER CHECK (runtime_minutes > 0),
     series_type TEXT NOT NULL DEFAULT 'standard' CHECK (series_type IN ('standard', 'anime')),
     numbering_source TEXT NOT NULL DEFAULT 'tmdb',
     plex_library_id TEXT,
@@ -203,7 +206,10 @@ CREATE TABLE IF NOT EXISTS engine_episodes (
     tmdb_episode_id INTEGER,
     tvdb_episode_id INTEGER,
     title TEXT,
+    -- An ISO 8601 time in UTC, or a bare date when the source gives no time of day.
     air_date_utc TEXT,
+    -- This episode's length in minutes when the source gives one, else the series' applies.
+    runtime_minutes INTEGER CHECK (runtime_minutes > 0),
     monitored INTEGER NOT NULL DEFAULT 1
         CHECK (monitored IN (0, 1)),
     file_id INTEGER REFERENCES engine_episode_files(id) ON DELETE SET NULL,
@@ -245,6 +251,7 @@ CREATE TABLE IF NOT EXISTS engine_movies (
     sort_title TEXT,
     year INTEGER,
     original_language TEXT,
+    runtime_minutes INTEGER CHECK (runtime_minutes > 0),
     plex_library_id TEXT,
     root_folder_id INTEGER REFERENCES engine_root_folders(id) ON DELETE SET NULL,
     path TEXT,

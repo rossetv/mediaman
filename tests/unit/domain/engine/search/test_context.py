@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -154,3 +154,39 @@ def test_only_an_episode_release_holding_an_unaired_episode_is_unaired():
     assert not holds_unaired(tv, ep, frozenset({1, 2}))
     assert not holds_unaired(tv, pack, frozenset())
     assert not holds_unaired(movie, SimpleNamespace(season_pack=False, episode_ids=()), frozenset())
+
+
+def test_a_movie_and_a_show_load_their_runtime_into_the_context(conn):
+    profile = _profile(conn, "movie", name="Example Film HD")
+    mid = store.add_movie(conn, tmdb_id=77, title="Example Film", now=ISO, profile_id=profile)
+    store.set_title_runtime(conn, "movie", mid, 118)
+    sid, _ = _show(conn, profile_id=_profile(conn))
+    store.set_title_runtime(conn, "series", sid, 45)
+
+    assert load_context(conn, Unit("movie", mid), NOW).runtime_minutes == 118
+    assert load_context(conn, Unit("tv", sid, 1), NOW).runtime_minutes == 45
+
+
+def test_a_title_with_no_runtime_loads_none(conn):
+    sid, _ = _show(conn, profile_id=_profile(conn))
+    assert load_context(conn, Unit("tv", sid, 1), NOW).runtime_minutes is None
+
+
+def test_an_episode_has_aired_from_its_air_time_not_the_end_of_its_day(conn):
+    sid, ep = _show(conn, profile_id=_profile(conn))
+    later = {ep[1, 1]: NOW + timedelta(minutes=5), ep[1, 2]: NOW - timedelta(minutes=5)}
+    for episode_id, when in later.items():
+        conn.execute(
+            "UPDATE engine_episodes SET air_date_utc = ? WHERE id = ?",
+            (when.astimezone(timezone(timedelta(hours=-5))).isoformat(), episode_id),
+        )
+    conn.execute(
+        "UPDATE engine_episodes SET air_date_utc = ? WHERE id = ?",
+        (NOW.date().isoformat(), ep[2, 1]),
+    )
+    conn.commit()
+
+    aired = aired_ids(conn, Unit("tv", sid, 1), NOW)
+
+    assert ep[1, 2] in aired and ep[1, 1] not in aired
+    assert ep[2, 1] not in aired  # a bare date counts from the end of that day

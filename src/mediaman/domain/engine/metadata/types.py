@@ -33,7 +33,11 @@ class AltTitle:
 
 @dataclass(frozen=True, slots=True)
 class EpisodeInfo:
-    """One episode as a source numbers it. air_date_utc is an ISO 8601 string or None."""
+    """One episode as a source numbers it.
+
+    air_date_utc is an ISO 8601 string or None: a bare date when the source gives no time of
+    day, else a time in UTC. runtime_minutes is the episode's own length, None when unknown.
+    """
 
     season_number: int
     episode_number: int
@@ -45,6 +49,7 @@ class EpisodeInfo:
     scene_season: int | None = None
     scene_episode: int | None = None
     scene_absolute: int | None = None
+    runtime_minutes: int | None = None
 
     def __post_init__(self) -> None:
         # Season 0 holds specials; episode numbers start at 1.
@@ -59,6 +64,7 @@ class EpisodeInfo:
             scene_absolute=self.scene_absolute,
             tmdb_episode_id=self.tmdb_episode_id,
             tvdb_episode_id=self.tvdb_episode_id,
+            runtime_minutes=self.runtime_minutes,
         )
 
 
@@ -86,12 +92,17 @@ class SeriesInfo:
     year: int | None = None
     original_language: str | None = None
     status: str | None = None
+    runtime_minutes: int | None = None
     seasons: tuple[SeasonInfo, ...] = ()
     alt_titles: tuple[AltTitle, ...] = ()
 
     def __post_init__(self) -> None:
         _positive(
-            "SeriesInfo", tmdb_id=self.tmdb_id, tvdb_id=self.tvdb_id, tvmaze_id=self.tvmaze_id
+            "SeriesInfo",
+            tmdb_id=self.tmdb_id,
+            tvdb_id=self.tvdb_id,
+            tvmaze_id=self.tvmaze_id,
+            runtime_minutes=self.runtime_minutes,
         )
         if not self.title.strip():
             raise ValueError("SeriesInfo.title must not be empty")
@@ -112,10 +123,11 @@ class MovieInfo:
     cinema_date: str | None = None
     digital_date: str | None = None
     physical_date: str | None = None
+    runtime_minutes: int | None = None
     alt_titles: tuple[AltTitle, ...] = ()
 
     def __post_init__(self) -> None:
-        _positive("MovieInfo", tmdb_id=self.tmdb_id)
+        _positive("MovieInfo", tmdb_id=self.tmdb_id, runtime_minutes=self.runtime_minutes)
         if not self.title.strip():
             raise ValueError("MovieInfo.title must not be empty")
 

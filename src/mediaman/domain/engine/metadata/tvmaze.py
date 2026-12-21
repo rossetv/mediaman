@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -61,6 +62,7 @@ class TvmazeShow:
     imdb_id: str | None = None
     year: int | None = None
     status: str | None = None
+    runtime_minutes: int | None = None
 
 
 def _positive(value: object) -> int | None:
@@ -70,6 +72,19 @@ def _positive(value: object) -> int | None:
 
 def _text(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _air_time(entry: Mapping[str, Any]) -> str | None:
+    """The airstamp in UTC, else the bare airdate (no time of day is made up for it)."""
+    stamp = _text(entry.get("airstamp"))
+    if stamp is not None:
+        try:
+            parsed = datetime.fromisoformat(stamp)
+        except ValueError:
+            parsed = None
+        if parsed is not None and parsed.tzinfo is not None:
+            return parsed.astimezone(UTC).isoformat()
+    return _text(entry.get("airdate"))
 
 
 def _year(value: object) -> int | None:
@@ -108,6 +123,7 @@ class TvmazeClient:
             imdb_id=_text(externals.get("imdb")),
             year=_year(show.get("premiered")),
             status=_text(show.get("status")),
+            runtime_minutes=_positive(show.get("averageRuntime")) or _positive(show.get("runtime")),
         )
 
     def episodes(self, tvmaze_id: int) -> tuple[SeasonInfo, ...]:
@@ -134,7 +150,8 @@ class TvmazeClient:
                     season_number=season,
                     episode_number=number,
                     title=_text(entry.get("name")),
-                    air_date_utc=_text(entry.get("airstamp")) or _text(entry.get("airdate")),
+                    air_date_utc=_air_time(entry),
+                    runtime_minutes=_positive(entry.get("runtime")),
                 )
             )
         return tuple(SeasonInfo(n, tuple(eps)) for n, eps in sorted(by_season.items()))

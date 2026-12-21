@@ -181,3 +181,24 @@ def test_other_failures_are_typed() -> None:
     client, _ = _client(ValueError("not json"))
     with pytest.raises(TvmazeResponseError):
         client.episodes(77)
+
+
+def test_an_airstamp_is_stored_in_utc_and_a_bare_date_stays_a_date() -> None:
+    listing = [
+        {"season": 1, "number": 1, "airstamp": "2020-01-05T22:30:00-05:00", "runtime": 42},
+        {"season": 1, "number": 2, "airdate": "2020-01-12", "airstamp": "bad", "runtime": None},
+    ]
+    client, _ = _client(listing)
+    first, second = client.episodes(77)[0].episodes
+    assert first.air_date_utc == "2020-01-06T03:30:00+00:00"
+    assert (first.runtime_minutes, second.runtime_minutes) == (42, None)
+    assert second.air_date_utc == "2020-01-12"
+
+
+def test_a_show_has_its_average_runtime_else_its_runtime() -> None:
+    client, _ = _client({**SHOW, "averageRuntime": 47, "runtime": 60})
+    assert client.lookup(tvdb_id=7001).runtime_minutes == 47
+    client, _ = _client({**SHOW, "averageRuntime": None, "runtime": 60})
+    assert client.lookup(tvdb_id=7001).runtime_minutes == 60
+    client, _ = _client(SHOW)
+    assert client.lookup(tvdb_id=7001).runtime_minutes is None

@@ -15,6 +15,7 @@ import posixpath
 import re
 import sqlite3
 from collections.abc import Iterable, Mapping
+from datetime import date
 from typing import Any
 
 from mediaman.domain.engine.state import IMPORT_STEPS, own_transaction
@@ -32,19 +33,19 @@ _SERIES_FIELDS = frozenset(
     {
         "tvdb_id", "imdb_id", "tvmaze_id", "sort_title", "year", "original_language", "status",
         "numbering_source", "plex_library_id", "root_folder_id", "path", "profile_id",
-        "profile_overrides", "monitored", "added_by",
+        "profile_overrides", "monitored", "added_by", "runtime_minutes",
     }
 )  # fmt: skip
 _MOVIE_FIELDS = frozenset(
     {
         "imdb_id", "sort_title", "year", "original_language", "plex_library_id", "root_folder_id",
-        "path", "profile_id", "profile_overrides", "monitored", "added_by",
+        "path", "profile_id", "profile_overrides", "monitored", "added_by", "runtime_minutes",
     }
 )  # fmt: skip
 _EPISODE_FIELDS = frozenset(
     {
         "absolute_number", "scene_season", "scene_episode", "scene_absolute", "tmdb_episode_id",
-        "tvdb_episode_id", "title", "air_date_utc", "monitored",
+        "tvdb_episode_id", "title", "air_date_utc", "runtime_minutes", "monitored",
     }
 )  # fmt: skip
 
@@ -310,6 +311,39 @@ def get_movie(conn: sqlite3.Connection, movie_id: int) -> sqlite3.Row | None:
     return _one(conn, "SELECT * FROM engine_movies WHERE id = ?", movie_id)
 
 
+def set_title_runtime(
+    conn: sqlite3.Connection, kind: str, title_id: int, minutes: int | None
+) -> None:
+    """Store a series' or movie's runtime in minutes; None leaves the stored one."""
+    table = _table(kind)
+    if minutes is not None:
+        with write_transaction(conn):
+            conn.execute(
+                f"UPDATE {table} SET runtime_minutes = ? WHERE id = ?", (minutes, title_id)
+            )
+
+
+def runtime_minutes(
+    conn: sqlite3.Connection, kind: str, title_id: int, episode_id: int | None = None
+) -> int | None:
+    """The runtime in minutes of a grab's title: a movie's, or an episode's own else its
+    series'. *kind* is a grab's ("movie" or "tv") or a title table's ("movie" or "series").
+    None when none is stored."""
+    if kind == "movie":
+        row = _one(conn, "SELECT runtime_minutes FROM engine_movies WHERE id = ?", title_id)
+    else:
+        _check(kind, frozenset({"series", "tv"}), "title kind")
+        row = _one(
+            conn,
+            "SELECT COALESCE(e.runtime_minutes, s.runtime_minutes) AS runtime_minutes"
+            " FROM engine_series s LEFT JOIN engine_episodes e"
+            " ON e.id = ? AND e.series_id = s.id WHERE s.id = ?",
+            episode_id,
+            title_id,
+        )
+    return row["runtime_minutes"] if row else None
+
+
 # --- Files ---------------------------------------------------------------
 
 
@@ -559,7 +593,7 @@ _NUMBER_FIELDS = (
     "scene_episode",
     "scene_absolute",
 )
-_INFO_FIELDS = ("title", "air_date_utc")
+_INFO_FIELDS = ("title", "air_date_utc", "runtime_minutes")
 _ID_FIELDS = ("tvdb_episode_id", "tmdb_episode_id")
 _ID_COLUMNS = ("tmdb_episode_id", "tvdb_episode_id")
 
@@ -625,6 +659,20 @@ def _reissue_key(title: str | None, air_date: str | None) -> tuple[str, str] | N
     name = normalise_alias(title or "")
     day = (air_date or "")[:10]
     return (name, day) if name and day else None
+
+
+def _keeps_air_time(stored: str | None, given: str | None) -> bool:
+    """Whether a stored air time outlives a bare date for about the same day.
+
+    A bare date can only mean the source has no time of day to give, so it must not undo a
+    time another source gave; a date more than a day from the stored time replaces it.
+    """
+    if not stored or not given or len(stored) <= len("YYYY-MM-DD") or len(given.strip()) != 10:
+        return False
+    try:
+        return abs((date.fromisoformat(stored[:10]) - date.fromisoformat(given.strip())).days) <= 1
+    except ValueError:
+        return False
 
 
 def _flag_by_refresh(conn: sqlite3.Connection, reason: str, where: str, *params: Any) -> None:
@@ -729,6 +777,8 @@ def refresh_episodes(
             season, number = ep["season_number"], ep["episode_number"]
             moved = _place(row) != (season, number)
             sets: dict[str, Any] = _given(ep, _INFO_FIELDS)
+            if _keeps_air_time(row["air_date_utc"], sets.get("air_date_utc")):
+                del sets["air_date_utc"]
             # renumbered: the row takes the source's number now; kept: it keeps its own.
             renumbered = kept = False
             if frozen:
