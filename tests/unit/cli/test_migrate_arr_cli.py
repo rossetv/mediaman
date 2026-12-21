@@ -150,7 +150,7 @@ class TestMigrateArrCli:
         self, data_dir, monkeypatch, capsys
     ):
         seen: list = []
-        _adopters(monkeypatch, seen, data={"sonarr_series": [{"id": 1}]})
+        _adopters(monkeypatch, seen, data={"sonarr_series": [{"id": 1, "tvdbId": 70}]})
         _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
 
         migrate_arr.migrate_arr_cli()
