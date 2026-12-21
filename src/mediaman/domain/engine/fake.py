@@ -235,10 +235,10 @@ class FakeEngine:
             self._failures[(key, unit)] = count
             gave_up = gave_up or count == FAILURE_CAP
         # Nothing is grabbed in the place of a season or movie that has given up.
-        stopped = {u for u in units if self._failures.get((key, u), 0) >= FAILURE_CAP}
+        stopped = {u for (k, u), n in self._failures.items() if k == key and n >= FAILURE_CAP}
         picks = [
             r
-            for r in ([] if stopped == units else self._picks(key))
+            for r in ([] if units <= stopped else self._picks(key))
             if not stopped & {_unit(s) for s in self._slots_of(r)}
         ]
         self._emit(EventKind.FAILED, grab, retrying=bool(picks), reason=reason)
