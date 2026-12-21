@@ -1,0 +1,92 @@
+"""With the gate unset the engine does nothing: no thread, no network, no job, no route."""
+
+import importlib
+import pkgutil
+import socket
+import sys
+import threading
+
+import pytest
+
+import mediaman.domain.engine as engine_pkg
+
+_ENGINE = "mediaman.domain.engine"
+_GATE = _ENGINE + ".gate"
+
+
+@pytest.fixture(autouse=True)
+def _gate_unset(monkeypatch):
+    monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _own_engine_modules():
+    """Start with no engine submodule loaded, so earlier tests cannot hide or fake an import."""
+    held = {
+        name: sys.modules.pop(name)
+        for name in list(sys.modules)
+        if name.startswith(_ENGINE + ".") and name != _GATE
+    }
+    yield
+    for name in [n for n in sys.modules if n.startswith(_ENGINE + ".") and n != _GATE]:
+        del sys.modules[name]
+    sys.modules.update(held)
+
+
+def test_importing_every_engine_module_starts_no_thread_and_no_connection(monkeypatch):
+    def _no_network(*_a, **_k):
+        raise AssertionError("the engine touched the network on import")
+
+    monkeypatch.setattr(socket, "create_connection", _no_network)
+    monkeypatch.setattr(socket.socket, "connect", _no_network)
+    before = set(threading.enumerate())
+    for info in pkgutil.walk_packages(engine_pkg.__path__, "mediaman.domain.engine."):
+        importlib.import_module(info.name)
+    assert set(threading.enumerate()) <= before
+
+
+def _engine_extras():
+    return sorted(name for name in sys.modules if name.startswith(_ENGINE + ".") and name != _GATE)
+
+
+def _functions_under_engine(functions):
+    found = []
+    for fn in functions:
+        while hasattr(fn, "func"):  # functools.partial
+            fn = fn.func
+        if getattr(fn, "__module__", "").startswith(_ENGINE):
+            found.append(fn)
+    return found
+
+
+def test_a_started_app_with_the_gate_unset_loads_and_wires_no_engine_code(db_path):
+    from mediaman.bootstrap.scan_jobs import bootstrap_scheduling
+    from mediaman.domain.library.scanner import scheduler as sched
+    from mediaman.main import create_app
+    from mediaman.platform.db import init_db
+
+    class _State:
+        pass
+
+    class _App:
+        state = _State()
+
+    class _Config:
+        secret_key = "0123456789abcdef" * 4
+
+    stub = _App()
+    stub.state.db = init_db(str(db_path))
+    stub.state.canary_ok = True
+
+    app = create_app()
+    try:
+        assert bootstrap_scheduling(stub, _Config()) is True
+        jobs = sched._scheduler.get_jobs()
+    finally:
+        sched.stop_scheduler()
+
+    assert jobs
+    assert _engine_extras() == []
+    endpoints = [getattr(route, "endpoint", None) for route in app.routes]
+    assert _functions_under_engine(e for e in endpoints if e is not None) == []
+    assert _functions_under_engine(job.func for job in jobs) == []

@@ -41,6 +41,7 @@ Invariants
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
 import requests
@@ -82,8 +83,15 @@ def _read_capped(
     max_bytes: int,
     *,
     expected_content_type: str | None = None,
+    total_timeout: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> bytes:
     """Read *response* body up to *max_bytes*, raising if the cap is hit.
+
+    With *total_timeout*, the deadline is checked between chunks: once it has passed,
+    ``requests.ReadTimeout`` is raised when the next chunk arrives. A chunk is up to 64 KiB
+    and ``iter_content`` blocks until it is full or the body ends, so a server that trickles
+    bytes inside one chunk is bounded only by the per-read socket timeout, not by this.
 
     Honours an advertised ``Content-Length`` as a fast-fail before reading
     anything, then streams chunks to catch servers that omit or lie about
@@ -111,8 +119,11 @@ def _read_capped(
             # Malformed header — fall through to streaming enforcement.
             pass
 
+    deadline = None if total_timeout is None else clock() + total_timeout
     buf = bytearray()
     for chunk in response.iter_content(chunk_size=65536):
+        if deadline is not None and clock() > deadline:
+            raise requests.ReadTimeout("response not read within the total deadline")
         if not chunk:
             continue
         # Check *before* extending so the buffer never exceeds the cap even

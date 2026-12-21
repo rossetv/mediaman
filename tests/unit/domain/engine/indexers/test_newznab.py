@@ -1,0 +1,507 @@
+"""Newznab client: caps, search routing, result parsing, errors and NZB fetch."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+import requests
+
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabClient,
+    NewznabConfig,
+    NewznabCredentialsError,
+    NewznabError,
+    NewznabIndexerError,
+    NewznabNotNzbError,
+    NewznabRateLimitedError,
+    NewznabUnsupportedSearchError,
+    SearchKind,
+)
+from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited, _core
+
+FIX = Path(__file__).parent / "fixtures"
+KEY = "sekrit-key-123"
+
+
+def _resp(body: bytes | str) -> MagicMock:
+    r = MagicMock()
+    r.content = body.encode() if isinstance(body, str) else body
+    return r
+
+
+def _fix(name: str) -> bytes:
+    return (FIX / name).read_bytes()
+
+
+def _client(*bodies: bytes | str) -> tuple[NewznabClient, MagicMock]:
+    http = MagicMock()
+    http.get.side_effect = [_resp(b) for b in bodies]
+    cfg = NewznabConfig(
+        base_url="https://indexer.example.invalid", api_key=KEY, name="Example", id=4
+    )
+    return NewznabClient(cfg, http=http), http
+
+
+def _params(http: MagicMock, call: int = -1) -> dict:
+    return http.get.call_args_list[call].kwargs["params"]
+
+
+def test_caps_parse_modes_and_categories() -> None:
+    c, _ = _client(_fix("caps.xml"))
+    caps = c.caps()
+    assert caps.tv_search == frozenset({"q", "season", "ep", "tvdbid", "imdbid"})
+    assert caps.movie_search == frozenset({"q", "imdbid"})
+    assert caps.search == frozenset({"q"})
+    tv = next(cat for cat in caps.categories if cat.id == 5000)
+    assert [s.id for s in tv.subcats] == [5030, 5040]
+
+
+def test_caps_cached_per_client() -> None:
+    c, http = _client(_fix("caps.xml"))
+    c.caps()
+    c.caps()
+    assert http.get.call_count == 1
+
+
+def test_tv_search_uses_only_supported_ids_and_strips_tt() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    items = c.search(
+        SearchKind.TV,
+        ids={"tvdbid": 81189, "imdbid": "tt0903747", "tmdbid": 1, "tvmazeid": 2},
+        season=1,
+        episode=2,
+    )
+    p = _params(http)
+    assert p["t"] == "tvsearch"
+    assert p["tvdbid"] == "81189"
+    assert "tmdbid" not in p and "tvmazeid" not in p
+    assert p["season"] == "1" and p["ep"] == "2"
+    assert "5030" in p["cat"].split(",")
+    assert len(items) == 2
+
+
+def test_imdb_only_is_sent_without_tt_prefix() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.MOVIE, ids={"imdbid": "tt0137523", "tmdbid": 550})
+    p = _params(http)
+    assert p["t"] == "movie"
+    assert p["imdbid"] == "0137523"
+    assert "tmdbid" not in p
+
+
+def test_season_zero_is_sent_as_00() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, season=0)
+    assert _params(http)["season"] == "00"
+
+
+def test_falls_back_to_plain_search_when_mode_unsupported() -> None:
+    c, http = _client(_fix("caps_minimal.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, query="Show", season=1, episode=2)
+    p = _params(http)
+    assert p["t"] == "search"
+    assert p["q"] == "Show S01E02"
+    assert "tvdbid" not in p
+
+
+def test_falls_back_to_q_when_no_usable_id() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.MOVIE, ids={"tmdbid": 550}, query="Fight Club")
+    p = _params(http)
+    assert p["t"] == "movie" and p["q"] == "Fight Club" and "tmdbid" not in p
+
+
+def test_no_id_and_no_query_is_refused() -> None:
+    c, _ = _client(_fix("caps.xml"))
+    with pytest.raises(NewznabUnsupportedSearchError):
+        c.search(SearchKind.MOVIE, ids={"tmdbid": 550})
+
+
+def test_anime_defaults_to_anime_category() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.ANIME, ids={"tvdbid": 1})
+    assert _params(http)["cat"] == "5070"
+
+
+def test_paging_params_are_sent() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, offset=100, limit=50, categories=[5040])
+    p = _params(http)
+    assert (p["offset"], p["limit"], p["cat"]) == ("100", "50", "5040")
+
+
+def test_items_are_parsed() -> None:
+    c, _ = _client(_fix("caps.xml"), _fix("results.xml"))
+    tv, movie = c.search(SearchKind.TV, ids={"tvdbid": 1})
+    assert tv.title == "Show.S01E02.1080p"
+    assert tv.guid == "abc123"
+    assert tv.size == 1500
+    assert tv.pubdate == datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
+    assert tv.indexer_id == 4
+    assert tv.categories == (5000, 5040)
+    assert tv.grabs == 7
+    assert tv.tvdbid == 81189 and tv.imdbid == "0903747"
+    assert tv.attrs["grabs"] == ["7"]
+    assert movie.size == 9000 and movie.tmdbid == 550 and movie.grabs is None
+
+
+def test_rss_has_no_query_and_is_newest_first() -> None:
+    c, http = _client(_fix("results.xml"))
+    items = c.rss()
+    p = _params(http)
+    assert p["t"] == "search" and "q" not in p
+    assert [i.guid for i in items] == ["def456", "abc123"]
+
+
+def test_credentials_error_codes() -> None:
+    err = '<error code="100" description="Incorrect user credentials"/>'
+    c, _ = _client(err)
+    with pytest.raises(NewznabCredentialsError):
+        c.caps()
+
+
+def test_other_error_codes_are_indexer_errors() -> None:
+    c, _ = _client('<error code="500" description="Request limit reached"/>')
+    with pytest.raises(NewznabIndexerError) as e:
+        c.caps()
+    assert not isinstance(e.value, NewznabCredentialsError)
+    assert e.value.code == 500
+
+
+def test_rate_limit_passes_through() -> None:
+    http = MagicMock()
+    http.get.side_effect = SafeHTTPRateLimited(429, "", "https://x.example.invalid/api", 12.0)
+    c = NewznabClient(NewznabConfig("https://x.example.invalid", KEY, "X", 1), http=http)
+    with pytest.raises(SafeHTTPRateLimited) as e:
+        c.caps()
+    assert e.value.retry_after == 12.0
+
+
+def test_api_key_never_in_errors_or_repr() -> None:
+    cfg = NewznabConfig("https://x.example.invalid", KEY, "X", 1)
+    assert KEY not in repr(cfg)
+    c, _ = _client(f'<error code="500" description="bad key {KEY}"/>')
+    with pytest.raises(NewznabIndexerError) as e:
+        c.caps()
+    assert KEY not in str(e.value)
+
+
+def test_malformed_xml_is_indexer_error() -> None:
+    c, _ = _client("<caps><unclosed>")
+    with pytest.raises(NewznabIndexerError):
+        c.caps()
+
+
+def test_xml_entity_bombs_are_refused() -> None:
+    bomb = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><caps>&a;</caps>'
+    c, _ = _client(bomb)
+    with pytest.raises(NewznabIndexerError):
+        c.caps()
+
+
+def test_fetch_nzb_returns_bytes_and_follows_redirects() -> None:
+    nzb = b'<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>'
+    c, http = _client(nzb)
+    assert c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb") == nzb
+    kw = http.get.call_args.kwargs
+    assert kw["follow_redirects"] is True and kw["max_bytes"] == 50 * 1024 * 1024
+
+
+def test_fetch_nzb_refuses_html() -> None:
+    c, _ = _client(b"<html><body>Please log in</body></html>")
+    with pytest.raises(NewznabNotNzbError):
+        c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+
+
+def test_fetch_nzb_surfaces_error_xml() -> None:
+    c, _ = _client('<error code="101" description="Account suspended"/>')
+    with pytest.raises(NewznabCredentialsError):
+        c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+
+
+def _http_failing(exc: Exception) -> NewznabClient:
+    http = MagicMock()
+    http.get.side_effect = exc
+    return NewznabClient(NewznabConfig("https://x.example.invalid", KEY, "X", 1), http=http)
+
+
+def test_fetch_nzb_uses_strict_egress_but_the_configured_host_does_not() -> None:
+    nzb = b"<nzb></nzb>"
+    c, http = _client(_fix("caps.xml"), nzb)
+    c.caps()
+    assert not http.get.call_args.kwargs.get("strict_egress")
+    c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+    assert http.get.call_args.kwargs["strict_egress"] is True
+
+
+def test_every_call_is_a_single_attempt() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"), b"<nzb></nzb>")
+    c.search(SearchKind.TV, ids={"tvdbid": 1})
+    c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+    assert [call.kwargs["retry"] for call in http.get.call_args_list] == [False] * 3
+
+
+def test_http_401_with_error_xml_is_a_credentials_error() -> None:
+    body = '<error code="100" description="Incorrect user credentials"/>'
+    c = _http_failing(SafeHTTPError(401, body, "https://x.example.invalid/api"))
+    with pytest.raises(NewznabCredentialsError):
+        c.caps()
+    with pytest.raises(NewznabCredentialsError):
+        c.fetch_nzb("https://x.example.invalid/getnzb/a.nzb")
+
+
+def test_http_error_without_error_xml_is_an_indexer_error() -> None:
+    c = _http_failing(
+        SafeHTTPError(502, "<html>Bad gateway</html>", "https://x.example.invalid/api")
+    )
+    with pytest.raises(NewznabIndexerError) as e:
+        c.caps()
+    assert not isinstance(e.value, NewznabCredentialsError)
+
+
+def test_http_error_with_other_error_xml_keeps_its_code() -> None:
+    body = '<error code="500" description="Request limit reached"/>'
+    c = _http_failing(SafeHTTPError(503, body, "https://x.example.invalid/api"))
+    with pytest.raises(NewznabIndexerError) as e:
+        c.caps()
+    assert e.value.code == 500
+
+
+def test_an_empty_api_key_does_not_blank_the_description() -> None:
+    http = MagicMock()
+    http.get.side_effect = [_resp('<error code="500" description="Request limit"/>')]
+    cfg = NewznabConfig("https://x.example.invalid", "", "X", 1)
+    with pytest.raises(NewznabIndexerError, match="Request limit"):
+        NewznabClient(cfg, http=http).caps()
+
+
+_NZB = b'<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>'
+_LAN_BASE = "http://10.0.0.5:9117"
+
+
+def _lan_transport(
+    monkeypatch: pytest.MonkeyPatch, routes: dict[str, requests.Response]
+) -> list[str]:
+    """Serve *routes* in place of the network, with the real egress guard; return the hits."""
+    hit: list[str] = []
+
+    def dispatch(caller, method, url, **kwargs):  # type: ignore[no-untyped-def]
+        hit.append(url)
+        return routes[url]
+
+    monkeypatch.setattr(_core, "_dispatch", dispatch)
+    return hit
+
+
+def _wire(body: bytes = b"", *, status: int = 200, location: str | None = None):  # type: ignore[no-untyped-def]
+    r = requests.Response()
+    r.status_code = status
+    if location:
+        r.headers["Location"] = location
+    r.iter_content = lambda chunk_size=65536: iter([body])  # type: ignore[method-assign]
+    r.close = MagicMock()  # type: ignore[method-assign]
+    return r
+
+
+def _lan_client() -> NewznabClient:
+    return NewznabClient(NewznabConfig(_LAN_BASE, KEY, "Home", 7))
+
+
+def test_a_lan_indexer_can_serve_its_own_nzb_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    link = f"{_LAN_BASE}/dl/a.nzb"
+    hit = _lan_transport(monkeypatch, {link: _wire(_NZB)})
+    assert _lan_client().fetch_nzb(link) == _NZB
+    assert hit == [link]
+
+
+@pytest.mark.parametrize("link", ["http://10.0.0.6:9117/dl/a.nzb", "http://10.0.0.5:9999/dl/a.nzb"])
+def test_a_link_to_another_lan_host_or_port_is_refused(
+    monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    hit = _lan_transport(monkeypatch, {link: _wire(_NZB)})
+    with pytest.raises(NewznabIndexerError):
+        _lan_client().fetch_nzb(link)
+    assert hit == []
+
+
+def test_a_redirect_from_the_indexer_to_another_lan_host_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    link = f"{_LAN_BASE}/dl/a.nzb"
+    other = "http://10.0.0.6:9117/steal.nzb"
+    hit = _lan_transport(monkeypatch, {link: _wire(status=302, location=other), other: _wire(_NZB)})
+    with pytest.raises(NewznabIndexerError):
+        _lan_client().fetch_nzb(link)
+    assert hit == [link]
+
+
+def test_a_redirect_within_the_indexers_own_host_is_followed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    link = f"{_LAN_BASE}/dl/a.nzb"
+    final = f"{_LAN_BASE}/files/a.nzb"
+    hit = _lan_transport(
+        monkeypatch, {link: _wire(status=302, location="/files/a.nzb"), final: _wire(_NZB)}
+    )
+    assert _lan_client().fetch_nzb(link) == _NZB
+    assert hit == [link, final]
+
+
+_KEY_LINK = f"{_LAN_BASE}/getnzb/abc.nzb&i=42&r=FAKEKEY123"
+
+
+def _everywhere(exc: BaseException, caplog: pytest.LogCaptureFixture) -> str:
+    """Every place a caller or an operator could read the failure."""
+    return f"{exc!s} {getattr(exc, 'url', '')} {exc!r} {caplog.text}"
+
+
+def test_a_429_on_a_key_in_the_path_link_does_not_carry_the_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _lan_transport(monkeypatch, {_KEY_LINK: _wire(status=429)})
+    with caplog.at_level("DEBUG"), pytest.raises(SafeHTTPRateLimited) as e:
+        _lan_client().fetch_nzb(_KEY_LINK)
+    assert "FAKEKEY123" not in _everywhere(e.value, caplog)
+
+
+def test_a_failed_download_on_a_key_in_the_path_link_does_not_leak_the_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(*a: object, **k: object) -> None:
+        raise requests.ConnectionError(f"Max retries exceeded with url: {_KEY_LINK}")
+
+    monkeypatch.setattr(_core, "_dispatch", refuse)
+    with caplog.at_level("DEBUG"), pytest.raises(NewznabIndexerError) as e:
+        _lan_client().fetch_nzb(_KEY_LINK)
+    assert "FAKEKEY123" not in _everywhere(e.value, caplog)
+
+
+def test_an_item_hit_and_result_do_not_show_the_download_link_in_their_repr() -> None:
+    from mediaman.domain.engine.indexers.search import SearchHit, SearchResult
+
+    c, _ = _client(_fix("caps.xml"), _fix("results.xml"))
+    items = c.search(SearchKind.TV, ids={"tvdbid": 1})
+    link = items[0].link
+    assert link
+    hit = SearchHit(items[0], 4, 25)
+    for obj in (items[0], hit, SearchResult(hits=[hit])):
+        assert link not in repr(obj)
+
+
+def test_a_redirect_from_another_host_to_the_indexers_own_host_stays_strict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = "http://93.184.216.34/x"
+    own = f"{_LAN_BASE}/a.nzb"
+    hit = _lan_transport(monkeypatch, {first: _wire(status=302, location=own), own: _wire(_NZB)})
+    with pytest.raises(NewznabIndexerError):
+        _lan_client().fetch_nzb(first)
+    assert hit == [first]
+
+
+@pytest.mark.parametrize("link", ["http://[::1", "http://10.0.0.5:99999/a.nzb"])
+def test_a_malformed_link_is_a_typed_error(link: str) -> None:
+    with pytest.raises(NewznabError):
+        _lan_client().fetch_nzb(link)
+
+
+def test_a_malformed_redirect_location_is_a_typed_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    link = f"{_LAN_BASE}/dl"
+    _lan_transport(monkeypatch, {link: _wire(status=302, location="http://[::1")})
+    with pytest.raises(NewznabError):
+        _lan_client().fetch_nzb(link)
+
+
+def test_request_limit_reached_is_a_rate_limit_not_a_plain_error() -> None:
+    c, _ = _client('<error code="500" description="Request limit reached"/>')
+    with pytest.raises(NewznabRateLimitedError) as e:
+        c.caps()
+    assert e.value.code == 500
+
+
+def test_a_search_gives_the_http_call_the_timeout_it_was_given() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, timeout=3.0)
+    assert [call.kwargs["timeout"] for call in http.get.call_args_list] == [(3.0, 3.0)] * 2
+
+
+_GUID = "0123456789abcdef0123456789abcdef"
+_PATH_KEY = "fedcba9876543210fedcba9876543210"
+_PROWLARR_LINK = f"{_LAN_BASE}/fetch/{_GUID}/{_PATH_KEY}"
+
+
+def _chain(exc: BaseException | None) -> str:
+    """Every exception reachable through __cause__ and __context__, as text."""
+    seen: list[str] = []
+    while exc is not None and len(seen) < 10:
+        seen.append(f"{exc!s} {exc!r} {getattr(exc, 'url', '')}")
+        exc = exc.__cause__ or exc.__context__
+    return " ".join(seen)
+
+
+def _no_key(exc: BaseException, caplog: pytest.LogCaptureFixture, *keys: str) -> None:
+    text = f"{_chain(exc)} {caplog.text}"
+    for key in keys:
+        assert key not in text
+
+
+def test_a_path_segment_key_is_not_in_a_429(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _lan_transport(monkeypatch, {_PROWLARR_LINK: _wire(status=429)})
+    with caplog.at_level("DEBUG"), pytest.raises(SafeHTTPRateLimited) as e:
+        _lan_client().fetch_nzb(_PROWLARR_LINK)
+    _no_key(e.value, caplog, _PATH_KEY)
+
+
+def test_a_path_segment_key_is_not_in_the_transport_error_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(*a: object, **k: object) -> None:
+        raise requests.ConnectionError(f"Max retries exceeded with url: {_PROWLARR_LINK}")
+
+    monkeypatch.setattr(_core, "_dispatch", refuse)
+    with caplog.at_level("DEBUG"), pytest.raises(NewznabIndexerError) as e:
+        _lan_client().fetch_nzb(_PROWLARR_LINK)
+    assert "transport error" in caplog.text
+    _no_key(e.value, caplog, _PATH_KEY)
+
+
+def test_a_path_segment_key_is_not_in_a_404_or_its_chain(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _lan_transport(monkeypatch, {_PROWLARR_LINK: _wire(b"gone", status=404)})
+    with caplog.at_level("DEBUG"), pytest.raises(NewznabIndexerError) as e:
+        _lan_client().fetch_nzb(_PROWLARR_LINK)
+    assert e.value.__cause__ is None and e.value.__context__ is None
+    _no_key(e.value, caplog, _PATH_KEY)
+
+
+def test_the_configured_key_is_redacted_wherever_it_sits_in_the_link(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Not hex, not after a known segment: only knowing the key can hide it.
+    link = f"{_LAN_BASE}/dl/{KEY}.nzb"
+    _lan_transport(monkeypatch, {link: _wire(status=429)})
+    with caplog.at_level("DEBUG"), pytest.raises(SafeHTTPRateLimited) as e:
+        _lan_client().fetch_nzb(link)
+    _no_key(e.value, caplog, KEY)
+
+
+def test_a_percent_encoded_key_tail_is_not_leaked(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    link = f"{_LAN_BASE}/getnzb/abc.nzb%26i=1%26r=FAKEKEY123"
+    _lan_transport(monkeypatch, {link: _wire(status=429)})
+    with caplog.at_level("DEBUG"), pytest.raises(SafeHTTPRateLimited) as e:
+        _lan_client().fetch_nzb(link)
+    _no_key(e.value, caplog, "FAKEKEY123")
+
+
+def test_a_search_gives_the_http_call_a_total_read_deadline() -> None:
+    c, http = _client(_fix("caps.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, timeout=3.0)
+    assert [call.kwargs["total_timeout"] for call in http.get.call_args_list] == [3.0] * 2

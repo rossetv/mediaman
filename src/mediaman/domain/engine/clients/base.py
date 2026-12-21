@@ -1,0 +1,107 @@
+"""What the engine needs from a download client, and the jobs it reads back."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Protocol
+
+
+class DownloadClientError(Exception):
+    """The client could not be reached, answered badly, or refused a request."""
+
+
+class DownloadNoAnswerError(DownloadClientError):
+    """The request may have reached the client but no usable answer came back (a read
+    timeout, a dropped connection, a proxy's 502 or 504). An add may have succeeded: check
+    the queue for the tracking id before trying again. Only a failure known to come before
+    anything was sent (a refused or timed-out connect, an egress refusal, a rejected login)
+    is a plain DownloadClientError."""
+
+
+class DownloadRefusedError(DownloadClientError):
+    """The client was reachable but would not take the download."""
+
+
+class JobStatus(StrEnum):
+    QUEUED = "queued"
+    DOWNLOADING = "downloading"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    WARNING = "warning"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class DownloadJob:
+    """One download as the client reports it, in its queue or its history."""
+
+    client_id: str
+    #: The id given at add time, read back so a job maps to the request that made it.
+    #: None for a job someone else added.
+    tracking_id: str | None
+    name: str
+    status: JobStatus
+    category: str
+    total_bytes: int
+    remaining_bytes: int
+    in_history: bool
+    #: Where the client left the files, as the client sees the path. History only.
+    output_path: str | None = None
+    #: Why a job failed or warned. Empty when it did not.
+    message: str = ""
+    #: A warning caused by our side (a full disk), not by the release, so the release
+    #: must not be blamed or blocklisted for it.
+    our_fault: bool = False
+
+    @property
+    def progress(self) -> float:
+        """Fraction done, 0.0 to 1.0."""
+        if self.total_bytes <= 0:
+            return 1.0 if self.in_history else 0.0
+        done = self.total_bytes - self.remaining_bytes
+        return min(max(done / self.total_bytes, 0.0), 1.0)
+
+
+@dataclass(frozen=True)
+class ClientCategory:
+    name: str
+    #: The client's output folder for the category, as the client sees it.
+    dest_dir: str
+
+
+class DownloadClient(Protocol):
+    def add_nzb(
+        self, content: bytes, name: str, category: str, priority: int, tracking_id: str
+    ) -> str:
+        """Hand an NZB to the client; return its job id. Raises DownloadRefusedError.
+
+        Raises DownloadNoAnswerError for any failure that is not known to have come before
+        anything was sent; the caller must never blindly retry an add, but look for
+        *tracking_id* in the queue and history first. A plain DownloadClientError means
+        nothing was sent: the connection was refused or timed out, egress was refused, or
+        the login was rejected.
+        """
+        ...
+
+    def queue(self) -> list[DownloadJob]: ...
+
+    def history(self) -> list[DownloadJob]: ...
+
+    def remove(self, job: DownloadJob) -> None:
+        """Delete the job from the client's queue or history.
+
+        Files on disk are the caller's job: the client does not promise to delete them.
+        """
+        ...
+
+    def version(self) -> str: ...
+
+    def categories(self) -> list[ClientCategory]: ...
+
+    def keep_history_days(self) -> int: ...
+
+    def test(self, category: str | None = None) -> None:
+        """Raise DownloadClientError when the client cannot be used, or does not have the
+        given category."""
+        ...

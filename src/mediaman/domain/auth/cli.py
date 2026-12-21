@@ -14,6 +14,7 @@ from mediaman.domain.auth.password_hash import ROLES, UserExistsError, account_n
 from mediaman.domain.auth.password_policy import password_issues
 from mediaman.platform.db import init_db
 from mediaman.platform.db.connection import SchemaTooOldError
+from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 
 
 def _prompt_username() -> str:
@@ -136,7 +137,7 @@ def _open_db() -> sqlite3.Connection:
     data_dir = _preflight_data_dir(config)
     try:
         return init_db(str(data_dir / "mediaman.db"))
-    except SchemaTooOldError as exc:
+    except (SchemaTooOldError, EngineSchemaChangedError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
 

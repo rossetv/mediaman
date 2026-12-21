@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mediaman.domain.acquisition import _sonarr_methods, _transport
+from mediaman.domain.acquisition import _sonarr_methods
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.spec import SONARR_SPEC
 from mediaman.domain.auth.password_hash import create_user, set_user_email
@@ -24,6 +24,7 @@ from mediaman.domain.media_actions import seasons as _seasons
 from mediaman.domain.media_actions.seasons import REQUEST_SECONDS, add_to_tracked_show
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
+from mediaman.shared import deadline
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.history import _build_item
 from mediaman.web.routes.recommended import api as recommended_api
@@ -722,7 +723,7 @@ def test_a_season_sonarr_gives_in_a_shape_that_cannot_be_read_fails_and_the_othe
 
 def test_a_slow_sonarr_ends_the_request_in_time(conn, fake_http, fake_response, monkeypatch):
     clock = count(0.0, 2.0)
-    for module in (_sonarr_methods, _transport):
+    for module in (_sonarr_methods, deadline):
         monkeypatch.setattr(module, "monotonic", lambda: next(clock))
     create_user(conn, "boss", "password123", enforce_policy=False)
     series = {

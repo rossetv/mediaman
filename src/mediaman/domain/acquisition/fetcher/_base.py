@@ -17,6 +17,7 @@ import requests
 
 from mediaman.domain.acquisition import ArrError
 from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.media_ids import is_film_id as is_film_id
 
 logger = logging.getLogger(__name__)
 
@@ -273,12 +274,6 @@ def film_id(title: str, tmdb_id: int) -> str:
     """The dl_id of a film, which another of the same title does not share, and which stays
     with it when it is removed from Radarr and added again."""
     return f"radarr:{title}#{tmdb_id}"
-
-
-def is_film_id(dl_id: str, title: str) -> bool:
-    """Whether *dl_id* is a ``film_id`` of *title*."""
-    number = dl_id.removeprefix(f"radarr:{title}#")
-    return number != dl_id and number.isdecimal()
 
 
 def film_tmdb_id(dl_id: str, title: str) -> int | None:

@@ -46,13 +46,14 @@ import email.utils
 import logging
 import math
 import random
+import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import requests
 
@@ -105,13 +106,16 @@ def failures_expected(when: Callable[[], bool]) -> Iterator[None]:
         _expected.when = before
 
 
-def _retry_after_seconds(value: str | None) -> float | None:
+def _retry_after_seconds(
+    value: str | None, cap: float | None = _RETRY_AFTER_MAX_SECONDS
+) -> float | None:
     """Parse a ``Retry-After`` header value into a delay in seconds.
 
     Accepts both the integer-seconds form (``"30"``) and the HTTP-date form
     (RFC 7231 §7.1.1.1).  Returns the delay capped to
-    ``_RETRY_AFTER_MAX_SECONDS``.  Returns ``None`` for missing or
-    unparseable values, including ``nan``; ``inf`` is capped like any large value.
+    *cap* (``_RETRY_AFTER_MAX_SECONDS`` by default).  With ``cap=None`` nothing is capped,
+    so ``inf`` comes back as ``inf``: the caller must bound it.  Returns ``None`` for
+    missing or unparseable values, including ``nan``.
     """
     if not value:
         return None
@@ -125,7 +129,7 @@ def _retry_after_seconds(value: str | None) -> float | None:
             return None
         if seconds < 0:
             return 0.0
-        return min(seconds, _RETRY_AFTER_MAX_SECONDS)
+        return seconds if cap is None else min(seconds, cap)
     except (TypeError, ValueError):
         pass  # not a delta-seconds value — fall through to the HTTP-date form
     # HTTP-date form.
@@ -140,7 +144,7 @@ def _retry_after_seconds(value: str | None) -> float | None:
     delta = (target - now).total_seconds()
     if delta <= 0:
         return 0.0
-    return min(delta, _RETRY_AFTER_MAX_SECONDS)
+    return delta if cap is None else min(delta, cap)
 
 
 def _snippet(body: bytes) -> str:
@@ -149,17 +153,40 @@ def _snippet(body: bytes) -> str:
     return body[:_BODY_SNIPPET_BYTES].decode("utf-8", errors="replace")
 
 
-def _safe_path(url: str) -> str:
-    """Return ``host/path`` of *url* for log messages, never the query string.
+# A path segment long enough to be a token or a hash (Prowlarr links are
+# ``/fetch/<32 hex>/<32 hex key>``) is never worth logging.
+_TOKEN_SEGMENT = re.compile(r"[0-9A-Za-z]{32,}")
 
-    Query strings on outbound URLs often contain API keys — never log them.
+
+def redact_secrets(text: str, secrets: Iterable[str]) -> str:
+    """Return *text* with each of *secrets*, plain or percent-encoded, replaced by ``***``."""
+    for secret in secrets:
+        if not secret:
+            continue
+        for form in {secret, quote(secret), quote(secret, safe="")}:
+            text = text.replace(form, "***")
+    return text
+
+
+def _safe_path(url: str, secrets: Iterable[str] = ()) -> str:
+    """Return ``host/path`` of *url* for log messages and errors, never a credential.
+
+    Query strings on outbound URLs often contain API keys. So do Newznab download links,
+    which put the key in the path after an ``&`` (``/getnzb/<guid>.nzb&i=1&r=<key>``), with
+    no ``?``, and Prowlarr links, which make it a path segment. The path is percent-decoded,
+    cut at the first ``&``, ``;`` or ``?``, and every long token-like segment is blanked.
+    Each of *secrets* is also redacted from the decoded path, since decoding can spell out a
+    key that was only partly (or lowercase) percent-encoded in the URL.
     """
     try:
         parsed = urlparse(url)
-        host = parsed.hostname or "?"
-        return f"{host}{parsed.path or '/'}"
     except ValueError:
         return "?"
+    path = re.split(r"[&;?]", unquote(parsed.path), maxsplit=1)[0]
+    path = "/".join(
+        "***" if _TOKEN_SEGMENT.fullmatch(segment) else segment for segment in path.split("/")
+    )
+    return redact_secrets(f"{parsed.hostname or '?'}{path or '/'}", secrets)
 
 
 def _compute_delay(
@@ -214,6 +241,7 @@ def _handle_transport_error(
     retry_transport_error: Callable[[Exception], bool] | None,
     make_error: Callable[..., Exception],
     state: _LoopState,
+    secrets: Iterable[str] = (),
 ) -> None:
     """Handle a transport-layer exception raised by ``dispatch_fn``.
 
@@ -228,7 +256,7 @@ def _handle_transport_error(
         logging.DEBUG if expected is not None and expected() else logging.WARNING,
         "HTTP %s %s transport error: %s — %s",
         method,
-        _safe_path(url),
+        _safe_path(url, secrets),
         type(exc).__name__,
         "retrying" if retry else f"giving up on attempt {attempt + 1}",
     )
@@ -253,6 +281,7 @@ def _handle_retryable_status(
     attempts: int,
     jitter_strategy: Literal["fixed", "full"],
     state: _LoopState,
+    secrets: Iterable[str] = (),
 ) -> None:
     """Handle a retryable status code (429/5xx) when more attempts remain.
 
@@ -267,7 +296,7 @@ def _handle_retryable_status(
     logger.warning(
         "HTTP %s %s returned %s — retrying",
         method,
-        _safe_path(url),
+        _safe_path(url, secrets),
         response.status_code,
     )
     response.close()
@@ -317,6 +346,7 @@ def dispatch_loop(
     jitter_strategy: Literal["fixed", "full"] = "fixed",
     retryable_statuses: frozenset[int] | None = None,
     retry_transport_error: Callable[[Exception], bool] | None = None,
+    secrets: Iterable[str] = (),
 ) -> requests.Response:
     """Issue an HTTP request with transient-failure retry and backoff.
 
@@ -382,6 +412,7 @@ def dispatch_loop(
                 retry_transport_error=retry_transport_error,
                 make_error=make_error,
                 state=state,
+                secrets=secrets,
             )
             continue
 
@@ -413,6 +444,7 @@ def dispatch_loop(
                 retry_transport_error=retry_transport_error,
                 make_error=make_error,
                 state=state,
+                secrets=secrets,
             )
             continue
         except UnicodeDecodeError as exc:
@@ -451,19 +483,23 @@ def dispatch_loop(
                 attempts=attempts,
                 jitter_strategy=jitter_strategy,
                 state=state,
+                secrets=secrets,
             )
             continue
 
         if attempt:
             if 200 <= response.status_code < 300:
                 logger.info(
-                    "HTTP %s %s succeeded on attempt %d", method, _safe_path(url), attempt + 1
+                    "HTTP %s %s succeeded on attempt %d",
+                    method,
+                    _safe_path(url, secrets),
+                    attempt + 1,
                 )
             else:
                 logger.warning(
                     "HTTP %s %s returned %s on attempt %d — giving up",
                     method,
-                    _safe_path(url),
+                    _safe_path(url, secrets),
                     response.status_code,
                     attempt + 1,
                 )

@@ -55,4 +55,4 @@ Open `http://<host>:8282`, type the code, and make the admin account there. The 
 
 To ask Claude to find, request and play from your library, see [Use mediaman from Claude](docs/claude.md).
 
-mediaman is under the [MIT licence](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).
+mediaman is GPL-3.0-or-later under [LICENSE](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).

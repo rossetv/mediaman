@@ -9,17 +9,19 @@ shared by ``unmonitor_season`` and ``unmonitor_movie``.
 from __future__ import annotations
 
 import logging
-import math
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
-from time import monotonic, sleep
+from collections.abc import Callable, Mapping
+from time import sleep
 from typing import Any, cast
 
 import requests
 
 from mediaman.domain.acquisition import _library_hold
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
+from mediaman.shared.deadline import _deadline as _deadline
+from mediaman.shared.deadline import _due as _due
+from mediaman.shared.deadline import _time_left as _time_left
+from mediaman.shared.deadline import answer_within as answer_within
+from mediaman.shared.deadline import time_left as time_left
 
 logger = logging.getLogger(__name__)
 
@@ -45,47 +47,6 @@ _RETRY_PAUSE_SECONDS = 0.5
 
 _READ_AGAIN_AFTER = (0.5, 1.0)
 _READ_AGAIN_ON = (0, 429, 502, 503, 504)
-
-#: When every Radarr and Sonarr call made here must have ended by; None for no such time.
-_deadline: ContextVar[float | None] = ContextVar("arr_deadline", default=None)
-
-
-@contextmanager
-def _due(deadline: float) -> Iterator[None]:
-    token = _deadline.set(deadline)
-    try:
-        yield
-    finally:
-        _deadline.reset(token)
-
-
-#: How long a page waits for Radarr and Sonarr in all before it answers without them.
-PAGE_SECONDS = 4.0
-
-
-@contextmanager
-def answer_within(seconds: float | None = None) -> Iterator[None]:
-    """*seconds*, by default ``PAGE_SECONDS``, for every Radarr and Sonarr call made here inside,
-    for somebody who waits for them: one begun later gets no answer, and none is tried again
-    past it. A thread started inside keeps the usual times unless it is given this context.
-
-    Also a decorator, timing each call of the function from its start.
-    """
-    deadline = monotonic() + (PAGE_SECONDS if seconds is None else seconds)
-    outer = _deadline.get()
-    with _due(deadline if outer is None else min(outer, deadline)):
-        yield
-
-
-def _time_left() -> float:
-    deadline = _deadline.get()
-    return math.inf if deadline is None else deadline - monotonic()
-
-
-def time_left() -> float | None:
-    """The seconds left of the time set by ``answer_within``, or None where none is set."""
-    deadline = _deadline.get()
-    return None if deadline is None else max(0.0, deadline - monotonic())
 
 
 class _TimedHttp:

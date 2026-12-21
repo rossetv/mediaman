@@ -8,6 +8,7 @@ module.
 
 from __future__ import annotations
 
+import logging
 import socket
 import threading
 from unittest.mock import MagicMock
@@ -26,6 +27,7 @@ from mediaman.platform.http import (
 from mediaman.platform.http import (
     dns_pinning as _dns_pinning,  # rationale: submodule object needed to monkeypatch getaddrinfo hook; not re-exported from infra top-level
 )
+from mediaman.platform.http.client import SafeHTTPRateLimited
 from mediaman.platform.http.client import (
     _core as http_core,  # rationale: the client reads its transport and SSRF guard from here, so tests patch them here
 )
@@ -526,6 +528,10 @@ class TestBufferedBodyReattached:
 
 
 class TestSafeHTTPErrorShape:
+    @pytest.fixture(autouse=True)
+    def _guard_allows(self, monkeypatch):
+        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+
     def test_carries_status_body_url(self, monkeypatch):
         monkeypatch.setattr(
             http_core,
@@ -563,6 +569,68 @@ class TestSafeHTTPErrorShape:
         # Host and path are preserved for debugging.
         assert exc.url == "example.com/api"
 
+    @pytest.mark.parametrize("status", [401, 429])
+    def test_a_key_in_the_path_after_an_ampersand_never_reaches_the_error(
+        self, monkeypatch, status
+    ):
+        """Newznab download links carry the key as ``/getnzb/<guid>.nzb&i=1&r=<key>``,
+        with no ``?``, so dropping the query alone leaves it in the path."""
+        monkeypatch.setattr(
+            http_core, "_dispatch", lambda *a, **kw: _response(status=status, body=b"no")
+        )
+        with pytest.raises(SafeHTTPError) as excinfo:
+            SafeHTTPClient().get(
+                "http://indexer.example/getnzb/abc.nzb&i=42&r=FAKEKEY123", retry=False
+            )
+        exc = excinfo.value
+        assert "FAKEKEY123" not in str(exc)
+        assert "FAKEKEY123" not in exc.url
+        assert exc.url == "indexer.example/getnzb/abc.nzb"
+
+    def test_a_key_after_a_semicolon_in_the_path_is_dropped_too(self, monkeypatch):
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: _response(status=500))
+        with pytest.raises(SafeHTTPError) as excinfo:
+            SafeHTTPClient().get("http://indexer.example/get;r=FAKEKEY123/abc.nzb", retry=False)
+        assert "FAKEKEY123" not in str(excinfo.value)
+
+    def test_a_transport_failure_does_not_log_a_key_in_the_path(self, monkeypatch, caplog):
+        def boom(*a, **kw):
+            raise requests.ConnectionError("refused")
+
+        monkeypatch.setattr(http_core, "_dispatch", boom)
+        with caplog.at_level(logging.DEBUG), pytest.raises(SafeHTTPError):
+            SafeHTTPClient().get(
+                "http://indexer.example/getnzb/a.nzb&i=1&r=FAKEKEY123", retry=False
+            )
+        assert caplog.records
+        assert "FAKEKEY123" not in caplog.text
+
+    def test_a_retried_429_does_not_log_a_key_in_the_path(self, monkeypatch, caplog):
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: _response(status=429))
+        monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
+        with caplog.at_level(logging.DEBUG), pytest.raises(SafeHTTPRateLimited):
+            SafeHTTPClient().get("http://indexer.example/getnzb/a.nzb&i=1&r=FAKEKEY123")
+        assert "retrying" in caplog.text
+        assert "FAKEKEY123" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("key", "encoded"),
+        [("abcd1234", "ab%63d1234"), ("a+b-key9", "a%2bb-key9")],
+        ids=["partly-encoded", "lowercase-escape"],
+    )
+    def test_a_key_that_only_decodes_to_the_secret_stays_out_of_the_429_and_its_log(
+        self, monkeypatch, caplog, key, encoded
+    ):
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: _response(status=429))
+        monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda u, **k: (True, None, None)
+        )
+        with caplog.at_level(logging.DEBUG), pytest.raises(SafeHTTPRateLimited) as e:
+            SafeHTTPClient().get(f"http://indexer.example/dl/{encoded}.nzb", redact=[key])
+        assert "retrying" in caplog.text
+        assert key not in f"{e.value!s} {e.value.url} {caplog.text}"
+
     def test_body_snippet_truncated(self, monkeypatch):
         big = b"A" * (_BODY_SNIPPET_BYTES * 3)
         monkeypatch.setattr(
@@ -573,6 +641,17 @@ class TestSafeHTTPErrorShape:
         with pytest.raises(SafeHTTPError) as excinfo:
             SafeHTTPClient().get("http://example.com/")
         assert len(excinfo.value.body_snippet) <= _BODY_SNIPPET_BYTES
+
+
+class TestScrubUrls:
+    def test_text_quoting_a_url_loses_its_query_and_path_key(self):
+        text = (
+            "bad header on http://indexer.example/api?apikey=FAKEKEY123&t=caps and "
+            "http://indexer.example/getnzb/a.nzb&i=1&r=FAKEKEY123 then r=FAKEKEY123 api_key=FAKEKEY123"
+        )
+        out = http_client.scrub_urls(text)
+        assert "FAKEKEY123" not in out
+        assert "indexer.example/api" in out and "indexer.example/getnzb/a.nzb" in out
 
 
 class TestDNSPinning:
@@ -915,3 +994,304 @@ class TestServerSentEvents:
             SafeHTTPClient().post("http://example.com/", on_event=heard.append)
         assert heard == []
         resp.close.assert_called()
+
+
+def _redirect(location: str, status: int = 302):
+    return _response(status=status, headers={"Location": location})
+
+
+def _serve(monkeypatch, routes: dict) -> list:
+    """Serve *routes* (url -> response) from the patched transport; return the urls hit."""
+    hit: list = []
+
+    def fake_dispatch(caller, method, url, **kwargs):
+        hit.append((url, kwargs.get("headers"), kwargs.get("auth")))
+        return routes[url]
+
+    monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
+    monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+    monkeypatch.setattr(http_client.time, "sleep", lambda *_a: None)
+    return hit
+
+
+class TestFollowRedirects:
+    def test_off_by_default_a_redirect_is_an_error(self, monkeypatch):
+        hit = _serve(
+            monkeypatch, {"http://a.example.invalid/": _redirect("http://b.example.invalid/")}
+        )
+        with pytest.raises(SafeHTTPError) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/")
+        assert excinfo.value.status_code == 302
+        assert len(hit) == 1
+
+    def test_follows_relative_and_absolute_locations(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {
+                "https://a.example.invalid/x/y": _redirect("/z"),
+                "https://a.example.invalid/z": _redirect("https://b.example.invalid/end", 307),
+                "https://b.example.invalid/end": _response(body=b"ok"),
+            },
+        )
+        resp = SafeHTTPClient().get("https://a.example.invalid/x/y", follow_redirects=True)
+        assert resp.status_code == 200
+        assert [h[0] for h in hit][-1] == "https://b.example.invalid/end"
+
+    def test_fourth_redirect_is_refused(self, monkeypatch):
+        routes = {f"http://a.example.invalid/{i}": _redirect(f"/{i + 1}") for i in range(6)}
+        hit = _serve(monkeypatch, routes)
+        with pytest.raises(SafeHTTPError, match="too many redirects"):
+            SafeHTTPClient().get("http://a.example.invalid/0", follow_redirects=True)
+        assert len(hit) == 4
+
+    def test_three_redirects_are_followed(self, monkeypatch):
+        routes = {f"http://a.example.invalid/{i}": _redirect(f"/{i + 1}") for i in range(3)}
+        routes["http://a.example.invalid/3"] = _response(body=b"ok")
+        _serve(monkeypatch, routes)
+        assert SafeHTTPClient().get("http://a.example.invalid/0", follow_redirects=True)
+
+    def test_redirect_target_failing_the_ssrf_guard_is_refused(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {"http://a.example.invalid/": _redirect("http://169.254.169.254/latest")},
+        )
+        monkeypatch.setattr(
+            http_core,
+            "resolve_safe_outbound_url",
+            lambda url: (not url.startswith("http://169.254."), None, None),
+        )
+        with pytest.raises(SafeHTTPError, match="refused by SSRF guard"):
+            SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
+        assert len(hit) == 1
+
+    def test_https_to_http_downgrade_is_refused(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {"https://a.example.invalid/": _redirect("http://a.example.invalid/")},
+        )
+        with pytest.raises(SafeHTTPError, match="downgraded"):
+            SafeHTTPClient().get("https://a.example.invalid/", follow_redirects=True)
+        assert len(hit) == 1
+
+    def test_non_http_scheme_is_refused(self, monkeypatch):
+        _serve(monkeypatch, {"http://a.example.invalid/": _redirect("file:///etc/passwd")})
+        with pytest.raises(SafeHTTPError):
+            SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
+
+    def test_credentials_do_not_follow_a_redirect_to_another_host(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {
+                "http://a.example.invalid/": _redirect("/next"),
+                "http://a.example.invalid/next": _redirect("http://b.example.invalid/"),
+                "http://b.example.invalid/": _response(body=b"ok"),
+            },
+        )
+        SafeHTTPClient().get(
+            "http://a.example.invalid/",
+            headers={"X-Api-Key": "k"},
+            auth=("u", "p"),
+            follow_redirects=True,
+        )
+        assert hit[1][1:] == ({"X-Api-Key": "k"}, ("u", "p"))
+        assert hit[2][1:] == (None, None)
+
+    def test_query_params_are_not_carried_to_a_redirect_hop(self, monkeypatch):
+        seen: list = []
+
+        def fake_dispatch(caller, method, url, **kwargs):
+            seen.append((url, kwargs.get("params")))
+            if url == "http://a.example.invalid/":
+                return _redirect("http://b.example.invalid/next")
+            return _response(body=b"ok")
+
+        monkeypatch.setattr(http_core, "_dispatch", fake_dispatch)
+        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+        SafeHTTPClient().get(
+            "http://a.example.invalid/", params={"apikey": "secret"}, follow_redirects=True
+        )
+        assert seen[0][1] == {"apikey": "secret"}
+        assert seen[1] == ("http://b.example.invalid/next", None)
+
+    def test_a_downgrade_is_judged_against_the_previous_hop(self, monkeypatch):
+        hit = _serve(
+            monkeypatch,
+            {
+                "http://a.example.invalid/": _redirect("https://a.example.invalid/s"),
+                "https://a.example.invalid/s": _redirect("http://a.example.invalid/back"),
+            },
+        )
+        with pytest.raises(SafeHTTPError, match="downgraded"):
+            SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
+        assert len(hit) == 2
+
+    def test_a_malformed_redirect_location_is_a_typed_error(self, monkeypatch):
+        hit = _serve(monkeypatch, {"http://a.example.invalid/": _redirect("http://[::1")})
+        with pytest.raises(SafeHTTPError, match="malformed"):
+            SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True)
+        assert len(hit) == 1
+
+    def test_a_malformed_first_url_is_a_typed_error(self, monkeypatch):
+        hit = _serve(monkeypatch, {})
+        with pytest.raises(SafeHTTPError, match="malformed"):
+            SafeHTTPClient().get("http://[::1", follow_redirects=True)
+        assert hit == []
+
+    def test_strict_egress_applies_to_the_first_url_and_every_hop(self, monkeypatch):
+        modes: list = []
+
+        def guard(url, **kwargs):
+            modes.append((url, kwargs.get("strict_egress")))
+            return True, None, None
+
+        _serve(
+            monkeypatch,
+            {
+                "http://a.example.invalid/": _redirect("http://b.example.invalid/"),
+                "http://b.example.invalid/": _response(body=b"ok"),
+            },
+        )
+        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", guard)
+        SafeHTTPClient().get("http://a.example.invalid/", follow_redirects=True, strict_egress=True)
+        assert modes == [
+            ("http://a.example.invalid/", True),
+            ("http://b.example.invalid/", True),
+        ]
+
+    def test_strict_egress_refuses_loopback_and_lan_but_default_mode_does_not(self, monkeypatch):
+        hit = _serve(monkeypatch, {})
+        monkeypatch.undo()
+        served: list = []
+        monkeypatch.setattr(
+            http_core,
+            "_dispatch",
+            lambda caller, method, url, **kw: served.append(url) or _response(body=b"ok"),
+        )
+        for url in ("http://127.0.0.1/x", "http://[::1]/x", "http://192.168.1.5/x"):
+            with pytest.raises(SafeHTTPError, match="refused by SSRF guard"):
+                SafeHTTPClient().get(url, strict_egress=True)
+        assert served == []
+        assert hit == []
+        SafeHTTPClient().get("http://192.168.1.5/x")
+        assert served == ["http://192.168.1.5/x"]
+
+
+class TestRateLimited:
+    def test_429_raises_typed_error_with_retry_after_seconds(self, monkeypatch):
+        _serve(
+            monkeypatch,
+            {"http://a.example.invalid/": _response(status=429, headers={"Retry-After": "7"})},
+        )
+        with pytest.raises(SafeHTTPRateLimited) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/", retry=False)
+        assert excinfo.value.retry_after == 7.0
+        assert isinstance(excinfo.value, SafeHTTPError)
+        assert excinfo.value.status_code == 429
+
+    def test_retry_after_http_date_is_parsed(self, monkeypatch):
+        from datetime import timedelta
+        from email.utils import format_datetime
+
+        from mediaman.shared.time import now_utc
+
+        when = format_datetime(now_utc() + timedelta(seconds=30), usegmt=True)
+        _serve(
+            monkeypatch,
+            {"http://a.example.invalid/": _response(status=429, headers={"Retry-After": when})},
+        )
+        with pytest.raises(SafeHTTPRateLimited) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/", retry=False)
+        assert 25 < excinfo.value.retry_after <= 30
+
+    def test_retry_after_carries_the_servers_value_uncapped(self, monkeypatch):
+        _serve(
+            monkeypatch,
+            {"http://a.example.invalid/": _response(status=429, headers={"Retry-After": "7200"})},
+        )
+        with pytest.raises(SafeHTTPRateLimited) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/", retry=False)
+        assert excinfo.value.retry_after == 7200.0
+
+    def test_the_retry_sleep_is_still_capped(self, monkeypatch):
+        slept: list = []
+        answers = iter(
+            [_response(status=429, headers={"Retry-After": "7200"}), _response(body=b"{}")]
+        )
+        _serve(monkeypatch, {})
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: next(answers))
+        monkeypatch.setattr(http_client.time, "sleep", slept.append)
+        SafeHTTPClient().get("http://a.example.invalid/")
+        assert slept and max(slept) <= 60
+
+    def test_missing_retry_after_is_none(self, monkeypatch):
+        _serve(monkeypatch, {"http://a.example.invalid/": _response(status=429)})
+        with pytest.raises(SafeHTTPRateLimited) as excinfo:
+            SafeHTTPClient().get("http://a.example.invalid/", retry=False)
+        assert excinfo.value.retry_after is None
+
+    def test_default_get_still_retries_a_429_then_succeeds(self, monkeypatch):
+        answers = iter([_response(status=429, headers={"Retry-After": "1"}), _response(body=b"{}")])
+        _serve(monkeypatch, {})
+        monkeypatch.setattr(http_core, "_dispatch", lambda *a, **kw: next(answers))
+        assert SafeHTTPClient().get("http://a.example.invalid/").status_code == 200
+
+    def test_max_bytes_overrides_the_default_for_one_call(self, monkeypatch):
+        _serve(monkeypatch, {"http://a.example.invalid/": _response(body=b"x" * 100)})
+        client = SafeHTTPClient(default_max_bytes=10)
+        with pytest.raises(SafeHTTPError):
+            client.get("http://a.example.invalid/")
+        assert client.get("http://a.example.invalid/", max_bytes=1000)
+
+
+class TestTotalReadDeadline:
+    def test_a_server_dripping_bytes_is_cut_off_at_the_deadline_as_a_read_timeout(self):
+        from mediaman.platform.http.streaming import _read_capped
+
+        now = [0.0]
+
+        def drip(chunk_size=65536):
+            for _ in range(100):
+                now[0] += 1.0  # each byte takes a second to arrive
+                yield b"x"
+
+        resp = _response(headers={})
+        resp.iter_content = drip
+        with pytest.raises(requests.ReadTimeout):
+            _read_capped(resp, 1024, total_timeout=5.0, clock=lambda: now[0])
+        assert now[0] < 10  # stopped near the deadline, not after the whole drip
+
+    def test_a_body_that_arrives_in_time_is_read_whole(self):
+        from mediaman.platform.http.streaming import _read_capped
+
+        now = [0.0]
+
+        def fast(chunk_size=65536):
+            for part in (b"ab", b"cd"):
+                now[0] += 1.0
+                yield part
+
+        resp = _response(headers={})
+        resp.iter_content = fast
+        assert _read_capped(resp, 1024, total_timeout=5.0, clock=lambda: now[0]) == b"abcd"
+
+
+class TestSecretRedaction:
+    def test_scrub_urls_hides_a_prowlarr_path_key_and_a_percent_encoded_tail(self):
+        guid, key = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+        out = http_client.scrub_urls(
+            f"see https://i.example.invalid/fetch/{guid}/{key} and "
+            "https://i.example.invalid/g/a.nzb%26r=FAKEKEY123 r%3DFAKEKEY123"
+        )
+        assert key not in out and "FAKEKEY123" not in out
+
+    def test_a_redacted_secret_is_gone_from_the_error_and_its_url(self, monkeypatch):
+        url = "https://i.example.invalid/dl/SECRET-TOKEN.nzb"
+        monkeypatch.setattr(
+            http_core, "_dispatch", lambda *a, **k: _response(status=404, body=b"no SECRET-TOKEN")
+        )
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda u, **k: (True, None, None)
+        )
+        with pytest.raises(SafeHTTPError) as e:
+            SafeHTTPClient().get(url, retry=False, redact=["SECRET-TOKEN"])
+        assert "SECRET-TOKEN" not in f"{e.value!s} {e.value.url} {e.value.body_snippet}"
