@@ -71,7 +71,7 @@ logger = logging.getLogger(__name__)
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
 _CAST_SAVE_BUDGET_SECONDS = 2.0
 _MCP_STOP_SECONDS = 5.0
-SYNC_REQUEST_THREADS = 16
+SYNC_REQUEST_THREADS = 40
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
 

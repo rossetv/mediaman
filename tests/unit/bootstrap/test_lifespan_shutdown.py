@@ -64,7 +64,7 @@ def test_startup_caps_the_threads_sync_routes_may_use_at_once(monkeypatch):
 
     asyncio.run(run())
 
-    assert seen == [16]
+    assert seen == [40]
 
 
 def test_shutdown_saves_the_places_then_stops_the_reaper_then_every_live_stream(monkeypatch):
