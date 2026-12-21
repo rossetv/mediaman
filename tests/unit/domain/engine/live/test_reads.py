@@ -161,3 +161,27 @@ def test_movie_files_and_imported_at_cover_every_tracked_file(conn, show):
         "/media/film/Example Film/film.mkv": datetime(2026, 3, 2, 10, tzinfo=UTC),
         "/media/tv/Example Show/S01E01.mkv": datetime(2026, 3, 1, 12, tzinfo=UTC),
     }
+
+
+def test_the_calendar_lists_wanted_films_by_release_date_among_episodes(conn, show):
+    def film(tmdb_id, day, **fields):
+        fid = store.add_movie(conn, tmdb_id=tmdb_id, title=f"Film {tmdb_id}", now=STAMP, **fields)
+        conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (day, fid))
+        return fid
+
+    film(21, "2026-03-08T00:00:00.000Z")
+    film(22, "2026-03-09")
+    film(23, "2026-04-01")  # out of range
+    film(24, "2026-03-09", monitored=0)
+    filed = film(25, "2026-03-09")
+    conn.execute(
+        "UPDATE engine_movies SET file_id = ? WHERE id = ?",
+        (store.add_movie_file(conn, filed, "f.mkv", STAMP), filed),
+    )
+    got = reads.calendar(conn, date(2026, 3, 5), date(2026, 3, 20))
+    assert [(e.key, e.date, e.episode) for e in got] == [
+        (TitleKey("tv", 11), date(2026, 3, 8), EpisodeRef(1, 2)),
+        (FILM, date(2026, 3, 8), None),
+        (TitleKey("movie", 22), date(2026, 3, 9), None),
+        (TitleKey("tv", 11), date(2026, 3, 20), EpisodeRef(1, 3)),
+    ]

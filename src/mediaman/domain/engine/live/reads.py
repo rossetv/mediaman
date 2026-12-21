@@ -311,30 +311,39 @@ def _movie_state(key: TitleKey, row: sqlite3.Row, grabs: list[tuple[str, int, in
 
 
 def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[CalendarEntry, ...]:
-    """Wanted episodes airing from *start* to *end* inclusive, by date.
-
-    Movies are not listed: the engine does not store a movie's release date.
-    """
-    rows = conn.execute(
+    """Wanted episodes airing, and wanted movies released, from *start* to *end* inclusive,
+    by date. A movie is wanted while it is monitored and has no file."""
+    lo, hi = start.isoformat(), end.isoformat()
+    episodes = conn.execute(
         "SELECT t.tmdb_id, t.title AS show, e.season_number, e.episode_number, "
         "substr(e.air_date_utc, 1, 10) AS day "
         "FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id "
         "JOIN engine_seasons s ON s.series_id = e.series_id AND s.season_number = e.season_number "
         "WHERE t.monitored = 1 AND s.monitored = 1 AND e.monitored = 1 "
         "AND e.gone_from_source_at IS NULL "
-        "AND substr(e.air_date_utc, 1, 10) BETWEEN ? AND ? "
-        "ORDER BY day, show, e.season_number, e.episode_number",
-        (start.isoformat(), end.isoformat()),
+        "AND substr(e.air_date_utc, 1, 10) BETWEEN ? AND ?",
+        (lo, hi),
     ).fetchall()
-    return tuple(
+    movies = conn.execute(
+        "SELECT tmdb_id, title, substr(release_date, 1, 10) AS day FROM engine_movies "
+        "WHERE monitored = 1 AND file_id IS NULL AND substr(release_date, 1, 10) BETWEEN ? AND ?",
+        (lo, hi),
+    ).fetchall()
+    entries = [
         CalendarEntry(
             TitleKey("tv", r["tmdb_id"]),
             r["show"],
             date.fromisoformat(r["day"]),
             EpisodeRef(r["season_number"], r["episode_number"]),
         )
-        for r in rows
-    )
+        for r in episodes
+    ]
+    entries += [
+        CalendarEntry(TitleKey("movie", r["tmdb_id"]), r["title"], date.fromisoformat(r["day"]))
+        for r in movies
+    ]
+    entries.sort(key=lambda e: (e.date, e.title, e.episode or EpisodeRef(0, 0)))
+    return tuple(entries)
 
 
 # --- Landing ---------------------------------------------------------------------

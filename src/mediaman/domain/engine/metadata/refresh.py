@@ -15,9 +15,9 @@ numbers a refresh without it would settle on could differ from XEM's.
 A series is always refreshed whole: ``refresh_episodes`` drops the episodes a list leaves out, so
 a partial list (the current season only) would delete the rest.
 
-The release dates ``schedule.movie_due`` needs are not stored, so they are remembered from the
-last read, per process. A movie not read since the process started counts as announced, and is due
-once its last refresh is twelve hours old.
+A movie's release date is stored on its row at each refresh, and ``schedule.movie_due`` reads it
+back, so it survives a restart. A movie with no stored date counts as announced, and is due once
+its last refresh is twelve hours old.
 """
 
 from __future__ import annotations
@@ -71,8 +71,6 @@ _EPISODE_WINDOW = timedelta(days=31)
 
 _KINDS = {"series": "engine_series", "tv": "engine_series", "movie": "engine_movies"}
 
-_MovieDates = tuple[str | None, str | None, str | None]
-
 
 @dataclass
 class RefreshSources:
@@ -90,8 +88,6 @@ class RefreshSources:
     paused_until: datetime | None = None
     #: Titles whose last refresh failed, with when they may be tried again.
     retry_at: dict[tuple[str, int], datetime] = field(default_factory=dict)
-    #: Each movie's (cinema, digital, physical) dates as last read.
-    movie_dates: dict[int, _MovieDates] = field(default_factory=dict)
 
 
 def _when(now: datetime | str) -> datetime:
@@ -160,7 +156,6 @@ def refresh_title(
     sources.retry_at.pop(key, None)
     if isinstance(read, _Series):
         return read.plan
-    sources.movie_dates[title_id] = (read.cinema_date, read.digital_date, read.physical_date)
     return RefreshPlan(episodes=(), disputes=())
 
 
@@ -210,15 +205,15 @@ def _due(
             row["last_refreshed_at"], row["status"], recent.get(row["id"], ()), at
         ):
             found.append((row["last_refreshed_at"] or "", "series", row["id"]))
-    for row in conn.execute("SELECT id, last_refreshed_at FROM engine_movies"):
+    for row in conn.execute("SELECT id, last_refreshed_at, release_date FROM engine_movies"):
         if _skip(sources, ("movie", row["id"]), row["last_refreshed_at"], at):
             continue
-        cinema, digital, physical = sources.movie_dates.get(row["id"], (None, None, None))
+        # The stored date is the home release, so the schedule reads it as the digital date.
         if schedule.movie_due(
             row["last_refreshed_at"],
-            cinema_date=cinema,
-            digital_date=digital,
-            physical_date=physical,
+            cinema_date=None,
+            digital_date=row["release_date"],
+            physical_date=None,
             now=at,
         ):
             found.append((row["last_refreshed_at"] or "", "movie", row["id"]))
@@ -379,14 +374,19 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     _add_aliases(conn, "series", series_id, info.alt_titles)
 
 
+def _release_date(info: MovieInfo) -> str | None:
+    # The date the film can be had at home; the theatrical date only when TMDB has no other.
+    return info.digital_date or info.physical_date or info.cinema_date
+
+
 def _write_movie(conn: sqlite3.Connection, movie_id: int, info: MovieInfo, stamp: str) -> None:
     if store.get_movie(conn, movie_id) is None:
         raise LookupError(f"no movie {movie_id}")
     conn.execute(
         "UPDATE engine_movies SET imdb_id = COALESCE(imdb_id, ?), year = COALESCE(year, ?),"
-        " original_language = COALESCE(original_language, ?), last_refreshed_at = ?"
-        " WHERE id = ?",
-        (info.imdb_id, info.year, info.original_language, stamp, movie_id),
+        " original_language = COALESCE(original_language, ?), last_refreshed_at = ?,"
+        " release_date = COALESCE(?, release_date) WHERE id = ?",
+        (info.imdb_id, info.year, info.original_language, stamp, _release_date(info), movie_id),
     )
     store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
     _add_aliases(conn, "movie", movie_id, info.alt_titles)

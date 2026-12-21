@@ -348,3 +348,48 @@ def test_a_movie_read_before_is_not_due_until_its_release_dates_say_so(conn):
     assert run_due_refreshes(conn, NOW + timedelta(days=20), 5, sources) == 0
     assert run_due_refreshes(conn, NOW + timedelta(days=181), 5, sources) == 1
     assert store.get_movie(conn, movie)["last_refreshed_at"] is not None
+
+
+def _stored_date(conn, movie):
+    return conn.execute("SELECT release_date FROM engine_movies WHERE id = ?", (movie,)).fetchone()[
+        0
+    ]
+
+
+def test_a_movie_refresh_stores_the_home_release_date_over_the_cinema_one(conn):
+    movie = _movie(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(
+        500, "Film 500", cinema_date="2026-01-01", digital_date="2026-03-10",
+        physical_date="2026-04-01",
+    )  # fmt: skip
+    refresh_title(conn, "movie", movie, NOW, _sources(conn, tmdb=tmdb))
+    assert _stored_date(conn, movie) == "2026-03-10"
+
+
+def test_a_movie_with_only_a_cinema_date_stores_that(conn):
+    movie = _movie(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(500, "Film 500", cinema_date="2026-01-01")
+    refresh_title(conn, "movie", movie, NOW, _sources(conn, tmdb=tmdb))
+    assert _stored_date(conn, movie) == "2026-01-01"
+
+
+def test_a_movie_refresh_with_no_date_keeps_the_stored_one(conn):
+    movie = _movie(conn)
+    conn.execute("UPDATE engine_movies SET release_date = '2026-05-01'")
+    conn.commit()
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(500, "Film 500")
+    refresh_title(conn, "movie", movie, NOW, _sources(conn, tmdb=tmdb))
+    assert _stored_date(conn, movie) == "2026-05-01"
+
+
+def test_a_stored_old_release_date_lets_a_movie_rest_after_a_restart(conn):
+    _movie(conn)
+    conn.execute(
+        "UPDATE engine_movies SET release_date = '2020-06-01', last_refreshed_at = ?",
+        ((NOW - timedelta(days=20)).isoformat(),),
+    )
+    conn.commit()
+    assert run_due_refreshes(conn, NOW, 5, _sources(conn, tmdb=FakeTmdb(conn))) == 0
