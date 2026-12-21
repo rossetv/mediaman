@@ -2,13 +2,14 @@
 // Usage: node tv_adapt_harness.js '<json list of steps>'
 // Steps: {start: adapt|null}, {restarted: true}, {speed: kbps},
 //        {play: secs, ahead?, left?, seeking?, paused?, grow?, cap?, buffered?},
-//        {stall: secs, ahead?, seeking?}, {stutter: secs, freeze, ahead?}, {seek: secs},
-//        {storage: {key: value}|'throw'}, {stored: true}
+//        {stall: secs, ahead?, left?, seeking?}, {stutter: secs, freeze, ahead?}, {seek: secs},
+//        {storage: {key: value}|'throw', readonly?}, {stored: true}
 // play, stall and stutter tick once a second. play moves the picture a second each (none when
 // paused), stall none, stutter 1 - freeze of a second with no stall said; with grow, ahead starts
 // at `ahead` and gains `grow` seconds per second up to `cap`; with buffered, ahead is what the
 // stream holds up to that media time. seek jumps the picture and restarts. storage replaces the
-// TV's storage (empty to begin with; 'throw' fails every use); stored prints what it holds.
+// TV's storage (empty to begin with; 'throw' fails every use; readonly fails only writes, while
+// it can still remove); stored prints what it holds.
 // {net: {secs, delay, rate, seg, cap}} runs a segmented download as tv.js sees it, every 500 ms
 //   (stalls and the wait for the first segment included): after `delay` s since the last
 //   start/restarted, a `seg` s segment lands each time `rate` x playback has downloaded one, while
@@ -25,9 +26,11 @@ const KEY = 'mediaman.tv.upAfter';
 const fake = (data) => ({
   getItem: (k) => (k in data ? data[k] : null),
   setItem: (k, v) => { data[k] = String(v); },
+  removeItem: (k) => { delete data[k]; },
   data,
 });
-const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+const denied = () => { throw new Error('denied'); };
+const broken = { getItem: denied, setItem: denied, removeItem: denied };
 const win = { TV: {}, localStorage: fake({}) };
 win.window = win;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../../../src/mediaman/web/static/js/tv/adapt.js'), 'utf8'), win);
@@ -45,7 +48,10 @@ for (const s of JSON.parse(process.argv[2])) {
   if ('start' in s) { played = got = media = 0; netT = acc = 0; ready = false; A.start(s.start, now); }
   else if (s.restarted) { netT = acc = 0; got = media; ready = false; A.restarted(now); }
   else if ('speed' in s) A.speed(s.speed);
-  else if ('storage' in s) win.localStorage = s.storage === 'throw' ? broken : fake(s.storage);
+  else if ('storage' in s) {
+    win.localStorage = s.storage === 'throw' ? broken : fake(s.storage);
+    if (s.readonly) win.localStorage.setItem = () => { throw new Error('full'); };
+  }
   else if (s.stored) out.push({ at: played, what: 'stored', to: win.localStorage.data ? win.localStorage.data[KEY] || null : null });
   else if ('seek' in s) { media += s.seek; A.restarted(now); }
   else if ('net' in s) {
@@ -78,7 +84,9 @@ for (const s of JSON.parse(process.argv[2])) {
   } else if ('stall' in s) {
     for (let ms = 1000; ms <= s.stall * 1000; ms += 1000) {
       now += 1000;
-      tick({ stalled_ms: ms, ahead_s: s.ahead === undefined ? 0 : s.ahead, seeking: !!s.seeking });
+      tick({
+        stalled_ms: ms, ahead_s: s.ahead === undefined ? 0 : s.ahead, left_s: s.left === undefined ? 5000 : s.left, seeking: !!s.seeking,
+      });
     }
   }
 }

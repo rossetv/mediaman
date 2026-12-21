@@ -7103,7 +7103,7 @@ const ADAPTING = {
     t.video.videoWidth = 1920;
     t.video.fire('playing');
     await t.step(3000);
-    if (how === 'held') t.video.buffered = { length: 1, start: () => 0, end: () => 9999 };
+    if (how === 'held') t.video.buffered = { length: 1, start: () => 0, end: () => t.video.time + 60 };
     for (let i = 0; i < 3; i += 1) {
       if (how === 'seek') t.video.time += 30;
       t.video.stuck = true;

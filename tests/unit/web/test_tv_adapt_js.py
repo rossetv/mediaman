@@ -157,14 +157,17 @@ def test_an_empty_buffer_report_measures_the_picture_moving_over_wall_time() -> 
     assert what(out) == [("down", "medium")] and out[0]["kbps"] == 6000, out
 
 
-def test_a_buffer_reported_to_the_end_makes_every_stall_and_freeze_a_decoders() -> None:
-    out = go(
-        {"start": adapt()},
-        {"play": 30, "buffered": 7200},
-        {"stutter": 60, "freeze": 0.25, "ahead": 7100},
-        {"stall": 20, "ahead": 7100},
-    )
-    assert out == []
+def test_a_buffer_reported_as_the_whole_film_still_steps_down_on_stalls_and_freezes() -> None:
+    whole = {"start": adapt()}, {"play": 30, "buffered": 3000}
+    assert what(go(*whole, {"stall": 20, "ahead": 2900}))[0][0] == "down"
+    out = go(*whole, {"stutter": 60, "freeze": 0.25, "ahead": 2900})
+    assert what(out)[0][0] == "down"
+
+
+def test_a_buffer_reaching_the_end_of_the_film_is_no_buffer_ahead() -> None:
+    assert go({"start": adapt()}, {"play": 30}, {"stall": 20, "ahead": 90}) == []
+    out = go({"start": adapt()}, {"play": 30}, {"stall": 20, "ahead": 90, "left": 90})
+    assert what(out)[0][0] == "down"
 
 
 def test_repeated_short_freezes_step_down_within_a_minute() -> None:
@@ -191,6 +194,36 @@ def test_one_short_hiccup_a_pause_or_a_seek_is_no_stall() -> None:
     )
     back = go({"start": adapt()}, {"play": 60, **low}, {"seek": -40}, {"play": 60, **low})
     assert hiccup == paused == back == []
+
+
+def test_a_short_freeze_after_a_stall_does_not_add_the_stall_to_the_freeze() -> None:
+    low = {"ahead": 1}
+    out = go(
+        {"start": adapt()},
+        {"play": 10, **low},
+        {"stall": 2},
+        {"play": 10, **low},
+        {"stutter": 1, "freeze": 1},
+        {"play": 30, **low},
+    )
+    assert out == []
+
+
+def test_short_freezes_count_only_within_thirty_seconds_of_each_other() -> None:
+    low = {"ahead": 1}
+    hiccup = [{"stutter": 1, "freeze": 1}]
+    out = go(
+        {"start": adapt()},
+        {"play": 30, **low},
+        *hiccup,
+        {"play": 40, **low},
+        *hiccup,
+        {"play": 40, **low},
+        *hiccup,
+        {"play": 20, **low},
+        {"stall": 2},
+    )
+    assert out == []
 
 
 def test_climbs_after_300_clean_seconds_with_enough_speed() -> None:
@@ -300,6 +333,20 @@ def test_the_wait_is_kept_by_the_tv_across_plays() -> None:
     assert what(out) == [("up", "1080p-5000")]
 
 
+def test_a_stored_wait_that_cannot_be_overwritten_is_dropped() -> None:
+    out = go(
+        {"storage": {"mediaman.tv.upAfter": "3600"}, "readonly": True},
+        {"start": adapt("medium")},
+        {"play": 3600},
+        {"start": adapt("1080p-5000")},
+        {"play": 30},
+        {"stall": 2},
+        {"start": adapt("medium", run="r2")},
+        {"play": 300},
+    )
+    assert [d["what"] for d in out] == ["up", "down", "up"]
+
+
 def test_storage_that_fails_waits_five_minutes_each_play() -> None:
     failed = [{"storage": "throw"}, *CLIMB, {"play": 30}, {"stall": 2}]
     out = go(*failed, {"start": adapt("medium", run="r2")}, {"play": 300})
@@ -312,16 +359,35 @@ def test_a_climb_that_stays_clean_is_proven_once_after_120_seconds() -> None:
     assert out[1]["at"] == 120
 
 
-def test_a_proven_climb_sets_the_wait_back_to_five_minutes() -> None:
-    out = go(
+def test_a_climb_kept_ten_minutes_sets_the_wait_back_to_five_minutes() -> None:
+    climb = [
         {"storage": {"mediaman.tv.upAfter": "2400"}},
         {"start": adapt("medium")},
         {"play": 2400},
         {"start": adapt("1080p-5000")},
-        {"play": 120},
+    ]
+    out = go(*climb, {"play": 599}, {"stored": True})
+    assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000"), ("stored", "2400")]
+    assert what(go(*climb, {"play": 600}, {"stored": True}))[-1] == ("stored", "300")
+
+
+def test_a_step_down_within_ten_minutes_of_a_proven_climb_doubles_the_wait() -> None:
+    out = go(
+        {"storage": {"mediaman.tv.upAfter": "600"}},
+        {"start": adapt("medium")},
+        {"play": 600},
+        {"start": adapt("1080p-5000")},
+        {"play": 300},
+        {"stall": 6},
         {"stored": True},
     )
-    assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000"), ("stored", "300")]
+    assert [d["what"] for d in out] == ["up", "proven", "down", "stored"]
+    assert out[-1]["to"] == "1200"
+
+
+def test_a_pause_during_a_climb_is_not_taken_for_freezes() -> None:
+    out = go(*CLIMB, {"play": 30}, {"play": 20, "paused": True}, {"play": 130})
+    assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000")]
 
 
 def test_seek_stalls_during_a_climb_do_not_send_it_back() -> None:

@@ -22,7 +22,9 @@
   var SPEED_AHEAD_S = 2;     // less buffered than this when it stalls: the connection, not the decoder
   var LONG_STALL_MS = 6000;
   var PAIR_S = 60;           // two speed stalls this close, played, step down
-  var PROVEN_S = 120;
+  var PROVEN_S = 120;        // a climb this long without a stall is no longer on trial...
+  var KEPT_S = 600;          // ...and this long without a step down sets the wait back
+  var MAX_AHEAD_S = 120;     // more buffered than this is a player reporting the whole file
   var MIN_LEFT_S = 120;
   var DOWN_FIT = 0.8;
   var UP_FIT = 1.5;
@@ -32,6 +34,7 @@
   var LAG_S = 3;             // clock within this long, count as one speed stall
 
   var cfg = null, run = null, step = null, upAfter = FIRST_UP_S, trial = null, climbed = null;
+  var kept = false;
   var cleanFrom = 0, stalls = [], inStall = false, startup = true, decided = false;
   var hls = null, held = [], lag = [];
 
@@ -43,7 +46,12 @@
 
   function saveWait(s) {
     upAfter = s;
-    try { window.localStorage.setItem(WAIT_KEY, String(s)); } catch (e) { /* this play only */ }
+    try {
+      window.localStorage.setItem(WAIT_KEY, String(s));
+    } catch (e) {
+      // An old wait that cannot be overwritten would be read again on every play.
+      try { window.localStorage.removeItem(WAIT_KEY); } catch (e2) { /* this play only */ }
+    }
   }
 
   function begin() {
@@ -130,7 +138,9 @@
     for (var i = 0; i < stalls.length; i += 1) if (t.played_s - stalls[i] <= PAIR_S) recent += 1;
     if (recent < 2 && t.stalled_ms < LONG_STALL_MS) return null;
     var to = downTarget(measured);
-    return to ? decide('down', to, measured) : null;
+    if (!to) return null;
+    if (kept) saveWait(Math.min(MAX_UP_S, upAfter * 2));
+    return decide('down', to, measured);
   }
 
   /* Whether short freezes, none long enough to be a stall, have put the picture LAG_S behind the
@@ -155,6 +165,7 @@
       run = adapt ? adapt.run : null;
       if (!adapt) return;
       step = adapt.step;
+      kept = false;
       if (same && climbed && climbed.to === step) trial = { from: climbed.from, since: 0 };
       else trial = null;
       climbed = null;
@@ -175,9 +186,12 @@
     tick: function (t) {
       if (!cfg || decided) return null;
       if (t.seeking) { inStall = false; held = []; lag = []; return null; }
+      // Some built-in players report the whole film as buffered: then how much is ahead is unknown.
+      var ahead = t.ahead_s > MAX_AHEAD_S || (t.left_s > 0 && t.ahead_s >= t.left_s) ? null : t.ahead_s;
+      var thin = ahead === null || ahead < SPEED_AHEAD_S;
       // What is held only ever grows; a smaller reading is the browser's buffer report, not media lost.
       var top = held.length ? held[held.length - 1].d : 0;
-      held.push({ at: t.now, d: Math.max(top, t.media_s + t.ahead_s) });
+      held.push({ at: t.now, d: Math.max(top, t.media_s + (ahead || 0)) });
       while (held.length > 2 && t.now - held[1].at >= RATE_MS) held.shift();
       var stalledNow = t.stalled_ms > 0;
       if (!stalledNow) {
@@ -189,14 +203,14 @@
       var measured = downEstimate(t.now);
       if (stalledNow) {
         lag = [];
-        if (trial || inStall === 'speed' || (!inStall && t.ahead_s < SPEED_AHEAD_S)) {
+        if (trial || inStall === 'speed' || (!inStall && thin)) {
           return speedStall(t, measured);
         }
         inStall = 'decode';
         return null;
       }
       if (t.paused) { lag = []; return null; }
-      if (stuttered(t) && (trial || t.ahead_s < SPEED_AHEAD_S)) {
+      if (stuttered(t) && (trial || thin)) {
         var d = speedStall(t, measured);
         inStall = false;
         if (d) return d;
@@ -204,8 +218,12 @@
 
       if (trial && t.played_s - trial.since >= PROVEN_S) {
         trial = null;
-        saveWait(FIRST_UP_S);
+        kept = true;
         return decide('proven', step, measured);
+      }
+      if (kept && t.played_s >= KEPT_S) {
+        kept = false;
+        saveWait(FIRST_UP_S);
       }
       if (trial || t.left_s < MIN_LEFT_S || t.played_s - cleanFrom < upAfter) return null;
       var to = upTarget();
