@@ -487,3 +487,36 @@ def test_a_library_with_no_root_folder_counts_as_done_in_progress(conn, folders)
     adopt_run.run(conn, FakePlex(movies={"1": []}), None, lambda *a: seen.append(a))
 
     assert seen == [("adopt", 1, 2), ("adopt", 2, 2)]
+
+
+class _Asked(Exception):
+    pass
+
+
+def test_a_stop_asked_before_the_next_library_ends_the_run_and_that_library_is_never_listed(
+    conn, folders
+):
+    movies, tv = folders
+    _choose(conn, "1", "2")
+    _item(conn, "m1", 1, "movie", f"{movies}/A/a.mkv")
+    _item(conn, "s1", 2, "season", f"{tv}/S/Season 01")
+    adopt_run.prepare(
+        conn,
+        [
+            {"plex_library": "1", "kind": "movie", "folder": movies},
+            {"plex_library": "2", "kind": "tv", "folder": tv},
+        ],
+    )
+    plex = FakePlex(movies={"1": []}, seasons={"2": []})
+    asked = []
+
+    def progress(phase, done, total):
+        # Raises once only, so the run cannot lean on a later progress call to stop.
+        if (phase, done) == ("adopt", 1) and not asked:
+            asked.append(1)
+            raise _Asked
+
+    with pytest.raises(_Asked):
+        adopt_run.run(conn, plex, None, progress)
+
+    assert plex.listed == ["1"]

@@ -201,6 +201,12 @@ def prepare(conn: sqlite3.Connection, choices: Iterable[dict[str, Any]]) -> None
             )
 
 
+def needs_scan(conn: sqlite3.Connection) -> bool:
+    """Whether a chosen Plex library has not been read by a sync yet; reads, writes nothing."""
+    synced = _synced(conn)
+    return any(not _is_scanned(conn, lib, synced) for lib in _chosen_libraries(conn))
+
+
 def ensure_scanned(
     conn: sqlite3.Connection, plex: PlexClient, progress: Progress | None = None
 ) -> None:
@@ -209,12 +215,7 @@ def ensure_scanned(
     Raises what the sync raises when Plex cannot be read.
     """
     chosen = _chosen_libraries(conn)
-
-    def unscanned() -> bool:
-        synced = _synced(conn)
-        return any(not _is_scanned(conn, lib, synced) for lib in chosen)
-
-    if not unscanned():
+    if not needs_scan(conn):
         return
     # Imported here: the scanner is heavy and only a first run with nothing scanned needs it.
     from mediaman.domain.eviction.run import PASS_LOCK
@@ -224,7 +225,7 @@ def ensure_scanned(
         progress("sync", 0, 1)
     sections = plex.get_libraries()
     with PASS_LOCK:
-        if unscanned():  # not, when a run that held the lock first has done the sync
+        if needs_scan(conn):  # not, when a run that held the lock first has done the sync
             ScanEngine(
                 conn=conn,
                 plex_client=plex,
@@ -242,8 +243,13 @@ def ensure_scanned(
 class _ReportingPlex:
     """The Plex client, reporting each library as the adoption begins to list it.
 
-    It keeps nothing of what it lists, so only the library being adopted is ever in memory.
+    The report is made when the adoption looks up the listing, before it calls it: whatever
+    *progress* raises, such as a request to stop, then ends the adoption instead of being taken
+    for a library Plex could not list. It keeps nothing of what it lists, so only the library
+    being adopted is ever in memory.
     """
+
+    _LISTINGS = ("get_movie_items", "get_show_seasons")
 
     def __init__(self, plex: PlexClient, total: int, skipped: int, progress: Progress) -> None:
         self._plex = plex
@@ -251,19 +257,10 @@ class _ReportingPlex:
         self._progress = progress
         self.listed = skipped  # a library with no root folder is passed over, so counts as done
 
-    def _begin(self) -> None:
-        self._progress("adopt", self.listed, self._total)
-        self.listed += 1
-
-    def get_movie_items(self, library_id: str) -> Any:
-        self._begin()
-        return self._plex.get_movie_items(library_id)
-
-    def get_show_seasons(self, library_id: str) -> Any:
-        self._begin()
-        return self._plex.get_show_seasons(library_id)
-
     def __getattr__(self, name: str) -> Any:
+        if name in self._LISTINGS:
+            self._progress("adopt", self.listed, self._total)
+            self.listed += 1
         return getattr(self._plex, name)
 
 

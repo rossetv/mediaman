@@ -8,6 +8,10 @@ window ends: starting, applying and choosing ask for a recent password, polling 
 only for the same session. A restart loses the job; what it brought in is kept, each title
 whole, and it can simply be run again.
 
+It is offered on first run only: once setup has finished nothing new starts here, though a job
+already running can still be watched and stopped. Reading Plex's libraries for the folders to
+suggest can take minutes, so that is a job too (a ``scan``), under the same rules.
+
 The engine's modules are imported only when a job needs them, so an app with the engine off
 loads none of them.
 """
@@ -22,13 +26,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.responses import Response
 
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.library.metadata.build import build_plex_from_db
+from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.time import now_iso
@@ -58,7 +63,7 @@ SOURCE_KEY = "setup_source"
 _START_LIMITER = RateLimiter(max_attempts=30, window_seconds=3600, key="actor")
 _POLL_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
-Kind = Literal["arr", "plex"]
+Kind = Literal["arr", "plex", "scan"]
 State = Literal["running", "ready", "applying", "done", "failed"]
 
 _FAILED = {
@@ -76,7 +81,11 @@ _EXPIRED = {
     "message": "This import is no longer held here, so its keys are gone. Start it again.",
 }
 _NO_PLEX = {"code": "no_plex", "message": "Connect Plex first, in the Plex step."}
-_PHASE_WORDS = {"sync": "Reading your Plex libraries", "adopt": "Adding titles"}
+_PLEX_UNREADABLE = {
+    "code": "unreachable",
+    "message": "Plex could not be read. Check that it is running, then try again.",
+}
+_SETUP_DONE = "Setup has finished, so a library can no longer be brought in from here."
 
 
 class _Stopped(Exception):
@@ -105,11 +114,12 @@ class _Job:
         """Progress: the migration may hold the write lock, so this only notes it in memory.
 
         Raising here once asked to stop ends the migration at its next step, and a Plex
-        adoption at its next library.
+        adoption at its next library. A Plex phase stays a name (``sync``, ``adopt``) for the
+        page to put in words; the migration's are words already.
         """
         if self.stop:
             raise _Stopped
-        self.phase, self.done, self.total = _PHASE_WORDS.get(phase, phase), done, total
+        self.phase, self.done, self.total = phase, done, total
 
     def ask_to_stop(self) -> None:
         with self.lock:
@@ -276,7 +286,35 @@ class _StoppableTmdb:
         return getattr(self._client, name)
 
 
-def _run_plex(job: _Job, db_path: str, secret_key: str, ip: str) -> None:
+def _run_scan(job: _Job, db_path: str, secret_key: str) -> None:
+    """Sync the chosen Plex libraries if need be; the summary is the folders to suggest."""
+    from mediaman.domain.setup import adopt_run
+
+    try:
+        conn = open_thread_connection(db_path)
+        try:
+            plex = build_plex_from_db(conn, secret_key)
+            if plex is None:
+                _fail(job, _NO_PLEX)
+                return
+            adopt_run.ensure_scanned(conn, plex, job.note)
+            libraries = adopt_run.suggest_libraries(conn)
+        finally:
+            conn.close()
+        job.summary, job.state = {"libraries": libraries}, "done"
+    except _Stopped:
+        _fail(job, _CANCELLED)
+    # rationale: Plex's client raises many types, and their text can hold the token.
+    except Exception as exc:
+        logger.warning("setup_import.plex_unreadable error=%s", type(exc).__name__)
+        _fail(job, _PLEX_UNREADABLE)
+    finally:
+        _end(job)
+
+
+def _run_plex(
+    job: _Job, db_path: str, secret_key: str, ip: str, choices: list[dict[str, Any]]
+) -> None:
     from mediaman.domain.engine.migrate.service import tmdb_client
     from mediaman.domain.setup import adopt_run
 
@@ -286,6 +324,11 @@ def _run_plex(job: _Job, db_path: str, secret_key: str, ip: str) -> None:
             plex = build_plex_from_db(conn, secret_key)
             if plex is None:
                 _fail(job, _NO_PLEX)
+                return
+            try:
+                adopt_run.prepare(conn, choices)
+            except ValueError as exc:
+                _fail(job, {"code": "bad_choice", "message": str(exc)})
                 return
             tmdb = tmdb_client(conn, secret_key)
             summary = adopt_run.run(
@@ -342,8 +385,13 @@ def _session(session_token: str | None) -> str:
 
 
 def _refused_start(admin: str, session_token: str | None) -> Response | None:
-    if not has_recent_reauth(get_db(), session_token, admin):
+    """Why *admin* may not start, apply or choose now, or None: these need a recent password,
+    an unfinished setup, and to be under the hourly limit."""
+    conn = get_db()
+    if not has_recent_reauth(conn, session_token, admin):
         return _reauth_required()
+    if read_progress(conn)["finished"]:
+        return respond_err("setup_done", status=409, message=_SETUP_DONE)
     if not _START_LIMITER.check(admin):
         return respond_err("too_many_requests", status=429)
     return None
@@ -364,7 +412,7 @@ def _expired() -> Response:
 class _Arr(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: Annotated[str, Field(min_length=1, max_length=512)]
-    key: Annotated[str, Field(min_length=1, max_length=256)]
+    key: Annotated[SecretStr, Field(min_length=1, max_length=256)]
 
 
 class _ArrBody(BaseModel):
@@ -417,7 +465,7 @@ def start_arr_import(
         if why is not None:
             return respond_err("bad_url", message=f"{label}: {why}", app=label.lower())
     sonarr, radarr = (
-        None if given is None else ArrTarget(given.url, given.key)
+        None if given is None else ArrTarget(given.url, given.key.get_secret_value())
         for given in (body.sonarr, body.radarr)
     )
     job = _Job(username=admin, kind="arr", targets=(sonarr, radarr))
@@ -436,28 +484,49 @@ def start_plex_adoption(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Set up the chosen libraries' folders, then adopt their titles; the page polls ``id``."""
+    """Set up the chosen libraries' folders, then adopt their titles; the page polls ``id``.
+
+    A choice the engine's settings would refuse ends the job as ``bad_choice``, in its words.
+    """
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
-    conn = get_db()
     secret_key = request.app.state.config.secret_key
-    if build_plex_from_db(conn, secret_key) is None:
+    if build_plex_from_db(get_db(), secret_key) is None:
         return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
-    with _jobs_lock:
-        if _busy_now():
-            return _refusal("busy")
-    from mediaman.domain.setup import adopt_run
-
-    try:
-        adopt_run.prepare(conn, [choice.model_dump() for choice in body.choices])
-    except ValueError as exc:
-        return respond_err("bad_choice", message=str(exc))
     job = _Job(username=admin, kind="plex")
     code = _keep(_session(session_token), job)
     if code is not None:
         return _refusal(code)
-    _start(_run_plex, job, request.app.state.db_path, secret_key, get_client_ip(request))
+    choices = [choice.model_dump() for choice in body.choices]
+    _start(_run_plex, job, request.app.state.db_path, secret_key, get_client_ip(request), choices)
+    return respond_ok({"id": job.id}, status=202)
+
+
+@router.post("/api/setup/import/plex/scan")
+def start_plex_scan(
+    request: Request,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Read the chosen Plex libraries so their folders can be suggested; the page polls ``id``,
+    whose summary holds ``libraries`` once done. Asked again while it runs, it answers the same
+    job."""
+    refused = _refused_start(admin, session_token)
+    if refused is not None:
+        return refused
+    secret_key = request.app.state.config.secret_key
+    if build_plex_from_db(get_db(), secret_key) is None:
+        return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
+    session = _session(session_token)
+    running = _find(session, admin)
+    if running is not None and running.kind == "scan" and running.state == "running":
+        return respond_ok({"id": running.id}, status=202)
+    job = _Job(username=admin, kind="scan")
+    code = _keep(session, job)
+    if code is not None:
+        return _refusal(code)
+    _start(_run_scan, job, request.app.state.db_path, secret_key)
     return respond_ok({"id": job.id}, status=202)
 
 
@@ -467,27 +536,24 @@ def plex_library_suggestions(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Each scanned Plex library's kind and likely folder; syncs the libraries first if need be."""
+    """Each scanned Plex library's kind and likely folder, from what the library sync stored.
+
+    ``state`` is ``unscanned`` while a chosen library has not been read yet: start a scan for it.
+    """
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
     conn = get_db()
-    plex = build_plex_from_db(conn, request.app.state.config.secret_key)
-    if plex is None:
+    if build_plex_from_db(conn, request.app.state.config.secret_key) is None:
         return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
     from mediaman.domain.setup import adopt_run
 
-    try:
-        adopt_run.ensure_scanned(conn, plex)
-    # rationale: Plex's client raises many types, and their text can hold the token.
-    except Exception as exc:
-        logger.warning("setup_import.plex_unreadable error=%s", type(exc).__name__)
-        return respond_err(
-            "unreachable",
-            status=502,
-            message="Plex could not be read. Check that it is running, then try again.",
-        )
-    return respond_ok({"libraries": adopt_run.suggest_libraries(conn)})
+    return respond_ok(
+        {
+            "state": "unscanned" if adopt_run.needs_scan(conn) else "ready",
+            "libraries": adopt_run.suggest_libraries(conn),
+        }
+    )
 
 
 @router.post("/api/setup/import/empty")

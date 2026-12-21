@@ -6,7 +6,22 @@ const path = require('path');
 const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const ctx = vm.createContext({ document: { getElementById: () => null }, URL });
+// Timers run only when the harness says so, and the page's visibility is the harness's to set.
+const timers = new Map();
+let nextTimer = 1;
+const doc = {
+  visibilityState: 'visible',
+  listeners: [],
+  getElementById: () => null,
+  addEventListener(type, fn) { if (type === 'visibilitychange') this.listeners.push(fn); },
+  removeEventListener(type, fn) { this.listeners = this.listeners.filter((f) => f !== fn); },
+};
+const ctx = vm.createContext({
+  document: doc,
+  URL,
+  setTimeout: (fn) => { timers.set(nextTimer, fn); return nextTimer++; },
+  clearTimeout: (id) => { timers.delete(id); },
+});
 ctx.window = ctx;
 vm.runInContext(fs.readFileSync(path.join(JS, 'setup.js'), 'utf8'), ctx);
 const S = ctx.MM.setup;
@@ -45,7 +60,7 @@ const out = {
   base: ['', 'mediaman.example.com', 'ftp://mediaman.example.com', 'https://amy:pw@mediaman.example.com', 'https://mediaman.example.com']
     .map((t) => S.baseUrl(t)),
   words: Object.fromEntries(
-    ['unreachable', 'bad_url', 'missing_roots', 'no_room', 'schema', 'busy', 'expired', 'no_app', 'no_plex', 'failed', 'paused', 'limit', 'nonsense']
+    ['unreachable', 'bad_url', 'missing_roots', 'no_room', 'schema', 'busy', 'setup_done', 'expired', 'no_app', 'no_plex', 'failed', 'paused', 'limit', 'nonsense']
       .map((code) => [code, S.importWords(code, ['/media/films', '/media/tv'])]),
   ),
   oneRoot: S.importWords('missing_roots', ['/media/films']),
@@ -65,4 +80,40 @@ const out = {
   },
   missing: S.missingRoots({ roots: [{ path: '/a', present: true }, { path: '/b', present: false }, { path: '/c', present: false }] }),
 };
-console.log(JSON.stringify(out));
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const runTimers = () => { const due = [...timers.values()]; timers.clear(); due.forEach((fn) => fn()); };
+const showPage = (state) => { doc.visibilityState = state; doc.listeners.slice().forEach((fn) => fn()); };
+
+// A watch whose answers the harness gives one at a time: how many calls went out after each move.
+async function watching() {
+  const answers = [];
+  let calls = 0;
+  const w = S.watcher(() => { calls += 1; return new Promise((resolve) => answers.push(resolve)); });
+  const seen = {};
+  w.poke();
+  showPage('hidden');
+  showPage('visible');
+  showPage('visible');
+  await settle();
+  seen.showWhileAsking = calls;
+  answers.shift()(2000);
+  await settle();
+  showPage('visible');
+  seen.showWhileWaiting = calls;
+  showPage('hidden');
+  runTimers();
+  seen.dueWhileHidden = calls;
+  showPage('visible');
+  seen.backInView = calls;
+  answers.shift()(0);
+  await settle();
+  showPage('visible');
+  runTimers();
+  seen.afterTheLast = calls;
+  return seen;
+}
+
+watching().then((seen) => {
+  out.watch = seen;
+  console.log(JSON.stringify(out));
+});

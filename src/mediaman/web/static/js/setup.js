@@ -17,7 +17,7 @@
  * MM.setup.testBody(svc, read), MM.setup.parse(text), MM.setup.importBody(read),
  * MM.setup.importWords(code, paths) and MM.setup.importPhase(phase, done, total): what a
  * check's answer, a web address, a service's typed fields and an import's words come to,
- * without the page.
+ * without the page. MM.setup.watcher(ask) is the polling both the Plex sign-in and an import use.
  *
  * Requires: core/api.js (MM.api), core/dom.js (MM.dom), core/reauth.js (MM.reauth) and
  * password-form.js (MM.password.read).
@@ -209,6 +209,7 @@
     no_room: 'There isn’t enough free space next to mediaman’s database to try the import first. Free some space on the data volume, then try again.',
     schema: 'mediaman’s database can’t take this import yet. Restart mediaman so it can update itself, then try again.',
     busy: 'Another import is already running. Wait for it to finish, then try again.',
+    setup_done: 'Setup has already been finished, so a library can’t be brought in from here.',
     expired: 'That import stopped, most likely because mediaman restarted. Run it again: what was already brought in is kept.',
     paused: 'Progress isn’t shown because you didn’t enter your password. The import carries on; try again to see it.',
     needs_password: 'Not started: this needs your password.',
@@ -249,9 +250,40 @@
     return ((summary && summary.roots) || []).filter(function (r) { return r && r.present === false; }).map(function (r) { return r.path; });
   }
 
+  /* Asks again and again, never with two calls out at once and never while the page is hidden.
+     `ask()` makes one call and gives a promise of the wait in ms before the next, or 0 to stop.
+     `poke()` asks now unless a call is out or a wait is set, as when the page comes back into view;
+     `after(ms)` asks once the wait is over; `stop()` ends it. */
+  function watcher(ask) {
+    var w = { timer: 0, out: false, over: false };
+    function end() {
+      w.over = true;
+      clearTimeout(w.timer);
+      w.timer = 0;
+      document.removeEventListener('visibilitychange', w.poke);
+    }
+    w.poke = function () {
+      if (w.over || w.out || w.timer || document.visibilityState === 'hidden') return;
+      w.out = true;
+      new Promise(function (done) { done(ask()); }).then(function (wait) {
+        w.out = false;
+        if (w.over) return;
+        if (wait > 0) w.after(wait); else end();
+      }, function () { w.out = false; end(); });
+    };
+    w.after = function (ms) {
+      clearTimeout(w.timer);
+      w.timer = setTimeout(function () { w.timer = 0; w.poke(); }, ms);
+    };
+    w.stop = end;
+    document.addEventListener('visibilitychange', w.poke);
+    return w;
+  }
+
   MM.setup = {
     checkWords: checkWords, baseUrl: baseUrl, testBody: testBody, parse: parse,
-    importBody: importBody, importWords: importWords, importPhase: importPhase, missingRoots: missingRoots
+    importBody: importBody, importWords: importWords, importPhase: importPhase, missingRoots: missingRoots,
+    watcher: watcher
   };
 
   var card = document.getElementById('su-card');
@@ -278,7 +310,7 @@
     code: '', hasUsers: false, done: {}, skipped: [], saved: {},
     plex: null, server: '', version: '', libs: [], chosen: {}, libsState: 'new',
     apps: {}, mail: 'mailgun', mailRes: null,
-    src: { view: 'choose', flow: '', job: '', state: '', summary: null, done: false, poll: null, rows: null, stopping: null, asked: false, retry: '' }
+    src: { view: 'choose', flow: '', kind: '', job: '', state: '', summary: null, done: false, poll: null, rows: null, stopping: null, asked: false, retry: '' }
   };
 
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -351,7 +383,7 @@
     var text = single ? 'Save' : lbl.getAttribute('data-base'), can = true;
     if (name === 'plex') can = Boolean(S.plex);
     if (name === 'libraries') can = S.libsState === 'ready' && chosenIds().length > 0;
-    if (name === 'source') can = S.src.done;
+    if (name === 'source') can = S.src.done || Boolean(S.sourceMarker);
     if (name === 'apps') {
       var filled = appsFilled();
       can = filled.length > 0;
@@ -727,8 +759,7 @@
 
   function stopSignIn() {
     if (!signIn) return;
-    clearTimeout(signIn.timer);
-    document.removeEventListener('visibilitychange', signIn.onShow);
+    if (signIn.watch) signIn.watch.stop();
     signIn = null;
   }
 
@@ -778,7 +809,7 @@
     $('#plex-wait').focus({ preventScroll: true });
     $('#plex-wait-h').textContent = 'Opening Plex…';
     $('#plex-wait-s').textContent = 'Plex’s page opens in a new tab.';
-    var mine = signIn = { timer: 0, onShow: null };
+    var mine = signIn = { id: '', watch: null };
     MM.reauth.run(function () { return MM.api.post('/api/setup/plex/pin', {}); }, REAUTH).then(function (pin) {
       if (signIn !== mine) { if (tab) tab.close(); return; }
       if (!sendTab(tab, pin.url)) {
@@ -791,9 +822,8 @@
       $('#plex-wait-s').textContent = 'Approve mediaman in the Plex tab, then come back here.';
       say('Waiting for Plex');
       mine.id = pin.id;
-      mine.onShow = function () { if (document.visibilityState === 'visible' && signIn === mine && !mine.timer) poll(mine); };
-      document.addEventListener('visibilitychange', mine.onShow);
-      mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS);
+      mine.watch = watcher(function () { return poll(mine); });
+      mine.watch.after(POLL_MS);
     }, function (err) {
       if (tab) tab.close();
       if (signIn !== mine) return;
@@ -804,12 +834,10 @@
     });
   }
 
-  /* Asked while the page is in view; a hidden page asks again when it is looked at. */
+  /* One ask of the sign-in; the wait before the next, or 0 once it is over. */
   function poll(mine) {
-    if (signIn !== mine) return;
-    if (document.visibilityState === 'hidden') return;
-    MM.reauth.run(function () { return MM.api.get('/api/setup/plex/pin/' + encodeURIComponent(mine.id)); }, REAUTH).then(function (r) {
-      if (signIn !== mine) return;
+    return MM.reauth.run(function () { return MM.api.get('/api/setup/plex/pin/' + encodeURIComponent(mine.id)); }, REAUTH).then(function (r) {
+      if (signIn !== mine) return 0;
       if (r.state === 'ok') {
         stopSignIn();
         S.plex = 'auto';
@@ -830,24 +858,22 @@
         /* The waiting status is gone; unless the person went elsewhere, Continue is next. */
         var at = document.activeElement;
         if (!at || at === document.body || $('#plex-wait').contains(at)) $('.su-next', stepEl('plex')).focus({ preventScroll: true });
-        return;
+        return 0;
       }
-      if (r.state === 'failed') { stopSignIn(); plexFail(PLEX_FAILED[r.reason] || PLEX_FAILED.expired); return; }
+      if (r.state === 'failed') { stopSignIn(); plexFail(PLEX_FAILED[r.reason] || PLEX_FAILED.expired); return 0; }
       if (r.state === 'testing') {
         $('#plex-wait-h').textContent = 'Finding your server…';
         $('#plex-wait-s').textContent = r.servers && r.servers.length ? 'Trying ' + r.servers.join(', ') : 'Trying its addresses';
       }
-      mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS);
+      return POLL_MS;
     }, function (err) {
-      if (signIn !== mine) return;
-      if (err && err.error === 'reauth_cancelled') { stopSignIn(); plexView('idle'); return; }
+      if (signIn !== mine) return 0;
+      if (err && err.error === 'reauth_cancelled') { stopSignIn(); plexView('idle'); return 0; }
       /* A dropped answer is asked again; a refused one ends the sign-in. */
-      if (err && (err.error === 'network_error' || err.status === 429)) {
-        mine.timer = setTimeout(function () { mine.timer = 0; poll(mine); }, POLL_MS * 2);
-        return;
-      }
+      if (err && (err.error === 'network_error' || err.status === 429)) return POLL_MS * 2;
       stopSignIn();
       plexFail('The Plex sign-in stopped. Sign in again.');
+      return 0;
     });
   }
 
@@ -972,8 +998,7 @@
 
   function srcStopPoll() {
     if (!src.poll) return;
-    clearTimeout(src.poll.timer);
-    document.removeEventListener('visibilitychange', src.poll.onShow);
+    src.poll.stop();
     src.poll = null;
   }
 
@@ -981,6 +1006,7 @@
     srcStopPoll();
     src.job = '';
     src.state = '';
+    src.kind = '';
     src.summary = null;
   }
 
@@ -999,7 +1025,8 @@
     $$('.su-src-in, .su-src-top', stepEl('source')).forEach(function (el) { el.hidden = Boolean(st); });
     $('#src-job').hidden = !st || src.view === 'choose';
     $('#src-prog').hidden = !running;
-    $('#src-cancel').hidden = Boolean(src.stopping);
+    /* Reading Plex can't stop part way, so a scan offers no Cancel; Back still leaves it running. */
+    $('#src-cancel').hidden = Boolean(src.stopping) || src.kind === 'scan';
     $('#src-result').hidden = running || !st;
     if (st === 'ready' || st === 'done') srcResult();
     refreshNext('source');
@@ -1068,10 +1095,12 @@
     var code = (r.error && r.error.code) || '';
     if (running) {
       src.state = st;
-      srcProgress(src.stopping ? { phase: 'Stopping' } : r);
+      /* A scan's one step has no count worth showing: the bar waits instead. */
+      srcProgress(src.stopping ? { phase: 'Stopping' } : src.kind === 'scan' ? { phase: 'sync' } : r);
       srcRender();
       return;
     }
+    if (src.kind === 'scan') { srcScanned(r); return; }
     if (st !== 'done' && (src.stopping || code === 'cancelled')) { srcStopped(); return; }
     if (st === 'ready' || st === 'done') {
       src.state = st;
@@ -1090,44 +1119,63 @@
     }
     /* Failed, or a state this page does not know: the form is back, with the reason above it. */
     var paths = (r.error && r.error.paths) || missingRoots(src.summary);
+    /* A refused choice of folders is said in the server's own words, and is put right, not tried again. */
+    var own = code === 'bad_choice' && typeof r.error.message === 'string' ? r.error.message : '';
     srcForget();
     srcRender();
-    srcFail(code || 'failed', 'run', paths);
+    srcFail(code || 'failed', own ? '' : 'run', paths, own);
   }
 
+  /* Plex has been read: its folders fill the list to put right, or the reason it couldn't be read shows. */
+  function srcScanned(r) {
+    var code = (r.error && r.error.code) || 'failed';
+    srcForget();
+    srcRender();
+    if (r.state === 'done') {
+      var list = (r.summary && r.summary.libraries) || [];
+      plexInfo().then(function () { srcPlexRows(list); });
+      srcSay('Libraries read');
+      return;
+    }
+    srcFail(code, 'load', null, code === 'no_plex' || code === 'setup_done' ? '' : 'Couldn’t read your Plex libraries. Check that Plex is running, then try again.');
+  }
+
+  /* One ask of the job's state; the wait before the next, or 0 once watching is over. */
   function srcPoll(mine) {
-    if (src.poll !== mine || document.visibilityState === 'hidden') return;
-    MM.reauth.run(function () { return MM.api.get('/api/setup/import/' + encodeURIComponent(mine.id)); }, REAUTH).then(function (r) {
-      if (src.poll !== mine) return;
+    return MM.reauth.run(function () { return MM.api.get('/api/setup/import/' + encodeURIComponent(mine.id)); }, REAUTH).then(function (r) {
+      if (src.poll !== mine) return 0;
       srcStatus(r);
-      if (r.state === 'running' || r.state === 'applying') mine.timer = setTimeout(function () { mine.timer = 0; srcPoll(mine); }, POLL_MS);
-      else if (src.poll === mine) srcStopPoll();
+      if (r.state === 'running' || r.state === 'applying') return POLL_MS;
+      if (src.poll === mine) srcStopPoll();
+      return 0;
     }, function (err) {
-      if (src.poll !== mine) return;
+      if (src.poll !== mine) return 0;
       var code = errCode(err);
-      if (code === 'needs_password') { srcStopPoll(); srcFail('paused', 'poll'); return; }
+      if (code === 'needs_password') { srcStopPoll(); srcFail('paused', 'poll'); return 0; }
       /* A dropped answer is asked again; a refused one ends the watching. */
-      if (code === 'offline' || code === 'limit') { mine.timer = setTimeout(function () { mine.timer = 0; srcPoll(mine); }, POLL_MS * 2); return; }
-      if (src.stopping && err && err.status === 404) { srcStopped(); return; }
+      if (code === 'offline' || code === 'limit') return POLL_MS * 2;
+      if (src.stopping && err && err.status === 404) { srcStopped(); return 0; }
+      var scan = src.kind === 'scan';
       srcForget();
       srcRender();
-      srcFail(err && err.status === 404 ? 'expired' : code, 'run');
+      srcFail(err && err.status === 404 ? 'expired' : code, scan ? 'load' : 'run');
+      return 0;
     });
   }
 
-  /* Watch a job from here on: now, and again whenever the page comes back into view. */
-  function srcAttach(id, flow, state) {
+  /* Watch a job from here on: now, and again whenever the page comes back into view. `kind` is 'scan' for a read of Plex. */
+  function srcAttach(id, flow, state, kind) {
     srcStopPoll();
     src.job = id;
     src.flow = flow;
+    src.kind = kind || '';
     src.state = state || 'running';
     srcFailClear();
-    srcProgress({ phase: src.stopping ? 'Stopping' : 'Starting' });
+    srcProgress({ phase: src.stopping ? 'Stopping' : src.kind === 'scan' ? 'sync' : 'Starting' });
     srcView(flow);
-    var mine = src.poll = { id: id, timer: 0, onShow: null };
-    mine.onShow = function () { if (document.visibilityState === 'visible' && src.poll === mine && !mine.timer) srcPoll(mine); };
-    document.addEventListener('visibilitychange', mine.onShow);
-    srcPoll(mine);
+    var mine = src.poll = watcher(function () { return srcPoll(mine); });
+    mine.id = id;
+    mine.poke();
   }
 
   /* On arriving: a job the server still holds for this session is picked up, wherever the page was left. */
@@ -1136,7 +1184,10 @@
       src.asked = true;
       MM.api.get('/api/setup/import').then(function (r) {
         var job = r && r.job;
-        if (job && job.id && !src.job && job.state !== 'failed') srcAttach(String(job.id), job.kind === 'plex' ? 'plex' : 'arr', job.state === 'ready' || job.state === 'done' || job.state === 'applying' ? job.state : 'running');
+        if (!job || !job.id || src.job || job.state === 'failed') return;
+        /* A read of Plex that is over has nothing to show: the list asks for what it read. */
+        if (job.kind === 'scan') { if (job.state === 'running') srcAttach(String(job.id), 'plex', 'running', 'scan'); return; }
+        srcAttach(String(job.id), job.kind === 'plex' ? 'plex' : 'arr', job.state === 'ready' || job.state === 'done' || job.state === 'applying' ? job.state : 'running');
       }, function () {});
     }
     srcView(src.view);
@@ -1259,27 +1310,45 @@
     $('#src-plex-list').innerHTML = '';
     $('#src-plex-run').disabled = true;
     Promise.all([MM.reauth.run(function () { return MM.api.get('/api/setup/import/plex/libraries'); }, REAUTH), plexInfo()]).then(function (both) {
+      var r = both[0] || {};
+      /* A chosen library not read yet: Plex is read first, as a job the page watches, since it can take minutes. */
+      if (r.state === 'unscanned') { srcScan(); return; }
       src.loading = false;
-      var r = both[0], list = Array.isArray(r) ? r : (r && (r.libraries || r.suggestions)) || [];
-      var title = {};
-      S.libs.forEach(function (l) { title[String(l.id)] = l; });
-      function name(id) { return title[id] ? title[id].title : 'Library ' + id; }
-      src.rows = list.map(function (s) {
-        var id = String(s.plex_library);
-        return { id: id, title: name(id), kind: s.kind, folder: s.folder || '', present: s.folder_present };
-      });
-      /* A library the server has not read yet has no suggestion: its kind from Plex, its folder to type. */
-      (Array.isArray(S.saved.plex_libraries) ? S.saved.plex_libraries : []).map(String).forEach(function (id) {
-        if (src.rows.some(function (row) { return row.id === id; })) return;
-        src.rows.push({ id: id, title: name(id), kind: title[id] && title[id].type === 'show' ? 'tv' : 'movie', folder: '', present: null });
-      });
-      srcPlexRender();
+      srcPlexRows(r.libraries || []);
     }, function (err) {
-      src.loading = false;
-      $('#src-plex-load').hidden = true;
-      var code = errCode(err);
-      srcFail(code, 'load', null, code === 'offline' || code === 'no_plex' || code === 'needs_password' ? '' : 'Couldn’t load your libraries. Plex may be busy.');
+      srcLoadFailed(err);
     });
+  }
+
+  function srcLoadFailed(err) {
+    src.loading = false;
+    $('#src-plex-load').hidden = true;
+    var code = errCode(err);
+    srcFail(code, 'load', null, code === 'offline' || code === 'no_plex' || code === 'needs_password' || code === 'setup_done' || code === 'busy' ? '' : 'Couldn’t load your libraries. Plex may be busy.');
+  }
+
+  function srcScan() {
+    MM.reauth.run(function () { return MM.api.post('/api/setup/import/plex/scan', {}); }, REAUTH).then(function (r) {
+      src.loading = false;
+      srcAttach(String(r.id), 'plex', 'running', 'scan');
+    }, srcLoadFailed);
+  }
+
+  /* The rows to put right, from what the server suggests for each library it has read. */
+  function srcPlexRows(list) {
+    var title = {};
+    S.libs.forEach(function (l) { title[String(l.id)] = l; });
+    function name(id) { return title[id] ? title[id].title : 'Library ' + id; }
+    src.rows = list.map(function (s) {
+      var id = String(s.plex_library);
+      return { id: id, title: name(id), kind: s.kind, folder: s.folder || '', present: s.folder_present };
+    });
+    /* A library the server has not read yet has no suggestion: its kind from Plex, its folder to type. */
+    (Array.isArray(S.saved.plex_libraries) ? S.saved.plex_libraries : []).map(String).forEach(function (id) {
+      if (src.rows.some(function (row) { return row.id === id; })) return;
+      src.rows.push({ id: id, title: name(id), kind: title[id] && title[id].type === 'show' ? 'tv' : 'movie', folder: '', present: null });
+    });
+    srcPlexRender();
   }
 
   function srcPlexRender() {

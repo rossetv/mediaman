@@ -141,3 +141,19 @@ def test_only_the_root_folders_mediaman_cannot_see_are_listed_as_missing(
     out: dict[str, Any],
 ) -> None:
     assert out["missing"] == ["/b", "/c"]
+
+
+def test_a_poll_never_has_two_calls_out_however_often_the_page_comes_back_into_view(
+    out: dict[str, Any],
+) -> None:
+    watch = out["watch"]
+    assert watch["showWhileAsking"] == 1
+    assert watch["showWhileWaiting"] == 1
+    # A wait that ends while the page is hidden asks once the page is looked at again.
+    assert watch["dueWhileHidden"] == 1
+    assert watch["backInView"] == 2
+    assert watch["afterTheLast"] == 2
+
+
+def test_an_import_refused_because_setup_finished_says_so(out: dict[str, Any]) -> None:
+    assert "finished" in out["words"]["setup_done"]
