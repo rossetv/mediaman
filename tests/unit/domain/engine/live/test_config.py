@@ -1,0 +1,173 @@
+"""The database-backed indexer status and the engine parts built from saved settings."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.engine import config_store as cs
+from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
+from mediaman.domain.engine.library.store import add_root_folder
+from mediaman.domain.engine.live.config import (
+    DbStatusStore,
+    build_download_setup,
+    build_slots,
+    media_roots,
+)
+
+KEY = "k" * 64
+NOW = "2026-01-01T12:00:00+00:00"
+NOON = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+
+
+def _indexer(conn, name="Alpha", key="secret-key", **kw):
+    return cs.add_indexer(
+        conn, KEY, name=name, base_url="https://idx.example", api_key=key, now=NOW, **kw
+    )
+
+
+def _client(conn, **kw):
+    return cs.add_client(
+        conn, KEY, kind="nzbget", name="Box", url="http://nzb.example:6789", password="pw", **kw
+    )
+
+
+# --- status store ---
+
+
+def test_a_backoff_and_the_daily_count_survive_a_new_store_on_the_same_database(conn):
+    clock = [NOON]
+    first = IndexerStatusService(DbStatusStore(lambda: conn), lambda: clock[0])
+    idx = _indexer(conn)
+    clock[0] += timedelta(hours=1)
+    first.record_query(idx)
+    first.record_query(idx)
+    first.record_failure(idx, "boom")
+
+    second = IndexerStatusService(DbStatusStore(lambda: conn), lambda: clock[0])
+    assert second.is_blocked(idx)
+    assert second.get(idx).query_count == 2
+    assert second.get(idx).count_day == clock[0].date()
+    assert second.get(idx).disabled_until == clock[0] + timedelta(seconds=60)
+
+    clock[0] += timedelta(minutes=2)
+    assert second.is_blocked(idx, query_limit=2)  # the daily limit still holds after the backoff
+    assert not second.is_blocked(idx, query_limit=3)
+
+
+def test_an_indexer_never_seen_reads_as_clean(conn):
+    assert DbStatusStore(lambda: conn).get(99) == IndexerStatus()
+
+
+def test_a_status_put_for_a_deleted_indexer_is_dropped_not_raised(conn):
+    DbStatusStore(lambda: conn).put(404, IndexerStatus(query_count=1))
+    assert DbStatusStore(lambda: conn).get(404) == IndexerStatus()
+
+
+def test_unreadable_time_text_in_a_row_reads_as_not_set(conn):
+    idx = _indexer(conn)
+    cs.put_indexer_status(conn, idx, disabled_until="garbage", count_day="also garbage")
+    got = DbStatusStore(lambda: conn).get(idx)
+    assert got is not None
+    assert got.disabled_until is None
+    assert got.count_day is None
+
+
+def test_the_status_round_trips_every_field(conn):
+    idx = _indexer(conn)
+    status = IndexerStatus(
+        escalation_level=3,
+        failure_count=2,
+        initial_failure=NOON,
+        most_recent_failure=NOON,
+        disabled_until=NOON + timedelta(hours=1),
+        last_failure_reason="rate limited",
+        last_rss_at=NOON,
+        last_search_at=NOON,
+        count_day=date(2026, 3, 10),
+        query_count=5,
+        grab_count=1,
+    )
+    store = DbStatusStore(lambda: conn)
+    store.put(idx, status)
+    assert store.get(idx) == status
+
+
+# --- indexers ---
+
+
+def test_slots_carry_each_indexers_limits_and_flags(conn):
+    idx = _indexer(
+        conn, daily_query_limit=100, daily_grab_limit=7, priority=10, search_enabled=False
+    )
+    slot = build_slots(conn, KEY)[idx]
+    assert (slot.daily_query_limit, slot.daily_grab_limit, slot.priority) == (100, 7, 10)
+    assert slot.search_enabled is False
+    assert slot.rss_enabled is True
+
+
+def test_slots_leave_out_indexers_turned_off_or_without_a_use(conn):
+    on = _indexer(conn, "On")
+    _indexer(conn, "Off", enabled=False)
+    _indexer(conn, "Idle", search_enabled=False, rss_enabled=False)
+    assert list(build_slots(conn, KEY)) == [on]
+
+
+def test_a_key_that_cannot_be_opened_is_ignored_on_a_row_turned_off_only(conn):
+    on = _indexer(conn, "On")
+    off = _indexer(conn, "Off", enabled=False)
+    conn.execute("UPDATE engine_indexers SET api_key = 'junk' WHERE id = ?", (off,))
+    assert list(build_slots(conn, KEY)) == [on]
+    conn.execute("UPDATE engine_indexers SET api_key = 'junk' WHERE id = ?", (on,))
+    with pytest.raises(Exception):  # noqa: B017 - which error depends on the damage
+        build_slots(conn, KEY)
+
+
+def test_slots_given_a_dict_are_updated_in_place(conn):
+    a = _indexer(conn, "A")
+    b = _indexer(conn, "B")
+    view = build_slots(conn, KEY)
+    assert set(view) == {a, b}
+    same = view
+
+    cs.delete_indexer(conn, a)
+    c = _indexer(conn, "C")
+    assert build_slots(conn, KEY, view) is same
+    assert set(view) == {b, c}
+    assert view[c].name == "C"
+
+
+# --- the download client ---
+
+
+def test_the_first_client_turned_on_is_built_with_its_path_mapping(conn):
+    _client(conn, enabled=False)
+    cid = _client(conn)
+    cs.add_path_mapping(conn, cid, "/downloads", "/mnt/dl")
+    setup = build_download_setup(conn, KEY)
+    assert setup is not None
+    assert setup.client_id == cid
+    assert setup.mapper.map("/downloads/x") == "/mnt/dl/x"
+
+
+def test_no_client_turned_on_builds_nothing(conn):
+    _client(conn, enabled=False)
+    assert build_download_setup(conn, KEY) is None
+
+
+# --- media roots ---
+
+
+def test_media_roots_join_root_folders_and_library_folders(conn):
+    add_root_folder(conn, "movie", "/media/movies", NOW)
+    disks = {"a": {"path": " /media/tv "}, "b": {"path": "relative"}, "c": "nope"}
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)",
+        ("disk_thresholds", json.dumps(disks), NOW),
+    )
+    roots = media_roots(conn)
+    assert "/media/movies" in roots
+    assert "/media/tv" in roots
+    assert "relative" not in roots
