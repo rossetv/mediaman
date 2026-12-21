@@ -1,0 +1,322 @@
+"""The running engine: shadow builds nothing that can send, import, delete, write a library
+folder, ask Plex or mail; on builds all of it; a client that keeps no history stops the start;
+and a stop always returns by its deadline, even while the start is still going."""
+
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.engine import given_up_mail
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.indexers.search import IndexerSlot
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import runtime
+from mediaman.domain.engine.live.config import DownloadSetup
+from mediaman.domain.engine.search.runner import SearchRunner
+
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+ISO = NOW.isoformat()
+WAIT = 5.0  # seconds a test waits for a thread before it fails
+E01 = "Example.Show.S01E01.720p.HDTV.x264-GRP"
+FILM = "Example.Film.2014.1080p.BluRay.x264-GRP"
+#: Threads a shadow engine may run: its ticker, its RSS poll and its searches.
+_SHADOW_THREADS = ("engine-ticker", "engine-rss", "engine-search", "indexer-search")
+
+
+def _item(name: str, indexer_id: int, **ids) -> NewznabItem:
+    fields = {"tvdbid": None, "imdbid": None, "tmdbid": None} | ids
+    return NewznabItem(
+        title=name,
+        guid=f"guid-{name}",
+        link="https://dl.example.invalid/get?apikey=not-a-real-key",
+        size=2 * 1024**3,
+        pubdate=NOW - timedelta(hours=1),
+        indexer_id=indexer_id,
+        categories=(2040,),
+        grabs=None,
+        tvmazeid=None,
+        attrs={},
+        **fields,
+    )
+
+
+class _Indexer:
+    """Offers an episode to every search and a film on its feed."""
+
+    def __init__(self) -> None:
+        self.id = 0
+        self.feeds = 0
+
+    def search(self, kind, **_):
+        return [_item(E01, self.id)]
+
+    def rss(self, categories=None, *, limit=100, offset=0):
+        self.feeds += 1
+        return [_item(FILM, self.id, tmdbid=902)] if offset == 0 else []
+
+    def fetch_nzb(self, url: str) -> bytes:
+        return b"<nzb>example</nzb>"
+
+
+class _Client:
+    """A download client that notes every call made to it."""
+
+    def __init__(self, keep_history: int = 7) -> None:
+        self.calls: list[str] = []
+        self.keep_history = keep_history
+        self.reading = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+
+    def keep_history_days(self) -> int:
+        self.calls.append("keep_history_days")
+        self.reading.set()
+        self.release.wait(WAIT)
+        return self.keep_history
+
+    def add_nzb(self, content, name, category, priority, tracking_id) -> str:
+        self.calls.append("add_nzb")
+        return "77"
+
+    def __getattr__(self, name):
+        def call(*_a, **_k):
+            self.calls.append(name)
+            return []
+
+        return call
+
+
+class World:
+    def __init__(self, conn, monkeypatch, tmp_path, mode: str) -> None:
+        self.conn = conn
+        monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+
+        def _no_network(*_a, **_k):
+            raise AssertionError("the engine reached the network")
+
+        monkeypatch.setattr(socket, "create_connection", _no_network)
+        monkeypatch.setattr(socket.socket, "connect", _no_network)
+
+        profile = self._profile("tv")
+        series = store.add_series(
+            conn, tmdb_id=901, title="Example Show", now=ISO, tvdb_id=4242, profile_id=profile
+        )
+        store.add_episode(conn, series, 1, 1, air_date_utc=(NOW - timedelta(days=3)).isoformat())
+        store.add_movie(
+            conn, tmdb_id=902, title="Example Film", now=ISO, year=2014,
+            profile_id=self._profile("movie"),
+        )  # fmt: skip
+        given_up = store.add_movie(conn, tmdb_id=903, title="Another Film", now=ISO, year=2015)
+        conn.execute(
+            "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
+            " gave_up_at) VALUES ('movie', ?, -1, 5, ?)",
+            (given_up, ISO),
+        )
+        self.root = tmp_path / "library"
+        self.root.mkdir()
+        (self.root / "Existing Film (2010)").mkdir()
+        store.add_root_folder(conn, "movie", str(self.root), ISO)
+        indexer_id = conn.execute(
+            "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+            " VALUES ('indexer', 'https://indexer.example.invalid', 'x', ?)",
+            (ISO,),
+        ).lastrowid
+        client_id = conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url)"
+            " VALUES ('nzbget', 'client', 'http://nzbget.example.invalid')"
+        ).lastrowid
+        conn.commit()
+
+        self.indexer = _Indexer()
+        self.indexer.id = indexer_id
+        self.slots = {indexer_id: IndexerSlot(id=indexer_id, name="Indexer", client=self.indexer)}
+        self.client = _Client()
+        self.mailed: list[int] = []
+        self.plex_asked: list[object] = []
+        monkeypatch.setattr(runtime, "build_slots", lambda conn, key, slots=None: self.slots)
+        monkeypatch.setattr(
+            runtime,
+            "build_download_setup",
+            lambda conn, key: DownloadSetup(self.client, client_id, PathMapper([])),  # type: ignore[arg-type]
+        )
+        monkeypatch.setattr(
+            runtime, "build_plex_from_db", lambda conn, key: self.plex_asked.append(conn)
+        )
+        monkeypatch.setattr(
+            given_up_mail,
+            "_mail_given_up",
+            lambda conn, kind, title_id, seasons: self.mailed.append(title_id),
+        )
+        self.runtime = runtime.Runtime("k" * 64, str(tmp_path), clock=lambda: NOW)
+
+    def _profile(self, kind: str) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+            " max_quality) VALUES (?, ?, 'HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p')",
+            (f"Example {kind}", kind),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def wait_for(self, check) -> None:
+        ends = time.monotonic() + WAIT
+        while not check():
+            if time.monotonic() > ends:
+                raise AssertionError("waited too long")
+            time.sleep(0.01)
+
+    def decisions(self) -> set[tuple[str, str]]:
+        rows = self.conn.execute("SELECT release_title, origin FROM engine_shadow_decisions")
+        return {(r[0], r[1]) for r in rows}
+
+
+@pytest.fixture
+def stopped():
+    worlds: list[World] = []
+    yield worlds.append
+    for world in worlds:
+        world.runtime.stop(WAIT)
+
+
+def test_a_shadow_engine_searches_and_records_but_sends_imports_writes_and_mails_nothing(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    stopped(world)
+    before = set(threading.enumerate())
+
+    parts = world.runtime.start()
+    world.wait_for(lambda: (E01, "search") in world.decisions())
+    assert world.runtime.rss is not None
+    world.runtime.rss.poll()
+
+    assert parts is not None and runtime.current() is parts
+    assert (parts.grabber, parts.watcher, parts.workers, parts.client_for()) == (
+        None, None, None, None,
+    )  # fmt: skip
+    assert (FILM, "rss") in world.decisions()
+    assert world.client.calls == []
+    assert conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0] == 0
+    assert [p.name for p in world.root.iterdir()] == ["Existing Film (2010)"]
+    assert world.plex_asked == [] and world.mailed == []
+    started = {t.name for t in set(threading.enumerate()) - before}
+    assert started and all(name.startswith(_SHADOW_THREADS) for name in started), started
+
+
+def test_an_on_engine_sends_marks_its_roots_and_closes_the_given_up_requests(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+
+    parts = world.runtime.start()
+    world.wait_for(lambda: "add_nzb" in world.client.calls)
+
+    assert parts is not None and parts.grabber is not None and parts.watcher is not None
+    assert any(p.name.startswith(".mediaman-") for p in world.root.iterdir())
+    assert world.mailed == [
+        conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 903").fetchone()[0]
+    ]
+
+
+def test_a_client_that_keeps_no_history_stops_the_start_and_starts_nothing(
+    conn, monkeypatch, tmp_path, caplog
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    world.client.keep_history = 0
+    before = set(threading.enumerate())
+
+    assert world.runtime.start() is None
+
+    assert runtime.current() is None
+    assert set(threading.enumerate()) <= before
+    assert world.client.calls == ["keep_history_days"]
+    assert "KeepHistory is 0" in caplog.text
+
+
+def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothing(
+    conn, monkeypatch, tmp_path
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    world.client.release.clear()
+    result: list[object] = []
+    starting = threading.Thread(target=lambda: result.append(world.runtime.start()))
+    starting.start()
+    assert world.client.reading.wait(WAIT)
+    before = set(threading.enumerate())
+
+    assert world.runtime.stop(WAIT) is True
+    world.client.release.set()
+    starting.join(WAIT)
+
+    assert result == [None] and runtime.current() is None
+    assert set(threading.enumerate()) <= before
+    assert world.client.calls == ["keep_history_days"]
+
+
+def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
+    conn, monkeypatch, tmp_path
+):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    stuck = threading.Event()
+    monkeypatch.setattr(SearchRunner, "stop", lambda self: stuck.wait(WAIT))
+    assert world.runtime.start() is not None
+
+    began = time.monotonic()
+    assert world.runtime.stop(0.2) is False
+
+    assert time.monotonic() - began < 2
+    assert runtime.current() is None
+    stuck.set()
+
+
+def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start_to_mail(conn):
+    from mediaman.domain.engine.migrate.adopt_titles import adopt_titles
+
+    class _Report:
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    show = {
+        "id": 11, "title": "Example Show", "year": 2019, "tvdbId": 70001, "tmdbId": 80001,
+        "seriesType": "standard", "status": "continuing", "monitored": True,
+        "path": "/media/tv/Example Show (2019)", "rootFolderPath": "/media/tv/",
+        "seasons": [{"seasonNumber": 1, "monitored": True}],
+    }  # fmt: skip
+    episode = {
+        "id": 101, "seasonNumber": 1, "episodeNumber": 1, "tvdbId": 90001,
+        "airDateUtc": "2019-04-06T15:30:00Z", "monitored": True, "episodeFileId": 0,
+    }  # fmt: skip
+    film = {
+        "id": 21, "title": "Example Film", "year": 2018, "tmdbId": 60001, "monitored": True,
+        "path": "/media/films/Example Film (2018)",
+    }  # fmt: skip
+    data = {
+        "sonarr_series": [show],
+        "sonarr_episodes": {11: [episode]},
+        "sonarr_episodefiles": {11: []},
+        "radarr_movies": [film],
+        "radarr_moviefiles": [],
+    }
+
+    store.add_root_folder(conn, "tv", "/media/tv", ISO)
+    store.add_root_folder(conn, "movie", "/media/films", ISO)
+    profile = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Example', 'tv', 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')"
+    ).lastrowid
+    conn.commit()
+
+    adopt_titles(
+        conn, data, _Report(), ISO, profiles={"sonarr": {None: profile}, "radarr": {None: profile}}
+    )
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM engine_wanted_attempts").fetchone()[0] == 0

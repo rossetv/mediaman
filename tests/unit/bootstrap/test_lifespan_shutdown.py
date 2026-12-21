@@ -1,4 +1,4 @@
-"""The lifespan stops the Watch stream reaper before it closes the database."""
+"""The lifespan stops the Watch stream reaper, then the engine, before it closes the database."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from mediaman import app as app_factory
 from mediaman.web.routes import tv
 
 
-def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch):
+def test_the_engine_stops_after_the_stream_reaper_and_before_the_database_is_closed(monkeypatch):
     order: list[str] = []
     config = SimpleNamespace(port=8282, secret_key="k")
     monkeypatch.setattr(app_factory, "load_config", lambda: config)
@@ -32,6 +32,11 @@ def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch)
         app_factory, "_start_watch_streams", lambda key: lambda: order.append("reaper stopped")
     )
     monkeypatch.setattr(app_factory, "_shutdown", lambda app, started: order.append("db closed"))
+    monkeypatch.setattr(
+        app_factory,
+        "start_engine",
+        lambda app, cfg: order.append("engine started") or (lambda: order.append("engine stopped")),
+    )
 
     async def run() -> None:
         async with app_factory.lifespan(FastAPI()):
@@ -39,7 +44,7 @@ def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch)
 
     asyncio.run(run())
 
-    assert order == ["serving", "reaper stopped", "db closed"]
+    assert order == ["engine started", "serving", "reaper stopped", "engine stopped", "db closed"]
 
 
 def test_startup_caps_the_threads_sync_routes_may_use_at_once(monkeypatch):

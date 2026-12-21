@@ -13,6 +13,7 @@ The bootstrap helpers themselves live under mediaman.bootstrap:
 - mediaman.platform.crypto.canary — AES canary + legacy-ciphertext sweep.
 - mediaman.bootstrap.scan_jobs — scheduler start/stop.
 - mediaman.bootstrap.data_dir — data-dir writability probe.
+- mediaman.bootstrap.engine — the download engine, when its gate is not off.
 - mediaman.bootstrap.tls — the OpenSSL version outbound TLS runs on.
 """
 
@@ -49,6 +50,7 @@ from starlette.types import Scope
 
 from mediaman.bootstrap.data_dir import DataDirNotWritableError
 from mediaman.bootstrap.db import bootstrap_db
+from mediaman.bootstrap.engine import start_engine
 from mediaman.bootstrap.scan_jobs import bootstrap_scheduling, shutdown_scheduling
 from mediaman.bootstrap.tls import log_openssl_version
 from mediaman.config import ConfigError, load_config
@@ -546,9 +548,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
        the web UI down.
     5. Startup reconciliation — best-effort sweeps of crash-stranded
        state, after the scheduler is up.
-    6. Watch streams — the stream manager and its reaper. At shutdown the
+    6. Engine — started on its own thread only when ``MEDIAMAN_ENGINE`` is
+       shadow or on; at shutdown it is stopped after the reaper, within a few seconds.
+    7. Watch streams — the stream manager and its reaper. At shutdown the
        places of what plays on TVs are saved first, then the reaper is stopped.
-    7. MCP — its session manager runs last and stops after the reaper has saved TV
+    8. MCP — its session manager runs last and stops after the reaper has saved TV
        places, within a few seconds; if it cannot start, only ``/mcp`` is off.
 
     Fatal startup errors are converted into a single clean log line
@@ -597,6 +601,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     _run_startup_reconciliation(app)
 
+    stop_engine = start_engine(app, config)
+
     stop_stream_reaper = _start_watch_streams(config.secret_key)
 
     mcp_stack = await start_mcp(app)
@@ -604,9 +610,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Mediaman started on port %s", config.port)
     yield
 
-    # The reaper saves TV places, so it stops first; the MCP stop is bounded so it cannot hold
-    # the rest of the shutdown.
+    # The reaper saves TV places, so it stops first; the engine and MCP stops are bounded so
+    # neither can hold the rest of the shutdown.
     stop_stream_reaper()
+    stop_engine()
     try:
         with anyio.move_on_after(_MCP_STOP_SECONDS):
             await mcp_stack.aclose()
