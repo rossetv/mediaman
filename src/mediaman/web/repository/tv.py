@@ -180,7 +180,10 @@ def set_adapt_quality(conn: sqlite3.Connection, tv_id: int, step: str | None) ->
 
 
 def mark_hevc_off(conn: sqlite3.Connection, tv_id: int, user_agent: str) -> None:
-    """Remember that HEVC failed on the TV as *user_agent* names it."""
+    """Remember that HEVC failed on the TV as *user_agent* names it. A TV that names none keeps
+    the mark it has, and one without a mark is not given a blank one that would match nothing."""
+    if not user_agent:
+        return
     with conn:
         conn.execute("UPDATE tvs SET hevc_off_ua = ? WHERE id = ?", (user_agent, tv_id))
 
@@ -191,7 +194,7 @@ def hevc_allowed(conn: sqlite3.Connection, tv_id: int, user_agent: str) -> bool:
     row = conn.execute("SELECT hevc_off_ua FROM tvs WHERE id = ?", (tv_id,)).fetchone()
     if row is None or row[0] is None:
         return True
-    if row[0] == user_agent:
+    if row[0] == user_agent or not user_agent:
         return False
     with conn:
         conn.execute("UPDATE tvs SET hevc_off_ua = NULL WHERE id = ?", (tv_id,))

@@ -39,6 +39,18 @@ def test_a_changed_user_agent_allows_hevc_again_and_clears_the_mark(conn, tv_id)
     assert repo.hevc_allowed(conn, tv_id, "ua-1")
 
 
+def test_an_empty_user_agent_neither_clears_nor_replaces_a_mark(conn, tv_id):
+    repo.mark_hevc_off(conn, tv_id, "ua-1")
+    assert not repo.hevc_allowed(conn, tv_id, "")
+    repo.mark_hevc_off(conn, tv_id, "")
+    assert not repo.hevc_allowed(conn, tv_id, "ua-1")
+
+
+def test_an_empty_user_agent_leaves_an_unmarked_tv_unmarked(conn, tv_id):
+    repo.mark_hevc_off(conn, tv_id, "")
+    assert conn.execute("SELECT hevc_off_ua FROM tvs").fetchone()[0] is None
+
+
 def test_an_older_table_gains_both_columns(conn):
     conn.execute("ALTER TABLE tvs DROP COLUMN adapt_quality")
     conn.execute("ALTER TABLE tvs DROP COLUMN hevc_off_ua")

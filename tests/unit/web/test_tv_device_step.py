@@ -21,7 +21,7 @@ from tests.unit.web.test_tv import (  # noqa: F401
 from tests.unit.web.test_tv_device_app import amy, app, bob, home, tv  # noqa: F401
 
 
-def _adapt(step="best", asked="auto", original_ok=True):
+def _adapt(step="best", asked="auto", original_ok=True, hevc=False):
     return {
         "from": asked,
         "step": step,
@@ -29,7 +29,7 @@ def _adapt(step="best", asked="auto", original_ok=True):
         "ladder": [],
         "file_kbps": 12000,
         "original_ok": original_ok,
-        "hevc": False,
+        "hevc": hevc,
     }
 
 
@@ -129,7 +129,7 @@ def test_original_returns_when_it_was_asked_for_and_still_decodes(tv, home):
 def test_hevc_failing_marks_the_tv_by_its_browser_and_restarts_in_h264_at_the_same_step(
     tv, home, conn
 ):
-    play = _adapting(tv, step="medium")
+    play = _adapting(tv, step="medium", hevc=True)
     tv.client.headers["User-Agent"] = "SomeTV/1.0"
 
     assert _step(tv, play, "nohevc", "medium").status_code == 200
@@ -138,6 +138,37 @@ def test_hevc_failing_marks_the_tv_by_its_browser_and_restarts_in_h264_at_the_sa
     assert (after.choice.h264_only, after.choice.step, after.start_s) == (True, "medium", 70)
     assert repo.hevc_allowed(conn, home, "SomeTV/1.0") is False
     assert repo.hevc_allowed(conn, home, "SomeTV/2.0") is True
+
+
+def test_nohevc_on_an_automatic_h264_play_is_refused_without_a_mark_or_restart(tv, home, conn):
+    play = _adapting(tv, step="medium", hevc=False)
+    tv.client.headers["User-Agent"] = "SomeTV/1.0"
+
+    assert _step(tv, play, "nohevc", "medium").status_code == 409
+
+    assert _now(tv).id == play.id
+    assert repo.hevc_allowed(conn, home, "SomeTV/1.0") is True
+
+
+def test_a_step_down_that_is_refused_leaves_the_memory_as_it_was(tv, home, conn, monkeypatch):
+    play = _adapting(tv)
+    monkeypatch.setattr(
+        tv_routes, "_change_play", lambda *a, **k: tv_routes.respond_err("busy", status=409)
+    )
+
+    assert _step(tv, play, "down", "medium").status_code == 409
+
+    assert repo.adapt_quality(conn, home) is None
+
+
+def test_hand_picking_1080p_5000_is_stored_for_the_person_and_starts_at_that_step(tv, home, conn):
+    play = _adapting(tv)
+
+    assert tv.post("tracks", {"play_id": play.id, "quality": "1080p-5000"}).status_code == 200
+
+    assert repo.quality(conn, home, "amy") == "1080p-5000"
+    assert _now(tv).choice.quality == "1080p-5000"
+    assert repo.adapt_quality(conn, home) is None
 
 
 def _hand_picked(tv, hevc):

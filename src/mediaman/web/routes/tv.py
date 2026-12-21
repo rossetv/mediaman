@@ -2695,7 +2695,10 @@ def device_step(request: Request, held: _DeviceTv, body: _StepBody) -> Response:
             return respond_err("bad_step", status=409)
     elif body.what == "proven" and to != now:
         return respond_err("bad_step", status=409)
-    logger.info(
+    if body.what == "nohevc" and adapt.get("hevc") is not True:
+        # An H.264 play has nothing to turn off: the TV is neither marked nor restarted.
+        return respond_err("bad_step", status=409)
+    step = (
         "tv.step tv=%d play=%s %s %s->%s kbps=%s",
         held.id,
         play.id,
@@ -2706,10 +2709,9 @@ def device_step(request: Request, held: _DeviceTv, body: _StepBody) -> Response:
     )
     conn = get_db()
     if body.what == "proven":
+        logger.info(*step)
         repo.set_adapt_quality(conn, held.id, to)
         return respond_ok({"id": None})
-    if body.what == "down":
-        repo.set_adapt_quality(conn, held.id, to)
     run = adapt.get("run") if isinstance(adapt.get("run"), str) else play.choice.adapt_run
     if body.what == "nohevc":
         repo.mark_hevc_off(conn, held.id, _agent(request))
@@ -2717,7 +2719,14 @@ def device_step(request: Request, held: _DeviceTv, body: _StepBody) -> Response:
     else:
         again = replace(play.choice, step=to, adapt_run=run)
     done = _change_play(request, held, play.id, lambda _: again, asker=play.user)
-    return done if isinstance(done, Response) else respond_ok({"id": done})
+    if isinstance(done, Response):
+        logger.info("tv.step refused tv=%d play=%s %s %s->%s", held.id, play.id, body.what, now, to)
+        return done
+    logger.info(*step)
+    # Remembered only once the play has moved: a refused restart leaves memory as it was.
+    if body.what == "down":
+        repo.set_adapt_quality(conn, held.id, to)
+    return respond_ok({"id": done})
 
 
 @router.post("/api/tv/device/settings")
