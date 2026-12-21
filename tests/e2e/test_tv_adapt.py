@@ -214,6 +214,37 @@ def test_the_tv_says_nothing_of_a_quality_it_stepped_down_to(adapting):
     tv.page.wait_for_function(f"() => ({SEEN_TEXT})().length === 0", timeout=30000)
 
 
+# What a stall's own page may say through the restart it brings: that page is the stall's, not the step's.
+STALL_WORDS = {"Waiting for the network"}
+
+
+def test_the_tv_shows_no_card_controls_or_words_all_through_a_steps_restart(adapting):
+    tv = adapting(stalling=True)
+    tv.play("auto")
+    was = tv.playing()["play_id"]
+    with tv.page.expect_request(
+        lambda r: r.url.endswith("/api/tv/device/step"), timeout=60000
+    ) as asked:
+        pass
+    # From the request till the new play plays and a while after, what a person could read, every 100 ms.
+    tv.page.evaluate(
+        f"""() => {{
+          const seen = window.__seen = [];
+          window.__sampler = setInterval(() => seen.push(({SEEN_TEXT})()), 100);
+        }}"""
+    )
+    assert asked.value.post_data_json["what"] == "down"
+    tv.page.evaluate("() => window.__stall.release()")
+    tv.shows_play_again(was)
+    tv.page.wait_for_timeout(4500)
+    seen = tv.page.evaluate("() => { clearInterval(window.__sampler); return window.__seen; }")
+    assert len(seen) > 40
+    # Each change of what was on the screen, with the sample it came at.
+    changes = [(i, t) for i, t in enumerate(seen) if i == 0 or t != seen[i - 1]]
+    said = {text for texts in seen for text in texts}
+    assert said <= STALL_WORDS, changes
+
+
 def _stepped_to_1080p_5000(tv: _Adapting) -> None:
     """An Automatic play that has stepped down once, as a stall would have it do."""
     tv.play("auto")

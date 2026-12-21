@@ -100,3 +100,41 @@ def test_an_error_the_tick_sees_first_is_mended_once_when_nohevc_is_refused() ->
 
 def test_an_errored_video_that_is_also_stalled_is_not_stepped_down() -> None:
     assert _run("stallErrored")["steps"] == []
+
+
+@pytest.mark.parametrize("how", ["503", "429", "silent"])
+def test_a_step_that_mediaman_did_not_take_is_asked_for_again_on_a_later_stall(how: str) -> None:
+    steps = _run("stepRefused", how)["steps"]
+    assert len(steps) >= 2 and set(steps) == {"down"}
+
+
+def test_a_step_refused_because_the_play_does_not_adapt_is_not_asked_for_again() -> None:
+    assert _run("stepRefused", "not_adapting")["steps"] == ["down"]
+
+
+def test_a_proven_climb_that_mediaman_did_not_hear_is_told_again_a_few_times() -> None:
+    steps = _run("proven", "503")["steps"]
+    assert steps == ["proven"] * 4
+
+
+@pytest.mark.parametrize("how", ["ok", "409"])
+def test_a_proven_climb_that_was_heard_or_refused_is_told_once(how: str) -> None:
+    assert _run("proven", how)["steps"] == ["proven"]
+
+
+@pytest.mark.parametrize("how", ["up", "slow", "nohevc", "bare"])
+def test_an_automatic_step_restarts_over_the_last_picture_with_no_card_controls_or_words(
+    how: str,
+) -> None:
+    out = _run("restartShows", how)
+    assert len(out["steps"]) == 1
+    # Sampled every 100 ms from the request till five seconds after the new stream plays.
+    assert out["texts"] == [""]
+    # The last picture was held, and is let go once the film plays.
+    assert out["picture"][-2:] == ["on", ""]
+
+
+@pytest.mark.parametrize("how", ["picked", "other"])
+def test_a_restart_the_tv_did_not_ask_for_is_an_ordinary_start(how: str) -> None:
+    out = _run("restartShows", how)
+    assert any("is starting it" in text for text in out["texts"])

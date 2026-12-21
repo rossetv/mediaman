@@ -11,6 +11,11 @@
  *                              'down' or 'up' the stream restarts and start() is called again
  * TV.adapt.speed(kbps)         hls.js's bandwidth estimate; without one, the download is measured
  *                              from how fast the media held (media_s + ahead_s) grows
+ * TV.adapt.accepted(what)      the server took a 'down' or 'up': only now does a fall from a climb
+ *                              on trial set the wait before the next climb longer
+ * TV.adapt.refused(what, now, final)
+ *                              the server did not take it: the next stall may ask again after a
+ *                              back-off, unless the play does not adapt at all (final)
  */
 (function () {
   'use strict';
@@ -32,11 +37,14 @@
   var MIN_RATE_MS = 6000;    // ...and not over less
   var LAG_MS = 30000;        // freezes too short to be stalls, adding up to LAG_S behind the wall
   var LAG_S = 3;             // clock within this long, count as one speed stall
+  var BACK_MS = 10000;       // a step the server did not take is asked for again after this long...
+  var MAX_BACK_MS = 120000;  // ...doubling with each no, to this
 
   var cfg = null, run = null, step = null, upAfter = FIRST_UP_S, trial = null, climbed = null;
   var kept = false, viaHls = false, aheadKnown = true;
   var cleanFrom = 0, stalls = [], inStall = false, startup = true, decided = false;
   var hls = null, held = [], lag = [];
+  var clock = 0, retryAt = 0, refusals = 0, doubleOnAccept = false;
 
   function savedWait() {
     var s;
@@ -118,7 +126,10 @@
 
   /* Only a step restarts the stream and so blocks further decisions until start(). */
   function decide(what, to, measured) {
-    if (what !== 'proven') decided = true;
+    if (what !== 'proven') {
+      if (clock < retryAt) return null;
+      decided = true;
+    }
     return { what: what, to: to, kbps: measured };
   }
 
@@ -126,8 +137,9 @@
    * otherwise down once it is more than a hiccup. */
   function speedStall(t, measured) {
     if (trial) {
-      saveWait(Math.min(MAX_UP_S, upAfter * 2));
-      return decide('down', trial.from, measured);
+      var back = decide('down', trial.from, measured);
+      if (back) doubleOnAccept = true;
+      return back;
     }
     if (inStall !== 'speed') {
       inStall = 'speed';
@@ -139,8 +151,9 @@
     if (recent < 2 && t.stalled_ms < LONG_STALL_MS) return null;
     var to = downTarget(measured);
     if (!to) return null;
-    if (kept) saveWait(Math.min(MAX_UP_S, upAfter * 2));
-    return decide('down', to, measured);
+    var down = decide('down', to, measured);
+    if (down && kept) doubleOnAccept = true;
+    return down;
   }
 
   /* Whether short freezes, none long enough to be a stall, have put the picture LAG_S behind the
@@ -159,8 +172,10 @@
       var same = adapt && cfg && adapt.run === run;
       if (!same) {
         trial = climbed = null;
+        doubleOnAccept = false;
         upAfter = adapt ? savedWait() : FIRST_UP_S;
       }
+      retryAt = refusals = 0;
       cfg = adapt || null;
       run = adapt ? adapt.run : null;
       if (!adapt) return;
@@ -185,7 +200,24 @@
       hls = kbps > 0 ? kbps : null;
     },
 
+    accepted: function (what) {
+      refusals = retryAt = 0;
+      if (what === 'down' && doubleOnAccept) saveWait(Math.min(MAX_UP_S, upAfter * 2));
+      doubleOnAccept = false;
+    },
+
+    refused: function (what, now, final) {
+      doubleOnAccept = false;
+      if (what !== 'down' && what !== 'up') return;
+      climbed = null;
+      if (final) return;
+      decided = false;
+      retryAt = now + Math.min(MAX_BACK_MS, BACK_MS * Math.pow(2, refusals));
+      refusals += 1;
+    },
+
     tick: function (t) {
+      clock = t.now;
       if (!cfg || decided) return null;
       if (t.seeking) { inStall = false; held = []; lag = []; return null; }
       // Some built-in players report the whole film as buffered: then how much is ahead is unknown.
@@ -234,8 +266,9 @@
       if (trial || t.left_s < MIN_LEFT_S || t.played_s - cleanFrom < upAfter) return null;
       var to = upTarget();
       if (!to || (hls > 0 && hls < stepKbps(to) * UP_FIT)) return null;
-      climbed = { from: step, to: to };
-      return decide('up', to, hls > 0 ? Math.round(hls) : null);
+      var up = decide('up', to, hls > 0 ? Math.round(hls) : null);
+      if (up) climbed = { from: step, to: to };
+      return up;
     },
   };
 })();

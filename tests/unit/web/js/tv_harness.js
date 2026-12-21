@@ -7211,6 +7211,67 @@ const ADAPTING = {
     return { steps: steps(t) };
   },
 };
+Object.assign(ADAPTING, {
+  // A stall the server answers `how` ('503', '429', 'silent': not as mediaman, 'not_adapting'): the steps asked
+  // for over four minutes of it.
+  async stepRefused(how) {
+    const t = await playing({ adapt: ADAPT }, 3000);
+    t.answers.step = {
+      503: [503, { ok: false }], 429: [429, { ok: false }], silent: [200, null], not_adapting: [409, { ok: false, error: 'not_adapting' }],
+    }[how];
+    t.video.stuck = true;
+    await t.step(240000);
+    return { steps: steps(t).map((s) => s.what) };
+  },
+  // A climb on trial that plays clean, so that the TV tells mediaman it is proven; mediaman answers `how`.
+  async proven(how) {
+    const t = await playing({ adapt: { ...ADAPT, step: 'medium' } }, 3000);
+    t.answers.step = { ok: true };
+    await t.step(310000);
+    const up = steps(t).length;
+    t.answers.step = { 503: [503, { ok: false }], 409: [409, { ok: false, error: 'bad_step' }], ok: { ok: true } }[how];
+    t.now = film({ play_id: 'p2', adapt: { ...ADAPT, step: '1080p-5000' } });
+    await t.step(1500);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await t.step(200000);
+    return { up, steps: steps(t).slice(up).map((s) => s.what) };
+  },
+  // What is on the screen, and the controls' state, every 100 ms from the step being asked for until
+  // five seconds after the new play plays. `how`: 'up' (an automatic climb), 'bare' (one whose new play comes with no `adapt`), 'other' (the play that comes is of another run: one picked
+  // on a phone as the step went), 'nohevc' (an HEVC stream with no
+  // picture), 'slow' (a stream that takes over fifteen seconds), 'picked' (the same restart not asked for by
+  // the TV, as a quality picked on a phone brings).
+  async restartShows(how) {
+    const t = await playing({ adapt: { ...ADAPT, step: 'medium', hevc: how === 'nohevc' } }, 7000);
+    t.answers.step = [200, { ok: true }, undefined, 1500];
+    const seen = [];
+    const sample = async (ms) => {
+      for (let i = 0; i < ms / 100; i += 1) { await t.step(100); seen.push({ says: t.says(), ov: t.ov() }); }
+    };
+    if (how === 'nohevc') {
+      t.video.error = { code: 4 };
+      t.video.fire('error');
+    } else if (how !== 'picked') {
+      await t.step(290000);
+      const before = steps(t).length;
+      for (let i = 0; i < 400 && steps(t).length === before; i += 1) await t.step(100);
+    }
+    await sample(1200);
+    t.video.error = null;
+    // As mediaman's first poll may give it: its `adapt` not there yet.
+    const adapt = how === 'bare' ? undefined : { ...ADAPT, run: how === 'other' ? 'r2' : 'r1', step: how === 'picked' || how === 'nohevc' ? 'medium' : '1080p-5000' };
+    t.now = film({ play_id: 'p2', adapt });
+    if (how === 'picked') t.answers.step = undefined;
+    await sample(how === 'slow' ? 17000 : 2500);
+    t.video.fire('loadedmetadata');
+    t.video.fire('playing');
+    await sample(5000);
+    // The controls' own words are in the page while they are put away; they are not seen.
+    const texts = [...new Set(seen.map((s) => (/ hide/.test(s.ov || '') ? '' : s.says)))];
+    return { texts, steps: steps(t).map((s) => s.what), picture: t.node('fr').classes };
+  },
+});
 scenarios.adapting = (name, arg) => ADAPTING[name](arg);
 
 Object.assign(PLAYER, {

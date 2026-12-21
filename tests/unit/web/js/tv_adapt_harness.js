@@ -10,6 +10,9 @@
 // stream holds up to that media time. seek jumps the picture and restarts. storage replaces the
 // TV's storage (empty to begin with; 'throw' fails every use; readonly fails only writes, while
 // it can still remove); stored prints what it holds.
+// {answers: 'accept'|'refuse'|'final'|'none'} is what the server says to each 'down' or 'up' the
+// moment it is asked (accepted by default; refuse: a timeout, 429 or 5xx; final: not_adapting);
+// {accept: 'down'|'up'} says the server took one later, as an answer that lands after the restart.
 // {net: {secs, delay, rate, seg, cap}} runs a segmented download as tv.js sees it, every 500 ms
 //   (stalls and the wait for the first segment included): after `delay` s since the last
 //   start/restarted, a `seg` s segment lands each time `rate` x playback has downloaded one, while
@@ -36,16 +39,23 @@ win.window = win;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../../../src/mediaman/web/static/js/tv/adapt.js'), 'utf8'), win);
 const A = win.TV.adapt;
 
+let answers = 'accept';
 let now = 0, played = 0, media = 0, netT = 0, got = 0, acc = 0, movedAt = 0, ready = false;
 const out = [];
 const tick = (o) => {
   const d = A.tick({
     now, played_s: played, media_s: media, ahead_s: 10, stalled_ms: 0, seeking: false, paused: false, left_s: 5000, ...o,
   });
-  if (d) out.push({ at: played, ...d });
+  if (!d) return;
+  out.push({ at: played, ...d });
+  if (d.what === 'proven' || answers === 'none') return;
+  if (answers === 'accept') A.accepted(d.what);
+  else A.refused(d.what, now, answers === 'final');
 };
 for (const s of JSON.parse(process.argv[2])) {
   if ('start' in s) { played = got = media = 0; netT = acc = 0; ready = false; A.start(s.start, now); }
+  else if ('answers' in s) answers = s.answers;
+  else if ('accept' in s) A.accepted(s.accept);
   else if (s.restarted) { netT = acc = 0; got = media; ready = false; A.restarted(now); }
   else if ('speed' in s) A.speed(s.speed);
   else if ('storage' in s) {

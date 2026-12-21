@@ -431,3 +431,86 @@ def test_a_proven_step_still_steps_down_on_later_stalls() -> None:
     out = go(*CLIMB, {"play": 130}, {"stall": 2}, {"play": 20}, {"stall": 2})
     assert what(out)[:2] == [("up", "1080p-5000"), ("proven", "1080p-5000")]
     assert [d["what"] for d in out[2:]] == ["down"]
+
+
+def downs(out: list[dict]) -> int:
+    return sum(d["what"] == "down" for d in out)
+
+
+def test_a_step_down_the_server_did_not_take_is_asked_again_after_a_wait() -> None:
+    refused = [{"start": adapt()}, {"play": 5}, {"answers": "refuse"}]
+    # Not at once: the wait after the first no is ten seconds.
+    assert downs(go(*refused, {"stall": 9})) == 1
+    assert downs(go(*refused, {"stall": 9}, {"stall": 9})) == 2
+    assert downs(go({"start": adapt()}, {"play": 5}, {"stall": 100})) == 1
+
+
+def test_the_wait_after_each_no_doubles_and_stops_growing_at_two_minutes() -> None:
+    refused = [{"start": adapt()}, {"play": 5}, {"answers": "refuse"}]
+    # Asked at 6, 16, 36, 76 s into the stall, the gaps doubling.
+    assert downs(go(*refused, {"stall": 100})) == 4
+    # Then 156, 276, 396, 516: the gap stays at 120 s.
+    assert downs(go(*refused, {"stall": 600})) == 8
+
+
+def test_a_step_up_the_server_did_not_take_is_asked_again_after_a_wait() -> None:
+    refused = [{"start": adapt("medium")}, {"answers": "refuse"}]
+    assert [d["what"] for d in go(*refused, {"play": 309})] == ["up"]
+    assert [d["what"] for d in go(*refused, {"play": 310})] == ["up", "up"]
+
+
+def test_a_no_because_the_play_does_not_adapt_ends_the_asking_for_good() -> None:
+    assert downs(go({"start": adapt()}, {"play": 5}, {"answers": "final"}, {"stall": 600})) == 1
+    out = go({"start": adapt("medium")}, {"answers": "final"}, {"play": 3000})
+    assert [d["what"] for d in out] == ["up"]
+
+
+def test_a_fresh_play_starts_asking_without_any_wait_left_from_a_no() -> None:
+    out = go(
+        {"start": adapt()},
+        {"play": 5},
+        {"answers": "refuse"},
+        {"stall": 6},
+        {"start": adapt(run="r2")},
+        {"play": 5},
+        {"stall": 6},
+    )
+    assert downs(out) == 2
+
+
+def test_the_wait_before_the_next_climb_doubles_only_once_the_step_down_is_taken() -> None:
+    refused = [*CLIMB, {"play": 30}, {"answers": "refuse"}, {"stall": 2}, {"stored": True}]
+    assert what(go(*refused)) == [("up", "1080p-5000"), ("down", "medium"), ("stored", None)]
+    taken = [*refused, {"answers": "accept"}, {"stall": 15}, {"stored": True}]
+    assert what(go(*taken))[-1] == ("stored", "600")
+
+
+def test_the_wait_doubles_when_the_answer_lands_after_the_restart() -> None:
+    out = go(
+        *CLIMB,
+        {"play": 30},
+        {"answers": "none"},
+        {"stall": 2},
+        {"start": adapt("medium")},
+        {"accept": "down"},
+        {"stored": True},
+    )
+    assert what(out)[-1] == ("stored", "600")
+
+
+def test_a_step_down_from_a_proven_climb_doubles_the_wait_only_once_taken() -> None:
+    proven = [
+        {"storage": {"mediaman.tv.upAfter": "600"}},
+        {"start": adapt("medium")},
+        {"play": 600},
+        {"start": adapt("1080p-5000")},
+        {"play": 300},
+        {"answers": "refuse"},
+        {"stall": 6},
+        {"stored": True},
+    ]
+    assert what(go(*proven))[-1] == ("stored", "600")
+    assert what(go(*proven, {"answers": "accept"}, {"stall": 15}, {"stored": True}))[-1] == (
+        "stored",
+        "1200",
+    )
