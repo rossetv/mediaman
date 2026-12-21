@@ -2413,3 +2413,9 @@ def test_cues_of_an_hevc_conversion_are_timed_as_those_of_any_conversion(app, co
     held = SimpleNamespace(stream_id=started["stream_id"], user="alice")
     cast._time_cues_as_segments_do(answer, held)
     assert b"X-TIMESTAMP-MAP" in bytes(answer.body)
+
+
+@pytest.mark.parametrize("quality", ["1080p-5000", "720p-2000"])
+def test_a_cast_refuses_the_steps_only_a_tv_has(alice, plex, quality):
+    assert _start(alice, quality=quality).status_code == 422
+    assert _starts(plex) == 0

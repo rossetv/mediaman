@@ -21,7 +21,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from functools import partial
 from itertools import chain, count
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.routing import APIRoute
@@ -137,10 +137,16 @@ class _CastRequest(_StartRequest):
     text_tracks: bool = False
 
 
+class _SenderRequest(_CastRequest):
+    """What a person's device sends: the two in-between steps are for a TV's own app."""
+
+    quality: Literal["original", "auto", "best", "medium", "low"] = "auto"
+
+
 @router.post("/api/cast/stream")
 def start_cast(
     request: Request,
-    body: _CastRequest,
+    body: _SenderRequest,
     username: str = Depends(get_current_user),
     session_token: str = Depends(require_session_token),
 ) -> Response:
