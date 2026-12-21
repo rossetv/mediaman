@@ -24,7 +24,7 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from mediaman.domain.engine import state
@@ -281,7 +281,13 @@ class Grabber:
     def _resend(self, conn: sqlite3.Connection, w: _Waiting) -> None:
         row = state.get_grab(conn, w.grab_id)
         if row is not None and row["state"] == "cancelled":
-            self._withdraw(w)
+            if self._clock() - w.since >= WAITING_LIMIT:
+                logger.warning(
+                    "%s was cancelled and the client never said whether it has it", w.name
+                )
+                self._forget(w)
+            else:
+                self._withdraw(w)
             return
         if row is None or row["state"] != "sending":
             self._forget(w)
@@ -363,7 +369,7 @@ class Grabber:
                 self._current_client().remove(job)
         except Exception as exc:
             logger.warning("%s was cancelled and waits to leave the client: %s", w.name, exc)
-            self._hold(w, in_client=True)
+            self._hold(replace(w, nzb=b""), in_client=True)  # never sent again
             return
         self._forget(w)
 

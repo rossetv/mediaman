@@ -528,7 +528,11 @@ class FakeEngine:
         tracked.title = replace(tracked.title, overrides=overrides)
 
     def health(self) -> Health:
-        names = sorted({r.indexer for r in self._offers}) if self._trouble else []
+        names = (
+            (sorted({r.indexer for r in self._offers}) or ["Every indexer"])
+            if self._trouble
+            else []
+        )
         problems = tuple(INDEXER_DOWN.format(name=n, why=self._trouble) for n in names)
         return Health(problems + ((CLIENT_PAUSED,) if self._client_paused else ()))
 

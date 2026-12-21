@@ -562,8 +562,11 @@ def test_a_download_being_imported_cannot_be_cancelled_or_retried(conn, film):
         lambda conn, press, client: actions.forget_files(
             conn, "on", FILM, now=NOW, client=client, mapper=MAPPER
         ),
+        lambda conn, press, client: actions.retry(
+            conn, "on", "t1", now=NOW, client=client, mapper=MAPPER, next_release=lambda u, r: None
+        ),
     ],
-    ids=["cancel", "not-wanted", "evicted"],
+    ids=["cancel", "not-wanted", "evicted", "retried"],
 )
 def test_a_download_still_waiting_to_be_sent_is_stopped_with_one_cancelled_event(
     conn, film, press, stop
