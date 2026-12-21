@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -421,6 +422,60 @@ def test_a_movie_takes_its_librarys_root_folder_and_gets_its_folder(conn, tmp_pa
     row = store.get_movie_file(conn, store.get_movie(conn, movie)["file_id"])
     assert row["quality_name"] == "Bluray-2160p"
     assert (Path(folder) / row["relative_path"]).read_bytes() == b"film"
+
+
+def _listed(conn, key, library, tmdb, show_key=None):
+    """A title the library sync holds: a season of show *show_key*, or a film."""
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+        " show_rating_key, added_at, file_path, file_size_bytes, tmdb_id)"
+        " VALUES (?, 'x', 'tv', ?, ?, ?, ?, '/p', 1, ?)",
+        (key, library, key, show_key, NOW, tmdb),
+    )
+    conn.commit()
+
+
+def _marked(conn):
+    row = conn.execute("SELECT value FROM settings WHERE key = 'library_sync_reread'").fetchone()
+    return {lib: sorted(keys) for lib, keys in json.loads(row[0]).items()} if row else {}
+
+
+def test_an_imported_episode_has_the_library_sync_read_its_show_again(conn, lib, show):
+    _, job = lib
+    series, eps = show
+    _listed(conn, "S1", 3, 1, show_key="S")
+    _listed(conn, "T1", 3, 2, show_key="T")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _marked(conn) == {"3": ["S"]}
+
+
+def test_an_imported_film_has_the_library_sync_read_it_again_in_its_own_library_only(
+    conn, tmp_path
+):
+    root = tmp_path / "movies"
+    job = root / ".mediaman-incoming" / "mm-movies" / "job"
+    (root / "Other Film (2001)").mkdir(parents=True)
+    release = "Example.Film.2020.2160p.BluRay.x265-GRP"
+    _video(job / f"{release}.mkv", b"film")
+    root_id = store.add_root_folder(conn, "movie", str(root), NOW)
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", year=2020, now=NOW,
+                            root_folder_id=root_id, plex_library_id="7")  # fmt: skip
+    _listed(conn, "F7", 7, 9)
+    _listed(conn, "F8", 8, 9)
+    _grab(conn, movie=movie, release=release)
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _marked(conn) == {"7": ["F7"]}
+
+
+def test_a_title_the_library_sync_does_not_hold_is_marked_for_nothing(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _marked(conn) == {}
 
 
 class _Client:
