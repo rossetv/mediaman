@@ -1,0 +1,288 @@
+"""tv/adapt.js: when an automatic TV stream steps down, climbs back and counts a step as proven."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "tv_adapt_harness.js"
+
+LADDER = [
+    {"id": "best", "label": "", "height": 1080, "kbps": 8000},
+    {"id": "1080p-5000", "label": "", "height": 1080, "kbps": 5000},
+    {"id": "medium", "label": "", "height": 720, "kbps": 4000},
+    {"id": "720p-2000", "label": "", "height": 720, "kbps": 2000},
+    {"id": "low", "label": "", "height": 480, "kbps": 1500},
+]
+
+
+def adapt(step: str = "best", run: str = "r1", **over) -> dict:
+    base = {
+        "from": "auto",
+        "step": step,
+        "run": run,
+        "ladder": LADDER,
+        "file_kbps": 20000,
+        "original_ok": True,
+        "hevc": False,
+    }
+    return {**base, **over}
+
+
+def go(*steps: dict) -> list[dict]:
+    result = run_node(HARNESS, json.dumps(list(steps)), timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def what(out: list[dict]) -> list[tuple]:
+    return [(d["what"], d["to"]) for d in out]
+
+
+def test_no_adapt_payload_decides_nothing() -> None:
+    assert go({"start": None}, {"play": 30}, {"stall": 20}) == []
+
+
+def test_two_speed_stalls_within_a_minute_step_down() -> None:
+    out = go({"start": adapt()}, {"play": 10}, {"stall": 2}, {"play": 20}, {"stall": 2})
+    assert what(out) == [("down", "1080p-5000")]
+    assert out[0]["kbps"] is None
+
+
+def test_two_speed_stalls_more_than_a_minute_apart_do_not() -> None:
+    assert go({"start": adapt()}, {"play": 10}, {"stall": 2}, {"play": 70}, {"stall": 2}) == []
+
+
+def test_one_long_speed_stall_steps_down() -> None:
+    out = go({"start": adapt()}, {"play": 10}, {"stall": 6})
+    assert what(out) == [("down", "1080p-5000")]
+    assert go({"start": adapt()}, {"play": 10}, {"stall": 5}) == []
+
+
+def test_a_decision_is_returned_once() -> None:
+    assert len(go({"start": adapt()}, {"play": 5}, {"stall": 20})) == 1
+
+
+def test_stalls_with_buffer_ahead_are_decode_stalls_and_ignored() -> None:
+    assert go({"start": adapt()}, {"play": 5}, {"stall": 20, "ahead": 5}) == []
+
+
+def test_start_up_and_seek_stalls_never_count() -> None:
+    assert go({"start": adapt()}, {"stall": 20}) == []
+    assert go({"start": adapt()}, {"play": 5}, {"stall": 20, "seeking": True}) == []
+    assert go({"start": adapt()}, {"play": 5}, {"restarted": True}, {"stall": 20}) == []
+    # once playing again after a seek, stalls count
+    out = go({"start": adapt()}, {"play": 5}, {"restarted": True}, {"play": 2}, {"stall": 6})
+    assert what(out) == [("down", "1080p-5000")]
+
+
+def test_down_target_is_the_first_step_that_fits_the_measured_speed() -> None:
+    out = go({"start": adapt()}, {"speed": 5000}, {"play": 5}, {"stall": 6})
+    # 5000 * 0.8 = 4000: medium fits, 1080p-5000 does not
+    assert out[0]["to"] == "medium" and out[0]["kbps"] == 5000
+
+
+def test_down_target_is_the_lowest_when_nothing_fits_and_the_next_without_an_estimate() -> None:
+    assert go({"start": adapt()}, {"speed": 500}, {"play": 5}, {"stall": 6})[0]["to"] == "low"
+    assert go({"start": adapt("medium")}, {"play": 5}, {"stall": 6})[0]["to"] == "720p-2000"
+
+
+def test_down_never_goes_below_the_lowest_step() -> None:
+    assert go({"start": adapt("low")}, {"speed": 100}, {"play": 5}, {"stall": 30}) == []
+
+
+def test_down_from_original_uses_the_whole_ladder() -> None:
+    out = go(
+        {"start": adapt("original", file_kbps=None, **{"from": "original"})},
+        {"speed": 7000},
+        {"play": 5},
+        {"stall": 6},
+    )
+    assert out[0]["to"] == "1080p-5000"
+    out = go({"start": adapt("original", **{"from": "original"})}, {"play": 5}, {"stall": 6})
+    assert out[0]["to"] == "best"
+
+
+def test_hls_estimate_wins_over_the_native_one() -> None:
+    out = go(
+        {"start": adapt()},
+        {"buffer": 0},
+        {"play": 10},
+        {"buffer": 100},
+        {"speed": 2600},
+        {"play": 3},
+        {"stall": 6},
+    )
+    assert out[0]["kbps"] == 2600 and out[0]["to"] == "720p-2000"
+
+
+def test_native_estimate_is_buffered_growth_over_wall_time() -> None:
+    # 10 s on the wall: played 10 s and 20 s more buffered: the buffer grew 3 s per second.
+    out = go(
+        {"start": adapt("medium")},
+        {"play": 1, "ahead": 0},
+        {"buffer": 0},
+        {"play": 10, "ahead": 20},
+        {"buffer": 20},
+        {"stall": 6},
+    )
+    # 21 s of buffered end over 10 s wall: 3.0 x 4000 kbps = 12000... (ends at played + ahead)
+    assert out[0]["kbps"] == 12000
+
+
+def test_native_estimate_ignores_a_window_that_is_too_short() -> None:
+    out = go({"start": adapt("medium")}, {"buffer": 0}, {"play": 2}, {"buffer": 50}, {"stall": 6})
+    assert out[0]["kbps"] is None
+
+
+def test_climbs_after_300_clean_seconds_with_enough_speed() -> None:
+    out = go({"start": adapt("medium")}, {"speed": 7500}, {"play": 299})
+    assert out == []
+    out = go({"start": adapt("medium")}, {"speed": 7500}, {"play": 300})
+    assert what(out) == [("up", "1080p-5000")] and out[0]["at"] == 300
+
+
+def test_no_climb_without_headroom_without_an_estimate_or_near_the_end() -> None:
+    assert go({"start": adapt("medium")}, {"speed": 7499}, {"play": 400}) == []
+    assert go({"start": adapt("medium")}, {"play": 400}) == []
+    assert go({"start": adapt("medium")}, {"speed": 9000}, {"play": 400, "left": 119}) == []
+
+
+def test_a_speed_stall_restarts_the_wait() -> None:
+    out = go(
+        {"start": adapt("medium")}, {"speed": 9000}, {"play": 200}, {"stall": 2}, {"play": 299}
+    )
+    assert out == []
+    out = go(
+        {"start": adapt("medium")}, {"speed": 9000}, {"play": 200}, {"stall": 2}, {"play": 300}
+    )
+    assert what(out) == [("up", "1080p-5000")]
+
+
+def test_no_climb_from_the_top_unless_original_is_allowed_and_fast_enough() -> None:
+    assert go({"start": adapt("best")}, {"speed": 99999}, {"play": 400}) == []
+    own = {"from": "original"}
+    assert (
+        go({"start": adapt("best", original_ok=False, **own)}, {"speed": 99999}, {"play": 400})
+        == []
+    )
+    assert (
+        go({"start": adapt("best", file_kbps=None, **own)}, {"speed": 99999}, {"play": 400}) == []
+    )
+    assert go({"start": adapt("best", **own)}, {"speed": 29999}, {"play": 400}) == []
+    out = go({"start": adapt("best", **own)}, {"speed": 30000}, {"play": 400})
+    assert what(out) == [("up", "original")]
+
+
+def test_original_never_climbs() -> None:
+    assert (
+        go({"start": adapt("original", **{"from": "original"})}, {"speed": 99999}, {"play": 400})
+        == []
+    )
+
+
+def test_a_stall_soon_after_a_climb_goes_straight_back_and_doubles_the_wait() -> None:
+    out = go(
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 300},
+        {"start": adapt("1080p-5000")},
+        {"play": 30},
+        {"stall": 2},
+    )
+    assert what(out) == [("up", "1080p-5000"), ("down", "medium")]
+    # the wait is now 600 s, kept across the restart
+    out = go(
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 300},
+        {"start": adapt("1080p-5000")},
+        {"play": 30},
+        {"stall": 2},
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 599},
+    )
+    assert what(out) == [("up", "1080p-5000"), ("down", "medium")]
+    out = go(
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 300},
+        {"start": adapt("1080p-5000")},
+        {"play": 30},
+        {"stall": 2},
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 600},
+    )
+    assert what(out)[-1] == ("up", "1080p-5000")
+
+
+def test_the_wait_doubles_up_to_an_hour_and_no_further() -> None:
+    cycle = [{"start": adapt("medium")}, {"speed": 99999}]
+    bad = [{"play": 4000}, {"start": adapt("1080p-5000")}, {"play": 10}, {"stall": 2}]
+    steps = []
+    for _ in range(6):
+        steps += cycle + bad
+    out = go(*steps)
+    ups = [d for d in out if d["what"] == "up"]
+    assert len(ups) == 6
+    # 300, 600, 1200, 2400, 3600 (capped), 3600
+    waits = [d["at"] for d in ups]
+    assert waits == [300, 600, 1200, 2400, 3600, 3600]
+
+
+def test_a_new_run_starts_over() -> None:
+    out = go(
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 300},
+        {"start": adapt("1080p-5000")},
+        {"play": 30},
+        {"stall": 2},
+        {"start": adapt("medium", run="r2")},
+        {"speed": 9000},
+        {"play": 300},
+    )
+    assert what(out) == [("up", "1080p-5000"), ("down", "medium"), ("up", "1080p-5000")]
+
+
+def test_a_climb_that_stays_clean_is_proven_once_after_120_seconds() -> None:
+    out = go(
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 300},
+        {"start": adapt("1080p-5000")},
+        {"play": 119},
+        {"play": 200},
+    )
+    assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000")]
+    assert out[1]["at"] == 120
+
+
+def test_seek_stalls_during_a_climb_do_not_send_it_back() -> None:
+    out = go(
+        {"start": adapt("medium")},
+        {"speed": 9000},
+        {"play": 300},
+        {"start": adapt("1080p-5000")},
+        {"play": 20},
+        {"stall": 9, "seeking": True},
+        {"play": 130},
+    )
+    assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000")]
+
+
+def test_a_restart_with_the_same_run_keeps_the_stall_free_wait_fresh_but_the_run_state() -> None:
+    # a step down restart: the new play begins its own clean count
+    out = go(
+        {"start": adapt()},
+        {"play": 5},
+        {"stall": 6},
+        {"start": adapt("1080p-5000")},
+        {"speed": 99999},
+        {"play": 300},
+    )
+    assert what(out) == [("down", "1080p-5000"), ("up", "best")]
