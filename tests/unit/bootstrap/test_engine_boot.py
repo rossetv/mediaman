@@ -18,18 +18,30 @@ WAIT = 5.0
 
 class _Runtime:
     made: list[_Runtime] = []
+    #: Run once, as the start's thread asks whether a stop has come; the start waits for *go*.
+    when_asked: object = None
+    go = threading.Event()
 
     def __init__(self, secret_key, data_dir):
         self.sources = object()
         self.stops: list[float] = []
-        self.stopping = False
+        self._stopping = False
         _Runtime.made.append(self)
 
+    @property
+    def stopping(self):
+        answer = self._stopping
+        hook, _Runtime.when_asked = _Runtime.when_asked, None
+        if callable(hook):
+            hook()
+        return answer
+
     def start(self):
+        assert _Runtime.go.wait(WAIT)
         return SimpleNamespace(mode="shadow")
 
     def stop(self, timeout):
-        self.stopping = True
+        self._stopping = True
         self.stops.append(timeout)
         return True
 
@@ -44,6 +56,8 @@ class _Engine:
 def app(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
     _Runtime.made = []
+    _Runtime.when_asked = None
+    _Runtime.go.set()
     monkeypatch.setattr(runtime, "Runtime", _Runtime)
     facade = types.ModuleType("mediaman.domain.engine.live.engine")
     facade.LiveEngine = _Engine  # type: ignore[attr-defined]
@@ -105,3 +119,48 @@ def test_an_engine_that_cannot_be_built_leaves_the_app_starting_without_it(app, 
 
     assert app.state.engine is None
     assert set(threading.enumerate()) <= before
+
+
+def test_a_stop_that_comes_as_the_facade_is_published_leaves_no_facade_on_a_stopped_engine(app):
+    stoppers: list[threading.Thread] = []
+    stop_it: list = []
+
+    def stop_as_it_is_asked() -> None:
+        stopper = threading.Thread(target=stop_it[0])
+        stopper.start()
+        stopper.join(0.3)  # a stop that must wait for the publishing is still waiting
+        stoppers.append(stopper)
+
+    _Runtime.go.clear()
+    _Runtime.when_asked = stop_as_it_is_asked
+    stop_it.append(boot.start_engine(app, _config()))
+    _Runtime.go.set()
+    _wait_for_start()
+    for stopper in stoppers:
+        stopper.join(WAIT)
+
+    assert _Runtime.made[0].stopping is True
+    assert app.state.engine is None
+
+
+def test_a_stop_that_has_withdrawn_the_facade_but_not_yet_stopped_the_engine_is_not_undone(
+    app, monkeypatch
+):
+    stop_it: list = []
+
+    class StoppedWhileBuilt(_Engine):
+        def __init__(self, parts, **given):
+            super().__init__(parts, **given)
+            # The stop has withdrawn the facade; the runtime has not yet marked itself stopping.
+            monkeypatch.setattr(_Runtime, "stop", lambda self, timeout: True)
+            stop_it[0]()
+
+    monkeypatch.setattr(
+        sys.modules["mediaman.domain.engine.live.engine"], "LiveEngine", StoppedWhileBuilt
+    )
+    _Runtime.go.clear()
+    stop_it.append(boot.start_engine(app, _config()))
+    _Runtime.go.set()
+    _wait_for_start()
+
+    assert app.state.engine is None

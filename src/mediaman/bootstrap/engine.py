@@ -48,18 +48,30 @@ def start_engine(app: FastAPI, config: Config) -> Callable[[], None]:
     except Exception:
         logger.exception("the engine could not be built; mediaman runs on without it")
         return _nothing
+    publishing = _Publishing()
     threading.Thread(
-        target=_run, args=(app, runtime, config), name="engine-start", daemon=True
+        target=_run, args=(app, runtime, config, publishing), name="engine-start", daemon=True
     ).start()
 
     def stop() -> None:
-        app.state.engine = None
+        with publishing.lock:
+            publishing.ended = True
+            app.state.engine = None
         runtime.stop(STOP_SECONDS)
 
     return stop
 
 
-def _run(app: FastAPI, runtime: Runtime, config: Config) -> None:
+class _Publishing:
+    """Held while the start publishes the facade and while the stop withdraws it and marks the
+    end, so a stop never leaves the facade on an engine it has stopped."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.ended = False
+
+
+def _run(app: FastAPI, runtime: Runtime, config: Config, publishing: _Publishing) -> None:
     from mediaman.platform.db import close_db
 
     try:
@@ -75,8 +87,10 @@ def _run(app: FastAPI, runtime: Runtime, config: Config) -> None:
             logger.exception("the engine's facade could not be built; the engine is stopped")
             runtime.stop(STOP_SECONDS)
             return
-        if not runtime.stopping:
+        with publishing.lock:
+            if publishing.ended or runtime.stopping:
+                return
             app.state.engine = engine
-            logger.info("the engine started in %s mode", parts.mode)
+        logger.info("the engine started in %s mode", parts.mode)
     finally:
         close_db()
