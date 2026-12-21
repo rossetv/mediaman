@@ -678,10 +678,7 @@ def test_a_replacement_keeps_the_old_file_until_the_new_one_is_in_place(world):
 def test_a_grab_without_replace_fills_only_what_has_no_file(world):
     engine, driver = world
     engine.add_title(SHOW, frozenset({1}))
-    lower = replace(
-        _pack(1, [1], "e1"), name="Harbour.Lights.S01E01.720p.HDTV-e1", quality="HDTV-720p"
-    )
-    driver.finish(_grabbed(engine, driver, lower))
+    driver.finish(_grabbed(engine, driver, _pack(1, [1], "e1")))
     [kept] = engine.files_of(SHOW, 1)
 
     driver.finish(_grabbed(engine, driver, _pack(1, [1, 2], "s1")))
@@ -689,6 +686,15 @@ def test_a_grab_without_replace_fills_only_what_has_no_file(world):
     files = engine.files_of(SHOW, 1)
     assert kept in files and len(files) == 2
     assert engine.events()[-1].episodes == _episodes(1, 2)
+
+
+def test_a_person_may_grab_a_release_for_a_season_not_wanted(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1}))
+
+    ref = _grabbed(engine, driver, _pack(2, [1], "s2"))
+
+    assert [i.episodes for i in engine.queue() if i.ref == ref] == [_episodes(2, 1)]
 
 
 def test_a_grab_is_refused_when_unknown_already_running_or_nothing_needs_it(world):
@@ -908,6 +914,18 @@ def test_a_cancelled_download_ends_and_what_it_was_for_is_searched_for_again(wor
         engine.cancel(ref)
     with pytest.raises(UnknownDownload):
         engine.cancel(item.ref)
+
+
+def test_a_download_being_imported_shows_all_of_it_fetched(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    ref = _grabbed(engine, driver, _film())
+
+    driver.downloaded(ref)
+
+    [item] = engine.queue()
+    assert (item.status, item.progress) == (QueueStatus.IMPORTING, 100)
+    assert engine.states([FILM])[FILM].progress == 100
 
 
 def test_a_download_being_imported_cannot_be_cancelled_or_retried(world):

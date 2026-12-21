@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: A read of the download client older than this is not shown: the client stopped answering.
+FRESH_S = 120.0
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 #: A grab's state as the queue shows it, before the client's word on it.
@@ -115,9 +117,13 @@ class LiveEngine:
             _close_waiting(conn, unit_for(conn, key), seasons, now)
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, api.TitleState]:
-        jobs = self._jobs()
-        remaining = {t: job.remaining_bytes for t, job in jobs.items()}
-        return reads.states(self._conn(), keys, self._clock(), remaining)
+        conn = self._conn()
+        remaining = {t: job.remaining_bytes for t, job in self._jobs().items()}
+        for (ref,) in conn.execute(
+            "SELECT tracking_id FROM engine_grabs WHERE state IN ('completed', 'importing')"
+        ):
+            remaining[ref] = 0
+        return reads.states(conn, keys, self._clock(), remaining)
 
     def title_for(
         self,
@@ -231,10 +237,9 @@ class LiveEngine:
         )
         if found is None:
             raise UnknownDownload(f"no download {ref}")
-        watcher, client = self._parts.watcher, self._client()
-        read = None if watcher is None else watcher.last_read()
+        watcher, client, read = self._parts.watcher, self._client(), self._read()
         if watcher is None or client is None or read is None:
-            raise EngineUnavailable("the download client has not been read yet")
+            raise EngineUnavailable("the download client has not answered lately")
         jobs, at = read
         job = next((j for j in jobs if j.tracking_id == ref), None)
         if job is None or job.status is not JobStatus.PAUSED or self._resumed.get(ref) == at:
@@ -274,11 +279,18 @@ class LiveEngine:
     def _client(self) -> DownloadClient | None:
         return self._parts.client_for()
 
-    def _jobs(self) -> dict[str, DownloadJob]:
-        """The client's jobs by tracking id, as the watcher last read them; none before its
-        first read, or with no watcher."""
+    def _read(self) -> tuple[list[DownloadJob], float] | None:
+        """The watcher's last read of the client's queue, and when; None when there is none
+        from the last ``FRESH_S``."""
         watcher = self._parts.watcher
         read = None if watcher is None else watcher.last_read()
+        if read is None or self._clock().timestamp() - read[1] > FRESH_S:
+            return None
+        return read
+
+    def _jobs(self) -> dict[str, DownloadJob]:
+        """The client's jobs by tracking id, as the watcher last read them lately."""
+        read = self._read()
         if read is None:
             return {}
         jobs, at = read
@@ -325,7 +337,7 @@ class LiveEngine:
                     release_name=g["release_title"],
                     quality=g["quality_name"] or "",
                     size_bytes=size,
-                    remaining_bytes=size if job is None else job.remaining_bytes,
+                    remaining_bytes=_remaining(g, job),
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
                     attention=(g["last_error"] or "") if g["state"] == "held" else "",
@@ -395,6 +407,13 @@ def _close_waiting(
             + ("" if seasons is None else f" AND season_number IN ({_marks(picked)})"),
             (now.isoformat(), search_state.NOT_WANTED, title.kind, title.title_id, *picked),
         )
+
+
+def _remaining(grab: sqlite3.Row, job: DownloadJob | None) -> int:
+    """What is left to fetch: nothing once downloaded, and all of it before the client says."""
+    if grab["state"] in ("completed", "importing"):
+        return 0
+    return (grab["size_bytes"] or 0) if job is None else job.remaining_bytes
 
 
 def _require_on(mode: str) -> None:

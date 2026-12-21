@@ -405,10 +405,18 @@ class SearchRunner:
         return self._grab(ranked, ctx, "retry", None, replace_existing=replace_existing)
 
     def _keep(self, unit: Unit, hits: list[SearchHit], now: datetime) -> None:
+        """Keep what a search found for its title, each release once: its latest finding."""
         key = (unit.kind, unit.title_id)
+        latest: dict[tuple[int, str], SearchHit] = {}
+        for hit in hits:
+            latest.setdefault(_hit_key(hit), hit)
         with self._kept_lock:
-            fresh = [k for k in self._kept.pop(key, []) if now - k[0] < CANDIDATES_KEPT]
-            self._kept[key] = [*fresh, (now, hits)]
+            fresh = [
+                (when, [h for h in kept if _hit_key(h) not in latest])
+                for when, kept in self._kept.pop(key, [])
+                if now - when < CANDIDATES_KEPT
+            ]
+            self._kept[key] = [*(k for k in fresh if k[1]), (now, list(latest.values()))]
             while len(self._kept) > KEPT_TITLES:
                 self._kept.popitem(last=False)
 
@@ -454,12 +462,16 @@ class SearchRunner:
             hit = next((h for h in found.hits if _hit_key(h) == wanted), None)
             if hit is None:
                 raise ReleaseGone(f"{release.name} is no longer offered")
-        candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
+        # A person's pick may be for what is not wanted; eviction and downloads under way
+        # still count.
+        slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
+        picked = replace(ctx, wanted=frozenset(slots))
+        candidate = build_candidate(hit.item, picked, indexer_priority=hit.priority)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
             candidate = replace(candidate, episode_ids=empty)
         aired = aired_ids(conn, unit, now)
-        return self._verdict(conn, candidate, ctx, aired, free_bytes_for(conn, unit)), ctx
+        return self._verdict(conn, candidate, picked, aired, free_bytes_for(conn, unit)), ctx
 
     # --- Searches that only look --------------------------------------------
 

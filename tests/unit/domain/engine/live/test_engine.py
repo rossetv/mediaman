@@ -1,4 +1,4 @@
-"""The live engine in shadow: it reads, and refuses every change a person asks for."""
+"""The live engine: in shadow it reads and refuses every change a person asks for, and it\nshows only what the download client said lately."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import EngineUnavailable, Overrides, TitleKey
+from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -88,3 +90,33 @@ def test_a_shadow_engine_refuses_a_grab_before_it_looks_the_release_up(shadow):
 
     with pytest.raises(EngineUnavailable):
         engine.grab(release)
+
+
+class _Watcher:
+    def __init__(self, read) -> None:
+        self.read = read
+
+    def last_read(self):
+        return self.read
+
+
+@pytest.mark.parametrize(("age", "progress"), [(10, 75), (600, 0)])
+def test_progress_comes_only_from_a_recent_read_of_the_download_client(conn, age, progress):
+    movie = store.add_movie(
+        conn, tmdb_id=FILM.tmdb_id, title="The Glass Orchard", now=NOW.isoformat()
+    )
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=NOW.isoformat(), movie_id=movie, size_bytes=4_000,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "downloading", NOW.isoformat())
+    job = DownloadJob("1", "ref-1", "x", JobStatus.DOWNLOADING, "mm-movies", 4_000, 1_000, False)
+    watcher = _Watcher(([job], NOW.timestamp() - age))
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=watcher, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},  # type: ignore[arg-type]
+    )  # fmt: skip
+    engine = LiveEngine(parts, clock=lambda: NOW)
+
+    assert engine.states([FILM])[FILM].progress == progress
+    assert engine.queue()[0].progress == progress
