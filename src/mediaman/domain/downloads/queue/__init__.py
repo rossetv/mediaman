@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, cast
 
 import requests
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import _library_hold
 from mediaman.domain.acquisition.base import ArrClient, ArrError
 from mediaman.domain.acquisition.build import build_nzbget_from_db
@@ -55,6 +56,12 @@ from mediaman.domain.downloads.queue.nzb import (
 )
 from mediaman.domain.downloads.queue.nzb import (
     parse_nzb_queue as _parse_nzb_queue,
+)
+from mediaman.domain.engine.api import (
+    CLIENT_NOT_ANSWERING,
+    CLIENT_PAUSED,
+    Engine,
+    EngineUnavailable,
 )
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.settings_reader import ConfigDecryptError
@@ -412,6 +419,46 @@ def _read_nzbget(client: NzbgetClient) -> tuple[dict[str, object], list[dict[str
     return client.get_status(), client.get_queue()
 
 
+# What the queue names as not answering while the engine cannot be read.
+ENGINE_NAME = "the download engine"
+# Of the engine's health, the problems that leave nothing downloading.
+_CLIENT_DOWN = (CLIENT_NOT_ANSWERING, CLIENT_PAUSED)
+
+
+def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
+    """The queue as the engine tells it; with no *engine*, the empty one of an engine that
+    cannot be read, for *why*. Nothing is asked of Radarr, Sonarr or NZBGet."""
+    from mediaman.domain.downloads.format import select_hero
+    from mediaman.domain.downloads.queue.from_engine import engine_queue
+
+    global _last_hero
+
+    items: list[DownloadItem] = []
+    upcoming: list[DownloadItem] = []
+    recent: list[dict[str, object]] = []
+    rate, outage, unreachable = 0, why, [ENGINE_NAME] if engine is None else []
+    if engine is not None:
+        items, upcoming, recent, rate = engine_queue(engine, now_utc())
+        outage = " ".join(p for p in engine.health().problems if p in _CLIENT_DOWN)
+    with _state_lock:
+        kept = _last_hero
+    hero, queue = select_hero(cast(list[dict[str, object]], items), kept)
+    with _state_lock:
+        _last_hero = cast(str, hero["id"]) if hero else ""
+    return {
+        "hero": hero,
+        "queue": queue,
+        "upcoming": cast(list[dict[str, object]], upcoming),
+        "recent": recent,
+        "subtitle": downloads_subtitle((1 if hero else 0) + len(queue), len(upcoming), outage),
+        "unreachable": unreachable,
+        "refused": [],
+        "outage": outage,
+        "downloads_set_up": {"movies": True, "shows": True},
+        "rate": rate,
+    }
+
+
 def build_downloads_response(
     conn: sqlite3.Connection, secret_key: str, *, steady: bool = True
 ) -> DownloadsResponse:
@@ -432,6 +479,13 @@ def build_downloads_response(
     from mediaman.domain.downloads.format._space import mark_space
 
     global _last_hero
+
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable as exc:
+        return _engine_response(None, str(exc))
+    if engine is not None:
+        return _engine_response(engine)
 
     # 1. Fetch the *arr queues, and NZBGet's queue + status beside them, so one that hangs
     # holds back none of the others.

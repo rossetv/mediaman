@@ -11,6 +11,7 @@ from typing import Any, cast
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import answer_within
 from mediaman.domain.acquisition.fetcher._base import is_film_id
 from mediaman.domain.acquisition.finding_copy import fixing_words
@@ -21,6 +22,7 @@ from mediaman.domain.downloads import requested, strip
 from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.downloads.queue.items import DownloadsResponse
 from mediaman.domain.downloads.strip import Answer, Strip, StripItem
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
@@ -362,8 +364,25 @@ def _year_told(kind: str, tmdb_id: int, arr: catalog.ArrView | None) -> int | No
 def _radarr_year(kind: str, tmdb_id: int, arr: catalog.ArrView | None) -> int | None:
     if kind != "movie" or arr is None:
         return None
+    if (engine := _engine()) is not None:
+        return _engine_year(engine, kind, tmdb_id)
     year = arr.caches["radarr_movies"].get(tmdb_id, {}).get("year")
     return year if isinstance(year, int) else None
+
+
+def _engine() -> Engine | None:
+    """The engine while it is on and running; None while the arr code answers, or while the
+    engine is starting, when nothing is known of a title's year or files."""
+    try:
+        return arr_or_engine.engine_or_none()
+    except EngineUnavailable:
+        return None
+
+
+def _engine_year(engine: Engine, kind: str, tmdb_id: int) -> int | None:
+    title = engine.title_for("movie" if kind == "movie" else "tv", tmdb_id=tmdb_id)
+    year = title.year if title else None
+    return year if isinstance(year, int) and year > 0 else None
 
 
 def known_year(kind: str, tmdb_id: int, arr: catalog.ArrView) -> int | None:
@@ -376,7 +395,9 @@ def known_year(kind: str, tmdb_id: int, arr: catalog.ArrView) -> int | None:
 
 
 def _arr_year(kind: str, tmdb_id: int, arr: catalog.ArrView) -> int | None:
-    """The year Radarr gives of a film, Sonarr of a show."""
+    """The year Radarr gives of a film, Sonarr of a show; the engine, while it is on."""
+    if (engine := _engine()) is not None:
+        return _engine_year(engine, kind, tmdb_id)
     found = arr.caches["radarr_movies" if kind == "movie" else "sonarr_series"].get(tmdb_id)
     year = found.get("year") if found else None
     return year if isinstance(year, int) and year > 0 else None
@@ -402,8 +423,9 @@ def _held(kind: str, tmdb_id: int) -> dict[str, Any]:
 
 
 def _fanart(item: StripItem, arr: catalog.ArrView) -> str:
-    """Radarr's wide picture of a film, which is TMDB's; Sonarr's are not."""
-    if item.kind != "movie" or item.tmdb_id is None:
+    """Radarr's wide picture of a film, which is TMDB's; Sonarr's are not, and the engine has
+    none."""
+    if item.kind != "movie" or item.tmdb_id is None or arr_or_engine.engine_on():
         return ""
     for image in arr.caches["radarr_movies"].get(item.tmdb_id, {}).get("images") or []:
         if image.get("coverType") == "fanart":
@@ -412,10 +434,17 @@ def _fanart(item: StripItem, arr: catalog.ArrView) -> str:
 
 
 def _file_size(item: StripItem, arr: catalog.ArrView) -> int | None:
-    """How many bytes the file Radarr imported of a film holds; None of a show, as Sonarr tells
-    only the whole show's."""
+    """How many bytes the file Radarr imported of a film holds, or the engine's files of it
+    while it is on; None of a show, as Sonarr tells only the whole show's."""
     if item.kind != "movie" or item.tmdb_id is None:
         return None
+    if arr_or_engine.engine_on():
+        engine = _engine()
+        try:
+            files = engine.files_of(TitleKey("movie", item.tmdb_id)) if engine else ()
+        except EngineError:
+            files = ()
+        return sum(f.size_bytes for f in files) or None
     file = arr.caches["radarr_movies"].get(item.tmdb_id, {}).get("movieFile") or {}
     size = file.get("size")
     return size if isinstance(size, int) and size > 0 else None

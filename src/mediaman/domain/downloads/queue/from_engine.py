@@ -1,0 +1,268 @@
+"""The download queue as the engine tells it, in the shape the Radarr/Sonarr queue is given, for
+while ``MEDIAMAN_ENGINE`` is on. Temporary: it goes with the arr code.
+
+Each download is a card of its own, by the engine's ref. What is still searched for of a title
+is one card, by the title, whose stuck seasons are those searched for. A title nothing of which
+is out yet is coming up instead. What was imported in the last week is recent.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import cast
+
+from mediaman.domain.downloads.format import build_episode_summary, build_item
+from mediaman.domain.downloads.format._parsing import format_relative_time
+from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.domain.engine.api import (
+    CalendarEntry,
+    Engine,
+    EventKind,
+    QueueItem,
+    QueueStatus,
+    TitleKey,
+    TitleState,
+    TitleStatus,
+)
+from mediaman.shared.format import format_bytes, format_day_month, time_left
+
+#: What every id of a card the engine gives begins with.
+ID_PREFIX = "engine:"
+
+#: How far ahead a title wanted and not out yet is looked for, to list it as coming up.
+UPCOMING_DAYS = 365
+
+#: How long an imported download is listed as recent.
+RECENT = timedelta(days=7)
+
+#: What a download that needs a person says an admin can do about it.
+TRY_ANOTHER = "Waits for you to try another copy"
+
+_STATES = {
+    QueueStatus.SEARCHING: "searching",
+    QueueStatus.QUEUED: "queued",
+    QueueStatus.PAUSED: "paused",
+    QueueStatus.DOWNLOADING: "downloading",
+    QueueStatus.IMPORTING: "almost_ready",
+    QueueStatus.NEEDS_ATTENTION: "needs_attention",
+}
+
+
+def is_engine_id(dl_id: str) -> bool:
+    """Whether *dl_id* is the id of a card the engine gave."""
+    return dl_id.startswith(ID_PREFIX)
+
+
+def ref_of(item: Mapping[str, object]) -> str:
+    """The engine's ref of a card's download; of a title still searched for, its search's."""
+    return str(item.get("id") or "").removeprefix(ID_PREFIX)
+
+
+def key_of(item: Mapping[str, object]) -> TitleKey | None:
+    """The title a card the engine gave is of; None when it carries no TMDB id."""
+    tmdb_id = item.get("tmdb_id")
+    if not isinstance(tmdb_id, int) or isinstance(tmdb_id, bool) or tmdb_id <= 0:
+        return None
+    return TitleKey("movie" if item.get("media_type") == "movie" else "tv", tmdb_id)
+
+
+def _search_id(key: TitleKey) -> str:
+    # The engine's own ref of a film's search; a show's seasons' refs carry it and their number.
+    return f"{ID_PREFIX}search-{key.kind}-{key.tmdb_id}"
+
+
+def _media_type(key: TitleKey) -> str:
+    return "movie" if key.kind == "movie" else "series"
+
+
+def _epoch(at: datetime | None) -> float:
+    return at.timestamp() if at else 0.0
+
+
+def _with_id(item: DownloadItem, key: TitleKey) -> DownloadItem:
+    # The TMDB id is read by tmdb_id_of; for_viewer takes it off.
+    cast(dict[str, object], item)["tmdb_id"] = key.tmdb_id
+    return item
+
+
+def _download_card(q: QueueItem) -> DownloadItem:
+    state = _STATES[q.status]
+    progress = q.progress
+    episodes: list[dict[str, object]] | None = None
+    if q.key.kind == "tv":
+        titles = list(q.episode_titles) + [""] * (len(q.episodes) - len(q.episode_titles))
+        episodes = [
+            {
+                "label": f"S{e.season:02d}E{e.number:02d}",
+                "title": title,
+                "state": state,
+                "progress": progress,
+                "is_pack_episode": len(q.episodes) > 1,
+                "season": e.season,
+            }
+            for e, title in zip(q.episodes, titles, strict=False)
+        ]
+    seconds = q.seconds_left
+    minutes = None if seconds is None else seconds // 60
+    eta = (
+        "Post-processing…"
+        if state == "almost_ready"
+        else ""
+        if minutes is None
+        else time_left(minutes)
+    )
+    item = build_item(
+        dl_id=ID_PREFIX + q.ref,
+        title=q.title,
+        media_type=_media_type(q.key),
+        poster_url="",
+        state=state,
+        progress=progress,
+        eta=eta,
+        minutes_left=minutes,
+        size_done=format_bytes(q.size_bytes - max(q.remaining_bytes, 0)),
+        size_total=format_bytes(q.size_bytes),
+        episodes=episodes,
+        episode_summary=build_episode_summary(episodes) if episodes else "",
+        has_pack=bool(episodes) and len(q.episodes) > 1,
+        added_at=_epoch(q.added_at),
+        kind=_media_type(q.key),
+        attention=q.attention,
+    )
+    if state == "needs_attention":
+        item["stopped"] = TRY_ANOTHER
+    return _with_id(item, q.key)
+
+
+def _search_hint(searches: int, last: float, since: float, now: float) -> str:
+    """ "Searched 12× · last tried 3h ago", or "Added 5m ago · waiting for first search"."""
+    if searches > 0 and last > 0:
+        times = "once" if searches == 1 else f"{searches}×"
+        return f"Searched {times} · last tried {format_relative_time(last, now)}"
+    added = format_relative_time(since, now)
+    return f"Added {added} · waiting for first search" if added else ""
+
+
+def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) -> DownloadItem:
+    from mediaman.domain.acquisition.auto_abandon import _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS
+
+    since = min((_epoch(q.searching_since) for q in searches if q.searching_since), default=0.0)
+    count = max(q.searches for q in searches)
+    last = max(_epoch(q.last_searched_at) for q in searches)
+    by_season: dict[int, int] = {}
+    for q in searches:
+        for e in q.episodes:
+            by_season[e.season] = by_season.get(e.season, 0) + 1
+    item = build_item(
+        dl_id=_search_id(key),
+        title=searches[0].title,
+        media_type=_media_type(key),
+        poster_url="",
+        state="searching",
+        progress=0,
+        eta="",
+        size_done="",
+        size_total="",
+        search_count=count,
+        last_search_ts=last,
+        searching_since=since,
+        search_hint=_search_hint(count, last, since, now),
+        abandon_visible=since > 0 and now - since >= _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
+        stuck_seasons=[
+            {"number": n, "missing_episodes": missing} for n, missing in sorted(by_season.items())
+        ],
+        kind=_media_type(key),
+    )
+    return _with_id(item, key)
+
+
+def _not_out(key: TitleKey, state: TitleState | None) -> bool:
+    """Whether nothing of the title is out yet: no file, and of a show no wanted episode aired."""
+    if state is None or state.status is TitleStatus.IN_LIBRARY:
+        return False
+    if key.kind == "movie":
+        return True
+    return not any(s.with_file or (s.wanted and s.aired) for s in state.seasons)
+
+
+def _upcoming_card(entry: CalendarEntry) -> DownloadItem:
+    day = format_day_month(datetime(entry.date.year, entry.date.month, entry.date.day, tzinfo=UTC))
+    word = "Releases" if entry.key.kind == "movie" else "Premieres"
+    item = build_item(
+        dl_id=_search_id(entry.key),
+        title=entry.title,
+        media_type=_media_type(entry.key),
+        poster_url="",
+        state="upcoming",
+        progress=0,
+        eta="",
+        size_done="",
+        size_total="",
+        release_label=f"{word} {day}",
+        kind=_media_type(entry.key),
+    )
+    return _with_id(item, entry.key)
+
+
+def _readiness(key: TitleKey, state: TitleState | None) -> str:
+    if key.kind == "movie" or (state and state.status is TitleStatus.IN_LIBRARY):
+        return "ready"
+    return "part" if state and state.status is TitleStatus.PARTIAL else "unknown"
+
+
+def _recent(
+    engine: Engine, now: datetime, active: Iterable[TitleKey]
+) -> tuple[list[tuple[TitleKey, dict[str, object]]], set[TitleKey]]:
+    """Each title imported in the last week and not in the queue now, newest first, at its
+    last import; with the keys of them."""
+    since, busy = now - RECENT, set(active)
+    newest: dict[TitleKey, dict[str, object]] = {}
+    for event in reversed(engine.events()):
+        if event.kind is not EventKind.IMPORTED or event.at < since or event.key in busy:
+            continue
+        newest.setdefault(
+            event.key,
+            {
+                "id": ID_PREFIX + event.ref,
+                "title": event.title,
+                "media_type": _media_type(event.key),
+                "poster_url": "",
+                "completed_at": event.at.isoformat(),
+                "tmdb_id": event.key.tmdb_id,
+            },
+        )
+    return list(newest.items()), set(newest)
+
+
+def engine_queue(
+    engine: Engine, now: datetime
+) -> tuple[list[DownloadItem], list[DownloadItem], list[dict[str, object]], int]:
+    """The queue's items, those coming up, the recent downloads, and how fast all of it
+    downloads in bytes a second, as the engine has them."""
+    queue = engine.queue()
+    searching: dict[TitleKey, list[QueueItem]] = {}
+    downloads: list[QueueItem] = []
+    for q in queue:
+        if q.status is QueueStatus.SEARCHING:
+            searching.setdefault(q.key, []).append(q)
+        else:
+            downloads.append(q)
+    today = now.date()
+    calendar = engine.calendar(today, today + timedelta(days=UPCOMING_DAYS))
+    recent, recent_keys = _recent(engine, now, (q.key for q in queue))
+    states = engine.states({q.key for q in queue} | {c.key for c in calendar} | recent_keys)
+
+    downloading = {q.key for q in downloads}
+    upcoming: dict[TitleKey, DownloadItem] = {}
+    for entry in calendar:
+        key = entry.key
+        if key not in upcoming and key not in downloading and _not_out(key, states.get(key)):
+            upcoming[key] = _upcoming_card(entry)
+
+    stamp = now.timestamp()
+    items = [_download_card(q) for q in downloads]
+    items += [_searching_card(k, s, stamp) for k, s in searching.items() if k not in upcoming]
+    recent_items = [{**item, "readiness": _readiness(k, states.get(k))} for k, item in recent]
+    rate = sum(q.bytes_per_second for q in downloads)
+    return items, list(upcoming.values()), recent_items, rate

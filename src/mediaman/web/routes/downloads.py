@@ -28,6 +28,7 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE, build_downloads_response
+from mediaman.domain.downloads.queue.from_engine import is_engine_id
 from mediaman.domain.downloads.queue.items import DownloadsResponse
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import tmdb_image_url
@@ -424,7 +425,7 @@ def downloads_resume(
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
     """Resume the downloads of one item NZBGet holds paused by themselves, as the queue now
-    lists them; never NZBGet's whole queue. 404 when it is no longer listed, 409 when it is not
+    lists them, or the engine's download of it; never NZBGet's whole queue. 404 when it is no longer listed, 409 when it is not
     paused by itself (or all of NZBGet is), 502 when NZBGet does not take it."""
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -432,6 +433,13 @@ def downloads_resume(
         item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
+        if is_engine_id(dl_id):
+            try:
+                jobs.resume_item(item)
+            except jobs.JobError as exc:
+                raise _http(exc) from exc
+            logger.info("downloads.resumed dl_id=%s by=%s", dl_id, admin)
+            return JSONResponse({"ok": True})
         ids = item.get("paused_ids")
         if item.get("state") != "paused" or not isinstance(ids, list) or not ids:
             raise HTTPException(status_code=409, detail="It’s not paused by itself. Reload.")

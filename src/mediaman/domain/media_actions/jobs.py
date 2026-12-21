@@ -19,6 +19,7 @@ from typing import cast
 
 import requests
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.build import build_nzbget_from_db
 from mediaman.domain.acquisition.fetcher._base import is_film_id
 from mediaman.domain.acquisition.import_retry import try_again
@@ -36,7 +37,16 @@ from mediaman.domain.downloads.queue import (
     build_downloads_response,
     downloads_subtitle,
 )
+from mediaman.domain.downloads.queue.from_engine import is_engine_id, key_of, ref_of
 from mediaman.domain.downloads.queue.items import DownloadsResponse
+from mediaman.domain.engine.api import (
+    AlreadyImporting,
+    Engine,
+    EngineError,
+    EngineUnavailable,
+    UnknownDownload,
+    UnknownTitle,
+)
 from mediaman.domain.library import catalog
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
@@ -169,6 +179,8 @@ def find_item(
         )
     if found:
         return found[0]
+    if payload.get("outage") == arr_or_engine.STARTING:
+        raise JobError("unavailable", arr_or_engine.STARTING)
     if (outage := payload.get("outage")) and payload.get("refused"):
         raise JobError("unavailable", f"{outage}. Check its details in Settings.")
     if outage:
@@ -367,12 +379,12 @@ def coming_up(
 
 
 def abandon_target(item: dict[str, object]) -> int:
-    """The Radarr or Sonarr id of *item* when it may be abandoned; raises invalid when they do
-    not track it, not_cancellable when it is no longer stuck searching: a confirm left open
-    while it started downloading must not unmonitor it."""
+    """The Radarr or Sonarr id of *item* when it may be abandoned, 0 of one the engine lists;
+    raises invalid when neither tracks it, not_cancellable when it is no longer stuck searching:
+    a confirm left open while it started downloading must not unmonitor it."""
     arr_id_raw = item.get("arr_id")
     arr_id = int(arr_id_raw) if isinstance(arr_id_raw, int) else 0
-    if arr_id == 0:
+    if arr_id == 0 and not is_engine_id(str(item.get("id") or "")):
         raise JobError("invalid", "Radarr and Sonarr don’t track it.")
     if item.get("state") != "upcoming" and not item.get("abandon_visible"):
         raise JobError("not_cancellable", "It’s no longer stuck searching. Reload and try again.")
@@ -482,6 +494,8 @@ def cancel_item(
     series_seasons = item.get("kind") != "movie" and item.get("state") != "upcoming"
     if series_seasons and not chosen:
         raise JobError("invalid", "Choose at least one season.")
+    if is_engine_id(dl_id):
+        return _cancel_engine(conn, item, chosen, stuck, user=user, via=via, before=before)
     if before is not None:
         before()
     if item.get("kind") == "movie":
@@ -505,9 +519,100 @@ def cancel_item(
     return {"kind": result.kind, "succeeded": result.succeeded, "failed": result.failed}
 
 
+def _engine() -> Engine:
+    """The engine, for an item it listed. Raises unavailable while it is starting, and gone once
+    the arr code answers again, which does not know the item."""
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable as exc:
+        raise JobError("unavailable", str(exc)) from exc
+    if engine is None:
+        raise JobError("gone", "It’s no longer in the queue.")
+    return engine
+
+
+def _engine_error(exc: EngineError) -> JobError:
+    if isinstance(exc, UnknownDownload | UnknownTitle):
+        return JobError("gone", "It’s no longer in the queue.")
+    if isinstance(exc, AlreadyImporting):
+        return JobError("not_cancellable", "It’s being imported and can no longer be stopped.")
+    if isinstance(exc, EngineUnavailable):
+        return JobError("unavailable", str(exc))
+    return JobError("failed", "The download engine didn’t take it. Try again.")
+
+
+def _cancel_engine(
+    conn: sqlite3.Connection,
+    item: dict[str, object],
+    chosen: list[int],
+    stuck: list[int],
+    *,
+    user: str,
+    via: str,
+    before: Callable[[], None] | None,
+) -> dict[str, object]:
+    """Stop the engine wanting what of *item* is stuck searching: of a show, the *chosen* of its
+    *stuck* seasons; of one not out yet, all of it. Its files stay."""
+    key = key_of(item)
+    if key is None:
+        raise JobError("invalid", "The download engine doesn’t track it.")
+    movie = key.kind == "movie"
+    whole = movie or item.get("state") == "upcoming"
+    if not whole and not set(chosen) <= set(stuck):
+        raise JobError("invalid", "Choose only seasons it is still looking for.")
+    engine = _engine()
+    if before is not None:
+        before()
+    try:
+        engine.set_wanted(key, False, None if whole else frozenset(chosen))
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    except ValueError as exc:
+        raise JobError("invalid", "It doesn’t have that season.") from exc
+    forget_built()
+    if via != "web":
+        # The engine has already acted: a note that cannot be written must not undo that.
+        try:
+            record_cancel(conn, item, user=user, via=via)
+        except Exception:
+            logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", item["id"], via)
+    done = [0] if movie else [] if whole else sorted(chosen)
+    return {"kind": "movie" if movie else "series", "succeeded": done, "failed": []}
+
+
+def resume_item(item: dict[str, object]) -> None:
+    """Go on with the engine's download of *item*, paused in the download client by itself.
+    Raises not_retryable when it is not paused by itself."""
+    try:
+        resumed = _engine().resume(ref_of(item))
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+    if not resumed:
+        raise JobError("not_retryable", "It’s not paused by itself. Reload.")
+
+
+def _retry_engine(item: dict[str, object]) -> str:
+    """Have the engine drop the download of *item*, which needs a person, and fetch another
+    copy; returns its ref."""
+    if item.get("state") != "needs_attention":
+        raise JobError("not_retryable", "It isn’t stuck. Reload.")
+    ref = ref_of(item)
+    try:
+        _engine().retry(ref)
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+    return ref
+
+
 def retry_item(conn: sqlite3.Connection, item: dict[str, object]) -> str:
-    """Have mediaman replace the stuck download of *item* again; returns its retry key. Raises
-    not_retryable when mediaman had not stopped on it."""
+    """Have mediaman replace the stuck download of *item* again; returns its retry key, or of one
+    the engine lists its ref. Raises not_retryable when mediaman had not stopped on it."""
+    if is_engine_id(str(item.get("id") or "")):
+        return _retry_engine(item)
     key = item.get("retry_key")
     if not isinstance(key, str) or not key or not try_again(conn, key):
         raise JobError("not_retryable", "mediaman is still trying it.")
@@ -529,6 +634,10 @@ def retry(
     """Try a stuck download again, or resume one NZBGet holds paused by itself."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
+    if is_engine_id(str(item["id"])) and item.get("state") == "paused":
+        resume_item(item)
+        logger.info("downloads.resumed dl_id=%s by=%s via=%s", item["id"], user, via)
+        return {"action": "resumed"}
     ids = item.get("paused_ids")
     if item.get("state") == "paused" and isinstance(ids, list) and ids:
         try:

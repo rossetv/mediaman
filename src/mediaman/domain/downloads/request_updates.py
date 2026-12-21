@@ -39,6 +39,7 @@ from mediaman.domain.downloads.notifications import (
     _refused_for_good,
     addressee,
 )
+from mediaman.domain.engine.api import Engine, QueueStatus
 from mediaman.domain.mail.sending import MailTransportError, describe_refusal
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
@@ -198,6 +199,37 @@ def _still_looking_due(
         for row in rows:
             due[int(row["id"])] = _row_to_claimed(row, "")
     return list(due.values())
+
+
+def engine_cards(engine: Engine) -> list[dict[str, object]]:
+    """What the engine still searches for, as cards of the shape ``send_request_updates`` reads
+    of Radarr's and Sonarr's: one a film, and one each season of a show it searches for, so each
+    season's requesters hear of it by how long that season has been looked for."""
+    cards: list[dict[str, object]] = []
+    tvdb: dict[int, int | None] = {}
+    for item in engine.queue():
+        if item.status is not QueueStatus.SEARCHING or item.searching_since is None:
+            continue
+        card: dict[str, object] = {
+            "kind": "movie" if item.key.kind == "movie" else "series",
+            "tmdb_id": item.key.tmdb_id,
+            "searching_since": item.searching_since.timestamp(),
+        }
+        if item.key.kind == "tv":
+            if item.key.tmdb_id not in tvdb:
+                title = engine.title_for("tv", tmdb_id=item.key.tmdb_id)
+                tvdb[item.key.tmdb_id] = title.tvdb_id if title else None
+            card["tvdb_id"] = tvdb[item.key.tmdb_id]
+            # Each episode searched for has aired, is wanted and has no file.
+            missing: dict[int, int] = {}
+            for episode in item.episodes:
+                missing[episode.season] = missing.get(episode.season, 0) + 1
+            card["stuck_seasons"] = [
+                {"number": n, "aired": count, "missing_episodes": count, "monitored": True}
+                for n, count in sorted(missing.items())
+            ]
+        cards.append(card)
+    return cards
 
 
 def _not_found_due(conn: sqlite3.Connection) -> list[tuple[ClaimedNotificationRow, list[int]]]:

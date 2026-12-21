@@ -1,0 +1,142 @@
+"""The Downloading page, its actions and the top bar's strip while the engine is on."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mediaman.domain import arr_or_engine
+from mediaman.domain.acquisition.state import build_radarr_cache, build_sonarr_cache
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads import coming_up, requested, strip
+from mediaman.domain.downloads.queue import _reset_previous_queue
+from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library import catalog
+from mediaman.domain.library.catalog import clear_library_index
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes.downloads import router as downloads_router
+from mediaman.web.routes.downloads_strip import router as strip_router
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+FILM, DONE = TitleKey("movie", 601), TitleKey("movie", 602)
+
+
+def _refuse(*_a: object, **_k: object) -> object:
+    raise AssertionError("an arr or NZBGet client was built")
+
+
+@pytest.fixture
+def on(monkeypatch):
+    """The engine on and starting; the clock at NOW; no arr client may be built."""
+
+    def clear():
+        _reset_previous_queue()
+        strip.shared.clear()
+        strip.on_page.clear()
+        coming_up.forget()
+        clear_library_index()
+
+    clear()
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(arr_or_engine, "_published", [None])
+    for target in (
+        "mediaman.domain.acquisition.build.build_radarr_from_db",
+        "mediaman.domain.acquisition.build.build_sonarr_from_db",
+        "mediaman.domain.downloads.queue.build_nzbget_from_db",
+        "mediaman.domain.downloads.queue.fetch_arr_queue_result",
+    ):
+        monkeypatch.setattr(target, _refuse)
+    for target in ("domain.downloads.queue", "web.routes.downloads_strip"):
+        monkeypatch.setattr(f"mediaman.{target}.now_utc", lambda: NOW)
+    # The title view answers for neither arr, as it does while the engine is on.
+    empty = catalog.ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
+    monkeypatch.setattr(catalog, "arr_view", lambda *a, **k: empty)
+    monkeypatch.setattr(catalog, "held_arr_view", lambda *a, **k: empty)
+    yield
+    clear()
+
+
+@pytest.fixture
+def fake(on, monkeypatch):
+    engine = FakeEngine(now=NOW - timedelta(minutes=1))
+    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    return engine
+
+
+@pytest.fixture
+def admin(app_factory, conn):
+    # Not create_user: hashing a password takes a second.
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('alex', 'x', 'admin', '2026-01-01')"
+    )
+    conn.commit()
+    client = TestClient(app_factory(downloads_router, strip_router, conn=conn))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "alex"))
+    return client
+
+
+def _release(key: TitleKey, name: str) -> Release:
+    return Release(
+        key=key,
+        guid=name,
+        indexer_id=1,
+        indexer="Indexer A",
+        name=name,
+        quality="1080p",
+        size_bytes=4096,
+        age_days=1,
+    )
+
+
+def _fill(engine: FakeEngine) -> str:
+    """A film downloading, and a film imported a minute before NOW; the download's ref."""
+    engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    engine.know_movie(DONE.tmdb_id, "Dry Harbour", year=2024)
+    for key in (FILM, DONE):
+        engine.add_title(key)
+        engine.offer(_release(key, f"Release.{key.tmdb_id}"))
+    engine.run_searches()
+    refs = {q.key: q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING}
+    engine.progress(refs[FILM], 1024, bytes_per_second=10)
+    engine.finish(refs[DONE])
+    return refs[FILM]
+
+
+def test_on_the_page_lists_the_engines_download_with_its_title_to_open(fake, admin):
+    ref = _fill(fake)
+
+    body = admin.get("/api/downloads").json()
+
+    assert body["hero"]["id"] == f"engine:{ref}" and body["hero"]["progress"] == 75
+    assert body["hero"]["title_ref"] == f"tmdb-movie-{FILM.tmdb_id}"
+    assert [i["title"] for i in body["recent"]] == ["Dry Harbour"]
+
+
+def test_on_the_strip_tells_a_title_the_engines_year_and_a_ready_films_size(fake, admin):
+    _fill(fake)
+
+    items = {i["title"]: i for i in admin.get("/api/downloads/strip").json()["items"]}
+
+    assert items["Ember Coast"]["year"] == 2025
+    assert items["Dry Harbour"]["state"] == "ready"
+    assert items["Dry Harbour"]["size_bytes"] == 4096
+
+
+def test_on_while_starting_an_abandon_answers_503_that_the_engine_is_starting(on, admin):
+    reply = admin.post(f"/api/downloads/engine:search-movie-{FILM.tmdb_id}/abandon", json={})
+
+    assert reply.status_code == 503
+    assert arr_or_engine.STARTING in reply.text
+
+
+def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, conn):
+    requested.record(conn, "alex", "movie", FILM.tmdb_id, NOW - timedelta(days=1))
+
+    admin.get("/api/downloads/strip")
+
+    open_rows = conn.execute("SELECT COUNT(*) FROM user_download_requests WHERE done_at IS NULL")
+    assert open_rows.fetchone()[0] == 1
