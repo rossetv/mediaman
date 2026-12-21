@@ -6,9 +6,10 @@ and waits a bounded time, so a long job never holds shutdown past its deadline (
 a daemon, and a job that has a ``stopping`` check ends between its steps).
 
 ``queue_due`` and ``search_tick`` are the search jobs. While the engine is not ``on`` they
-keep to ``SHADOW_DAILY_SEARCHES`` searches in any 24 hours, because a shadow search really
-queries the indexers the live arrs share. The count is read from the searches the state store
-already records, so a restart does not reset it.
+keep to ``SHADOW_DAILY_SEARCHES`` searches in any 24 hours, spread over the day (no two start
+closer than ``shadow_spread``), because a shadow search really queries the indexers the live
+arrs share. Both are read from the searches the state store already records, so a restart
+resets neither.
 """
 
 from __future__ import annotations
@@ -31,6 +32,9 @@ logger = logging.getLogger(__name__)
 SHADOW_DAILY_SEARCHES = 40
 #: Searches one tick starts at most.
 SEARCHES_PER_TICK = 5
+#: The spread is a tenth under an even share of the day, so the ticks' own lateness never
+#: keeps the last searches of the day from starting.
+_SPREAD_SHARE = 0.9
 _DAY = timedelta(days=1)
 
 
@@ -135,6 +139,23 @@ def _started_in_a_day(conn: sqlite3.Connection, now: datetime) -> int:
     return int(row[0])
 
 
+def shadow_spread(budget: int = SHADOW_DAILY_SEARCHES) -> timedelta:
+    """The least time between two shadow searches starting."""
+    return _DAY / budget * _SPREAD_SHARE
+
+
+def _spread_passed(conn: sqlite3.Connection, now: datetime, budget: int) -> bool:
+    """True when the last search started long enough ago for another to start now (always
+    while ``on``)."""
+    if engine_mode() == "on":
+        return True
+    last = conn.execute("SELECT MAX(started_at) FROM engine_search_jobs").fetchone()[0]
+    try:
+        return last is None or now - datetime.fromisoformat(last) >= shadow_spread(budget)
+    except (TypeError, ValueError):
+        return True
+
+
 def _room(conn: sqlite3.Connection, now: datetime, budget: int) -> int:
     """How many more searches may start now: all of them while on, else what is left of the
     day's budget."""
@@ -171,9 +192,15 @@ def search_tick(
     keep_going: Callable[[], bool] = lambda: True,
 ) -> int:
     """Run up to *cap* waiting searches, one at a time, and return how many ran. Short of
-    ``on`` it also stops at the day's budget; it stops early too when *keep_going* says no."""
+    ``on`` it also stops at the day's budget and starts them no closer than the spread; it
+    stops early too when *keep_going* says no."""
     ran = 0
-    while ran < cap and keep_going() and _room(conn, now, budget) > 0:
+    while (
+        ran < cap
+        and keep_going()
+        and _room(conn, now, budget) > 0
+        and _spread_passed(conn, now, budget)
+    ):
         if runner.run_next() is None:
             break
         ran += 1

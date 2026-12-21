@@ -3,6 +3,7 @@ bounded. The search jobs keep a shadow engine to its daily budget, counted from 
 
 from __future__ import annotations
 
+import itertools
 import logging
 import threading
 from datetime import UTC, datetime, timedelta
@@ -134,12 +135,16 @@ class _Runner:
     def __init__(self, conn):
         self.conn = conn
         self.ran = 0
+        #: When the next search starts, as the real runner's clock would say.
+        self.now = NOW
+        self.started: list[datetime] = []
 
     def run_next(self):
-        job = search_state.claim_next(self.conn, NOW.isoformat())
+        job = search_state.claim_next(self.conn, self.now.isoformat())
         if job is None:
             return None
-        state.finish_search_job(self.conn, job["id"], "none_found", NOW.isoformat())
+        state.finish_search_job(self.conn, job["id"], "none_found", self.now.isoformat())
+        self.started.append(self.now)
         self.ran += 1
         return "none_found"
 
@@ -187,16 +192,70 @@ def test_an_engine_that_is_on_queues_every_due_search(conn, movies, monkeypatch)
 
 def test_a_shadow_tick_stops_at_the_day_budget_counted_from_the_database(conn, movies, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    _started_ago(conn, movies[0], timedelta(hours=23))
-    _started_ago(conn, movies[1], timedelta(hours=25))  # outside the day: not counted
-    for movie in movies[2:5]:
+    _started_ago(conn, movies[0], timedelta(hours=15))
+    _started_ago(conn, movies[1], timedelta(hours=8))
+    _started_ago(conn, movies[2], timedelta(hours=40))  # outside the day: not counted
+    for movie in movies[3:6]:
         search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
 
     # A new runner object stands for a restart: the count comes from the rows.
     runner = _Runner(conn)
-    assert ticker.search_tick(conn, runner, NOW, cap=10, budget=3) == 2
-    assert ticker.search_tick(conn, runner, NOW, cap=10, budget=3) == 0
+    assert ticker.search_tick(conn, runner, NOW, cap=10, budget=3) == 1
+    # Past the spread, so only the budget is what holds the next one.
+    runner.now = NOW + timedelta(hours=7, minutes=20)
+    assert ticker.search_tick(conn, runner, runner.now, cap=10, budget=3) == 0
+    assert len(_waiting_titles(conn)) == 2
+
+
+def test_a_shadow_tick_starts_one_search_and_leaves_the_next_until_the_spread_has_passed(
+    conn, movies, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    for movie in movies[:3]:
+        search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
+    runner = _Runner(conn)
+    spread = ticker.shadow_spread(budget=4)
+
+    assert ticker.search_tick(conn, runner, NOW, cap=5, budget=4) == 1
+    later = NOW + spread - timedelta(seconds=1)
+    runner.now = later
+    assert ticker.search_tick(conn, runner, later, cap=5, budget=4) == 0
+    runner.now = NOW + spread
+    assert ticker.search_tick(conn, runner, runner.now, cap=5, budget=4) == 1
     assert len(_waiting_titles(conn)) == 1
+
+
+def test_an_engine_that_is_on_is_not_spread_out(conn, movies, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    for movie in movies:
+        search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
+
+    assert ticker.search_tick(conn, _Runner(conn), NOW, cap=5, budget=4) == 5
+
+
+def test_a_shadow_engine_ticking_every_minute_spreads_its_day_and_still_spends_all_of_it(
+    conn, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    budget = ticker.SHADOW_DAILY_SEARCHES
+    for n in range(budget + 10):
+        movie = store.add_movie(
+            conn, tmdb_id=2000 + n, title=f"Example Film {n}", now=NOW.isoformat()
+        )
+        search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
+    runner = _Runner(conn)
+
+    for minute in range(26 * 60):
+        runner.now = NOW + timedelta(minutes=minute)
+        ticker.search_tick(conn, runner, runner.now)
+
+    starts = runner.started
+    gaps = [b - a for a, b in itertools.pairwise(starts)]
+    assert min(gaps) >= ticker.shadow_spread(budget)
+    in_first_day = [t for t in starts if t < NOW + timedelta(days=1)]
+    assert len(in_first_day) == budget
+    for first in starts:
+        assert len([t for t in starts if first <= t < first + timedelta(days=1)]) <= budget
 
 
 def test_a_tick_runs_at_most_its_cap_and_stops_when_nothing_waits_or_it_is_told_to(
