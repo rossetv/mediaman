@@ -307,8 +307,10 @@ class NewznabClient:
 
         return self._items(params, kind, categories, offset, limit, timeout)
 
-    def rss(self, categories: list[int] | None = None, *, limit: int = 100) -> list[NewznabItem]:
-        items = self._items({"t": "search"}, SearchKind.TV, categories, 0, limit)
+    def rss(
+        self, categories: list[int] | None = None, *, limit: int = 100, offset: int = 0
+    ) -> list[NewznabItem]:
+        items = self._items({"t": "search"}, SearchKind.TV, categories, offset, limit)
         epoch = datetime.min.replace(tzinfo=UTC)
         return sorted(items, key=lambda i: i.pubdate or epoch, reverse=True)
 

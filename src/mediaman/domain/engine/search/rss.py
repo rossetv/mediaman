@@ -1,17 +1,18 @@
 """The RSS poll: take new releases from every indexer's feed as they are posted.
 
-Each poll reads the newest page of every indexer's feed and keeps what is newer than the
-cursor stored for that indexer. The releases of all indexers are pooled, matched to a title
-with something to take (by its ids, then by its name or an alias), judged, ranked, merged
-where two indexers carry the same post, and the best set is grabbed with origin ``rss``.
+Each poll reads every indexer's feed, page after page, back to the cursor stored for that
+indexer, and keeps what is newer than it. The releases of all indexers are pooled, matched to a
+title with anything wanted (by its ids, then by its name or an alias), judged, ranked, merged
+where two indexers carry the same post, and the best set is grabbed with origin ``rss``. As in a
+search, a release that is not a season pack is refused while an episode it holds has not aired.
 
-The client can fetch only the newest page of a feed, so a full page with nothing at or before
-the cursor may have missed posts: that is a gap. It is logged, and the missing units it could
-affect are queued for a search at once.
+A feed read to ``MAX_PAGES`` pages, or stopped by its share of the day, without reaching the
+cursor may have missed posts: that is a gap. It is logged, and the missing units it could affect
+are queued for a search, bar those still waiting out the backoff of their last search.
 
-Like the other automatic searches, a poll leaves ``1 - BUDGET_SHARE`` of an indexer's daily
-queries and grabs to the ones a person presses for. The thread is built with the loop and
-started only by ``start``. In shadow mode nothing is grabbed.
+Like the other automatic searches, a poll leaves ``1 - AUTOMATIC_SHARE`` of an indexer's daily
+queries and grabs to the ones a person presses for; every page read is a query. The thread is
+built with the loop and started only by ``start``. In shadow mode nothing is grabbed.
 """
 
 from __future__ import annotations
@@ -44,10 +45,18 @@ from mediaman.domain.engine.indexers.newznab import (
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library.store import normalise_alias
+from mediaman.domain.engine.library.wanted import (
+    _EPISODES_FROM,
+    _EPISODES_WHERE,
+    _MOVIES_FROM,
+    _MOVIES_WHERE,
+)
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.search.context import NoProfile, load_context
+from mediaman.domain.engine.search.context import NoProfile, aired_ids, load_context
+from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
+from mediaman.domain.engine.search.space import free_bytes_for
 from mediaman.platform.db import get_db
 from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -57,10 +66,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_INTERVAL_MINUTES = 5.0
 MIN_INTERVAL_MINUTES = 2.0
 MAX_INTERVAL_MINUTES = 60.0
-#: The share of an indexer's daily queries and grabs the poll may use.
-BUDGET_SHARE = 0.8
-#: Items asked of a feed: its newest page.
+#: Items asked of a feed in one page, and the most pages one poll reads of it.
 PAGE_SIZE = 100
+MAX_PAGES = 5
 #: Movie (2000s) and TV (5000s, anime 5070 too) categories: the client's own default is TV only.
 FEED_CATEGORIES = [
     *(2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080),
@@ -79,7 +87,7 @@ class _Feed(Protocol):
     """What ``NewznabClient`` offers beyond a search."""
 
     def rss(
-        self, categories: list[int] | None = None, *, limit: int = 100
+        self, categories: list[int] | None = None, *, limit: int = 100, offset: int = 0
     ) -> list[NewznabItem]: ...
 
 
@@ -192,15 +200,23 @@ def _keys(kind: Kind, text: str) -> set[str]:
 
 
 class _Titles:
-    """The titles with a unit to take (a missing one, or one below its cutoff), by id and name.
+    """The titles with anything wanted, by id and name: a monitored movie, or a show with a
+    monitored episode, in a season not evicted, whatever their files and air dates. A proper of
+    a file at its cutoff, or an episode posted early, is for the decision to take or refuse.
 
     Names and aliases are only a way to find the title: the decision judges the match again.
     """
 
-    def __init__(self, conn: sqlite3.Connection, lists: planner.WantedLists) -> None:
-        wanted: dict[Kind, set[int]] = {"tv": set(), "movie": set()}
-        for w in (*lists.missing, *lists.cutoff_unmet):
-            wanted[w.unit.kind].add(w.unit.title_id)
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        wanted: dict[Kind, set[int]] = {
+            "tv": {
+                r[0]
+                for r in conn.execute(
+                    "SELECT DISTINCT e.series_id" + _EPISODES_FROM + _EPISODES_WHERE
+                )
+            },
+            "movie": {r[0] for r in conn.execute("SELECT m.id" + _MOVIES_FROM + _MOVIES_WHERE)},
+        }
         self._ids: dict[tuple[Kind, str, int | str], set[int]] = {}
         self._names: dict[tuple[Kind, str], set[_Name]] = {}
         years: dict[tuple[Kind, int], int | None] = {}
@@ -345,11 +361,12 @@ class RssLoop:
         conn = self._connect()
         now = self._clock()
         fetched = [f for slot in self._slots() if (f := self._fetch(conn, slot, now))]
-        lists = planner.wanted_lists(conn, now)
-        for f in fetched:
-            if f.gap_since is not None:
-                self._requeue(conn, lists, f.gap_since, now)
-        grabs = self._take(conn, lists, fetched, now, grab=mode == "on")
+        gaps = [f.gap_since for f in fetched if f.gap_since is not None]
+        if gaps:
+            lists = planner.wanted_lists(conn, now)
+            for since in gaps:
+                self._requeue(conn, lists, since, now)
+        grabs = self._take(conn, fetched, now, grab=mode == "on")
         for f in fetched:
             if f.cursor is not None:
                 _save_cursor(conn, f.slot.id, f.cursor)
@@ -359,29 +376,45 @@ class RssLoop:
         return [s for s in self._indexers.values() if s.enabled and s.rss_enabled]
 
     def _fetch(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> _Fetched | None:
+        """The feed read page by page back to the cursor; a feed with no cursor yet is read one
+        page deep. None when not even its first page could be read."""
         limit = slot.daily_query_limit
-        query_limit = None if limit is None else math.floor(limit * BUDGET_SHARE)
-        if not self._status.begin_query(
-            slot.id, query_limit=query_limit, grab_limit=slot.daily_grab_limit
-        ):
-            logger.info("RSS: %s is backing off or at its share of the daily limit", slot.name)
-            return None
-        try:
-            items = cast(_Feed, slot.client).rss(FEED_CATEGORIES, limit=PAGE_SIZE)
-        except Exception as exc:
-            self._failed(slot, exc)
-            return None
-        self._status.record_success(slot.id)
-        self._status.record_rss(slot.id)
+        query_limit = None if limit is None else math.floor(limit * AUTOMATIC_SHARE)
         cursor = _load_cursor(conn, slot.id)
-        fresh = [i for i in items if i.guid and (cursor is None or not cursor.covers(i))]
-        # A full page that does not reach back to the cursor may have lost posts.
-        gap = (
-            cursor is not None
-            and len(items) >= PAGE_SIZE
-            and not any(cursor.covers(i) for i in items)
-        )
-        return _Fetched(slot, fresh, _advance(cursor, fresh, now), cursor if gap else None)
+        # Posts shift down the feed while it is paged, so one can come twice.
+        items: dict[str, NewznabItem] = {}
+        reached = failed = False
+        for page in range(MAX_PAGES):
+            if not self._status.begin_query(
+                slot.id, query_limit=query_limit, grab_limit=slot.daily_grab_limit
+            ):
+                logger.info("RSS: %s is backing off or at its share of the daily limit", slot.name)
+                if page == 0:
+                    return None
+                break
+            try:
+                got = cast(_Feed, slot.client).rss(
+                    FEED_CATEGORIES, limit=PAGE_SIZE, offset=page * PAGE_SIZE
+                )
+            except Exception as exc:
+                self._failed(slot, exc)
+                if page == 0:
+                    return None
+                failed = True
+                break
+            for item in got:
+                if item.guid:
+                    items.setdefault(item.guid, item)
+            if cursor is None or len(got) < PAGE_SIZE or any(cursor.covers(i) for i in got):
+                reached = True
+                break
+        if not failed:
+            self._status.record_success(slot.id)
+        self._status.record_rss(slot.id)
+        fresh = [i for i in items.values() if cursor is None or not cursor.covers(i)]
+        # Stopped short of the cursor by the cap, the budget or a failure: posts may be lost.
+        gap = cursor if not reached else None
+        return _Fetched(slot, fresh, _advance(cursor, fresh, now), gap)
 
     def _failed(self, slot: IndexerSlot, exc: Exception) -> None:
         if isinstance(exc, SafeHTTPRateLimited):
@@ -403,7 +436,8 @@ class RssLoop:
         self, conn: sqlite3.Connection, lists: planner.WantedLists, since: _Cursor, now: datetime
     ) -> None:
         """Queue a search for each missing unit a lost post could have been for: a movie, or a
-        show that aired about when the cursor was left."""
+        show that aired about when the cursor was left. A unit still in the backoff of its last
+        search is left to the planner, so a busy feed cannot spend the day's queries on it."""
         logger.warning(
             "RSS: posts since %s may have been missed; searching for what is missing", since.at
         )
@@ -413,26 +447,36 @@ class RssLoop:
                 aired is None or aired < since.at - planner.NEW_EPISODE_FOR
             ):
                 continue
+            progress = search_state.search_progress(conn, w.unit)
+            due = planner.next_search_at(
+                now, last_searched_at=progress.last_searched_at, searches=progress.searches
+            )
+            if due > now:
+                continue
             new = aired is not None and now - aired < planner.NEW_EPISODE_FOR
             search_state.enqueue(conn, w.unit, "new_episode" if new else "backlog", now.isoformat())
 
     def _take(
-        self,
-        conn: sqlite3.Connection,
-        lists: planner.WantedLists,
-        fetched: list[_Fetched],
-        now: datetime,
-        *,
-        grab: bool,
+        self, conn: sqlite3.Connection, fetched: list[_Fetched], now: datetime, *, grab: bool
     ) -> int:
+        """The grabs made. A post or a title that fails in an unforeseen way is logged by the
+        error's type alone, which carries no link, and the rest are dealt with."""
         slots = {f.slot.id: f.slot for f in fetched}
-        titles = _Titles(conn, lists)
+        titles = _Titles(conn)
         groups: dict[Unit, list[tuple[NewznabItem, IndexerSlot, str | None]]] = {}
         for f in fetched:
             for item in f.items:
                 slot = slots.get(item.indexer_id)
-                match = titles.match(item) if slot is not None else None
-                if slot is not None and match is not None:
+                if slot is None:
+                    continue
+                try:
+                    match = titles.match(item)
+                except Exception as exc:
+                    logger.warning(
+                        "RSS: %s could not be matched: %s", item.title, type(exc).__name__
+                    )
+                    continue
+                if match is not None:
                     groups.setdefault(match.unit, []).append((item, slot, match.season_alias))
         grabs = 0
         for unit, members in groups.items():
@@ -443,7 +487,15 @@ class RssLoop:
                 continue
             extra = tuple(dict.fromkeys(a for *_, a in members if a and a not in ctx.aliases))
             ctx = replace(ctx, aliases=ctx.aliases + extra)
-            grabs += self._grab_for(conn, ctx, members, now, grab=grab)
+            try:
+                grabs += self._grab_for(conn, ctx, members, now, grab=grab)
+            except Exception as exc:
+                logger.warning(
+                    "RSS: %s %s could not be judged: %s",
+                    unit.kind,
+                    unit.title_id,
+                    type(exc).__name__,
+                )
         return grabs
 
     def _grab_for(
@@ -455,6 +507,8 @@ class RssLoop:
         *,
         grab: bool,
     ) -> int:
+        free = free_bytes_for(conn, ctx.unit)
+        aired = aired_ids(conn, ctx.unit, now)
         accepted: list[Candidate] = []
         for item, slot, _ in members:
             candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
@@ -466,8 +520,13 @@ class RssLoop:
                 indexer_id=candidate.indexer_id,
                 published_at=candidate.published_at,
             )
-            verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=None)
-            if verdict.accepted:
+            verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
+            unaired = (
+                ctx.unit.kind == "tv"
+                and not candidate.season_pack
+                and not aired.issuperset(candidate.episode_ids)
+            )
+            if verdict.accepted and not unaired:
                 accepted.append(candidate)
         grabs = 0
         for candidate in best_set(rank(accepted, ctx, now=now), ctx):
@@ -491,6 +550,9 @@ class RssLoop:
             except EngineError as exc:
                 logger.info("RSS: %s was not grabbed: %s", offered.name, type(exc).__name__)
                 continue
+            except Exception as exc:
+                logger.warning("RSS: %s failed to grab: %s", offered.name, type(exc).__name__)
+                continue
             grabs += 1
         return grabs
 
@@ -509,4 +571,4 @@ class RssLoop:
             return True
         status = self._status.get(slot.id)
         used = status.grab_count if status.count_day == self._clock().date() else 0
-        return used < math.floor(slot.daily_grab_limit * BUDGET_SHARE)
+        return used < math.floor(slot.daily_grab_limit * AUTOMATIC_SHARE)

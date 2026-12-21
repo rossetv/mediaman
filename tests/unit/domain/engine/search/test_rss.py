@@ -53,13 +53,13 @@ class _Indexer:
     def __init__(self, *items: NewznabItem, fails: bool = False) -> None:
         self.items = list(items)
         self.fails = fails
-        self.asked: list[tuple[list[int] | None, int]] = []
+        self.asked: list[tuple[list[int] | None, int, int]] = []
 
-    def rss(self, categories=None, *, limit=100):
-        self.asked.append((categories, limit))
+    def rss(self, categories=None, *, limit=100, offset=0):
+        self.asked.append((categories, limit, offset))
         if self.fails:
             raise NewznabIndexerError("the indexer is down")
-        return list(self.items)
+        return self.items[offset : offset + limit]
 
     def fetch_nzb(self, url: str) -> bytes:
         return NZB
@@ -127,10 +127,10 @@ class World:
         self.conn.commit()
         return slots
 
-    def loop(self, slots) -> RssLoop:
+    def loop(self, slots, *, clock=lambda: NOW, grabber_class=Grabber) -> RssLoop:
         pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
-        grabber = Grabber(self.client, slots, self.status, pacer=pacer, clock=lambda: NOW)
-        return RssLoop(slots, self.status, grabber, connect=lambda: self.conn, clock=lambda: NOW)
+        grabber = grabber_class(self.client, slots, self.status, pacer=pacer, clock=clock)
+        return RssLoop(slots, self.status, grabber, connect=lambda: self.conn, clock=clock)
 
     def grabs(self):
         return self.conn.execute("SELECT * FROM engine_grabs ORDER BY id").fetchall()
@@ -159,7 +159,7 @@ def test_a_new_episode_is_grabbed_as_an_rss_grab_ahead_of_the_backlog(world):
     assert world.client.adds == [(E01, "mm-tv", 50)]
     (grab,) = world.grabs()
     assert (grab["origin"], grab["state"]) == ("rss", "queued")
-    categories, limit = feed.asked[0]
+    categories, limit, _ = feed.asked[0]
     assert {2040, 5040} <= set(categories) and limit == PAGE_SIZE
 
 
@@ -304,15 +304,25 @@ def test_a_release_is_not_grabbed_from_an_indexer_past_eighty_percent_of_its_gra
     assert world.grabs()[0]["indexer_id"] != busy
 
 
-def _filler(indexer_id):
+def _filler(indexer_id, count=PAGE_SIZE, *, at=NOW):
     return [
         _item(
             f"Unrelated.Title.{n}.S01E01.1080p.WEB-DL.x264-GRP",
             indexer_id,
-            ago=timedelta(minutes=n),
+            ago=NOW - at + timedelta(seconds=n),
         )
-        for n in range(PAGE_SIZE)
+        for n in range(count)
     ]
+
+
+def _old_post():
+    return _item("Unrelated.Title.S01E01.1080p.WEB-DL.x264-GRP", 0, ago=timedelta(hours=6))
+
+
+@pytest.fixture
+def small_pages(monkeypatch):
+    monkeypatch.setattr(rss, "PAGE_SIZE", 5)
+    monkeypatch.setattr(rss, "MAX_PAGES", 2)
 
 
 def _fresh_show(world):
@@ -323,24 +333,89 @@ def _fresh_show(world):
     return sid
 
 
-def test_a_full_page_that_does_not_reach_the_cursor_queues_what_could_have_been_in_it(world):
+def test_a_feed_read_to_the_page_cap_short_of_the_cursor_queues_what_could_have_been_in_it(
+    world, small_pages
+):
     fresh = _fresh_show(world)
-    feed = _Indexer(
-        _item("Unrelated.Title.S01E01.1080p.WEB-DL.x264-GRP", 0, ago=timedelta(hours=6))
-    )
+    feed = _Indexer(_old_post())
     slots = world.indexers(feed)
     loop = world.loop(slots)
     loop.poll()
     assert world.jobs() == []
 
-    feed.items = _filler(feed.id)
+    feed.items = _filler(feed.id, rss.PAGE_SIZE * rss.MAX_PAGES + 1)
     loop.poll()
 
+    assert [offset for *_, offset in feed.asked[1:]] == [0, rss.PAGE_SIZE]
     queued = {(j["kind"], j["title_id"], j["season_number"]): j["reason"] for j in world.jobs()}
     assert queued[("tv", fresh, 1)] == "new_episode"
     # A show that aired days before the cursor was left is not what the lost posts were about.
     assert ("tv", world.series, 1) not in queued
     assert ("movie", world.movie, None) in queued
+
+
+def test_posts_past_the_first_page_are_read_back_to_the_cursor(world, small_pages):
+    feed = _Indexer(_old_post())
+    slots = world.indexers(feed)
+    loop = world.loop(slots)
+    loop.poll()
+    feed.items = [
+        *_filler(feed.id, rss.PAGE_SIZE),
+        _item(E01, feed.id, ago=timedelta(hours=3)),
+        *feed.items,
+    ]
+
+    assert loop.poll() == 1
+
+    assert [a[0] for a in world.client.adds] == [E01]
+    assert world.jobs() == []
+
+
+def test_the_first_read_of_a_feed_takes_one_page(world, small_pages):
+    feed = _Indexer(*_filler(0, rss.PAGE_SIZE * 2))
+    world.loop(world.indexers(feed)).poll()
+    assert len(feed.asked) == 1
+    assert world.jobs() == []
+
+
+def test_each_page_counts_against_the_daily_share_and_stopping_short_is_a_gap(world, small_pages):
+    feed = _Indexer(_old_post())
+    slots = world.indexers(feed, daily_query_limit=10)
+    loop = world.loop(slots)
+    loop.poll()
+    for _ in range(6):
+        world.status.record_query(feed.id)
+    feed.items = _filler(feed.id, rss.PAGE_SIZE * 2)
+
+    loop.poll()
+
+    assert len(feed.asked) == 2
+    assert ("movie", world.movie) in {(j["kind"], j["title_id"]) for j in world.jobs()}
+
+
+def test_a_gap_does_not_search_again_what_was_searched_within_its_backoff(world, small_pages):
+    clock = [NOW]
+    feed = _Indexer(_old_post())
+    slots = world.indexers(feed)
+    loop = world.loop(slots, clock=lambda: clock[0])
+    loop.poll()
+
+    def gap_poll(after):
+        clock[0] = NOW + after
+        feed.items = _filler(feed.id, rss.PAGE_SIZE * rss.MAX_PAGES + 1, at=clock[0])
+        loop.poll()
+        return [j for j in world.jobs() if j["kind"] == "movie"]
+
+    (job,) = gap_poll(timedelta(0))
+    world.conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ? WHERE id = ?",
+        (ISO, ISO, job["id"]),
+    )
+    world.conn.commit()
+
+    # One search that found nothing holds the next back for two minutes.
+    assert len(gap_poll(timedelta(minutes=1))) == 1
+    assert len(gap_poll(timedelta(minutes=3))) == 2
 
 
 def test_a_page_that_reaches_the_cursor_loses_nothing(world):
@@ -367,3 +442,69 @@ def test_the_cursor_is_kept_per_indexer_in_the_engine_meta(world):
     assert row is not None and rss._load_cursor(world.conn, feed.id).at == NOW - timedelta(
         minutes=30
     )
+
+
+@pytest.mark.parametrize("breaks", ["matching", "judging", "grabbing"])
+def test_a_post_that_fails_unexpectedly_leaves_the_others_grabbed_and_the_cursor_saved(
+    world, monkeypatch, breaks
+):
+    def boom(name):
+        if name == FILM:
+            raise RuntimeError("unexpected")
+
+    real_parse, real_build = rss.parse_release, rss.build_candidate
+    if breaks == "matching":
+        monkeypatch.setattr(rss, "parse_release", lambda n, k: boom(n) or real_parse(n, k))
+    if breaks == "judging":
+        monkeypatch.setattr(
+            rss, "build_candidate", lambda i, c, **kw: boom(i.title) or real_build(i, c, **kw)
+        )
+
+    class _Breaks(Grabber):
+        def grab(self, verdict, ctx, **kw):
+            if breaks == "grabbing":
+                boom(verdict.candidate.name)
+            return super().grab(verdict, ctx, **kw)
+
+    feed = _Indexer(_item(FILM, 0, categories=(2040,), ago=timedelta(minutes=5)), _item(E01, 0))
+    loop = world.loop(world.indexers(feed), grabber_class=_Breaks)
+
+    assert loop.poll() == 1
+
+    assert [a[0] for a in world.client.adds] == [E01]
+    assert rss._load_cursor(world.conn, feed.id) is not None
+
+
+def test_a_release_too_big_for_the_free_space_on_its_root_is_not_grabbed(world, tmp_path):
+    root = store.add_root_folder(world.conn, "movie", str(tmp_path), ISO)
+    world.conn.execute(
+        "UPDATE engine_movies SET root_folder_id = ? WHERE id = ?", (root, world.movie)
+    )
+    world.conn.commit()
+    feed = _Indexer(replace(_item(FILM, 0, categories=(2040,)), size=2**62))
+    assert world.loop(world.indexers(feed)).poll() == 0
+
+
+def test_a_proper_from_the_same_group_is_grabbed_for_a_file_already_at_the_cutoff(world):
+    for n, episode in enumerate(world.episodes, 1):
+        store.add_episode_file(
+            world.conn, episode, f"e0{n}.mkv", ISO, quality_name="WEBDL-1080p", release_group="GRP"
+        )
+    feed = _Indexer(_item("Example.Show.S01E01.PROPER.1080p.WEB-DL.x264-GRP", 0))
+    assert world.loop(world.indexers(feed)).poll() == 1
+    assert world.grabs()[0]["origin"] == "upgrade"
+
+
+def test_a_single_episode_posted_on_its_air_day_waits_for_that_day_to_end_in_utc(world):
+    # A bare air date counts from the end of its day: only a search after that takes it.
+    store.add_episode(world.conn, world.series, 1, 3, air_date_utc=NOW.date().isoformat())
+    feed = _Indexer(_item("Example.Show.S01E03.1080p.WEB-DL.x264-GRP", 0))
+    assert world.loop(world.indexers(feed)).poll() == 0
+
+
+def test_a_season_pack_is_taken_when_its_last_episode_airs_within_the_day(world):
+    store.add_episode(
+        world.conn, world.series, 1, 3, air_date_utc=(NOW + timedelta(hours=12)).isoformat()
+    )
+    feed = _Indexer(_item("Example.Show.S01.1080p.WEB-DL.x264-GRP", 0))
+    assert world.loop(world.indexers(feed)).poll() == 1

@@ -158,6 +158,13 @@ def test_rss_has_no_query_and_is_newest_first() -> None:
     assert [i.guid for i in items] == ["def456", "abc123"]
 
 
+def test_rss_asks_for_the_page_at_its_offset() -> None:
+    c, http = _client(_fix("results.xml"))
+    c.rss(limit=50, offset=100)
+    p = _params(http)
+    assert (p["offset"], p["limit"]) == ("100", "50")
+
+
 def test_credentials_error_codes() -> None:
     err = '<error code="100" description="Incorrect user credentials"/>'
     c, _ = _client(err)
