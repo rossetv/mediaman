@@ -222,12 +222,35 @@ def test_an_upgraded_v36_database_has_the_schema_of_a_fresh_one(upgraded, tmp_pa
     assert _shape(conn) == _shape(fresh)
 
 
+# What an upgrade adds: an install that already had people has finished setup, and the
+# check that found it is not made again.
+_ADDED = {("settings", "setup_finished"), ("eviction_meta", "setup_finished_checked")}
+
+
 def test_an_upgraded_v36_database_keeps_every_row_as_it_was(upgraded):
     conn, stored = upgraded
 
     for table, rows in stored.items():
         now = conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+        now = [r for r in now if (table, dict(r).get("key")) not in _ADDED]
         assert [tuple(r)[: len(old)] for r, old in zip(now, rows, strict=True)] == rows, table
+
+
+def test_an_upgraded_v36_database_with_people_has_finished_setup_and_nothing_else_is_added(
+    upgraded,
+):
+    conn, stored = upgraded
+
+    for table in ("settings", "eviction_meta"):
+        before = {r["key"] for r in conn.execute(f"SELECT key FROM {table}")} - {
+            key for t, key in _ADDED if t == table
+        }
+        had = {r[0] for r in stored.get(table, [])}
+        assert before == had, table
+    for table, key in _ADDED:
+        assert conn.execute(f"SELECT 1 FROM {table} WHERE key = ?", (key,)).fetchone(), key
+    setting = conn.execute("SELECT value FROM settings WHERE key = 'setup_finished'").fetchone()
+    assert setting[0] == "true"
 
 
 def test_an_upgraded_v36_database_is_sound(upgraded):

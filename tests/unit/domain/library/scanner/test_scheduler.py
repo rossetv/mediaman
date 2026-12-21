@@ -556,6 +556,38 @@ def test_swaps_are_looked_at_again_daily_from_an_hour_after_a_start(mock_cls, mo
 
 
 @patch("apscheduler.schedulers.background.BackgroundScheduler")
+def test_stale_dry_run_copies_are_swept_once_soon_after_a_start(mock_cls, monkeypatch, tmp_path):
+    import os
+    import sqlite3
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    mock_instance = MagicMock()
+    mock_cls.return_value = mock_instance
+    db = tmp_path / "mediaman.db"
+    job_conn = sqlite3.connect(db)
+    monkeypatch.setattr(_sched_module, "_open_db_for_job", lambda: job_conn)
+    stale = tmp_path / ".migrate-dry-run-old.db"
+    fresh = tmp_path / ".migrate-dry-run-new.db"
+    for copy in (stale, fresh):
+        copy.write_bytes(b"x")
+    long_ago = time.time() - 7200
+    os.utime(stale, (long_ago, long_ago))
+
+    start_scheduler(scan_fn=lambda: None, secret_key="test")
+
+    (job,) = [
+        c
+        for c in mock_instance.add_job.call_args_list
+        if c.kwargs.get("id") == "remove_stale_dry_run_copies"
+    ]
+    assert timedelta(0) < job.args[1].run_date - datetime.now(UTC) <= timedelta(minutes=3)
+    job.args[0]()
+    job_conn.close()
+    assert not stale.exists() and fresh.exists()
+
+
+@patch("apscheduler.schedulers.background.BackgroundScheduler")
 def test_the_evictor_runs_every_minute_one_pass_at_a_time(mock_cls):
     from datetime import timedelta
 

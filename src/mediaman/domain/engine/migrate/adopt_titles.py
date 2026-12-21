@@ -564,7 +564,7 @@ def _library_and_profile(
     elif library_profile is None:
         raise _Unresolved(
             "no quality profile: its own could not be carried over and no Plex library is set"
-            " to its root folder; add the profile or link the library, then run again"
+            " to its root folder; it comes across once it has a profile or that library is linked"
         )
     return fields
 

@@ -1,0 +1,672 @@
+"""Bring a library in during setup: from Sonarr and Radarr, from Plex, or start with none.
+
+Each import is a job on a thread of its own, which the page polls. The Sonarr and Radarr keys
+are held by the job, in memory, for as long as it needs them and no longer; they are never put
+in an answer, a log line, an audit row or a setting. A job is bound to the session that started
+it, and only one runs at a time. It goes on when the tab is closed or the setup's password
+window ends: starting, applying and choosing ask for a recent password, polling and stopping
+only for the same session. A restart loses the job; what it brought in is kept, each title
+whole, and it can simply be run again.
+
+It is offered on first run only: once setup has finished nothing new starts here, though a job
+already running can still be watched and stopped. Reading Plex's libraries for the folders to
+suggest can take minutes, so that is a job too (a ``scan``), under the same rules.
+
+The engine's modules are imported only when a job needs them, so an app with the engine off
+loads none of them.
+"""
+
+from __future__ import annotations
+
+import logging
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from starlette.responses import Response
+
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.library.metadata.build import build_plex_from_db
+from mediaman.domain.setup.progress import read_progress
+from mediaman.platform.db import get_db, open_thread_connection
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.shared.time import now_iso
+from mediaman.web.cookies import read_session_token
+from mediaman.web.repository.settings import write_settings
+from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.setup_plex import _reauth_required
+
+if TYPE_CHECKING:
+    import sqlite3
+
+    from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
+    from mediaman.domain.engine.migrate.service import ArrTarget
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+#: How long a finished dry run keeps the keys, waiting to be applied.
+_READY_SECONDS = 1800.0
+#: How long an ended job can still be polled, so a page opened again finds how it went.
+_KEEP_SECONDS = 3600.0
+_MAX_JOBS = 50
+#: The setting that says how setup's library step was answered: ``arr``, ``plex`` or ``empty``.
+SOURCE_KEY = "setup_source"
+
+_START_LIMITER = RateLimiter(max_attempts=30, window_seconds=3600, key="actor")
+_POLL_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
+
+Kind = Literal["arr", "plex", "scan"]
+State = Literal["running", "ready", "applying", "done", "failed"]
+
+_FAILED = {
+    "code": "failed",
+    "message": "Something went wrong, so it stopped. Anything already brought in is kept,"
+    " each title whole; try again.",
+}
+_CANCELLED = {
+    "code": "cancelled",
+    "message": "Stopped. Anything already brought in is kept, each title whole; run it again"
+    " to bring in the rest.",
+}
+_EXPIRED = {
+    "code": "expired",
+    "message": "This import is no longer held here, so its keys are gone. Start it again.",
+}
+_NO_PLEX = {"code": "no_plex", "message": "Connect Plex first, in the Plex step."}
+_PLEX_UNREADABLE = {
+    "code": "unreachable",
+    "message": "Plex could not be read. Check that it is running, then try again.",
+}
+_SETUP_DONE = "Setup has finished, so a library can no longer be brought in from here."
+
+
+class _Stopped(Exception):
+    """Raised inside a job to stop it once someone asks; what is committed stays."""
+
+
+@dataclass
+class _Job:
+    username: str
+    kind: Kind
+    # The keys live here, and only while the job runs or waits to be applied.
+    targets: tuple[ArrTarget | None, ArrTarget | None] | None = field(default=None, repr=False)
+    id: str = field(default_factory=lambda: secrets.token_urlsafe(16))
+    state: State = "running"
+    phase: str = ""
+    done: int = 0
+    total: int = 0
+    summary: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
+    stop: bool = False
+    ended_at: float | None = None
+    go: threading.Event = field(default_factory=threading.Event, repr=False)
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def note(self, phase: str, done: int, total: int) -> None:
+        """Progress: the migration may hold the write lock, so this only notes it in memory.
+
+        Raising here once asked to stop ends the migration at its next step, and a Plex
+        adoption at its next library. A Plex phase stays a name (``sync``, ``adopt``) for the
+        page to put in words; the migration's are words already.
+        """
+        if self.stop:
+            raise _Stopped
+        self.phase, self.done, self.total = phase, done, total
+
+    def ask_to_stop(self) -> None:
+        with self.lock:
+            self.stop = True
+            self.go.set()
+
+
+_jobs: dict[str, _Job] = {}
+_jobs_lock = threading.Lock()
+#: Set, under ``_jobs_lock``, while "bring nothing in" is being written outside it: no start
+#: gets in meanwhile.
+_empty_reserved = False
+
+
+def _busy_now() -> bool:
+    """Whether a job is at work, or the empty choice is being written; hold ``_jobs_lock``."""
+    return _empty_reserved or any(job.state in ("running", "applying") for job in _jobs.values())
+
+
+def _keep_locked(session: str, job: _Job) -> str | None:
+    """Hold *job* for *session* in place of any before it, counted as a start; the refusal's
+    code, or None. Hold ``_jobs_lock``."""
+    now = time.monotonic()
+    for key in [
+        k for k, j in _jobs.items() if j.ended_at is not None and now - j.ended_at >= _KEEP_SECONDS
+    ]:
+        del _jobs[key]
+    if _busy_now():
+        return "busy"
+    if session not in _jobs and len(_jobs) >= _MAX_JOBS:
+        return "too_many_requests"
+    if not _START_LIMITER.check(job.username):
+        return "too_many_requests"
+    before = _jobs.get(session)
+    if before is not None:
+        before.ask_to_stop()
+    _jobs[session] = job
+    return None
+
+
+def _keep(session: str, job: _Job) -> str | None:
+    with _jobs_lock:
+        return _keep_locked(session, job)
+
+
+def _find(session: str, username: str, job_id: str | None = None) -> _Job | None:
+    with _jobs_lock:
+        job = _jobs.get(session)
+    if job is None or job.username != username or (job_id is not None and job.id != job_id):
+        return None
+    return job
+
+
+def _end(job: _Job) -> None:
+    with job.lock:
+        job.targets = None
+        job.ended_at = time.monotonic()
+
+
+def _fail(job: _Job, error: dict[str, Any]) -> None:
+    job.error, job.state = dict(error), "failed"
+
+
+def _unexpected(job: _Job, exc: Exception) -> None:
+    # The class name only: an error's text can hold an address with a token in it.
+    logger.error("setup_import.failed kind=%s error=%s", job.kind, type(exc).__name__)
+    _fail(job, _FAILED)
+
+
+def _migration_error(exc: Exception) -> dict[str, Any]:
+    """The page's error for a migration that refused or stopped; its text never holds a key."""
+    from mediaman.domain.engine.migrate import service
+
+    if isinstance(exc, service.MissingRootsError):
+        return {"code": "missing_roots", "message": str(exc), "paths": list(exc.paths)}
+    for cls, code in (
+        (service.ArrUnreachable, "unreachable"),
+        (service.ArrAddressRefused, "bad_url"),
+        (service.NoRoomForCopy, "no_room"),
+        (service.SchemaTooOld, "schema"),
+    ):
+        if isinstance(exc, cls):
+            return {"code": code, "message": str(exc)}
+    return {"code": "failed", "message": str(exc)}
+
+
+def _mark(
+    conn: sqlite3.Connection, secret_key: str, source: str, audit: dict[str, Any] | None = None
+) -> None:
+    write_settings(
+        conn,
+        body_dict={SOURCE_KEY: source},
+        allowed_keys=(SOURCE_KEY,),
+        secret_key=secret_key,
+        now=now_iso(),
+        audit=audit,  # type: ignore[arg-type]  # the keys security_event_or_raise takes
+    )
+
+
+def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
+    """Dry run, wait to be applied, apply; the keys go when this ends, however it ends."""
+    from mediaman.domain.engine.migrate import service
+
+    try:
+        assert job.targets is not None
+        _sync_first(job, db_path, secret_key)
+        job.summary = service.dry_run(db_path, secret_key, *job.targets, job.note)
+        with job.lock:
+            if job.stop:
+                raise _Stopped
+            job.state = "ready"
+        job.go.wait(_READY_SECONDS)
+        with job.lock:
+            if job.stop:
+                raise _Stopped
+            if not job.go.is_set():  # set only by an apply, once stopping is ruled out
+                _fail(job, _EXPIRED)
+                return
+        conn = open_thread_connection(db_path)
+        try:
+            job.summary = service.apply(
+                conn, secret_key, *job.targets, job.note, actor=job.username
+            )
+            # apply wrote the audit entry for the whole import.
+            _mark(conn, secret_key, "arr")
+        finally:
+            conn.close()
+        job.state = "done"
+    except _Stopped:
+        _fail(job, _CANCELLED)
+    except service.MigrationError as exc:
+        _fail(job, _migration_error(exc))
+    except Exception as exc:  # rationale: a job's last guard; the page must hear it ended.
+        _unexpected(job, exc)
+    finally:
+        _end(job)
+
+
+def _sync_first(job: _Job, db_path: str, secret_key: str) -> None:
+    """Sync the chosen Plex libraries if nothing of them is scanned yet, so the import can link
+    each to its folder; when Plex cannot be read, the import goes on without those links."""
+    from mediaman.domain.setup import adopt_run
+
+    conn = open_thread_connection(db_path)
+    try:
+        plex = build_plex_from_db(conn, secret_key)
+        if plex is not None:
+            adopt_run.ensure_scanned(conn, plex, job.note)
+    except _Stopped:
+        raise
+    except (
+        Exception
+    ) as exc:  # rationale: Plex's client raises many types; the import needs no Plex.
+        logger.warning("setup_import.sync_failed error=%s", type(exc).__name__)
+    finally:
+        conn.close()
+
+
+class _StoppableTmdb:
+    """The TMDB client, refusing every call once the job is asked to stop.
+
+    Adoption reads TMDB for each title, so it stops at the next one; a title is committed whole.
+    """
+
+    def __init__(self, client: TmdbMetadataClient, job: _Job) -> None:
+        self._client = client
+        self._job = job
+
+    def __getattr__(self, name: str) -> Any:
+        if self._job.stop:
+            raise _Stopped
+        return getattr(self._client, name)
+
+
+def _run_scan(job: _Job, db_path: str, secret_key: str) -> None:
+    """Sync the chosen Plex libraries if need be; the summary is the folders to suggest."""
+    from mediaman.domain.setup import adopt_run
+
+    try:
+        conn = open_thread_connection(db_path)
+        try:
+            plex = build_plex_from_db(conn, secret_key)
+            if plex is None:
+                _fail(job, _NO_PLEX)
+                return
+            adopt_run.ensure_scanned(conn, plex, job.note)
+            libraries = adopt_run.suggest_libraries(conn)
+        finally:
+            conn.close()
+        job.summary, job.state = {"libraries": libraries}, "done"
+    except _Stopped:
+        _fail(job, _CANCELLED)
+    # rationale: Plex's client raises many types, and their text can hold the token.
+    except Exception as exc:
+        logger.warning("setup_import.plex_unreadable error=%s", type(exc).__name__)
+        _fail(job, _PLEX_UNREADABLE)
+    finally:
+        _end(job)
+
+
+def _run_plex(
+    job: _Job, db_path: str, secret_key: str, ip: str, choices: list[dict[str, Any]]
+) -> None:
+    from mediaman.domain.engine.migrate.service import tmdb_client
+    from mediaman.domain.setup import adopt_run
+
+    try:
+        conn = open_thread_connection(db_path)
+        try:
+            plex = build_plex_from_db(conn, secret_key)
+            if plex is None:
+                _fail(job, _NO_PLEX)
+                return
+            try:
+                adopt_run.prepare(conn, choices)
+            except ValueError as exc:
+                _fail(job, {"code": "bad_choice", "message": str(exc)})
+                return
+            tmdb = tmdb_client(conn, secret_key)
+            summary = adopt_run.run(
+                conn,
+                plex,
+                _StoppableTmdb(tmdb, job) if tmdb else None,  # type: ignore[arg-type]  # forwards
+                job.note,
+            )
+            _mark(
+                conn,
+                secret_key,
+                "plex",
+                {
+                    "event": "setup.plex_adopted",
+                    "actor": job.username,
+                    "ip": ip,
+                    "detail": {
+                        "series": summary["series"],
+                        "movies": summary["movies"],
+                        "skipped": summary["skipped_total"],
+                    },
+                },
+            )
+        finally:
+            conn.close()
+        job.summary, job.state = summary, "done"
+    except _Stopped:
+        _fail(job, _CANCELLED)
+    except Exception as exc:  # rationale: a job's last guard; the page must hear it ended.
+        _unexpected(job, exc)
+    finally:
+        _end(job)
+
+
+def _start(work: Any, *args: Any) -> None:
+    threading.Thread(target=work, args=args, name="setup-import", daemon=True).start()
+
+
+def _view(job: _Job) -> dict[str, object]:
+    return {
+        "id": job.id,
+        "kind": job.kind,
+        "phase": job.phase,
+        "done": job.done,
+        "total": job.total,
+        "state": job.state,
+        "summary": job.summary,
+        "error": job.error,
+    }
+
+
+def _session(session_token: str | None) -> str:
+    return hash_token(session_token or "")
+
+
+def _refused_start(admin: str, session_token: str | None) -> Response | None:
+    """Why *admin* may not start, apply or choose now, or None: these need a recent password
+    and an unfinished setup. Only what really starts is counted against the hourly limit."""
+    conn = get_db()
+    if not has_recent_reauth(conn, session_token, admin):
+        return _reauth_required()
+    if read_progress(conn)["finished"]:
+        return respond_err("setup_done", status=409, message=_SETUP_DONE)
+    return None
+
+
+def _over_limit(admin: str) -> Response | None:
+    """The refusal once *admin* is past the hourly limit, else None, counting this start."""
+    if _START_LIMITER.check(admin):
+        return None
+    return respond_err("too_many_requests", status=429)
+
+
+def _refusal(code: str) -> Response:
+    if code == "busy":
+        return respond_err(
+            "busy", status=409, message="An import is already running. Wait for it to finish."
+        )
+    return respond_err("too_many_requests", status=429)
+
+
+def _expired() -> Response:
+    return respond_err("expired", status=404, message=_EXPIRED["message"])
+
+
+class _Arr(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: Annotated[str, Field(min_length=1, max_length=512)]
+    key: Annotated[SecretStr, Field(min_length=1, max_length=256)]
+
+
+class _ArrBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sonarr: _Arr | None = None
+    radarr: _Arr | None = None
+
+
+class _Choice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plex_library: Annotated[str, Field(max_length=64)]
+    kind: Annotated[str, Field(max_length=16)]
+    folder: Annotated[str, Field(max_length=4096)]
+
+
+class _PlexBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    choices: Annotated[list[_Choice], Field(max_length=100)]
+
+
+@router.get("/api/setup/import")
+def current_import(
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """This session's import, so a page opened again picks it up; ``job`` is null when none."""
+    if not _POLL_LIMITER.check(admin):
+        return respond_err("too_many_requests", status=429)
+    job = _find(_session(session_token), admin)
+    return respond_ok({"job": None if job is None else _view(job)})
+
+
+@router.post("/api/setup/import/arr/dry-run")
+def start_arr_import(
+    request: Request,
+    body: _ArrBody,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Read Sonarr, Radarr or both and try the move on a copy; the page polls ``id``."""
+    refused = _refused_start(admin, session_token)
+    if refused is not None:
+        return refused
+    if body.sonarr is None and body.radarr is None:
+        return respond_err("no_app", message="Give Sonarr, Radarr or both.")
+    from mediaman.domain.engine.migrate.service import ArrTarget, validate_arr_url
+
+    for label, given in (("Sonarr", body.sonarr), ("Radarr", body.radarr)):
+        why = None if given is None else validate_arr_url(given.url)
+        if why is not None:
+            return respond_err("bad_url", message=f"{label}: {why}", app=label.lower())
+    sonarr, radarr = (
+        None if given is None else ArrTarget(given.url, given.key.get_secret_value())
+        for given in (body.sonarr, body.radarr)
+    )
+    job = _Job(username=admin, kind="arr", targets=(sonarr, radarr))
+    code = _keep(_session(session_token), job)
+    if code is not None:
+        job.targets = None
+        return _refusal(code)
+    _start(_run_arr, job, request.app.state.db_path, request.app.state.config.secret_key)
+    return respond_ok({"id": job.id}, status=202)
+
+
+@router.post("/api/setup/import/plex")
+def start_plex_adoption(
+    request: Request,
+    body: _PlexBody,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Set up the chosen libraries' folders, then adopt their titles; the page polls ``id``.
+
+    A choice the engine's settings would refuse ends the job as ``bad_choice``, in its words.
+    """
+    refused = _refused_start(admin, session_token)
+    if refused is not None:
+        return refused
+    secret_key = request.app.state.config.secret_key
+    if build_plex_from_db(get_db(), secret_key) is None:
+        return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
+    job = _Job(username=admin, kind="plex")
+    code = _keep(_session(session_token), job)
+    if code is not None:
+        return _refusal(code)
+    choices = [choice.model_dump() for choice in body.choices]
+    _start(_run_plex, job, request.app.state.db_path, secret_key, get_client_ip(request), choices)
+    return respond_ok({"id": job.id}, status=202)
+
+
+@router.post("/api/setup/import/plex/scan")
+def start_plex_scan(
+    request: Request,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Read the chosen Plex libraries so their folders can be suggested; the page polls ``id``,
+    whose summary holds ``libraries`` once done. Asked again while it runs, it answers the same
+    job."""
+    refused = _refused_start(admin, session_token)
+    if refused is not None:
+        return refused
+    secret_key = request.app.state.config.secret_key
+    if build_plex_from_db(get_db(), secret_key) is None:
+        return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
+    session = _session(session_token)
+    job = _Job(username=admin, kind="scan")
+    with _jobs_lock:
+        running = _jobs.get(session)
+        if (
+            running is not None
+            and running.username == admin
+            and running.kind == "scan"
+            and running.state == "running"
+        ):
+            return respond_ok({"id": running.id}, status=202)
+        code = _keep_locked(session, job)
+    if code is not None:
+        return _refusal(code)
+    _start(_run_scan, job, request.app.state.db_path, secret_key)
+    return respond_ok({"id": job.id}, status=202)
+
+
+@router.get("/api/setup/import/plex/libraries")
+def plex_library_suggestions(
+    request: Request,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Each scanned Plex library's kind and likely folder, from what the library sync stored.
+
+    ``state`` is ``unscanned`` while a chosen library has not been read yet: start a scan for it.
+    """
+    refused = _refused_start(admin, session_token)
+    if refused is not None:
+        return refused
+    conn = get_db()
+    if build_plex_from_db(conn, request.app.state.config.secret_key) is None:
+        return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
+    from mediaman.domain.setup import adopt_run
+
+    return respond_ok(
+        {
+            "state": "unscanned" if adopt_run.needs_scan(conn) else "ready",
+            "libraries": adopt_run.suggest_libraries(conn),
+        }
+    )
+
+
+@router.post("/api/setup/import/empty")
+def start_empty(
+    request: Request,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Bring nothing in: setup moves on, and this session's waiting import lets go of its keys."""
+    refused = _refused_start(admin, session_token)
+    if refused is not None:
+        return refused
+    global _empty_reserved
+    # Reserved, not locked, while the choice is written: no import, this session's or another's,
+    # starts meanwhile and writes its own, and the slow write never holds up a poll.
+    with _jobs_lock:
+        if _busy_now():
+            return _refusal("busy")
+        over = _over_limit(admin)
+        if over is not None:
+            return over
+        job = _jobs.get(_session(session_token))
+        if job is not None and job.username == admin:
+            job.ask_to_stop()
+        _empty_reserved = True
+    try:
+        _mark(
+            get_db(),
+            request.app.state.config.secret_key,
+            "empty",
+            {
+                "event": "settings.write",
+                "actor": admin,
+                "ip": get_client_ip(request),
+                "detail": {"keys": [SOURCE_KEY], "via": "setup_import"},
+            },
+        )
+    finally:
+        with _jobs_lock:
+            _empty_reserved = False
+    return Response(status_code=204)
+
+
+@router.get("/api/setup/import/{job_id}")
+def poll_import(
+    job_id: str,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """How the import is going. An unknown id, or another session's, is ``expired``."""
+    if not _POLL_LIMITER.check(admin):
+        return respond_err("too_many_requests", status=429)
+    job = _find(_session(session_token), admin, job_id[:64])
+    return _expired() if job is None else respond_ok(_view(job))
+
+
+@router.post("/api/setup/import/{job_id}/apply")
+def apply_import(
+    job_id: str,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Do for real what the dry run tried; the same job then reports ``applying``."""
+    refused = _refused_start(admin, session_token)
+    if refused is not None:
+        return refused
+    job = _find(_session(session_token), admin, job_id[:64])
+    if job is None:
+        return _expired()
+    with _jobs_lock:
+        if _busy_now():
+            return _refusal("busy")
+        with job.lock:
+            if job.state != "ready" or job.stop:
+                return _expired()
+            over = _over_limit(admin)
+            if over is not None:
+                return over
+            job.state, job.phase, job.done, job.total = "applying", "", 0, 0
+            job.go.set()
+    return respond_ok({"id": job.id}, status=202)
+
+
+@router.post("/api/setup/import/{job_id}/cancel")
+def cancel_import(
+    job_id: str,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Ask the import to stop: a waiting one lets go of its keys now, a running one at its next
+    step (a Plex adoption at its next title or library), keeping what it committed. It is not
+    rate-limited: it only ever stops this session's own job."""
+    job = _find(_session(session_token), admin, job_id[:64])
+    if job is None:
+        return _expired()
+    job.ask_to_stop()
+    return Response(status_code=204)

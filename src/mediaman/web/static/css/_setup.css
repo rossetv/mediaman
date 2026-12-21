@@ -10,8 +10,8 @@
 .su-brand[hidden], .su-bar[hidden] { display: none; }
 .su-card[data-now="done"] .su-brand { justify-content: center; }
 
-/* ── The step bar: six labelled dots; on a phone "Step 2 of 6" and a thin bar ── */
-.su-dots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* ── The step bar: seven labelled dots; on a phone "Step 2 of 6" and a thin bar ── */
+.su-dots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .su-dots > li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; }
 .su-dots > li + li::before {
   content: ""; position: absolute; top: 10px; right: calc(50% + 15px); left: calc(-50% + 15px);
@@ -211,6 +211,92 @@ a.su-link { text-decoration: none; }
 .su-mail[hidden] { display: none; }
 .su-sec .su-hint { margin-top: 8px; }
 
+/* ── Bring your library: three ways in, then the form, the progress and what it came to ── */
+.su-src { display: grid; gap: 10px; }
+.su-src-card {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 76px; padding: 14px 16px;
+  text-align: left; border-radius: 14px; background: var(--s2); color: var(--t1);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  transition: background var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.su-src-card:active { transform: scale(.985); }
+@media (hover: hover) { .su-src-card:hover { background: var(--s3); box-shadow: inset 0 0 0 1px var(--hair-hover); } }
+.su-src-tiles { display: flex; flex: none; align-items: center; justify-content: center; gap: 4px; width: 62px; }
+.su-card .su-src-tiles .glyph:not(:only-child) { width: 29px; height: 29px; border-radius: 8px; }
+.su-src-tiles .glyph:not(:only-child) .logo { width: 17px; height: 17px; }
+.su-src-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.su-src-t b { font-size: 15px; font-weight: 500; }
+.su-src-t small { font-size: 12.5px; line-height: 1.4; color: var(--t3); }
+.su-src-go { flex: none; font-size: 12px; color: var(--t3); }
+.su-src-top { margin: -6px 0 6px; }
+.su-src-other { margin-left: -10px; color: var(--t2); }
+.su-src-h { font: 600 17px/1.3 var(--font-display); letter-spacing: -.015em; margin: 0 0 6px; }
+.su-src-h:focus { outline: none; }
+.su-src-keys { margin: 0 0 14px; }
+.su-src-set { margin: 0 0 4px; padding: 0; border: 0; min-width: 0; }
+.su-src-set > legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--t2); }
+.su-src-set .login-field { margin-bottom: 14px; }
+.su-src-tmdb { margin: 2px 0 14px; }
+.su-src-note { flex: 1 1 200px; }
+.su-src-in .su-check { margin-top: 6px; }
+.su-src-load { padding: 6px 0; }
+
+/* A pick of libraries: what each holds, and its folder. */
+.su-plibs { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+.su-plib { background: var(--s2); border-radius: 14px; padding: 12px 14px 4px; }
+.su-plib-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; min-height: 22px; }
+.su-plib-hd b { font-size: 14.5px; font-weight: 500; overflow-wrap: anywhere; }
+.su-plib-f { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 0 12px; }
+.su-plib .login-field { margin-bottom: 12px; }
+.su-sel {
+  width: 100%; min-height: 44px; padding: 0 12px; border-radius: var(--r-sm); font: inherit; font-size: 15px;
+  color: var(--t1); background: var(--s3); border: 1px solid var(--hair); color-scheme: inherit;
+}
+.su-plib .login-field label { display: block; margin-bottom: 6px; }
+
+/* Progress: the phase and its count over a bar that fills; a bar of a length not known moves instead. */
+.su-job { margin-top: 4px; }
+.su-prog { padding: 14px 16px; border-radius: 14px; background: var(--s2); }
+.su-prog-hd { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.su-prog-hd b { font-size: 14.5px; font-weight: 500; }
+.su-prog-hd span { font-size: 12.5px; color: var(--t3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.su-prog-bar { height: 6px; border-radius: 3px; background: var(--s4); overflow: hidden; }
+.su-prog-bar > i { display: block; height: 100%; width: var(--p, 0%); border-radius: 3px; background: var(--accent); transition: width var(--dur-slow) var(--ease-out); }
+.su-prog-bar.is-wait > i { width: 40%; opacity: .8; }
+.su-prog-ft { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.su-prog-ft .su-link { flex: none; margin-right: -10px; }
+
+/* What it came to */
+.su-result { padding: 14px 16px 16px; border-radius: 14px; background: var(--s2); }
+.su-result:focus { outline: none; }
+.su-res-h { margin: 0 0 12px; font: 600 15px/1.3 var(--font-display); letter-spacing: -.01em; }
+.su-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+.su-stats > div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--s3); }
+.su-stats dt { font-size: 12px; color: var(--t3); }
+.su-stats dd { margin: 0; font: 600 22px/1.2 var(--font-display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.su-result > .su-fine { margin-bottom: 8px; }
+.su-roots { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 6px; }
+.su-roots > li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.su-roots code { font: 12.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--t2); overflow-wrap: anywhere; min-width: 0; }
+.su-result > .login-msg { margin: 10px 0; }
+.su-skipped { margin: 10px 0; font-size: 13px; }
+.su-skipped > summary { display: flex; align-items: center; min-height: 36px; cursor: pointer; color: var(--accent-text); font-weight: 500; list-style: none; border-radius: 4px; }
+.su-skipped > summary::-webkit-details-marker { display: none; }
+.su-skipped > summary::after { content: ""; width: 6px; height: 6px; margin-left: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform var(--dur-fast) var(--ease-out); }
+.su-skipped[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
+.su-skipped ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 220px; overflow-y: auto; display: grid; gap: 8px; }
+.su-skipped li { display: flex; flex-direction: column; gap: 1px; }
+.su-skipped li b { font-weight: 500; color: var(--t1); overflow-wrap: anywhere; }
+.su-skipped li span, .su-skipped li.su-more { color: var(--t3); font-size: 12.5px; line-height: 1.4; }
+.su-res-acts { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.su-res-acts .su-go { width: auto; min-width: 148px; margin: 0; }
+.su-card .su-check-btn.su-go { min-width: 148px; min-height: 44px; background: var(--accent-cta); border-color: transparent; color: var(--t1); font-size: 15px; font-weight: 500; }
+.su-card .su-check-btn.su-go:disabled { opacity: .45; cursor: not-allowed; }
+@media (hover: hover) { .su-card .su-check-btn.su-go:not(:disabled):hover { background: var(--accent-cta-hover); } }
+.su-res-acts .login-btn:disabled { opacity: .45; cursor: not-allowed; }
+.su-res-acts .su-link { margin-left: auto; }
+.su-step[data-step="source"] .su-body > .login-msg { margin: 14px 0 0; }
+
 /* ── All set ── */
 .su-done-mark { display: grid; place-items: center; margin: 4px auto 16px; width: 60px; height: 60px; border-radius: 50%; background: var(--rgba-success-bg); }
 .su-done-mark svg { width: 40px; height: 40px; fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -252,6 +338,13 @@ a.su-link { text-decoration: none; }
   .su-pair--port { grid-template-columns: minmax(0, 1fr) 88px; }
   .su-seg > button { flex-direction: column; gap: 4px; min-height: 58px; font-size: 12.5px; }
   .su-seg--sm > button { flex-direction: row; min-height: 44px; }
+  .su-plib-f { grid-template-columns: minmax(0, 1fr); }
+  .su-res-acts { flex-direction: column; align-items: stretch; }
+  .su-res-acts .su-go { width: 100%; }
+  .su-card .su-check-btn.su-go { width: 100%; }
+  .su-res-acts .su-link { margin-left: 0; }
+  .su-prog-ft { flex-direction: column; align-items: stretch; }
+  .su-prog-ft .su-link { margin-right: 0; }
 }
 
 /* ── Touch: every target at least 44px; where the design is small text, only its hit area grows ── */
@@ -261,6 +354,7 @@ a.su-link { text-decoration: none; }
   .su-where > summary { min-height: 44px; margin-block: -6px; }
   .su-code .su-copy::before { content: ""; position: absolute; inset: -8px -4px; }
   .su-libs .lib-pill { min-height: 44px; }
+  .su-skipped > summary { min-height: 44px; }
 }
 
 /* ── Motion: the sign-in page's own, and none at all under reduced motion ── */
@@ -278,12 +372,15 @@ a.su-link { text-decoration: none; }
   .su-done-mark path { stroke-dasharray: 1 1.2; animation: su-draw var(--dur-slow) var(--delay-tick) var(--ease-out) backwards; }
   .su-check.is-busy .su-check-btn .btn-busy, form[data-busy] .login-btn .btn-busy { animation: login-busy-in var(--dur-slow) var(--ease-out) backwards; }
   .su-libs .lib-pill.is-skel { animation: loading-pulse 1.4s ease-in-out infinite; }
+  .su-prog-bar.is-wait > i { animation: su-slide 1.4s ease-in-out infinite alternate; }
+  .su-result > *, .su-prog:not([hidden]) { animation: login-msg-in var(--dur) var(--ease-out); }
 }
 @media (prefers-reduced-motion: reduce) {
   /* Nothing moves or fades here, the busy labels and spinners included: they swap at once. */
   .su-card, .su-card *, .su-card *::before, .su-card *::after { animation: none !important; }
   .su-dot, .su-dots > li::before, .su-track > i, .su-hint { transition: none !important; }
 }
+@keyframes su-slide { from { margin-left: 0; } to { margin-left: 60%; } }
 @keyframes su-lift-out { to { opacity: 0; transform: translateY(-8px); } }
 @keyframes su-pop { from { opacity: 0; transform: scale(.85); } }
 @keyframes su-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

@@ -38,18 +38,32 @@ from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import get_client_ip, peer_is_trusted, trusted_proxies
 from mediaman.shared.audit import security_event_or_raise
+from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import is_request_secure, read_session_token, set_session_cookie
 from mediaman.web.models._common import _MAX_PASSWORD_LEN
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes import setup_import
 from mediaman.web.routes.users.passwords import rules_of
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(setup_import.router)
 
-#: Every step of the page, in order.
-PAGE_STEPS = ("welcome", "account", "plex", "libraries", "apps", "email", "address", "done")
+#: Every step of the page, in order. ``source``, bringing a library in, is not counted by
+#: ``read_progress``, so an install set up before it was offered has nothing new left to do.
+PAGE_STEPS = (
+    "welcome",
+    "account",
+    "plex",
+    "libraries",
+    "source",
+    "apps",
+    "email",
+    "address",
+    "done",
+)
 #: The steps that make the first account, open only while there are no users.
 _FIRST_STEPS = ("welcome", "account")
 #: Long enough for the whole setup, so its saves of addresses and keys ask for no password.
@@ -153,7 +167,8 @@ def setup_state(request: Request) -> Response:
 
     ``refused`` says why an account cannot be made from here now (``taken``, ``away``,
     ``closed``, ``spent``), or is null when it can; opened by a name not allowed, the answer
-    is a 403 ``host`` refusal instead. ``progress`` is there for an admin only.
+    is a 403 ``host`` refusal instead. ``progress`` and ``source`` (how the library step was
+    answered: ``arr``, ``plex``, ``empty``, or null) are there for an admin only.
     """
     conn = get_db()
     why = guard.refusal(conn, request)
@@ -170,6 +185,7 @@ def setup_state(request: Request) -> Response:
     if _signed_in_admin(request, conn) is not None:
         data["admin"] = True
         data["progress"] = read_progress(conn)
+        data["source"] = get_string_setting(conn, setup_import.SOURCE_KEY) or None
     return respond_ok(data)
 
 
@@ -295,5 +311,11 @@ def _setup_step(request: Request, step: str | None) -> Response:
         progress = read_progress(conn)
         if progress["finished"]:
             return RedirectResponse(LANDING_PATH, status_code=302)
-        return RedirectResponse(f"/setup/{progress['next'] or 'done'}", status_code=302)
+        target = progress["next"] or "done"
+        # The library step is not in the progress, so it comes up here until it is answered.
+        if PAGE_STEPS.index(target) > PAGE_STEPS.index("source") and not get_string_setting(
+            conn, setup_import.SOURCE_KEY
+        ):
+            target = "source"
+        return RedirectResponse(f"/setup/{target}", status_code=302)
     return _render(request, step, request.query_params.get("single") == "1")

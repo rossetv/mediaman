@@ -640,6 +640,125 @@ def _arr_lists() -> dict[str, dict[str, list[dict[str, Any]]] | None]:
     }
 
 
+# --- the library a person brings in at setup -------------------------------------------------
+
+#: The Sonarr and Radarr a first run is pointed at: their own hosts, so the library each holds
+#: stays apart from the stand-in's. Each holds a show and two films, made up.
+IMPORT_SONARR = "http://lib-sonarr.test:8989"
+IMPORT_RADARR = "http://lib-radarr.test:7878"
+#: Where each keeps its titles, under the app's data folder; a test makes the folders or not.
+#: Where Plex says the Films library's files are, under the app's data folder.
+PLEX_FILMS = "e2e-roots/plex-films"
+IMPORT_ROOTS = {"sonarr": "e2e-roots/shows", "radarr": "e2e-roots/films"}
+
+
+def _profile(name: str, *qualities: str) -> dict[str, Any]:
+    """A quality profile allowing *qualities*; the last is its cutoff."""
+    items = [
+        {"quality": {"id": 1 + n, "name": q}, "allowed": True} for n, q in enumerate(qualities)
+    ]
+    return {"id": 1, "name": name, "upgradeAllowed": True, "cutoff": len(qualities), "items": items}
+
+
+def import_arr(app: str, data_dir: str, path: str) -> Any:
+    """What the first-run Sonarr or Radarr answers at *path* (below /api/v3/), or None for a
+    path it does not have. A show with one episode on disk and one still to find; a film on
+    disk and a film still to find."""
+    root = f"{data_dir}/{IMPORT_ROOTS[app]}"
+    added = "2024-03-01T10:00:00Z"
+    if path == "qualityprofile":
+        names = ("WEBDL-1080p", "Bluray-1080p")
+        return [_profile("Full HD", *names)]
+    if path == "rootfolder":
+        return [{"id": 1, "path": root}]
+    if path == "blocklist":
+        return {"page": 1, "pageSize": 1000, "totalRecords": 0, "records": []}
+    if app == "sonarr":
+        if path == "series":
+            return [
+                {
+                    "id": 31,
+                    "title": "Lantern Harbour",
+                    "year": 2021,
+                    "tvdbId": 810031,
+                    "tmdbId": 910031,
+                    "monitored": True,
+                    "added": added,
+                    "path": f"{root}/Lantern Harbour",
+                    "rootFolderPath": root,
+                    "qualityProfileId": 1,
+                    "seriesType": "standard",
+                    "seasons": [{"seasonNumber": 1, "monitored": True}],
+                }
+            ]
+        if path == "episode":
+            return [
+                {
+                    "id": 301,
+                    "seriesId": 31,
+                    "seasonNumber": 1,
+                    "episodeNumber": number,
+                    "title": f"Episode {number}",
+                    "monitored": True,
+                    "airDateUtc": f"2021-06-0{number}T20:00:00Z",
+                    "episodeFileId": 3001 if number == 1 else 0,
+                }
+                for number in (1, 2)
+            ]
+        if path == "episodefile":
+            return [
+                {
+                    "id": 3001,
+                    "seriesId": 31,
+                    "relativePath": "Season 1/Lantern Harbour - S01E01.mkv",
+                    "size": 900_000_000,
+                    "dateAdded": added,
+                    "quality": {"quality": {"name": "WEBDL-1080p"}, "revision": {"version": 1}},
+                }
+            ]
+        return None
+    if path == "movie":
+        return [
+            {
+                "id": 41,
+                "title": "Copper Kettle",
+                "year": 2019,
+                "tmdbId": 920041,
+                "monitored": True,
+                "hasFile": True,
+                "movieFileId": 4001,
+                "added": added,
+                "path": f"{root}/Copper Kettle (2019)",
+                "rootFolderPath": root,
+                "qualityProfileId": 1,
+            },
+            {
+                "id": 42,
+                "title": "Glass Orchard",
+                "year": 2022,
+                "tmdbId": 920042,
+                "monitored": True,
+                "hasFile": False,
+                "added": added,
+                "path": f"{root}/Glass Orchard (2022)",
+                "rootFolderPath": root,
+                "qualityProfileId": 1,
+            },
+        ]
+    if path == "moviefile":
+        return [
+            {
+                "id": 4001,
+                "movieId": 41,
+                "relativePath": "Copper Kettle (2019).mkv",
+                "size": 4_000_000_000,
+                "dateAdded": added,
+                "quality": {"quality": {"name": "Bluray-1080p"}, "revision": {"version": 1}},
+            }
+        ]
+    return None
+
+
 # --- queue rows -------------------------------------------------------------------------------
 
 
@@ -1067,7 +1186,15 @@ def _upgrade(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
-    """Plex and the libraries are saved; apps and email were skipped, and the address is left."""
+    """Plex and the libraries are saved; apps and email were skipped, and the address is left.
+
+    A new install, already checked at its first start, so it is not taken for an older one
+    that finished setup before it was saved as finished.
+    """
+    conn.execute(
+        "INSERT OR IGNORE INTO eviction_meta (key, value) VALUES ('setup_finished_checked', ?)",
+        (lib.NOW,),
+    )
     _set(conn, "setup_skipped", '["apps", "email"]')
 
 
