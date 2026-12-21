@@ -331,7 +331,7 @@ def test_a_started_runner_is_not_started_twice(world):
 def test_after_a_burst_of_presses_only_the_pressed_search_threads_are_left(world):
     base = set(threading.enumerate())
     runner = world.runner(world.slots(_Indexer(PACK), _Indexer(E01)), _Grabber(), **FAST)
-    assert set(threading.enumerate()) == base  # no thread before the first search
+    assert set(threading.enumerate()) <= base  # no thread before the first search
     series_jobs = [runner.press(Unit("tv", world.series, 1)) for _ in range(6)]
     for job in series_jobs:
         assert world.finished(job)

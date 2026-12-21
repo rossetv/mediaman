@@ -203,6 +203,8 @@ def search_many(
     hits: dict[int, list[SearchHit]] = {}
     futures: dict[Future[tuple[list[NewznabItem], float]], tuple[int, float, bool]] = {}
     calls_cap = _calls
+    # Once one call has waited its turn, every call after it is sent late.
+    late = False
     # A thread per call, so a call submitted is a call sent.
     pool = ThreadPoolExecutor(min(len(calls), MAX_CALLS) or 1, thread_name_prefix="indexer-search")
     try:
@@ -211,11 +213,13 @@ def search_many(
             if reason is not None:
                 outcomes[n] = IndexerOutcome(slot.id, slot.name, "skipped", error=reason)
                 continue
-            queued = not calls_cap.acquire(blocking=False)
-            if queued and not calls_cap.acquire(timeout=max(0.0, ends - time.monotonic())):
-                # Never sent, so neither an answer nor a failure of the indexer's.
-                outcomes[n] = IndexerOutcome(slot.id, slot.name, "skipped", error=UNSENT)
-                continue
+            left = ends - time.monotonic()
+            if not (left > 0 and not late and calls_cap.acquire(blocking=False)):
+                if left <= 0 or not calls_cap.acquire(timeout=left):
+                    # Never sent, so neither an answer nor a failure of the indexer's.
+                    outcomes[n] = IndexerOutcome(slot.id, slot.name, "skipped", error=UNSENT)
+                    continue
+                late = True
             if not may_send(slot):
                 calls_cap.release()
                 outcomes[n] = IndexerOutcome(
@@ -225,18 +229,18 @@ def search_many(
             sent = time.monotonic()
             future = pool.submit(_timed, slot, request, per_indexer_s)
             future.add_done_callback(lambda _future: calls_cap.release())
-            futures[future] = (n, sent, queued)
+            futures[future] = (n, sent, late)
         last_sent = max((sent for _, sent, _ in futures.values()), default=started)
         cut = min(ends, last_sent + per_indexer_s)
         done, _ = wait(futures, timeout=max(0.0, cut - time.monotonic()))
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     stopped = time.monotonic()
-    for future, (n, sent, queued) in futures.items():
+    for future, (n, sent, late) in futures.items():
         slot = calls[n][1]
         if future in done:
             outcomes[n] = _settle(slot, future, hits, n, status)
-        elif queued and cut - sent < per_indexer_s:
+        elif late and cut - sent < per_indexer_s:
             # Sent late, after waiting its turn, and cut off before its own time was up.
             outcomes[n] = IndexerOutcome(
                 slot.id, slot.name, "skipped", error="cut off by the search's deadline"

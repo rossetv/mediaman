@@ -330,3 +330,23 @@ def test_the_threads_of_a_search_end_once_its_calls_are_done() -> None:
     for t in threads:
         t.join(timeout=2)
     assert not any(t.is_alive() for t in threads)
+
+
+def test_a_call_sent_late_without_waiting_itself_is_not_blamed_when_cut_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _one_call_at_a_time(monkeypatch)
+    status = _status()
+    for _ in range(3):
+        status.record_failure(2, "timeout")
+    first, backing_off, late = Fake([_item("a", 1)], delay=0.2), Fake(), Fake(delay=1.0)
+    res = search_all(
+        [_slot(1, first), _slot(2, backing_off), _slot(3, late)],
+        REQ,
+        status=status,
+        deadline_s=0.3,
+        per_indexer_s=0.3,
+    )
+    assert [o.status for o in res.outcomes] == ["ok", "skipped", "skipped"]
+    assert late.calls == 1
+    assert status.get(3).failure_count == 0
