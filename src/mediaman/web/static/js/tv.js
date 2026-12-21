@@ -1826,10 +1826,10 @@
   /* An HEVC play, hand-picked or not, that shows no picture: true once it has been sent back. */
   function hevcTick(at, moving) {
     if (!(play.hevc || (play.adapt && play.adapt.hevc)) || hevcFrom < 0) return false;
-    if (video.error) return hevcFailed();
+    if (video.error) return hevcFailed(function () { if (!(undecodable() && copyFailed())) broke(undecodable()); });
     if (!hevcFrom && ready && wanted && !video.paused && !video.seeking && moving) hevcFrom = at;
     else if (hevcFrom && at - hevcFrom >= HEVC_PICTURE_MS) {
-      if (!video.videoWidth || !frames()) return hevcFailed();
+      if (!video.videoWidth || !frames()) return hevcFailed(function () { broke(true); });
       hevcFrom = -1;
     }
     return false;
@@ -1837,6 +1837,8 @@
   function adaptTick(at, time, moving) {
     var a = adapter();
     if (!a || play.play_id !== adaptOf) return;
+    // A stream being mended or restarted, or one that errored, is not the connection's to judge.
+    if (video.error || mending || reloadDue || broken) return;
     if (jumped && !adaptJumped) a.restarted(at);
     adaptJumped = jumped;
     if (hls) { var bw = hls.bandwidthEstimate; a.speed(bw > 0 ? bw / 1000 : 0); }

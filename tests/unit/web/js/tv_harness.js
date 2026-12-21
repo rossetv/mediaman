@@ -7132,6 +7132,53 @@ const ADAPTING = {
     await t.step(how === 'none' ? 96000 : 12000);
     return { steps: steps(t), asks: asks(t).map((a) => a.what), mended: t.video.calls.includes('pause') };
   },
+  // `how`: 'media' (hls.js fatal media error), 'picked' (hand-picked, no picture), 'tick' (the tick sees
+  // the error before its event), 'down' (an errored video must not also step down). nohevc is refused.
+  async hevcRefused(how) {
+    if (how === 'media') {
+      const t = tv({ kept: 'old', can: (type) => (/mpegurl/i.test(type) ? '' : 'probably') });
+      let h = null;
+      class Hls {
+        constructor(config) { this.config = config; this.on_ = {}; h = this; }
+        on(e, fn) { this.on_[e] = fn; }
+        loadSource() {}
+        attachMedia(v) { v.attrs.src = 'blob:hls'; t.win.setTimeout(() => this.on_.parsed && this.on_.parsed('parsed', {}), 10); }
+        destroy() {}
+        recoverMediaError() { t.video.calls.push('recover'); }
+        swapAudioCodec() {}
+      }
+      Hls.Events = { ERROR: 'error', MANIFEST_PARSED: 'parsed' };
+      Hls.ErrorTypes = { MEDIA_ERROR: 'media', NETWORK_ERROR: 'network' };
+      t.win.Hls = Hls;
+      t.win.MediaSource = { isTypeSupported: () => true };
+      t.answers.poll = () => ready({ play: t.now });
+      t.answers.step = [409, { ok: false }];
+      t.answers.ask = { ok: true };
+      t.now = film({ adapt: { ...ADAPT, hevc: true } });
+      t.run();
+      await t.step(50);
+      t.video.fire('loadedmetadata');
+      t.video.fire('playing');
+      await t.step(1000);
+      h.on_.error('error', { fatal: true, type: 'media' });
+      await t.step(3000);
+      return { steps: steps(t), mended: t.video.calls.includes('recover') };
+    }
+    if (how === 'picked') {
+      const t = await playing({ quality: 'best', adapt: null, hevc: true }, 1000);
+      t.answers.step = { ok: true };
+      t.video.videoWidth = 0;
+      await t.step(12000);
+      return { steps: steps(t) };
+    }
+    const t = await playing({ adapt: { ...ADAPT, hevc: true } }, 1000);
+    t.answers.step = [409, { ok: false }];
+    t.answers.ask = { ok: true };
+    t.video.error = { code: 3 };
+    if (how === 'event') t.video.fire('error');
+    await t.step(3000);
+    return { steps: steps(t), mended: t.video.calls.filter((c) => c === 'pause').length };
+  },
   // A hand-picked quality's HEVC stream is sent back too.
   async hevcPicked() {
     const t = await playing({ quality: 'best', adapt: null, hevc: true }, 1000);

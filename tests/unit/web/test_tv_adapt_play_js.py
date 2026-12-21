@@ -72,3 +72,26 @@ def test_an_hevc_answer_that_is_a_no_leaves_the_stream_to_the_usual_mending() ->
 def test_an_hevc_answer_that_is_a_yes_leaves_the_mending_to_the_server() -> None:
     out = _run("hevcAnswered", "ok")
     assert not out["mended"]
+
+
+def test_a_fatal_media_error_on_an_hevc_play_whose_nohevc_is_refused_is_mended() -> None:
+    out = _run("hevcRefused", "media")
+    assert [s["what"] for s in out["steps"]] == ["nohevc"]
+    assert out["mended"]
+
+
+def test_a_hand_picked_hevc_play_with_no_picture_tells_nohevc_for_its_own_quality() -> None:
+    steps = _run("hevcRefused", "picked")["steps"]
+    assert [(s["what"], s["to"]) for s in steps] == [("nohevc", "best")]
+
+
+def test_an_error_the_tick_sees_first_is_mended_once_when_nohevc_is_refused() -> None:
+    out = _run("hevcRefused", "tick")
+    assert [s["what"] for s in out["steps"]] == ["nohevc"]
+    # The same single mend as when the error event is the one that comes first.
+    assert out["mended"] == _run("hevcRefused", "event")["mended"] > 0
+
+
+def test_a_refused_nohevc_on_an_errored_video_does_not_also_step_down() -> None:
+    steps = _run("hevcRefused", "tick")["steps"]
+    assert [s["what"] for s in steps] == ["nohevc"]
