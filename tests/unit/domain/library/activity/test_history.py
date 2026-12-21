@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 
 import pytest
@@ -67,6 +68,17 @@ def test_a_period_is_drawn_with_at_most_a_point_a_step(conn):
     step = history.PERIODS["1h"][2]
     assert len(got) <= 3600 // step + 1
     assert all(p["at"] % step == 0 for p in got)
+
+
+def test_an_hour_read_once_a_minute_has_a_point_in_every_bucket(conn):
+    # A reading a minute, a few seconds late now and then, as when nobody has the tab open.
+    for i in range(2 * 60):
+        history.store(conn, point(float(i)), NOON + i * 60 + (i * 7) % 5)
+    got = [p for p in history.period(conn, "1h", NOON + 2 * 3600 - 30) if not p.get("partial")]
+    step = history.PERIODS["1h"][2]
+
+    assert len(got) > 25
+    assert [b["at"] - a["at"] for a, b in itertools.pairwise(got)] == [step] * (len(got) - 1)
 
 
 def jittered(conn, start: float, end: float) -> None:

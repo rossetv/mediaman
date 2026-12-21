@@ -24,11 +24,13 @@ TIERS: tuple[tuple[int, int, int], ...] = (
     (3, 3600, 30 * 24 * 3600),
 )
 STEP = TIERS[0][1]
+# Seconds between readings while nobody has the tab open.
+IDLE_STEP = 60
 # The tier each period reads, how far back it goes, and the width of its buckets: at most
-# about 240 a period, each a whole number of the tier's steps. An hour's buckets are two steps
-# wide, as a reading can come a few seconds late and leave a single step empty.
+# about 240 a period, each a whole number of the tier's steps. An hour's buckets are two idle
+# steps wide: a reading can come a few seconds late and leave a single step empty.
 PERIODS: dict[str, tuple[int, int, int]] = {
-    "1h": (0, 3600, 30),
+    "1h": (0, 3600, 2 * IDLE_STEP),
     "24h": (1, 24 * 3600, 360),
     "7d": (3, 7 * 24 * 3600, 3600),
     "30d": (3, 30 * 24 * 3600, 3 * 3600),

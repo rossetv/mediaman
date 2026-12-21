@@ -683,3 +683,27 @@ def test_no_picks_are_asked_for_where_no_scheduler_runs(monkeypatch):
 
     monkeypatch.setattr(scheduler, "_scheduler", None)
     assert scheduler.make_picks_soon() is False
+
+
+def test_the_activity_history_is_sampled_every_minute_and_every_step_while_the_tab_is_open(
+    monkeypatch,
+):
+    from mediaman.domain.library import activity
+    from mediaman.domain.library.activity import history
+
+    monkeypatch.setattr(activity, "_watched_until", 0.0)
+    start_scheduler(scan_fn=lambda: None, secret_key="test")
+    idle = _live_job().trigger.interval.total_seconds()
+
+    _sched_module.watch_activity()
+    watched = _live_job().trigger.interval.total_seconds()
+
+    monkeypatch.setattr(activity, "_watched_until", 0.0)  # the tab was closed a while ago
+    _sched_module._follow_activity_cadence()
+    closed = _live_job().trigger.interval.total_seconds()
+
+    assert (idle, watched, closed) == (history.IDLE_STEP, history.STEP, history.IDLE_STEP)
+
+
+def _live_job():
+    return _sched_module._scheduler.get_job("activity_sample")
