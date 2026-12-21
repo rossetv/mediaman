@@ -5,8 +5,9 @@ anything shown to a person that comes from here must credit TVmaze (https://www.
 
 Every call goes through ``SafeHTTPClient`` with a size cap. A failure raises a
 ``TvmazeError`` subclass; an empty answer is never made up. ``/lookup/shows`` answers 301
-to the show's own URL; the client follows it and the final host is then checked, so an
-answer from anywhere but TVmaze's API host is refused.
+to the show's own URL. The client this module builds allows only TVmaze's API host, so a
+redirect elsewhere is refused before it is followed; the final host is checked again for a
+client passed in.
 
 TVmaze files a special under the season it belongs to, with no episode number. Here every
 special is season 0, numbered 1, 2, ... in the order TVmaze lists them.
@@ -79,7 +80,9 @@ def _year(value: object) -> int | None:
 class TvmazeClient:
     def __init__(self, *, http: SafeHTTPClient | None = None, timeout: float = 20.0) -> None:
         self._http = http or SafeHTTPClient(
-            _BASE, default_timeout=(min(_CONNECT_TIMEOUT_S, timeout), timeout)
+            _BASE,
+            default_timeout=(min(_CONNECT_TIMEOUT_S, timeout), timeout),
+            allowed_hosts=frozenset({_HOST}),
         )
 
     def lookup(self, *, tvdb_id: int | None = None, imdb_id: str | None = None) -> TvmazeShow:
@@ -150,6 +153,10 @@ class TvmazeClient:
                 "TVmaze's request limit is reached", exc.retry_after
             ) from None
         except SafeHTTPError as exc:
+            if exc.status_code == 0:
+                raise TvmazeResponseError(
+                    "TVmaze's address or a redirect was refused by the outbound guard"
+                ) from None
             if exc.status_code == 404:
                 raise TvmazeNotFoundError("TVmaze has no such show (HTTP 404)") from None
             raise TvmazeError(f"TVmaze request failed (HTTP {exc.status_code})") from None

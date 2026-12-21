@@ -47,7 +47,7 @@ def _client(route: Route) -> tuple[TmdbMetadataClient, MagicMock]:
 
 
 def _appends(params: dict[str, Any]) -> list[str]:
-    return params["append_to_response"].split(",")
+    return params.get("append_to_response", "").split(",")
 
 
 def _episode(season: int, number: int) -> dict[str, Any]:
@@ -92,18 +92,16 @@ def _series_route(episode_counts: dict[int, int]) -> Route:
                         "episodes": [_episode(n, e) for e in range(1, episode_counts[n] + 1)],
                     }
             return show
-        season = int(path.split("/")[-1])
-        out: dict[str, Any] = {"season_number": season}
-        for item in _appends(params):
-            number = int(item.split("/")[1])
-            out[item] = {"tvdb_id": 500000 + season * 1000 + number, "imdb_id": None}
-        return out
+        # /tv/42/season/S/episode/E/external_ids
+        parts = path.split("/")
+        season, number = int(parts[4]), int(parts[6])
+        return {"id": 9000 + season * 1000 + number, "tvdb_id": 500000 + season * 1000 + number}
 
     return route
 
 
-def test_a_series_comes_back_with_every_season_and_episode_and_their_ids() -> None:
-    client, _ = _client(_series_route({0: 1, 1: 3, 2: 2}))
+def test_a_series_comes_back_with_every_season_and_episode() -> None:
+    client, http = _client(_series_route({0: 1, 1: 3, 2: 2}))
     series = client.series(42)
 
     assert (series.tmdb_id, series.title, series.tvdb_id, series.imdb_id) == (
@@ -116,7 +114,9 @@ def test_a_series_comes_back_with_every_season_and_episode_and_their_ids() -> No
     assert [(s.season_number, len(s.episodes)) for s in series.seasons] == [(0, 1), (1, 3), (2, 2)]
     ep = series.seasons[1].episodes[1]
     assert (ep.season_number, ep.episode_number, ep.title) == (1, 2, "Chapter 2")
-    assert (ep.tmdb_episode_id, ep.tvdb_episode_id) == (10002, 501002)
+    # TVDB episode ids cost a call per episode, so a series never carries them.
+    assert (ep.tmdb_episode_id, ep.tvdb_episode_id) == (10002, None)
+    assert {c.args[0] for c in http.get.call_args_list} == {"/tv/42"}
     assert ep.air_date_utc == "2020-02-02"
     assert series.seasons[1].episodes[0].air_date_utc == "2020-02-01"
     assert [a.title for a in series.alt_titles] == ["Lights of the Harbour", "Hafenlichter"]
@@ -135,32 +135,45 @@ def test_seasons_are_fetched_in_batches_within_the_append_limit() -> None:
     assert [len(b) for b in season_batches] == [20, 5]
 
 
-def test_a_long_season_reads_its_episode_ids_in_batches_within_the_append_limit() -> None:
-    client, http = _client(_series_route({1: 45}))
-    series = client.series(42)
+def test_tvdb_episode_ids_are_read_only_for_the_episodes_asked() -> None:
+    client, http = _client(_series_route({1: 45, 2: 3}))
+    ids = client.tvdb_episode_ids(42, [(1, 44), (2, 1)])
 
-    episodes = series.seasons[0].episodes
-    assert len(episodes) == 45
-    assert all(e.tvdb_episode_id == 501000 + e.episode_number for e in episodes)
-    id_batches = [
+    assert ids == {(1, 44): 501044, (2, 1): 502001}
+    assert [c.args[0] for c in http.get.call_args_list] == [
+        "/tv/42/season/1/episode/44/external_ids",
+        "/tv/42/season/2/episode/1/external_ids",
+    ]
+
+
+def test_an_episode_tvdb_does_not_know_is_none_in_the_answer() -> None:
+    client, _ = _client(lambda path, params: {"id": 10001, "tvdb_id": None})
+    assert client.tvdb_episode_ids(42, [(1, 1)]) == {(1, 1): None}
+
+
+def test_an_answer_without_the_tvdb_id_key_is_a_response_error() -> None:
+    client, _ = _client(lambda path, params: {"id": 10001, "imdb_id": None})
+    with pytest.raises(TmdbResponseError, match="season 1 episode 1"):
+        client.tvdb_episode_ids(42, [(1, 1)])
+
+
+def test_latest_seasons_reads_only_the_last_regular_seasons() -> None:
+    client, http = _client(_series_route({0: 2, 1: 3, 2: 2, 3: 4}))
+    seasons = client.latest_seasons(42, 2)
+
+    assert [(s.season_number, len(s.episodes)) for s in seasons] == [(2, 2), (3, 4)]
+    appended = [
         _appends(c.kwargs["params"])
         for c in http.get.call_args_list
-        if c.args[0] == "/tv/42/season/1"
+        if "season/" in c.kwargs["params"].get("append_to_response", "")
     ]
-    assert [len(b) for b in id_batches] == [20, 20, 5]
+    assert appended == [["season/2", "season/3"]]
 
 
-def test_an_episode_without_a_tvdb_id_keeps_the_tmdb_one() -> None:
-    base = _series_route({1: 1})
-
-    def route(path: str, params: dict[str, Any]) -> Any:
-        answer = base(path, params)
-        if path == "/tv/42/season/1":
-            answer["episode/1/external_ids"] = {"tvdb_id": None}
-        return answer
-
-    ep = _client(route)[0].series(42).seasons[0].episodes[0]
-    assert (ep.tmdb_episode_id, ep.tvdb_episode_id) == (10001, None)
+def test_latest_seasons_needs_a_count_of_at_least_one() -> None:
+    client, _ = _client(_series_route({1: 1}))
+    with pytest.raises(ValueError):
+        client.latest_seasons(42, 0)
 
 
 def test_a_season_missing_from_the_answer_fails_instead_of_returning_a_short_series() -> None:

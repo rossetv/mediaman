@@ -66,14 +66,28 @@ def test_mapping_pairs_tvdb_and_scene_numbers() -> None:
 @pytest.mark.parametrize(
     "answer",
     [
-        {"result": "failure", "data": [], "message": "no show with the tvdb-id 1"},
+        {"result": "failure", "data": [], "message": "no show with the tvdb_id 1 found"},
         {"result": "success", "data": []},
-        {"result": "success"},
     ],
 )
 def test_no_mapping_is_an_empty_result_not_an_error(answer: dict[str, Any]) -> None:
     client, _ = _client(answer)
     assert client.mapping(1) == ()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"result": "failure", "data": [], "message": "too many requests, slow down"},
+        {"result": "failure", "data": []},
+        {"result": "success"},
+        {"result": "success", "data": {"not": "a list"}},
+    ],
+)
+def test_a_mapping_failure_other_than_no_show_is_an_error(answer: dict[str, Any]) -> None:
+    client, _ = _client(answer)
+    with pytest.raises(XemResponseError):
+        client.mapping(1)
 
 
 def test_mapping_skips_rows_it_cannot_use() -> None:
@@ -91,26 +105,54 @@ def test_mapping_skips_rows_it_cannot_use() -> None:
     )
 
 
+NAMES = {
+    "result": "success",
+    "data": {
+        "7001": ["Harbour Lights", {"The Harbour Lights": 2}, {"HL": -1}, "Harbour Lights"],
+        "9": ["Other Show", {"Other Show Again": 0}],
+        "junk": ["Not A Series"],
+    },
+}
+
+
 def test_names_pick_the_series_and_read_season_scoped_ones() -> None:
-    client, http = _client(
-        {
-            "result": "success",
-            "data": {
-                "7001": ["Harbour Lights", {"The Harbour Lights": 2}, {"HL": -1}, "Harbour Lights"],
-                "9": ["Other Show"],
-            },
-        }
-    )
+    client, http = _client(NAMES)
     names = {(n.title, n.season_number) for n in client.names(7001)}
     assert names == {("Harbour Lights", None), ("The Harbour Lights", 2), ("HL", None)}
-    assert http.get.call_args.kwargs["headers"]["User-Agent"] == f"mediaman/{__version__}"
+    kwargs = http.get.call_args.kwargs
+    assert kwargs["params"] == {"origin": "tvdb", "seasonNumbers": 1, "defaultNames": 1}
+    assert kwargs["headers"]["User-Agent"] == f"mediaman/{__version__}"
 
 
-def test_names_for_an_unknown_series_or_a_failure_answer_are_empty() -> None:
+def test_all_names_reads_every_series_in_one_call() -> None:
+    client, http = _client(NAMES)
+    every = client.all_names()
+    assert set(every) == {7001, 9}
+    assert {(n.title, n.season_number) for n in every[9]} == {
+        ("Other Show", None),
+        ("Other Show Again", 0),
+    }
+    assert every[7001] == client.names(7001)
+    assert http.get.call_count == 2
+
+
+def test_names_for_an_unknown_series_are_empty() -> None:
     client, _ = _client({"result": "success", "data": {"9": ["Other Show"]}})
     assert client.names(7001) == ()
-    client, _ = _client({"result": "failure", "data": {}})
-    assert client.names(7001) == ()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"result": "failure", "data": {}, "message": "rate limited"},
+        {"result": "failure", "data": [], "message": "no show with the tvdb_id 1 found"},
+        {"result": "success", "data": ["not", "a", "map"]},
+    ],
+)
+def test_a_names_failure_is_an_error_not_an_empty_list(answer: dict[str, Any]) -> None:
+    client, _ = _client(answer)
+    with pytest.raises(XemResponseError):
+        client.names(7001)
 
 
 def test_failures_are_typed() -> None:

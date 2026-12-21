@@ -3,7 +3,9 @@
 XEM maps a series' TVDB numbering to the numbering releases use (scene season, episode and
 absolute number). Its API asks clients to send a User-Agent that names them, so every call
 carries ``mediaman/<version>``. A series XEM does not know answers ``"result": "failure"``
-or an empty list; that is "no mapping", an empty result, and never an error.
+with the message "no show with the tvdb_id ... found", or a success with an empty list; that is
+"no mapping", an empty result. Any other failure (a rate limit, any other message) raises, so an
+error never reads as "this series has no scene numbering".
 
 Every call goes through ``SafeHTTPClient`` with a size cap; a failure raises an ``XemError``
 subclass.
@@ -54,6 +56,36 @@ def _positive(value: object) -> int | None:
     return number if number is not None and number > 0 else None
 
 
+def _is_unknown_show(payload: Mapping[str, Any]) -> bool:
+    """XEM's answer for a series it has no entry for, which is "no mapping" and not an error."""
+    message = payload.get("message")
+    return (
+        payload.get("result") == "failure"
+        and isinstance(message, str)
+        and message.startswith("no show with the ")
+    )
+
+
+def _names(entries: list[Any]) -> tuple[AltTitle, ...]:
+    found: list[AltTitle] = []
+    for entry in entries:
+        # A name is a bare string, or {name: season} where season -1 means every season.
+        pairs: list[tuple[str, object]] = [(entry, None)] if isinstance(entry, str) else []
+        if isinstance(entry, Mapping):
+            pairs = [(n, s) for n, s in entry.items() if isinstance(n, str)]
+        for name, season in pairs:
+            number = _int(season)
+            if name.strip():
+                found.append(
+                    AltTitle(
+                        title=name.strip(),
+                        source=_SOURCE,
+                        season_number=number if number is not None and number >= 0 else None,
+                    )
+                )
+    return tuple(dict.fromkeys(found))
+
+
 class XemClient:
     def __init__(self, *, http: SafeHTTPClient | None = None, timeout: float = 20.0) -> None:
         self._http = http or SafeHTTPClient(
@@ -64,9 +96,11 @@ class XemClient:
         """Each episode XEM maps for a TVDB series: its TVDB season, episode and absolute
         number with the scene ones. No mapping gives an empty tuple."""
         payload = self._get("/map/all", {"origin": "tvdb", "id": tvdb_id})
+        if _is_unknown_show(payload):
+            return ()
         data = self._data(payload)
         if not isinstance(data, list):
-            return ()
+            raise XemResponseError("XEM's mapping was not a list")
         found: list[EpisodeInfo] = []
         for entry in data:
             tvdb = entry.get("tvdb") if isinstance(entry, Mapping) else None
@@ -93,34 +127,31 @@ class XemClient:
 
     def names(self, tvdb_id: int) -> tuple[AltTitle, ...]:
         """Every scene name XEM has for a TVDB series; a name that applies to one season
-        carries it. An unknown series gives an empty tuple."""
-        payload = self._get("/map/allNames", {"origin": "tvdb", "defaultNames": 1})
+        carries it. An unknown series gives an empty tuple. Each call reads every series'
+        names, so a caller wanting several series reads ``all_names`` once instead."""
+        return self.all_names().get(tvdb_id, ())
+
+    def all_names(self) -> dict[int, tuple[AltTitle, ...]]:
+        """The scene names of every series XEM knows, by TVDB id, from one call."""
+        payload = self._get(
+            "/map/allNames", {"origin": "tvdb", "seasonNumbers": 1, "defaultNames": 1}
+        )
         data = self._data(payload)
-        entries = data.get(str(tvdb_id)) if isinstance(data, Mapping) else None
-        if not isinstance(entries, list):
-            return ()
-        found: list[AltTitle] = []
-        for entry in entries:
-            # A name is a bare string, or {name: season} where season -1 means every season.
-            pairs = [(entry, None)] if isinstance(entry, str) else []
-            if isinstance(entry, Mapping):
-                pairs = [(n, s) for n, s in entry.items() if isinstance(n, str)]
-            for name, season in pairs:
-                number = _int(season)
-                if name.strip():
-                    found.append(
-                        AltTitle(
-                            title=name.strip(),
-                            source=_SOURCE,
-                            season_number=number if number is not None and number >= 0 else None,
-                        )
-                    )
-        return tuple(dict.fromkeys(found))
+        if not isinstance(data, Mapping):
+            raise XemResponseError("XEM's names were not a map")
+        found: dict[int, tuple[AltTitle, ...]] = {}
+        for key, entries in data.items():
+            tvdb_id = _positive(int(key)) if isinstance(key, str) and key.isdigit() else None
+            if tvdb_id is not None and isinstance(entries, list):
+                found[tvdb_id] = _names(entries)
+        return found
 
     @staticmethod
     def _data(payload: dict[str, Any]) -> Any:
         if payload.get("result") != "success":
-            return None
+            message = payload.get("message")
+            shown = message[:200] if isinstance(message, str) and message else "no message"
+            raise XemResponseError(f"XEM answered with a failure: {shown}")
         return payload.get("data")
 
     def _get(self, path: str, params: dict[str, object]) -> dict[str, Any]:

@@ -6,8 +6,10 @@ here carries it. A failure raises a ``TmdbError`` subclass; nothing is swallowed
 empty answer, since an empty answer would read as "the series has no episodes".
 
 TMDB allows 20 appended requests on one call. A series is read as one call for the show,
-then its seasons in batches of 20 (``season/N`` appended), then one call per 20 episodes
-of a season for the episodes' external ids (``episode/N/external_ids`` appended).
+then its seasons in batches of 20 (``season/N`` appended). TMDB ignores an append on a season
+call (``episode/N/external_ids`` comes back absent), so an episode's TVDB id costs a call of
+its own: ``series`` never carries them, and ``tvdb_episode_ids`` reads them for the episodes
+a caller names.
 """
 
 from __future__ import annotations
@@ -161,9 +163,7 @@ def _release_date(entries: Iterable[Mapping[str, Any]], types: frozenset[int]) -
     return min(dates).astimezone(UTC).isoformat() if dates else None
 
 
-def _episode(
-    payload: Mapping[str, Any], season_number: int, ids: Mapping[str, Any] | None
-) -> EpisodeInfo:
+def _episode(payload: Mapping[str, Any], season_number: int) -> EpisodeInfo:
     return EpisodeInfo(
         season_number=season_number,
         episode_number=_int(payload.get("episode_number")) or 0,
@@ -171,8 +171,15 @@ def _episode(
         # TMDB gives a calendar date with no time of day.
         air_date_utc=_text(payload.get("air_date")),
         tmdb_episode_id=_positive(payload.get("id")),
-        tvdb_episode_id=_positive(ids.get("tvdb_id")) if ids else None,
     )
+
+
+def _season_numbers(show: Mapping[str, Any]) -> list[int]:
+    return [
+        number
+        for entry in dicts_in(show, "seasons")
+        if (number := _int(entry.get("season_number"))) is not None
+    ]
 
 
 class TmdbMetadataClient:
@@ -190,18 +197,14 @@ class TmdbMetadataClient:
         )
 
     def series(self, tmdb_id: int) -> SeriesInfo:
-        """The series with every season and episode, each episode's TMDB and TVDB ids, and
-        the alternative titles. Raises TmdbNotFoundError for an unknown id and
-        TmdbResponseError when a season TMDB listed did not come back whole."""
+        """The series with every season and episode, each episode's TMDB id, and the
+        alternative titles. An episode's tvdb_episode_id is always None here, meaning not
+        fetched: read it with ``tvdb_episode_ids``. Raises TmdbNotFoundError for an unknown id
+        and TmdbResponseError when a season TMDB listed did not come back whole."""
         show = self._get(
             f"/tv/{tmdb_id}", {"append_to_response": "external_ids,alternative_titles"}
         )
-        numbers = [
-            number
-            for entry in dicts_in(show, "seasons")
-            if (number := _int(entry.get("season_number"))) is not None
-        ]
-        seasons = self._seasons(tmdb_id, numbers)
+        seasons = self._seasons(tmdb_id, _season_numbers(show))
         ids = show.get("external_ids")
         ids = ids if isinstance(ids, Mapping) else {}
         try:
@@ -218,6 +221,32 @@ class TmdbMetadataClient:
             )
         except (ValueError, TypeError) as exc:
             raise TmdbResponseError(f"TMDB's series {tmdb_id} was unusable: {exc}") from None
+
+    def latest_seasons(self, tmdb_id: int, count: int = 1) -> tuple[SeasonInfo, ...]:
+        """The last *count* regular seasons TMDB lists for the series, with their episodes
+        (tvdb_episode_id not fetched, as in ``series``): two calls however long the series
+        is. Only these seasons come back, so this is never a whole series."""
+        if count < 1:
+            raise ValueError(f"count must be at least 1: {count}")
+        regular = sorted(n for n in _season_numbers(self._get(f"/tv/{tmdb_id}")) if n > 0)
+        return self._seasons(tmdb_id, regular[-count:])
+
+    def tvdb_episode_ids(
+        self, tmdb_id: int, episodes: Iterable[tuple[int, int]]
+    ) -> dict[tuple[int, int], int | None]:
+        """The TVDB id of each (season, episode) named, one call each; None where TMDB holds
+        none. Raises TmdbResponseError when an answer lacks the tvdb_id field, so a missing
+        id is never taken for one TMDB does not have."""
+        found: dict[tuple[int, int], int | None] = {}
+        for season, number in dict.fromkeys(episodes):
+            ids = self._get(f"/tv/{tmdb_id}/season/{season}/episode/{number}/external_ids")
+            if "tvdb_id" not in ids:
+                raise TmdbResponseError(
+                    f"TMDB's series {tmdb_id} season {season} episode {number} "
+                    "came without its TVDB id field"
+                )
+            found[(season, number)] = _positive(ids["tvdb_id"])
+        return found
 
     def movie(self, tmdb_id: int) -> MovieInfo:
         """The movie with its alternative titles and its cinema, digital and physical release
@@ -350,36 +379,14 @@ class TmdbMetadataClient:
                 for entry in dicts_in(season, "episodes")
                 if _positive(entry.get("episode_number")) is not None
             ]
-            ids = self._episode_ids(tmdb_id, number, listed)
             try:
-                episodes = tuple(
-                    _episode(entry, number, ids.get(_int(entry.get("episode_number")) or 0))
-                    for entry in listed
-                )
+                episodes = tuple(_episode(entry, number) for entry in listed)
                 seasons.append(SeasonInfo(season_number=number, episodes=episodes))
             except (ValueError, TypeError) as exc:
                 raise TmdbResponseError(
                     f"TMDB's series {tmdb_id} season {number} was unusable: {exc}"
                 ) from None
         return tuple(seasons)
-
-    def _episode_ids(
-        self, tmdb_id: int, season: int, episodes: list[Mapping[str, Any]]
-    ) -> dict[int, Mapping[str, Any]]:
-        """The external ids of a season's episodes by episode number."""
-        numbers = [n for entry in episodes if (n := _positive(entry.get("episode_number")))]
-        found: dict[int, Mapping[str, Any]] = {}
-        for start in range(0, len(numbers), _APPEND_LIMIT):
-            batch = numbers[start : start + _APPEND_LIMIT]
-            answer = self._get(
-                f"/tv/{tmdb_id}/season/{season}",
-                {"append_to_response": ",".join(f"episode/{n}/external_ids" for n in batch)},
-            )
-            for number in batch:
-                ids = answer.get(f"episode/{number}/external_ids")
-                if isinstance(ids, Mapping):
-                    found[number] = ids
-        return found
 
     def _get(self, path: str, params: dict[str, object] | None = None) -> dict[str, Any]:
         try:

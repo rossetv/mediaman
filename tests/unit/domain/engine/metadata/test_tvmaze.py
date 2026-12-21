@@ -1,7 +1,9 @@
-"""TVmaze client: lookup, episodes with specials, redirect host check, typed errors."""
+"""TVmaze client: lookup through its redirect, episodes with specials, typed errors."""
 
 from __future__ import annotations
 
+import io
+import json
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -16,6 +18,7 @@ from mediaman.domain.engine.metadata.tvmaze import (
     TvmazeResponseError,
 )
 from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited
+from mediaman.platform.http.client import _core as http_core
 
 SHOW = {
     "id": 77,
@@ -41,9 +44,40 @@ def _client(answer: Any, url: str = "https://api.tvmaze.com/shows/77") -> tuple[
     return TvmazeClient(http=http), http
 
 
-def test_lookup_by_tvdb_id_reads_the_show_and_follows_the_redirect() -> None:
-    client, http = _client(SHOW)
-    show = client.lookup(tvdb_id=7001)
+def _served(monkeypatch: pytest.MonkeyPatch, routes: dict[str, Any]) -> list[str]:
+    """Serve *routes* (url -> JSON body, or a redirect target) through the real client's
+    redirect handling; return the urls the transport was asked for."""
+    hit: list[str] = []
+
+    def dispatch(caller: Any, method: str, url: str, **kwargs: Any) -> requests.Response:
+        hit.append(url)
+        answer = routes[url]
+        response = requests.Response()
+        response.url = url
+        if isinstance(answer, str):
+            response.status_code = 301
+            response.headers["Location"] = answer
+            body = b""
+        else:
+            response.status_code = 200
+            response.headers["Content-Type"] = "application/json"
+            body = json.dumps(answer).encode()
+        response.raw = io.BytesIO(body)
+        return response
+
+    monkeypatch.setattr(http_core, "_dispatch", dispatch)
+    return hit
+
+
+LOOKUP = "https://api.tvmaze.com/lookup/shows"
+SHOW_URL = "https://api.tvmaze.com/shows/77"
+
+
+def test_lookup_by_tvdb_id_follows_the_redirect_to_the_show(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hit = _served(monkeypatch, {LOOKUP: SHOW_URL, SHOW_URL: SHOW})
+    show = TvmazeClient().lookup(tvdb_id=7001)
     assert (show.tvmaze_id, show.title, show.tvdb_id, show.imdb_id, show.year) == (
         77,
         "Harbour Lights",
@@ -51,9 +85,30 @@ def test_lookup_by_tvdb_id_reads_the_show_and_follows_the_redirect() -> None:
         "tt0000042",
         2020,
     )
+    assert hit == [LOOKUP, SHOW_URL]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://elsewhere.example.org/shows/77",
+        "https://api.tvmaze.com.elsewhere.example.org/shows/77",
+    ],
+)
+def test_a_redirect_to_another_host_is_refused_before_it_is_asked(
+    monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    hit = _served(monkeypatch, {LOOKUP: target, target: SHOW})
+    with pytest.raises(TvmazeResponseError):
+        TvmazeClient().lookup(tvdb_id=7001)
+    assert hit == [LOOKUP]
+
+
+def test_lookup_sends_the_tvdb_parameter() -> None:
+    client, http = _client(SHOW)
+    client.lookup(tvdb_id=7001)
     kwargs = http.get.call_args.kwargs
     assert kwargs["params"] == {"thetvdb": 7001}
-    assert kwargs["follow_redirects"] is True
     assert kwargs["max_bytes"] > 0
 
 
@@ -71,14 +126,8 @@ def test_lookup_needs_exactly_one_id() -> None:
         client.lookup(tvdb_id=1, imdb_id="tt1")
 
 
-def test_a_redirect_to_another_host_is_refused() -> None:
-    client, _ = _client(SHOW, url="https://evil.example.org/shows/77")
-    with pytest.raises(TvmazeResponseError):
-        client.lookup(tvdb_id=7001)
-
-
-def test_a_lookalike_host_is_refused() -> None:
-    client, _ = _client(SHOW, url="https://api.tvmaze.com.evil.example.org/shows/77")
+def test_an_answer_from_another_host_is_refused() -> None:
+    client, _ = _client(SHOW, url="https://api.tvmaze.com.elsewhere.example.org/shows/77")
     with pytest.raises(TvmazeResponseError):
         client.lookup(tvdb_id=7001)
 

@@ -7,9 +7,15 @@ Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 Both answers are pure: they take stored values and ``now``. Times are ISO 8601 strings, as
 the store keeps them; one that cannot be read makes the title due, as upstream does on any error.
 Unlike upstream, a series with an episode airing (or just aired) within 48 hours is due every
-hour, so a fresh title or air date lands soon. A movie has no stored status, so its release
-window is worked out from its digital and physical dates: with neither yet out it is announced or
-in cinemas, and due.
+hour, so a fresh title or air date lands soon. That hourly refresh is meant to read only the
+current season (``TmdbMetadataClient.latest_seasons``), not the whole series; nothing schedules
+either refresh yet.
+
+A movie has no stored status, so it is worked out from its dates as Radarr's metadata proxy does:
+released once its physical or digital date has passed, or 90 days after cinemas when it has
+neither; otherwise announced or in cinemas, and due. A released movie is due for 30 days after its
+physical release (or 90 days after cinemas). Unlike upstream, a movie with only a digital date
+counts from that date, so a streaming-only release is not due every 12 hours for ever.
 """
 
 from __future__ import annotations
@@ -72,6 +78,8 @@ def series_due(
 
 def movie_due(
     last_refreshed_at: str | None,
+    *,
+    cinema_date: str | None,
     digital_date: str | None,
     physical_date: str | None,
     now: datetime,
@@ -87,12 +95,23 @@ def movie_due(
         if last >= now - timedelta(hours=12):
             return False
 
-        digital, physical = _parse(digital_date), _parse(physical_date)
-        home = [d for d in (digital, physical) if d is not None]
-        if any(d <= now for d in home):
-            # Released: due while the home release is under 30 days old.
-            return min(d for d in home if d <= now) >= now - timedelta(days=30)
-        # Announced, or in cinemas: the dates may still move.
-        return True
+        cinema, digital, physical = _parse(cinema_date), _parse(digital_date), _parse(physical_date)
+        after_cinema = cinema + timedelta(days=90) if cinema is not None else None
+        released = (
+            (physical is not None and physical <= now)
+            or (digital is not None and digital <= now)
+            or (
+                physical is None
+                and digital is None
+                and after_cinema is not None
+                and after_cinema < now
+            )
+        )
+        if not released:
+            # Announced, or in cinemas: the dates may still move.
+            return True
+        home = physical or after_cinema or digital
+        assert home is not None
+        return home >= now - timedelta(days=30)
     except (ValueError, TypeError, KeyError):
         return True
