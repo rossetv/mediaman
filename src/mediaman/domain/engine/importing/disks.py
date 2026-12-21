@@ -132,10 +132,12 @@ class Aborted(Exception):
 class Job:
     """One file waiting for, or going through, its disk's queue."""
 
-    def __init__(self, src: str, dest: str, keep_source: bool) -> None:
+    def __init__(self, src: str, dest: str, keep_source: bool, aside: str | None = None) -> None:
         self.src = src
         self.dest = dest
         self.keep_source = keep_source
+        #: Where the old file at *dest* goes just before the copy takes its name.
+        self.aside = aside
         self.result: Future[Outcome] = Future()
         self._done = 0
         self._total = 0
@@ -159,10 +161,13 @@ class DiskQueues:
         self._started = False
         self._stopping = threading.Event()
 
-    def submit(self, src: str, dest: str, *, keep_source: bool = False) -> Job:
-        """Queue *src* for *dest* on the queue of the disk *dest* is on. A target folder
-        that cannot be read resolves the job at once with its failure."""
-        job = Job(src, dest, keep_source)
+    def submit(
+        self, src: str, dest: str, *, keep_source: bool = False, aside: str | None = None
+    ) -> Job:
+        """Queue *src* for *dest* on the queue of the disk *dest* is on; *aside* is where an
+        old file at *dest* goes, as transfer takes it. A target folder that cannot be read
+        resolves the job at once with its failure."""
+        job = Job(src, dest, keep_source, aside)
         try:
             key = disk_key(os.path.dirname(dest))
         except OSError as exc:
@@ -218,7 +223,11 @@ class DiskQueues:
             try:
                 job.result.set_result(
                     self._run(
-                        job.src, job.dest, keep_source=job.keep_source, progress=self._report(job)
+                        job.src,
+                        job.dest,
+                        keep_source=job.keep_source,
+                        progress=self._report(job),
+                        aside=job.aside,
                     )
                 )
             except Aborted as exc:

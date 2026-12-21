@@ -913,7 +913,9 @@ def _same_name_upgrade(conn, job, eps):
     return _grab(conn, [eps[0]], tracking="trk-1")
 
 
-def test_an_eviction_before_a_failed_transfer_deletes_the_old_file_aside(conn, lib, show):
+def test_an_eviction_before_a_failed_transfer_leaves_the_old_file_at_its_name_for_its_delete(
+    conn, lib, show
+):
     root, job = lib
     series, eps = show
     _same_name_upgrade(conn, job, eps)
@@ -923,7 +925,8 @@ def test_an_eviction_before_a_failed_transfer_deletes_the_old_file_aside(conn, l
         return Failed(Failure.NO_ROOM, "full")
 
     _importer(conn, move=evict_then_fail).import_job(_job("trk-1"), str(job))
-    assert list((root / "Example Show" / "Season 1").iterdir()) == []
+    (left,) = (root / "Example Show" / "Season 1").iterdir()
+    assert left.read_bytes() == b"old video" and not left.name.startswith(".")
     assert (job / f"{RELEASE}.mkv").read_bytes() == b"better video"
 
 
@@ -995,9 +998,7 @@ def test_a_scan_request_that_fails_on_the_database_leaves_the_import_recorded(co
 
 
 @pytest.mark.parametrize("left", [False, True], ids=["nothing-left", "a-file-left"])
-def test_an_imported_grab_handed_over_again_tells_whether_its_folder_may_go(
-    conn, lib, show, left
-):
+def test_an_imported_grab_handed_over_again_tells_whether_its_folder_may_go(conn, lib, show, left):
     _, job = lib
     _, eps = show
     _video(job / f"{RELEASE}.mkv")
@@ -1009,3 +1010,59 @@ def test_an_imported_grab_handed_over_again_tells_whether_its_folder_may_go(
     assert again.result is Result.IMPORTED
     assert again.folder_removable is not left
     assert _steps(conn, gid) == ["done"]
+
+
+FILM = "Example.Film.2020.2160p.BluRay.x265-GRP"
+
+
+@pytest.fixture
+def film(conn, tmp_path):
+    """A movie whose current file sits where its upgrade will go: movie names carry no
+    quality, so every movie upgrade takes the old file's name."""
+    root = tmp_path / "movies"
+    root_id = store.add_root_folder(conn, "movie", str(root), NOW)
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", year=2020, now=NOW,
+                            root_folder_id=root_id, path="Example Film (2020)")  # fmt: skip
+    old = _video(root / "Example Film (2020)" / "Example Film 2020.mkv", b"old film")
+    old_id = store.add_movie_file(conn, movie, old.name, NOW, quality_name="HDTV-720p")
+    job = root / ".mediaman-incoming" / "mm-movies" / "job"
+    _video(job / f"{FILM}.mkv", b"new film")
+    gid = _grab(conn, movie=movie, release=FILM)
+    return gid, movie, old_id, old, job
+
+
+def _needs_copy(*_a, **_k):
+    return Failed(Failure.NEEDS_COPY, "another disk")
+
+
+def test_a_same_name_upgrade_waiting_for_its_copy_leaves_the_old_file_in_place(conn, film):
+    gid, _, _, old, job = film
+    result = _importer(conn, move=_needs_copy).import_job(_job(), str(job))
+    assert result.result is Result.COPYING
+    assert old.read_bytes() == b"old film"
+    assert not Path(aside_path(str(old))).exists()
+    (step_id, _, target, aside) = result.copies[0]
+    assert (target, aside) == (str(old), aside_path(str(old)))
+
+
+def test_a_same_name_upgrade_whose_copy_is_made_swaps_the_files_and_deletes_the_old(conn, film):
+    gid, movie, old_id, old, job = film
+    copying = _importer(conn, move=_needs_copy).import_job(_job(), str(job))
+    ((step_id, src, target, aside),) = copying.copies
+    made = transfer(src, target, keep_source=True, aside=aside)
+    result = _importer(conn).resume(gid, {step_id: made})
+    assert result.result is Result.IMPORTED
+    assert old.read_bytes() == b"new film"
+    assert not Path(aside).exists()
+    assert store.get_movie(conn, movie)["file_id"] != old_id
+
+
+def test_a_same_name_upgrade_whose_download_vanished_keeps_the_old_file_at_its_name(conn, film):
+    gid, movie, old_id, old, job = film
+    _importer(conn, move=_needs_copy).import_job(_job(), str(job))
+    (job / f"{FILM}.mkv").unlink()
+    result = _importer(conn).resume(gid)
+    assert result.result is Result.HELD
+    assert old.read_bytes() == b"old film"
+    assert not (job / f"{FILM}.mkv").exists()
+    assert store.get_movie(conn, movie)["file_id"] == old_id

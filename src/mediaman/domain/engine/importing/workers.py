@@ -152,7 +152,8 @@ class ImportWorkers:
     def _copy(self, key: object, result: ImportResult, future: Future[ImportResult]) -> None:
         """Queue the copies *result* waits for, then the import's next pass once all are made."""
         jobs = {
-            step_id: self._transfers.submit(src, target) for step_id, src, target in result.copies
+            step_id: self._transfers.submit(src, target, aside=aside)
+            for step_id, src, target, aside in result.copies
         }
         left = [len(jobs)]
 

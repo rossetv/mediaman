@@ -20,8 +20,9 @@ media safe:
 * an evicted title stops the import before a file is placed, and again when it would be
   recorded (the store refuses the record); a file placed by then is put back;
 * a new file named as the file it replaces (letter case aside, on a share that ignores
-  it) first moves that file aside, in its own folder, and puts it back if the import
-  stops, or deletes it if the title was evicted meanwhile.
+  it) moves that file aside, in its own folder, only just before it takes the name (once
+  its copy is made and checked, for a copy), so the title keeps its file until then; the
+  old file is put back if the import stops, or deleted if the title was evicted meanwhile.
 
 A new file that replaces several old ones carries the first on its step and lists the
 others on steps of their own that only delete, written with it, which never get ahead
@@ -131,8 +132,9 @@ class ImportResult:
     flagged: tuple[Left, ...] = ()
     #: An old file whose delete waits (its root folder was not mounted, or the delete failed).
     old_files_waiting: bool = False
-    #: The copies a COPYING import waits for, as (step id, source, target).
-    copies: tuple[tuple[int, str, str], ...] = ()
+    #: The copies a COPYING import waits for, as (step id, source, target, aside): aside is
+    #: where the old file at the target goes just before the copy takes its name, or None.
+    copies: tuple[tuple[int, str, str, str | None], ...] = ()
 
     @property
     def folder_removable(self) -> bool:
@@ -558,7 +560,7 @@ class Importer:
         title = _title(conn, grab)
         held = stopped = ""
         waiting = False
-        copies: list[tuple[int, str, str]] = []
+        copies: list[tuple[int, str, str, str | None]] = []
         mains = [s for s in steps if s["target_path"] is not None]
         items = _items(grab, [s["source_path"] for s in mains])
         for step in mains:
@@ -568,7 +570,9 @@ class Importer:
                 outcome = (copied or {}).get(step["id"])
                 waiting |= not self._run_main(conn, grab, title, step, items, cancelled, outcome)
             except _Copy:
-                copies.append((step["id"], step["source_path"], step["target_path"]))
+                copies.append(
+                    (step["id"], step["source_path"], step["target_path"], step["temp_path"])
+                )
             except _Stop as stop:
                 self._fail_and_put_back(conn, step, str(stop), grab=grab, items=items)
                 stopped = str(stop)
@@ -616,9 +620,11 @@ class Importer:
             self._check_live(conn, grab, episode_ids, cancelled)
             if not _mounted(title.root):
                 raise _Hold(f"the root folder {title.root} is not mounted")
-            if aside and os.path.lexists(target) and not os.path.lexists(aside):
-                os.rename(target, aside)
-            if os.path.lexists(target) and not _same_file(src, target):
+            if (
+                os.path.lexists(target)
+                and not _same_file(src, target)
+                and not _old_file_at(target, aside)
+            ):
                 raise _Hold(f"another file is already at {target}", fail=True)
             try:
                 os.makedirs(posixpath.dirname(target), exist_ok=True)
@@ -628,14 +634,14 @@ class Importer:
         if current == "transferring":
             outcome = copied
             if outcome is None:
-                outcome = self._move(src, target, copy=False)
+                outcome = self._move(src, target, copy=False, aside=aside or None)
                 if isinstance(outcome, Failed) and outcome.failure is Failure.NEEDS_COPY:
                     self._check_live(conn, grab, episode_ids, cancelled)
                     raise _Copy
             if isinstance(outcome, Failed):
                 # A rename a crash cut short of its step: the file is at the target already.
                 vanished = outcome.failure is Failure.SOURCE_VANISHED
-                if not (vanished and _plain_file(target)):
+                if not (vanished and _plain_file(target) and not _old_file_at(target, aside)):
                     raise _Hold(f"{outcome.failure}: {outcome.detail}", fail=True)
             current = self._advance(conn, step_id, "verified")
         if current == "verified":
@@ -791,7 +797,8 @@ class Importer:
         src, target, aside = step["source_path"], step["target_path"], step["temp_path"]
         try:
             # Only a step that got to its transfer can have put a file at the target.
-            if reached in ("transferring", "verified") and _plain_file(target):
+            placed = _plain_file(target) and not _old_file_at(target, aside)
+            if reached in ("transferring", "verified") and placed:
                 if not os.path.lexists(src):
                     os.rename(target, src)
                 elif same_content(src, target):
@@ -1022,6 +1029,14 @@ def _is_at(path: str | None, target: str) -> bool:
         return os.path.samefile(path, target)
     except OSError:
         return False
+
+
+def _old_file_at(target: str, aside: str | None) -> bool:
+    """Whether the file at *target* is the old one the step replaces: it goes aside only
+    just before the new file takes its name, so it is there for as long as the aside is not."""
+    if not aside:
+        return False
+    return _plain_file(target) and not os.path.lexists(aside)
 
 
 def _plain_file(path: str) -> bool:

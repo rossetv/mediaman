@@ -275,3 +275,47 @@ def test_a_folder_that_cannot_be_synced_does_not_fail_a_placed_file(paths, monke
         monkeypatch.setattr(os, "rename", _cross_device)
     assert isinstance(transfer(str(src), str(dest)), Placed)
     assert dest.read_bytes() == data
+
+
+def _download_on_another_disk(monkeypatch, src):
+    def rename(a, b):
+        if os.fspath(a) == str(src):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        _real_rename(a, b)
+
+    monkeypatch.setattr(os, "rename", rename)
+
+
+@pytest.mark.parametrize("disk", ["same", "other"])
+def test_the_old_file_named_aside_goes_there_as_the_new_file_takes_its_name(
+    paths, monkeypatch, disk
+):
+    src, dest = paths
+    dest.write_bytes(b"an older file")
+    aside = dest.parent / ".mediaman-old-1"
+    data = src.read_bytes()
+    if disk == "other":
+        _download_on_another_disk(monkeypatch, src)
+    outcome = transfer(str(src), str(dest), aside=str(aside))
+    assert outcome == Placed("renamed" if disk == "same" else "copied")
+    assert dest.read_bytes() == data and aside.read_bytes() == b"an older file"
+
+
+def test_a_rename_that_needs_a_copy_leaves_the_old_file_at_its_name(paths, monkeypatch):
+    src, dest = paths
+    dest.write_bytes(b"an older file")
+    aside = dest.parent / ".mediaman-old-1"
+    _download_on_another_disk(monkeypatch, src)
+    outcome = transfer(str(src), str(dest), copy=False, aside=str(aside))
+    assert outcome == Failed(Failure.NEEDS_COPY, str(src))
+    assert dest.read_bytes() == b"an older file" and not aside.exists()
+
+
+def test_an_old_file_whose_aside_is_taken_is_never_replaced(paths):
+    src, dest = paths
+    dest.write_bytes(b"an older file")
+    aside = dest.parent / ".mediaman-old-1"
+    aside.write_bytes(b"another old file")
+    outcome = transfer(str(src), str(dest), aside=str(aside))
+    assert outcome == Failed(Failure.TARGET_EXISTS, str(dest))
+    assert dest.read_bytes() == b"an older file" and aside.read_bytes() == b"another old file"

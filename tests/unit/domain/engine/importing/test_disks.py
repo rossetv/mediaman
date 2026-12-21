@@ -42,7 +42,7 @@ def test_nothing_runs_until_start_and_one_disk_runs_one_job_at_a_time(folders, q
     order, running, most = [], [0], [0]
     lock = threading.Lock()
 
-    def run(src, dest, *, keep_source, progress):
+    def run(src, dest, *, keep_source, progress, aside):
         with lock:
             running[0] += 1
             most[0] = max(most[0], running[0])
@@ -63,7 +63,7 @@ def test_a_slow_copy_on_one_disk_does_not_hold_up_another(folders, queues_of):
     a, b = folders
     release = threading.Event()
 
-    def run(src, dest, *, keep_source, progress):
+    def run(src, dest, *, keep_source, progress, aside):
         if dest.startswith(str(a)):
             release.wait(_WAIT)
         return Placed("copied")
@@ -83,7 +83,7 @@ def test_a_job_reports_its_copy_progress(folders, queues_of):
     halfway = threading.Event()
     go_on = threading.Event()
 
-    def run(src, dest, *, keep_source, progress):
+    def run(src, dest, *, keep_source, progress, aside):
         progress(50, 100)
         halfway.set()
         go_on.wait(_WAIT)
@@ -102,7 +102,7 @@ def test_a_job_reports_its_copy_progress(folders, queues_of):
 def test_a_job_that_raises_does_not_stop_the_queue(folders, queues_of):
     a, _b = folders
 
-    def run(src, dest, *, keep_source, progress):
+    def run(src, dest, *, keep_source, progress, aside):
         if src.endswith("bad.mkv"):
             raise RuntimeError("boom")
         return Placed("renamed")
@@ -120,7 +120,7 @@ def test_stop_cancels_jobs_still_queued(folders, queues_of):
     a, _b = folders
     started, release = threading.Event(), threading.Event()
 
-    def run(src, dest, *, keep_source, progress):
+    def run(src, dest, *, keep_source, progress, aside):
         started.set()
         release.wait(_WAIT)
         return Placed("copied")

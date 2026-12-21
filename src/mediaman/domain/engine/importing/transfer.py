@@ -5,7 +5,8 @@ copy to a hidden temp file in the target folder, synced to disk and checked agai
 source before it takes the final name.
 
 Nothing here deletes a file that is not its own: a copy leaves the source where it is,
-and a file already at the target is never replaced. Every failure comes back as a typed
+and a file already at the target is never replaced; an old file the caller names an aside
+for is moved there just before the new file takes its name. Every failure comes back as a typed
 outcome, so the caller can tell a problem on our side from a bad release.
 """
 
@@ -77,18 +78,22 @@ def transfer(
     keep_source: bool = False,
     progress: Progress | None = None,
     copy: bool = True,
+    aside: str | None = None,
 ) -> Outcome:
     """Move *src* to *dest*, or with *keep_source* hard-link it there, falling back to a
     checked copy when the two are on different disks, or to NEEDS_COPY without *copy*.
     *progress* gets (bytes done, total) while a copy runs; an exception it raises ends
-    the copy and takes the temp file with it."""
+    the copy and takes the temp file with it. With *aside*, a plain file at *dest* is the
+    old file the new one replaces: it is moved to *aside* only just before the new file
+    takes its name, and back if the new file does not."""
     try:
         source = os.lstat(src)
         if not stat.S_ISREG(source.st_mode):
             return Failed(Failure.NOT_A_FILE, src)
-        found = _already_there(src, dest)
+        found = _already_there(src, dest, aside)
         if found is not None:
             return found
+        moved = _move_aside(dest, aside)
         try:
             # rename and replace overwrite silently, so the target was checked just above.
             if keep_source:
@@ -96,11 +101,13 @@ def transfer(
             else:
                 os.rename(src, dest)
         except OSError as exc:
+            if moved:
+                _put_back(aside, dest)
             if not _copy_instead(exc, keep_source):
                 raise
             if not copy:
                 return Failed(Failure.NEEDS_COPY, src)
-            return _copy(src, source, dest, progress)
+            return _copy(src, source, dest, progress, aside)
         _sync_folder(os.path.dirname(dest))
         return Placed("linked" if keep_source else "renamed")
     except OSError as exc:
@@ -137,19 +144,53 @@ def _copy_instead(exc: OSError, keep_source: bool) -> bool:
     return keep_source and exc.errno in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK)
 
 
-def _already_there(src: str, dest: str) -> Outcome | None:
-    """None when nothing is at *dest*; "already" when it is this same file, as a resumed
-    import finds it; otherwise the target exists."""
+def _already_there(src: str, dest: str, aside: str | None) -> Outcome | None:
+    """None when nothing is at *dest*, or only the old file that can go to *aside*;
+    "already" when it is this same file, as a resumed import finds it; otherwise the
+    target exists."""
     try:
         there = os.lstat(dest)
     except FileNotFoundError:
         return None
     if stat.S_ISREG(there.st_mode) and same_content(src, dest):
         return Placed("already")
+    if _can_go_aside(there, aside):
+        return None
     return Failed(Failure.TARGET_EXISTS, dest)
 
 
-def _copy(src: str, source: os.stat_result, dest: str, progress: Progress | None) -> Outcome:
+def _can_go_aside(there: os.stat_result, aside: str | None) -> bool:
+    return aside is not None and stat.S_ISREG(there.st_mode) and not os.path.lexists(aside)
+
+
+def _move_aside(dest: str, aside: str | None) -> bool:
+    """Move the old file at *dest* to *aside*; False when nothing is at *dest*. Raises
+    FileExistsError when what is there cannot go aside."""
+    try:
+        there = os.lstat(dest)
+    except FileNotFoundError:
+        return False
+    if aside is None or not _can_go_aside(there, aside):
+        raise FileExistsError(errno.EEXIST, "a file is already at the target", dest)
+    os.rename(dest, aside)
+    return True
+
+
+def _put_back(aside: str | None, dest: str) -> None:
+    """Return the old file moved aside to its name, when the new file did not take it."""
+    if aside is None:
+        return
+    try:
+        # rename replaces silently, so the name is checked just before.
+        if not os.path.lexists(dest):
+            os.rename(aside, dest)
+    except OSError as exc:
+        logger.warning("could not put the old file %s back at %s: %s", aside, dest, exc)
+
+
+def _copy(
+    src: str, source: os.stat_result, dest: str, progress: Progress | None, aside: str | None
+) -> Outcome:
     folder = os.path.dirname(dest)
     room = os.statvfs(folder)
     free = room.f_bavail * room.f_frsize
@@ -178,9 +219,16 @@ def _copy(src: str, source: os.stat_result, dest: str, progress: Progress | None
                 return Failed(Failure.VERIFY_FAILED, "the source changed during the copy")
             if not same_content(src, temp):
                 return Failed(Failure.VERIFY_FAILED, "the copy does not match the source")
-            if os.path.lexists(dest):
+            try:
+                moved = _move_aside(dest, aside)
+            except FileExistsError:
                 return Failed(Failure.TARGET_EXISTS, dest)
-            os.replace(temp, dest)
+            try:
+                os.replace(temp, dest)
+            except OSError:
+                if moved:
+                    _put_back(aside, dest)
+                raise
             placed = True
         finally:
             if not placed:
