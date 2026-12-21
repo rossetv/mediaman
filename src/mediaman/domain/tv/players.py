@@ -131,6 +131,12 @@ class Choice:
     autoplay: bool = True
     #: As ``POST /api/cast/stream`` takes it; None for the person's choice for the title.
     audio: str | None = None
+    #: The ladder step, or "original", a play adapting by itself is on; None when not adapting.
+    step: str | None = None
+    #: Kept across the automatic step restarts of one play.
+    adapt_run: str | None = None
+    #: This play must not use HEVC.
+    h264_only: bool = False
 
 
 @dataclass

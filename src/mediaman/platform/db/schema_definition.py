@@ -250,6 +250,10 @@ CREATE TABLE IF NOT EXISTS tvs (
     viewer_gone INTEGER NOT NULL DEFAULT 0,
     -- 0 where the TV is to play SDR pictures and stereo sound, whatever it decodes.
     hdr_surround INTEGER NOT NULL DEFAULT 1,
+    -- The quality that last played smoothly on Automatic: "original" or a ladder step.
+    adapt_quality TEXT,
+    -- The User-Agent HEVC failed on; HEVC is offered again once the TV's User-Agent differs.
+    hevc_off_ua TEXT,
     CHECK ((kind = 'page' AND owner_id IS NOT NULL AND token_hash IS NOT NULL)
         OR (kind = 'older' AND owner_id IS NULL AND token_hash IS NULL AND address IS NOT NULL))
 );

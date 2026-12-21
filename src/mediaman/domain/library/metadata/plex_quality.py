@@ -22,6 +22,7 @@ QualityId = Literal[
     "1080p-12000",
     "1080p-10000",
     "1080p-8000",
+    "1080p-5000",
     "720p-4000",
     "720p-3000",
     "720p-2000",
@@ -32,7 +33,7 @@ QualityId = Literal[
 ]
 
 #: What a TV may be sent: its source's own video, or a conversion within H.264 level 4.1.
-TvQuality = Literal["original", "auto", "best", "medium", "low"]
+TvQuality = Literal["original", "auto", "best", "1080p-5000", "medium", "720p-2000", "low"]
 
 #: The source's own video, repackaged and not converted.
 ORIGINAL = "original"
@@ -57,10 +58,36 @@ _BASIC: dict[str, tuple[int, int]] = {
     "low": (480, 1500),
 }
 
+# Only a TV is offered this step, so it stays out of _STEPS, which the browser player's rows use.
+_TV_ONLY: dict[str, tuple[int, int]] = {"1080p-5000": (1080, 5000)}
+
 #: ``(videoResolution, maxVideoBitrate kbps)``; Plex keeps the aspect ratio within the box.
 QUALITY_PRESETS: dict[str, tuple[str, int]] = {
-    name: (_BOXES[height], kbps) for name, (height, kbps) in {**_STEPS, **_BASIC}.items()
+    name: (_BOXES[height], kbps)
+    for name, (height, kbps) in {**_STEPS, **_BASIC, **_TV_ONLY}.items()
 }
+
+
+class LadderStep(TypedDict):
+    id: str
+    label: str
+    height: int
+    kbps: int
+
+
+def _ladder_step(name: str, label: str) -> LadderStep:
+    height, kbps = {**_STEPS, **_BASIC, **_TV_ONLY}[name]
+    return {"id": name, "label": label, "height": height, "kbps": kbps}
+
+
+#: The steps a TV on Automatic moves between, best first.
+TV_LADDER: tuple[LadderStep, ...] = (
+    _ladder_step("best", "1080p · 8 Mbps"),
+    _ladder_step("1080p-5000", "1080p · 5 Mbps"),
+    _ladder_step("medium", "720p · 4 Mbps"),
+    _ladder_step("720p-2000", "720p · 2 Mbps"),
+    _ladder_step("low", "480p · 1.5 Mbps"),
+)
 
 _CLASSES = (2160, 1440, 1080, 720, 480)
 # A crop or an encoder's rounding leaves a picture a little short of its class.
