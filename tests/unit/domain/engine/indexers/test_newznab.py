@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
@@ -318,7 +319,7 @@ def _wire(body: bytes = b"", *, status: int = 200, location: str | None = None):
     r.status_code = status
     if location:
         r.headers["Location"] = location
-    r.iter_content = lambda chunk_size=65536: iter([body])  # type: ignore[method-assign]
+    r.raw = io.BytesIO(body)
     r.close = MagicMock()  # type: ignore[method-assign]
     return r
 

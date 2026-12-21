@@ -1244,18 +1244,25 @@ class TestRateLimited:
 
 
 class TestTotalReadDeadline:
+    @staticmethod
+    def _trickle(now, *, step, parts):
+        """A response whose socket reads each bring one byte after *step* seconds."""
+        resp = _response(headers={})
+        queue = list(parts)
+
+        def read1(amt=None, decode_content=None):
+            now[0] += step
+            return queue.pop(0) if queue else b""
+
+        resp.raw = MagicMock()
+        resp.raw.read1 = read1
+        return resp
+
     def test_a_server_dripping_bytes_is_cut_off_at_the_deadline_as_a_read_timeout(self):
         from mediaman.platform.http.streaming import _read_capped
 
         now = [0.0]
-
-        def drip(chunk_size=65536):
-            for _ in range(100):
-                now[0] += 1.0  # each byte takes a second to arrive
-                yield b"x"
-
-        resp = _response(headers={})
-        resp.iter_content = drip
+        resp = self._trickle(now, step=1.0, parts=[b"x"] * 100)
         with pytest.raises(requests.ReadTimeout):
             _read_capped(resp, 1024, total_timeout=5.0, clock=lambda: now[0])
         assert now[0] < 10  # stopped near the deadline, not after the whole drip
@@ -1264,15 +1271,34 @@ class TestTotalReadDeadline:
         from mediaman.platform.http.streaming import _read_capped
 
         now = [0.0]
-
-        def fast(chunk_size=65536):
-            for part in (b"ab", b"cd"):
-                now[0] += 1.0
-                yield part
-
-        resp = _response(headers={})
-        resp.iter_content = fast
+        resp = self._trickle(now, step=1.0, parts=[b"ab", b"cd"])
         assert _read_capped(resp, 1024, total_timeout=5.0, clock=lambda: now[0]) == b"abcd"
+
+    def test_redirect_hops_share_one_deadline(self, monkeypatch):
+        now = [0.0]
+        timeouts: list = []
+        hit: list = []
+        routes = {
+            "http://a.example.invalid/0": _redirect("/1"),
+            "http://a.example.invalid/1": _redirect("/2"),
+            "http://a.example.invalid/2": _response(body=b"ok"),
+        }
+
+        def dispatch(caller, method, url, **kwargs):
+            hit.append(url)
+            timeouts.append(kwargs["timeout"])
+            now[0] += 4.0  # each hop takes four seconds to answer
+            return routes[url]
+
+        monkeypatch.setattr(http_core, "_dispatch", dispatch)
+        monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url: (True, None, None))
+        monkeypatch.setattr(http_core, "time", MagicMock(monotonic=lambda: now[0]))
+        with pytest.raises(SafeHTTPError, match="total deadline"):
+            SafeHTTPClient().get(
+                "http://a.example.invalid/0", follow_redirects=True, total_timeout=6.0
+            )
+        assert len(hit) == 2  # the third hop starts with no time left
+        assert max(timeouts[1]) <= 2.0  # the second is given what the first left
 
 
 class TestSecretRedaction:

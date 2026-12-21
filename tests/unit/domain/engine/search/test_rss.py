@@ -12,7 +12,7 @@ import pytest
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import ReleaseGone
 from mediaman.domain.engine.clients.base import DownloadJob
-from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -320,6 +320,7 @@ def _filler(indexer_id, count=PAGE_SIZE, *, at=NOW):
         _item(
             f"Unrelated.Title.{n}.S01E01.1080p.WEB-DL.x264-GRP",
             indexer_id,
+            guid=f"filler-{indexer_id}-{at.isoformat()}-{n}",
             ago=NOW - at + timedelta(seconds=n),
         )
         for n in range(count)
@@ -506,6 +507,61 @@ def test_a_post_that_fails_unexpectedly_leaves_the_others_grabbed_and_the_cursor
 
     assert [a[0] for a in world.client.adds] == [E01]
     assert rss._load_cursor(world.conn, feed.id) is not None
+
+
+def test_a_bare_zero_padded_imdb_id_names_the_show(world):
+    world.conn.execute(
+        "UPDATE engine_series SET imdb_id = 'tt0123456' WHERE id = ?", (world.series,)
+    )
+    world.conn.commit()
+    feed = _Indexer(_item("Exemple.Spectacle.S01E01.1080p.WEB-DL.x264-GRP", 0, imdbid="0123456"))
+    assert world.loop(world.indexers(feed)).poll() == 1
+
+
+def test_a_post_dated_in_the_future_is_not_read_again_before_its_date(world):
+    feed = _Indexer(_item(E01, 0, ago=-timedelta(hours=2)))
+    slots = world.indexers(feed)
+    loop = world.loop(slots)
+    assert loop.poll() == 1
+    state.set_grab_state(world.conn, world.grabs()[0]["id"], "cancelled", ISO)
+
+    assert loop.poll() == 0
+    assert len(world.grabs()) == 1
+
+
+def test_a_full_waiting_list_stops_the_grabs_of_a_title(world):
+    class _Full(Grabber):
+        tried: list[str] = []
+
+        def grab(self, verdict, ctx, **kwargs):
+            self.tried.append(verdict.candidate.name)
+            raise WaitingFull("too many grabs wait")
+
+    feed = _Indexer(_item(E01, 0), _item(E02, 0))
+    loop = world.loop(world.indexers(feed), grabber_class=_Full)
+    assert loop.poll() == 0
+    assert len(_Full.tried) == 1
+
+
+def test_picks_for_one_title_are_not_all_checked_against_the_same_free_space(world, monkeypatch):
+    # Room for either episode alone, and not for both.
+    monkeypatch.setattr(rss, "free_bytes_for", lambda conn, unit: 3 * 1024**3 + 100 * 1024**2)
+    feed = _Indexer(_item(E01, 0), _item(E02, 0))
+    assert world.loop(world.indexers(feed)).poll() == 1
+
+
+def test_a_started_loop_is_not_started_twice_nor_while_a_stopped_thread_still_runs(world):
+    loop = world.loop(world.indexers(_Indexer()))
+    loop.start()
+    try:
+        first = loop._thread
+        loop.start()
+        assert loop._thread is first
+        loop._stopping.set()  # told to stop, and not yet ended
+        with pytest.raises(RuntimeError):
+            loop.start()
+    finally:
+        loop.stop(timeout=5)
 
 
 def test_a_release_too_big_for_the_free_space_on_its_root_is_not_grabbed(world, tmp_path):

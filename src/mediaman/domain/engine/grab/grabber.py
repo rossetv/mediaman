@@ -8,7 +8,9 @@ When the download client gives no answer, or fails in a way it does not document
 is looked for in the client's queue and history before it is sent again: such an add may
 still have landed. A grab the client could not take waits in state ``sending`` and is sent
 again every ``RESEND_INTERVAL_S`` by the resend thread, which ``start`` starts. At most
-``WAITING_CAP`` grabs wait, and one still waiting after ``WAITING_LIMIT`` is failed as ours.
+``WAITING_CAP`` grabs wait, and a grab past that is refused with ``WaitingFull`` before
+anything is written or fetched. One still waiting after ``WAITING_LIMIT`` is failed as ours,
+unless the client is known to have it.
 
 The waiting grabs live in memory only: after a restart, a grab still in ``sending`` must be
 looked for by its tracking id in the client, and failed as ours when the client lacks it.
@@ -63,10 +65,15 @@ RETRY_PRIORITY = 0
 LOW_PRIORITY = -50
 
 RESEND_INTERVAL_S = 30.0
-#: The most grabs that wait for the client at once; one more is failed instead.
+#: The most grabs that wait for the client at once; one more is refused instead.
 WAITING_CAP = 100
 #: A grab the client has not taken in this long is failed.
 WAITING_LIMIT = timedelta(hours=1)
+
+
+class WaitingFull(EngineUnavailable):
+    """Too many grabs wait for the download client: no other release can be taken now, so a
+    caller walking a list of picks stops instead of trying the next."""
 
 
 @dataclass(frozen=True)
@@ -107,15 +114,20 @@ class Grabber:
         self._clock = clock
         self._resend_interval = resend_interval
         self._waiting: dict[int, _Waiting] = {}
+        #: Waiting grabs the client is known to hold, which only their state write is owed.
+        self._in_client: set[int] = set()
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         """Start the resend thread, unless it already runs; it can be started again after
-        ``stop``."""
+        ``stop``. Raises ``RuntimeError`` while a thread told to stop has not ended yet, so
+        two never run at once."""
         with self._lock:
-            if self._thread is not None and self._thread.is_alive() and not self._stopping.is_set():
+            if self._thread is not None and self._thread.is_alive():
+                if self._stopping.is_set():
+                    raise RuntimeError("the resend thread has not stopped yet")
                 return
             # A loop told to stop keeps its own event, so it cannot be woken by this start.
             self._stopping = threading.Event()
@@ -150,7 +162,7 @@ class Grabber:
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         A grab the client could not take yet is returned too: it waits for the client.
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
-        last also when too many grabs already wait for the client (this one is failed).
+        last as ``WaitingFull`` when too many grabs already wait for the client.
         """
         if origin == "upgrade" and not replace_existing:
             raise ValueError("an upgrade grab replaces a file: pass replace_existing")
@@ -170,6 +182,11 @@ class Grabber:
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
             )
+
+        with self._lock:
+            full = len(self._waiting) >= WAITING_CAP
+        if full:
+            raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
 
         priority = _priority(origin, replace_existing=replace_existing)
         tracking_id = uuid.uuid4().hex
@@ -257,8 +274,8 @@ class Grabber:
             return
         self._hand_over(conn, w, look_first=True)
         with self._lock:
-            still_waiting = w.grab_id in self._waiting
-        if still_waiting and self._clock() - w.since >= WAITING_LIMIT:
+            expirable = w.grab_id in self._waiting and w.grab_id not in self._in_client
+        if expirable and self._clock() - w.since >= WAITING_LIMIT:
             self._forget(w)
             self._fail(
                 conn, w.grab_id, "the download client did not take it in time", our_fault=True
@@ -266,8 +283,8 @@ class Grabber:
 
     def _hand_over(self, conn: sqlite3.Connection, w: _Waiting, *, look_first: bool) -> bool:
         """Give the NZB to the client; False when the client refused it (the grab is failed
-        then). One the client could not take waits; raises ``EngineUnavailable`` when too
-        many already wait (the grab is failed then)."""
+        then). One the client could not take waits; raises ``WaitingFull`` when too many already
+        wait (the grab is failed then)."""
         try:
             job_id = self._send(w, look_first=look_first)
         except DownloadRefusedError:
@@ -275,7 +292,7 @@ class Grabber:
                 self._fail(conn, w.grab_id, "the download client refused it", our_fault=False)
             except Exception:
                 logger.exception("%s was refused and its grab not failed; it waits", w.name)
-                self._hold(w)
+                self._hold(w, in_client=False)
                 return False
             self._forget(w)
             return False
@@ -290,7 +307,7 @@ class Grabber:
         except Exception:
             # The client has it: the resend finds it there and writes the state.
             logger.exception("%s is in the download client and its grab not moved on", w.name)
-            self._hold(w)
+            self._hold(w, in_client=True)
             return True
         self._forget(w)
         return True
@@ -323,14 +340,15 @@ class Grabber:
             self._fail(
                 conn, w.grab_id, "too many grabs wait for the download client", our_fault=True
             )
-            raise EngineUnavailable(
-                f"{w.name}: too many grabs wait for the download client"
-            ) from None
+            raise WaitingFull(f"{w.name}: too many grabs wait for the download client") from None
 
-    def _hold(self, w: _Waiting) -> None:
-        """Keep *w* for the resend whatever the cap: its grab must not be failed here."""
+    def _hold(self, w: _Waiting, *, in_client: bool) -> None:
+        """Keep *w* for the resend whatever the cap: its grab must not be failed here. With
+        *in_client*, the client has it, so the resend must not fail it for waiting too long."""
         with self._lock:
             self._waiting[w.grab_id] = w
+            if in_client:
+                self._in_client.add(w.grab_id)
 
     def _find(self, tracking_id: str) -> DownloadJob | None:
         """The client's job for the grab, in its queue or history; raises
@@ -343,6 +361,7 @@ class Grabber:
     def _forget(self, w: _Waiting) -> None:
         with self._lock:
             self._waiting.pop(w.grab_id, None)
+            self._in_client.discard(w.grab_id)
 
     def _fail(self, conn: sqlite3.Connection, grab_id: int, error: str, *, our_fault: bool) -> None:
         # Only while sending: the watcher may already follow the grab in the client.

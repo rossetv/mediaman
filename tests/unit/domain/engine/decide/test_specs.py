@@ -214,10 +214,18 @@ def test_a_release_tagged_with_another_titles_id_is_refused_though_its_name_matc
     name = "Example.Show.S01E02.1080p.WEB-DL-GRP"
     ctx = _tv(imdb_id="tt0123456", tmdb_id=77)
     assert _reasons(_judge(name, ctx, tvdbid=9999)) == {Reason.WRONG_TITLE}
-    assert _reasons(_judge(name, ctx, imdbid="7654321")) == {Reason.WRONG_TITLE}
-    assert _reasons(_judge(name, ctx, tmdbid=4242)) == {Reason.WRONG_TITLE}
     movie = "The.Lord.of.Things.2014.1080p.BluRay.x264-GRP"
     assert _reasons(_judge(movie, _movie(), imdbid="7654321")) == {Reason.WRONG_TITLE}
+    assert _reasons(_judge(movie, _movie(tmdb_id=77), tmdbid=4242)) == {Reason.WRONG_TITLE}
+
+
+def test_an_episodes_own_imdb_or_tmdb_id_does_not_refuse_a_show_named_right() -> None:
+    # Indexers tag a post of one episode with that episode's id, which is not the show's.
+    name = "Example.Show.S01E02.1080p.WEB-DL-GRP"
+    ctx = _tv(imdb_id="tt0123456", tmdb_id=77)
+    assert _judge(name, ctx, imdbid="7654321").accepted
+    assert _judge(name, ctx, tmdbid=4242).accepted
+    assert _judge(name, ctx, imdbid="7654321", tvdbid=5001).accepted
 
 
 def test_an_id_the_title_has_no_counterpart_for_does_not_refuse_a_release_named_right() -> None:

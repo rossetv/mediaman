@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sqlite3
 
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
 
 _TABLES = {"movie": "engine_movies", "tv": "engine_series"}
@@ -40,3 +41,10 @@ def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
         (row["id"], row["id"]),
     ).fetchone()[0]
     return int(stat.f_bavail * stat.f_frsize - heading)
+
+
+def has_room(free: int | None, size_bytes: int) -> bool:
+    """Whether a release of *size_bytes* leaves the free-space margin on a disk with *free*
+    left (None: not known, so yes). The decision judges each release alone; a caller taking
+    several of one title takes each one's size off *free* as it goes."""
+    return free is None or free - size_bytes >= MIN_FREE_AFTER_BYTES

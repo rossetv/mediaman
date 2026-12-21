@@ -125,18 +125,23 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
 def _ids_agree(candidate: Candidate, ctx: TitleContext) -> bool | None:
     """Whether the ids the indexer tags the post with are the title's own: True when one is,
     False when it carries ids for what the title has ids for and none is, None when no id of a
-    kind both sides have is there to compare."""
+    kind both sides have is there to compare.
+
+    For a show only a TVDB id that differs refuses: indexers tag a post of one episode with
+    that episode's own IMDb or TMDB id, which is not the show's.
+    """
     item = candidate.item
     tv = ctx.unit.kind == "tv"
+    # (theirs, ours, whether a difference refuses)
     pairs = [
-        (item.tmdbid, ctx.tmdb_id),
-        (item.tvdbid, ctx.tvdb_id) if tv else (None, None),
-        (_imdb_number(item.imdbid), _imdb_number(ctx.imdb_id)),
+        (item.tmdbid, ctx.tmdb_id, not tv),
+        (item.tvdbid, ctx.tvdb_id, True) if tv else (None, None, False),
+        (_imdb_number(item.imdbid), _imdb_number(ctx.imdb_id), not tv),
     ]
-    compared = [(theirs, ours) for theirs, ours in pairs if theirs and ours]
-    if not compared:
-        return None
-    return any(theirs == ours for theirs, ours in compared)
+    compared = [(theirs, ours, refuses) for theirs, ours, refuses in pairs if theirs and ours]
+    if any(theirs == ours for theirs, ours, _ in compared):
+        return True
+    return False if any(refuses for *_, refuses in compared) else None
 
 
 def _imdb_number(imdb_id: str | None) -> int | None:
@@ -162,6 +167,7 @@ def _profile_rejection(
 ) -> str | None:
     series = candidate.parsed.series
     special = series is not None and series.is_special
+    # Nothing stores a runtime yet, so per-minute size limits apply once one is.
     runtime = None
     if ctx.runtime_minutes and not special:
         runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))

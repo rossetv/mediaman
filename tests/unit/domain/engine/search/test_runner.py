@@ -17,7 +17,7 @@ from mediaman.domain.engine.api import EngineUnavailable, RejectionKind, Release
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
 from mediaman.domain.engine.indexers.newznab import (
     NZB_READ_TIMEOUT_S,
@@ -82,9 +82,12 @@ def _item(name: str, indexer_id: int) -> NewznabItem:
 
 
 class _Grabber:
-    def __init__(self, *gone: str, unavailable: tuple[str, ...] = (), each=None) -> None:
+    def __init__(
+        self, *gone: str, unavailable: tuple[str, ...] = (), full: tuple[str, ...] = (), each=None
+    ) -> None:
         self.gone = set(gone)
         self.unavailable = set(unavailable)
+        self.full = set(full)
         self.each = each
         self.calls: list = []
 
@@ -94,6 +97,8 @@ class _Grabber:
             self.each()
         if verdict.candidate.name in self.gone:
             raise ReleaseGone("no longer offered")
+        if verdict.candidate.name in self.full:
+            raise WaitingFull("too many grabs wait")
         if verdict.candidate.name in self.unavailable:
             raise EngineUnavailable("the indexer timed out")
         return f"ref-{len(self.calls)}"
@@ -210,8 +215,9 @@ def test_a_press_reaches_the_append_while_an_indexer_never_answers(world):
 
 def test_a_press_searches_and_grabs_inside_thirty_seconds():
     assert (runner_module.PER_INDEXER_S, runner_module.DEADLINE_S) == (8.0, 10.0)
-    # One NZB download with no redirect: a connect, the wait for an answer, then the body.
-    download = min(NZB_READ_TIMEOUT_S, 5.0) + NZB_READ_TIMEOUT_S + NZB_TIMEOUT_S
+    # One NZB download, redirects included, ends by its one deadline, plus a read that was
+    # already waiting then.
+    download = NZB_TIMEOUT_S + NZB_READ_TIMEOUT_S
     # The search, then grabs started within their budget, the last trying copies within its
     # fetch budget and the last copy downloading.
     worst = runner_module.DEADLINE_S + runner_module.GRAB_BUDGET_S + FETCH_BUDGET_S + download
@@ -287,6 +293,34 @@ def test_a_pack_whose_indexer_fails_the_fetch_gives_way_to_episodes_from_another
 
     assert runner.run_next() == "grabbed"
     assert [name for name, _, _ in client.adds] == [E01, E02]
+
+
+def test_a_full_waiting_list_stops_the_walk_down_the_picks(world):
+    grabber = _Grabber(full=(E01,))
+    runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
+    world.queue()
+
+    assert runner.run_next() == "unavailable"
+    assert [c.name for c, _, _ in grabber.calls] == [E01]
+
+
+def test_picks_for_one_title_are_not_all_checked_against_the_same_free_space(world, monkeypatch):
+    # Room for either episode alone, and not for both.
+    room = 3 * 1024**3 + 100 * 1024**2
+    monkeypatch.setattr(runner_module, "free_bytes_for", lambda conn, unit: room)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
+    world.queue()
+
+    assert runner.run_next() == "grabbed"
+    assert [c.name for c, _, _ in grabber.calls] == [E01]
+
+
+def test_a_started_runner_is_not_started_twice(world):
+    runner = world.runner(world.slots(_Indexer(E01)), _Grabber(), **FAST)
+    pools = (runner._jobs, runner._queries)
+    runner.start()
+    assert (runner._jobs, runner._queries) == pools
 
 
 def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):

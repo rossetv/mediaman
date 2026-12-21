@@ -14,6 +14,7 @@ globals on every call, so tests patch them here.
 from __future__ import annotations
 
 import contextlib
+import time
 from collections.abc import Callable, Iterable
 from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
@@ -133,7 +134,7 @@ class SafeHTTPClient:
         ``SafeHTTPRateLimited``. With *strict_egress*, the first URL and every
         redirect hop also refuse loopback, LAN and link-local targets. Each string in
         *redact* is kept out of every log line and error the call produces, wherever it
-        sits in the URL. *total_timeout* bounds the whole body read, in seconds.
+        sits in the URL. *total_timeout* bounds the whole call in seconds, every redirect hop included.
         """
         return self._request(
             "GET",
@@ -316,7 +317,7 @@ class SafeHTTPClient:
                 must also pass the guard's strict mode (no loopback, LAN or
                 link-local targets).
             redact: Strings (an api key) kept out of logs and errors for this call.
-            total_timeout: Seconds the whole body read may take, not just each chunk.
+            total_timeout: Seconds the whole call may take, redirects included: each hop gets what is left.
         """
         ensure_hook_installed()
         secrets = tuple(redact)
@@ -327,6 +328,7 @@ class SafeHTTPClient:
             raise SafeHTTPError(
                 status_code=0, body_snippet="malformed URL", url=redact_secrets(url, secrets)
             ) from None
+        deadline = None if total_timeout is None else time.monotonic() + total_timeout
         for hops in range(_MAX_REDIRECTS + 1):
             try:
                 return self._send(
@@ -348,7 +350,7 @@ class SafeHTTPClient:
                     follow_redirects=follow_redirects,
                     strict_egress=strict_egress,
                     secrets=secrets,
-                    total_timeout=total_timeout,
+                    deadline=deadline,
                 )
             except _Redirect as redirect:
                 if hops == _MAX_REDIRECTS:
@@ -403,9 +405,10 @@ class SafeHTTPClient:
         follow_redirects: bool,
         strict_egress: bool,
         secrets: tuple[str, ...] = (),
-        total_timeout: float | None = None,
+        deadline: float | None = None,
     ) -> requests.Response:
-        """One hop of ``_request``: SSRF check, dispatch with retries, capped read."""
+        """One hop of ``_request``: SSRF check, dispatch with retries, capped read, all within
+        *deadline* (a ``time.monotonic`` instant) when it is given."""
         # SSRF re-validation on every call (re-resolves DNS — the rebind defence).
         safe, hostname, pinned_ips = _resolve_outbound(
             resolve_safe_outbound_url, url, self._allowed_hosts, strict_egress
@@ -419,6 +422,11 @@ class SafeHTTPClient:
             )
 
         timeout = timeout or self._default_timeout
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise SafeHTTPError(status_code=0, body_snippet="total deadline passed", url=shown)
+            timeout = (min(timeout[0], left), min(timeout[1], left))
         cap = max_bytes if max_bytes is not None else self._default_max_bytes
         caller = self._session
         attempts = 1 + (len(_RETRY_BACKOFFS) if retry else 0)
@@ -463,7 +471,7 @@ class SafeHTTPClient:
                 response,
                 cap,
                 expected_content_type=expected_content_type,
-                total_timeout=total_timeout,
+                total_timeout=None if deadline is None else max(0.0, deadline - time.monotonic()),
             )
 
         ctx = pin(hostname, pinned_ips) if (hostname and pinned_ips) else contextlib.nullcontext()

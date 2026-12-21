@@ -36,7 +36,7 @@ from mediaman.domain.engine.decide.rank import best_set, rank
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabItem,
@@ -61,7 +61,7 @@ from mediaman.domain.engine.search.context import (
     load_context,
 )
 from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
-from mediaman.domain.engine.search.space import free_bytes_for
+from mediaman.domain.engine.search.space import free_bytes_for, has_room
 from mediaman.platform.db import get_db
 from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -80,7 +80,7 @@ FEED_CATEGORIES = [
     *(5000, 5010, 5020, 5030, 5040, 5045, 5050, 5060, 5070, 5080, 5090),
 ]
 _EARLIEST_YEAR = 1800
-_IMDB_PREFIX = re.compile(r"^tt?0*", re.IGNORECASE)
+_IMDB_PREFIX = re.compile(r"^(?:tt)?0*", re.IGNORECASE)
 
 
 def clamp_interval(minutes: float) -> float:
@@ -109,20 +109,20 @@ class _Cursor:
     def covers(self, item: NewznabItem) -> bool:
         if item.pubdate is None:
             return False
-        if item.pubdate != self.at:
-            return item.pubdate < self.at
-        return item.guid in self.guids
+        # A post dated after the cursor is one that was dated in the future when it was read.
+        return item.pubdate < self.at or item.guid in self.guids
 
 
 def _advance(cursor: _Cursor | None, items: list[NewznabItem], now: datetime) -> _Cursor | None:
-    """The cursor moved forward over *items*; a post dated in the future counts as now."""
+    """The cursor moved forward over *items*; a post dated in the future counts as now, and its
+    guid is kept, so it is not read again before its date comes."""
     dates = [i.pubdate for i in items if i.pubdate is not None]
     if not dates:
         return cursor
     newest = min(max(dates), now)
     if cursor is not None and newest < cursor.at:
         return cursor
-    seen = frozenset(i.guid for i in items if i.pubdate == newest)
+    seen = frozenset(i.guid for i in items if i.pubdate is not None and i.pubdate >= newest)
     if cursor is not None and newest == cursor.at:
         seen |= cursor.guids
     return _Cursor(newest, seen)
@@ -341,12 +341,21 @@ class RssLoop:
         self._connect = connect
         self._clock = clock
         self._stopping = threading.Event()
+        self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        self._stopping.clear()
-        self._thread = threading.Thread(target=self._loop, name="engine-rss", daemon=True)
-        self._thread.start()
+        """Start the poll thread, unless it already runs; it can be started again after
+        ``stop``. Raises ``RuntimeError`` while a thread told to stop has not ended yet, so
+        two never run at once."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                if self._stopping.is_set():
+                    raise RuntimeError("the RSS thread has not stopped yet")
+                return
+            self._stopping.clear()
+            self._thread = threading.Thread(target=self._loop, name="engine-rss", daemon=True)
+            self._thread.start()
 
     def stop(self, timeout: float | None = None) -> None:
         self._stopping.set()
@@ -547,6 +556,9 @@ class RssLoop:
             if not grab:
                 logger.info("shadow: would grab %s", offered.name)
                 continue
+            if not has_room(free, offered.size_bytes):
+                logger.info("RSS: %s waits: the picks before it leave no room", offered.name)
+                continue
             slots = offered.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
             try:
                 self._grabber.grab(
@@ -555,6 +567,9 @@ class RssLoop:
                     origin="rss",
                     replace_existing=any(s in ctx.standings for s in slots),
                 )
+            except WaitingFull as exc:
+                logger.warning("RSS: %s: %s", offered.name, type(exc).__name__)
+                break
             except EngineError as exc:
                 logger.info("RSS: %s was not grabbed: %s", offered.name, type(exc).__name__)
                 continue
@@ -562,6 +577,8 @@ class RssLoop:
                 logger.warning("RSS: %s failed to grab: %s", offered.name, type(exc).__name__)
                 continue
             grabs += 1
+            if free is not None:
+                free -= offered.size_bytes
         return grabs
 
     def _within_budget(self, candidate: Candidate) -> Candidate | None:

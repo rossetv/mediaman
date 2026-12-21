@@ -56,7 +56,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.indexers.search import (
     IndexerOutcome,
     IndexerSlot,
@@ -79,7 +79,7 @@ from mediaman.domain.engine.search.queries import (
     searched_episodes,
     season_queries,
 )
-from mediaman.domain.engine.search.space import free_bytes_for
+from mediaman.domain.engine.search.space import free_bytes_for, has_room
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 
@@ -141,6 +141,9 @@ class SearchRunner:
         self._queries: ThreadPoolExecutor | None = None
 
     def start(self) -> None:
+        """Build the pools; does nothing while they are already built."""
+        if self._jobs is not None:
+            return
         self._jobs = ThreadPoolExecutor(JOB_WORKERS, thread_name_prefix="engine-search")
         self._queries = ThreadPoolExecutor(QUERY_WORKERS, thread_name_prefix="engine-query")
 
@@ -231,6 +234,7 @@ class SearchRunner:
         ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
         unavailable = False
+        free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
         left = list(ranked)
         while True:
@@ -245,6 +249,9 @@ class SearchRunner:
                         self._connect(), ctx.unit, "retry", self._clock().isoformat()
                     )
                     return "grabbed" if grabbed else "out_of_time"
+                if not has_room(free, pick.size_bytes):
+                    logger.info("%s was not taken: the picks before it leave no room", pick.name)
+                    continue
                 slots = _slots(pick, ctx)
                 try:
                     self._grabber.grab(
@@ -259,12 +266,17 @@ class SearchRunner:
                     continue
                 except Evicted:
                     return "grabbed" if grabbed else "grab_evicted"
+                except WaitingFull as exc:
+                    logger.warning("grabbing %s: %s", pick.name, exc)
+                    return "grabbed" if grabbed else "unavailable"
                 except EngineUnavailable as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
                     unavailable = True
                     continue
                 grabbed += 1
                 covered.update(slots)
+                if free is not None:
+                    free -= pick.size_bytes
         if grabbed:
             return "grabbed"
         return "unavailable" if unavailable else "grab_failed"

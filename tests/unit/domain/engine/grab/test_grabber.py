@@ -36,7 +36,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.grab import grabber as grabber_module
-from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -529,7 +529,9 @@ def test_a_refusal_on_the_resend_does_not_fail_a_grab_the_watcher_saw_downloadin
     assert world.grab_row(ref)["state"] == "downloading"
 
 
-def test_a_grab_past_the_cap_of_waiting_grabs_is_failed_as_ours(world, monkeypatch):
+def test_a_grab_past_the_cap_of_waiting_grabs_is_refused_before_it_is_written_or_fetched(
+    world, monkeypatch
+):
     monkeypatch.setattr(grabber_module, "WAITING_CAP", 2)
     world.client.answers = [DownloadClientError("connection refused")] * 3
     tv, movie = world.tv(), world.movie_ctx()
@@ -537,15 +539,52 @@ def test_a_grab_past_the_cap_of_waiting_grabs_is_failed_as_ours(world, monkeypat
     g.grab(Verdict(world.release(tv)), tv, origin="rss")
     second = world.release(tv, name="Example.Show.S01E02.1080p.WEB-DL-GRP")
     g.grab(Verdict(second), tv, origin="rss")
+    fetched = sum(len(s.links) for s in world.sources.values())
     film = world.release(movie, name="Example.Film.2014.1080p.BluRay-GRP")
-    with pytest.raises(EngineUnavailable):
+    with pytest.raises(WaitingFull):
         g.grab(Verdict(film), movie, origin="press")
+    assert sum(len(s.links) for s in world.sources.values()) == fetched
     states = world.conn.execute("SELECT state, our_fault FROM engine_grabs ORDER BY id").fetchall()
-    assert [tuple(r) for r in states] == [("sending", 0), ("sending", 0), ("failed", 1)]
+    assert [tuple(r) for r in states] == [("sending", 0), ("sending", 0)]
     world.client.lookup_fails = True
     g.resend_waiting()  # the ones already waiting keep their places
     states = world.conn.execute("SELECT state FROM engine_grabs ORDER BY id").fetchall()
-    assert [r[0] for r in states] == ["sending", "sending", "failed"]
+    assert [r[0] for r in states] == ["sending", "sending"]
+
+
+def test_a_grab_the_client_holds_is_not_failed_for_waiting_too_long(world, monkeypatch):
+    ctx = world.tv()
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    world.client.has(ref)
+    # The client has it, and writing that down keeps failing.
+    monkeypatch.setattr(state, "set_grab_state", _always_locked)
+    world.now = NOW + grabber_module.WAITING_LIMIT
+    g.resend_waiting()
+    monkeypatch.undo()
+    assert world.grab_row(ref)["state"] == "sending"
+    g.resend_waiting()
+    assert world.grab_row(ref)["state"] == "queued"
+
+
+def _always_locked(*args, **kwargs):  # type: ignore[no-untyped-def]
+    raise sqlite3.OperationalError("database is locked")
+
+
+def test_a_started_grabber_is_not_started_twice_nor_while_a_stopped_thread_still_runs(world):
+    g = world.grabber(resend_interval=0.01)
+    g.start()
+    try:
+        first = g._thread
+        g.start()
+        assert g._thread is first
+        assert sum(t.name == "engine-grab-resend" for t in threading.enumerate()) == 1
+        g._stopping.set()  # told to stop, and not yet ended
+        with pytest.raises(RuntimeError):
+            g.start()
+    finally:
+        g.stop()
 
 
 def test_a_grab_that_waits_too_long_is_failed_as_ours_and_frees_its_episodes(world):

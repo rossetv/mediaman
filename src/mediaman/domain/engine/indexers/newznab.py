@@ -39,8 +39,9 @@ _NZB_MAX_BYTES = 50 * 1024 * 1024
 _NZB_SNIFF_BYTES = 4096
 #: The longest a connect is given; the client's own default.
 _CONNECT_TIMEOUT_S = 5.0
-#: An NZB download waits this long to connect and for each answer, and this long for its whole
-#: body, so a host that hangs or drips cannot hold a grab for long. Each redirect hop has its own.
+#: An NZB download waits this long to connect and for each answer, and this long for the whole
+#: fetch, every redirect hop included, so a host that hangs or drips cannot hold a grab for
+#: long. A fetch ends at most one read timeout past that, for a read already waiting at the end.
 NZB_READ_TIMEOUT_S = 3.0
 NZB_TIMEOUT_S = 6.0
 
