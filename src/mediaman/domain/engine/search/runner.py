@@ -38,6 +38,7 @@ from datetime import datetime, timedelta
 
 from mediaman.domain.engine import shadow, state
 from mediaman.domain.engine.api import (
+    INDEXER_DOWN,
     EngineUnavailable,
     EpisodeRef,
     Evicted,
@@ -627,7 +628,7 @@ class SearchRunner:
             status = self._status.get(slot.id)
             if status.disabled_until is not None and status.disabled_until > now:
                 why = status.last_failure_reason or "it failed"
-                found.append(f"{slot.name} is not answering ({why}); it is tried again later.")
+                found.append(INDEXER_DOWN.format(name=slot.name, why=why))
         return found
 
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:

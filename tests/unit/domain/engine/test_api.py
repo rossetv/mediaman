@@ -11,6 +11,9 @@ from __future__ import annotations
 import itertools
 import os
 import re
+import sqlite3
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
@@ -24,6 +27,7 @@ from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     EVENTS_KEPT,
+    INDEXER_DOWN,
     AddOutcome,
     AlreadyImporting,
     Engine,
@@ -63,6 +67,7 @@ from mediaman.domain.engine.metadata.types import EpisodeInfo, MovieInfo, Season
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.engine.state import FAILURE_CAP
 from mediaman.platform.db import init_db
+from mediaman.platform.db.connection import open_thread_connection
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -213,9 +218,22 @@ class _QueuedPresses(SearchRunner):
 class LiveWorld:
     """The live engine and the driver of the world around it."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, *, presses_at_once: bool = False) -> None:
+        """With *presses_at_once* a press runs its search at once on the search pool, as in
+        the app, each pool thread on a connection of its own."""
         self.now = NOW
-        self.conn = init_db(str(folder / "engine.db"))
+        path = str(folder / "engine.db")
+        self.conn = init_db(path)
+        own = threading.local()
+
+        def connect() -> sqlite3.Connection:
+            if not presses_at_once or threading.current_thread() is threading.main_thread():
+                return self.conn
+            if not hasattr(own, "conn"):
+                # Closed with its thread: a connection is only closed on the thread that made it.
+                own.conn = open_thread_connection(path)
+            return own.conn
+
         self.library = folder / "library"
         downloads = folder / "downloads"
         self.catalog = _Catalog()
@@ -224,15 +242,15 @@ class LiveWorld:
         self.client = _Client(downloads, self.offers)
         self.imports: dict[str, tuple[DownloadJob, str, Future]] = {}
         self._library_setup()
-        connect = lambda: self.conn  # noqa: E731
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: self.now)
         slots = {1: IndexerSlot(id=1, name="Indexer A", client=self.indexer)}
         grabber = Grabber(
             self.client, slots, status, connect=connect, clock=lambda: self.now,
             pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _s: None),
         )  # fmt: skip
-        self.runner = _QueuedPresses(list(slots.values()), status, grabber, connect=connect,
-                                     clock=lambda: self.now)  # fmt: skip
+        runner = SearchRunner if presses_at_once else _QueuedPresses
+        self.runner = runner(list(slots.values()), status, grabber, connect=connect,
+                             clock=lambda: self.now)  # fmt: skip
         self.runner.start()
         self.importer = Importer(connect, clock=lambda: self.now.isoformat(),
                                  read=lambda _path: 3000.0, next_release=self.runner.retry_next)  # fmt: skip
@@ -856,7 +874,46 @@ def test_with_no_indexer_answering_the_engine_cannot_tell_and_says_so(world):
         engine.search_releases(FILM)
     with pytest.raises(EngineUnavailable):
         engine.grab(_film())
-    assert any("No indexer answered" in p for p in engine.health().problems)
+    [problem] = engine.health().problems
+    before, after = INDEXER_DOWN.format(name="Indexer A", why="\0").split("\0")
+    assert problem.startswith(before) and problem.endswith(after)
+    assert "No indexer answered" in problem
+
+
+def test_a_press_in_the_live_engine_searches_at_once_on_the_search_pool(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    live = LiveWorld(tmp_path, presses_at_once=True)
+    try:
+        live.know_movie(FILM.tmdb_id, "The Glass Orchard", year=2024)
+        live.know_show(SHOW.tmdb_id, "Harbour Lights", tvdb_id=9601,
+                       seasons={1: [TODAY - timedelta(days=30)]})  # fmt: skip
+        live.offer(_film())
+
+        live.engine.add_title(FILM)
+        live.engine.add_title(SHOW)
+        _until(lambda: _downloading(live) == {FILM} and not _pressed_waiting(live))
+        live.offer(_pack(1, [1], "p1"))
+        assert live.engine.search_now(SHOW) is True
+        _until(lambda: _downloading(live) == {FILM, SHOW})
+    finally:
+        live.close()
+
+
+def _downloading(live: LiveWorld) -> set[TitleKey]:
+    return {i.key for i in live.engine.queue() if i.status is not QueueStatus.SEARCHING}
+
+
+def _pressed_waiting(live: LiveWorld) -> bool:
+    row = live.conn.execute("SELECT 1 FROM engine_search_jobs WHERE finished_at IS NULL")
+    return row.fetchone() is not None
+
+
+def _until(done) -> None:
+    """Waits up to five seconds for *done*, which the search pool's threads make true."""
+    deadline = time.monotonic() + 5
+    while not done():
+        assert time.monotonic() < deadline, "the pressed search did not run"
+        time.sleep(0.01)
 
 
 def test_can_redownload_needs_a_takeable_release_and_ignores_eviction(world):

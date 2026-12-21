@@ -41,6 +41,9 @@ Kind = Literal["movie", "tv"]
 
 #: ``events`` gives at least the events of this long before now; older ones are dropped.
 EVENTS_KEPT = timedelta(days=30)
+#: The problem ``health`` names for an indexer left alone after failing, given its name and
+#: why it failed.
+INDEXER_DOWN = "{name} is not answering ({why}); it is tried again later."
 #: The problem ``health`` names while the whole download client is paused.
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
