@@ -140,7 +140,7 @@ class TestMigrateArrCli:
 
         titles = dict(seen)["adopt_titles"]
         assert titles["tmdb_ids"] is None and titles["profiles"] == PROFILES
-        assert "no TMDB key is set" in capsys.readouterr().out
+        assert "no TMDB Read Token is set" in capsys.readouterr().out
 
     def test_a_saved_tmdb_token_gives_titles_and_the_numbering_check_a_client(
         self, data_dir, monkeypatch, capsys
@@ -578,7 +578,7 @@ def test_a_dry_run_lists_the_roots_titles_use_that_are_not_on_disk(
     migrate_arr.migrate_arr_cli()
 
     out = capsys.readouterr().out
-    assert f"Root folder {tmp_path / 'movies'}, which 1 titles go in" in out
+    assert f"Root folder {tmp_path / 'movies'}, which 1 title goes in" in out
     assert "Dry run" in out
 
 

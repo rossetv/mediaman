@@ -308,7 +308,8 @@ def run_adopters(
 
     A blocklist entry names a title the engine must already have, so it goes in once its
     title is in, and before the commit that lets the engine see the title.
-    *roots_fix* ends the note on a root folder titles use that is not on disk.
+    *roots_fix* ends the note on a root folder titles use that is not on disk; empty, no root
+    folder gets a note, for a caller that lists the root folders itself.
 
     Raises:
         MissingRootsError: *refuse_missing_roots* is set and a root folder titles would go
@@ -325,9 +326,10 @@ def run_adopters(
         if used and refuse_missing_roots:
             raise MissingRootsError(used)
         conn.commit()
-        for path, count in missing.items():
+        for path, count in missing.items() if roots_fix else ():
+            titles = "1 title goes" if count == 1 else f"{count} titles go"
             report.note(
-                f"Root folder {path}, which {count} titles go in, is not a folder mediaman"
+                f"Root folder {path}, which {titles} in, is not a folder mediaman"
                 f" can see; {roots_fix}"
                 if count
                 else f"Root folder {path} is not a folder mediaman can see; no title goes in it."
@@ -375,10 +377,7 @@ def run_adopters(
         conn.rollback()
         raise
     if tmdb is None and data.get("sonarr_series"):
-        report.note(
-            "Series without a TMDB id were skipped: no TMDB key is set. Add the TMDB Read"
-            " Token in mediaman's Settings and run again to adopt them."
-        )
+        report.note("Series Sonarr has no TMDB id for were skipped: no TMDB Read Token is set.")
     return profiles
 
 
@@ -608,11 +607,6 @@ def _summary(
     }
 
 
-_ROOTS_FIX = (
-    "the import refuses to start until it is. Mount it in mediaman's container at the same path."
-)
-
-
 def dry_run(
     db_path: str | Path,
     secret_key: str,
@@ -639,14 +633,13 @@ def dry_run(
                 report,
                 tmdb_client(conn, secret_key),
                 progress=_following_titles(progress, report, data),
-                roots_fix=_ROOTS_FIX,
+                roots_fix="",  # the page lists the root folders itself
             )
         except ArrReadError as exc:
             raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
         if data["sonarr_series"]:
             report.note(
-                "Numbering was not compared with TMDB and TVmaze here, to keep this check"
-                " short; the mediaman-migrate-arr command's dry run compares it."
+                "Numbering was not compared with TMDB and TVmaze, to keep this check short."
             )
         return _summary(conn, report, profiles)
 
@@ -695,7 +688,7 @@ def apply(
             refuse_missing_roots=True,
             pause=time.sleep,
             progress=_following_titles(progress, report, data),
-            roots_fix=_ROOTS_FIX,
+            roots_fix="",
         )
     except Exception as exc:
         if not isinstance(exc, MissingRootsError):  # that one refuses before it writes anything

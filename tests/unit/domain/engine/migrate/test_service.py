@@ -247,7 +247,7 @@ def test_a_dry_run_sums_up_what_it_would_bring_in_and_changes_nothing(tmp_path, 
         {"title": "Example Show: The Sequel", "reason": "no TMDB id and no TVDB id to find one by"}
     ]
     assert summary["skipped_total"] == 1
-    assert any(str(movies) in note for note in summary["notes"])
+    assert not any(str(movies) in note for note in summary["notes"])  # listed in roots
     assert any("umbering" in note for note in summary["notes"])
     real = sqlite3.connect(db)
     assert real.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 0
