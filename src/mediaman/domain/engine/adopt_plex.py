@@ -17,7 +17,8 @@ import contextlib
 import json
 import posixpath
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -106,8 +107,10 @@ def adopt_from_plex(
                     adopt = partial(_movie, conn, tmdb, lib, root, mapper, now, item)
                     _record(summary, item["title"], adopt)
             else:
-                for title, seasons in _by_show(_listed(plex.get_show_seasons, library)).items():
-                    adopt = partial(_series, conn, tmdb, lib, root, mapper, now, seasons)
+                for title, seasons in _by_show(_listed(plex.get_show_seasons, library)):
+                    adopt = partial(
+                        _series, conn, tmdb, lib, root, mapper, now, seasons, summary.skipped
+                    )
                     _record(summary, title, adopt)
         except _ListingFailed as exc:
             summary.skipped.append(Skipped(f"library {library}", str(exc)))
@@ -129,11 +132,12 @@ def _record(summary: AdoptSummary, title: str, adopt: Callable[[], Adopted | str
         summary.adopted.append(outcome)
 
 
-def _by_show(seasons: Iterable[PlexSeasonItem]) -> dict[str, list[PlexSeasonItem]]:
+def _by_show(seasons: Iterable[PlexSeasonItem]) -> list[tuple[str, list[PlexSeasonItem]]]:
+    """Each show's seasons with its title; two shows sharing a title stay two."""
     shows: dict[str, list[PlexSeasonItem]] = {}
     for season in seasons:
         shows.setdefault(season["show_rating_key"], []).append(season)
-    return {group[0]["show_title"]: group for group in shows.values()}
+    return [(group[0]["show_title"], group) for group in shows.values()]
 
 
 def _under_root(root: str, mapper: PathMapper, path: str) -> list[str] | None:
@@ -167,6 +171,20 @@ def _file_fields(path: str, size: int, kind: str) -> dict[str, Any]:
         "release_title": name,
         "quality_known": int(quality.name != UNKNOWN.name),
     }
+
+
+@contextmanager
+def _atomic(conn: sqlite3.Connection) -> Iterator[None]:
+    """All of a title or none of it, also when the caller's transaction is already open."""
+    with write_transaction(conn):
+        conn.execute("SAVEPOINT adopt_plex_title")
+        try:
+            yield
+        except BaseException:
+            conn.execute("ROLLBACK TO adopt_plex_title")
+            conn.execute("RELEASE adopt_plex_title")
+            raise
+        conn.execute("RELEASE adopt_plex_title")
 
 
 def _tracked(conn: sqlite3.Connection, table: str, tmdb_id: int) -> bool:
@@ -203,7 +221,7 @@ def _movie(
         # a TMDB failure keeps the Plex-only data, which is still worth adopting
         with contextlib.suppress(TmdbError):
             info = tmdb.movie(tmdb_id)
-    with write_transaction(conn):
+    with _atomic(conn):
         movie_id = store.add_movie(
             conn,
             tmdb_id=tmdb_id,
@@ -235,6 +253,7 @@ def _series(
     mapper: PathMapper,
     now: str,
     seasons: list[PlexSeasonItem],
+    skipped: list[Skipped],
 ) -> Adopted | str:
     if tmdb is None:
         return "no TMDB key is set, so its episodes cannot be listed"
@@ -265,7 +284,7 @@ def _series(
     series_type = lib["series_type_default"]
     plan = plan_refresh(info, "tmdb", series_type=series_type)
     attached = 0
-    with write_transaction(conn):
+    with _atomic(conn):
         series_id = store.add_series(
             conn,
             tmdb_id=tmdb_id,
@@ -291,9 +310,20 @@ def _series(
             for e in store.list_episodes(conn, series_id)
         }
         taken: set[int] = set()
+        aside: set[int] = set()
+        dropped: list[Skipped] = []
         for path, (size, parts, places) in held.items():
-            ids = [i for p in places if (i := episode_ids.get(p)) and i not in taken]
+            matched = [i for p in places if (i := episode_ids.get(p))]
+            ids = [i for i in matched if i not in taken]
             if parts[0] != folder or not ids:
+                if not matched:
+                    why = "matches no episode TMDB lists"
+                elif parts[0] != folder:
+                    why = "is in a second folder of the show"
+                    aside.update(matched)
+                else:
+                    why = "another file already holds its episode"
+                dropped.append(Skipped(f"{info.title}: {'/'.join(parts)}", f"file {why}"))
                 continue
             taken.update(ids)
             store.add_episode_file(
@@ -302,4 +332,8 @@ def _series(
             attached += 1
         if not attached:
             raise _Unadoptable("none of its files matches an episode TMDB lists")
+        # Plex has a file for these; wanting them would fetch what the library already holds.
+        for episode_id in aside - taken:
+            conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (episode_id,))
+    skipped.extend(dropped)
     return Adopted(info.title, "series", attached)

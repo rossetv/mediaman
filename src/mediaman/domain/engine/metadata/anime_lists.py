@@ -122,11 +122,17 @@ class AnimeLists:
         self._clock = clock
         self._failed_at: float | None = None
         self._warned = False
+        self._parsed: tuple[tuple[int, int, int], AnimeLookup] | None = None
 
     def lookup(self) -> AnimeLookup:
-        """The list on disk; empty (with one warning) when it is missing or corrupt."""
+        """The list on disk, parsed once per version of the file; empty (with one warning)
+        when it is missing or corrupt."""
         try:
-            return parse(self._file.read_bytes())
+            stat = self._file.stat()
+            version = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            if self._parsed is None or self._parsed[0] != version:
+                self._parsed = (version, parse(self._file.read_bytes()))
+            return self._parsed[1]
         except (OSError, ValueError) as exc:
             self._warn(f"anime list unavailable ({type(exc).__name__}); anime mapping is empty")
             return AnimeLookup({}, {})

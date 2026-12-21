@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from mediaman.domain.engine import config_store
@@ -332,3 +334,35 @@ def test_a_library_plex_cannot_list_is_skipped_without_url_or_token(conn, libs):
     skipped = summary.skipped[0]
     assert skipped.title == "library 1"
     assert "secret" not in skipped.reason and "plex.invalid" not in skipped.reason
+
+
+def test_a_rolled_back_show_leaves_nothing_even_inside_an_open_transaction(conn, libs):
+    _tv(conn, libs)
+    conn.execute("BEGIN")
+    plex = FakePlex(seasons=[_season(5, [(1, EP1)])])
+    adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM engine_episodes").fetchone()[0] == 0
+    conn.rollback()
+
+
+def test_two_shows_with_the_same_title_are_both_adopted(conn, libs):
+    _tv(conn, libs)
+    other = _season(1, [(1, "/media/tv/Other/S01E01.mkv")], tmdb=8, tvdb=80, key="s2")
+    first = _season(1, [(1, EP1)])
+    tmdb = FakeTmdb(_info())
+    tmdb.series = lambda tmdb_id: replace(_info(), tmdb_id=tmdb_id)
+    summary = adopt_from_plex(conn, FakePlex(seasons=[first, other]), tmdb, now=NOW)
+    assert len(summary.adopted) == 2
+
+
+def test_files_a_show_could_not_take_are_listed_and_their_episodes_not_wanted(conn, libs):
+    _tv(conn, libs)
+    stray = "/media/tv/Example Show Remux/S01E02.mkv"
+    plex = FakePlex(seasons=[_season(1, [(1, EP1), (2, stray)]), _season(9, [(1, EP1 + "x")])])
+    summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
+    reasons = {s.reason for s in summary.skipped}
+    assert "file is in a second folder of the show" in reasons
+    assert "file matches no episode TMDB lists" in reasons
+    ep2 = conn.execute("SELECT monitored FROM engine_episodes WHERE episode_number = 2").fetchone()
+    assert ep2["monitored"] == 0

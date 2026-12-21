@@ -152,3 +152,12 @@ def test_the_download_has_a_size_cap_and_follows_no_unchecked_state(tmp_path: Pa
     lists.refresh()
     assert http.get.call_args.kwargs["max_bytes"] == 20 * 1024 * 1024
     assert json.loads((tmp_path / "anime-list-master.json").read_text())["checked_at"]
+
+
+def test_the_list_is_parsed_once_until_the_file_changes(tmp_path: Path) -> None:
+    lists, _, _ = _lists(tmp_path, _response(XML))
+    lists.refresh()
+    first = lists.lookup()
+    assert lists.lookup() is first
+    (tmp_path / "anime-list-master.xml").write_bytes(NEW_XML)
+    assert lists.lookup().for_tvdb(600) == (AnimeEntry(20, 1, 0),)
