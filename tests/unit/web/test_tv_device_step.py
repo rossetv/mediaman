@@ -11,6 +11,7 @@ import pytest
 from mediaman.domain.tv import players
 from mediaman.web.repository import tv as repo
 from mediaman.web.routes import tv as tv_routes
+from tests.unit.web.test_cast import HEVC_PLAYLIST
 from tests.unit.web.test_tv import (  # noqa: F401
     clock,
     lookups,
@@ -209,3 +210,22 @@ def test_a_resume_record_from_before_steps_still_loads():
     choice = tv_routes._resumed_choice(old)
 
     assert choice == players.Choice(quality="auto", audio="21")
+
+
+def test_a_hand_picked_hevc_play_can_fall_back_to_h264_without_the_tracks_set_by_hand(
+    tv, home, amy, plex, conn
+):
+    plex.video_decision = "transcode"
+    plex.playlist = HEVC_PLAYLIST
+    tv.poll(decodes={"hevc_mp4": True})
+    started = amy.post(f"/api/tvs/{home}/play", json={"rating_key": "101", "quality": "medium"})
+    assert started.status_code == 200, started.text
+
+    play = tv.poll()["play"]
+    assert play["hevc"] is True
+    tv.client.headers["User-Agent"] = "SomeTV/1.0"
+
+    assert _step(tv, _now(tv), "nohevc", "medium").status_code == 200
+
+    assert _now(tv).choice.h264_only is True
+    assert repo.hevc_allowed(conn, home, "SomeTV/1.0") is False
