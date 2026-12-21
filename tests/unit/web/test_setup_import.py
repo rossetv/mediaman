@@ -14,7 +14,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
-from mediaman.platform.db import write_transaction
+from mediaman.platform.db import connection, write_transaction
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
@@ -506,6 +506,16 @@ def _scanned_item(conn: sqlite3.Connection, library: str, path: str) -> None:
     conn.commit()
 
 
+def _locations(conn: sqlite3.Connection, folders: str) -> None:
+    """Plex's own folders for the chosen libraries, as a scan of them keeps them."""
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('setup_plex_locations', ?, 0, '2026')",
+        (folders,),
+    )
+    conn.commit()
+
+
 def test_the_library_list_says_plex_must_be_read_first_and_reads_nothing_itself(
     client_for, conn, plex_set_up, monkeypatch
 ):
@@ -518,6 +528,7 @@ def test_the_library_list_says_plex_must_be_read_first_and_reads_nothing_itself(
 
     unscanned = client.get("/api/setup/import/plex/libraries")
     _scanned_item(conn, "2", "/media/more/B (2021)/b.mkv")
+    _locations(conn, '{"1": ["/media/films"], "2": ["/media/more"]}')
     ready = client.get("/api/setup/import/plex/libraries")
 
     assert unscanned.status_code == 200
@@ -536,6 +547,7 @@ def test_a_scan_reads_plex_as_a_job_and_answers_with_the_suggestions(
     def ensure_scanned(conn, plex, progress):
         progress("sync", 0, 1)
         _scanned_item(conn, "1", "/media/films/A (2020)/a.mkv")
+        _locations(conn, '{"1": ["/media/films"]}')
 
     monkeypatch.setattr(adopt_run, "ensure_scanned", ensure_scanned)
     client = client_for()
@@ -622,6 +634,9 @@ def test_cancel_stops_a_plex_adoption_with_no_tmdb_at_the_next_library(
     started, release = threading.Event(), threading.Event()
 
     class Plex:
+        def get_libraries(self):
+            return [{"id": "1", "type": "movie", "title": "Films", "folders": [str(tmp_path)]}]
+
         def get_movie_items(self, library):
             started.set()
             release.wait(10)
@@ -737,6 +752,22 @@ def test_once_setup_has_finished_no_import_starts_and_nothing_is_written(
     how, url, body = _starts(tmp_path)[which]
 
     resp = _send(client_for(), how, url, body)
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "setup_done")
+    _nothing_written(conn)
+
+
+@pytest.mark.parametrize("which", range(5))
+def test_an_install_set_up_before_setup_was_saved_as_finished_starts_no_import(
+    client_for, conn, plex_set_up, tmp_path, which
+):
+    client = client_for()  # someone already has an account
+    conn.execute("DELETE FROM eviction_meta")
+    connection._finish_setup_once(conn)
+    conn.commit()
+    how, url, body = _starts(tmp_path)[which]
+
+    resp = _send(client, how, url, body)
 
     assert (resp.status_code, resp.json()["error"]) == (409, "setup_done")
     _nothing_written(conn)
