@@ -285,6 +285,45 @@ class TestArrReader:
         assert reader.blocklist() == []
         assert len(reader.notes) == 1 and "404" in reader.notes[0]
 
+    def test_an_unreachable_app_is_said_plainly_with_no_endpoint_or_exception_name(self, fake):
+        url = f"{BASE}/api/v3/blocklist"
+        reader, _ = fake({url: [requests.ConnectionError("refused")] * 4})
+
+        with pytest.raises(ArrReadError) as caught:
+            reader.blocklist()
+
+        assert str(caught.value) == "Sonarr could not be reached (connection failed) after 4 tries"
+
+    def test_a_server_that_keeps_failing_is_said_plainly_with_no_endpoint(self, fake):
+        reader, _ = fake({f"{BASE}/api/v3/rootfolder": [FakeResponse(500)] * 4})
+
+        with pytest.raises(ArrReadError) as caught:
+            reader.root_folders()
+
+        assert str(caught.value) == (
+            "Sonarr could not be reached (it answered with an error, HTTP 500) after 4 tries"
+        )
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            FakeResponse(404),
+            FakeResponse(418),
+            FakeResponse(302),
+            FakeResponse(raw=b"<html>"),
+            FakeResponse(body={"not": "a list"}),
+            FakeResponse(body=[], headers={"Content-Length": str(70 * 1024 * 1024)}),
+        ],
+    )
+    def test_a_refused_read_names_the_app_and_never_the_endpoint(self, fake, answer):
+        reader, _ = fake({f"{BASE}/api/v3/series": [answer]})
+
+        with pytest.raises(ArrReadError) as caught:
+            reader.series()
+
+        assert str(caught.value).startswith("Sonarr ")
+        assert "series" not in str(caught.value)
+
     def test_a_missing_path_other_than_the_blocklist_still_stops_the_read(self, fake):
         reader, _ = fake({f"{BASE}/api/v3/series": [FakeResponse(404)]})
 

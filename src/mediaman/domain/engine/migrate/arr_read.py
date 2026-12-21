@@ -6,6 +6,7 @@ anything else. It returns the apps' JSON untouched.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -29,9 +30,12 @@ _PAGE_SIZE = 500
 _MAX_PAGES = 10_000
 _FILE_ID_CHUNK = 100
 
+logger = logging.getLogger(__name__)
+
 
 class ArrReadError(RuntimeError):
-    """An arr could not be read. The text names the app and the path, never the key."""
+    """An arr could not be read. The text is for the person setting up: it names the app, never
+    the key, a path on it or the kind of exception; the detail goes to the log."""
 
 
 class _NotFoundError(ArrReadError):
@@ -43,6 +47,15 @@ def _check_url(label: str, url: str) -> str:
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise ArrReadError(f"the {label} URL must start with http:// or https://")
     return url.rstrip("/")
+
+
+def _transport_words(error_class: str) -> str:
+    """A connection failure in plain words, from the name of the exception class."""
+    if "Timeout" in error_class:
+        return "no answer in time"
+    if "SSL" in error_class:
+        return "the secure connection failed"
+    return "connection failed"
 
 
 def _nothing() -> None:
@@ -80,7 +93,7 @@ class ArrReader:
         #: What was read otherwise than asked, in plain words, for the run's report.
         self.notes: list[str] = []
 
-    def _refused(self, path: str, exc: SafeHTTPError) -> ArrReadError | None:
+    def _refused(self, exc: SafeHTTPError) -> ArrReadError | None:
         """The error to stop at for *exc*, or None when it is worth another try."""
         status = exc.status_code
         if status == 0:
@@ -91,19 +104,19 @@ class ArrReader:
             return ArrReadError(f"{self._label}'s address is one mediaman will not connect to")
         if 200 <= status < 300:
             if "too large" in exc.body_snippet:
-                return ArrReadError(f"{self._label} {path}: the answer was too large to read")
-            return ArrReadError(f"{self._label} {path}: the answer could not be read")
+                return ArrReadError(f"{self._label} gave an answer too large to read")
+            return ArrReadError(f"{self._label} gave an answer mediaman could not read")
         if status >= 500:
             return None
         if status in (401, 403):
             return ArrReadError(f"{self._label} refused the API key (HTTP {status})")
         if 300 <= status < 400:
             return ArrReadError(
-                f"{self._label} {path}: redirected (HTTP {status}); give the address it answers on"
+                f"{self._label} redirected the request (HTTP {status}); give the address it answers on"
             )
         if status == 404:
-            return _NotFoundError(f"{self._label} {path}: HTTP 404")
-        return ArrReadError(f"{self._label} {path}: HTTP {status}")
+            return _NotFoundError(f"{self._label} did not recognise the request (HTTP 404)")
+        return ArrReadError(f"{self._label} answered with an error (HTTP {status})")
 
     # Any: the apps' JSON is passed through as it came.
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
@@ -129,29 +142,34 @@ class ArrReader:
                     redact=(self._key,),
                 )
             except SafeHTTPError as exc:
-                refused = self._refused(name, exc)
+                refused = self._refused(exc)
                 if refused is not None:
                     raise refused from None
                 # The status or the class name alone: a message can hold the whole URL.
                 problem = (
-                    f"HTTP {exc.status_code}"
+                    f"it answered with an error, HTTP {exc.status_code}"
                     if exc.status_code
-                    else f"could not connect ({exc.body_snippet.rpartition(' ')[2]})"
+                    else _transport_words(exc.body_snippet.rpartition(" ")[2])
                 )
                 continue
             except requests.RequestException as exc:
-                problem = f"could not connect ({type(exc).__name__})"
+                problem = _transport_words(type(exc).__name__)
                 continue
             try:
                 return response.json()
             except ValueError:
-                raise ArrReadError(f"{self._label} {name}: the answer was not JSON") from None
-        raise ArrReadError(f"{self._label} {name}: {problem} after {_ATTEMPTS} tries")
+                raise ArrReadError(
+                    f"{self._label} gave an answer mediaman could not read"
+                ) from None
+        logger.warning("%s %s: %s after %d tries", self._label, name, problem, _ATTEMPTS)
+        raise ArrReadError(
+            f"{self._label} could not be reached ({problem}) after {_ATTEMPTS} tries"
+        )
 
     def _list(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         data = self._get(path, params)
         if not isinstance(data, list):
-            raise ArrReadError(f"{self._label} {path}: expected a list")
+            raise ArrReadError(f"{self._label} gave an answer mediaman could not read")
         return data
 
     def _paged(
@@ -170,13 +188,13 @@ class ArrReader:
                 # Gone part-way through is not a build without it.
                 raise ArrReadError(str(exc)) from None
             if not isinstance(data, dict) or not isinstance(data.get("records"), list):
-                raise ArrReadError(f"{self._label} {path}: expected a page of records")
+                raise ArrReadError(f"{self._label} gave an answer mediaman could not read")
             batch = data["records"]
             if page == 1:
                 first = batch[:1]
             elif batch[:1] == first:
                 self.notes.append(
-                    f"{self._label} {path} gave its first page again when asked for page {page};"
+                    f"{self._label}'s {path} gave its first page again when asked for page {page};"
                     f" only the first {len(records)} records were read"
                 )
                 break
