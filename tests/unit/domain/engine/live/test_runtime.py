@@ -4,13 +4,18 @@ and a stop always returns by its deadline, even while the start is still going."
 
 from __future__ import annotations
 
+import os
 import socket
+import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
+import mediaman
 from mediaman.domain.engine import given_up_mail
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -19,6 +24,7 @@ from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import runtime
 from mediaman.domain.engine.live.config import DownloadSetup
+from mediaman.domain.engine.live.ticker import Ticker
 from mediaman.domain.engine.search.runner import SearchRunner
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -314,6 +320,21 @@ def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
     stuck.set()
 
 
+def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
+    conn, monkeypatch, tmp_path
+):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    stuck, told = threading.Event(), threading.Event()
+    monkeypatch.setattr(Ticker, "stop", lambda self, timeout: stuck.wait(WAIT))
+    monkeypatch.setattr(SearchRunner, "stop", lambda self: told.set())
+    assert world.runtime.start() is not None
+
+    assert world.runtime.stop(0.5) is False
+
+    assert told.is_set()
+    stuck.set()
+
+
 def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start_to_mail(conn):
     from mediaman.domain.engine.migrate.adopt_titles import adopt_titles
 
@@ -358,3 +379,63 @@ def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM engine_wanted_attempts").fetchone()[0] == 0
+
+
+#: A process whose engine threads are all busy for good when it ends: a search pressed, an
+#: import and a next-release grab, each stopped the way the runtime stops them.
+_BUSY_AT_EXIT = """
+import sys, threading
+from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing.workers import ImportWorkers
+from mediaman.domain.engine.live.runtime import Runtime
+from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.platform.db import init_db
+
+never = threading.Event()
+busy = threading.Barrier(4, timeout=10)
+
+def block(*_args):
+    busy.wait()
+    never.wait()
+
+class Searches(SearchRunner):
+    run_job = retry_next = block
+
+class Imports:
+    import_job = block
+    def root_for(self, _tracking): return None
+    def unfinished(self): return []
+
+conn = init_db(sys.argv[1])
+runner = Searches([], None, None, connect=lambda: conn)
+runner.start()
+runner.press(Unit("movie", 1))
+workers = ImportWorkers(Imports())
+workers.start()
+workers.hand_over(
+    DownloadJob("1", "dl-1", "n", JobStatus.COMPLETED, "mm-movies", 1, 0, True), "/nowhere"
+)
+engine = Runtime("k" * 64, sys.argv[2])
+engine.runner = runner
+engine._retry_soon(Unit("movie", 2))
+busy.wait()
+runner.stop()
+engine._stop_retries()
+threading.Thread(target=workers.stop, daemon=True).start()
+print("busy", flush=True)
+"""
+
+
+def test_a_process_whose_engine_threads_are_busy_still_ends_when_it_is_done(tmp_path):
+    src = str(Path(mediaman.__file__).resolve().parents[1])
+    began = time.monotonic()
+    ended = subprocess.run(
+        [sys.executable, "-c", _BUSY_AT_EXIT, str(tmp_path / "m.db"), str(tmp_path)],
+        env={**os.environ, "PYTHONPATH": src},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert (ended.returncode, ended.stdout.strip()) == (0, "busy"), ended.stderr[-2000:]
+    assert time.monotonic() - began < 15

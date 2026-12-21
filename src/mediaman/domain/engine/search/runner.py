@@ -33,7 +33,6 @@ import sqlite3
 import threading
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -50,6 +49,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownTitle,
 )
+from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
@@ -147,7 +147,7 @@ class SearchRunner:
         self._deadline_s = deadline_s
         # The pressed searches' threads, made as presses come; each search's indexer calls get
         # threads of their own for as long as they run.
-        self._pool: ThreadPoolExecutor | None = None
+        self._pool: DaemonPool | None = None
         self._pending: deque[int] = deque()
         self._running = 0
         self._pending_lock = threading.Lock()
@@ -162,7 +162,7 @@ class SearchRunner:
         already built."""
         if self._pool is not None:
             return
-        self._pool = ThreadPoolExecutor(JOB_WORKERS, thread_name_prefix="engine-search")
+        self._pool = DaemonPool(JOB_WORKERS, "engine-search")
 
     def set_indexers(self, indexers: Sequence[IndexerSlot]) -> None:
         """Search these indexers from now on; a search already asking keeps the ones it began

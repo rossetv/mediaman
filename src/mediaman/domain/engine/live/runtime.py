@@ -8,9 +8,11 @@ watcher made before anything can be sent, and a client whose ``KeepHistory`` rea
 start (finished downloads would vanish before they could be imported).
 
 ``Runtime.start`` reaches the network (the client's ``KeepHistory``), so it runs on a thread of
-its own. ``Runtime.stop`` has one deadline for everything: some parts wait on their threads
-without a limit, so the stops run on a helper thread, and a stop asked for while the start is
-still going leaves the start to start nothing more.
+its own. ``Runtime.stop`` tells every part to stop at once and waits for them all against one
+deadline; some parts wait on their threads without a limit, so each stop runs on a daemon
+thread of its own. A stop asked for while the start is still going leaves the start to start
+nothing more. Every engine thread is a daemon, so a part still busy at the deadline ends with
+the process, and what it left half done is taken up again at the next start.
 """
 
 from __future__ import annotations
@@ -18,8 +20,8 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
@@ -28,6 +30,7 @@ from mediaman.domain.engine import given_up_mail
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadClientError
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.gate import EngineMode, engine_mode
@@ -130,9 +133,9 @@ class Runtime:
         self._clock = clock
         self._lock = threading.Lock()
         self._stopping = False
-        #: How to stop each part started so far, in the order they started.
+        #: How to stop each part started so far.
         self._stops: list[Callable[[], object]] = []
-        self._retries: ThreadPoolExecutor | None = None
+        self._retries: DaemonPool | None = None
         self.runner: SearchRunner | None = None
         self.rss: RssLoop | None = None
         self.ticker = ticker.Ticker()
@@ -163,7 +166,7 @@ class Runtime:
                 self.parts = parts
                 return parts
             stops, self._stops = self._stops, []
-        _run_stops(stops)
+        _stop_all(stops, None)
         return None
 
     def _start(self, mode: EngineMode) -> RuntimeParts | None:
@@ -327,7 +330,7 @@ class Runtime:
             if self._stopping:
                 return
             if self._retries is None:
-                self._retries = ThreadPoolExecutor(1, thread_name_prefix="engine-retry")
+                self._retries = DaemonPool(1, "engine-retry")
             pool = self._retries
         pool.submit(self._retry, unit)
 
@@ -350,29 +353,39 @@ class Runtime:
     # --- stop ----------------------------------------------------------------
 
     def stop(self, timeout: float) -> bool:
-        """Stop every part, the last started first, within *timeout* seconds; True when all
-        stopped in time. A part still busy at the deadline is left to end with the process
-        (its work resumes at the next start)."""
+        """Tell every part to stop and wait for them all within *timeout* seconds; True when
+        all stopped in time. A part still busy at the deadline ends with the process."""
         with self._lock:
             self._stopping = True
             stops, self._stops = self._stops, []
-        helper = threading.Thread(target=_run_stops, args=(stops,), name="engine-stop", daemon=True)
-        helper.start()
-        helper.join(timeout)
-        if helper.is_alive():
-            logger.warning(
-                "the engine did not stop within %.0f s; leaving it to end with the process", timeout
-            )
-            return False
-        return True
+        if _stop_all(stops, timeout):
+            return True
+        logger.warning(
+            "the engine did not stop within %.0f s; leaving it to end with the process", timeout
+        )
+        return False
 
 
-def _run_stops(stops: list[Callable[[], object]]) -> None:
-    for stop in reversed(stops):
-        try:
-            stop()
-        except Exception:
-            logger.exception("an engine part failed to stop")
+def _stop_all(stops: list[Callable[[], object]], timeout: float | None) -> bool:
+    """Run every stop at once, each on a daemon thread; True when all returned within
+    *timeout* seconds (None waits for them all)."""
+    threads = [
+        threading.Thread(target=_stop_one, args=(stop,), name="engine-stop", daemon=True)
+        for stop in stops
+    ]
+    for thread in threads:
+        thread.start()
+    ends = None if timeout is None else time.monotonic() + timeout
+    for thread in threads:
+        thread.join(None if ends is None else max(0.0, ends - time.monotonic()))
+    return not any(thread.is_alive() for thread in threads)
+
+
+def _stop_one(stop: Callable[[], object]) -> None:
+    try:
+        stop()
+    except Exception:
+        logger.exception("an engine part failed to stop")
 
 
 def _runtime_for(conn: sqlite3.Connection, grab: GrabMatch) -> int | None:

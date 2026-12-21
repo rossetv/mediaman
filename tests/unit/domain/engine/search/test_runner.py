@@ -364,7 +364,7 @@ class _QueuingPool:
 def test_presses_cancelled_by_stop_leave_the_search_slots_free_after_the_next_start(
     world, monkeypatch
 ):
-    monkeypatch.setattr(runner_module, "ThreadPoolExecutor", _QueuingPool)
+    monkeypatch.setattr(runner_module, "DaemonPool", _QueuingPool)
     runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
     for _ in range(runner_module.JOB_WORKERS):
         runner.press(Unit("tv", world.series, 1))
