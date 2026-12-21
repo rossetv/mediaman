@@ -4,6 +4,7 @@ of ours is held and never counted; a job deleted by hand is cancelled; the cap g
 from __future__ import annotations
 
 import logging
+import sqlite3
 
 import pytest
 
@@ -251,3 +252,68 @@ def test_a_failure_after_giving_up_asks_for_no_next_release_and_queues_no_search
 
     assert asked == []
     assert _retry_searches(conn) == []
+
+
+def _events(conn):
+    return [
+        (r["kind"], r["ref"], r["retrying"], r["reason"])
+        for r in conn.execute("SELECT * FROM engine_events WHERE kind != 'grabbed' ORDER BY id")
+    ]
+
+
+def test_a_failure_is_an_event_flagged_retrying_when_the_next_release_was_grabbed(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]], n=1)
+
+    def grab_next(unit):
+        _grab(conn, series, [eps[(1, 1)]], n=2)
+
+    failures.release_failed(conn, gid, "par failure", now=NOW, next_release=grab_next)
+
+    assert _events(conn) == [("failed", "trk-1-g-own", 1, "par failure")]
+
+
+def test_a_failure_with_only_a_retry_search_queued_is_not_flagged_retrying(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]], n=1)
+    failures.release_failed(conn, gid, "par failure", now=NOW)
+    assert _events(conn) == [("failed", "trk-1-g-own", 0, "par failure")]
+
+
+def test_the_failure_that_gives_up_writes_failed_then_gave_up_for_its_season(conn, show):
+    series, eps = show
+    for n in range(state.FAILURE_CAP):
+        gid = _grab(conn, series, [eps[(1, 1)], eps[(1, 2)]], n=n)
+        failures.release_failed(conn, gid, "par failure", now=NOW)
+    last = _events(conn)[-2:]
+    assert [e[0] for e in last] == ["failed", "gave_up"]
+    assert last[1][1] == f"trk-{state.FAILURE_CAP - 1}-g-own"
+    row = conn.execute("SELECT episodes FROM engine_events WHERE kind = 'gave_up'").fetchone()
+    assert row[0] == "[[1, 1], [1, 2]]"
+    assert len([e for e in _events(conn) if e[0] == "gave_up"]) == 1
+
+
+def test_a_job_deleted_by_hand_is_a_cancelled_event_with_the_reason(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]])
+    failures.job_deleted(conn, gid, now=NOW)
+    assert _events(conn) == [("cancelled", "trk-0-g-own", 0, failures.DELETED_BY_HAND)]
+
+
+def test_a_locked_database_while_flagging_retrying_still_reports_what_gave_up(
+    conn, show, monkeypatch, caplog
+):
+    series, eps = show
+    for n in range(state.FAILURE_CAP - 1):
+        failures.release_failed(conn, _grab(conn, series, [eps[(1, 1)]], n=n), "par", now=NOW)
+    last = _grab(conn, series, [eps[(1, 1)]], n=99)
+
+    def locked(conn, grab_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "mark_retrying", locked)
+    with caplog.at_level(logging.WARNING):
+        gave_up = failures.release_failed(conn, last, "par failure", now=NOW)
+
+    assert gave_up == [1]
+    assert "database is locked" in caplog.text

@@ -55,7 +55,7 @@ def test_lookup_maps_tvdb_and_tmdb_ids_with_season_and_offset(tmp_path: Path) ->
     lists, _, _ = _lists(tmp_path, _response(XML))
     assert lists.refresh()
     lookup = lists.lookup()
-    assert lookup.for_tvdb(500) == (AnimeEntry(10, 2, 12), AnimeEntry(11, None, 0))
+    assert lookup.for_tvdb(500) == (AnimeEntry(10, 2, 12), AnimeEntry(11, None, 0, absolute=True))
     assert lookup.for_tmdb(900) == (AnimeEntry(10, 1, -3),)
     assert lookup.for_tvdb(12) == () and lookup.for_tmdb(77) == ()
 
@@ -176,6 +176,24 @@ def test_a_malformed_number_skips_its_row_and_keeps_the_rest(tmp_path: Path) -> 
     assert lists.refresh()
     lookup = lists.lookup()
     assert lookup.by_tvdb == {700: (AnimeEntry(31, None, 0),)}
+
+
+def test_only_an_explicit_a_marks_an_entry_absolute_numbered(tmp_path: Path) -> None:
+    xml = (
+        b"<anime-list>"
+        b'<anime anidbid="40" tvdbid="800" defaulttvdbseason="a" tmdbtv="810" tmdbseason="a"/>'
+        b'<anime anidbid="41" tvdbid="801" tmdbtv="811"/>'
+        b'<anime anidbid="42" tvdbid="802" defaulttvdbseason="x" tmdbtv="812" tmdbseason="b"/>'
+        b"</anime-list>"
+    )
+    lists, _, _ = _lists(tmp_path, _response(xml))
+    assert lists.refresh()
+    lookup = lists.lookup()
+    absolute = {
+        anidb: (lookup.for_tvdb(tvdb)[0].absolute, lookup.for_tmdb(tmdb)[0].absolute)
+        for anidb, tvdb, tmdb in ((40, 800, 810), (41, 801, 811), (42, 802, 812))
+    }
+    assert absolute == {40: (True, True), 41: (False, False), 42: (False, False)}
 
 
 def test_a_corrupt_copy_is_replaced_without_a_conditional_request(tmp_path: Path) -> None:

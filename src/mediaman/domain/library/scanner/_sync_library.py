@@ -44,6 +44,11 @@ logger = logging.getLogger(__name__)
 # Settings key holding, for each library, from when its next sync reads and when it was
 # last walked whole.
 MARKS_KEY = "library_sync_marks"
+# Settings key holding, for each library, the films or shows whose file was replaced, by key,
+# with when: Plex dates no change then, so a run reads them as it does a title Plex changed.
+REREAD_KEY = "library_sync_reread"
+# How long a replaced file waits before a run reads it, for Plex to have scanned its folder.
+REREAD_AFTER = timedelta(minutes=10)
 # Daily because Plex does not mark a file replaced by an upgrade as changed.
 FULL_WALK_EVERY = timedelta(days=1)
 # Plex may list a change a little after the time it gives it, so each run reads back this far.
@@ -70,6 +75,9 @@ class LibraryRead:
     views: dict[str, datetime] = field(default_factory=dict)
     #: False when Plex did not give the watch history: then nothing of it is stored.
     history_read: bool = True
+    #: The replaced films, or shows, due to be read, with when each was marked; the mark goes
+    #: once it is stored, unless it was marked again meanwhile.
+    reread: dict[str, str] = field(default_factory=dict)
 
 
 def read_marks(conn: sqlite3.Connection) -> dict[str, dict[str, object]]:
@@ -131,6 +139,87 @@ def _since(
     return since - OVERLAP
 
 
+def _rereads(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
+    """Return, for each library, when each of its replaced titles was marked."""
+    try:
+        stored = json.loads(repository.read_setting(conn, REREAD_KEY) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    return {
+        lib_id: {k: at for k, at in keys.items() if isinstance(at, str)}
+        for lib_id, keys in stored.items()
+        if isinstance(keys, dict)
+    }
+
+
+def _write_rereads(conn: sqlite3.Connection, rereads: Mapping[str, Mapping[str, str]]) -> None:
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        (
+            REREAD_KEY,
+            json.dumps({k: v for k, v in rereads.items() if v}, sort_keys=True),
+            now_iso(),
+        ),
+    )
+
+
+def mark_replaced(
+    conn: sqlite3.Connection,
+    *,
+    show: bool,
+    tmdb_id: int | None,
+    tvdb_id: int | None,
+    library_id: str | None,
+) -> int:
+    """Have the next run read again the title whose file was replaced, which Plex dates no change.
+
+    Finds the title in the library by its ids (in *library_id* only, when given) and marks
+    the show, or the film, so a run reads it once Plex has had time to scan. Returns how
+    many it marked: none when no title is stored under those ids, since a library not
+    stored yet is read whole. No commit; the caller holds the write lock.
+    """
+    ids = [
+        (column, value) for column, value in (("tmdb_id", tmdb_id), ("tvdb_id", tvdb_id)) if value
+    ]
+    if not ids:
+        return 0
+    where = " OR ".join(f"{column} = ?" for column, _ in ids)
+    sql = (
+        "SELECT DISTINCT plex_library_id, COALESCE(show_rating_key, plex_rating_key) AS key "
+        f"FROM media_items WHERE ({where}) AND (show_rating_key IS NOT NULL) = ?"
+    )
+    params: list[object] = [value for _, value in ids]
+    params.append(int(show))
+    if library_id is not None:
+        # The column's INTEGER affinity matches "3" to 3; an id that is no number matches none.
+        sql += " AND plex_library_id = ?"
+        params.append(library_id)
+    found = conn.execute(sql, params).fetchall()
+    rereads = _rereads(conn)
+    at = now_iso()
+    for row in found:
+        rereads.setdefault(str(row["plex_library_id"]), {})[row["key"]] = at
+    if found:
+        _write_rereads(conn, rereads)
+    return len(found)
+
+
+def _due_rereads(engine: ScanEngine, library_id: str) -> dict[str, str]:
+    """Return the replaced titles of a library marked long enough ago, with when each was."""
+    started = parse_iso_utc(engine._started_at or "")
+    if started is None:
+        return {}
+    marked = _rereads(engine._conn).get(library_id, {})
+    return {
+        key: at
+        for key, at in marked.items()
+        if (when := parse_iso_utc(at)) is not None and started - when >= REREAD_AFTER
+    }
+
+
 def _order(key: str) -> tuple[int, str]:
     return (int(key), "") if key.isdecimal() else (0, key)
 
@@ -146,6 +235,8 @@ def read_library(
     plex, conn = engine._plex, engine._conn
     shows = engine._library_types[library_id] == "show"
     since = _since(engine, library_id, mark)
+    reread = _due_rereads(engine, library_id)
+    retry = _retry_keys(mark) | reread.keys()
     stored = {
         row["id"]: row
         for row in conn.execute(
@@ -193,7 +284,7 @@ def read_library(
             # Plex lists every film stored as listed, and those changed or held to retry,
             # if it lists as many; a held film not stored yet makes a gone one show.
             known = {k for k, row in stored.items() if row["unlisted"] != _UNLISTED} | changed
-            known |= _retry_keys(mark)
+            known |= retry
             if plex.count_movies(library_id) != len(known):
                 known = None
         listed = known if known is not None else set(plex.list_movie_keys(library_id))
@@ -201,7 +292,9 @@ def read_library(
         changed |= new
         everything = sorted(listed, key=_order)
 
-    read = LibraryRead(library_id=library_id, shows=shows, full=since is None, listed=listed)
+    read = LibraryRead(
+        library_id=library_id, shows=shows, full=since is None, listed=listed, reread=reread
+    )
     try:
         # A title not stored yet may have been watched before *since*.
         views, show_of_episode = plex.latest_views(
@@ -225,7 +318,7 @@ def read_library(
 
     watched = {key for key, at in views.items() if at >= since}
     watched |= credited_since(conn, since.isoformat())
-    watched |= _retry_keys(mark)
+    watched |= retry
     if shows:
         changed |= {show_of.get(key) or show_of_episode.get(key) or key for key in watched}
     else:
@@ -309,6 +402,15 @@ def store_library(engine: ScanEngine, read: LibraryRead, summary: dict[str, int]
                 failed.add(str(f.item.get("show_rating_key") or key) if read.shows else key)
         if not read.full:
             _carry_watches_to_copies(conn, stored)
+        conn.commit()
+    if read.reread:
+        begin_write(conn)
+        rereads = _rereads(conn)
+        marked = rereads.get(read.library_id, {})
+        for key, at in read.reread.items():
+            if marked.get(key) == at:
+                del marked[key]
+        _write_rereads(conn, rereads)
         conn.commit()
     return failed
 

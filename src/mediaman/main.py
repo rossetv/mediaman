@@ -22,8 +22,9 @@ from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 
 logger = logging.getLogger(__name__)
 
-# Docker kills at 10 seconds, and what plays is stopped on Plex after the wait.
-_GRACEFUL_SHUTDOWN_SECONDS = 5
+# Docker kills at 10 seconds, and what plays is stopped on Plex after the wait; the reaper and
+# the engine and MCP stops come after this, and the three together stay inside 8 seconds.
+_GRACEFUL_SHUTDOWN_SECONDS = 3
 
 # At the default 5 ms, one busy thread made a request reading the whole library wait seconds for the GIL.
 _GIL_SWITCH_INTERVAL_SECONDS = 0.0005

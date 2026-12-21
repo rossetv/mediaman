@@ -364,7 +364,7 @@ class _QueuingPool:
 def test_presses_cancelled_by_stop_leave_the_search_slots_free_after_the_next_start(
     world, monkeypatch
 ):
-    monkeypatch.setattr(runner_module, "ThreadPoolExecutor", _QueuingPool)
+    monkeypatch.setattr(runner_module, "DaemonPool", _QueuingPool)
     runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
     for _ in range(runner_module.JOB_WORKERS):
         runner.press(Unit("tv", world.series, 1))
@@ -844,3 +844,15 @@ def test_the_most_queries_a_search_may_send_are_all_answered_by_its_deadline(wor
 
     assert len(listed) == runner_module.MAX_QUERIES * 5
     assert all(world.status.get(i.id).failure_count == 0 for i in indexers)
+
+
+def test_a_search_after_the_indexers_are_swapped_asks_only_the_new_ones(world):
+    old, new = _Indexer(PACK), _Indexer(PACK)
+    slots = world.slots(old, new)
+    runner = world.runner(slots[:1], _Grabber(), **FAST)
+
+    runner.set_indexers(slots[1:])
+    listed = runner.search_releases(TitleKey("tv", 901), 1)
+
+    assert old.asked == [] and new.asked
+    assert [r.indexer for r in listed] == ["Indexer 1"]

@@ -11,6 +11,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadJob,
     DownloadNoAnswerError,
+    DownloadNoMatchError,
     DownloadRefusedError,
     JobStatus,
 )
@@ -231,13 +232,19 @@ class TestQueue:
         rpc.results["listgroups"] = [self.group(ActiveDownloads=0)]
         assert client.queue()[0].status is JobStatus.QUEUED
 
-    def test_global_pause_and_fully_paused_group_are_paused(self, client, rpc):
+    def test_a_fully_paused_group_is_paused(self, client, rpc):
         rpc.results["listgroups"] = [self.group(PausedSizeHi=1)]
         rpc.results["status"] = {"DownloadPaused": False}
-        assert client.queue()[0].status is JobStatus.PAUSED
+        (job,) = client.queue()
+        assert job.status is JobStatus.PAUSED and not job.client_paused
+
+    def test_a_global_pause_keeps_each_groups_own_status_and_marks_the_client_paused(
+        self, client, rpc
+    ):
         rpc.results["listgroups"] = [self.group()]
         rpc.results["status"] = {"DownloadPaused": True}
-        assert client.queue()[0].status is JobStatus.PAUSED
+        (job,) = client.queue()
+        assert job.status is JobStatus.DOWNLOADING and job.client_paused
 
     def test_job_added_elsewhere_has_no_tracking_id(self, client, rpc):
         rpc.results["status"] = {"DownloadPaused": False}
@@ -360,6 +367,26 @@ class TestRemove:
         rpc.results["editqueue"] = False
         with pytest.raises(DownloadClientError):
             client.remove(self.job(True))
+
+
+class TestResume:
+    def job(self, in_history=False):
+        return DownloadJob("5", None, "n", JobStatus.DOWNLOADING, "tv", 1, 1, in_history)
+
+    def test_resume_releases_the_group_by_its_id(self, client, rpc):
+        rpc.results["editqueue"] = True
+        client.resume(self.job())
+        assert rpc.params("editqueue") == ["GroupResume", 0, "", [5]]
+
+    def test_client_saying_no_is_an_error_not_a_silent_success(self, client, rpc):
+        rpc.results["editqueue"] = False
+        with pytest.raises(DownloadNoMatchError):
+            client.resume(self.job())
+
+    def test_a_job_in_the_history_is_refused_without_a_call(self, client, rpc):
+        with pytest.raises(DownloadClientError):
+            client.resume(self.job(in_history=True))
+        assert rpc.calls == []
 
 
 class TestConfigAndTest:

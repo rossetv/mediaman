@@ -431,8 +431,7 @@ def _series(
             skipped.extend(dropped)
             raise _Unadoptable("none of its files matches an episode TMDB lists")
         # Plex has a file for these; wanting them would fetch what the library already holds.
-        for episode_id in aside - taken:
-            conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (episode_id,))
+        store.set_episodes_monitored(conn, aside - taken, False)
     skipped.extend(unattached)
     skipped.extend(dropped)
     return Adopted(info.title, "series", attached)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 import pytest
@@ -40,6 +41,7 @@ ENGINE_TABLES = {
     "engine_wanted_attempts",
     "engine_plex_scans",
     "engine_shadow_decisions",
+    "engine_events",
     "engine_meta",
 }
 
@@ -577,9 +579,49 @@ def test_every_set_null_foreign_key_column_has_an_index(conn):
     assert missing == []
 
 
+def _drop_series_evicted_whole(conn: sqlite3.Connection) -> None:
+    # SQLite up to at least 3.50 drops a last column by cutting back to the nearest comma
+    # in the raw text, here one inside the comment above it, so the table is rebuilt.
+    # Foreign keys go off first, or dropping the old table would cascade to the seasons.
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'engine_series'").fetchone()[0]
+    indexes = [
+        r[0]
+        for r in conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index'"
+            " AND tbl_name = 'engine_series' AND sql IS NOT NULL"
+        )
+    ]
+    sql = re.sub(r"--[^\n]*", "", sql)
+    sql = sql[: sql.index(",", sql.rindex("last_refreshed_at"))] + "\n)"
+    columns = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(engine_series)"))
+    columns = columns.replace(", evicted_whole", "")
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with conn:
+            conn.execute(sql.replace("engine_series", "engine_series_v5", 1))
+            conn.execute(
+                f"INSERT INTO engine_series_v5 ({columns}) SELECT {columns} FROM engine_series"
+            )
+            conn.execute("DROP TABLE engine_series")
+            conn.execute("ALTER TABLE engine_series_v5 RENAME TO engine_series")
+            for index in indexes:
+                conn.execute(index)
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
+def _undo_version_6(conn: sqlite3.Connection) -> None:
+    conn.execute("DROP TABLE engine_events")
+    conn.execute("DROP INDEX idx_engine_episodes_air_date")
+    conn.execute("ALTER TABLE engine_movies DROP COLUMN release_date")
+    _drop_series_evicted_whole(conn)
+
+
 def _as_version_4(conn: sqlite3.Connection) -> None:
     """Make the open database look as the last release before the shadow table left it."""
     conn.execute("DROP TABLE engine_shadow_decisions")
+    _undo_version_6(conn)
     conn.execute("UPDATE engine_meta SET value = '4' WHERE key = 'schema_version'")
     conn.commit()
 
@@ -621,3 +663,98 @@ def test_a_version_older_than_the_oldest_step_is_still_refused_when_configured(d
 
     with pytest.raises(EngineSchemaChangedError, match="migration"):
         init_db(str(db_path))
+
+
+def _as_version_5(conn: sqlite3.Connection) -> None:
+    """Make the open database look as the last release before the events table left it."""
+    _undo_version_6(conn)
+    conn.execute("UPDATE engine_meta SET value = '5' WHERE key = 'schema_version'")
+    conn.commit()
+
+
+def test_a_configured_version_5_database_is_migrated_and_keeps_its_data(db_path):
+    conn = init_db(str(db_path))
+    conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
+        (NOW,),
+    )
+    conn.execute(
+        "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
+        " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
+        " VALUES ('movie', 1, 'Example', 'Example.2020', 'g', 1, 'q', 1, 'r', 'o', ?, ?)",
+        (NOW, NOW),
+    )
+    _movie(conn)
+    _as_version_5(conn)
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+        assert _count(conn, "engine_indexers") == 1
+        assert _count(conn, "engine_shadow_decisions") == 1
+        assert conn.execute("SELECT release_date FROM engine_movies").fetchall()[0][0] is None
+        assert "idx_engine_episodes_air_date" in {
+            r[1] for r in conn.execute("PRAGMA index_list(engine_episodes)")
+        }
+        conn.execute(
+            "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title)"
+            " VALUES (?, 'failed', 'r', 'tv', 1, 'Example')",
+            (NOW,),
+        )
+        names = {r[1] for r in conn.execute("PRAGMA index_list(engine_events)")}
+        assert {"idx_engine_events_at", "idx_engine_events_title"} <= names
+    finally:
+        conn.close()
+
+
+def test_a_version_5_show_evicted_as_a_whole_is_marked_so_by_the_migration(db_path):
+    conn = init_db(str(db_path))
+    for tmdb_id, policy, evicted in ((1, "none", NOW), (2, "none", None), (3, "all", NOW)):
+        series = conn.execute(
+            "INSERT INTO engine_series (tmdb_id, title, monitor_new, added_at)"
+            " VALUES (?, 'Show', ?, ?)",
+            (tmdb_id, policy, NOW),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO engine_seasons (series_id, season_number, evicted_at) VALUES (?, 1, ?)",
+            (series, evicted),
+        )
+    _as_version_5(conn)
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        rows = conn.execute("SELECT tmdb_id, evicted_whole FROM engine_series ORDER BY 1")
+        assert [tuple(r) for r in rows] == [(1, 1), (2, 0), (3, 0)]
+    finally:
+        conn.close()
+
+
+def test_the_migrated_tables_are_the_ones_a_new_database_gets(db_path, tmp_path):
+    migrated = init_db(str(db_path))
+    _as_version_5(migrated)
+    migrated.close()
+    migrated = init_db(str(db_path))
+    fresh = init_db(str(tmp_path / "fresh.db"))
+    try:
+
+        def shape(c, table):
+            return [tuple(r) for r in c.execute(f"PRAGMA table_info({table})")]
+
+        for table in ("engine_events", "engine_movies", "engine_series"):
+            assert shape(migrated, table) == shape(fresh, table)
+    finally:
+        migrated.close()
+        fresh.close()
+
+
+def test_events_are_numbered_without_reuse_after_the_newest_is_deleted(conn):
+    insert = (
+        "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title)"
+        " VALUES (?, 'failed', 'r', 'tv', 1, 'Example')"
+    )
+    conn.execute(insert, (NOW,))
+    conn.execute("DELETE FROM engine_events")
+    assert conn.execute(insert, (NOW,)).lastrowid == 2

@@ -94,6 +94,12 @@ class _Client:
     def history(self) -> list[DownloadJob]:
         return self.done
 
+    def remove(self, job: DownloadJob) -> None:
+        if self.lookup_fails:
+            raise DownloadClientError("connection refused")
+        self.jobs = [j for j in self.jobs if j.tracking_id != job.tracking_id]
+        self.done = [j for j in self.done if j.tracking_id != job.tracking_id]
+
     def has(self, tracking_id: str, client_id: str = "55", *, finished: bool = False) -> None:
         status = JobStatus.COMPLETED if finished else JobStatus.QUEUED
         job = DownloadJob(client_id, tracking_id, "x", status, "mm-tv", 1, 0, finished)
@@ -179,6 +185,9 @@ class World:
         return self.conn.execute(
             "SELECT * FROM engine_grabs WHERE tracking_id = ?", (ref,)
         ).fetchone()
+
+    def grab_row_state(self) -> str:
+        return str(self.conn.execute("SELECT state FROM engine_grabs").fetchone()[0])
 
     def grabs(self) -> int:
         return int(self.conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0])
@@ -406,6 +415,42 @@ def test_a_grab_the_client_could_not_take_waits_and_is_sent_again(world):
     assert world.status.get(world.indexer_ids[0]).grab_count == 1
 
 
+def test_the_hook_is_called_once_the_client_took_the_grab_and_not_when_it_did_not(world):
+    ctx = world.tv()
+    calls = []
+    g = world.grabber(on_sent=lambda: calls.append(world.grab_row_state()))
+    world.client.answers = [DownloadNoAnswerError("read timeout")]
+    g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    assert calls == []
+    g.resend_waiting()
+    assert calls == ["queued"]
+
+
+def test_a_failing_hook_does_not_undo_the_grab(world):
+    ctx = world.tv()
+
+    def boom():
+        raise RuntimeError("no")
+
+    ref = world.grabber(on_sent=boom).grab(Verdict(world.release(ctx)), ctx, origin="press")
+    assert world.grab_row(ref)["state"] == "queued"
+
+
+def test_the_client_provider_is_asked_at_each_send_so_a_swap_is_followed(world):
+    ctx = world.tv()
+    other = _Client("88")
+    current = [world.client]
+    g = world.grabber(client_provider=lambda: current[0])
+    g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    current[0] = other
+    movie = world.movie_ctx()
+    ref = g.grab(
+        Verdict(world.release(movie, name="Example.Film.2014.1080p")), movie, origin="press"
+    )
+    assert len(world.client.adds) == 1
+    assert [a[4] for a in other.adds] == [ref]
+
+
 def test_a_waiting_grab_is_not_sent_again_while_the_client_cannot_say_whether_it_has_it(world):
     ctx = world.tv()
     world.client.answers = [DownloadClientError("connection refused")]
@@ -424,6 +469,57 @@ def test_a_waiting_grab_that_was_failed_meanwhile_is_dropped(world):
     state.set_grab_state(world.conn, world.grab_row(ref)["id"], "failed", ISO)
     g.resend_waiting()
     assert len(world.client.adds) == 1
+
+
+def _cancel(world, ref: str) -> None:  # type: ignore[no-untyped-def]
+    state.set_grab_state(world.conn, world.grab_row(ref)["id"], "cancelled", ISO)
+
+
+def test_a_waiting_grab_cancelled_meanwhile_is_never_sent(world):
+    ctx = world.tv()
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+
+    _cancel(world, ref)
+    g.resend_waiting()
+    g.resend_waiting()
+
+    assert len(world.client.adds) == 1 and world.grab_row(ref)["state"] == "cancelled"
+
+
+def test_a_cancelled_grab_whose_unanswered_add_landed_is_taken_out_once_the_client_answers(world):
+    ctx = world.tv()
+    world.client.answers = [DownloadNoAnswerError("read timeout")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    _cancel(world, ref)
+    world.client.has(ref)  # the add landed after all
+    world.client.lookup_fails = True
+
+    g.resend_waiting()
+    assert [j.tracking_id for j in world.client.jobs] == [ref]
+
+    world.client.lookup_fails = False
+    g.resend_waiting()
+    assert world.client.jobs == [] and len(world.client.adds) == 1
+
+
+def test_a_grab_cancelled_while_its_add_is_on_the_way_is_taken_back_out(world):
+    ctx = world.tv()
+    client = world.client
+    original = client.add_nzb
+
+    def cancel_then_add(*args):  # type: ignore[no-untyped-def]
+        _cancel(world, args[4])
+        client.has(args[4], "92")
+        return original(*args)
+
+    client.add_nzb = cancel_then_add  # type: ignore[method-assign]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+
+    assert world.grab_row(ref)["state"] == "cancelled" and client.jobs == []
 
 
 def test_a_client_that_refuses_the_nzb_fails_the_grab(world):

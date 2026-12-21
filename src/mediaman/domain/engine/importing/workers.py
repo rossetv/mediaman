@@ -16,9 +16,10 @@ import functools
 import logging
 import threading
 from collections.abc import Callable
-from concurrent.futures import Future, InvalidStateError, ThreadPoolExecutor
+from concurrent.futures import Future, InvalidStateError
 
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.importing.run import Importer, ImportResult, Result
 from mediaman.domain.engine.importing.select import Left
@@ -36,7 +37,7 @@ class ImportWorkers:
         self._importer = importer
         self._transfers = transfers or disks.DiskQueues()
         self._lock = threading.Lock()
-        self._pools: dict[object, ThreadPoolExecutor] = {}
+        self._pools: dict[object, DaemonPool] = {}
         self._waiting: list[tuple[object, Callable[[], ImportResult], Future[ImportResult]]] = []
         # The import of each grab, by tracking id, while it waits or runs.
         self._busy: dict[str, Future[ImportResult]] = {}
@@ -117,10 +118,10 @@ class ImportWorkers:
         except OSError:
             return _NO_DISK
 
-    def _pool(self, key: object) -> ThreadPoolExecutor:
+    def _pool(self, key: object) -> DaemonPool:
         pool = self._pools.get(key)
         if pool is None:
-            pool = self._pools[key] = ThreadPoolExecutor(1, thread_name_prefix="import-disk")
+            pool = self._pools[key] = DaemonPool(1, "import-disk")
         return pool
 
     def _run(

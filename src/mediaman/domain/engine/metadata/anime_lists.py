@@ -8,7 +8,8 @@ or corrupt list gives an empty lookup and one warning, never an error.
 
 A series can map to several AniDB entries (one per season or cour), so a lookup answers a tuple.
 ``episode_offset`` is what to add to an AniDB episode number to get the episode number in the
-season; ``season`` is None where the list marks the entry as absolute-numbered.
+season; ``season`` is None where the list names none, and ``absolute`` is True only where the list
+marks the entry absolute-numbered (an explicit ``a``), never for a missing or unreadable season.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ class AnimeEntry:
     anidb_id: int
     season: int | None
     episode_offset: int
+    absolute: bool = False
 
 
 _NUMBER = re.compile(r"-?[0-9]{1,9}")
@@ -96,6 +98,7 @@ def parse(xml: bytes) -> AnimeLookup:
                     anidb_id,
                     _number(node.get("defaulttvdbseason")),
                     _number(node.get("episodeoffset")) or 0,
+                    node.get("defaulttvdbseason") == "a",
                 )
             )
         tmdb_id = _number(node.get("tmdbtv"))
@@ -105,6 +108,7 @@ def parse(xml: bytes) -> AnimeLookup:
                     anidb_id,
                     _number(node.get("tmdbseason")),
                     _number(node.get("tmdboffset")) or 0,
+                    node.get("tmdbseason") == "a",
                 )
             )
     return AnimeLookup(

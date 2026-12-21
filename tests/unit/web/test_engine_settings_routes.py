@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
-from mediaman.domain.engine.clients.base import ClientCategory
+from mediaman.domain.engine.clients.base import ClientCategory, DownloadClientError
 from mediaman.domain.engine.indexers import check as indexer_check
 from mediaman.domain.engine.indexers.check import IndexerCheck
 from mediaman.web.routes.settings import engine_clients, engine_indexers
@@ -23,6 +23,12 @@ NOW = "2026-01-01T12:00:00+00:00"
 @pytest.fixture(autouse=True)
 def _engine_on(monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+
+
+@pytest.fixture(autouse=True)
+def _nzbget_keeps_history(monkeypatch):
+    """No test reaches a real NZBGet when a client is saved."""
+    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: StubNzbget())
 
 
 @pytest.fixture
@@ -242,6 +248,36 @@ def test_a_new_address_or_password_for_a_client_needs_a_recent_password_check(cl
     assert _new_client(no_reauth).status_code == 403
 
 
+def _keeping(monkeypatch, days):
+    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: StubNzbget(keep_history=days))
+
+
+def test_a_client_cannot_be_added_enabled_while_nzbget_keeps_no_history(client, monkeypatch):
+    _keeping(monkeypatch, 0)
+    resp = _new_client(client)
+    assert resp.status_code == 422
+    assert "KeepHistory" in resp.json()["message"]
+    assert client.get("/api/engine/clients").json()["clients"] == []
+    assert _new_client(client, enabled=False).status_code == 201
+
+
+def test_a_client_cannot_be_enabled_later_while_nzbget_keeps_no_history(client, monkeypatch):
+    _keeping(monkeypatch, 0)
+    client_id = _new_client(client, enabled=False).json()["client"]["id"]
+    url = f"/api/engine/clients/{client_id}"
+    assert client.put(url, json={"enabled": True}).status_code == 422
+    assert client.get("/api/engine/clients").json()["clients"][0]["enabled"] is False
+    _keeping(monkeypatch, 7)
+    assert client.put(url, json={"enabled": True}).status_code == 200
+
+
+def test_a_client_that_cannot_be_asked_is_saved_as_before(client, monkeypatch):
+    stub = StubNzbget()
+    stub.broken["keep_history"] = DownloadClientError("connection refused")
+    monkeypatch.setattr(nzbget, "NzbgetClient", lambda config: stub)
+    assert _new_client(client).status_code == 201
+
+
 def test_a_client_can_be_removed_with_its_path_mappings(client, conn):
     client_id = _new_client(client).json()["client"]["id"]
     config_store.add_path_mapping(conn, client_id, "/downloads", "/data/dl")
@@ -326,7 +362,7 @@ def test_a_client_test_with_a_password_sealed_under_another_secret_asks_for_it_a
 def test_nzbget_keeping_no_history_is_a_problem_line(client, conn, tmp_path, monkeypatch):
     _stub_nzbget(monkeypatch, tmp_path, keep_history=0)
     _root(conn, tmp_path, "tv")
-    client_id = _new_client(client, category_tv="tv-cat").json()["client"]["id"]
+    client_id = _new_client(client, category_tv="tv-cat", enabled=False).json()["client"]["id"]
     body = client.post(f"/api/engine/clients/{client_id}/test").json()
     assert body["ok"] is False
     assert any(r["level"] == "problem" and "KeepHistory" in r["text"] for r in body["results"])
@@ -420,3 +456,19 @@ def test_kinds_sharing_a_category_have_every_one_of_their_folders_checked(
     )
 
     assert sorted(r.rsplit("/", 1)[-1] for r in seen["shared"]) == ["lib-anime", "lib-tv"]
+
+
+@pytest.mark.parametrize(("mode", "marked"), [("on", True), ("shadow", False), ("off", False)])
+def test_a_saved_root_is_marked_only_while_the_engine_is_on(
+    app_factory, authed_client, conn, monkeypatch, tmp_path, mode, marked
+):
+    from mediaman.domain.engine.importing import run
+    from mediaman.web.routes.settings import engine_media
+
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    seen = []
+    monkeypatch.setattr(run, "mark_root", lambda root: seen.append(root) or True)
+    api = authed_client(app_factory(engine_media.router, conn=conn), conn, with_reauth=True)
+    resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(tmp_path)})
+    assert resp.status_code == (201 if mode != "off" else 404)
+    assert seen == ([str(tmp_path)] if marked else [])

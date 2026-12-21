@@ -12,7 +12,7 @@ import requests
 from plexapi.exceptions import BadRequest
 
 from mediaman.domain.library.scanner import engine as engine_module
-from mediaman.domain.library.scanner._sync_library import MARKS_KEY
+from mediaman.domain.library.scanner._sync_library import MARKS_KEY, mark_replaced
 from mediaman.domain.library.scanner.engine import ScanEngine
 from mediaman.platform.db import init_db
 from mediaman.web.repository.watch_progress import save_progress
@@ -450,3 +450,110 @@ def test_a_film_removed_from_plex_is_gone_even_when_another_film_waits_to_be_sto
     ids = _ids(conn)
     assert "m1" not in ids
     assert "y1" in ids
+
+
+@pytest.fixture
+def undated(synced):
+    """The synced libraries, whose Plex now dates no change."""
+    conn, plex = synced
+    plex.__class__ = _UndatedPlex
+    return conn, plex
+
+
+def _replace_file(plex, key, size):
+    """Plex now holds a bigger file for film or season *key*, and dates nothing as changed."""
+    for item in plex.films + plex.seasons:
+        if item["plex_rating_key"] == key:
+            item["file_size_bytes"] = size
+
+
+def _size(conn, key):
+    return conn.execute("SELECT file_size_bytes FROM media_items WHERE id = ?", (key,)).fetchone()[
+        0
+    ]
+
+
+def _mark(conn, **ids):
+    mark_replaced(conn, show=ids.pop("show", False), tvdb_id=None, library_id=None, **ids)
+    conn.commit()
+
+
+def test_a_replaced_title_is_found_in_its_library_named_as_text(synced):
+    conn, _ = synced
+    conn.execute("UPDATE media_items SET tmdb_id = 55 WHERE id = 'm3'")
+    found = [
+        mark_replaced(conn, show=False, tmdb_id=55, tvdb_id=None, library_id=library)
+        for library in ("1", "2", "abc")
+    ]
+    assert found == [1, 0, 0]
+
+
+def test_a_film_whose_file_was_replaced_is_read_on_the_next_sync_though_plex_dated_no_change(
+    undated, freezer
+):
+    conn, plex = undated
+    conn.execute("UPDATE media_items SET tmdb_id = 55 WHERE id = 'm3'")
+    _replace_file(plex, "m3", 999)
+    _replace_file(plex, "m5", 999)
+    _mark(conn, tmdb_id=55)
+    freezer.tick(timedelta(minutes=11))
+
+    _sync(conn, plex)
+
+    assert (_read(plex), _size(conn, "m3"), _size(conn, "m5")) == ({"m3"}, 999, 10)
+
+
+def test_a_show_whose_file_was_replaced_is_read_on_the_next_sync_though_plex_dated_no_change(
+    undated, freezer
+):
+    conn, plex = undated
+    conn.execute("UPDATE media_items SET tmdb_id = 66 WHERE show_rating_key = 'A'")
+    _replace_file(plex, "A1", 999)
+    _replace_file(plex, "B1", 999)
+    _mark(conn, tmdb_id=66, show=True)
+    freezer.tick(timedelta(minutes=11))
+
+    _sync(conn, plex)
+
+    assert (_read(plex), _size(conn, "A1"), _size(conn, "B1")) == ({"A"}, 999, 5)
+
+
+def test_a_replaced_file_is_read_once_and_not_before_plex_has_had_time_to_scan(undated, freezer):
+    conn, plex = undated
+    conn.execute("UPDATE media_items SET tmdb_id = 55 WHERE id = 'm3'")
+    _mark(conn, tmdb_id=55)
+    freezer.tick(timedelta(minutes=2))
+    _sync(conn, plex)
+    assert _read(plex) == set()
+
+    freezer.tick(timedelta(minutes=10))
+    _sync(conn, plex)
+    assert _read(plex) == {"m3"}
+
+    plex.reads.clear()
+    freezer.tick(timedelta(minutes=1))
+    _sync(conn, plex)
+    assert _read(plex) == set()
+
+
+def test_a_replaced_file_marked_while_a_sync_ran_is_still_marked_after_it(undated, freezer):
+    conn, plex = undated
+    conn.execute("UPDATE media_items SET tmdb_id = 55 WHERE id = 'm3'")
+    _mark(conn, tmdb_id=55)
+    freezer.tick(timedelta(minutes=11))
+    read_movies = plex.read_movies
+
+    def read_and_mark(library_id, keys):
+        freezer.tick(timedelta(seconds=30))
+        _mark(conn, tmdb_id=55)
+        return read_movies(library_id, keys)
+
+    plex.read_movies = read_and_mark
+    _sync(conn, plex)
+    del plex.read_movies
+    plex.reads.clear()
+
+    freezer.tick(timedelta(minutes=11))
+    _sync(conn, plex)
+
+    assert _read(plex) == {"m3"}
