@@ -9,7 +9,7 @@ import pytest
 
 from mediaman.domain.engine.api import EngineUnavailable, ReleaseGone
 from mediaman.domain.engine.decide.types import Candidate
-from mediaman.domain.engine.grab.nzb_fetch import HostPacer, fetch_first
+from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer, fetch_first
 from mediaman.domain.engine.indexers.newznab import (
     NewznabIndexerError,
     NewznabItem,
@@ -131,3 +131,28 @@ def test_every_indexer_saying_gone_is_release_gone(code: int) -> None:
     )
     with pytest.raises(ReleaseGone):
         fetch_first(release, sources, _status(), _Pacer())
+
+
+def test_a_refused_redirect_counts_as_a_failure_of_that_indexer() -> None:
+    status = _status()
+    sources = _slots(a=_Source(NewznabRedirectRefusedError("elsewhere.example.invalid")))
+    with pytest.raises(EngineUnavailable):
+        fetch_first(_candidate(1), sources, status, _Pacer())
+    assert status.get(1).failure_count == 1
+    assert status.is_blocked(1)
+
+
+def test_no_other_copy_is_tried_once_the_fetch_has_run_out_of_time() -> None:
+    now = [0.0]
+
+    class _Hung(_Source):
+        def fetch_nzb(self, url: str) -> bytes:
+            now[0] += FETCH_BUDGET_S
+            return super().fetch_nzb(url)
+
+    second = _Source(NZB)
+    release = replace(_candidate(1), fallbacks=(_candidate(2),))
+    sources = _slots(a=_Hung(NewznabIndexerError("HTTP 504 from the indexer", 504)), b=second)
+    with pytest.raises(EngineUnavailable, match="no time left"):
+        fetch_first(release, sources, _status(), _Pacer(), clock=lambda: now[0])
+    assert second.links == []

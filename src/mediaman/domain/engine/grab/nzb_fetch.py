@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 #: Seconds between two fetches from one host.
 FETCH_INTERVAL_S = 2.0
+#: No other copy of a release is tried once this long has gone on fetching it.
+FETCH_BUDGET_S = 6.0
 #: Answers that say the indexer no longer has the release; 300 is Newznab's "no such item".
 _GONE_CODES = frozenset({300, 404, 410})
 
@@ -78,16 +80,23 @@ def fetch_first(
     indexers: Mapping[int, IndexerSlot],
     status: IndexerStatusService,
     pacer: HostPacer,
+    *,
+    clock: Callable[[], float] = time.monotonic,
 ) -> Fetched:
     """The NZB of *candidate*, else of the first of its fallbacks that serves one.
 
     The indexer that serves it has the grab counted against its daily limit. Raises
     ``ReleaseGone`` when every indexer said the release is gone or is no longer
-    configured, and ``EngineUnavailable`` when any could not be asked or did not answer.
+    configured, and ``EngineUnavailable`` when any could not be asked or did not answer,
+    or ``FETCH_BUDGET_S`` ran out before the copies left were tried.
     """
     gone: list[str] = []
     unavailable: list[str] = []
-    for copy in (candidate, *candidate.fallbacks):
+    ends = clock() + FETCH_BUDGET_S
+    for n, copy in enumerate((candidate, *candidate.fallbacks)):
+        if n and clock() >= ends:
+            unavailable.append(f"no time left to try {len(candidate.fallbacks) + 1 - n} more")
+            break
         slot = _slot(copy, indexers)
         if slot is None:
             gone.append(f"indexer {copy.indexer_id} is not configured")
@@ -138,7 +147,10 @@ def _failure(
 ) -> tuple[bool, str]:
     """Whether the failure says the release is gone, and why, in words that hold no link."""
     if isinstance(exc, NewznabRedirectRefusedError):
-        return False, f"redirected to {exc.host or 'no host'}, outside its own domain"
+        why = f"redirected to {exc.host or 'no host'}, outside its own domain"
+        # Counted, so the indexer is held back instead of being asked again on every search.
+        status.record_failure(slot.id, f"NZB fetch {why}")
+        return False, why
     if isinstance(exc, SafeHTTPRateLimited):
         status.record_rate_limited(slot.id, exc.retry_after)
         return False, "rate limited"

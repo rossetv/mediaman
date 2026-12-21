@@ -39,6 +39,10 @@ _NZB_MAX_BYTES = 50 * 1024 * 1024
 _NZB_SNIFF_BYTES = 4096
 #: The longest a connect is given; the client's own default.
 _CONNECT_TIMEOUT_S = 5.0
+#: An NZB download waits this long for each answer, and this long for its whole body, so a host
+#: that hangs or drips cannot hold a grab for long.
+NZB_READ_TIMEOUT_S = 4.0
+NZB_TIMEOUT_S = 8.0
 
 _NS_NEWZNAB = "{http://www.newznab.com/DTD/2010/feeds/attributes/}"
 
@@ -312,7 +316,12 @@ class NewznabClient:
         # The link comes from the indexer's own answer, so it and its redirects may not
         # point at this host's loopback or LAN, bar the indexer's own host.
         body = self._get(
-            url, max_bytes=_NZB_MAX_BYTES, follow_redirects=True, strict_egress=True
+            url,
+            max_bytes=_NZB_MAX_BYTES,
+            follow_redirects=True,
+            strict_egress=True,
+            timeout=_http_timeout(NZB_READ_TIMEOUT_S),
+            total_timeout=NZB_TIMEOUT_S,
         ).content
         head = body[:_NZB_SNIFF_BYTES]
         if b"<nzb" in head.lower():

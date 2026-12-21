@@ -212,6 +212,14 @@ def test_fetch_nzb_returns_bytes_and_follows_redirects() -> None:
     assert kw["follow_redirects"] is True and kw["max_bytes"] == 50 * 1024 * 1024
 
 
+def test_fetch_nzb_gives_a_hung_host_a_short_read_timeout_and_a_total_one() -> None:
+    c, http = _client(b"<nzb></nzb>")
+    c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
+    kw = http.get.call_args.kwargs
+    assert max(kw["timeout"]) <= 5
+    assert kw["total_timeout"] is not None and kw["total_timeout"] <= 10
+
+
 def test_fetch_nzb_refuses_html() -> None:
     c, _ = _client(b"<html><body>Please log in</body></html>")
     with pytest.raises(NewznabNotNzbError):
