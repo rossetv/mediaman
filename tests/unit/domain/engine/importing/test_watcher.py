@@ -1117,3 +1117,55 @@ def test_last_read_is_the_latest_queue_with_its_time_and_survives_a_failed_read(
     client.queued = [_job(status=JobStatus.PAUSED)]
     w.poll()
     assert w.last_read() == (client.queued, START + 10)
+
+
+# --- the jobs of cancelled grabs ----------------------------------------------------------
+
+
+def _cancelled(conn, tracking="trk-1", at=NOW):
+    gid = _grab(conn, tracking)
+    state.set_grab_state(conn, gid, "cancelled", at, error="cancelled by the admin")
+    return gid
+
+
+def test_a_job_that_landed_for_a_grab_cancelled_before_a_restart_is_removed(conn, client, make):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make().poll()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_cancelled_grabs_job_is_removed_once_the_client_answers_again(conn, client, make):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    client.down = True
+    w = make()
+    w.poll()
+    assert client.removed == []
+    client.down = False
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_cancelled_grab_whose_job_is_gone_stops_the_client_being_read(conn, client, make):
+    _cancelled(conn)
+    w = make()
+    w.clock[0] += watcher.SENDING_GRACE
+    w.poll()
+    reads = client.reads
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert client.reads == reads
+
+
+def test_the_job_of_a_cancelled_grab_whose_import_is_still_open_is_kept(conn, client, make):
+    gid = _cancelled(conn)
+    conn.execute(
+        "INSERT INTO engine_import_steps (grab_id, source_path, step, updated_at)"
+        " VALUES (?, '/downloads/x.mkv', 'transferring', ?)",
+        (gid, NOW),
+    )
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make().poll()
+    assert client.removed == []

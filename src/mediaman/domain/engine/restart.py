@@ -17,6 +17,10 @@ The download side is settled by the watcher as it reads the client, with the cal
 * ``uncleaned`` finds the finished jobs of grabs imported by the old process whose folder
   and history entry it never removed, so they are handed over once more and cleaned up after
   only when nothing in them was left for a person;
+* ``stray`` finds the grabs cancelled lately whose job the client may still hold: an add that
+  landed after the cancel, whether the old process forgot it or the client was not answering
+  when the cancel tried to take it back. The watcher removes such a job before it downloads
+  what is no longer wanted;
 * the watcher's first round sweeps the copy temp files and moved-aside files a crash left.
 """
 
@@ -33,6 +37,8 @@ from mediaman.domain.engine.decide.search_state import requeue_interrupted
 logger = logging.getLogger(__name__)
 
 LOST_SEND = "the engine stopped before the download client took it"
+#: How long after its cancel a grab's job is still looked for in the client.
+STRAY_DAYS = 30
 
 
 def reconcile(conn: sqlite3.Connection, *, now: str) -> int:
@@ -67,3 +73,18 @@ def uncleaned(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> l
         (state.IMPORT_STEPS[-1], state.IMPORT_FAILED),
     ).fetchall()
     return [history[r[0]] for r in rows if r[0] in history]
+
+
+def stray(conn: sqlite3.Connection, *, since: str) -> list[tuple[str, str]]:
+    """The grabs cancelled at or after *since* with no import step open, as (tracking id,
+    when cancelled): a job the client holds for one is nobody's. One whose import is still
+    open keeps its job until the import stops, as the cancel left it."""
+    marks = ", ".join("?" for _ in state.IMPORT_STEPS[:-1])
+    rows = conn.execute(
+        "SELECT g.tracking_id, g.state_since FROM engine_grabs g"
+        " WHERE g.state = 'cancelled' AND g.state_since >= ?"
+        " AND NOT EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id"
+        f" AND s.step IN ({marks})) ORDER BY g.id",
+        (since, *state.IMPORT_STEPS[:-1]),
+    ).fetchall()
+    return [(str(r[0]), str(r[1])) for r in rows]
