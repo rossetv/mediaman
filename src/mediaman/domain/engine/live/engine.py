@@ -510,13 +510,21 @@ def _progress(
 def _close_waiting(
     conn: sqlite3.Connection, title: Unit, seasons: frozenset[int] | None, now: datetime
 ) -> None:
-    """Close the title's searches still waiting, or those of *seasons*, as no longer wanted."""
+    """Close the title's searches still waiting, or those of *seasons*, as no longer wanted;
+    a search for the whole show goes too once none of its seasons is wanted."""
     picked = sorted(seasons or ())
+    whole = ""
     with own_transaction(conn):
+        if seasons is not None:
+            wanted = conn.execute(
+                "SELECT 1 FROM engine_seasons WHERE series_id = ? AND monitored = 1 LIMIT 1",
+                (title.title_id,),
+            ).fetchone()
+            whole = " OR season_number IS NULL" if wanted is None else ""
         conn.execute(
             "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE kind = ?"
             " AND title_id = ? AND started_at IS NULL AND finished_at IS NULL"
-            + ("" if seasons is None else f" AND season_number IN ({_marks(picked)})"),
+            + ("" if seasons is None else f" AND (season_number IN ({_marks(picked)}){whole})"),
             (now.isoformat(), search_state.NOT_WANTED, title.kind, title.title_id, *picked),
         )
 

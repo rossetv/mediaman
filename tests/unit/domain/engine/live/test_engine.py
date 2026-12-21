@@ -245,3 +245,24 @@ def test_search_now_presses_each_missing_season_of_the_title_and_no_other(conn):
     assert engine.search_now(TitleKey("movie", 600)) is True
 
     assert runner.pressed == [Unit("tv", show, 1), Unit("movie", runner.pressed[-1].title_id)]
+
+
+def test_no_longer_wanting_the_last_seasons_closes_the_shows_own_waiting_search(conn):
+    _, show = _missing_titles(conn, 0)
+    _searched(conn, Unit("tv", show, None), _at(2))
+    engine = _on_engine(conn)
+
+    def waiting() -> bool:
+        return (
+            conn.execute(
+                "SELECT 1 FROM engine_search_jobs WHERE title_id = ? AND season_number IS NULL"
+                " AND finished_at IS NULL",
+                (show,),
+            ).fetchone()
+            is not None
+        )
+
+    engine.set_wanted(TitleKey("tv", 700), False, frozenset({1}))
+    assert waiting()
+    engine.set_wanted(TitleKey("tv", 700), False, frozenset({2}))
+    assert not waiting()
