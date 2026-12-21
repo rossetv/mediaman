@@ -384,25 +384,30 @@ def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start
 
 
 #: A process whose engine threads are all busy for good when it ends: a search pressed, an
-#: import and a next-release grab, each stopped the way the runtime stops them.
+#: indexer call of a search, an import and a next-release grab, each stopped the way the
+#: runtime stops them.
 _BUSY_AT_EXIT = """
 import sys, threading
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.workers import ImportWorkers
+from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_many
 from mediaman.domain.engine.live.runtime import Runtime
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import init_db
 
 never = threading.Event()
-busy = threading.Barrier(4, timeout=10)
+busy = threading.Barrier(5, timeout=10)
 
-def block(*_args):
+def block(*_args, **_kwargs):
     busy.wait()
     never.wait()
 
 class Searches(SearchRunner):
     run_job = retry_next = block
+
+class Stuck:
+    search = block
 
 class Imports:
     import_job = block
@@ -421,7 +426,12 @@ workers.hand_over(
 engine = Runtime("k" * 64, sys.argv[2])
 engine.runner = runner
 engine._retry_soon(Unit("movie", 2))
+asked = threading.Thread(target=search_many, daemon=True, args=(
+    [IndexerSlot(id=1, name="stuck", client=Stuck())], [SearchRequest(kind="search", query="x")]
+), kwargs={"may_send": lambda _slot: True, "deadline_s": 0.2, "per_indexer_s": 0.2})
+asked.start()
 busy.wait()
+asked.join(10)
 runner.stop()
 engine._stop_retries()
 threading.Thread(target=workers.stop, daemon=True).start()
