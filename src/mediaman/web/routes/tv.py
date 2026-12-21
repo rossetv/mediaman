@@ -758,8 +758,15 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
     """What it takes to start *play* again as it was, and where it had got to; a start of a lost
     play also stands for that play, whose ticket its TV may hold yet."""
     lost = {"lost": play.resumed} if play.resumed is not None else {}
+    # Until the TV plays the change, it may still report, or hold the ticket of, the play before.
+    change = (
+        {"change_of": play.change_of}
+        if play.change_of is not None and play.state in ("starting", "loading")
+        else {}
+    )
     return {
         **lost,
+        **change,
         "user": play.user,
         "user_id": play.user_id,
         "rating_key": play.rating_key,
@@ -833,11 +840,11 @@ def _lost_change(state: dict[str, Any]) -> str | None:
 
 def _stands_for(state: dict[str, Any] | None, play_id: str | None) -> bool:
     """Whether the TV's resume record is that of *play_id*: the play it names, the one a change
-    still starting took the place of, or the lost play it is a start of."""
+    took the place of, or the lost play it is a start of."""
     if state is None or not isinstance(play_id, str):
         return False
     was = state.get("was")
-    return play_id in (state.get("play_id"), state.get("lost")) or (
+    return play_id in (state.get("play_id"), state.get("lost"), state.get("change_of")) or (
         isinstance(was, dict) and was.get("play_id") == play_id
     )
 
@@ -1040,6 +1047,14 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     latest = _stands_for(kept, state.get("play_id"))
     if latest and kept is not None and "was" in kept and not following:
         state["was"] = kept["was"]
+    if kept is not None and kept.get("change_of") == play_id and not following:
+        # The ticket is of the play a change took the place of: go on with the change.
+        state.update(
+            {
+                n: kept.get(n)
+                for n in ("quality", "subtitle", "audio", "step", "adapt_run", "h264_only")
+            }
+        )
     if find_user_id(conn, user) != user_id or not repo.is_paired(conn, key, user):
         why = "its person is no longer paired"
     elif (
@@ -1336,6 +1351,8 @@ def _start_on(
             asks=asks,
         )
         was = _played_before(conn, key, over, rating_key, players)
+        if was is not None:
+            play.change_of = was["play_id"]
         if resumed:
             lost.append(repo.resume_state(conn, key))
         command.append(

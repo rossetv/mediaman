@@ -194,6 +194,9 @@ class Play:
     unchanged: str | None = None
     #: The lost play it is a start of, by the id its TV knew that play by.
     resumed: str | None = None
+    #: The play a change of quality or tracks took the place of, by its id: a TV that has not yet
+    #: heard of the change still knows that one.
+    change_of: str | None = None
     #: The title's type in Plex: "movie" or "episode".
     kind: str = "movie"
     #: The TV it plays on, by the hash of its token, once begun.
@@ -240,6 +243,8 @@ class _Tv:
     noted_at: float = 0.0
     noted_placed: bool = False
     noted_s: float = 0.0
+    #: Whether what was kept still named the play a change took the place of.
+    noted_changing: bool = False
     #: The lost play that is starting again by itself, whether a start of it is under way, how
     #: many failed, when it was first tried and when it may be tried next.
     resuming: str | None = None
@@ -538,7 +543,11 @@ class Players:
             if tv.play is not None:
                 if tv.play.hidden:
                     return "starting"
-                return "started" if tv.play.resumed == play_id else "taken"
+                if tv.play.resumed == play_id or (
+                    tv.play.change_of == play_id and _changing(tv.play)
+                ):
+                    return "started"
+                return "taken"
             for other in self._tvs.values():
                 play = other.play
                 if play is None or play.state in _OVER:
@@ -565,8 +574,16 @@ class Players:
             # The TV's first word of where it is is kept at once: until then, only where it began.
             first = play.placed and not tv.noted_placed
             jumped = abs(play.position_s - tv.noted_s) > JUMP_SECONDS
-            if tv.noted == play.id and not (first or jumped) and now - tv.noted_at < NOTE_SECONDS:
+            # Kept at once when the change starts to play, so that the play before it no longer
+            # stands for it.
+            settled = tv.noted_changing and not _changing(play)
+            if (
+                tv.noted == play.id
+                and not (first or jumped or settled)
+                and now - tv.noted_at < NOTE_SECONDS
+            ):
                 return None
+            tv.noted_changing = _changing(play)
             tv.noted, tv.noted_at, tv.noted_placed = play.id, now, play.placed
             tv.noted_s = play.position_s
             return play
@@ -1056,6 +1073,11 @@ _players = Players()
 
 def get_players() -> Players:
     return _players
+
+
+def _changing(play: Play) -> bool:
+    """Whether *play* is a change that has not started to play yet."""
+    return play.change_of is not None and play.state in ("starting", "loading")
 
 
 def _goes_on(play: Play) -> bool:
