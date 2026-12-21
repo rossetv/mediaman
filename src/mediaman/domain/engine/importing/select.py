@@ -61,6 +61,10 @@ class JobTooLarge(Exception):
     """The job folder holds more files or deeper folders than a download should."""
 
 
+class UnsafeJobPath(Exception):
+    """The job path is a symlink, or neither a file nor a folder; it is not read."""
+
+
 @dataclass(frozen=True)
 class Episode:
     """One episode a grab is for, with every number a file name may give it by."""
@@ -198,20 +202,19 @@ def _hidden(name: str) -> bool:
 def video_files(root: Path) -> list[VideoFile]:
     """The video files of the job at *root*, a folder or a single file, by relative path.
 
-    Symlinks are never followed, nor is *root* itself when it is one, and hidden files and
-    folders are left out. Raises JobTooLarge past MAX_ENTRIES entries or MAX_DEPTH folders
-    down, so a cut-short list is never taken for the whole job.
+    Symlinks are never followed and hidden files and folders are left out. An empty list
+    means the job holds no video; a path that cannot be read raises instead (OSError, or
+    UnsafeJobPath for a *root* that is a symlink), since that is a fault of ours, not the
+    release's. Raises JobTooLarge past MAX_ENTRIES entries or MAX_DEPTH folders down, so a
+    cut-short list is never taken for the whole job.
     """
-    try:
-        info = os.lstat(root)
-    except FileNotFoundError:
-        return []
+    info = os.lstat(root)
     if stat.S_ISREG(info.st_mode):
         if root.suffix.lower() in VIDEO_EXTENSIONS and not _hidden(root.name):
             return [VideoFile(root, root.name, info.st_size)]
         return []
     if not stat.S_ISDIR(info.st_mode):
-        return []
+        raise UnsafeJobPath(f"{root} is not a plain file or folder")
     found: list[VideoFile] = []
     seen = 0
     folders: list[tuple[Path, int]] = [(root, 0)]

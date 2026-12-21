@@ -125,10 +125,16 @@ def test_the_walk_finds_videos_only_and_follows_no_symlink(tmp_path):
     ]
 
 
-def test_a_job_folder_that_is_a_symlink_is_not_read(tmp_path):
+def test_a_job_folder_that_is_a_symlink_is_refused_not_read(tmp_path):
     _write(tmp_path / "real" / "Example.Show.S01E01.mkv")
     os.symlink(tmp_path / "real", tmp_path / "job")
-    assert video_files(tmp_path / "job") == []
+    with pytest.raises(select.UnsafeJobPath):
+        video_files(tmp_path / "job")
+
+
+def test_a_missing_job_folder_is_an_error_not_an_empty_job(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        video_files(tmp_path / "gone")
 
 
 def test_a_job_that_is_one_file_gives_that_file(tmp_path):

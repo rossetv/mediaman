@@ -63,6 +63,16 @@ def test_the_runtime_is_read_from_ffmpegs_report_though_it_exits_with_an_error(m
     assert seen["args"][-2:] == ["-i", str(FILE)]
 
 
+def test_a_duration_in_the_files_own_metadata_is_not_taken_for_its_runtime(monkeypatch):
+    _ffmpeg_says(
+        monkeypatch,
+        b"Input #0, matroska,webm, from 'Duration: 09:00:00.00.mkv':\n"
+        b"  Metadata:\n    title           : Duration: 08:00:00.00\n"
+        b"  Duration: 00:01:00.00, start: 0.000000\n",
+    )
+    assert sample.read_runtime(FILE) == pytest.approx(60.0)
+
+
 def test_a_report_with_no_duration_gives_no_runtime(monkeypatch):
     _ffmpeg_says(monkeypatch, b"  Duration: N/A, start: 0.000000, bitrate: N/A\n")
     assert sample.read_runtime(FILE) is None
