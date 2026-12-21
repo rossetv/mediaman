@@ -1,0 +1,209 @@
+"""Audio languages named in a release name.
+
+Ported from the language handling of Sonarr and Radarr (Parser/LanguageParser.cs),
+https://github.com/Sonarr/Sonarr and https://github.com/Radarr/Radarr, which are
+licensed under the GNU General Public License v3.0. This port is a derivative work and
+is distributed under the same licence: https://www.gnu.org/licenses/gpl-3.0.html
+
+Codes are the ones mediaman uses (``mediaman.domain.tv.cast.tracks.LANGUAGES``): ISO
+639-1 where a language has one, else 639-2/T.
+"""
+
+from __future__ import annotations
+
+import re
+
+#: Returned when the name tags no audio language: the caller treats the release as being in
+#: the title's original language.
+UNKNOWN = "unknown"
+#: Returned for a multi-audio or dual-audio release. It does not say which languages the
+#: release holds, so the caller decides what it counts for.
+MULTI = "multi"
+
+# Scene tokens that name a language unambiguously. Bare two-letter codes ("it", "de",
+# "no") are left out: they are ordinary words or part of other tags.
+_ALIASES: dict[str, tuple[str, ...]] = {
+    "en": ("english", "eng"),
+    "fr": (
+        "french",
+        "truefrench",
+        "fre",
+        "fra",
+        "vf",
+        "vff",
+        "vfq",
+        "vfi",
+        "vf2",
+        "vostfr",
+        "subfrench",
+    ),
+    "de": ("german", "ger", "deutsch"),
+    "es": ("spanish", "spa", "esp", "castellano", "latino"),
+    "it": ("italian", "ita"),
+    "pt": ("portuguese", "por", "ptbr"),
+    "nl": ("dutch", "flemish"),
+    "ru": ("russian", "rus"),
+    "pl": ("polish", "pol"),
+    "ja": ("japanese", "jap", "jpn"),
+    "ko": ("korean", "kor"),
+    "zh": ("chinese", "mandarin", "chi", "chs", "cht"),
+    "yue": ("cantonese",),
+    "hi": ("hindi",),
+    "sv": ("swedish", "swe"),
+    "da": ("danish", "dan"),
+    "fi": ("finnish", "fin"),
+    "no": ("norwegian", "nor"),
+    "cs": ("czech", "cze"),
+    "hu": ("hungarian", "hun"),
+    "tr": ("turkish", "tur"),
+    "el": ("greek", "ell"),
+    "he": ("hebrew", "heb"),
+    "ar": ("arabic", "ara"),
+    "th": ("thai",),
+    "uk": ("ukrainian", "ukr"),
+    "ro": ("romanian", "rum"),
+    "ta": ("tamil",),
+    "te": ("telugu",),
+}
+_CODE_BY_TOKEN = {token: code for code, tokens in _ALIASES.items() for token in tokens}
+
+# Tags that make a language a subtitle, not audio, when they sit next to it.
+_SUBTITLE_WORDS = frozenset({"sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "hc"})
+# Tags that are subtitles on their own, whatever the surrounding tokens.
+_SUBTITLE_ONLY = frozenset({"vostfr", "subfrench"})
+_MULTI_WORDS = frozenset({"multi", "multiaudio", "multilang", "multilingual", "dualaudio"})
+# Sonarr has no "dual" tag at all; here it counts only as "Dual Audio" or "Dual ENG SPA".
+_DUAL = "dual"
+_MAX_NAME_LENGTH = 512
+
+# An episode marker ends the series title; what follows it up to the first technical tag
+# is the episode's own title, where a language word is a word and not an audio tag.
+_EPISODE_MARKER = re.compile(r"s\d{1,4}(?:e\d{1,4})+|e\d{1,4}")
+_EPISODE_TITLE_END = re.compile(
+    r"\d{3,4}[pi]|[248]k|(?:19|20)\d{2}|dl|proper|repack|real|rerip|internal|web|webdl|webrip"
+    r"|hdtv|pdtv|sdtv|bluray|bdrip|brrip|dvdrip|dvd|hdrip|remux|x26[45]|h26[45]|hevc|avc|xvid"
+)
+
+_TECHNICAL_SUFFIXES = ("mux", "rip", "scr", "dvd", "bd", "hd", "dl")
+
+_TOKEN = re.compile(r"[a-z0-9]+")
+
+# Words that are release tags, never part of an episode title. When one follows a language
+# tag, the language is audio.
+_TECHNICAL_WORDS = frozenset(
+    {
+        # audio
+        "ac3", "ac3d", "aac", "dts", "dd", "ddp", "eac3", "truehd", "atmos", "flac", "opus",
+        "mp3", "ws", "dubbed", "dub", "dual", "audio", "dl", "multi",
+        # picture
+        "hdr", "hdr10", "hdr10plus", "hlg", "dv", "dovi", "sdr", "uhd", "fhd", "hd", "sd",
+        "10bit", "8bit", "hq", "hybrid", "imax", "ntsc", "pal",
+        # streaming services
+        "nf", "amzn", "dsnp", "hmax", "atvp", "hulu", "pcok", "pmtp", "it", "max", "cr",
+        # release flags
+        "proper", "repack", "rerip", "internal", "real", "complete", "extended", "uncut",
+        "remastered", "limited", "retail", "readnfo", "nfofix", "dirfix", "subforced",
+        "sample", "web", "webdl", "webrip", "hdtv", "bluray", "bdrip", "dvdrip", "remux",
+        "bdmux", "satrip", "dvdr", "dvdscr", "hddvd", "bdremux", "webdlrip", "uhdbd", "uhdrip",
+        "webhd", "unrated", "directors", "theatrical", "hdlight", "anime", "divx", "dsr",
+    }
+)  # fmt: skip
+
+
+def _is_dual_tag(tokens: list[str], i: int) -> bool:
+    nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+    return tokens[i] == _DUAL and (nxt == "audio" or nxt in _CODE_BY_TOKEN)
+
+
+def _is_plain_word(token: str) -> bool:
+    """An ordinary word: letters only, and neither a subtitle tag nor a release tag.
+
+    Source words come in many spellings (``WEBMux``, ``TVRip``, ``DLMux``), so a token that
+    ends like one, or is one or two letters long, counts as a tag too.
+    """
+    return (
+        token.isalpha()
+        and len(token) > 2
+        and token not in _SUBTITLE_WORDS
+        and token not in _TECHNICAL_WORDS
+        and not token.endswith(_TECHNICAL_SUFFIXES)
+    )
+
+
+def _episode_title_span(tokens: list[str]) -> tuple[int, int]:
+    """The token range holding an episode title, empty when the name has no episode marker."""
+    marker = next((i for i, t in enumerate(tokens) if _EPISODE_MARKER.fullmatch(t)), None)
+    if marker is None:
+        return 0, 0
+    start = marker + 1
+    while start < len(tokens) and re.fullmatch(r"e\d{1,4}", tokens[start]):
+        start += 1
+    end = next(
+        (i for i in range(start, len(tokens)) if _EPISODE_TITLE_END.fullmatch(tokens[i])),
+        len(tokens),
+    )
+    return start, end
+
+
+def parse_languages(name: str, title_end: int = 0) -> list[str]:
+    """The audio languages a release name tags, in the order named, without repeats.
+
+    ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
+    A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
+    A lone German tag with ``DL`` adds ``"unknown"``: the original audio is on the release too.
+    Between an episode marker and the first technical tag a language word is read as part of
+    an episode title only when an ordinary word follows it, and that word is neither the
+    last nor the group (``S01E04.Japanese.Garden.Party.1080p``). When unsure it counts: a wrong
+    count refuses a good release, a missed dub grabs the wrong one.
+    Only the text from ``title_end`` on is read, so a title such as "Quiet Chi Orchard"
+    is not taken for a language; 0 reads the whole name. A name over 512 characters is
+    refused as untrusted and gives ``["unknown"]``.
+    """
+    if len(name) > _MAX_NAME_LENGTH:
+        return [UNKNOWN]
+    text = name[title_end:].lower()
+    matches = list(_TOKEN.finditer(text))
+    raw = [m.group() for m in matches]
+    # "dual" is a tag only before an audio word: rewrite it to a multi word, drop it otherwise.
+    keep = [i for i, t in enumerate(raw) if t != _DUAL or _is_dual_tag(raw, i)]
+    tokens = ["dualaudio" if raw[i] == _DUAL else raw[i] for i in keep]
+    # A token written after a hyphen is the release group, not a word of an episode title.
+    after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
+    title_start, title_stop = _episode_title_span(tokens)
+    found: list[str] = []
+    i = 0
+    while i < len(tokens):
+        if tokens[i] not in _CODE_BY_TOKEN and tokens[i] not in _MULTI_WORDS:
+            i += 1
+            continue
+        # A run of language tags stands together: "Multi.German.English.Subs" are subtitles.
+        end = i
+        while end < len(tokens) and (tokens[end] in _CODE_BY_TOKEN or tokens[end] in _MULTI_WORDS):
+            end += 1
+        # A subtitle word before the run, or after it with nothing language-like behind it,
+        # makes the run subtitles; "ITA.SPA.Sub.Ita.Eng" keeps ITA.SPA as audio.
+        is_subs = (i > 0 and tokens[i - 1] in _SUBTITLE_WORDS) or (
+            end < len(tokens)
+            and tokens[end] in _SUBTITLE_WORDS
+            and not (end + 1 < len(tokens) and tokens[end + 1] in _CODE_BY_TOKEN)
+        )
+        in_episode_title = (
+            title_start <= i
+            and end < title_stop
+            and end < len(tokens) - 1
+            and not after_hyphen[end]
+            and _is_plain_word(tokens[end])
+        )
+        if not is_subs and not in_episode_title:
+            for token in tokens[i:end]:
+                if token in _SUBTITLE_ONLY:
+                    continue
+                code = MULTI if token in _MULTI_WORDS else _CODE_BY_TOKEN[token]
+                if code not in found:
+                    found.append(code)
+        i = end
+    if found == ["de"] and any(
+        t == "dl" and (i == 0 or tokens[i - 1] != "web") for i, t in enumerate(tokens)
+    ):
+        found.append(UNKNOWN)
+    return found or [UNKNOWN]

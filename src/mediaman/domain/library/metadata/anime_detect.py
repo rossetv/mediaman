@@ -7,7 +7,7 @@ from typing import Any
 # Known Japanese animation studios.  Checked against the lower-cased Plex
 # ``studio`` field when the show has the ``Animation`` genre but not the
 # explicit ``Anime`` genre tag.
-_JP_STUDIOS: frozenset[str] = frozenset(
+JP_STUDIOS: frozenset[str] = frozenset(
     {
         "a-1 pictures",
         "bones",
@@ -43,11 +43,13 @@ _JP_STUDIOS: frozenset[str] = frozenset(
     }
 )
 
+_JP_STUDIOS = JP_STUDIOS
+
 
 def is_anime(show: Any) -> bool:
     """Return True if *show* (a plexapi show object) is likely anime.
 
-    True for an Anime genre tag, or an Animation tag plus a studio in _JP_STUDIOS. The
+    True for an Anime genre tag, or an Animation tag plus a studio in JP_STUDIOS. The
     studio check avoids false positives for Western animation that carries only the
     Animation tag.
     """
@@ -57,4 +59,4 @@ def is_anime(show: Any) -> bool:
     if "animation" not in genres:
         return False
     studio = (show.studio or "").lower()
-    return studio in _JP_STUDIOS
+    return studio in JP_STUDIOS
