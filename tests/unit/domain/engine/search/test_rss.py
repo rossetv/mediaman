@@ -4,6 +4,7 @@ indexer is asked for no more than its share of the day."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -221,6 +222,27 @@ def test_a_post_read_before_is_not_taken_again(world):
 
     assert loop.poll() == 0
     assert len(world.grabs()) == 1
+
+
+def test_a_cursor_that_cannot_be_read_counts_as_no_cursor(world):
+    key = rss._cursor_key(7)
+    for bad in ('{"at": "2024-01-01T00:00:00+00:00", "posts": ["a"]}', "[1]", "not json"):
+        world.conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, bad)
+        )
+        assert rss._load_cursor(world.conn, 7) is None
+
+
+def test_a_cursor_saved_as_a_list_of_ids_is_still_read(world):
+    at = "2024-01-01T00:00:00+00:00"
+    world.conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, ?)",
+        (rss._cursor_key(7), json.dumps({"at": at, "guids": ["a", "b"]})),
+    )
+    cursor = rss._load_cursor(world.conn, 7)
+    assert cursor is not None
+    assert set(cursor.posts) == {"a", "b"}
+    assert cursor.at.isoformat() == at
 
 
 def test_a_post_that_shares_the_cursors_moment_is_still_read_once(world):

@@ -152,7 +152,7 @@ def _load_cursor(conn: sqlite3.Connection, indexer_id: int) -> _Cursor | None:
             stored["posts"] if "posts" in stored else dict.fromkeys(stored["guids"], at.isoformat())
         )
         return _Cursor(at, {g: parse_iso_utc(d) or at for g, d in posts.items()})
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         logger.warning("the stored RSS cursor of indexer %s cannot be read", indexer_id)
         return None
 

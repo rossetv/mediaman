@@ -15,7 +15,7 @@ import posixpath
 import re
 import sqlite3
 from collections.abc import Iterable, Mapping
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from mediaman.domain.engine.state import IMPORT_STEPS, own_transaction
@@ -661,6 +661,19 @@ def _reissue_key(title: str | None, air_date: str | None) -> tuple[str, str] | N
     return (name, day) if name and day else None
 
 
+def _was_reissued(key: tuple[str, str] | None, reissued: set[tuple[str, str]]) -> bool:
+    """Whether *key* is one of *reissued*, a day either way counting as the same day: a stored
+    UTC time and a source's local date for one airing can fall on different days."""
+    if key is None:
+        return False
+    name, day = key
+    try:
+        at = date.fromisoformat(day)
+    except ValueError:
+        return key in reissued
+    return any((name, (at + timedelta(days=d)).isoformat()) in reissued for d in (-1, 0, 1))
+
+
 def _keeps_air_time(stored: str | None, given: str | None) -> bool:
     """Whether a stored air time outlives a bare date for about the same day.
 
@@ -879,7 +892,7 @@ def refresh_episodes(
                 (policy == "all" or (policy == "future" and air > now))
                 and season != 0
                 and season not in evicted
-                and _reissue_key(ep.get("title"), air) not in reissued
+                and not _was_reissued(_reissue_key(ep.get("title"), air), reissued)
             )
             add_season(conn, series_id, season, policy != "none")
             episode_id = add_episode(

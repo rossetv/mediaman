@@ -196,6 +196,21 @@ def test_an_evicted_episode_reissued_under_new_ids_starts_unmonitored(conn, seri
     assert (monitored[900], monitored[901], monitored[902], monitored[200]) == (0, 1, 1, 1)
 
 
+def test_an_evicted_episode_reissued_with_a_local_date_a_day_off_its_utc_time_stays_unmonitored(
+    conn, series
+):
+    store.refresh_episodes(
+        conn, series, [_ep(100, 1, 1, title="Evening", air_date_utc="2020-01-06T02:00:00Z")], NOW
+    )
+    conn.execute("UPDATE engine_seasons SET evicted_at = ?, monitored = 0", (NOW,))
+    conn.execute("UPDATE engine_episodes SET monitored = 0")
+    conn.commit()
+    relisted = [_ep(900, 2, 1, title="Evening", air_date_utc="2020-01-05")]
+    store.refresh_episodes(conn, series, relisted, LATER)
+    monitored = {r["tmdb_episode_id"]: r["monitored"] for r in store.list_episodes(conn, series)}
+    assert monitored[900] == 0
+
+
 def test_new_episodes_follow_monitor_new_and_evicted_seasons(conn):
     none = store.add_series(conn, tmdb_id=5, title="N", now=NOW, monitor_new="none")
     store.refresh_episodes(conn, none, [_ep(1, 1, 1)], NOW)
