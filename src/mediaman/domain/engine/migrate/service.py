@@ -2,9 +2,10 @@
 
 ``dry_run`` reads the apps, tries the whole move on a temporary copy of the database and
 says what it would do; ``apply`` does it on the real database, committing in short steps so
-mediaman keeps working meanwhile: the configuration, then the titles a few at a time, then
-the blocklist. Each title goes in with its episodes and files in one transaction, so a
-reader of the library, the engine's own included, only ever sees whole titles. A title
+mediaman keeps working meanwhile: the configuration, then the titles a few at a time. Each
+title goes in with its episodes, its files and its blocklist entries in one transaction, so a
+reader of the library, the engine's own included, only ever sees whole titles, and never one
+it could search before the releases it must not take are blocked. A title
 already adopted is skipped, so a run that stops part-way can simply be run again.
 
 The API keys are arguments only: never stored, logged or put in an error's text. Both apps
@@ -29,6 +30,7 @@ from typing import Any
 
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
 from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
+from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate.adopt_titles import (
     adopt_titles,
     find_tmdb_ids,
@@ -221,6 +223,70 @@ class _Batches:
         self._held += 1
 
 
+class _TitleBlocklists:
+    """Each title's blocklist entries, written in the title's own transaction once it is in.
+
+    ``follow(index)`` is called before title *index* is adopted and ``write_pending()``
+    before any commit, so the entries of the title just adopted go in with it. An entry that
+    names no adopted title is left to the last step, ``rest()``, as before.
+    """
+
+    def __init__(
+        self, conn: sqlite3.Connection, data: Mapping[str, Any], report: MigrationReport, now: str
+    ) -> None:
+        self._conn, self._data, self._report, self._now = conn, data, report, now
+        self._titles = [
+            *(("sonarr", "series", t) for t in data.get("sonarr_series") or []),
+            *(("radarr", "movie", t) for t in data.get("radarr_movies") or []),
+        ]
+        self._by_title: dict[tuple[str, Any], list[dict[str, Any]]] = {}
+        for app, title_field in (("sonarr", "seriesId"), ("radarr", "movieId")):
+            for entry in data.get(f"{app}_blocklist") or []:
+                if entry.get(title_field) is not None:
+                    self._by_title.setdefault((app, entry[title_field]), []).append(entry)
+        self._written: set[int] = set()
+        self._pending: int | None = None
+
+    def follow(self, index: int) -> None:
+        self.write_pending()
+        self._pending = index
+
+    def write_pending(self) -> None:
+        if self._pending is None:
+            return
+        app, kind, title = self._titles[self._pending]
+        self._pending = None
+        entries = self._by_title.pop((app, title.get("id")), [])
+        if not entries or not self._adopted(app, kind, title.get("id")):
+            return
+        titles_key = "sonarr_series" if app == "sonarr" else "radarr_movies"
+        adopt_blocklist(
+            self._conn,
+            {titles_key: [title], f"{app}_blocklist": entries},
+            self._report,
+            self._now,
+        )
+        self._written.update(id(entry) for entry in entries)
+
+    def _adopted(self, app: str, kind: str, arr_id: Any) -> bool:
+        engine_id = id_map.engine_id(self._conn, app, kind, arr_id)
+        table = "engine_series" if kind == "series" else "engine_movies"
+        return (
+            engine_id is not None
+            and self._conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (engine_id,)).fetchone()
+            is not None
+        )
+
+    def rest(self) -> dict[str, Any]:
+        """*data* with only the blocklist entries not yet written."""
+        rest = dict(self._data)
+        for app in ("sonarr", "radarr"):
+            rest[f"{app}_blocklist"] = [
+                e for e in self._data.get(f"{app}_blocklist") or [] if id(e) not in self._written
+            ]
+        return rest
+
+
 def run_adopters(
     conn: sqlite3.Connection,
     data: dict[str, Any],
@@ -233,11 +299,12 @@ def run_adopters(
     roots_fix: str = "--apply refuses to start until it is.",
 ) -> dict[str, dict[Any, int]]:
     """Run each adopter in order on ``conn``, committing as it goes: the configuration in
-    one transaction, the titles in batches, then the blocklist. TMDB is only asked with no
-    write open. On an error the open transaction is rolled back and what was committed
+    one transaction, then the titles in batches, each with its blocklist entries, then the
+    blocklist entries that name no title adopted. TMDB is only asked with no write open. On an error the open transaction is rolled back and what was committed
     before it stays, each title whole. Returns each app's arr profile id -> engine profile id.
 
-    The blocklist goes last because its entries name titles the engine must already have.
+    A blocklist entry names a title the engine must already have, so it goes in once its
+    title is in, and before the commit that lets the engine see the title.
     *roots_fix* ends the note on a root folder titles use that is not on disk.
 
     Raises:
@@ -267,13 +334,21 @@ def run_adopters(
             progress("Looking up TMDB ids", 0, 0)
             tmdb_ids = find_tmdb_ids(conn, data, tmdb)
         batches = _Batches(conn, pause)
+        blocklists = _TitleBlocklists(conn, data, report, now)
         done = 0
 
         def checkpoint() -> None:
             nonlocal done
+            blocklists.follow(done)
             batches()
             progress(ADDING_TITLES, done, total)
             done += 1
+
+        @contextlib.contextmanager
+        def idle() -> Iterator[None]:
+            blocklists.write_pending()
+            with batches.idle():
+                yield
 
         batches.begin()
         adopt_titles(
@@ -284,13 +359,14 @@ def run_adopters(
             tmdb_ids=tmdb_ids,
             profiles=profiles,
             checkpoint=checkpoint,
-            idle=batches.idle,
+            idle=idle,
         )
+        blocklists.write_pending()
         conn.commit()
         progress(ADDING_TITLES, total, total)
         progress("Adding the blocklist", 0, 0)
         conn.execute("BEGIN IMMEDIATE")
-        adopt_blocklist(conn, data, report, now)
+        adopt_blocklist(conn, blocklists.rest(), report, now)
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -571,8 +647,8 @@ def apply(
     """Copy the apps' library into the engine on *conn*, a connection of this thread's own,
     and write an audit entry for it as *actor*.
 
-    It may run with the engine on: each title is committed whole, so the engine never sees
-    half a title. The blocklist is adopted last, once the titles it names are in.
+    It may run with the engine on: each title is committed whole, with its blocklist entries,
+    so the engine never sees half a title, nor one whose refused releases are not yet blocked.
 
     Raises:
         ArrUnreachable: an app could not be read; the text says what was kept.

@@ -43,7 +43,11 @@ class FakeSonarr:
         self.notes: list[str] = []
 
     def blocklist(self):
-        return []
+        # One refused release per series, and one that names its series by TVDB id alone.
+        return [
+            {"seriesId": i, "sourceTitle": f"Example.Show.{i}.S01E01-GRP"}
+            for i in range(1, self.count + 1)
+        ] + [{"series": {"tvdbId": 5001}, "sourceTitle": "Example.Show.1.S01E02-GRP"}]
 
     def quality_profiles(self):
         return [_PROFILE]
@@ -89,7 +93,10 @@ class FakeRadarr:
         self.notes: list[str] = []
 
     def blocklist(self):
-        return []
+        return [
+            {"movieId": i, "sourceTitle": f"Example.Film.{i}.1080p-GRP"}
+            for i in range(1, self.count + 1)
+        ]
 
     def quality_profiles(self):
         return [_PROFILE]
@@ -145,19 +152,26 @@ def _roots(tmp_path, *names: str):
 
 
 def _whole_titles_only(reader: sqlite3.Connection, filmed: set[int]) -> int:
-    """Asserts every title *reader* sees has all its episodes and files; returns how many."""
+    """Asserts every title *reader* sees has all its episodes, files and refused releases;
+    returns how many it sees."""
     series = reader.execute(
         "SELECT (SELECT COUNT(*) FROM engine_episodes e WHERE e.series_id = s.id),"
         " (SELECT COUNT(*) FROM engine_episodes e WHERE e.series_id = s.id"
-        "  AND e.file_id IS NOT NULL) FROM engine_series s"
+        "  AND e.file_id IS NOT NULL),"
+        " (SELECT COUNT(*) > 0 FROM engine_blocklist b WHERE b.kind = 'tv' AND b.title_id = s.id)"
+        " FROM engine_series s"
     ).fetchall()
-    assert all(tuple(row) == (EPISODES, FILES) for row in series), series
-    movies = reader.execute("SELECT tmdb_id, file_id FROM engine_movies").fetchall()
-    assert all(file_id is not None for tmdb_id, file_id in movies if tmdb_id in filmed), movies
+    assert all(tuple(row) == (EPISODES, FILES, 1) for row in series), series
+    movies = reader.execute(
+        "SELECT tmdb_id, file_id, (SELECT COUNT(*) FROM engine_blocklist b"
+        "  WHERE b.kind = 'movie' AND b.title_id = m.id) FROM engine_movies m"
+    ).fetchall()
+    assert all(file_id is not None for tmdb_id, file_id, _ in movies if tmdb_id in filmed), movies
+    assert all(blocked == 1 for _, _, blocked in movies), movies
     return len(series) + len(movies)
 
 
-def test_apply_with_the_engine_on_lets_a_reader_between_titles_see_only_whole_titles(
+def test_apply_with_the_engine_on_lets_a_reader_see_only_whole_titles_with_their_blocklist(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -186,6 +200,7 @@ def test_apply_with_the_engine_on_lets_a_reader_between_titles_see_only_whole_ti
     titles: list[tuple[int, int]] = []
 
     def progress(phase, done, total):
+        look()  # also after the commit that ends the titles, before the last step
         if phase == service.ADDING_TITLES:
             titles.append((done, total))
 
@@ -197,6 +212,10 @@ def test_apply_with_the_engine_on_lets_a_reader_between_titles_see_only_whole_ti
         reader.close()
 
     assert (summary["series"], summary["movies"]) == (4, 3)
+    # The entry naming its series by TVDB id alone still went in, in the last step.
+    check = sqlite3.connect(db)
+    assert check.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 4 + 3 + 1
+    check.close()
     # The reader watched the library grow a title at a time, never seeing half of one.
     assert set(range(7)) <= set(seen)
     assert titles == [(n, 7) for n in range(8)]

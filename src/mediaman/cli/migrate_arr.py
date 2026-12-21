@@ -3,8 +3,8 @@
 Run it as a dry run first: it reads the apps, tries the whole move on a temporary copy of
 the database, and prints what would happen. ``--apply`` does it
 for real, committing in short steps so mediaman keeps working meanwhile: the
-configuration, then the titles a few at a time, then the blocklist. Each title
-goes in whole, and a title already adopted is skipped, so a run that stops
+configuration, then the titles a few at a time. Each title goes in whole, with
+its blocklist entries, and a title already adopted is skipped, so a run that stops
 part-way can simply be run again. Both apps are only ever read with GET.
 
 The API keys come from ``MEDIAMAN_MIGRATE_SONARR_KEY`` and
