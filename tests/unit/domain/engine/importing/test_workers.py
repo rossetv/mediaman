@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import sqlite3
 import threading
 
 import pytest
@@ -16,7 +17,7 @@ from mediaman.domain.engine.importing.run import Importer, ImportResult, Result
 from mediaman.domain.engine.importing.transfer import Failed, Failure
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.library import store
-from mediaman.platform.db.connection import open_thread_connection
+from mediaman.platform.db.connection import _configure_connection
 
 _WAIT = 5
 
@@ -117,15 +118,20 @@ _real_rename = os.rename
 
 @pytest.fixture
 def connect(db_path, conn):
-    """A connection per thread, as the workers use the importer; each goes with its thread."""
-    local = threading.local()
+    """A connection per thread, as the workers use the importer."""
+    local, opened = threading.local(), []
 
     def get():
         if not hasattr(local, "conn"):
-            local.conn = open_thread_connection(str(db_path))
+            # Not tied to its thread, so the fixture can close it after the worker is gone.
+            local.conn = sqlite3.connect(str(db_path), check_same_thread=False)
+            _configure_connection(local.conn)
+            opened.append(local.conn)
         return local.conn
 
-    return get
+    yield get
+    for one in opened:
+        one.close()
 
 
 @pytest.fixture
