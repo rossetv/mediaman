@@ -1,0 +1,126 @@
+"""What a search asks the indexers: ids first, a season query for packs, names for anime."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from mediaman.domain.engine.decide.types import Episode, TitleContext, Unit
+from mediaman.domain.engine.indexers.newznab import SearchKind
+from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.release.profile import QualityProfile
+from mediaman.domain.engine.release.upgrade import Standing
+from mediaman.domain.engine.search.queries import (
+    episode_queries,
+    movie_query,
+    searched_episodes,
+    season_queries,
+)
+
+PROFILE = QualityProfile(
+    kind="tv", min_quality=q.HDTV_720P, max_quality=q.BLURAY_1080P, cutoff=q.WEBDL_1080P
+)
+
+
+def _show(*episodes: Episode, series_type: str = "standard") -> TitleContext:
+    return TitleContext(
+        unit=Unit("tv", 7, 1),
+        names=("Example Show",),
+        profile=PROFILE,
+        merged=PROFILE,
+        tvdb_id=4242,
+        tmdb_id=99,
+        series_type=series_type,  # type: ignore[arg-type]
+        episodes=episodes,
+        wanted=frozenset(e.id for e in episodes),
+    )
+
+
+def _shape(requests):
+    return [
+        (r.kind, bool(r.ids), r.season, r.episode, r.query if not r.ids else None) for r in requests
+    ]
+
+
+def test_a_movie_is_searched_by_its_ids_with_its_name_and_year_as_the_fallback():
+    ctx = TitleContext(
+        unit=Unit("movie", 3),
+        names=("Example Film",),
+        profile=PROFILE,
+        merged=PROFILE,
+        year=2019,
+        tmdb_id=501,
+        imdb_id="tt0000501",
+    )
+
+    request = movie_query(ctx)
+
+    assert request.kind is SearchKind.MOVIE
+    assert request.ids == {"imdbid": "tt0000501", "tmdbid": 501}
+    assert request.query == "Example Film 2019"
+
+
+def test_two_wanted_episodes_get_a_season_query_first_then_one_query_each():
+    ctx = _show(Episode(1, 1, 1), Episode(2, 1, 2))
+
+    assert _shape(episode_queries(ctx, ctx.episodes)) == [
+        (SearchKind.TV, True, 1, None, None),
+        (SearchKind.TV, True, 1, 1, None),
+        (SearchKind.TV, True, 1, 2, None),
+    ]
+
+
+def test_one_wanted_episode_gets_its_own_query_only():
+    ctx = _show(Episode(1, 1, 1), Episode(2, 1, 2))
+
+    assert _shape(episode_queries(ctx, ctx.episodes[1:])) == [(SearchKind.TV, True, 1, 2, None)]
+
+
+def test_episodes_are_asked_for_by_their_scene_numbers():
+    ctx = _show(Episode(1, 2, 1, scene_season=1, scene_number=11))
+
+    [request] = episode_queries(ctx, ctx.episodes)
+
+    assert (request.season, request.episode) == (1, 11)
+
+
+def test_an_anime_is_also_searched_by_name_and_absolute_number_without_ids():
+    ctx = _show(Episode(1, 1, 1, absolute=13), Episode(2, 1, 2, absolute=14), series_type="anime")
+
+    anime = [r for r in episode_queries(ctx, ctx.episodes) if r.kind is SearchKind.ANIME]
+
+    assert [(r.ids, r.query) for r in anime] == [
+        (None, "Example Show"),
+        (None, "Example Show 13"),
+        (None, "Example Show 14"),
+    ]
+
+
+def test_a_season_browse_asks_one_query_per_season():
+    ctx = _show(Episode(1, 1, 1), Episode(2, 1, 2), Episode(3, 2, 1))
+
+    assert _shape(season_queries(ctx, ctx.episodes)) == [
+        (SearchKind.TV, True, 1, None, None),
+        (SearchKind.TV, True, 2, None, None),
+    ]
+
+
+def test_only_aired_wanted_episodes_without_a_good_file_or_a_download_are_searched():
+    episodes = (
+        Episode(1, 1, 1),  # missing
+        Episode(2, 1, 2, aired=False),
+        Episode(3, 1, 3),  # evicted
+        Episode(4, 1, 4),  # downloading
+        Episode(5, 1, 5),  # file at the cutoff
+        Episode(6, 1, 6),  # file below the cutoff
+        Episode(7, 2, 1),  # another season
+        Episode(8, 1, 7),  # not wanted
+    )
+    ctx = replace(
+        _show(*episodes),
+        wanted=frozenset(range(1, 8)),
+        evicted=frozenset({3}),
+        active=frozenset({4}),
+        standings={5: Standing(q.WEBDL_1080P), 6: Standing(q.HDTV_720P)},
+    )
+
+    assert [e.id for e in searched_episodes(ctx)] == [1, 6]
