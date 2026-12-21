@@ -139,4 +139,8 @@ def test_an_eviction_that_took_nothing_is_dropped_with_its_note(conn, root):
     forget_finished_evictions(conn)
 
     assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
-    assert conn.execute("SELECT COUNT(*) FROM eviction_meta").fetchone()[0] == 0
+    # The table also holds the start-up record that setup was checked, which is not an eviction's.
+    notes = conn.execute(
+        "SELECT COUNT(*) FROM eviction_meta WHERE key != 'setup_finished_checked'"
+    ).fetchone()[0]
+    assert notes == 0
