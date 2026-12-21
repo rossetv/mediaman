@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from mediaman.web.cookies import PLAIN_SESSION_COOKIE
-from tests.e2e.watch import states
+from tests.e2e.watch import library, states
 from tests.e2e.watch.app import WatchApp, running
 
 pytestmark = pytest.mark.e2e
@@ -341,3 +341,71 @@ def test_an_address_the_app_refuses_is_marked_on_its_field(fresh) -> None:
     page.wait_for_selector('#src-sonarr-url[aria-invalid="true"]')
     assert page.locator("#src-job").is_hidden()
     assert page.locator("#src-radarr-url").get_attribute("aria-invalid") is None
+
+
+def _plex_choice(page) -> None:
+    page.click('.su-src-card[data-src="plex"]')
+    # Plex is read first when nothing of it is scanned; then its libraries are listed.
+    page.wait_for_selector("#src-plex-list .su-plib", timeout=60000)
+    assert page.locator("#src-plex-list .su-plib").count() == 1
+    assert page.locator("#src-plex-list .su-plib b").inner_text() == "Films"
+
+
+def test_adopting_from_plex_lists_the_library_then_brings_its_titles(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    _plex_choice(page)
+    # Plex's own folder is not here, so Adopt waits for one that is.
+    folder = app.data / states.PLEX_FILMS
+    folder.mkdir(parents=True)
+    page.fill("#plib-f-0", str(folder))
+    page.wait_for_selector("#src-plex-run:not([disabled])")
+    page.click("#src-plex-run")
+    page.wait_for_selector("#src-result .su-ok", timeout=60000)
+    assert _stats(page)["Films"] == str(len(library.MOVIES))
+    assert page.locator(f"{STEP} button.su-next").is_enabled()
+    page.click(f"{STEP} button.su-next")
+    _at(page, "apps")
+
+
+def test_a_folder_that_is_refused_shows_the_servers_words(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    _plex_choice(page)
+    missing = app.data / "e2e-roots" / "not-mounted"
+    page.fill("#plib-f-0", str(missing))
+    page.click("#src-plex-run")
+    page.wait_for_selector("#src-fail:not([hidden])")
+    assert str(missing) in page.locator("#src-fail-t").inner_text()
+    assert page.locator(f"{STEP} button.su-next").is_disabled()
+
+
+def test_continue_stays_on_after_starting_empty_and_coming_back(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    page.click('.su-src-card[data-src="empty"]')
+    _at(page, "apps")
+    page.click(f"{STEP} [data-back]")
+    _at(page, "source")
+    assert page.locator(f"{STEP} button.su-next").is_enabled()
+    page.goto(f"{app.url}/setup/source")
+    _at(page, "source")
+    assert page.locator(f"{STEP} button.su-next").is_enabled()
+
+
+def test_once_setup_is_finished_the_library_step_takes_no_more_starts(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    page.click('.su-src-card[data-src="empty"]')
+    for step in ("apps", "email", "address"):
+        _at(page, step)
+        page.click(f"{STEP} [data-skip]")
+    _at(page, "done")
+    with page.expect_navigation(url=f"{app.url}/"):
+        page.click(f'{STEP} button[type="submit"]')
+    for path in ("empty", "plex/scan", "arr/dry-run"):
+        answer = page.request.post(
+            f"{app.url}/api/setup/import/{path}", data={}, headers={"Origin": app.url}
+        )
+        assert answer.status == 409, path
+        assert answer.json()["error"] == "setup_done"

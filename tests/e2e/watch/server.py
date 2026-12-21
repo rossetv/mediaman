@@ -451,6 +451,22 @@ def _xml(text: str) -> str:
     return text.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
 
 
+def _movie_listing() -> str:
+    """The Films library as Plex lists it: each film with its file, in a folder of its own under
+    ``states.PLEX_FILMS`` in the app's data folder, and its TMDB id."""
+    root = f"{os.environ['MEDIAMAN_DATA_DIR']}/{states.PLEX_FILMS}"
+    videos = "".join(
+        f'<Video type="movie" ratingKey="{states.movie_key(i)}" title="{_xml(m.title)}"'
+        f' guid="plex://movie/e2e{i}" year="{m.year}" addedAt="1700000000" updatedAt="1700000000"'
+        f' thumb="/library/metadata/{states.movie_key(i)}/thumb/1">'
+        f'<Media><Part id="{states.movie_key(i)}" file="{root}/{_xml(m.title)} ({m.year})/'
+        f'{_xml(m.title)}.mkv" size="{int(m.gb * 1_000_000_000)}"/></Media>'
+        f'<Guid id="tmdb://{5000 + i}"/></Video>'
+        for i, m in enumerate(lib.MOVIES)
+    )
+    return f'<MediaContainer librarySectionID="1">{videos}</MediaContainer>'
+
+
 def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
     xml = "application/xml"
     if path == "/identity":
@@ -475,6 +491,8 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
         # Asked with a page size of 0, for how many titles a library holds.
         total = {"1": len(lib.MOVIES), "2": len(lib.SHOWS), "3": 0}[path.split("/")[3]]
         return base._answer(200, f'<MediaContainer size="0" totalSize="{total}"/>', xml)
+    if path == "/library/sections/1/all":
+        return base._answer(200, _movie_listing(), xml)
     if path == "/status/sessions":
         return base._answer(200, _sessions(), xml)
     if path == "/statistics/resources":
