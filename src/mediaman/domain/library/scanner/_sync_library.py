@@ -189,8 +189,10 @@ def read_library(
     else:
         known: set[str] | None = None
         if since is not None:
-            # Plex lists every film stored as listed, and those changed, if it lists as many.
+            # Plex lists every film stored as listed, and those changed or held to retry,
+            # if it lists as many; a held film not stored yet makes a gone one show.
             known = {k for k, row in stored.items() if row["unlisted"] != _UNLISTED} | changed
+            known |= _retry_keys(mark)
             if plex.count_movies(library_id) != len(known):
                 known = None
         listed = known if known is not None else set(plex.list_movie_keys(library_id))
@@ -222,14 +224,18 @@ def read_library(
 
     watched = {key for key, at in views.items() if at >= since}
     watched |= credited_since(conn, since.isoformat())
-    retry = mark.get("retry") if mark else None
-    watched |= {key for key in retry if isinstance(key, str)} if isinstance(retry, list) else set()
+    watched |= _retry_keys(mark)
     if shows:
         changed |= {show_of.get(key) or show_of_episode.get(key) or key for key in watched}
     else:
         changed |= watched
     read.to_read = [key for key in everything if key in changed]
     return read
+
+
+def _retry_keys(mark: Mapping[str, object] | None) -> set[str]:
+    retry = mark.get("retry") if mark else None
+    return {key for key in retry if isinstance(key, str)} if isinstance(retry, list) else set()
 
 
 def _stored_episode_keys(stored: str | None) -> set[str]:

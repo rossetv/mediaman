@@ -414,3 +414,27 @@ def test_an_episode_plex_replaced_without_dating_it_is_stored_after_the_next_syn
 
     stored = conn.execute("SELECT episode_keys FROM media_items WHERE id = 'A2'").fetchone()[0]
     assert "A2e3-again" in stored
+
+
+def test_a_film_removed_from_plex_is_gone_even_when_another_film_waits_to_be_stored(
+    synced, freezer, monkeypatch
+):
+    conn, plex = synced
+    plex.films = [*plex.films, _movie("y1")]
+    upsert = engine_module._phase_upsert_item
+
+    def fails_once(conn, f, *args):
+        monkeypatch.setattr(engine_module, "_phase_upsert_item", upsert)
+        raise ValueError("bad record")
+
+    monkeypatch.setattr(engine_module, "_phase_upsert_item", fails_once)
+    freezer.tick(timedelta(minutes=10))
+    assert _sync(conn, plex)["errors"] == 1
+    plex.films = [f for f in plex.films if f["plex_rating_key"] != "m1"]
+    freezer.tick(timedelta(minutes=10))
+
+    _sync(conn, plex)
+
+    ids = _ids(conn)
+    assert "m1" not in ids
+    assert "y1" in ids
