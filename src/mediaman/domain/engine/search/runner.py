@@ -321,7 +321,16 @@ class SearchRunner:
         except NoProfile:
             return "no_profile"
         verdicts = self._judge(conn, hits, ctx, aired_ids(conn, unit, now))
-        ranked = rank((v.candidate for v in verdicts if v.accepted), ctx, now=now)
+        stopped = _given_up_slots(conn, ctx)
+        ranked = rank(
+            (
+                v.candidate
+                for v in verdicts
+                if v.accepted and not stopped & set(_slots(v.candidate, ctx))
+            ),
+            ctx,
+            now=now,
+        )
         if not ranked:
             return "none_taken"
         if engine_mode() != "on":
@@ -634,6 +643,23 @@ def _key(c: Candidate) -> tuple[int, str]:
 
 def _slots(c: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+
+
+def _given_up_slots(conn: sqlite3.Connection, ctx: TitleContext) -> frozenset[int]:
+    """The episodes (or the movie) of seasons that gave up: nothing is grabbed in their place,
+    not even as part of a pack that also holds a season still being tried."""
+    unit = ctx.unit
+    seasons = {
+        r[0]
+        for r in conn.execute(
+            "SELECT season_number FROM engine_wanted_attempts WHERE kind = ? AND title_id = ?"
+            " AND gave_up_at IS NOT NULL",
+            (unit.kind, unit.title_id),
+        )
+    }
+    if unit.kind == "movie":
+        return frozenset({unit.title_id}) if seasons else frozenset()
+    return frozenset(e.id for e in ctx.episodes if e.season in seasons)
 
 
 def _parsed(c: Candidate) -> dict[str, object]:

@@ -653,6 +653,28 @@ def test_a_failed_download_is_replaced_from_what_the_search_found_without_asking
     assert search_state.waiting_units(world.conn) == set()
 
 
+def test_a_retry_does_not_take_a_pack_that_also_covers_a_season_that_gave_up(world, monkeypatch):
+    # The scene numbers this season-2 episode into season 1, so the season 1 pack holds it.
+    store.add_episode(
+        world.conn, world.series, 2, 1, scene_season=1, scene_episode=3,
+        air_date_utc=(NOW - timedelta(days=3)).isoformat(),
+    )  # fmt: skip
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
+    unit = Unit("tv", world.series, 1)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    world.queue()
+    assert runner.run_next() == "shadow"
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    for _ in range(state.FAILURE_CAP):
+        state.record_failure(world.conn, "tv", world.series, ISO, season_number=2)
+
+    assert runner.retry_next(unit) == "none_taken"
+
+    assert grabber.calls == []
+    assert search_state.waiting_units(world.conn) == {unit}
+
+
 def test_with_nothing_kept_from_a_search_a_failed_download_queues_a_retry_search(world):
     grabber = _Grabber()
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
