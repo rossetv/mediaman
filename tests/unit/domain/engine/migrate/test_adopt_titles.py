@@ -566,7 +566,7 @@ def test_an_adopted_title_whose_root_two_libraries_share_stays_unlinked(conn, ro
     assert conn.execute("SELECT plex_library_id FROM engine_movies").fetchone()[0] is None
 
 
-def test_a_root_folder_titles_go_in_that_is_not_on_disk_is_named_with_its_count(conn, tmp_path):
+def test_each_root_folder_not_on_disk_is_named_with_how_many_titles_go_in_it(conn, tmp_path):
     (tmp_path / "anime").mkdir()
     store.add_root_folder(conn, "anime", str(tmp_path / "anime"), NOW)
     store.add_root_folder(conn, "movie", str(tmp_path / "movies"), NOW)
@@ -579,4 +579,7 @@ def test_a_root_folder_titles_go_in_that_is_not_on_disk_is_named_with_its_count(
         ],
     }
 
-    assert missing_root_folders(conn, data) == {str(tmp_path / "movies"): 2}
+    assert missing_root_folders(conn, data) == {
+        str(tmp_path / "empty"): 0,
+        str(tmp_path / "movies"): 2,
+    }

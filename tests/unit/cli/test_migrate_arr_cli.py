@@ -322,6 +322,24 @@ class TestMigrateArrCli:
         assert RADARR_KEY not in captured.out + captured.err
 
 
+def test_a_blocklist_the_app_does_not_have_is_a_note_in_the_report(data_dir, monkeypatch, capsys):
+    def fake_get(self, url, params=None, timeout=None, allow_redirects=True):
+        class Reply:
+            status_code = 404 if url.endswith("blocklist") else 200
+
+            def json(self_inner):
+                return []
+
+        return Reply()
+
+    monkeypatch.setattr(requests.Session, "get", fake_get)
+    _env(monkeypatch, data_dir, "--radarr-url", "http://radarr.test:7878")
+
+    migrate_arr.migrate_arr_cli()
+
+    assert "Radarr has no blocklist to read" in capsys.readouterr().out
+
+
 def _arr_library(base) -> dict:
     """A small invented Sonarr and Radarr library under *base*, as the apps' v3 API returns it."""
 
@@ -466,6 +484,19 @@ def test_the_real_adopters_run_end_to_end_on_a_fresh_database(
     assert "Applied." in out and "Full report: " in out
 
 
+def test_a_batch_ends_after_its_time_whatever_its_count(data_dir, monkeypatch, tmp_path, capsys):
+    data = _five_films_the_fourth_failing(monkeypatch, tmp_path)
+    monkeypatch.setattr(migrate_arr, "BATCH_TITLES", 1000)
+    monkeypatch.setattr(migrate_arr, "BATCH_SECONDS", 0.0)
+    _real_run(monkeypatch, data_dir, data, "--apply")
+
+    with pytest.raises(SystemExit):
+        migrate_arr.migrate_arr_cli()
+
+    # Every title was its own batch, so only the failing one was lost.
+    assert _counts(data_dir, "engine_movies") == {"engine_movies": 3}
+
+
 def test_apply_refuses_before_any_write_when_a_root_titles_use_is_not_on_disk(
     data_dir, monkeypatch, tmp_path, capsys
 ):
@@ -483,6 +514,21 @@ def test_apply_refuses_before_any_write_when_a_root_titles_use_is_not_on_disk(
     assert str(tmp_path / "movies") in err and str(tmp_path / "tv") not in err
 
 
+def test_apply_goes_ahead_when_the_only_root_not_on_disk_holds_no_title(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    (tmp_path / "tv").mkdir()
+    (tmp_path / "movies").mkdir()
+    data = _arr_library(tmp_path)
+    data["radarr_rootfolders"].append({"path": str(tmp_path / "old-movies")})
+    _real_run(monkeypatch, data_dir, data, "--apply")
+
+    migrate_arr.migrate_arr_cli()
+
+    out = capsys.readouterr().out
+    assert "Applied." in out and f"Root folder {tmp_path / 'old-movies'} is not a folder" in out
+
+
 def test_a_dry_run_lists_the_roots_titles_use_that_are_not_on_disk(
     data_dir, monkeypatch, tmp_path, capsys
 ):
@@ -496,9 +542,8 @@ def test_a_dry_run_lists_the_roots_titles_use_that_are_not_on_disk(
     assert "Dry run" in out
 
 
-def test_a_failure_part_way_keeps_the_batches_committed_and_says_run_again(
-    data_dir, monkeypatch, tmp_path, capsys
-):
+def _five_films_the_fourth_failing(monkeypatch, tmp_path) -> dict:
+    """Five films on disk-backed roots; adding the fourth fails as an unexpected error would."""
     (tmp_path / "tv").mkdir()
     (tmp_path / "movies").mkdir()
     data = _arr_library(tmp_path)
@@ -518,9 +563,16 @@ def test_a_failure_part_way_keeps_the_batches_committed_and_says_run_again(
         return real_add_movie(conn, **fields)
 
     monkeypatch.setattr(store, "add_movie", add_movie)
+    monkeypatch.setattr(migrate_arr.time, "sleep", lambda s: None)
+    return data
+
+
+def test_a_failure_part_way_keeps_the_batches_committed_and_says_run_again(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    data = _five_films_the_fourth_failing(monkeypatch, tmp_path)
     monkeypatch.setattr(migrate_arr, "BATCH_TITLES", 2)
     monkeypatch.setattr(migrate_arr, "BATCH_SECONDS", 3600.0)
-    monkeypatch.setattr(migrate_arr.time, "sleep", lambda s: None)
     _real_run(monkeypatch, data_dir, data, "--apply")
 
     with pytest.raises(SystemExit):

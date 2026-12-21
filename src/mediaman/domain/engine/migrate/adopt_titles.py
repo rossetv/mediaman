@@ -479,8 +479,8 @@ def _location(conn: sqlite3.Connection, kind: str, title: Mapping[str, Any]) -> 
 
 
 def missing_root_folders(conn: sqlite3.Connection, data: Mapping[str, Any]) -> dict[str, int]:
-    """Each engine root folder that holds a title in *data* but is not a folder here, as
-    this process sees the disk, with how many titles it holds."""
+    """Each engine root folder that is not a folder here, as this process sees the disk,
+    with how many titles in *data* it holds."""
     held: dict[int, int] = {}
     for kind, key in (("series", "sonarr_series"), ("movie", "radarr_movies")):
         for title in data.get(key) or []:
@@ -489,13 +489,11 @@ def missing_root_folders(conn: sqlite3.Connection, data: Mapping[str, Any]) -> d
             except _Unresolved:
                 continue
             held[root_id] = held.get(root_id, 0) + 1
-    missing: dict[str, int] = {}
-    for root_id, count in sorted(held.items()):
-        row = conn.execute("SELECT path FROM engine_root_folders WHERE id = ?", (root_id,))
-        path = row.fetchone()["path"]
-        if not os.path.isdir(path):
-            missing[path] = count
-    return missing
+    return {
+        row["path"]: held.get(row["id"], 0)
+        for row in conn.execute("SELECT id, path FROM engine_root_folders ORDER BY path")
+        if not os.path.isdir(row["path"])
+    }
 
 
 def _library_and_profile(

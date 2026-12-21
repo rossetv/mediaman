@@ -172,13 +172,16 @@ def run_adopters(
         conn.execute("BEGIN IMMEDIATE")
         profiles = adopt_config(conn, data, report, now)
         missing = missing_root_folders(conn, data)
-        if missing and refuse_missing_roots:
-            raise MissingRootsError(", ".join(missing))
+        used = [path for path, count in missing.items() if count]
+        if used and refuse_missing_roots:
+            raise MissingRootsError(", ".join(used))
         conn.commit()
         for path, count in missing.items():
             report.note(
                 f"Root folder {path}, which {count} titles go in, is not a folder mediaman"
                 " can see; --apply refuses to start until it is."
+                if count
+                else f"Root folder {path} is not a folder mediaman can see; no title goes in it."
             )
         tmdb_ids = find_tmdb_ids(conn, data, tmdb) if tmdb is not None else None
         batches = _Batches(conn, pause)
