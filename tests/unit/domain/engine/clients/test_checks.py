@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import errno
 import os
+import time
 
 import pytest
 
-from mediaman.domain.engine.clients.base import ClientCategory, DownloadClientError
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadClientError,
+    DownloadNoAnswerError,
+    DownloadNoMatchError,
+)
 from mediaman.domain.engine.clients.checks import Level, check_nzbget
 
 
@@ -34,7 +40,7 @@ class StubNzbget:
     def remove(self, job):
         self.removed.append(job)
         self._maybe_fail("remove")
-        raise DownloadClientError("NZBGet did not run HistoryFinalDelete")
+        raise DownloadNoMatchError("no such job")
 
     def add_nzb(self, *a, **k):
         self.appended.append(a)
@@ -105,6 +111,14 @@ class TestLogin:
         problems = texts(results, Level.PROBLEM)
         assert "read the history" in problems and "delete from the history" in problems
 
+    def test_a_delete_probe_that_gets_no_answer_is_not_read_as_a_missing_right(self):
+        c = StubNzbget()
+        c.broken["remove"] = DownloadNoAnswerError("timed out")
+        results = run(c, {})
+        problems = texts(results, Level.PROBLEM)
+        assert "Could not check" in problems and "timed out" in problems
+        assert "cannot delete" not in problems
+
     def test_a_login_that_gets_in_nowhere_is_one_problem_not_three(self):
         c = StubNzbget()
         down = DownloadClientError("connection refused")
@@ -172,11 +186,46 @@ class TestImportFolders:
         assert last.level is Level.PROBLEM
         assert leftovers(root, dest) == []
 
-    def test_a_missing_output_folder_is_a_problem(self, layout):
-        root, dest = layout
-        client = tv_client(dest / "nope")
+    def test_a_missing_output_folder_outside_every_root_is_a_problem(self, layout, tmp_path):
+        root, _ = layout
+        client = tv_client(tmp_path / "elsewhere" / "mm-tv")
         last = run(client, {"mm-tv": str(root)})[-1]
         assert last.level is Level.PROBLEM and "does not exist" in last.text
+        assert not (tmp_path / "elsewhere").exists()
+
+    def test_a_missing_output_folder_inside_a_root_is_created(self, layout):
+        root, dest = layout
+        fresh = root / ".mediaman-incoming" / "mm-new"
+        last = run(tv_client(fresh), {"mm-tv": str(root)})[-1]
+        assert last.level is Level.OK and fresh.is_dir()
+
+    def test_an_output_folder_that_cannot_be_created_is_a_problem(self, layout, monkeypatch):
+        root, dest = layout
+
+        def deny(*_a, **_k):
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        monkeypatch.setattr(os, "makedirs", deny)
+        last = run(tv_client(root / "fresh"), {"mm-tv": str(root)})[-1]
+        assert last.level is Level.PROBLEM and "create" in last.text
+
+    def test_stale_probes_are_removed_and_fresh_or_other_files_are_kept(self, layout):
+        root, dest = layout
+        old = time.time() - 3600
+        stale_file = dest / ".mediaman-check-abcd1234"
+        stale_dir = root / ".mediaman-check-wxyz5678"
+        fresh = dest / ".mediaman-check-fresh123"
+        other = dest / ".mediaman-check-keep.txt"
+        stale_file.write_bytes(b"x")
+        stale_dir.mkdir()
+        (stale_dir / "inner").write_bytes(b"x")
+        fresh.write_bytes(b"x")
+        other.write_bytes(b"x")
+        for p in (stale_file, stale_dir, other):
+            os.utime(p, (old, old))
+        run(tv_client(dest), {"mm-tv": str(root)})
+        assert not stale_file.exists() and not stale_dir.exists()
+        assert fresh.exists() and other.exists()
 
     def test_a_missing_root_folder_is_a_problem(self, layout, tmp_path):
         _, dest = layout
@@ -198,3 +247,19 @@ class TestImportFolders:
         client = tv_client("/incoming/../etc")
         last = run(client, {"mm-tv": str(root)}, [("/incoming", "/mnt")])[-1]
         assert last.level is Level.PROBLEM
+
+
+class TestWithTheRealClient:
+    def test_a_login_allowed_to_delete_passes_over_the_wire(self, fake_http, fake_response):
+        from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+
+        answers = {"version": "24.3", "history": [], "editqueue": False, "config": []}
+        fake_http.handler(
+            lambda method, url, **kw: fake_response(
+                json_data={"result": answers[kw["json"]["method"]]}
+            )
+        )
+        client = NzbgetClient(NzbgetConfig("http://nzbget.example.invalid:6789", "u", "pw"))
+        results = run(client, {})
+        assert "delete from the history" in texts(results, Level.OK)
+        assert "cannot" not in texts(results, Level.PROBLEM)

@@ -8,12 +8,21 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import re
+import shutil
 import tempfile
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .base import DownloadClientError, DownloadJob, JobStatus
+from .base import (
+    DownloadClientError,
+    DownloadJob,
+    DownloadNoAnswerError,
+    DownloadNoMatchError,
+    JobStatus,
+)
 from .nzbget import NzbgetClient
 from .path_mapping import PathMapper
 
@@ -29,11 +38,11 @@ _NO_SUCH_JOB = DownloadJob(
     in_history=True,
 )
 
-#: The start of the error NZBGet's client raises when the call was allowed but matched
-#: no job; any other failure of that call means the login may not delete history.
-_ALLOWED_BUT_NO_MATCH = "NZBGet did not run"
-
 _PROBE_PREFIX = ".mediaman-check-"
+#: What tempfile makes of the prefix: eight random characters.
+_PROBE_NAME = re.compile(r"\.mediaman-check-[A-Za-z0-9_]{8}")
+#: A probe older than this was left by a run that was killed.
+_STALE_SECONDS = 300
 
 
 class Level(StrEnum):
@@ -71,6 +80,7 @@ def check_nzbget(
         return results
 
     mapper = PathMapper(mappings)
+    roots = list(categories.values())
     for category, root in categories.items():
         if category not in found:
             results.append(
@@ -80,7 +90,7 @@ def check_nzbget(
                 )
             )
             continue
-        results.append(_Category(category, found[category], root, mapper).check())
+        results.append(_Category(category, found[category], root, roots, mapper).check())
     return results
 
 
@@ -107,11 +117,16 @@ def _check_login(client: NzbgetClient) -> list[CheckResult]:
     except DownloadClientError:
         read_ok = False
 
-    delete_ok = True
+    delete_ok: bool | None = True
+    delete_error: DownloadClientError | None = None
     try:
         client.remove(_NO_SUCH_JOB)
-    except DownloadClientError as exc:
-        delete_ok = str(exc).startswith(_ALLOWED_BUT_NO_MATCH)
+    except DownloadNoMatchError:
+        pass  # allowed, and nothing matched
+    except DownloadNoAnswerError as exc:
+        delete_ok, delete_error = None, exc
+    except DownloadClientError:
+        delete_ok = False
 
     if version_error and not (read_ok or delete_ok):
         return [
@@ -125,7 +140,11 @@ def _check_login(client: NzbgetClient) -> list[CheckResult]:
         (read_ok, "read the history", "mediaman needs this to see what finished"),
         (delete_ok, "delete from the history", "mediaman needs this to clear finished jobs"),
     ):
-        if allowed:
+        if allowed is None:
+            results.append(
+                _problem(f"Could not check whether the NZBGet login can {right}: {delete_error}")
+            )
+        elif allowed:
             results.append(CheckResult(Level.OK, f"The NZBGet login can {right}."))
         else:
             results.append(
@@ -153,10 +172,13 @@ def _check_history_kept(client: NzbgetClient) -> CheckResult:
 class _Category:
     """Can a finished download be renamed from the category's folder into its root?"""
 
-    def __init__(self, name: str, remote_dest: str, root: str, mapper: PathMapper) -> None:
+    def __init__(
+        self, name: str, remote_dest: str, root: str, roots: list[str], mapper: PathMapper
+    ) -> None:
         self._name = name
         self._remote = remote_dest
         self._root = root
+        self._roots = roots
         self._mapper = mapper
 
     def check(self) -> CheckResult:
@@ -167,12 +189,23 @@ class _Category:
             dest = self._mapper.map(self._remote)
         except ValueError as exc:
             return _problem(f"{label}: NZBGet's folder {self._remote} is not usable: {exc}.")
+        # NZBGet makes a category's folder only when a job lands, so a fresh setup lacks it.
+        if not os.path.isdir(dest) and self._inside_a_root(dest):
+            try:
+                os.makedirs(dest, exist_ok=True)
+            except OSError as exc:
+                return _problem(
+                    f"{label}: mediaman cannot create its output folder {dest} "
+                    f"({exc.strerror or exc}). Check the folder permissions."
+                )
         for what, folder in (("its output folder", dest), ("its library folder", self._root)):
             if not os.path.isdir(folder):
                 return _problem(
                     f"{label}: {what} {folder} does not exist for mediaman. Check the folder "
                     "mounts and the remote path mappings."
                 )
+        for folder in (dest, self._root):
+            _remove_stale_probes(folder)
         try:
             renamed = self._probe_rename(dest)
         except OSError as exc:
@@ -189,6 +222,14 @@ class _Category:
             f"{label}: {dest} is on a different disk from {self._root}, so imports will be "
             "copied, which is slower.",
         )
+
+    def _inside_a_root(self, folder: str) -> bool:
+        target = os.path.normpath(folder)
+        for root in self._roots:
+            root = os.path.normpath(root)
+            if target != root and os.path.commonpath([target, root]) == root:
+                return True
+        return False
 
     def _probe_rename(self, dest: str) -> bool:
         """Rename a tiny file from *dest* into a hidden folder in the root. False when the
@@ -215,3 +256,25 @@ class _Category:
             with contextlib.suppress(OSError):
                 if folder:
                     os.rmdir(folder)
+
+
+def _remove_stale_probes(folder: str) -> None:
+    """Remove probes an earlier, killed run left in *folder*: only the exact name the
+    probes get, and only once old enough that no run in progress can own them."""
+    cutoff = time.time() - _STALE_SECONDS
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return
+    for entry in entries:
+        if not _PROBE_NAME.fullmatch(entry.name):
+            continue
+        try:
+            if entry.is_symlink() or entry.stat(follow_symlinks=False).st_mtime > cutoff:
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path, ignore_errors=True)
+            else:
+                os.unlink(entry.path)
+        except OSError:
+            continue
