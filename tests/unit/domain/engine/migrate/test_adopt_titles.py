@@ -369,3 +369,97 @@ def test_nothing_is_committed_inside_the_callers_transaction(conn, roots):
 
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM arr_id_map").fetchone()[0] == 0
+
+
+def test_a_file_no_longer_adopted_loses_its_old_id_map_row_when_the_title_returns(conn, roots):
+    adopt_titles(conn, _data(), FakeReport(), NOW)
+    for table in ("engine_episode_files", "engine_episodes", "engine_seasons", "engine_series"):
+        conn.execute(f"DELETE FROM {table}")
+    conn.commit()
+    episodes = [{**ep, "episodeFileId": 0} for ep in _episodes()]
+
+    adopt_titles(conn, _data(episodes=episodes), FakeReport(), NOW)
+
+    assert id_map.engine_id(conn, "sonarr", "episodefile", 501) is None
+
+
+# --- quality profiles ---
+
+
+def _quality_profile(conn, name):
+    cur = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES (?, 'tv', 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')",
+        (name,),
+    )
+    return cur.lastrowid
+
+
+@pytest.fixture
+def library_profile(conn, roots):
+    """A Plex library on the anime root folder, with its own profile; returns that profile."""
+    profile = _quality_profile(conn, "Example Library HD")
+    anime_root = conn.execute(
+        "SELECT id FROM engine_root_folders WHERE path = '/media/anime'"
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id, root_folder_id)"
+        " VALUES ('7', 'anime', ?, ?)",
+        (profile, anime_root),
+    )
+    conn.commit()
+    return profile
+
+
+def _effective_profiles(conn):
+    """Each title's profile as the engine resolves it: its own, else its library's."""
+    return [
+        r[0]
+        for r in conn.execute(
+            "SELECT COALESCE(t.profile_id, l.profile_id) FROM ("
+            " SELECT profile_id, plex_library_id FROM engine_series"
+            " UNION ALL SELECT profile_id, plex_library_id FROM engine_movies) t"
+            " LEFT JOIN engine_library_settings l ON l.plex_library_id = t.plex_library_id"
+        )
+    ]
+
+
+def test_a_series_on_its_librarys_profile_follows_the_library(conn, library_profile):
+    adopt_titles(
+        conn,
+        _data(series=[_series(qualityProfileId=4)]),
+        FakeReport(),
+        NOW,
+        profiles={"sonarr": {4: library_profile}},
+    )
+
+    series = _only_series(conn)
+    assert (series["plex_library_id"], series["profile_id"]) == ("7", None)
+
+
+def test_a_series_on_another_profile_keeps_its_own(conn, library_profile):
+    own = _quality_profile(conn, "Example Ultra HD")
+    adopt_titles(
+        conn,
+        _data(series=[_series(qualityProfileId=5)]),
+        FakeReport(),
+        NOW,
+        profiles={"sonarr": {5: own}},
+    )
+
+    series = _only_series(conn)
+    assert (series["plex_library_id"], series["profile_id"]) == ("7", own)
+
+
+def test_no_adopted_title_is_left_without_a_profile(conn, library_profile):
+    movie_profile = _quality_profile(conn, "Example Movie HD")
+    adopt_titles(
+        conn,
+        _data(series=[_series(qualityProfileId=4)], movies=[_movie(qualityProfileId=3)]),
+        FakeReport(),
+        NOW,
+        profiles={"sonarr": {4: library_profile}, "radarr": {3: movie_profile}},
+    )
+
+    # The movie's root folder has no library, so it keeps its own profile.
+    assert sorted(_effective_profiles(conn)) == sorted([library_profile, movie_profile])

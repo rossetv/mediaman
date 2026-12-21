@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 import requests
 
+from mediaman.domain.engine.migrate import arr_read
 from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError, movie_file_ids
 
 KEY = "k3y-for-tests-only-0000"
@@ -30,8 +31,9 @@ class FakeSession:
         self.answers = answers
         self.calls: list[tuple[str, object]] = []
 
-    def get(self, url, params=None, timeout=None):
+    def get(self, url, params=None, timeout=None, allow_redirects=True):
         self.calls.append((url, params))
+        self.redirects_followed = allow_redirects
         answer = self.answers[url].pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -54,20 +56,26 @@ class TestArrReader:
 
     def test_a_server_error_is_tried_again_then_read(self):
         reader, _ = _reader(
-            {f"{BASE}/api/v3/tag": [FakeResponse(503), FakeResponse(502), FakeResponse(body=[])]}
+            {
+                f"{BASE}/api/v3/rootfolder": [
+                    FakeResponse(503),
+                    FakeResponse(502),
+                    FakeResponse(body=[]),
+                ]
+            }
         )
         pauses: list[float] = []
         reader._sleep = pauses.append
 
-        assert reader.tags() == []
+        assert reader.root_folders() == []
         assert len(pauses) == 2
 
     def test_gives_up_on_a_server_that_keeps_failing_without_naming_the_key(self):
-        url = f"{BASE}/api/v3/tag"
+        url = f"{BASE}/api/v3/rootfolder"
         reader, session = _reader({url: [FakeResponse(500)] * 4})
 
         with pytest.raises(ArrReadError) as caught:
-            reader.tags()
+            reader.root_folders()
 
         assert "HTTP 500" in str(caught.value)
         assert KEY not in str(caught.value) and BASE not in str(caught.value)
@@ -92,16 +100,30 @@ class TestArrReader:
 
         assert KEY not in str(caught.value) and "sonarr.test" not in str(caught.value)
 
-    def test_history_is_read_page_by_page_until_the_total(self):
-        url = f"{BASE}/api/v3/history"
+    def test_the_blocklist_is_read_page_by_page_until_a_short_page_whatever_the_total(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(arr_read, "_PAGE_SIZE", 2)
+        url = f"{BASE}/api/v3/blocklist"
         pages = [
-            FakeResponse(body={"totalRecords": 3, "records": [{"id": 1}, {"id": 2}]}),
-            FakeResponse(body={"totalRecords": 3, "records": [{"id": 3}]}),
+            FakeResponse(body={"records": [{"id": 1}, {"id": 2}]}),
+            FakeResponse(body={"totalRecords": 0, "records": [{"id": 3}, {"id": 4}]}),
+            FakeResponse(body={"records": [{"id": 5}]}),
         ]
         reader, session = _reader({url: pages})
 
-        assert [r["id"] for r in reader.history()] == [1, 2, 3]
-        assert [p["page"] for _, p in session.calls] == [1, 2]
+        assert [r["id"] for r in reader.blocklist()] == [1, 2, 3, 4, 5]
+        assert [p["page"] for _, p in session.calls] == [1, 2, 3]
+
+    def test_a_redirect_is_refused_and_never_followed_with_the_key(self):
+        url = f"{BASE}/api/v3/series"
+        reader, session = _reader({url: [FakeResponse(301)]})
+
+        with pytest.raises(ArrReadError, match="redirected"):
+            reader.series()
+
+        assert session.redirects_followed is False
+        assert len(session.calls) == 1
 
     def test_an_empty_blocklist_is_one_request(self):
         url = f"{BASE}/api/v3/blocklist"

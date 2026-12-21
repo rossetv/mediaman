@@ -82,7 +82,9 @@ def _only_profile(conn):
 # --- root folders ---
 
 
-def test_roots_take_their_kind_from_the_app_and_a_sonarr_root_with_anime_is_anime(conn, report):
+def test_roots_take_their_kind_from_the_app_and_a_sonarr_root_of_mostly_anime_is_anime(
+    conn, report
+):
     _run(
         conn,
         report,
@@ -90,6 +92,8 @@ def test_roots_take_their_kind_from_the_app_and_a_sonarr_root_with_anime_is_anim
         sonarr_rootfolders=[{"path": "/tv"}, {"path": "/anime"}],
         sonarr_series=[
             {"id": 1, "path": "/tv/Plain Show", "seriesType": "standard"},
+            {"id": 3, "path": "/tv/Other Show", "seriesType": "standard"},
+            {"id": 4, "path": "/tv/Odd Cartoon", "seriesType": "anime"},
             {"id": 2, "path": "/anime/Cartoon Show", "seriesType": "anime"},
         ],
     )
@@ -323,6 +327,32 @@ def test_a_library_is_linked_to_the_root_and_profile_its_titles_use(conn, report
     ]
     assert settings["3"]["series_type_default"] == "anime"
     assert not [line for line in report.lines if line.startswith("library settings")]
+
+
+def test_adopt_config_returns_each_apps_profile_map_on_every_run(conn, report):
+    data = _arr_data()
+    first = config.adopt_config(conn, data, report, NOW)
+    again = config.adopt_config(conn, data, report, NOW)
+    kinds = {p["id"]: p["kind"] for p in config_store.list_profiles(conn)}
+    assert first == again
+    assert {app: {k: kinds[v] for k, v in m.items()} for app, m in first.items()} == {
+        "sonarr": {1: "tv"},
+        "radarr": {3: "movie"},
+    }
+
+
+def test_a_library_whose_profile_was_not_adopted_is_left_unlinked_until_a_later_run(conn, report):
+    _library(conn, 1, [("movie", 100, None), ("movie", 101, None)])
+    data = _arr_data()
+    _run(conn, report, **{**data, "radarr_profiles": []})
+    assert config_store.get_library_settings(conn, "1") is None
+    assert report.said("Plex library 1 has no quality profile to link to")
+
+    _run(conn, report, **data)
+
+    linked = config_store.get_library_settings(conn, "1")
+    assert linked is not None
+    assert linked["profile_id"] is not None and linked["root_folder_id"] is not None
 
 
 def test_a_library_with_titles_the_arrs_do_not_have_is_reported_not_linked(conn, report):

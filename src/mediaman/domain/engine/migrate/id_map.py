@@ -6,6 +6,7 @@ Tables still keyed by arr ids are rebuilt from this map when the engine takes ov
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 
 SERVICES = frozenset({"sonarr", "radarr"})
 ARR_KINDS = frozenset({"series", "episode", "movie", "episodefile", "moviefile"})
@@ -23,6 +24,14 @@ def record(
     conn.execute(
         "INSERT OR REPLACE INTO arr_id_map (service, arr_kind, arr_id, engine_id) VALUES (?, ?, ?, ?)",
         (service, arr_kind, arr_id, engine_id),
+    )
+
+
+def forget(conn: sqlite3.Connection, service: str, arr_kind: str, arr_ids: Iterable[int]) -> None:
+    """Drop what the arr records were mapped to; joins the caller's transaction."""
+    conn.executemany(
+        "DELETE FROM arr_id_map WHERE service = ? AND arr_kind = ? AND arr_id = ?",
+        [(service, arr_kind, arr_id) for arr_id in arr_ids],
     )
 
 

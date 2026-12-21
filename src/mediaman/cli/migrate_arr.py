@@ -12,30 +12,28 @@ and ``--radarr-key-file``. They are never stored or printed.
 from __future__ import annotations
 
 import argparse
-import importlib
 import os
 import sqlite3
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
 
 from mediaman.config import ConfigError, load_config
+from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
+from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
+from mediaman.domain.engine.migrate.adopt_titles import adopt_titles
 from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError, movie_file_ids
+from mediaman.domain.engine.migrate.config import adopt_blocklist, adopt_config
+from mediaman.domain.engine.migrate.numbering_check import compare_numbering
 from mediaman.domain.engine.migrate.report import MigrationReport
 from mediaman.platform.db import init_db
 from mediaman.platform.db.connection import SchemaTooOldError
 from mediaman.platform.db.engine_schema import EngineSchemaChangedError
-from mediaman.shared.audit import security_event
+from mediaman.shared.audit import security_event_or_raise
+from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 
 _KEY_ENV = {"Sonarr": "MEDIAMAN_MIGRATE_SONARR_KEY", "Radarr": "MEDIAMAN_MIGRATE_RADARR_KEY"}
-
-# Run in this order; each adopter is (module, function, what the report calls it).
-_STEPS = (
-    ("mediaman.domain.engine.migrate.config", "adopt_config", "settings, profiles and blocklist"),
-    ("mediaman.domain.engine.migrate.adopt_titles", "adopt_titles", "series, movies and files"),
-)
 
 
 def _fail(message: str) -> NoReturn:
@@ -70,9 +68,6 @@ def _empty_data() -> dict[str, Any]:
     for app in ("sonarr", "radarr"):
         for name in ("series", "movies", "moviefiles", "blocklist", "profiles", "rootfolders"):
             data[f"{app}_{name}"] = []
-        data[f"{app}_history"] = []
-        data[f"{app}_tags"] = []
-        data[f"{app}_naming"] = {}
     data["sonarr_episodes"] = {}
     data["sonarr_episodefiles"] = {}
     return data
@@ -85,11 +80,8 @@ def read_arrs(sonarr: ArrReader | None, radarr: ArrReader | None) -> dict[str, A
         if reader is None:
             continue
         data[f"{app}_blocklist"] = reader.blocklist()
-        data[f"{app}_history"] = reader.history()
         data[f"{app}_profiles"] = reader.quality_profiles()
         data[f"{app}_rootfolders"] = reader.root_folders()
-        data[f"{app}_naming"] = reader.naming()
-        data[f"{app}_tags"] = reader.tags()
     if sonarr is not None:
         data["sonarr_series"] = sonarr.series()
         for series in data["sonarr_series"]:
@@ -102,25 +94,42 @@ def read_arrs(sonarr: ArrReader | None, radarr: ArrReader | None) -> dict[str, A
     return data
 
 
-def _adopter(module: str, function: str) -> Callable[..., None] | None:
-    """The adopter, or ``None`` while its module is not there. A broken module still raises."""
-    try:
-        return getattr(importlib.import_module(module), function)  # type: ignore[no-any-return]
-    except ModuleNotFoundError as exc:
-        if exc.name == module:
-            return None
-        raise
+def run_adopters(
+    conn: sqlite3.Connection,
+    data: dict[str, Any],
+    report: MigrationReport,
+    tmdb: TmdbMetadataClient | None = None,
+) -> None:
+    """Run each adopter in order on ``conn``; the caller commits or rolls back.
 
-
-def run_adopters(conn: sqlite3.Connection, data: dict[str, Any], report: MigrationReport) -> None:
-    """Run each adopter in order on ``conn``; the caller commits or rolls back."""
+    The blocklist goes last because its entries name titles the engine must already have.
+    """
     now = now_iso()
-    for module, function, what in _STEPS:
-        adopter = _adopter(module, function)
-        if adopter is None:
-            report.note(f"Adopting {what}: not available in this version.")
-        else:
-            adopter(conn, data, report, now)
+    profiles = adopt_config(conn, data, report, now)
+    adopt_titles(conn, data, report, now, tmdb=tmdb, profiles=profiles)
+    adopt_blocklist(conn, data, report, now)
+    if tmdb is None and data.get("sonarr_series"):
+        report.note(
+            "Series without a TMDB id were skipped: no TMDB key is set. Add the TMDB Read"
+            " Token in mediaman's Settings and run again to adopt them."
+        )
+
+
+def _tmdb_client(conn: sqlite3.Connection, secret_key: str) -> TmdbMetadataClient | None:
+    token = get_string_setting(conn, "tmdb_read_token", secret_key=secret_key, default="")
+    return TmdbMetadataClient(token.strip()) if token.strip() else None
+
+
+def _compare_numbering(
+    conn: sqlite3.Connection,
+    data: dict[str, Any],
+    report: MigrationReport,
+    tmdb: TmdbMetadataClient | None,
+) -> None:
+    try:
+        compare_numbering(conn, data, report, tmdb, TvmazeClient() if tmdb else None)
+    except Exception as exc:  # rationale: the comparison only informs; it must not stop the run
+        report.note(f"Numbering could not be compared ({type(exc).__name__}).")
 
 
 def _memory_copy(conn: sqlite3.Connection) -> sqlite3.Connection:
@@ -174,20 +183,25 @@ def migrate_arr_cli() -> None:
     report = MigrationReport()
     target = conn
     try:
+        tmdb = _tmdb_client(conn, config.secret_key)
         if args.apply:
             conn.execute("BEGIN IMMEDIATE")
         else:
             target = _memory_copy(conn)
         try:
-            run_adopters(target, data, report)
+            run_adopters(target, data, report, tmdb)
         except Exception as exc:  # rationale: any adopter failure must leave the database as it was
             target.rollback()
             _fail(f"{type(exc).__name__}: {exc}. Nothing was changed.")
+        if not args.apply:
+            # Network work, so never inside the --apply transaction that holds the write lock.
+            _compare_numbering(target, data, report, tmdb)
         if args.apply:
-            conn.commit()
-            security_event(
+            # In the same transaction, so "Nothing was changed" stays true if it fails.
+            security_event_or_raise(
                 conn, event="migrate.arr_applied", actor="cli", detail=dict(report.totals())
             )
+            conn.commit()
         else:
             target.rollback()
     except sqlite3.Error as exc:

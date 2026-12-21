@@ -78,10 +78,9 @@ def _adopt_roots(
             clean = _clean_path(path)
             prefix = clean.rstrip("/") + "/"
             kind = "movie" if app == "radarr" else "tv"
-            if app == "sonarr" and any(
-                s.get("seriesType") == "anime" and str(s.get("path") or "").startswith(prefix)
-                for s in series
-            ):
+            held = [s for s in series if str(s.get("path") or "").startswith(prefix)]
+            anime = sum(s.get("seriesType") == "anime" for s in held)
+            if app == "sonarr" and anime * 2 > len(held):
                 kind = "anime"
             existing = conn.execute(
                 "SELECT id FROM engine_root_folders WHERE path = ?", (clean,)
@@ -352,10 +351,15 @@ def _link_library(
     profile_key = profile_counts.most_common(1)[0][0]
     root_id = roots[app].get(root_path) if root_path else None
     profile_id = profiles[app].get(profile_key)
-    if root_id is None:
-        report.unresolved("library settings", f"{label} has no root folder to link to")
-    if profile_id is None:
-        report.unresolved("library settings", f"{label} has no quality profile to link to")
+    if root_id is None or profile_id is None:
+        # Left unlinked rather than half linked, so a later run can still link it whole.
+        missing = "root folder" if root_id is None else "quality profile"
+        if root_id is None and profile_id is None:
+            missing = "root folder or quality profile"
+        report.unresolved(
+            "library settings", f"{label} has no {missing} to link to, so it was not linked"
+        )
+        return
     if len(root_counts) > 1 or len(profile_counts) > 1:
         report.unresolved(
             "library settings",
@@ -388,12 +392,19 @@ def _adopt_library_settings(
         _link_library(conn, library_id, data, roots, profiles, report)
 
 
-def adopt_config(conn: sqlite3.Connection, data: Data, report: Report, now: str) -> None:
-    """Adopt root folders, quality profiles and library settings; commits nothing itself."""
+def adopt_config(
+    conn: sqlite3.Connection, data: Data, report: Report, now: str
+) -> dict[str, dict[Any, int]]:
+    """Adopt root folders, quality profiles and library settings; commits nothing itself.
+
+    Returns each app's arr profile id -> engine profile id, for a profile adopted now or
+    found from an earlier run; one the engine could not take has no entry.
+    """
     with write_transaction(conn):
         roots = _adopt_roots(conn, data, report, now)
         profiles = _adopt_profiles(conn, data, report)
         _adopt_library_settings(conn, data, roots, profiles, report)
+    return profiles
 
 
 # === Blocklist ===

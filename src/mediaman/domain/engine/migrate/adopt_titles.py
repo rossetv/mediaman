@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import posixpath
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import partial
 from typing import Any, Protocol
@@ -54,12 +54,16 @@ def adopt_titles(
     now: str,
     *,
     tmdb: TmdbMetadataClient | None = None,
+    profiles: Mapping[str, Mapping[Any, int]] | None = None,
 ) -> None:
     """Adopt every Sonarr series and Radarr movie in *data* (raw v3 JSON) into the engine.
 
     *tmdb*, when given, finds the TMDB id of a series Sonarr holds none for; without it
-    such a series is reported and left out. Joins the caller's transaction, never commits.
+    such a series is reported and left out. *profiles* is each app's arr profile id ->
+    engine profile id, as ``config.adopt_config`` returns it: a title whose arr profile is
+    not its library's keeps its own. Joins the caller's transaction, never commits.
     """
+    profiles = profiles or {}
     episodes = data.get("sonarr_episodes") or {}
     files = data.get("sonarr_episodefiles") or {}
     for series in data.get("sonarr_series") or []:
@@ -78,6 +82,7 @@ def adopt_titles(
                 files.get(arr_id) or [],
                 now,
                 tmdb,
+                profiles.get("sonarr") or {},
             ),
         )
     movie_files: dict[int, dict[str, Any]] = {}
@@ -92,7 +97,7 @@ def adopt_titles(
             "radarr",
             "movie",
             movie,
-            partial(_adopt_movie, conn, movie, movie_file, now),
+            partial(_adopt_movie, conn, movie, movie_file, now, profiles.get("radarr") or {}),
         )
 
 
@@ -186,6 +191,7 @@ def _adopt_series(
     files: list[dict[str, Any]],
     now: str,
     tmdb: TmdbMetadataClient | None,
+    profiles: Mapping[Any, int],
     report: Report,
 ) -> None:
     tmdb_id = _series_tmdb_id(series, tmdb)
@@ -218,8 +224,14 @@ def _adopt_series(
             root_folder_id=root_id,
             path=relative,
         ),
+        **_library_and_profile(conn, root_id, profiles.get(_arr_profile(series))),
     )
     id_map.record(conn, "sonarr", "series", series["id"], series_id)
+    # An earlier adoption's rows for its episodes and files point at rows that are gone.
+    id_map.forget(conn, "sonarr", "episode", _ids(episodes, "id"))
+    id_map.forget(
+        conn, "sonarr", "episodefile", _ids(files, "id") | _ids(episodes, "episodeFileId")
+    )
     report.adopted("series")
     for alt in series.get("alternateTitles") or []:
         # A scene title is named with the scene season, as XEM's aliases are.
@@ -335,6 +347,7 @@ def _adopt_movie(
     movie: Mapping[str, Any],
     movie_file: Mapping[str, Any] | None,
     now: str,
+    profiles: Mapping[Any, int],
     report: Report,
 ) -> None:
     tmdb_id = _positive(movie.get("tmdbId"))
@@ -360,8 +373,12 @@ def _adopt_movie(
             root_folder_id=root_id,
             path=relative,
         ),
+        **_library_and_profile(conn, root_id, profiles.get(_arr_profile(movie))),
     )
     id_map.record(conn, "radarr", "movie", movie["id"], movie_id)
+    id_map.forget(
+        conn, "radarr", "moviefile", _ids([movie_file or {}], "id") | _ids([movie], "movieFileId")
+    )
     report.adopted("movie")
     for alt in movie.get("alternateTitles") or []:
         _alias(conn, "movie", movie_id, alt.get("title"), None)
@@ -401,6 +418,33 @@ def _location(conn: sqlite3.Connection, kind: str, title: Mapping[str, Any]) -> 
         if path.startswith(root + "/"):
             return row["id"], path[len(root) + 1 :]
     raise _Unresolved(f"no engine root folder holds {path}; adopt the root folders first")
+
+
+def _library_and_profile(
+    conn: sqlite3.Connection, root_id: int, profile_id: int | None
+) -> dict[str, Any]:
+    """The title's Plex library and its own profile, as store fields.
+
+    The library is the one set to the title's root folder, when exactly one is. The title
+    keeps a profile of its own only where it is not its library's, so a later change to
+    the library's profile still reaches it; with no library to follow it always keeps it.
+    """
+    libraries = conn.execute(
+        "SELECT plex_library_id, profile_id FROM engine_library_settings WHERE root_folder_id = ?",
+        (root_id,),
+    ).fetchall()
+    fields: dict[str, Any] = {}
+    if len(libraries) == 1:
+        fields["plex_library_id"] = libraries[0]["plex_library_id"]
+        if profile_id == libraries[0]["profile_id"]:
+            return fields
+    if profile_id is not None:
+        fields["profile_id"] = profile_id
+    return fields
+
+
+def _arr_profile(title: Mapping[str, Any]) -> Any:
+    return title.get("qualityProfileId", title.get("profileId"))
 
 
 def _alias(
@@ -502,6 +546,10 @@ def _number(value: object) -> int | None:
 def _positive(value: object) -> int | None:
     number = _number(value)
     return number if number else None
+
+
+def _ids(records: Iterable[Mapping[str, Any]], key: str) -> set[int]:
+    return {n for r in records if (n := _positive(r.get(key))) is not None}
 
 
 def _without_none(**fields: Any) -> dict[str, Any]:

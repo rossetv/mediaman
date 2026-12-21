@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-#: 5 s to connect, 120 s to read: a whole library or a long history is one answer.
+#: 5 s to connect, 120 s to read: a whole library is one answer.
 _TIMEOUT_SECONDS = (5.0, 120.0)
 _ATTEMPTS = 4
 _PAUSE_SECONDS = 1.0
@@ -59,8 +59,12 @@ class ArrReader:
             if attempt:
                 self._sleep(_PAUSE_SECONDS * attempt)
             try:
+                # The key is a header: a redirect would carry it to wherever it points.
                 response = self._session.get(
-                    f"{self._base}/api/v3/{path}", params=params, timeout=_TIMEOUT_SECONDS
+                    f"{self._base}/api/v3/{path}",
+                    params=params,
+                    timeout=_TIMEOUT_SECONDS,
+                    allow_redirects=False,
                 )
             except requests.RequestException as exc:
                 # The class name alone: a requests message can hold the whole URL.
@@ -72,6 +76,11 @@ class ArrReader:
             if response.status_code in (401, 403):
                 raise ArrReadError(
                     f"{self._label} refused the API key (HTTP {response.status_code})"
+                )
+            if 300 <= response.status_code < 400:
+                raise ArrReadError(
+                    f"{self._label} {path}: redirected (HTTP {response.status_code});"
+                    " give the address it answers on"
                 )
             if response.status_code >= 400:
                 raise ArrReadError(f"{self._label} {path}: HTTP {response.status_code}")
@@ -94,7 +103,8 @@ class ArrReader:
             if not isinstance(data, dict) or not isinstance(data.get("records"), list):
                 raise ArrReadError(f"{self._label} {path}: expected a page of records")
             records.extend(data["records"])
-            if not data["records"] or len(records) >= int(data.get("totalRecords") or 0):
+            # A short page is the last; a reported total is not relied on, as it can be missing.
+            if len(data["records"]) < _PAGE_SIZE:
                 break
         return records
 
@@ -118,9 +128,6 @@ class ArrReader:
             files.extend(self._list("moviefile", [("movieFileIds", i) for i in chunk]))
         return files
 
-    def history(self) -> list[dict[str, Any]]:
-        return self._paged("history")
-
     def blocklist(self) -> list[dict[str, Any]]:
         return self._paged("blocklist")
 
@@ -129,15 +136,6 @@ class ArrReader:
 
     def root_folders(self) -> list[dict[str, Any]]:
         return self._list("rootfolder")
-
-    def naming(self) -> dict[str, Any]:
-        data = self._get("config/naming")
-        if not isinstance(data, dict):
-            raise ArrReadError(f"{self._label} config/naming: expected an object")
-        return data
-
-    def tags(self) -> list[dict[str, Any]]:
-        return self._list("tag")
 
 
 def movie_file_ids(movies: list[dict[str, Any]]) -> Iterator[int]:
