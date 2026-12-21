@@ -33,6 +33,7 @@ here: a fault of ours holds the grab, a release with nothing to import fails it.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -318,7 +319,11 @@ class Importer:
             return ImportResult(Result.NOT_OURS)
         open_steps = any(s["step"] in _OPEN for s in _steps(conn, grab.grab_id))
         if grab.state in ("imported", "cancelled") and open_steps:
-            return self._finish(conn, grab, ())
+            finished = self._finish(conn, grab, ())
+            if finished.result is not Result.IMPORTED or not local_path:
+                return finished
+            left = self._left_over(conn, grab, local_path)
+            return dataclasses.replace(finished, flagged=left.flagged) if left.flagged else finished
         if grab.state == "imported":
             return self._left_over(conn, grab, local_path)
         if grab.state not in ("completed", "held", "importing"):
@@ -341,6 +346,9 @@ class Importer:
     ) -> ImportResult:
         """An imported grab: the files of its download no step took that a person should
         look at, so its folder is kept for them. Nothing is planned or moved."""
+        if not local_path:
+            # Handed over without its job (Path("") would read the working folder).
+            return ImportResult(Result.IMPORTED, grab.grab_id)
         taken = {r["source_path"] for r in _steps(conn, grab.grab_id)}
         try:
             files = [f for f in video_files(Path(local_path)) if str(f.path) not in taken]

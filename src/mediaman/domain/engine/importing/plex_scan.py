@@ -9,7 +9,7 @@ the second request is a new scan once the first has been sent.
 
 The folder a request names is a path as mediaman sees it; Plex knows the library by its own
 paths, so a mapper turns one into the other before a section is looked for. Scans already sent,
-or given up on, are deleted after a few days.
+given up on, or never sent (Plex not set up) are deleted after a few days.
 
 Nothing runs until start() is called; send_due() does one round by hand.
 """
@@ -43,7 +43,7 @@ MIN_GAP_SECONDS = 10.0
 TICK_SECONDS = 2.0
 # A scan Plex keeps refusing is given up on, so a dead server is not asked for ever.
 MAX_ATTEMPTS = 5
-#: How long a scan that is sent or given up on is kept.
+#: How long a scan that is sent, given up on, or still planned is kept.
 KEEP_DAYS = 7
 _PRUNE_EVERY_SECONDS = 3600.0
 
@@ -188,8 +188,9 @@ class PlexScanner:
         cutoff = _iso(now - KEEP_DAYS * 86400)
         conn = self._connect()
         with state.own_transaction(conn):
+            # A scan still planned that long has outlived its use: Plex has scanned by then.
             conn.execute(
-                "DELETE FROM engine_plex_scans WHERE state IN ('sent', 'failed')"
+                "DELETE FROM engine_plex_scans WHERE state IN ('sent', 'failed', 'planned')"
                 " AND COALESCE(sent_at, requested_at) < ?",
                 (cutoff,),
             )

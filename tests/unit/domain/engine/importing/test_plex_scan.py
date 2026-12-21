@@ -270,3 +270,12 @@ def test_scans_sent_or_given_up_on_long_ago_are_deleted_and_the_rest_kept(scanne
         recent,
         recent,
     ]
+
+
+def test_a_scan_left_planned_long_ago_while_plex_is_not_set_up_is_deleted(conn, clock):
+    scanner = PlexScanner(lambda: conn, lambda _conn: None, clock=clock)
+    day = 86400
+    _scan_row(conn, "planned", plex_scan._iso(clock.now - (plex_scan.KEEP_DAYS + 1) * day))
+    _scan_row(conn, "planned", plex_scan._iso(clock.now - day))
+    scanner.send_due()
+    assert _states(conn) == ["planned"]

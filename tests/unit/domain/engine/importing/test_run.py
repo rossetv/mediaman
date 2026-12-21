@@ -1109,3 +1109,22 @@ def test_the_sweep_brings_back_a_current_old_file_whose_name_is_taken_under_a_fr
     kept = root / "Example Show" / _current(conn, eps[0])["relative_path"]
     assert kept.read_bytes() == b"old video" and not aside.exists()
     assert target.read_bytes() == b"another file"
+
+
+def test_an_imported_grab_whose_old_file_still_waits_keeps_a_folder_with_a_file_left(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+
+    def busy(files, **_kw):
+        return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
+
+    first = _importer(conn, delete=busy).import_job(_job(), str(job))
+    assert first.result is Result.IMPORTED and first.old_files_waiting
+    _video(job / "Example.Show.S01E07.mkv")
+    again = _importer(conn, delete=busy).import_job(_job(), str(job))
+    assert again.result is Result.IMPORTED and not again.folder_removable
