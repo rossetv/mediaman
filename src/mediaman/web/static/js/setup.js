@@ -210,24 +210,35 @@
     schema: 'mediaman’s database can’t take this import yet. Restart mediaman so it can update itself, then try again.',
     busy: 'Another import is already running. Wait for it to finish, then try again.',
     setup_done: 'Setup has already been finished, so a library can’t be brought in from here.',
-    expired: 'That import stopped, most likely because mediaman restarted. Run it again: what was already brought in is kept.',
+    expired: 'That import stopped, most likely because mediaman restarted. Try again: what was already brought in is kept.',
     paused: 'Progress isn’t shown because you didn’t enter your password. The import carries on; try again to see it.',
     needs_password: 'Not started: this needs your password.',
     no_app: 'Fill in Sonarr, Radarr or both.',
     no_plex: 'Plex isn’t connected yet. Go back and connect it first.',
-    failed: 'The import stopped partway. Run it again: what was already brought in is kept.',
+    failed: 'The import stopped partway. Try again: what was already brought in is kept.',
     limit: 'Too many tries in a row. Wait a minute and try again.',
     offline: OFFLINE
   };
 
-  /* An import's refusal in plain words; `paths` are the folders mediaman can't see. */
-  function importWords(code, paths) {
+  /* An import's refusal in plain words; `paths` are the folders mediaman can't see, and `listed`
+     says the page shows them already, so they are pointed to rather than named again. */
+  function importWords(code, paths, listed) {
     if (code === 'missing_roots') {
-      var list = (paths || []).filter(Boolean);
-      return 'mediaman can’t see ' + (list.length === 1 ? 'this folder' : 'these folders') + (list.length ? ': ' + list.join(', ') : '') +
-        '. Mount ' + (list.length === 1 ? 'it' : 'each one') + ' in mediaman’s container at the same path ' + (list.length === 1 ? 'it has' : 'they have') + ' in Sonarr or Radarr, then check again.';
+      var list = (paths || []).filter(Boolean), one = list.length === 1;
+      var which = listed ? (one ? 'the folder marked above' : 'the folders marked above')
+        : (one ? 'this folder' : 'these folders') + (list.length ? ': ' + list.join(', ') : '');
+      return 'mediaman can’t see ' + which + '. Mount ' + (one ? 'it' : 'each one') + ' in mediaman’s container at the same path ' + (one ? 'it has' : 'they have') + ' in Sonarr or Radarr, then check again.';
     }
     return IMPORT_WORDS[code] || 'The import didn’t work. Try again.';
+  }
+
+  /* A refusal the server words itself: which app it could not reach or why an address or a choice
+     of folders was refused. Those words name the app and the reason, never a key. Any other code
+     gets the page's own words. */
+  var OWN_WORDS = ['unreachable', 'bad_url', 'bad_choice'];
+  function importError(code, error) {
+    var text = error && typeof error.message === 'string' ? error.message.trim() : '';
+    return OWN_WORDS.indexOf(code) >= 0 && text ? text : importWords(code);
   }
 
   /* What the Check sends from the typed fields: {body, problem}. Either app, or both; a half-filled one is a problem. */
@@ -282,7 +293,7 @@
 
   MM.setup = {
     checkWords: checkWords, baseUrl: baseUrl, testBody: testBody, parse: parse,
-    importBody: importBody, importWords: importWords, importPhase: importPhase, missingRoots: missingRoots,
+    importBody: importBody, importWords: importWords, importError: importError, importPhase: importPhase, missingRoots: missingRoots,
     watcher: watcher
   };
 
@@ -1016,6 +1027,7 @@
     $('#src-arr').hidden = view !== 'arr';
     $('#src-plex').hidden = view !== 'plex';
     $('#src-lede').hidden = view !== 'choose';
+    if (view !== 'choose') srcTmdbShow();
     srcRender();
   }
 
@@ -1062,7 +1074,7 @@
         return '<li><code>' + esc(r.path) + '</code>' + (r.present ? '<span class="su-tag is-ok">' + TICK + 'Found</span>' : '<span class="su-tag is-warn">Can’t see it</span>') + '</li>';
       }).join('') + '</ul>';
     }
-    if (missing.length && !done) html += '<div class="login-msg is-wait">' + CLOCK + '<span>' + esc(importWords('missing_roots', missing)) + '</span></div>';
+    if (missing.length && !done) html += '<div class="login-msg is-wait">' + CLOCK + '<span>' + esc(importWords('missing_roots', missing, true)) + '</span></div>';
     if (skippedN) {
       html += '<details class="su-skipped"><summary>' + skippedN.toLocaleString('en-GB') + (skippedN === 1 ? ' title' : ' titles') + ' can’t come across</summary><ul>' +
         skipped.map(function (s) { return '<li><b>' + esc(s.title) + '</b><span>' + esc(s.reason) + '</span></li>'; }).join('') +
@@ -1120,11 +1132,11 @@
     }
     /* Failed, or a state this page does not know: the form is back, with the reason above it. */
     var paths = (r.error && r.error.paths) || missingRoots(src.summary);
-    /* A refused choice of folders is said in the server's own words, and is put right, not tried again. */
-    var own = code === 'bad_choice' && typeof r.error.message === 'string' ? r.error.message : '';
+    /* Some refusals are said in the server's own words; a refused choice of folders is put right, not tried again. */
+    var own = code === 'missing_roots' ? '' : importError(code, r.error);
     srcForget();
     srcRender();
-    srcFail(code || 'failed', own ? '' : 'run', paths, own);
+    srcFail(code || 'failed', code === 'bad_choice' ? '' : 'run', paths, own);
   }
 
   /* Plex has been read: its folders fill the list to put right, or the reason it couldn't be read shows. */
@@ -1203,23 +1215,56 @@
     box.classList.add('is-busy');
     btn.setAttribute('aria-disabled', 'true');
     srcFailClear();
-    MM.reauth.run(function () { return MM.api.post(url, body); }, REAUTH).then(function (r) {
-      over();
-      srcAttach(String(r.id), flow);
+    srcSaveTmdb().then(function () {
+      return MM.reauth.run(function () { return MM.api.post(url, body); }, REAUTH).then(function (r) {
+        over();
+        srcAttach(String(r.id), flow);
+      }, function (err) {
+        over();
+        var code = errCode(err);
+        var app = code === 'bad_url' && err.data && err.data.app;
+        if (app === 'sonarr' || app === 'radarr') {
+          var input = document.getElementById('src-' + app + '-url');
+          markField(input, importError('bad_url', err));
+          input.focus();
+          return;
+        }
+        srcFail(code, '', null, importError(code, err));
+      });
     }, function (err) {
       over();
-      var code = errCode(err);
-      /* The words of a refused choice of folders are the server's own, in plain words. */
-      var own = code === 'bad_choice' && typeof err.message === 'string' ? err.message : '';
-      var app = code === 'bad_url' && err.data && err.data.app;
-      if (app === 'sonarr' || app === 'radarr') {
-        var input = document.getElementById('src-' + app + '-url');
-        markField(input, importWords('bad_url'));
-        input.focus();
-        return;
-      }
-      srcFail(code, '', null, own);
+      srcTmdbFailed(err);
     });
+  }
+
+  /* The TMDB Read Token typed on this step is saved as Settings saves it, before the job starts,
+     so the job reads it. A blank field keeps what is saved. */
+  function srcSaveTmdb() {
+    var input = $('#src-tmdb-token'), token = input.value.trim();
+    if (!token) return Promise.resolve();
+    return put({ tmdb_read_token: token }).then(function () {
+      S.saved.tmdb_read_token = '****';
+      input.value = '';
+      srcTmdbShow();
+    });
+  }
+
+  function srcTmdbFailed(err) {
+    var input = $('#src-tmdb-token'), code = err && err.error;
+    markField(input, code === 'reauth_cancelled' ? 'Not saved: saving the token needs your password.'
+      : code === 'network_error' ? OFFLINE
+      : err && err.status === 429 ? 'Too many saves in a row. Wait a minute and try again.'
+      : 'mediaman couldn’t save that token. Check it is the API Read Token, not the API key.');
+    input.focus();
+  }
+
+  /* One token field serves both ways in: it sits above the button of the one on show. */
+  function srcTmdbShow() {
+    var field = $('#src-tmdb'), panel = src.view === 'plex' ? '#src-plex' : '#src-arr';
+    var check = $(panel + ' .su-check');
+    if (check.previousElementSibling !== field) check.parentNode.insertBefore(field, check);
+    var saved = S.saved && S.saved.tmdb_read_token;
+    $('#src-tmdb-token').placeholder = saved ? 'Saved. Type a new one to change it' : 'eyJhbGci…';
   }
 
   function srcCheck() {
@@ -1243,7 +1288,7 @@
     }, function (err) {
       btn.disabled = false;
       var code = errCode(err);
-      srcFail(code, '', code === 'missing_roots' ? missingRoots(src.summary) : null);
+      srcFail(code, '', code === 'missing_roots' ? missingRoots(src.summary) : null, code === 'missing_roots' ? '' : importError(code, err));
     });
   }
 
@@ -1730,6 +1775,7 @@
       var t = e.target;
       /* Enter in the import's fields runs its Check, as the form's own Continue is off until it is done. */
       if (e.key === 'Enter' && t.matches && t.matches('#src-arr input')) { e.preventDefault(); srcCheck(); return; }
+      if (e.key === 'Enter' && t.matches && t.matches('#src-plex input')) { e.preventDefault(); if (!$('#src-plex-run').disabled) srcPlexRun(); return; }
       if (!t.matches || !t.matches('[role="radio"]')) return;
       var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
       if (!step) return;

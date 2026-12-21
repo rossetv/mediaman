@@ -64,6 +64,13 @@ const out = {
       .map((code) => [code, S.importWords(code, ['/media/films', '/media/tv'])]),
   ),
   oneRoot: S.importWords('missing_roots', ['/media/films']),
+  listedRoots: [S.importWords('missing_roots', ['/media/films', '/media/tv'], true), S.importWords('missing_roots', ['/media/films'], true)],
+  ownWords: {
+    unreachable: S.importError('unreachable', { message: 'Radarr refused the API key (HTTP 401). Nothing was changed.' }),
+    badUrl: S.importError('bad_url', { message: 'Sonarr: that address names this machine.' }),
+    bare: S.importError('unreachable', {}),
+    failed: S.importError('failed', { message: 'The import stopped; run it again.' }),
+  },
   phases: [
     S.importPhase('Reading Sonarr', 0, 0),
     S.importPhase('Adding titles', 1200, 5000),

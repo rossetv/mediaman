@@ -1,5 +1,7 @@
 {# 4 · Bring your library: import from Sonarr and Radarr, adopt from Plex, or start empty. The keys
-   typed here are used once by the import and never saved, so these fields carry no data-key. #}
+   typed here are used once by the import and never saved, so these fields carry no data-key. The
+   TMDB Read Token is the exception: it is a setting of mediaman's own, saved as Settings saves it
+   when the Check or Adopt starts. One field serves both ways in; the page moves it to the one on show. #}
 {% macro src_field(id, label, secret=false, hint="") -%}
 <div class="login-field">
   <label for="{{ id }}">{{ label }}</label>
@@ -48,6 +50,11 @@
           {{ src_field("src-radarr-url", "Radarr address", false, "http://192.168.1.20:7878") }}
           {{ src_field("src-radarr-key", "Radarr API key", true) }}
         </fieldset>
+        <div class="login-field su-src-tmdb" id="src-tmdb">
+          <label for="src-tmdb-token">TMDB Read Token <span class="su-opt">optional</span></label>
+          <div class="login-box"><div class="pwd-box"><input class="inp pwd-inp" id="src-tmdb-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="eyJhbGci…"><button type="button" class="pwd-eye" aria-pressed="false" aria-label="Show TMDB Read Token" aria-controls="src-tmdb-token" title="Show"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="lid" d="M2.800 12C5.100 7.900 8.300 5.800 12 5.800s6.900 2.100 9.200 6.200c-2.300 4.100-5.500 6.200-9.200 6.200S5.100 16.100 2.800 12Z"/><circle class="ball" cx="12" cy="12" r="2.800"/><path class="cut" pathLength="1" d="M5 5 19 19"/><path class="slash" pathLength="1" d="M5 5 19 19"/></svg></button></div></div>
+          <p class="su-hint">Shows need it to list their episodes; films come across without it. Get it from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>. It is kept in Settings.</p>
+        </div>
         <div class="su-check">
           <button type="button" class="btn-test su-check-btn" id="src-check"><span class="btn-label">Check</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Checking…</span></button>
           <p class="su-fine su-src-note">Looks through them without changing anything, then shows what would come across.</p>
@@ -59,7 +66,7 @@
       <div class="su-src-top"><button type="button" class="su-link su-src-other" data-src-other><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"/></svg>Other ways</button></div>
       <h2 class="su-src-h" id="src-plex-h">Adopt from Plex</h2>
       <div class="su-src-in">
-        <p class="su-hint su-src-keys">Say what each library holds and where its folder is, as mediaman sees it. Only your files’ names are read.</p>
+        <p class="su-hint su-src-keys">Say what each library holds and where its folder is, as mediaman sees it. Only your files’ names are read. Shows come across only with a TMDB Read Token, which lists their episodes; without one, only films do.</p>
         <p class="su-fine su-src-load" id="src-plex-load" role="status">Reading your Plex libraries. The first time, this can take a moment…</p>
         <ul class="su-plibs" id="src-plex-list" aria-label="Libraries to adopt"></ul>
         <div class="su-check">

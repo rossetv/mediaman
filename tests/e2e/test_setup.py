@@ -309,11 +309,11 @@ def test_an_import_from_sonarr_and_radarr_shows_what_would_come_across_then_brin
         "Episodes with files": "1",
         "Still wanted": "2",
     }
-    # Their folders are not mounted here: the summary names them, and Import waits.
+    # Their folders are not mounted here: the summary names each once, and Import waits.
     for folder in _roots(app).values():
-        assert page.locator("#src-result .su-roots").inner_text().count(str(folder)) == 1
+        assert page.locator("#src-result").inner_text().count(str(folder)) == 1
     assert page.locator("#src-apply").is_disabled()
-    assert str(_roots(app)["radarr"]) in page.locator("#src-result .login-msg").inner_text()
+    assert "marked above" in page.locator("#src-result .login-msg").inner_text()
 
     for folder in _roots(app).values():
         folder.mkdir(parents=True)
@@ -357,12 +357,19 @@ def test_adopting_from_plex_lists_the_library_then_brings_its_titles(fresh) -> N
     _plex_choice(page)
     # Plex's own folder is not here, so Adopt waits for one that is.
     folder = app.data / states.PLEX_FILMS
-    folder.mkdir(parents=True)
+    for film in library.MOVIES:
+        named = folder / f"{film.title} ({film.year})" / f"{film.title}.mkv"
+        named.parent.mkdir(parents=True, exist_ok=True)
+        named.write_bytes(b"")
     page.fill("#plib-f-0", str(folder))
+    # The token typed beside the libraries is saved as a setting before the adoption starts.
+    assert page.locator("#src-plex #src-tmdb-token").is_visible()
+    page.fill("#src-tmdb-token", "tmdb-read-e2e")
     page.wait_for_selector("#src-plex-run:not([disabled])")
     page.click("#src-plex-run")
     page.wait_for_selector("#src-result .su-ok", timeout=60000)
     assert _stats(page)["Films"] == str(len(library.MOVIES))
+    assert page.request.get(f"{app.url}/api/settings").json()["tmdb_read_token"] == "****"
     assert page.locator(f"{STEP} button.su-next").is_enabled()
     page.click(f"{STEP} button.su-next")
     _at(page, "apps")

@@ -236,6 +236,7 @@ a.su-link { text-decoration: none; }
 .su-src-set { margin: 0 0 4px; padding: 0; border: 0; min-width: 0; }
 .su-src-set > legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--t2); }
 .su-src-set .login-field { margin-bottom: 14px; }
+.su-src-tmdb { margin: 2px 0 14px; }
 .su-src-note { flex: 1 1 200px; }
 .su-src-in .su-check { margin-top: 6px; }
 .su-src-load { padding: 6px 0; }

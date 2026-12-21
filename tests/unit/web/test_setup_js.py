@@ -157,3 +157,26 @@ def test_a_poll_never_has_two_calls_out_however_often_the_page_comes_back_into_v
 
 def test_an_import_refused_because_setup_finished_says_so(out: dict[str, Any]) -> None:
     assert "finished" in out["words"]["setup_done"]
+
+
+def test_a_missing_folder_already_listed_above_is_pointed_to_not_named_again(
+    out: dict[str, Any],
+) -> None:
+    both, one = out["listedRoots"]
+    assert "/media/films" not in both and "/media/films" not in one
+    assert "folders marked above" in both and "folder marked above" in one
+
+
+def test_an_unreachable_app_or_refused_address_is_said_in_the_servers_words(
+    out: dict[str, Any],
+) -> None:
+    own = out["ownWords"]
+    assert "Radarr refused the API key" in own["unreachable"]
+    assert "Sonarr" in own["badUrl"]
+    # With no words from the server, the page's own; a failure's text is never shown as is.
+    assert own["bare"] == out["words"]["unreachable"]
+    assert own["failed"] == out["words"]["failed"]
+
+
+def test_no_import_words_tell_the_person_to_run_it_again(out: dict[str, Any]) -> None:
+    assert not [w for w in out["words"].values() if "run it again" in w.lower()]
