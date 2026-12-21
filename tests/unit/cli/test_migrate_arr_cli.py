@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import sqlite3
 import sys
@@ -17,6 +19,7 @@ from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbMetadataClient
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.arr_read import ArrReadError
 from mediaman.platform.db import init_db
+from mediaman.platform.http.client import _core as http_core
 
 SECRET_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"
 SONARR_KEY = "sonarr-key-for-tests-1111"
@@ -52,6 +55,20 @@ def _settings(data_dir) -> dict[str, str]:
 
 
 PROFILES = {"sonarr": {4: 9}, "radarr": {}}
+
+
+def _fake_apps(monkeypatch, answer) -> None:
+    """Stand *answer* (url, headers) -> (status, body) in for the network under the outbound
+    client, with every address taken as safe."""
+
+    def dispatch(caller, method, url, *, headers=None, **_):
+        status, body = answer(url, headers or {})
+        reply = requests.Response()
+        reply.status_code, reply.raw = status, io.BytesIO(json.dumps(body).encode())
+        return reply
+
+    monkeypatch.setattr(http_core, "_dispatch", dispatch)
+    monkeypatch.setattr(http_core, "resolve_safe_outbound_url", lambda url, **_: (True, None, None))
 
 
 def _adopters(monkeypatch, seen: list, data=None, fail_in: str | None = None):
@@ -332,20 +349,11 @@ class TestMigrateArrCli:
         key_file.write_text(RADARR_KEY + "\n")
         sent: list[tuple[str, str]] = []
 
-        def fake_get(self, url, params=None, timeout=None, allow_redirects=True):
-            sent.append((url.rsplit("/", 1)[-1], self.headers["X-Api-Key"]))
+        def answer(url, headers):
+            sent.append((url.rsplit("/", 1)[-1], headers["X-Api-Key"]))
+            return 200, {"totalRecords": 0, "records": []} if url.endswith("blocklist") else []
 
-            class Reply:
-                status_code = 200
-
-                def json(self_inner):
-                    if url.endswith("blocklist"):
-                        return {"totalRecords": 0, "records": []}
-                    return []
-
-            return Reply()
-
-        monkeypatch.setattr(requests.Session, "get", fake_get)
+        _fake_apps(monkeypatch, answer)
         _env(
             monkeypatch,
             data_dir,
@@ -365,16 +373,7 @@ class TestMigrateArrCli:
 
 
 def test_a_blocklist_the_app_does_not_have_is_a_note_in_the_report(data_dir, monkeypatch, capsys):
-    def fake_get(self, url, params=None, timeout=None, allow_redirects=True):
-        class Reply:
-            status_code = 404 if url.endswith("blocklist") else 200
-
-            def json(self_inner):
-                return []
-
-        return Reply()
-
-    monkeypatch.setattr(requests.Session, "get", fake_get)
+    _fake_apps(monkeypatch, lambda url, headers: (404 if url.endswith("blocklist") else 200, []))
     _env(monkeypatch, data_dir, "--radarr-url", "http://radarr.test:7878")
 
     migrate_arr.migrate_arr_cli()
