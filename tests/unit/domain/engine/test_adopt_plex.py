@@ -9,8 +9,14 @@ import pytest
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.adopt_plex import adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.library import store, wanted
-from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbRateLimitedError
+from mediaman.domain.engine.metadata.tmdb import (
+    FindResult,
+    TmdbError,
+    TmdbNotFoundError,
+    TmdbRateLimitedError,
+)
 from mediaman.domain.engine.metadata.types import (
     AltTitle,
     EpisodeInfo,
@@ -18,14 +24,21 @@ from mediaman.domain.engine.metadata.types import (
     SeasonInfo,
     SeriesInfo,
 )
+from mediaman.domain.engine.release import quality
 
 NOW = "2026-01-01T12:00:00+00:00"
 GONE = "2020-01-01"
 SOON = "2026-06-01"
 
 
-def _never(file_row, profile):
-    return False
+def _profile(conn, kind, cutoff):
+    """A profile whose cutoff is the quality named *cutoff*, spanning the kind's whole ladder."""
+    tiers = quality.ladder(kind)
+    names = {q.name: i for i, tier in enumerate(tiers) for q in tier}
+    return config_store.add_profile(
+        conn, name=f"{kind} profile", kind=kind, min_quality=tiers[1][0].name,
+        cutoff_quality=cutoff, max_quality=tiers[-1][0].name, rank=names.get,
+    )  # fmt: skip
 
 
 class FakePlex:
@@ -44,7 +57,8 @@ class FakePlex:
 
 
 class FakeTmdb:
-    def __init__(self, series=None, tvdb=None, fail=False, movie=None):
+    def __init__(self, series=None, tvdb=None, fail=False, movie=None, error=None):
+        self._error = error or TmdbRateLimitedError("slow down")
         self._movie = movie
         self._series = series
         self._tvdb = tvdb or {}
@@ -53,12 +67,12 @@ class FakeTmdb:
 
     def series(self, tmdb_id):
         if self._fail:
-            raise TmdbRateLimitedError("slow down")
+            raise self._error
         return self._series
 
     def movie(self, tmdb_id):
         if self._fail:
-            raise TmdbRateLimitedError("slow down")
+            raise self._error
         return self._movie
 
     def find_by_tvdb(self, tvdb_id):
@@ -78,11 +92,14 @@ def _movie(
     }  # fmt: skip
 
 
-def _season(number, episodes, *, tmdb=7, tvdb=70, show="Example Show", key="s1"):
+def _season(number, episodes, *, tmdb=7, tvdb=70, show="Example Show", key="s1", aired=None):
     return {
         "show_title": show, "show_rating_key": key, "season_number": number,
         "tmdb_id": tmdb, "tvdb_id": tvdb, "year": 2019,
-        "episodes": [{"key": f"e{number}{n}", "number": n, "path": p} for n, p in episodes],
+        "episodes": [
+            {"key": f"e{number}{n}", "number": n, "path": p, "air_date": (aired or {}).get(n)}
+            for n, p in episodes
+        ],
         "tracked_files": [{"path": p, "size": 500} for _, p in episodes],
     }  # fmt: skip
 
@@ -103,11 +120,12 @@ EP2 = "/media/tv/Example Show/Season 01/Example.Show.S01E02.1080p.BluRay.mkv"
 
 @pytest.fixture
 def libs(conn):
-    def make(monitor_new="all", library="1", kind="movie", root="/media/movies"):
+    def make(monitor_new="all", library="1", kind="movie", root="/media/movies", profile=None):
         root_id = store.add_root_folder(conn, kind if kind != "anime" else "anime", root, NOW)
         config_store.set_library_settings(
-            conn, library, kind=kind, root_folder_id=root_id, monitor_new=monitor_new
-        )
+            conn, library, kind=kind, root_folder_id=root_id, monitor_new=monitor_new,
+            profile_id=profile,
+        )  # fmt: skip
         return root_id
 
     return make
@@ -134,10 +152,16 @@ def test_a_movie_in_plex_becomes_a_movie_with_its_file_and_quality(conn, libs):
     assert store.get_title_path(conn, "movie", movie["id"]) == ("/media/movies/Example Film (2020)")
 
 
-def test_an_adopted_movie_is_not_wanted_even_under_monitor_new_all(conn, libs):
-    libs(monitor_new="all")
+def test_an_adopted_movie_at_the_cutoff_is_not_wanted_even_under_monitor_new_all(conn, libs):
+    libs(monitor_new="all", profile=_profile(conn, "movie", "Bluray-1080p"))
     adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
-    assert wanted.wanted_movies(conn, _never) == []
+    assert wanted.wanted_movies(conn, below_cutoff) == []
+
+
+def test_an_adopted_movie_below_the_cutoff_is_wanted_for_an_upgrade(conn, libs):
+    libs(monitor_new="all", profile=_profile(conn, "movie", "Bluray-2160p"))
+    adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
+    assert [m["tmdb_id"] for m in wanted.wanted_movies(conn, below_cutoff)] == [50]
 
 
 def test_a_movie_is_monitored_only_when_the_library_monitors_new_titles(conn, libs):
@@ -187,8 +211,8 @@ def test_a_library_without_a_root_folder_is_skipped(conn):
     assert summary.adopted == [] and summary.skipped[0].title == "library 9"
 
 
-def _tv(conn, libs, monitor_new="all"):
-    libs(monitor_new=monitor_new, library="2", kind="tv", root="/media/tv")
+def _tv(conn, libs, monitor_new="all", profile=None):
+    libs(monitor_new=monitor_new, library="2", kind="tv", root="/media/tv", profile=profile)
 
 
 def _show_plex(*extra):
@@ -215,16 +239,23 @@ def test_a_show_gets_its_episodes_from_tmdb_and_its_files_attached(conn, libs):
     )  # fmt: skip
 
 
-def test_only_the_episode_missing_from_plex_is_wanted_and_adopted_files_are_not(conn, libs):
-    _tv(conn, libs, monitor_new="all")
+def test_only_the_episode_missing_from_plex_is_wanted_when_the_files_meet_the_cutoff(conn, libs):
+    _tv(conn, libs, monitor_new="all", profile=_profile(conn, "tv", "WEBDL-720p"))
     adopt_from_plex(conn, _show_plex(), FakeTmdb(_info()), now=NOW)
-    assert [r["episode_number"] for r in wanted.wanted_episodes(conn, _never)] == [3]
+    assert [r["episode_number"] for r in wanted.wanted_episodes(conn, below_cutoff)] == [3]
+
+
+def test_an_adopted_episode_below_the_cutoff_is_wanted_for_an_upgrade(conn, libs):
+    _tv(conn, libs, monitor_new="all", profile=_profile(conn, "tv", "Bluray-1080p"))
+    adopt_from_plex(conn, _show_plex(), FakeTmdb(_info()), now=NOW)
+    # episode 1 is a 720p web file and episode 2 a 1080p Blu-ray: only the first can be upgraded
+    assert [r["episode_number"] for r in wanted.wanted_episodes(conn, below_cutoff)] == [1, 3]
 
 
 def test_under_monitor_new_none_nothing_of_an_adopted_show_is_wanted(conn, libs):
-    _tv(conn, libs, monitor_new="none")
+    _tv(conn, libs, monitor_new="none", profile=_profile(conn, "tv", "Bluray-2160p"))
     adopt_from_plex(conn, _show_plex(), FakeTmdb(_info()), now=NOW)
-    assert wanted.wanted_episodes(conn, _never) == []
+    assert wanted.wanted_episodes(conn, below_cutoff) == []
 
 
 def test_a_file_holding_two_episodes_is_one_file_for_both(conn, libs):
@@ -269,7 +300,7 @@ def test_a_show_whose_files_match_no_tmdb_episode_is_rolled_back(conn, libs):
     plex = FakePlex(seasons=[_season(5, [(1, EP1)])])
     summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
 
-    assert summary.adopted == [] and len(summary.skipped) == 1
+    assert summary.adopted == [] and summary.skipped[-1].title == "Example Show"
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
 
 
@@ -310,12 +341,25 @@ def test_a_movie_gets_its_details_from_tmdb(conn, libs):
     assert conn.execute("SELECT alias FROM engine_title_aliases").fetchone()[0] == "Film Exemple"
 
 
-def test_a_tmdb_failure_for_a_movie_still_adopts_it_with_plex_data(conn, libs):
+def test_a_movie_tmdb_is_not_found_for_is_adopted_with_plex_data(conn, libs):
     libs()
-    summary = adopt_from_plex(conn, FakePlex(movies=[_movie()]), FakeTmdb(fail=True), now=NOW)
+    tmdb = FakeTmdb(fail=True, error=TmdbNotFoundError("gone"))
+    summary = adopt_from_plex(conn, FakePlex(movies=[_movie()]), tmdb, now=NOW)
     row = conn.execute("SELECT * FROM engine_movies").fetchone()
     assert len(summary.adopted) == 1 and summary.skipped == []
     assert row["runtime_minutes"] is None and row["title"] == "Example Film"
+
+
+@pytest.mark.parametrize("error", [TmdbRateLimitedError("slow down"), TmdbError("HTTP 503")])
+def test_a_movie_is_left_for_the_next_run_when_tmdb_is_briefly_unavailable(conn, libs, error):
+    libs()
+    tmdb = FakeTmdb(fail=True, error=error)
+    summary = adopt_from_plex(conn, FakePlex(movies=[_movie()]), tmdb, now=NOW)
+    assert summary.adopted == []
+    assert [(s.title, s.reason) for s in summary.skipped] == [
+        ("Example Film", "TMDB unavailable, try again")
+    ]
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
 
 
 def test_a_library_plex_cannot_list_is_skipped_without_url_or_token(conn, libs):
@@ -366,3 +410,157 @@ def test_files_a_show_could_not_take_are_listed_and_their_episodes_not_wanted(co
     assert "file matches no episode TMDB lists" in reasons
     ep2 = conn.execute("SELECT monitored FROM engine_episodes WHERE episode_number = 2").fetchone()
     assert ep2["monitored"] == 0
+
+
+def test_movie_files_that_were_not_adopted_are_listed(conn, libs):
+    libs()
+    base = "/media/movies/Example Film (2020)/"
+    big, small = base + "Example.Film.2020.1080p.BluRay.mkv", base + "Example.Film.2020.720p.mkv"
+    movie = _movie(path=big)
+    movie["tracked_files"] = [
+        {"path": big, "size": 9_000},
+        {"path": small, "size": 5_000},
+        {"path": "/other/Example Film (2020)/Example.Film.mkv", "size": 7_000},
+        {"path": "/media/movies/Loose.mkv", "size": 1_000},
+    ]
+    summary = adopt_from_plex(conn, FakePlex(movies=[movie]), None, now=NOW)
+
+    assert len(summary.adopted) == 1
+    listed = {s.title: s.reason for s in summary.skipped}
+    assert listed == {
+        "Example Film: /other/Example Film (2020)/Example.Film.mkv": (
+            "file is outside the root folder"
+        ),
+        "Example Film: Example Film (2020)/Example.Film.2020.720p.mkv": (
+            "file is not the movie's largest"
+        ),
+        "Example Film: /media/movies/Loose.mkv": "file is loose in the root folder",
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [
+        ("/media/tv/Example.Show.S01E02.mkv", "file is loose in the root folder"),
+        ("/elsewhere/Example Show/Example.Show.S01E02.mkv", "file is outside the root folder"),
+    ],
+)
+def test_a_file_that_cannot_be_placed_is_listed_and_its_episode_is_not_wanted(
+    conn, libs, path, reason
+):
+    _tv(conn, libs, profile=_profile(conn, "tv", "WEBDL-720p"))
+    plex = FakePlex(seasons=[_season(1, [(1, EP1), (2, path)])])
+    summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
+
+    assert len(summary.adopted) == 1
+    assert [(s.title, s.reason) for s in summary.skipped] == [(f"Example Show: {path}", reason)]
+    assert [r["episode_number"] for r in wanted.wanted_episodes(conn, below_cutoff)] == [3]
+
+
+def test_a_file_without_an_episode_number_is_listed(conn, libs):
+    _tv(conn, libs)
+    nameless = "/media/tv/Example Show/Season 01/Extras.mkv"
+    plex = FakePlex(seasons=[_season(1, [(1, EP1), (None, nameless)])])
+    summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
+    assert [(s.title, s.reason) for s in summary.skipped] == [
+        (f"Example Show: {nameless}", "file has no episode number")
+    ]
+
+
+def test_an_episode_plex_holds_no_file_for_stays_wanted(conn, libs):
+    _tv(conn, libs, profile=_profile(conn, "tv", "WEBDL-720p"))
+    plex = FakePlex(seasons=[_season(1, [(1, EP1), (2, "")])])
+    summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
+    assert summary.skipped == []
+    assert [r["episode_number"] for r in wanted.wanted_episodes(conn, below_cutoff)] == [2, 3]
+
+
+def test_a_rolled_back_show_lists_the_files_it_dropped(conn, libs):
+    _tv(conn, libs)
+    loose = "/media/tv/Example.Show.S05E01.mkv"
+    plex = FakePlex(seasons=[_season(5, [(1, EP1), (2, loose)])])
+    summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
+
+    assert summary.adopted == []
+    titles = {s.title: s.reason for s in summary.skipped}
+    assert titles["Example Show: Example Show/Season 01/Example.Show.S01E01.720p.WEB-DL.mkv"] == (
+        "file matches no episode TMDB lists"
+    )
+    assert titles[f"Example Show: {loose}"] == "file is loose in the root folder"
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+
+
+def _dated(*days):
+    """A TMDB show whose episodes 1.. air on the given days."""
+    episodes = tuple(
+        EpisodeInfo(1, n, title=f"Ep {n}", air_date_utc=day, tmdb_episode_id=100 + n)
+        for n, day in enumerate(days, start=1)
+    )
+    return SeriesInfo(
+        tmdb_id=7, title="Example Show", tvdb_id=70, year=2019, seasons=(SeasonInfo(1, episodes),)
+    )  # fmt: skip
+
+
+def _file_of(conn, number):
+    row = conn.execute(
+        "SELECT f.relative_path FROM engine_episodes e"
+        " JOIN engine_episode_files f ON f.id = e.file_id WHERE e.episode_number = ?",
+        (number,),
+    ).fetchone()
+    return row and row[0]
+
+
+def test_air_dates_within_a_day_attach_by_number(conn, libs):
+    _tv(conn, libs)
+    plex = FakePlex(seasons=[_season(1, [(1, EP1)], aired={1: "2020-03-02"})])
+    tmdb = FakeTmdb(_dated("2020-03-01T23:00:00+00:00", "2020-03-08"))
+    adopt_from_plex(conn, plex, tmdb, now=NOW)
+    assert _file_of(conn, 1).endswith("S01E01.720p.WEB-DL.mkv")
+
+
+def test_a_file_without_an_air_date_attaches_by_number(conn, libs):
+    _tv(conn, libs)
+    plex = FakePlex(seasons=[_season(1, [(1, EP1)])])
+    adopt_from_plex(conn, plex, FakeTmdb(_dated("2020-03-01", "2020-03-08")), now=NOW)
+    assert _file_of(conn, 1).endswith("S01E01.720p.WEB-DL.mkv")
+
+
+def test_a_file_whose_number_disagrees_in_air_date_goes_to_the_episode_that_aired_then(conn, libs):
+    _tv(conn, libs)
+    # Plex numbers it 1 but it aired on the day TMDB lists as episode 3
+    plex = FakePlex(seasons=[_season(1, [(1, EP1)], aired={1: "2020-03-15"})])
+    tmdb = FakeTmdb(_dated("2020-03-01", "2020-03-08", "2020-03-15"))
+    summary = adopt_from_plex(conn, plex, tmdb, now=NOW)
+
+    assert summary.skipped == []
+    assert _file_of(conn, 3).endswith("S01E01.720p.WEB-DL.mkv") and _file_of(conn, 1) is None
+
+
+def test_a_file_whose_air_date_fits_no_single_episode_is_not_attached_and_not_wanted(conn, libs):
+    _tv(conn, libs, profile=_profile(conn, "tv", "WEBDL-720p"))
+    plex = FakePlex(
+        seasons=[_season(1, [(1, EP1), (2, EP2)], aired={1: "2020-03-01", 2: "2020-04-20"})]
+    )
+    tmdb = FakeTmdb(_dated("2020-03-01", "2020-03-08", "2020-03-08"))
+    summary = adopt_from_plex(conn, plex, tmdb, now=NOW)
+
+    assert _file_of(conn, 1) is not None and _file_of(conn, 2) is None
+    assert [(s.title, s.reason) for s in summary.skipped] == [
+        (
+            "Example Show: Example Show/Season 01/Example.Show.S01E02.1080p.BluRay.mkv",
+            "file has air dates that disagree with the episodes TMDB lists",
+        )
+    ]
+    # episode 2 is not fetched again; episode 3 is not in Plex and still is
+    assert [r["episode_number"] for r in wanted.wanted_episodes(conn, below_cutoff)] == [3]
+
+
+def test_two_files_aired_on_one_day_are_not_both_attached_to_it(conn, libs):
+    _tv(conn, libs)
+    plex = FakePlex(
+        seasons=[_season(1, [(1, EP1), (2, EP2)], aired={1: "2020-03-08", 2: "2020-03-08"})]
+    )
+    tmdb = FakeTmdb(_dated("2020-01-01", "2020-01-08", "2020-03-08"))
+    adopt_from_plex(conn, plex, tmdb, now=NOW)
+    assert _file_of(conn, 3) is not None
+    assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 1

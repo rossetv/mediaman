@@ -147,10 +147,11 @@ def test_a_refused_download_leaves_no_partial_file(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_the_download_has_a_size_cap_and_follows_no_unchecked_state(tmp_path: Path) -> None:
+def test_the_download_has_a_size_cap_and_a_total_deadline(tmp_path: Path) -> None:
     lists, http, _ = _lists(tmp_path, _response(XML))
     lists.refresh()
-    assert http.get.call_args.kwargs["max_bytes"] == 20 * 1024 * 1024
+    assert http.get.call_args.kwargs["max_bytes"] == 10 * 1024 * 1024
+    assert http.get.call_args.kwargs["total_timeout"] == 60.0
     assert json.loads((tmp_path / "anime-list-master.json").read_text())["checked_at"]
 
 
@@ -161,3 +162,45 @@ def test_the_list_is_parsed_once_until_the_file_changes(tmp_path: Path) -> None:
     assert lists.lookup() is first
     (tmp_path / "anime-list-master.xml").write_bytes(NEW_XML)
     assert lists.lookup().for_tvdb(600) == (AnimeEntry(20, 1, 0),)
+
+
+def test_a_malformed_number_skips_its_row_and_keeps_the_rest(tmp_path: Path) -> None:
+    xml = (
+        b"<anime-list>"
+        b'<anime anidbid="--5" tvdbid="1"/>'
+        b'<anime anidbid="30" tvdbid="' + b"9" * 5000 + b'"/>'
+        b'<anime anidbid="31" tvdbid="700" defaulttvdbseason="--2" episodeoffset="1-"/>'
+        b"</anime-list>"
+    )
+    lists, _, _ = _lists(tmp_path, _response(xml))
+    assert lists.refresh()
+    lookup = lists.lookup()
+    assert lookup.by_tvdb == {700: (AnimeEntry(31, None, 0),)}
+
+
+def test_a_corrupt_copy_is_replaced_without_a_conditional_request(tmp_path: Path) -> None:
+    lists, http, clock = _lists(tmp_path, _response(XML, ETag='"a"'), _response(NEW_XML))
+    lists.refresh()
+    (tmp_path / "anime-list-master.xml").write_bytes(b"<anime-list><oops")
+    clock.now += 60  # well inside the week: only the corrupt copy makes this a fetch
+    assert lists.refresh()
+    assert "If-None-Match" not in http.get.call_args.kwargs["headers"]
+    assert "If-Modified-Since" not in http.get.call_args.kwargs["headers"]
+    assert lists.lookup().for_tvdb(600)
+
+
+def test_a_corrupt_file_is_parsed_once_until_it_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mediaman.domain.engine.metadata import anime_lists
+
+    calls = []
+    real = anime_lists.parse
+    monkeypatch.setattr(anime_lists, "parse", lambda xml: calls.append(1) or real(xml))
+    (tmp_path / "anime-list-master.xml").write_bytes(b"<anime-list><oops")
+    lists, _, _ = _lists(tmp_path)
+    lists.lookup()
+    lists.lookup()
+    assert len(calls) == 1
+    (tmp_path / "anime-list-master.xml").write_bytes(NEW_XML)
+    assert lists.lookup().for_tvdb(600)

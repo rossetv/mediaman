@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from collections.abc import Callable
@@ -35,8 +36,9 @@ _URL = "https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-l
 _USER_AGENT = f"mediaman/{__version__}"
 _FILE_NAME = "anime-list-master.xml"
 _STATE_NAME = "anime-list-master.json"
-_MAX_BYTES = 20 * 1024 * 1024
+_MAX_BYTES = 10 * 1024 * 1024
 _TIMEOUT_S = (5.0, 30.0)
+_TOTAL_TIMEOUT_S = 60.0
 REFRESH_AFTER_S = 7 * 24 * 3600
 #: After a failed fetch, wait this long before asking again.
 RETRY_AFTER_S = 3600
@@ -49,8 +51,12 @@ class AnimeEntry:
     episode_offset: int
 
 
+_NUMBER = re.compile(r"-?[0-9]{1,9}")
+
+
 def _number(value: str | None) -> int | None:
-    if value is None or not (value.isascii() and value.lstrip("-").isdigit()):
+    """The integer in an attribute, or None when it is not a plain one (so its row is skipped)."""
+    if value is None or _NUMBER.fullmatch(value) is None:
         return None
     return int(value)
 
@@ -122,27 +128,47 @@ class AnimeLists:
         self._clock = clock
         self._failed_at: float | None = None
         self._warned = False
-        self._parsed: tuple[tuple[int, int, int], AnimeLookup] | None = None
+        # the file's (mtime, size, inode) and what parsing it gave; None when it did not parse
+        self._parsed: tuple[tuple[int, int, int], AnimeLookup | None] | None = None
 
     def lookup(self) -> AnimeLookup:
         """The list on disk, parsed once per version of the file; empty (with one warning)
         when it is missing or corrupt."""
         try:
-            stat = self._file.stat()
-            version = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
-            if self._parsed is None or self._parsed[0] != version:
-                self._parsed = (version, parse(self._file.read_bytes()))
-            return self._parsed[1]
-        except (OSError, ValueError) as exc:
+            lookup = self._load()
+        except OSError as exc:
             self._warn(f"anime list unavailable ({type(exc).__name__}); anime mapping is empty")
             return AnimeLookup({}, {})
+        if lookup is None:
+            self._warn("anime list unavailable (ValueError); anime mapping is empty")
+            return AnimeLookup({}, {})
+        return lookup
+
+    def _load(self) -> AnimeLookup | None:
+        """The parsed file, None when it does not parse (remembered per version of the file,
+        so a corrupt copy is not parsed again on every lookup); raises OSError when unreadable."""
+        stat = self._file.stat()
+        version = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        if self._parsed is None or self._parsed[0] != version:
+            data = self._file.read_bytes()
+            try:
+                self._parsed = (version, parse(data))
+            except ValueError:
+                self._parsed = (version, None)
+        return self._parsed[1]
+
+    def _have_good_copy(self) -> bool:
+        try:
+            return self._load() is not None
+        except OSError:
+            return False
 
     def refresh(self) -> bool:
         """Fetch the list when it is a week old (or absent); True when the file on disk is
         current afterwards. A failure keeps the last good copy and is never raised."""
         state = self._read_state()
         now = self._clock()
-        have = self._file.is_file()
+        have = self._have_good_copy()
         checked = state.get("checked_at")
         if have and isinstance(checked, int | float) and 0 <= now - checked < REFRESH_AFTER_S:
             return True
@@ -156,7 +182,11 @@ class AnimeLists:
             headers["If-Modified-Since"] = modified
         try:
             response = self._http.get(
-                _URL, headers=headers, max_bytes=_MAX_BYTES, follow_redirects=True
+                _URL,
+                headers=headers,
+                max_bytes=_MAX_BYTES,
+                follow_redirects=True,
+                total_timeout=_TOTAL_TIMEOUT_S,
             )
             body = response.content
             parse(body)
