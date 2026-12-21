@@ -41,6 +41,7 @@ from mediaman.domain.library.metadata.plex_quality import (
 )
 from mediaman.domain.library.metadata.plex_stream import (
     ASK_DEADLINE_SECONDS,
+    NoPicture,
     StreamGone,
     StreamInfo,
     StreamManager,
@@ -59,6 +60,7 @@ from mediaman.domain.library.metadata.plex_watch import (
 )
 from mediaman.domain.tv.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
 from mediaman.domain.tv.cast.tracks import Pick, Track
+from mediaman.domain.tv.players import get_players
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
@@ -879,6 +881,12 @@ async def cast_segment(request: Request, ticket: str, name: str) -> Response:
         if request.method == "HEAD":
             return _head(content_type)
         return _for_tv(await _read_segment(request, held.stream_id, held.user, name, by_tv=True))
+    except NoPicture as exc:
+        logger.info("cast: a TV asked for a segment past the end of the picture")
+        if exc.last_s is not None and exc.first_s is not None:
+            get_players().picture_ends(held.stream_id, exc.last_s, exc.first_s)
+        # Not counted as a failure of the address: the TV plays what it holds, then its play ends.
+        return _for_tv(respond_err("not_found", status=404))
     except (ValueError, StreamGone):
         return _refused(request)
 

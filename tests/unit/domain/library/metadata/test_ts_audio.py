@@ -165,3 +165,40 @@ def _rejected_segments() -> dict[str, bytes]:
 def test_refuses_what_it_does_not_understand(data):
     with pytest.raises(TsAudioError):
         ts_audio.parse(data)
+
+
+def _lone_packet(pid: int) -> bytes:
+    return bytes([0x47, 0x40 | (pid >> 8), pid & 0xFF, 0x10]).ljust(ts_audio.PACKET, b"\xff")
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        _lone_packet(AUDIO_PID),
+        segment([(0, frames(2))], streams=((0x0F, AUDIO_PID),), video_pts=()),
+    ],
+    ids=["a packet with no PAT", "a program map with no video stream"],
+)
+def test_a_segment_past_the_end_of_the_picture_holds_none(head):
+    assert ts_audio.no_picture(head)
+
+
+def _with_pictures() -> dict[str, bytes]:
+    good = segment([(126000, frames(3))])
+    return {
+        "a whole segment": good,
+        "only its start": good[: 2 * ts_audio.PACKET + 50],
+        "AC-3 beside the video": segment(
+            [(0, frames(2))], streams=((0x1B, VIDEO_PID), (0x81, AUDIO_PID))
+        ),
+        "a video stream of a kind not known": segment(
+            [(0, frames(2))], streams=((0xEA, VIDEO_PID), (0x0F, AUDIO_PID))
+        ),
+        "lost sync": b"\x00" + good[1:],
+        "less than a packet": good[:100],
+    }
+
+
+@pytest.mark.parametrize("head", _with_pictures().values(), ids=_with_pictures().keys())
+def test_a_segment_with_a_picture_or_not_understood_is_not_taken_to_hold_none(head):
+    assert not ts_audio.no_picture(head)
