@@ -13,6 +13,7 @@ import contextlib
 import logging
 import math
 import re
+import secrets
 import sqlite3
 import threading
 from collections.abc import Callable, Coroutine
@@ -35,12 +36,15 @@ from mediaman.domain.library.metadata import subtitle_files
 from mediaman.domain.library.metadata.plex_quality import (
     ORIGINAL,
     QUALITY_PRESETS,
+    TV_LADDER,
     Decodes,
     TvQuality,
+    bitrate_kbps,
     tv_copy,
 )
 from mediaman.domain.library.metadata.plex_stream import (
     ASK_DEADLINE_SECONDS,
+    HevcNotTranscoded,
     StreamGone,
     StreamInfo,
     StreamManager,
@@ -59,12 +63,13 @@ from mediaman.domain.library.metadata.plex_watch import (
 )
 from mediaman.domain.tv.cast.tickets import TICKET_SECONDS, Recipe, Ticket, get_ticket_store
 from mediaman.domain.tv.cast.tracks import Pick, Track
+from mediaman.domain.tv.players import Choice
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.time import now_utc, parse_iso_strict_utc
 from mediaman.web.cookies import require_session_token
 from mediaman.web.repository import track_choices
-from mediaman.web.repository.tv import is_paired
+from mediaman.web.repository.tv import adapt_quality, hevc_allowed, is_paired, mark_hevc_off
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.poster import _serve_poster
 from mediaman.web.routes.watch.pages import open_plex
@@ -163,9 +168,17 @@ def _start(
     *,
     check: bool = False,
     decodes: Decodes | None = None,
+    choice: Choice | None = None,
+    tv_id: int | None = None,
+    agent: str = "",
 ) -> Response:
     """*check* refuses what the session no longer holds once it has started; a TV's start has
     checks of its own.
+
+    A TV on Automatic or Original (*tv_id*, as *agent* its browser) plays the step its *choice*
+    says a restart of its own is on, else the one last remembered for it, and the answer's
+    ``adapt`` says what it may move between; a quality picked by hand stays as it is. Video is
+    converted to HEVC where the TV decodes it, and to H.264 where Plex will not.
 
     An original goes to a TV as it is where *decodes*, what the TV says it plays, takes it; else,
     as everything goes to a Cast, converted to what every TV plays. A TV that says it draws
@@ -203,13 +216,29 @@ def _start(
             subtitle = None if body.subtitle == "off" else body.subtitle
             plan.info["subtitle_names"] = _subtitle_names(drawable, plan.subtitles)
             # A burned subtitle is drawn into a new picture, so the video is never copied.
-            copy = (
+            offer = (
                 tv_copy(item, decodes, level=levels)
                 if decodes is not None and body.quality == ORIGINAL and not pick.burn
                 else None
             )
+            adapts = decodes is not None and body.quality in ("auto", ORIGINAL)
+            remembered = (
+                adapt_quality(conn, tv_id)
+                if adapts and tv_id is not None and (choice is None or choice.step is None)
+                else None
+            )
+            aim = _aim(body.quality, choice.step if choice is not None else None, remembered)
+            # Original is copied only where it is the aim, the TV's memory or its step restart
+            # having not put it on a converted step.
+            copy = offer if aim == ORIGINAL else None
             quality = (
-                ORIGINAL if copy else "best" if body.quality in ("auto", ORIGINAL) else body.quality
+                ORIGINAL
+                if copy
+                else aim
+                if adapts and aim != ORIGINAL
+                else "best"
+                if body.quality in ("auto", ORIGINAL)
+                else body.quality
             )
             # The sort the TV said it could not play, which picking Original has it try again:
             # known whatever quality plays, as Original may be picked over any.
@@ -222,27 +251,55 @@ def _start(
                 else None
             )
             plan.info["container"] = copy.container if copy else "mpegts"
+            # An original that may fall back to a conversion is never asked for as HEVC.
+            hevc = (
+                decodes is not None
+                and decodes.hevc_mp4
+                and tv_id is not None
+                and quality != ORIGINAL
+                and not plan.level
+                and not (choice is not None and choice.h264_only)
+                and hevc_allowed(conn, tv_id, agent)
+            )
 
             def start(chosen: Pick) -> str:
-                return manager.start(
-                    username,
-                    body.rating_key,
-                    quality,
-                    chosen.burn,
-                    plan.info,
-                    fallback="best",
-                    page=body.page,
-                    asked_ago=body.asked_s + manager.now() - began,
-                    deadline=began + ASK_DEADLINE_SECONDS,
-                    tv=TvTracks(
-                        audio=chosen.audio,
-                        subtitle=chosen.subtitle if chosen.burn else None,
-                        seen=plan.seen,
-                        container=copy.container if copy else "mpegts",
-                        surround=decodes.surround(copy.container) if copy and decodes else (),
-                    ),
-                    level=plan.level,
-                )
+                nonlocal hevc
+
+                def begin(as_hevc: bool) -> str:
+                    # Read back for what the stream's segments are, which Plex's session decides.
+                    plan.info["hevc"] = as_hevc
+                    return manager.start(
+                        username,
+                        body.rating_key,
+                        quality,
+                        chosen.burn,
+                        plan.info,
+                        fallback="best",
+                        page=body.page,
+                        asked_ago=body.asked_s + manager.now() - began,
+                        deadline=began + ASK_DEADLINE_SECONDS,
+                        tv=TvTracks(
+                            audio=chosen.audio,
+                            subtitle=chosen.subtitle if chosen.burn else None,
+                            seen=plan.seen,
+                            container=copy.container if copy else "mpegts",
+                            surround=decodes.surround(copy.container) if copy and decodes else (),
+                        ),
+                        level=plan.level,
+                        hevc=as_hevc,
+                    )
+
+                if hevc:
+                    try:
+                        return begin(True)
+                    except HevcNotTranscoded:
+                        if tv_id is not None:
+                            mark_hevc_off(conn, tv_id, agent)
+                        logger.info("cast: Plex would not convert to HEVC, using H.264")
+                    except PlexError:
+                        logger.warning("cast: the HEVC start failed, using H.264", exc_info=True)
+                    hevc = False
+                return begin(False)
 
             started = pick
             try:
@@ -293,7 +350,12 @@ def _start(
             loud = playing.loud
             copied = copy.kind if copy is not None and playing.quality == ORIGINAL else None
             original_why = None
-            if decodes is not None and body.quality == ORIGINAL and playing.quality != ORIGINAL:
+            if (
+                decodes is not None
+                and body.quality == ORIGINAL
+                and aim == ORIGINAL
+                and playing.quality != ORIGINAL
+            ):
                 # Said so that the person knows why it is converted, and how to have it.
                 original_why = (
                     "browser_cannot_play"
@@ -322,6 +384,23 @@ def _start(
             # A later start of the title took its place meanwhile.
             store.drop(token)
             return _gone_answer(exc)
+        adapt = None
+        if adapts:
+            step = playing.quality
+            if aim == remembered != ORIGINAL:
+                logger.info("tv.start tv=%s stream=%s step=%s", tv_id, stream_id, step)
+            adapt = {
+                "from": body.quality,
+                "step": step,
+                "run": (choice.adapt_run if choice is not None else None) or secrets.token_hex(6),
+                "ladder": [dict(rung) for rung in TV_LADDER],
+                "file_kbps": bitrate_kbps(item),
+                # Back to a copy is only for one that was tried and played, or could have been.
+                "original_ok": failed is None
+                and offer is not None
+                and (copy is None or playing.quality == ORIGINAL),
+                "hevc": hevc,
+            }
         return respond_ok(
             {
                 "stream_id": stream_id,
@@ -333,6 +412,8 @@ def _start(
                 # What was asked, which the sender keeps as its choice; what plays is apart.
                 "quality": body.quality,
                 "played_quality": playing.quality,
+                # Kept by the TV's play beside it, which a TV on Automatic or Original steps by.
+                "adapt": adapt,
                 "audio": pick.audio,
                 "subtitle": pick.subtitle,
                 "subtitle_burned": pick.burn,
@@ -367,6 +448,22 @@ def _start(
     finally:
         if previous is not None:
             previous.cancel()
+
+
+def _aim(asked: str, step: str | None, remembered: str | None) -> str:
+    """The step a TV asking for *asked* (auto or original) plays: *step* where a restart of its
+    own names one, else what is *remembered* for it; Automatic never aims at the original."""
+    ladder = {rung["id"] for rung in TV_LADDER}
+    kept: str | None
+    if step is not None:
+        kept = step
+    elif asked == "auto":
+        kept = remembered
+    else:
+        kept = remembered or ORIGINAL
+    if kept == ORIGINAL and asked == ORIGINAL:
+        return ORIGINAL
+    return kept if kept in ladder else "best"
 
 
 def _subtitle_names(
@@ -877,6 +974,10 @@ async def cast_segment(request: Request, ticket: str, name: str) -> Response:
     try:
         content_type = segment_type(name)
         if request.method == "HEAD":
+            # As the GET gives it: an HEVC conversion's fragments are MP4 whatever they are named.
+            stream = await run_in_threadpool(get_stream_manager().peek, held.stream_id, held.user)
+            if stream.info.get("hevc"):
+                content_type = segment_type("init.mp4")
             return _head(content_type)
         return _for_tv(await _read_segment(request, held.stream_id, held.user, name, by_tv=True))
     except (ValueError, StreamGone):
