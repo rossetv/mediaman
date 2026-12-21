@@ -1,0 +1,143 @@
+"""Carrying mediaman's arr-keyed rows over to the engine's ids, once, and never losing a row."""
+
+from __future__ import annotations
+
+import pytest
+
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.migrate import id_map
+from mediaman.domain.engine.migrate.rekey import RekeyRefused, problems, rekey
+
+NOW = "2026-02-01T12:00:00+00:00"
+
+
+@pytest.fixture
+def ids(conn):
+    """Two films whose arr and engine ids cross, and a show with two episodes and a file."""
+    films = [store.add_movie(conn, tmdb_id=t, title=f"Film {t}", now=NOW) for t in (11, 12)]
+    show = store.add_series(conn, tmdb_id=21, title="Example Show", now=NOW)
+    eps = [store.add_episode(conn, show, 1, n) for n in (1, 2)]
+    efile = store.add_episode_file(conn, eps, "Season 1/one.mkv", NOW)
+    id_map.record(conn, "radarr", "movie", films[1], films[0])
+    id_map.record(conn, "radarr", "movie", films[0], films[1])
+    id_map.record(conn, "sonarr", "series", 70, show)
+    id_map.record(conn, "sonarr", "episode", 701, eps[0])
+    id_map.record(conn, "sonarr", "episode", 702, eps[1])
+    id_map.record(conn, "sonarr", "episodefile", 7001, efile)
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
+        (NOW,),
+    )
+    conn.commit()
+    return films, show, eps, efile
+
+
+def _copy(conn, service, arr_id, episode_id=None, state="ready"):
+    conn.execute(
+        "INSERT INTO language_copies (username, rating_key, scope, language, service, arr_id,"
+        " episode_id, release_languages, quality, asked_at, state)"
+        " VALUES ('admin', ?, 'movie', 'fr', ?, ?, ?, '[]', 'WEBDL-1080p', ?, ?)",
+        (f"rk-{service}-{arr_id}", service, arr_id, episode_id, NOW, state),
+    )
+    conn.commit()
+
+
+def _swap(conn, key, service, arr_id, *, episode_id=None, episode_ids="", old_file_id=None,
+          step="done"):  # fmt: skip
+    conn.execute(
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id,"
+        " episode_id, episode_ids, old_file_id, step, pressed_at, updated_at)"
+        " VALUES (?, 'admin', 'x', 'm', ?, ?, ?, ?, ?, ?, ?, ?)",
+        (key, service, arr_id, episode_id, episode_ids, old_file_id, step, NOW, NOW),
+    )
+    conn.commit()
+
+
+def _unmonitor(conn, audit_id, media_type, *, radarr_id=None, sonarr_id=None, season=None):
+    conn.execute(
+        "INSERT INTO deleted_media (audit_id, media_type, season_number, title)"
+        " VALUES (?, ?, ?, 'x')",
+        (audit_id, media_type, season),
+    )
+    conn.execute(
+        "INSERT INTO pending_unmonitors (audit_id, radarr_id, sonarr_id) VALUES (?, ?, ?)",
+        (audit_id, radarr_id, sonarr_id),
+    )
+    conn.commit()
+
+
+def test_crossed_ids_are_each_mapped_once_and_a_second_run_changes_nothing(conn, ids):
+    films, *_ = ids
+    _copy(conn, "radarr", films[0])
+    _copy(conn, "radarr", films[1])
+    rekey(conn, now=NOW)
+    again = rekey(conn, now=NOW)
+    rows = conn.execute("SELECT rating_key, arr_id FROM language_copies").fetchall()
+    assert {r[0]: r[1] for r in rows} == {
+        f"rk-radarr-{films[0]}": films[1],
+        f"rk-radarr-{films[1]}": films[0],
+    }
+    assert again.already_done
+
+
+def test_a_swap_has_its_show_episodes_and_old_file_keyed_by_the_engine(conn, ids):
+    _, show, eps, efile = ids
+    _swap(conn, "rk-1", "sonarr", 70, episode_id=701, episode_ids="701,702", old_file_id=7001)
+    rekey(conn, now=NOW)
+    row = conn.execute("SELECT * FROM title_swaps").fetchone()
+    assert (row["arr_id"], row["episode_id"], row["episode_ids"], row["old_file_id"]) == (
+        show,
+        eps[0],
+        f"{eps[0]},{eps[1]}",
+        efile,
+    )
+
+
+def test_a_row_the_map_lacks_is_kept_names_no_engine_row_and_is_reported(conn, ids):
+    _copy(conn, "sonarr", 99, episode_id=701)
+    done = rekey(conn, now=NOW)
+    row = conn.execute("SELECT arr_id, episode_id FROM language_copies").fetchone()
+    assert row["arr_id"] < 0 and row["episode_id"] == ids[2][0]
+    assert any("arr_id=99" in line for line in done.unmatched)
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        lambda c: _swap(c, "rk-1", "radarr", 1, step="downloading"),
+        lambda c: _swap(c, "rk-1", "radarr", 1, step="retry"),
+        lambda c: _copy(c, "radarr", 1, state="asked"),
+    ],
+    ids=["swap-under-way", "swap-to-retry", "copy-asked"],
+)
+def test_it_refuses_while_something_still_moves_through_the_arr_and_changes_nothing(
+    conn, ids, setup
+):
+    setup(conn)
+    with pytest.raises(RekeyRefused):
+        rekey(conn, now=NOW)
+    assert conn.execute("SELECT arr_id FROM title_swaps UNION ALL SELECT arr_id FROM"
+                        " language_copies").fetchall()[0][0] == 1  # fmt: skip
+    assert conn.execute("SELECT 1 FROM engine_meta WHERE key = 'arr_rekeyed_at'").fetchone() is None
+
+
+def test_it_refuses_before_the_migration_has_filled_the_map(conn):
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
+        (NOW,),
+    )
+    _copy(conn, "radarr", 5)
+    assert problems(conn)
+
+
+def test_a_deletion_the_arr_was_never_told_of_is_evicted_in_the_engine_and_kept(conn, ids):
+    films, show, *_ = ids
+    _unmonitor(conn, 1, "movie", radarr_id=films[0])
+    _unmonitor(conn, 2, "season", sonarr_id=70, season=1)
+    done = rekey(conn, now=NOW)
+    assert store.is_evicted(conn, movie_id=films[1])
+    assert not store.is_evicted(conn, movie_id=films[0])
+    assert store.is_evicted(conn, episode_ids=ids[2][:1])
+    assert done.evicted == 2
+    assert rekey(conn, now=NOW).evicted == 0
+    assert conn.execute("SELECT COUNT(*) FROM pending_unmonitors").fetchone()[0] == 2
