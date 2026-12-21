@@ -2377,6 +2377,14 @@ def test_a_tv_that_decodes_hevc_gets_it_where_plex_converts(
     assert tv.get(segment).headers["content-type"] == "video/mp4"
 
 
+def test_a_hand_picked_quality_says_in_the_payload_that_it_is_hevc(app, conn, tv_id, plex):
+    plex.video_decision = "transcode"
+    plex.playlist = HEVC_PLAYLIST
+    started = _tv_play(app, conn, tv_id, "medium", decodes=plex_stream_decodes(hevc_mp4=True))
+    assert (started["adapt"], started["hevc"]) == (None, True)
+    assert _tv_play(app, conn, tv_id, "medium")["hevc"] is False
+
+
 def test_a_tv_whose_plex_will_not_convert_to_hevc_gets_h264_and_is_marked(
     app, conn, tv_id, plex, tv, monkeypatch
 ):

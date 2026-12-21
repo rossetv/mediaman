@@ -139,6 +139,37 @@ def test_hevc_failing_marks_the_tv_by_its_browser_and_restarts_in_h264_at_the_sa
     assert repo.hevc_allowed(conn, home, "SomeTV/2.0") is True
 
 
+def _hand_picked(tv, hevc):
+    tv.post("play", {"rating_key": "101"})
+    tv.poll("playing", 70)
+    play = players.get_players().current(tv_routes.hash_token(tv.token))
+    play.choice = replace(play.choice, quality="low")
+    play.tracks = {**play.tracks, "adapt": None, "hevc": hevc}
+    return play
+
+
+def test_hevc_failing_on_a_hand_picked_play_restarts_in_h264_at_its_quality(tv, home, conn):
+    play = _hand_picked(tv, True)
+    tv.client.headers["User-Agent"] = "SomeTV/1.0"
+
+    assert _step(tv, play, "nohevc", "low").status_code == 200
+
+    after = _now(tv)
+    assert (after.choice.h264_only, after.choice.quality, after.start_s) == (True, "low", 70)
+    assert repo.hevc_allowed(conn, home, "SomeTV/1.0") is False
+    assert repo.adapt_quality(conn, home) is None
+    assert repo.quality(conn, home, "amy") != "low"
+
+
+def test_a_hand_picked_play_that_is_not_hevc_refuses_nohevc_and_every_step(tv, home, conn):
+    play = _hand_picked(tv, False)
+    assert _step(tv, play, "nohevc", "low").status_code == 409
+    play = _hand_picked(tv, True)
+    assert _step(tv, play, "down", "low").status_code == 409
+    assert _now(tv).id == play.id
+    assert repo.hevc_allowed(conn, home, "SomeTV/1.0") is True
+
+
 def test_a_quality_picked_by_hand_starts_afresh_and_never_writes_the_memory(tv, home, conn):
     play = _adapting(tv, step="medium")
 

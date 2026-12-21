@@ -418,6 +418,8 @@ def _start(
                 # What was asked, which the sender keeps as its choice; what plays is apart.
                 "quality": body.quality,
                 "played_quality": playing.quality,
+                # Also for a quality picked by hand, whose play has no ``adapt`` to say it.
+                "hevc": bool(hevc),
                 # Kept by the TV's play beside it, which a TV on Automatic or Original steps by.
                 "adapt": adapt,
                 "audio": pick.audio,

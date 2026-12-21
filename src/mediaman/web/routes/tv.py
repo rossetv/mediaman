@@ -1475,6 +1475,7 @@ def _take_stream(answer: Response, manager: StreamManager, held: repo.Tv, play: 
     # Kept apart from ``quality``, which is what was asked and which the tracks would overwrite.
     tracks["played_quality"] = started.get("played_quality")
     tracks["adapt"] = started.get("adapt")
+    tracks["hevc"] = started.get("hevc") is True
     try:
         manager.allow(
             stream_id, user, partial(_may_go_on, key, user, play.id, lambda: manager.now() < until)
@@ -2670,7 +2671,14 @@ def device_step(request: Request, held: _DeviceTv, body: _StepBody) -> Response:
     except (NotPlaying, Stale) as exc:
         return _refusal(exc)
     adapt = play.tracks.get("adapt")
-    if not isinstance(adapt, dict) or play.choice.quality not in ("auto", ORIGINAL):
+    adapts = isinstance(adapt, dict) and play.choice.quality in ("auto", ORIGINAL)
+    if body.what == "nohevc" and not adapts and play.tracks.get("hevc") is True:
+        # A quality picked by hand has no ``adapt``, but a TV that cannot show HEVC must get out of it.
+        repo.mark_hevc_off(get_db(), held.id, _agent(request))
+        again = replace(play.choice, h264_only=True)
+        done = _change_play(request, held, play.id, lambda _: again, asker=play.user)
+        return done if isinstance(done, Response) else respond_ok({"id": done})
+    if not isinstance(adapt, dict) or not adapts:
         return respond_err("not_adapting", status=409)
     asked, now, to = adapt.get("from"), adapt.get("step"), body.to
     if body.what in ("down", "up"):
