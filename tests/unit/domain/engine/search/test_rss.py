@@ -4,6 +4,7 @@ indexer is asked for no more than its share of the day."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -221,6 +222,27 @@ def test_a_post_read_before_is_not_taken_again(world):
 
     assert loop.poll() == 0
     assert len(world.grabs()) == 1
+
+
+def test_a_cursor_that_cannot_be_read_counts_as_no_cursor(world):
+    key = rss._cursor_key(7)
+    for bad in ('{"at": "2024-01-01T00:00:00+00:00", "posts": ["a"]}', "[1]", "not json"):
+        world.conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, bad)
+        )
+        assert rss._load_cursor(world.conn, 7) is None
+
+
+def test_a_cursor_saved_as_a_list_of_ids_is_still_read(world):
+    at = "2024-01-01T00:00:00+00:00"
+    world.conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, ?)",
+        (rss._cursor_key(7), json.dumps({"at": at, "guids": ["a", "b"]})),
+    )
+    cursor = rss._load_cursor(world.conn, 7)
+    assert cursor is not None
+    assert set(cursor.posts) == {"a", "b"}
+    assert cursor.at.isoformat() == at
 
 
 def test_a_post_that_shares_the_cursors_moment_is_still_read_once(world):
@@ -527,6 +549,33 @@ def test_a_post_dated_in_the_future_is_not_read_again_before_its_date(world):
 
     assert loop.poll() == 0
     assert len(world.grabs()) == 1
+
+
+def test_a_future_post_stays_covered_while_the_cursor_moves_past_other_posts():
+    future = _item(E01, 0, guid="future", ago=-timedelta(hours=2))
+    cursor = rss._advance(None, [future], NOW)
+    for minutes in (10, 20, 30):
+        now = NOW + timedelta(minutes=minutes)
+        other = replace(_item(E02, 0, guid=f"o{minutes}"), pubdate=now)
+        assert not cursor.covers(other)
+        assert cursor.covers(future)
+        cursor = rss._advance(cursor, [other], now)
+    assert cursor.covers(future)
+    # Once its date has passed the cursor is past it, and it is no longer kept by id.
+    later = NOW + timedelta(hours=3)
+    cursor = rss._advance(cursor, [replace(_item(E02, 0, guid="late"), pubdate=later)], later)
+    assert "future" not in cursor.posts and cursor.covers(future)
+
+
+def test_a_cursor_keeps_at_most_a_set_number_of_posts_dated_soonest_first():
+    now = NOW
+    items = [
+        replace(_item("x", 0, guid=f"g{n}"), pubdate=now + timedelta(minutes=n + 1))
+        for n in range(rss.MAX_KEPT_POSTS + 5)
+    ]
+    cursor = rss._advance(None, items, now)
+    assert len(cursor.posts) == rss.MAX_KEPT_POSTS
+    assert "g0" in cursor.posts and f"g{rss.MAX_KEPT_POSTS + 4}" not in cursor.posts
 
 
 def test_a_full_waiting_list_stops_the_grabs_of_a_title(world):

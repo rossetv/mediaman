@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from mediaman.domain.engine.library import store, wanted
@@ -642,3 +644,73 @@ def test_a_new_frozen_anime_episode_without_an_absolute_number_stays_flagged(con
     listed = [*_known(), _THIRD]
     assert _refresh_frozen(conn, sid, listed, _CONFIRMING, series_type="anime") == {"Third"}
     assert _refresh_frozen(conn, sid, listed, _CONFIRMING, series_type="anime") == {"Third"}
+
+
+# --- Air times and runtimes from TVmaze ---------------------------------------
+
+
+def test_a_bare_tmdb_date_takes_the_time_tvmaze_gives_for_the_same_episode():
+    tmdb = _series(_ep(1, 1, air="2020-01-05"), _ep(1, 2, air="2020-01-12"))
+    tvmaze = _seasons(
+        _ep(1, 1, air="2020-01-06T03:30:00+00:00"), _ep(1, 2, air="2020-01-12T20:00:00+00:00")
+    )
+    items = _by_place(plan_refresh(tmdb, "tmdb", tvmaze=tvmaze))
+    assert items[(1, 1)]["air_date_utc"] == "2020-01-06T03:30:00+00:00"
+    assert items[(1, 2)]["air_date_utc"] == "2020-01-12T20:00:00+00:00"
+
+
+def test_a_date_stays_a_date_without_tvmaze_or_where_the_sources_dispute_the_day():
+    tmdb = _series(_ep(1, 1, air="2020-01-05"), _ep(1, 2, air="2020-01-12"))
+    assert _by_place(plan_refresh(tmdb, "tmdb"))[(1, 1)]["air_date_utc"] == "2020-01-05"
+    apart = _seasons(
+        _ep(1, 1, air="2020-01-05T03:30:00+00:00"), _ep(1, 2, air="2020-01-19T20:00:00+00:00")
+    )
+    plan = plan_refresh(tmdb, "tmdb", tvmaze=apart)
+    assert [d.episode_number for d in plan.disputes] == [2]
+    items = _by_place(plan)
+    assert items[(1, 1)]["air_date_utc"] == "2020-01-05T03:30:00+00:00"
+    assert items[(1, 2)]["air_date_utc"] == "2020-01-12"
+
+
+def test_a_time_tmdb_already_gives_is_kept_and_a_bare_tvmaze_date_adds_nothing():
+    tmdb = _series(_ep(1, 1, air="2020-01-05T22:00:00+00:00"), _ep(1, 2, air="2020-01-12"))
+    tvmaze = _seasons(_ep(1, 1, air="2020-01-05T23:00:00+00:00"), _ep(1, 2, air="2020-01-12"))
+    items = _by_place(plan_refresh(tmdb, "tmdb", tvmaze=tvmaze))
+    assert items[(1, 1)]["air_date_utc"] == "2020-01-05T22:00:00+00:00"
+    assert items[(1, 2)]["air_date_utc"] == "2020-01-12"
+
+
+def test_an_episode_without_a_runtime_takes_tvmazes_and_the_series_gets_the_median():
+    tmdb = _series(
+        _ep(1, 1, air="2020-01-05", runtime_minutes=40),
+        _ep(1, 2, air="2020-01-12"),
+        _ep(1, 3, air="2020-01-19"),
+    )
+    tvmaze = _seasons(
+        _ep(1, 1, air="2020-01-05", runtime_minutes=60),
+        _ep(1, 2, air="2020-01-12", runtime_minutes=44),
+        _ep(1, 3, air="2020-01-19"),
+    )
+    plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze)
+    runtimes = {p: i.get("runtime_minutes") for p, i in _by_place(plan).items()}
+    assert runtimes == {(1, 1): 40, (1, 2): 44, (1, 3): None}
+    assert plan.runtime_minutes == 40
+
+
+def test_the_series_runtime_tmdb_gives_wins_and_none_is_none():
+    tmdb = _series(_ep(1, 1, air="2020-01-05"))
+    assert plan_refresh(replace(tmdb, runtime_minutes=47), "tmdb").runtime_minutes == 47
+    assert plan_refresh(tmdb, "tmdb").runtime_minutes is None
+
+
+def test_a_frozen_series_takes_the_air_time_for_an_episode_tvmaze_confirms(conn):
+    sid = store.add_series(
+        conn, tmdb_id=1, title="Example Show", now=NOW, numbering_source="frozen"
+    )
+    store.add_episode(conn, sid, 1, 1, tvdb_episode_id=501, air_date_utc="2020-01-05")
+    tmdb = _series(_ep(1, 1, tvdb_episode_id=501, air="2020-01-05"))
+    tvmaze = _seasons(_ep(1, 1, air="2020-01-06T03:30:00+00:00", runtime_minutes=44))
+    plan = plan_refresh(tmdb, "frozen", tvmaze=tvmaze, stored=store.list_episodes(conn, sid))
+    store.refresh_episodes(conn, sid, plan.episodes, NOW)
+    row = store.list_episodes(conn, sid)[0]
+    assert (row["air_date_utc"], row["runtime_minutes"]) == ("2020-01-06T03:30:00+00:00", 44)

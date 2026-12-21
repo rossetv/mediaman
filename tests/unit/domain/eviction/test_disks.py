@@ -22,6 +22,7 @@ from mediaman.domain.eviction.disks import (
 from mediaman.platform.storage import disk_reads
 from mediaman.shared.audit import log_audit
 from tests.helpers.factories import insert_media_item
+from tests.helpers.mountinfo import container_mounts
 
 _Usage = namedtuple("_Usage", "total used free")
 
@@ -292,6 +293,23 @@ def test_two_drives_of_one_size_holding_the_same_free_space_stay_two_disks(
     movies = folders("movies", 4000, 900)
     tv = folders("tv", 4000, 900)
     devices.update({movies: 11, tv: 12})
+    mounts(("/dev/sda1", movies, "ext4"), ("/dev/sdb1", tv, "ext4"))
+    _libraries(conn, ["1", "2"], {"1": movies, "2": tv})
+
+    assert sorted(d.folders for d in library_disks(conn)) == [(movies,), (tv,)]
+
+
+def test_two_bind_mounts_with_one_device_id_and_two_drives_stay_two_disks(
+    conn, folders, mounts, tmp_path, monkeypatch
+):
+    movies = folders("movies", 4000, 900)
+    tv = folders("tv", 4000, 900)
+    container_mounts(
+        monkeypatch,
+        tmp_path,
+        "31 20 0:52 /Volumes/Disk1/Movies {base}/movies rw - virtiofs share rw",
+        "32 20 0:52 /Volumes/Disk2/TV {base}/tv rw - virtiofs share rw",
+    )
     mounts(("/dev/sda1", movies, "ext4"), ("/dev/sdb1", tv, "ext4"))
     _libraries(conn, ["1", "2"], {"1": movies, "2": tv})
 

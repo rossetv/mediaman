@@ -16,6 +16,11 @@ An indexer's health is settled once per search from all its answers, so one slow
 counted as failing once, not once per query. Searches nobody pressed for leave
 ``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for. A
 search that finds nothing is no failure. In shadow mode nothing is grabbed.
+
+What each search found is also kept in memory for ``CANDIDATES_KEPT``, download links and
+all (the stored candidates leave the links out, as they carry the indexer's key), so a failed
+download's next release is grabbed by ``retry_next`` without asking the indexers again. After a
+restart nothing is kept, and a retry search is queued instead.
 """
 
 from __future__ import annotations
@@ -23,7 +28,9 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
@@ -98,6 +105,8 @@ JOB_WORKERS = 2
 MAX_QUERIES = 32
 #: Enough for every job's queries at once, with room for the looks that grab nothing.
 QUERY_WORKERS = JOB_WORKERS * MAX_QUERIES + 16
+#: The most titles whose search results are kept in memory for ``retry_next``.
+KEPT_TITLES = 256
 #: Rejections that say a release is not for this title, season or episode at all.
 _NOT_THIS_TITLE = frozenset(
     {Reason.UNPARSED, Reason.WRONG_TITLE, Reason.NO_EPISODE, Reason.WRONG_SEASON}
@@ -139,6 +148,11 @@ class SearchRunner:
         self._deadline_s = deadline_s
         self._jobs: ThreadPoolExecutor | None = None
         self._queries: ThreadPoolExecutor | None = None
+        #: What recent searches found, by title, oldest title first, for ``retry_next``.
+        self._kept: OrderedDict[tuple[str, int], list[tuple[datetime, list[SearchHit]]]] = (
+            OrderedDict()
+        )
+        self._kept_lock = threading.Lock()
 
     def start(self) -> None:
         """Build the pools; does nothing while they are already built."""
@@ -213,6 +227,7 @@ class SearchRunner:
         found = self._search(requests, pressed=job["reason"] == "press")
         if not found.answered:
             return "unavailable"
+        self._keep(unit, found.hits, now)
         verdicts = self._judge(conn, found.hits, ctx, aired)
         ranked = rank((v.candidate for v in verdicts if v.accepted), ctx, now=now)
         self._record(conn, job["id"], verdicts, ranked, now)
@@ -280,6 +295,61 @@ class SearchRunner:
         if grabbed:
             return "grabbed"
         return "unavailable" if unavailable else "grab_failed"
+
+    def retry_next(self, unit: Unit) -> str:
+        """Grab the next release for *unit*, whose download failed, from what searches found in
+        the last ``CANDIDATES_KEPT``, each judged again now (the failed one is blocklisted by
+        then); when none is taken, queue a retry search. Returns how it ended."""
+        conn = self._connect()
+        now = self._clock()
+        hits = self._kept_hits(unit, now)
+        outcome = "none_kept"
+        if hits:
+            outcome = self._retry(conn, unit, hits, now)
+            if outcome in ("grabbed", "shadow"):
+                return outcome
+        search_state.enqueue(conn, unit, "retry", now.isoformat())
+        return outcome
+
+    def _retry(
+        self, conn: sqlite3.Connection, unit: Unit, hits: list[SearchHit], now: datetime
+    ) -> str:
+        try:
+            ctx = load_context(conn, unit, now)
+        except UnknownTitle:
+            return "unknown_title"
+        except NoProfile:
+            return "no_profile"
+        verdicts = self._judge(conn, hits, ctx, aired_ids(conn, unit, now))
+        stopped = _given_up_slots(conn, ctx)
+        ranked = rank(
+            (
+                v.candidate
+                for v in verdicts
+                if v.accepted and not stopped & set(_slots(v.candidate, ctx))
+            ),
+            ctx,
+            now=now,
+        )
+        if not ranked:
+            return "none_taken"
+        if engine_mode() != "on":
+            logger.info("shadow: would grab %s", ", ".join(c.name for c in best_set(ranked, ctx)))
+            return "shadow"
+        return self._grab(ranked, ctx, "retry", None)
+
+    def _keep(self, unit: Unit, hits: list[SearchHit], now: datetime) -> None:
+        key = (unit.kind, unit.title_id)
+        with self._kept_lock:
+            fresh = [k for k in self._kept.pop(key, []) if now - k[0] < CANDIDATES_KEPT]
+            self._kept[key] = [*fresh, (now, hits)]
+            while len(self._kept) > KEPT_TITLES:
+                self._kept.popitem(last=False)
+
+    def _kept_hits(self, unit: Unit, now: datetime) -> list[SearchHit]:
+        with self._kept_lock:
+            kept = self._kept.get((unit.kind, unit.title_id), [])
+            return [h for when, hits in kept if now - when < CANDIDATES_KEPT for h in hits]
 
     # --- Searches that only look --------------------------------------------
 
@@ -573,6 +643,23 @@ def _key(c: Candidate) -> tuple[int, str]:
 
 def _slots(c: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+
+
+def _given_up_slots(conn: sqlite3.Connection, ctx: TitleContext) -> frozenset[int]:
+    """The episodes (or the movie) of seasons that gave up: nothing is grabbed in their place,
+    not even as part of a pack that also holds a season still being tried."""
+    unit = ctx.unit
+    seasons = {
+        r[0]
+        for r in conn.execute(
+            "SELECT season_number FROM engine_wanted_attempts WHERE kind = ? AND title_id = ?"
+            " AND gave_up_at IS NOT NULL",
+            (unit.kind, unit.title_id),
+        )
+    }
+    if unit.kind == "movie":
+        return frozenset({unit.title_id}) if seasons else frozenset()
+    return frozenset(e.id for e in ctx.episodes if e.season in seasons)
 
 
 def _parsed(c: Candidate) -> dict[str, object]:

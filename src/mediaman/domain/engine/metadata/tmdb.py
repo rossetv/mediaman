@@ -171,7 +171,21 @@ def _episode(payload: Mapping[str, Any], season_number: int) -> EpisodeInfo:
         # TMDB gives a calendar date with no time of day.
         air_date_utc=_text(payload.get("air_date")),
         tmdb_episode_id=_positive(payload.get("id")),
+        runtime_minutes=_positive(payload.get("runtime")),
     )
+
+
+def _series_runtime(show: Mapping[str, Any], seasons: Iterable[SeasonInfo]) -> int | None:
+    """The show's own run time, else the middle one of its episodes' (the lower middle of two)."""
+    listed = show.get("episode_run_time")
+    first = next((m for m in listed if _positive(m)), None) if isinstance(listed, list) else None
+    if first is not None:
+        return int(first)
+    lengths = sorted(
+        e.runtime_minutes for s in seasons if s.season_number > 0 for e in s.episodes
+        if e.runtime_minutes is not None
+    )  # fmt: skip
+    return lengths[(len(lengths) - 1) // 2] if lengths else None
 
 
 def _season_numbers(show: Mapping[str, Any]) -> list[int]:
@@ -216,6 +230,7 @@ class TmdbMetadataClient:
                 year=year_of(show.get("first_air_date")),
                 original_language=_text(show.get("original_language")),
                 status=_text(show.get("status")),
+                runtime_minutes=_series_runtime(show, seasons),
                 seasons=seasons,
                 alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results")),
             )
@@ -269,6 +284,7 @@ class TmdbMetadataClient:
                 cinema_date=_release_date(releases, _CINEMA_TYPES),
                 digital_date=_release_date(releases, _DIGITAL_TYPES),
                 physical_date=_release_date(releases, _PHYSICAL_TYPES),
+                runtime_minutes=_positive(payload.get("runtime")),
                 alt_titles=_alt_titles(dicts_in(payload.get("alternative_titles"), "titles")),
             )
         except (ValueError, TypeError) as exc:

@@ -8,12 +8,13 @@ import re
 import shutil
 import sqlite3
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
+from mediaman.platform.storage.mounts import disk_key
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.settings_reader import get_setting
 
@@ -32,7 +33,7 @@ _POOLS = frozenset({"mergerfs", "shfs", "unionfs", "unionfs-fuse", "aufs", "mhdd
 class _Reading(NamedTuple):
     total: int
     free: int
-    device: int
+    device: Hashable
     real: str
     empty: bool = False
 
@@ -166,8 +167,9 @@ def _library_folders(conn: sqlite3.Connection) -> dict[str, list[str]]:
     return folders
 
 
-def _device(folder: str) -> int:
-    return os.stat(folder).st_dev
+def _device(folder: str) -> Hashable:
+    """What names the disk *folder* is on: its mount, as the mount table tells it."""
+    return disk_key(folder)
 
 
 def libraries_without_folder(conn: sqlite3.Connection) -> list[dict[str, str | None]]:

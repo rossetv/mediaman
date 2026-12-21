@@ -396,3 +396,44 @@ def test_the_size_cap_fits_a_very_large_series() -> None:
     client, http = _client(_series_route({1: 1}))
     client.series(42)
     assert {c.kwargs["max_bytes"] for c in http.get.call_args_list} == {20 * 1024 * 1024}
+
+
+def _with_runtimes(show_run_time: list[Any], episode_runtimes: dict[int, Any]) -> Route:
+    """The made-up show with its show-level run times and its episodes' own runtimes."""
+    base = _series_route({1: 3})
+
+    def route(path: str, params: dict[str, Any]) -> Any:
+        answer = base(path, params)
+        if path == "/tv/42":
+            answer["episode_run_time"] = show_run_time
+            for number, runtime in episode_runtimes.items():
+                if "season/1" in answer:
+                    answer["season/1"]["episodes"][number - 1]["runtime"] = runtime
+        return answer
+
+    return route
+
+
+def test_a_series_takes_its_runtime_from_the_show_and_each_episode_its_own() -> None:
+    client, _ = _client(_with_runtimes([45, 60], {1: 44, 2: 0}))
+    series = client.series(42)
+
+    assert series.runtime_minutes == 45
+    assert [e.runtime_minutes for e in series.seasons[0].episodes] == [44, None, None]
+
+
+def test_a_series_without_a_show_runtime_takes_the_median_of_its_episodes() -> None:
+    client, _ = _client(_with_runtimes([], {1: 42, 2: 50, 3: 44}))
+    assert client.series(42).runtime_minutes == 44
+
+
+def test_a_series_nobody_gave_a_runtime_has_none() -> None:
+    client, _ = _client(_with_runtimes([], {}))
+    assert client.series(42).runtime_minutes is None
+
+
+def test_a_movie_has_its_runtime_and_a_zero_runtime_is_none() -> None:
+    client, _ = _client(lambda path, params: {**_movie([]), "runtime": 118})
+    assert client.movie(77).runtime_minutes == 118
+    client, _ = _client(lambda path, params: {**_movie([]), "runtime": 0})
+    assert client.movie(77).runtime_minutes is None

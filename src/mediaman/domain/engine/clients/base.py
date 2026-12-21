@@ -34,6 +34,8 @@ class JobStatus(StrEnum):
     COMPLETED = "completed"
     WARNING = "warning"
     FAILED = "failed"
+    #: Deleted by hand in the client: the only proof that a person took the download away.
+    DELETED = "deleted"
 
 
 @dataclass(frozen=True)
@@ -54,8 +56,8 @@ class DownloadJob:
     output_path: str | None = None
     #: Why a job failed or warned. Empty when it did not.
     message: str = ""
-    #: A warning caused by our side (a full disk), not by the release, so the release
-    #: must not be blamed or blocklisted for it.
+    #: A warning caused by our side (a full disk, a failed post-processing script), not by
+    #: the release, so the release must not be blamed or blocklisted for it.
     our_fault: bool = False
 
     @property
@@ -104,6 +106,12 @@ class DownloadClient(Protocol):
     def categories(self) -> list[ClientCategory]: ...
 
     def keep_history_days(self) -> int: ...
+
+    def inter_dir(self) -> str:
+        """Where the client writes a download until it has finished, as the client sees
+        it; empty when it writes straight into the category's folder, so that a folder
+        there may still be being written."""
+        ...
 
     def test(self, category: str | None = None) -> None:
         """Raise DownloadClientError when the client cannot be used, or does not have the

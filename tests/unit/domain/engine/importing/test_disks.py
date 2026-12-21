@@ -10,6 +10,7 @@ import pytest
 from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.importing.disks import DiskQueues, same_folder_roots
 from mediaman.domain.engine.importing.transfer import Failed, Failure, Placed
+from mediaman.platform.storage import mounts as mount_table
 
 _WAIT = 5
 
@@ -168,7 +169,7 @@ def container(tmp_path, monkeypatch):
         rows = ["20 1 0:30 / / rw,relatime - overlay overlay rw", *lines]
         table.write_text("".join(f"{row.format(base=base)}\n" for row in rows))
 
-    monkeypatch.setattr(disks, "_MOUNTINFO", str(table))
+    monkeypatch.setattr(mount_table, "_MOUNTINFO", str(table))
     return base, mount
 
 

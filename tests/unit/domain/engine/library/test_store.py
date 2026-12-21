@@ -196,6 +196,21 @@ def test_an_evicted_episode_reissued_under_new_ids_starts_unmonitored(conn, seri
     assert (monitored[900], monitored[901], monitored[902], monitored[200]) == (0, 1, 1, 1)
 
 
+def test_an_evicted_episode_reissued_with_a_local_date_a_day_off_its_utc_time_stays_unmonitored(
+    conn, series
+):
+    store.refresh_episodes(
+        conn, series, [_ep(100, 1, 1, title="Evening", air_date_utc="2020-01-06T02:00:00Z")], NOW
+    )
+    conn.execute("UPDATE engine_seasons SET evicted_at = ?, monitored = 0", (NOW,))
+    conn.execute("UPDATE engine_episodes SET monitored = 0")
+    conn.commit()
+    relisted = [_ep(900, 2, 1, title="Evening", air_date_utc="2020-01-05")]
+    store.refresh_episodes(conn, series, relisted, LATER)
+    monitored = {r["tmdb_episode_id"]: r["monitored"] for r in store.list_episodes(conn, series)}
+    assert monitored[900] == 0
+
+
 def test_new_episodes_follow_monitor_new_and_evicted_seasons(conn):
     none = store.add_series(conn, tmdb_id=5, title="N", now=NOW, monitor_new="none")
     store.refresh_episodes(conn, none, [_ep(1, 1, 1)], NOW)
@@ -1006,3 +1021,65 @@ def test_a_title_path_without_a_root_folder_is_refused(conn):
 def test_a_root_folder_with_a_backslash_is_refused(conn):
     with pytest.raises(ValueError):
         store.add_root_folder(conn, "tv", "/media/tv\\shows", NOW)
+
+
+def test_a_date_only_refresh_keeps_the_air_time_stored_for_that_day(conn, series):
+    stamp = "2020-01-06T03:30:00+00:00"
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, air_date_utc=stamp)], NOW)
+
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, air_date_utc="2020-01-05")], LATER)
+    assert store.list_episodes(conn, series)[0]["air_date_utc"] == stamp
+
+
+def test_a_date_only_refresh_replaces_an_air_time_the_date_no_longer_fits(conn, series):
+    store.refresh_episodes(
+        conn, series, [_ep(100, 1, 1, air_date_utc="2020-01-06T03:30:00+00:00")], NOW
+    )
+
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, air_date_utc="2020-02-01")], LATER)
+    assert store.list_episodes(conn, series)[0]["air_date_utc"] == "2020-02-01"
+
+
+def test_a_refresh_with_a_new_air_time_replaces_the_old_one(conn, series):
+    store.refresh_episodes(
+        conn, series, [_ep(100, 1, 1, air_date_utc="2020-01-06T03:30:00+00:00")], NOW
+    )
+    store.refresh_episodes(
+        conn, series, [_ep(100, 1, 1, air_date_utc="2020-01-06T04:00:00+00:00")], LATER
+    )
+    assert store.list_episodes(conn, series)[0]["air_date_utc"] == "2020-01-06T04:00:00+00:00"
+
+
+def test_an_episodes_runtime_is_stored_and_never_blanked_by_a_refresh_that_lacks_it(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, runtime_minutes=44)], NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, runtime_minutes=None)], LATER)
+    assert store.list_episodes(conn, series)[0]["runtime_minutes"] == 44
+
+
+def test_a_runtime_that_is_not_positive_is_refused(conn):
+    with pytest.raises(Exception, match="CHECK"):
+        store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW, runtime_minutes=0)
+
+
+def test_the_runtime_of_a_grab_is_the_episodes_own_else_the_series_else_the_movies(conn, series):
+    store.set_title_runtime(conn, "series", series, 45)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, runtime_minutes=22), _ep(101, 1, 2)], NOW)
+    first, second = (r["id"] for r in store.list_episodes(conn, series))
+    movie = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW)
+    store.set_title_runtime(conn, "movie", movie, 118)
+
+    assert store.runtime_minutes(conn, "series", series, first) == 22
+    assert store.runtime_minutes(conn, "series", series, second) == 45
+    assert store.runtime_minutes(conn, "series", series) == 45
+    assert store.runtime_minutes(conn, "movie", movie) == 118
+
+
+def test_a_title_with_no_runtime_reads_none_and_none_never_blanks_one(conn, series):
+    movie = store.add_movie(conn, tmdb_id=5, title="Example Film", now=NOW)
+    assert store.runtime_minutes(conn, "movie", movie) is None
+    assert store.runtime_minutes(conn, "series", series) is None
+    assert store.runtime_minutes(conn, "series", 9999) is None
+
+    store.set_title_runtime(conn, "movie", movie, 100)
+    store.set_title_runtime(conn, "movie", movie, None)
+    assert store.runtime_minutes(conn, "movie", movie) == 100

@@ -26,8 +26,8 @@ media safe:
 
 A new file that replaces several old ones carries the first on its step and lists the
 others on steps of their own that only delete, written with it, which never get ahead
-of the new file's step. Retrying, blocklisting and the next candidate are not decided
-here: a fault of ours holds the grab, a release with nothing to import fails it.
+of the new file's step. A fault of ours holds the grab and tells the admin; a release with
+nothing to import fails it, which blocklists it and grabs the next one (engine.failures).
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import cleanup, disks, naming
@@ -293,11 +293,19 @@ class Importer:
         request_scan: Callable[[str], Any] | None = None,
         clock: Callable[[], str] = now_iso,
         runtime_min: int | None = None,
+        runtime_for: Callable[[sqlite3.Connection, GrabMatch], int | None] | None = None,
+        next_release: failures.NextRelease | None = None,
         read: RuntimeReader = read_runtime,
         move: Move = transfer,
         delete: Delete = delete_tracked_files,
     ) -> None:
+        """*runtime_for* gives the minutes of the grab's title (an episode's, for a show), for
+        the sample check, or None when not known; without it every import uses *runtime_min*.
+        *next_release* grabs the next release for a season or movie whose release turned out
+        bad; without it a retry search is queued."""
         self._connect = connect
+        self._runtime_for = runtime_for
+        self._next_release = next_release
         self._request_scan = request_scan
         self._clock = clock
         self._runtime_min = runtime_min
@@ -339,7 +347,13 @@ class Importer:
         except _Stop as stop:
             return self._stopped(conn, grab.grab_id, str(stop))
         except _NothingToImport as nothing:
-            state.set_grab_state(conn, grab.grab_id, "failed", self._clock(), error=str(nothing))
+            failures.release_failed(
+                conn,
+                grab.grab_id,
+                str(nothing),
+                now=self._clock(),
+                next_release=self._next_release,
+            )
             return ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
         return self._finish(conn, grab, flagged)
 
@@ -360,7 +374,9 @@ class Importer:
             return ImportResult(
                 Result.NOT_READY, grab.grab_id, f"the download cannot be read: {exc}"
             )
-        selection = select_files(files, grab, runtime_min=self._runtime_min, read=self._read)
+        selection = select_files(
+            files, grab, runtime_min=self._runtime(conn, grab), read=self._read
+        )
         skipped = (Reason.SAMPLE, Reason.EXTRA)
         flagged = [f for f in selection.flagged if f.reason not in skipped]
         flagged += [Left(c.file, Reason.NOT_MAIN) for c in selection.chosen]
@@ -475,7 +491,9 @@ class Importer:
             raise _NothingToImport(str(exc), ()) from None
         except OSError as exc:
             raise _Hold(f"the download cannot be read: {exc}") from None
-        selection = select_files(files, grab, runtime_min=self._runtime_min, read=self._read)
+        selection = select_files(
+            files, grab, runtime_min=self._runtime(conn, grab), read=self._read
+        )
         # What a live step covers is not planned again: after a crash the folder holds only
         # what is left, and the smaller file left of a movie would pass for its main file.
         mains = [r["source_path"] for r in live if r["target_path"] is not None]
@@ -890,8 +908,13 @@ class Importer:
             Result.IMPORTED, grab_id, flagged=tuple(flagged), old_files_waiting=waiting
         )
 
+    def _runtime(self, conn: sqlite3.Connection, grab: GrabMatch) -> int | None:
+        if self._runtime_for is None:
+            return self._runtime_min
+        return self._runtime_for(conn, grab)
+
     def _held(self, conn: sqlite3.Connection, grab_id: int, detail: str) -> ImportResult:
-        _move_grab(conn, grab_id, "held", self._clock(), detail, our_fault=True)
+        failures.hold(conn, grab_id, detail, now=self._clock())
         return ImportResult(Result.HELD, grab_id, detail)
 
     def _stopped(self, conn: sqlite3.Connection, grab_id: int, detail: str) -> ImportResult:
@@ -913,12 +936,10 @@ def _move_grab(
     to: str,
     now: str,
     error: str | None,
-    *,
-    our_fault: bool | None = None,
 ) -> None:
     row = state.get_grab(conn, grab_id)
     if row is not None and to in state.GRAB_TRANSITIONS[row["state"]]:
-        state.set_grab_state(conn, grab_id, to, now, error=error, our_fault=our_fault)
+        state.set_grab_state(conn, grab_id, to, now, error=error)
 
 
 def _tracking(tracking_id: str) -> DownloadJob:

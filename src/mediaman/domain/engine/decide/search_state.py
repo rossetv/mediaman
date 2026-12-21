@@ -22,6 +22,12 @@ PRIORITIES = {"press": 100, "new_episode": 50, "retry": 0, "cutoff": -50, "backl
 #: Outcomes of a search closed when claimed, without running.
 EVICTED = "evicted"
 NOT_WANTED = "not_wanted"
+#: Outcome of a search its process stopped part-way through.
+INTERRUPTED = "interrupted"
+#: Outcome of a search closed after its process stopped part-way through it too many times.
+FAILED = "failed"
+#: How many times a search may stop its process before it is closed instead of queued again.
+MAX_INTERRUPTIONS = 3
 
 
 @dataclass(frozen=True)
@@ -141,6 +147,72 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
                 "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
                 (now, why, job["id"]),
             )
+
+
+def requeue_interrupted(conn: sqlite3.Connection, now: str) -> int:
+    """Close each search a stopped process had started and never finished, and queue it again
+    in its old place; returns how many. Only safe before any search runs in this process: a
+    running one looks the same.
+
+    The closed job keeps what it found, so a second run never doubles its candidates. When a
+    search already waits for the unit, that one takes the higher priority instead. A search
+    stopped ``MAX_INTERRUPTIONS`` times (each queued copy keeps the first one's creation time,
+    which links them) is closed as failed and not queued again, so one that kills the process
+    does not do so on every restart; the planner asks for it again later.
+    """
+    with own_transaction(conn):
+        orphans = conn.execute(
+            "SELECT * FROM engine_search_jobs WHERE started_at IS NOT NULL"
+            " AND finished_at IS NULL ORDER BY id"
+        ).fetchall()
+        for job in orphans:
+            conn.execute(
+                "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
+                (now, INTERRUPTED, job["id"]),
+            )
+            stopped = conn.execute(
+                "SELECT COUNT(*) FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+                " AND season_number IS ? AND created_at = ? AND outcome = ?",
+                (
+                    job["kind"],
+                    job["title_id"],
+                    job["season_number"],
+                    job["created_at"],
+                    INTERRUPTED,
+                ),
+            ).fetchone()[0]
+            if stopped >= MAX_INTERRUPTIONS:
+                conn.execute(
+                    "UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (FAILED, job["id"])
+                )
+                continue
+            waiting = conn.execute(
+                "SELECT id, priority FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+                " AND season_number IS ? AND started_at IS NULL AND finished_at IS NULL"
+                " ORDER BY id LIMIT 1",
+                (job["kind"], job["title_id"], job["season_number"]),
+            ).fetchone()
+            if waiting is None:
+                conn.execute(
+                    "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason,"
+                    " priority, requested_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        job["kind"],
+                        job["title_id"],
+                        job["season_number"],
+                        job["reason"],
+                        job["priority"],
+                        job["requested_by"],
+                        job["created_at"],
+                    ),
+                )
+            elif job["priority"] > waiting["priority"]:
+                conn.execute(
+                    "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
+                    " requested_by = COALESCE(?, requested_by) WHERE id = ?",
+                    (job["reason"], job["priority"], job["requested_by"], waiting["id"]),
+                )
+    return len(orphans)
 
 
 def prune_finished(conn: sqlite3.Connection, before: str) -> int:

@@ -18,7 +18,6 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.importing import disks
 from mediaman.domain.engine.importing.run import (
     ROOT_MARKER,
     Importer,
@@ -30,6 +29,7 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
+from mediaman.platform.storage import mounts as mount_table
 
 NOW = "2026-01-01T12:00:00+00:00"
 RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -333,6 +333,37 @@ def test_a_download_with_no_video_fails_its_grab(conn, lib, show):
     assert state.get_grab(conn, gid)["state"] == "failed"
 
 
+def test_a_download_with_nothing_to_import_blocklists_counts_and_asks_for_the_next(conn, lib, show):
+    _, job = lib
+    series, eps = show
+    (job / "readme.txt").write_text("nothing here")
+    gid = _grab(conn, [eps[0]], guid="g-1")
+    asked = []
+    _importer(conn, next_release=asked.append).import_job(_job(), str(job))
+    assert [r["guid"] for r in conn.execute("SELECT guid FROM engine_blocklist")] == ["g-1"]
+    assert conn.execute("SELECT failures FROM engine_wanted_attempts").fetchone()[0] == 1
+    assert [(u.title_id, u.season) for u in asked] == [(series, 1)]
+    assert state.get_grab(conn, gid)["our_fault"] == 0
+
+
+def test_the_runtime_of_the_grabs_title_is_asked_for_each_import(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    asked = []
+
+    def runtime_for(_conn, grab):
+        asked.append(grab.grab_id)
+        return 45
+
+    result = _importer(conn, read=lambda _p: None, runtime_for=runtime_for).import_job(
+        _job(), str(job)
+    )
+    assert result.result is Result.HELD
+    assert asked == [gid]
+
+
 def test_unreadable_runtimes_hold_the_grab_as_our_fault(conn, lib, show):
     _, job = lib
     _, eps = show
@@ -507,8 +538,8 @@ def test_a_short_file_of_a_title_whose_runtime_is_not_known_is_imported(conn, li
 
 def _mount_table(monkeypatch, *points):
     """The mount table lists *points*, each its own mount."""
-    mounts = [disks._Mount(os.path.realpath(p), "0:1", "disk", "/") for p in points]
-    monkeypatch.setattr(disks, "_mounts", lambda: mounts)
+    table = [mount_table._Mount(os.path.realpath(p), "0:1", "disk", "/") for p in points]
+    monkeypatch.setattr(mount_table, "_mounts", lambda: table)
 
 
 def test_a_new_empty_root_marked_when_added_takes_its_first_import(conn, tmp_path, monkeypatch):

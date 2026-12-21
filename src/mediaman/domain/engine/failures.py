@@ -1,0 +1,242 @@
+"""What a download that went wrong leads to: whose fault it was decides what happens next.
+
+* The release's fault (the client failed it on a par, unpack or health check, or the import
+  found nothing usable in it): it is blocklisted with every copy of the same post other
+  indexers carry, one failure is counted for each season (or the movie) it was for, and the
+  next release recent searches found is grabbed at once, or a retry search queued.
+* Ours (no space, a move or permission error, a path mapping, an unmounted root folder): the
+  grab is held with the reason and the admin is told; nothing is blocklisted or counted.
+* A job the download client reports as deleted by hand: the grab is cancelled; nothing is
+  blocklisted or counted. A job that is merely gone from the client is no proof of that,
+  and its grab is held instead (importing.watcher).
+
+After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is grabbed in the
+failed one's place, the planner searches it only weekly, and its requesters are owed the
+"couldn't find it" mail. A successful import, or a person asking for it again, resets the
+count. Each decision is written in one transaction before anything follows from it, so a
+crash never counts a failure twice or loses one; the mail and the next grab come after.
+
+Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
+Download/FailedDownloadService.cs and Download/RedownloadFailedDownloadService.cs, Copyright (c)
+Team Sonarr and Team Radarr, GPL-3.0: a failed download blocklists its release and searches for
+another at once. Deliberate differences: the twins on other indexers are blocklisted too, the
+next release comes from recent searches when one is kept, and failures are capped.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Callable
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.decide.rank import merge_twins
+from mediaman.domain.engine.decide.search_state import enqueue
+from mediaman.domain.engine.decide.types import Candidate, Unit
+from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.release.parsed import parse_release
+
+logger = logging.getLogger(__name__)
+
+#: Grabs the next release for a season or movie whose download failed.
+NextRelease = Callable[[Unit], object]
+
+DELETED_BY_HAND = "the download was deleted in the download client"
+
+
+def release_failed(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    reason: str,
+    *,
+    now: str,
+    next_release: NextRelease | None = None,
+) -> list[int] | None:
+    """The grab's release is bad: fail and blocklist it with its twins, count the failure, then
+    hand each season or movie that has not given up to *next_release* (a retry search is
+    queued for it without one, or when it raises), and owe the requesters of each that just
+    gave up their mail. Returns the seasons (-1 for a movie) that gave up; None when the
+    grab could not fail from where it is, and then nothing follows."""
+    grab = state.get_grab(conn, grab_id)
+    if grab is None:
+        return None
+    gave_up = state.fail_release(
+        conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab)
+    )
+    if gave_up is None:
+        return None
+    logger.info("the download of %s failed and was blocklisted: %s", grab["release_title"], reason)
+    if gave_up:
+        _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
+    for kind, title_id, season in state.grab_units(conn, grab_id):
+        if _given_up(conn, kind, title_id, season):
+            continue  # searched weekly only, by the planner
+        unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
+        _next(conn, unit, now, next_release)
+    return gave_up
+
+
+def hold(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bool:
+    """A fault of ours stops the grab: hold it with *reason*, with nothing blocklisted or
+    counted. The admin is told when the hold begins or its reason changes, not again on each
+    retry that ends the same way. False when the grab cannot be held from where it is."""
+    row = state.get_grab(conn, grab_id)
+    if row is None:
+        return False
+    # A queued grab is held by way of the download it was about to start.
+    via = "downloading" if row["state"] == "queued" else None
+    if "held" not in state.GRAB_TRANSITIONS[via or row["state"]]:
+        return False
+    news = not (row["our_fault"] and row["last_error"] == reason)
+    try:
+        if via is not None:
+            state.set_grab_state(conn, grab_id, via, now)
+        state.set_grab_state(conn, grab_id, "held", now, error=reason, our_fault=True)
+    except (ValueError, LookupError):
+        return False  # moved on since it was read
+    if news:
+        logger.warning("the download of %s is held: %s", row["release_title"], reason)
+    return True
+
+
+def job_deleted(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
+    """The download client reports the grab's job as deleted by hand: cancel the grab, with nothing
+    blocklisted or counted, so what it was for is searched for again. False when the grab is
+    past downloading (or finished), and then it is left as it is."""
+    return state.cancel_grab(conn, grab_id, now, error=DELETED_BY_HAND)
+
+
+def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
+    """Each grab held for a fault of ours, in plain words for the admin, as health reports."""
+    rows = conn.execute(
+        "SELECT release_title, last_error FROM engine_grabs"
+        " WHERE state = 'held' AND our_fault = 1 ORDER BY state_since, id"
+    ).fetchall()
+    return tuple(
+        f"{r['release_title']} is held: {r['last_error'] or 'no reason given'}" for r in rows
+    )
+
+
+def _given_up(conn: sqlite3.Connection, kind: str, title_id: int, season: int) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM engine_wanted_attempts WHERE kind = ? AND title_id = ?"
+        " AND season_number = ? AND gave_up_at IS NOT NULL",
+        (kind, title_id, season),
+    ).fetchone()
+    return row is not None
+
+
+def _next(conn: sqlite3.Connection, unit: Unit, now: str, next_release: NextRelease | None) -> None:
+    if next_release is not None:
+        try:
+            next_release(unit)
+            return
+        except Exception:
+            logger.exception("grabbing the next release after a failed download failed")
+    try:
+        enqueue(conn, unit, "retry", now)
+    except Exception:
+        # The planner searches the unit again on its own: nothing covers it any more.
+        logger.exception("queueing a retry search after a failed download failed")
+
+
+def _blocklist_entries(conn: sqlite3.Connection, grab: sqlite3.Row) -> list[dict[str, object]]:
+    """The grab's release, with its posting time when a search kept it, and its twins: the same
+    post as other indexers (or the same one under another guid) carry it."""
+    rows = conn.execute(
+        "SELECT DISTINCT c.guid, c.indexer_id, c.release_title, c.size_bytes, c.published_at"
+        " FROM engine_release_candidates c JOIN engine_search_jobs j ON j.id = c.search_job_id"
+        " WHERE j.kind = ? AND j.title_id = ?",
+        (grab["kind"], grab["title_id"]),
+    ).fetchall()
+    own_key = (grab["indexer_id"], grab["guid"])
+    published = next(
+        (r["published_at"] for r in rows if (r["indexer_id"], r["guid"]) == own_key), None
+    )
+    own = {
+        "release_title": grab["release_title"],
+        "guid": grab["guid"],
+        "indexer_id": grab["indexer_id"],
+        "size_bytes": grab["size_bytes"],
+        "published_at": published,
+    }
+    if published is None or grab["guid"] is None or grab["indexer_id"] is None:
+        return [own]
+    others = {
+        (r["indexer_id"], r["guid"]): dict(r)
+        for r in rows
+        if r["indexer_id"] is not None and (r["indexer_id"], r["guid"]) != own_key
+    }
+    kind = grab["kind"]
+    merged = merge_twins([_candidate(own, kind), *(_candidate(o, kind) for o in others.values())])
+    group = next(
+        (m, *m.fallbacks)
+        for m in merged
+        if own_key in {(c.indexer_id, c.guid) for c in (m, *m.fallbacks)}
+    )
+    twins = [others[(c.indexer_id, c.guid)] for c in group if (c.indexer_id, c.guid) != own_key]
+    return [own, *twins]
+
+
+def _candidate(entry: dict[str, object], kind: str) -> Candidate:
+    title = str(entry["release_title"])
+    size = entry.get("size_bytes")
+    return Candidate(
+        item=NewznabItem(
+            title=title,
+            guid=str(entry["guid"]),
+            link="",
+            size=size if isinstance(size, int) else None,
+            pubdate=None,
+            indexer_id=int(entry["indexer_id"]),  # type: ignore[call-overload]
+            categories=(),
+            grabs=None,
+            tvdbid=None,
+            imdbid=None,
+            tmdbid=None,
+            tvmazeid=None,
+            attrs={},
+        ),
+        indexer_priority=0,
+        parsed=parse_release(title, kind),  # type: ignore[arg-type]
+        published_at=entry.get("published_at"),  # type: ignore[arg-type]
+    )
+
+
+def _mail_given_up(conn: sqlite3.Connection, kind: str, title_id: int, seasons: list[int]) -> None:
+    """Owe the waiting requesters of what just gave up their "couldn't find it" mail."""
+    # Imported here so the engine loads none of the mail code until a title gives up.
+    from mediaman.domain.downloads.request_updates import close_given_up
+
+    try:
+        if kind == "movie":
+            movie = conn.execute(
+                "SELECT tmdb_id FROM engine_movies WHERE id = ?", (title_id,)
+            ).fetchone()
+            if movie is not None:
+                close_given_up(conn, {"kind": "movie", "tmdb_id": movie["tmdb_id"]}, None)
+            return
+        series = conn.execute(
+            "SELECT tmdb_id, tvdb_id FROM engine_series WHERE id = ?", (title_id,)
+        ).fetchone()
+        if series is None:
+            return
+        rows = conn.execute(
+            "SELECT season_number, monitored, evicted_at FROM engine_seasons WHERE series_id = ?",
+            (title_id,),
+        ).fetchall()
+        card = {
+            "kind": "tv",
+            "tmdb_id": series["tmdb_id"],
+            "tvdb_id": series["tvdb_id"],
+            "stuck_seasons": [
+                {
+                    "number": r["season_number"],
+                    "monitored": bool(r["monitored"]) and r["evicted_at"] is None,
+                }
+                for r in rows
+            ],
+        }
+        close_given_up(conn, card, seasons)
+    except Exception:  # rationale: the give-up is recorded; the mail must not undo it
+        logger.exception("owing the requesters of a title that gave up their mail failed")

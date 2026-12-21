@@ -629,3 +629,58 @@ def test_a_season_with_nothing_aired_cannot_be_downloaded_again_and_no_indexer_i
 
     assert runner.can_redownload(TitleKey("tv", 901), 2) is False
     assert indexer.asked == []
+
+
+def test_a_failed_download_is_replaced_from_what_the_search_found_without_asking_again(world):
+    other = "Example.Show.S01.720p.HDTV.x264-OTHER"
+    indexer = _Indexer(PACK, other)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    asked = len(indexer.asked)
+    state.add_blocklist(
+        world.conn, "tv", world.series, PACK, ISO, guid=_item(PACK, indexer.id).guid
+    )
+
+    assert runner.retry_next(Unit("tv", world.series, 1)) == "grabbed"
+
+    assert [(c.name, origin) for c, origin, _ in grabber.calls] == [
+        (PACK, "backlog"),
+        (other, "retry"),
+    ]
+    assert len(indexer.asked) == asked
+    assert search_state.waiting_units(world.conn) == set()
+
+
+def test_a_retry_does_not_take_a_pack_that_also_covers_a_season_that_gave_up(world, monkeypatch):
+    # The scene numbers this season-2 episode into season 1, so the season 1 pack holds it.
+    store.add_episode(
+        world.conn, world.series, 2, 1, scene_season=1, scene_episode=3,
+        air_date_utc=(NOW - timedelta(days=3)).isoformat(),
+    )  # fmt: skip
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
+    unit = Unit("tv", world.series, 1)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    world.queue()
+    assert runner.run_next() == "shadow"
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    for _ in range(state.FAILURE_CAP):
+        state.record_failure(world.conn, "tv", world.series, ISO, season_number=2)
+
+    assert runner.retry_next(unit) == "none_taken"
+
+    assert grabber.calls == []
+    assert search_state.waiting_units(world.conn) == {unit}
+
+
+def test_with_nothing_kept_from_a_search_a_failed_download_queues_a_retry_search(world):
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
+    unit = Unit("tv", world.series, 1)
+
+    runner.retry_next(unit)
+
+    assert grabber.calls == []
+    assert search_state.waiting_units(world.conn) == {unit}

@@ -119,6 +119,7 @@ def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleCont
         tmdb_id=title["tmdb_id"],
         imdb_id=title["imdb_id"],
         original_language=title["original_language"],
+        runtime_minutes=title["runtime_minutes"],
     )
 
 

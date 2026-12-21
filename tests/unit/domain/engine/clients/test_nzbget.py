@@ -249,11 +249,20 @@ class TestHistory:
     def test_dest_dir_used_when_no_final_dir(self, client, rpc):
         assert one_history(client, rpc).output_path == "/dl/intermediate/Show"
 
-    @pytest.mark.parametrize("field", ["ParStatus", "UnpackStatus", "ScriptStatus"])
-    def test_failed_par_unpack_or_script_fails_the_job(self, client, rpc, field):
+    @pytest.mark.parametrize("field", ["ParStatus", "UnpackStatus"])
+    def test_failed_par_or_unpack_fails_the_job(self, client, rpc, field):
         job = one_history(client, rpc, **{field: "FAILURE"})
         assert job.status is JobStatus.FAILED
         assert not job.our_fault
+
+    def test_a_failed_post_processing_script_is_our_fault_not_the_releases(self, client, rpc):
+        job = one_history(client, rpc, ScriptStatus="FAILURE")
+        assert job.status is JobStatus.WARNING
+        assert job.our_fault
+
+    def test_a_failed_script_does_not_excuse_a_failed_par(self, client, rpc):
+        job = one_history(client, rpc, ParStatus="FAILURE", ScriptStatus="FAILURE")
+        assert job.status is JobStatus.FAILED
 
     def test_unpack_space_is_a_warning_that_is_our_fault(self, client, rpc):
         job = one_history(client, rpc, UnpackStatus="SPACE")
@@ -294,13 +303,16 @@ class TestHistory:
         assert one_history(client, rpc, DeleteStatus="WHATEVER").status is JobStatus.WARNING
         assert one_history(client, rpc, DeleteStatus="").status is JobStatus.COMPLETED
 
-    def test_manual_delete_is_ignored_unless_marked_bad(self, client, rpc):
+    def test_a_manual_delete_is_reported_as_deleted_unless_marked_bad(self, client, rpc):
         rpc.results["history"] = [
             hist(NZBID=1, DeleteStatus="MANUAL"),
             hist(NZBID=2, DeleteStatus="MANUAL", MarkStatus="BAD"),
         ]
         jobs = client.history()
-        assert [(j.client_id, j.status) for j in jobs] == [("2", JobStatus.FAILED)]
+        assert [(j.client_id, j.status) for j in jobs] == [
+            ("1", JobStatus.DELETED),
+            ("2", JobStatus.FAILED),
+        ]
 
 
 class TestRemove:
@@ -349,6 +361,15 @@ class TestConfigAndTest:
         rpc.results["version"] = "21.1"
         assert client.keep_history_days() == 30
         assert client.version() == "21.1"
+
+    def test_inter_dir_is_read_from_the_config_and_blank_when_unset(self, client, rpc):
+        rpc.results["config"] = [
+            {"Name": "InterDir", "Value": "${MainDir}/inter"},
+            {"Name": "MainDir", "Value": "/dl"},
+        ]
+        assert client.inter_dir() == "/dl/inter"
+        rpc.results["config"] = [{"Name": "InterDir", "Value": "  "}]
+        assert client.inter_dir() == ""
 
     def test_test_rejects_a_client_older_than_16(self, client, rpc):
         rpc.results["version"] = "15.0"

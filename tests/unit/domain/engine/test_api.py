@@ -773,3 +773,29 @@ def test_failed_replacements_do_not_count_toward_the_failure_cap(world):
         driver.fail(ref, "unpack failed")
 
     assert EventKind.GAVE_UP not in [e.kind for e in engine.events()]
+
+
+def test_a_failure_past_the_cap_grabs_nothing_in_its_place(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1}))
+    other = _grabbed(engine, driver, _pack(1, [2], "e2"))
+    for n in range(FAILURE_CAP):
+        driver.fail(_grabbed(engine, driver, _pack(1, [1], f"e1-{n}")), "bad")
+    driver.offer(_pack(1, [2], "spare"))
+
+    driver.fail(other, "bad")
+
+    assert all(item.status is QueueStatus.SEARCHING for item in engine.queue())
+
+
+def test_a_failure_for_another_season_grabs_nothing_for_one_that_gave_up(world):
+    engine, driver = world
+    engine.add_title(SHOW, frozenset({1, 2}))
+    other = _grabbed(engine, driver, _pack(2, [1], "s2"))
+    for n in range(FAILURE_CAP):
+        driver.fail(_grabbed(engine, driver, _pack(1, [1, 2], f"s1-{n}")), "bad")
+    driver.offer(_pack(1, [1, 2], "spare"))
+
+    driver.fail(other, "bad")
+
+    assert all(item.status is QueueStatus.SEARCHING for item in engine.queue())

@@ -28,6 +28,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.transfer import TEMP_PREFIX
+from mediaman.platform.storage.mounts import same_mount
 
 #: The hidden folder in a library root that holds each category's downloads.
 INCOMING = ".mediaman-incoming"
@@ -189,7 +190,7 @@ def _remove_inside(root: Path, between: tuple[str, ...], name: str) -> Cleaned:
             return Cleaned(Outcome.ALREADY_GONE)
         if not stat.S_ISDIR(info.st_mode):
             return Cleaned(Outcome.REFUSED, f"{name} is a symlink or not a folder")
-        if info.st_dev != device:
+        if info.st_dev != device or not same_mount(os.path.join(root, *between, name), str(root)):
             return Cleaned(Outcome.REFUSED, f"{name} is on another disk")
         shutil.rmtree(name, dir_fd=fd)
     except OSError as exc:

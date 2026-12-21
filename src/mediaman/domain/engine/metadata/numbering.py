@@ -29,6 +29,10 @@ leaves every flag as it is.
 XEM entries are numbered as TVDB numbers them (season_number, episode_number,
 absolute_number) with the scene numbers in the scene fields. TVDB and TMDB numbers are
 taken to be the same only where TVmaze, which follows TVDB, agrees with TMDB.
+
+TMDB gives an episode a calendar date only. Where TVmaze agrees with TMDB on an episode
+(and is not in dispute), its air time in UTC stands in for TMDB's bare date, and its
+runtime for an episode TMDB gives none.
 """
 
 from __future__ import annotations
@@ -60,11 +64,13 @@ class RefreshPlan:
     out: a frozen series' ones that could be neither tied to a stored episode nor added,
     the regular episodes an admin-picked group does not place, and the specials it leaves
     out at a number it gives another special. The group's left-out episodes are also in
-    episodes, marked ``unplaced``, so the store keeps their rows for review."""
+    episodes, marked ``unplaced``, so the store keeps their rows for review. runtime_minutes
+    is the series' typical episode length: TMDB's, else the middle one of the episodes'."""
 
     episodes: tuple[dict[str, Any], ...]
     disputes: tuple[Dispute, ...]
     unmatched: tuple[EpisodeInfo, ...] = ()
+    runtime_minutes: int | None = None
 
 
 def check_numbering_source(value: str) -> str:
@@ -164,11 +170,14 @@ def plan_refresh(
                 disputes.append(clash)
                 disputed.setdefault(place, clash)
     items = []
+    their_places = {_place(e): e for e in _episodes(tvmaze or ())} if listing is not None else {}
     for ep in episodes:
         if ep.tmdb_episode_id is None and ep.tvdb_episode_id is None:
             continue
         place = _place(ep)
         dispute = disputed.get(place)
+        if trusted(place):
+            ep = _with_tvmaze(ep, their_places.get(place))
         item: dict[str, Any] = {
             "season_number": ep.season_number,
             "episode_number": ep.episode_number,
@@ -176,6 +185,7 @@ def plan_refresh(
             "tvdb_episode_id": ep.tvdb_episode_id,
             "title": ep.title,
             "air_date_utc": ep.air_date_utc,
+            "runtime_minutes": ep.runtime_minutes,
             "absolute_number": absolute.get(place),
             "disputed": True if dispute else (False if listing is not None else None),
         }
@@ -193,7 +203,12 @@ def plan_refresh(
         if ep.tmdb_episode_id is not None or ep.tvdb_episode_id is not None:
             items.append({**_ids_and_number(ep), "unplaced": True})
     disputes.sort(key=lambda d: (d.season_number, d.episode_number or 0))
-    return RefreshPlan(episodes=tuple(items), disputes=tuple(disputes), unmatched=tuple(unplaced))
+    return RefreshPlan(
+        episodes=tuple(items),
+        disputes=tuple(disputes),
+        unmatched=tuple(unplaced),
+        runtime_minutes=_series_runtime(tmdb, items),
+    )
 
 
 def _ids_and_number(ep: EpisodeInfo) -> dict[str, Any]:
@@ -457,6 +472,12 @@ def _plan_frozen(
                 "frozen_new": True,
             }
             doubt = _unconfirmed(ep, theirs)
+            if doubt is None and theirs is not None and ep.season_number > 0:
+                confirmed = _with_tvmaze(ep, theirs.get(_place(ep)))
+                item |= {
+                    "air_date_utc": confirmed.air_date_utc,
+                    "runtime_minutes": confirmed.runtime_minutes,
+                }
             if scene is not None and absolutes is not None and ep.season_number > 0:
                 mapped = scene.get(_place(ep))
                 number, problem = absolutes.give(ep, mapped, guess=doubt is None)
@@ -468,7 +489,12 @@ def _plan_frozen(
             items.append(item)
         else:
             unmatched.append(ep)
-    return RefreshPlan(episodes=tuple(items), disputes=(), unmatched=tuple(unmatched))
+    return RefreshPlan(
+        episodes=tuple(items),
+        disputes=(),
+        unmatched=tuple(unmatched),
+        runtime_minutes=_series_runtime(tmdb, items),
+    )
 
 
 def _unconfirmed(
@@ -610,7 +636,15 @@ def _frozen_items(
                 item["dispute"] = doubt
         # A source episode the stored numbering splits in two gives neither part its title.
         if len(rows) == 1:
-            item |= {"title": ep.title, "air_date_utc": ep.air_date_utc}
+            place = _place_of(row)
+            known = ep
+            if theirs is not None and _unconfirmed(ep, theirs, place) is None:
+                known = _with_tvmaze(ep, theirs.get(place))
+            item |= {
+                "title": ep.title,
+                "air_date_utc": known.air_date_utc,
+                "runtime_minutes": known.runtime_minutes,
+            }
             if item["tmdb_episode_id"] is None:
                 item["tmdb_episode_id"] = ep.tmdb_episode_id
             elif item["tvdb_episode_id"] is None:
@@ -637,6 +671,36 @@ def _day(value: str | None) -> date | None:
         return date.fromisoformat((value or "")[:10])
     except ValueError:
         return None
+
+
+def _with_tvmaze(ep: EpisodeInfo, other: EpisodeInfo | None) -> EpisodeInfo:
+    """*ep* with the air time and runtime of TVmaze's *other* for the same episode, where TMDB's
+    lacks them. A bare TMDB date takes TVmaze's time only within a day of it: TMDB keeps the
+    network's local date, TVmaze a UTC time."""
+    if other is None or ep.season_number == 0:
+        return ep
+    changes: dict[str, Any] = {}
+    if ep.runtime_minutes is None and other.runtime_minutes is not None:
+        changes["runtime_minutes"] = other.runtime_minutes
+    given, theirs = ep.air_date_utc, other.air_date_utc
+    if (
+        theirs
+        and len(theirs) > len("YYYY-MM-DD")
+        and (given is None or (len(given) == len("YYYY-MM-DD") and _within_a_day(given, theirs)))
+    ):
+        changes["air_date_utc"] = theirs
+    return replace(ep, **changes) if changes else ep
+
+
+def _series_runtime(tmdb: SeriesInfo, items: Sequence[Mapping[str, Any]]) -> int | None:
+    """TMDB's runtime for the series, else the middle (lower of two) of its regular episodes'."""
+    if tmdb.runtime_minutes is not None:
+        return tmdb.runtime_minutes
+    lengths = sorted(
+        i["runtime_minutes"] for i in items
+        if i["season_number"] > 0 and i.get("runtime_minutes") is not None
+    )  # fmt: skip
+    return lengths[(len(lengths) - 1) // 2] if lengths else None
 
 
 def _days_apart(a: str | None, b: str | None) -> int:

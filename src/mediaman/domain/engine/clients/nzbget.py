@@ -5,8 +5,10 @@ Sonarr, GPL-3.0: the queue and history reading of
 ``Download/Clients/Nzbget/Nzbget.cs`` (paused and queued detection, the par,
 unpack, move, script and delete status rules, the ``drone`` parameter that maps
 a job back to its request) and the append and remove calls of
-``NzbgetProxy.cs``. Two deliberate differences: a failure is never softened to a
-warning by a later check, and only NZBGet 16 and newer is supported.
+``NzbgetProxy.cs``. Deliberate differences: a failure is never softened to a
+warning by a later check, a failed post-processing script is a warning of ours and
+not the release's failure, a job deleted by hand is reported as deleted rather than
+dropped, and only NZBGet 16 and newer is supported.
 """
 
 from __future__ import annotations
@@ -182,8 +184,9 @@ class NzbgetClient:
         for h in self._call_list("history"):
             delete_status = str(h.get("DeleteStatus") or "")
             if delete_status == "MANUAL" and h.get("MarkStatus") != "BAD":
-                continue  # deleted by hand from the history: not a result
-            status, message, our_fault = self._history_status(h, delete_status)
+                status, message, our_fault = JobStatus.DELETED, "deleted by hand", False
+            else:
+                status, message, our_fault = self._history_status(h, delete_status)
             jobs.append(
                 DownloadJob(
                     client_id=str(h.get("NZBID", h.get("ID"))),
@@ -205,7 +208,7 @@ class NzbgetClient:
     def _history_status(h: dict[str, object], delete_status: str) -> tuple[JobStatus, str, bool]:
         failed: list[str] = []
         warned: list[str] = []
-        space = False
+        ours: list[str] = []
 
         def bad(field: str) -> bool:
             return h.get(field) not in _OK
@@ -215,14 +218,17 @@ class NzbgetClient:
         if bad("ParStatus"):
             failed.append(f"par {h.get('ParStatus')}")
         if h.get("UnpackStatus") == "SPACE":
-            space = True
+            ours.append("disk full")
             warned.append("disk full")
         elif bad("UnpackStatus"):
             failed.append(f"unpack {h.get('UnpackStatus')}")
         if bad("MoveStatus"):
             warned.append(f"move {h.get('MoveStatus')}")
         if bad("ScriptStatus"):
-            failed.append(f"script {h.get('ScriptStatus')}")
+            # A post-processing script is ours to fix: blaming the release would blocklist
+            # one good release after another.
+            ours.append(f"script {h.get('ScriptStatus')}")
+            warned.append(f"script {h.get('ScriptStatus')}")
         if delete_status and delete_status not in _OK and delete_status != "MANUAL":
             (failed if delete_status in _DELETE_FAILED else warned).append(
                 f"deleted {delete_status}"
@@ -230,7 +236,7 @@ class NzbgetClient:
         if failed:
             return JobStatus.FAILED, "; ".join(failed + warned), False
         if warned:
-            return JobStatus.WARNING, "; ".join(warned), space and warned == ["disk full"]
+            return JobStatus.WARNING, "; ".join(warned), warned == ours
         return JobStatus.COMPLETED, "", False
 
     def remove(self, job: DownloadJob) -> None:
@@ -271,6 +277,10 @@ class NzbgetClient:
                     dest = f"{dest.rstrip('/')}/{name}"
             found.append(ClientCategory(name, dest))
         return found
+
+    def inter_dir(self) -> str:
+        config = self._config()
+        return config.get("InterDir", "").replace("${MainDir}", config.get("MainDir", "")).strip()
 
     def keep_history_days(self) -> int:
         return self._keep_history_days(self._config())

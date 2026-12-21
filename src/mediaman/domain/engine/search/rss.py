@@ -99,33 +99,38 @@ class _Feed(Protocol):
 # === The cursor ===
 
 
+#: The most posts a cursor keeps by id; the ones dated soonest are kept.
+MAX_KEPT_POSTS = 1000
+
+
 @dataclass(frozen=True)
 class _Cursor:
-    """The newest post seen on a feed, and which posts of that very moment were seen."""
+    """The newest post seen on a feed, and the posts seen dated at that moment or later, by id."""
 
     at: datetime
-    guids: frozenset[str]
+    posts: Mapping[str, datetime]
 
     def covers(self, item: NewznabItem) -> bool:
         if item.pubdate is None:
             return False
         # A post dated after the cursor is one that was dated in the future when it was read.
-        return item.pubdate < self.at or item.guid in self.guids
+        return item.pubdate < self.at or item.guid in self.posts
 
 
 def _advance(cursor: _Cursor | None, items: list[NewznabItem], now: datetime) -> _Cursor | None:
     """The cursor moved forward over *items*; a post dated in the future counts as now, and its
-    guid is kept, so it is not read again before its date comes."""
+    id is kept until its date has passed, so it is not read again before then."""
     dates = [i.pubdate for i in items if i.pubdate is not None]
     if not dates:
         return cursor
     newest = min(max(dates), now)
     if cursor is not None and newest < cursor.at:
         return cursor
-    seen = frozenset(i.guid for i in items if i.pubdate is not None and i.pubdate >= newest)
-    if cursor is not None and newest == cursor.at:
-        seen |= cursor.guids
-    return _Cursor(newest, seen)
+    seen = {i.guid: i.pubdate for i in items if i.pubdate is not None and i.pubdate >= newest}
+    if cursor is not None:
+        seen |= {g: d for g, d in cursor.posts.items() if d >= newest}
+    kept = sorted(seen.items(), key=lambda kv: (kv[1], kv[0]))[:MAX_KEPT_POSTS]
+    return _Cursor(newest, dict(kept))
 
 
 def _cursor_key(indexer_id: int) -> str:
@@ -141,14 +146,20 @@ def _load_cursor(conn: sqlite3.Connection, indexer_id: int) -> _Cursor | None:
     try:
         stored = json.loads(row["value"])
         at = parse_iso_utc(stored["at"])
-        return _Cursor(at, frozenset(stored["guids"])) if at is not None else None
-    except (ValueError, KeyError, TypeError):
+        if at is None:
+            return None
+        posts = (
+            stored["posts"] if "posts" in stored else dict.fromkeys(stored["guids"], at.isoformat())
+        )
+        return _Cursor(at, {g: parse_iso_utc(d) or at for g, d in posts.items()})
+    except (ValueError, KeyError, TypeError, AttributeError):
         logger.warning("the stored RSS cursor of indexer %s cannot be read", indexer_id)
         return None
 
 
 def _save_cursor(conn: sqlite3.Connection, indexer_id: int, cursor: _Cursor) -> None:
-    value = json.dumps({"at": cursor.at.isoformat(), "guids": sorted(cursor.guids)})
+    posts = {g: d.isoformat() for g, d in sorted(cursor.posts.items())}
+    value = json.dumps({"at": cursor.at.isoformat(), "posts": posts})
     with state.own_transaction(conn):
         conn.execute(
             "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
