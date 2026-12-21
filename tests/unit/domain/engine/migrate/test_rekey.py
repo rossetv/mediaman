@@ -53,11 +53,13 @@ def _swap(conn, key, service, arr_id, *, episode_id=None, episode_ids="", old_fi
     conn.commit()
 
 
-def _unmonitor(conn, audit_id, media_type, *, radarr_id=None, sonarr_id=None, season=None):
+def _unmonitor(
+    conn, audit_id, media_type, *, radarr_id=None, sonarr_id=None, season=None, tmdb_id=None
+):
     conn.execute(
-        "INSERT INTO deleted_media (audit_id, media_type, season_number, title)"
-        " VALUES (?, ?, ?, 'x')",
-        (audit_id, media_type, season),
+        "INSERT INTO deleted_media (audit_id, media_type, season_number, tmdb_id, title)"
+        " VALUES (?, ?, ?, ?, 'x')",
+        (audit_id, media_type, season, tmdb_id),
     )
     conn.execute(
         "INSERT INTO pending_unmonitors (audit_id, radarr_id, sonarr_id) VALUES (?, ?, ?)",
@@ -141,3 +143,22 @@ def test_a_deletion_the_arr_was_never_told_of_is_evicted_in_the_engine_and_kept(
     assert done.evicted == 2
     assert rekey(conn, now=NOW).evicted == 0
     assert conn.execute("SELECT COUNT(*) FROM pending_unmonitors").fetchone()[0] == 2
+
+
+def test_a_run_after_one_that_finished_changes_nothing_even_where_it_would_refuse(conn, ids):
+    films, *_ = ids
+    _unmonitor(conn, 1, "movie", radarr_id=films[0])
+    rekey(conn, now=NOW)
+    conn.execute("UPDATE engine_movies SET evicted_at = NULL, monitored = 1")
+    conn.commit()
+    _swap(conn, "rk-1", "radarr", films[0], step="downloading")
+    assert rekey(conn, now=NOW).already_done
+    assert not store.is_evicted(conn, movie_id=films[1])
+    assert conn.execute("SELECT arr_id FROM title_swaps").fetchone()[0] == films[0]
+
+
+def test_a_deletion_with_no_arr_id_finds_its_film_by_its_tmdb_id(conn, ids):
+    films, *_ = ids
+    _unmonitor(conn, 1, "movie", tmdb_id=12)
+    rekey(conn, now=NOW)
+    assert store.is_evicted(conn, movie_id=films[1])
