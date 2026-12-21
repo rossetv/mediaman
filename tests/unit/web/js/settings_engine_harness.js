@@ -70,7 +70,8 @@ async function page(answers) {
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings', 'engine_media.js'), 'utf8'), ctx);
   const within = (root, words) => root.querySelectorAll('button').find((b) => b.textContent === words || b.getAttribute('title') === words);
   return {
-    doc, calls, said, reauthed, MM: ctx.MM,
+    doc, calls, said, reauthed, MM: ctx.MM, ctx,
+    load: (file) => vm.runInContext(fs.readFileSync(path.join(JS, 'settings', file), 'utf8'), ctx),
     shown: async (view) => { heard.forEach((f) => f({ detail: { group: 'settings', view } })); await settle(); },
     press: async (root, words) => { click(doc, within(root, words)); await settle(); },
   };
@@ -78,8 +79,15 @@ async function page(answers) {
 
 const refused = (error, message) => () => Promise.reject({ error, data: { message } });
 
+// WEBRip and WEBDL of a resolution share a tier, as the server ranks them.
+const RANKS = { 'HDTV-720p': 0, 'WEBRip-1080p': 1, 'WEBDL-1080p': 1, 'Bluray-1080p': 2, 'Bluray-2160p': 3 };
+
 const BASE = {
-  'GET /api/engine/profiles': { profiles: [PROFILE], qualities: { movie: ['DVD', 'Bluray-1080p'], tv: ['HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p'] } },
+  'GET /api/engine/profiles': {
+    profiles: [PROFILE],
+    qualities: { movie: ['DVD', 'Bluray-1080p'], tv: ['HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p'] },
+    quality_ranks: { movie: { DVD: 0, 'Bluray-1080p': 1 }, tv: RANKS },
+  },
   'GET /api/engine/libraries': { libraries: [], plex_available: true },
   'GET /api/engine/roots': { roots: [] },
   'GET /api/engine/path-mappings': { mappings: [] },
@@ -87,7 +95,6 @@ const BASE = {
   'GET /api/engine/naming': { episode: { format: 'f', multi_episode: 'm', specials_folder: 'Specials', example: 'e' }, movie: { format: 'f', example: 'e' } },
 };
 
-const ORDER = ['HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p', 'Bluray-2160p'];
 
 const scenarios = {
   async bodies() {
@@ -106,9 +113,11 @@ const scenarios = {
       nameless: P.profileBody({ ...form, name: ' ' }, true),
       sizes: P.profileBody({ ...form, min_mb_per_min: '40', max_mb_per_min: '10' }, true),
       badSize: P.profileBody({ ...form, max_mb_per_min: '-1' }, true),
-      minAboveMax: P.profileBody({ ...form, min_quality: 'Bluray-1080p', max_quality: 'HDTV-720p' }, true, ORDER),
-      cutoffAbove: P.profileBody({ ...form, cutoff_quality: 'Bluray-2160p' }, true, ORDER),
-      upgradesOff: P.profileBody({ ...form, upgrades_allowed: false, min_quality: 'Bluray-1080p', cutoff_quality: 'HDTV-720p', max_quality: 'Bluray-2160p' }, true, ORDER),
+      minAboveMax: P.profileBody({ ...form, min_quality: 'Bluray-1080p', max_quality: 'HDTV-720p' }, true, RANKS),
+      cutoffAbove: P.profileBody({ ...form, cutoff_quality: 'Bluray-2160p' }, true, RANKS),
+      upgradesOff: P.profileBody({ ...form, upgrades_allowed: false, min_quality: 'Bluray-1080p', cutoff_quality: 'HDTV-720p', max_quality: 'Bluray-2160p' }, true, RANKS),
+      sameTier: P.profileBody({ ...form, min_quality: 'WEBRip-1080p', cutoff_quality: 'WEBDL-1080p', max_quality: 'WEBDL-1080p' }, true, RANKS),
+      oneTier: P.profileBody({ ...form, min_quality: 'WEBDL-1080p', cutoff_quality: 'WEBRip-1080p', max_quality: 'WEBRip-1080p' }, true, RANKS),
       animeLib: P.libraryBody({ kind: 'anime', profile_id: '1', root_folder_id: '5', series_type_default: 'anime', monitor_new: 'future' }, profiles, roots),
       misfit: P.libraryBody({ kind: 'movie', profile_id: '1', root_folder_id: '5', series_type_default: 'anime', monitor_new: 'future' }, profiles, roots),
       acceptSource: M.acceptBody(EPISODE),
@@ -129,6 +138,55 @@ const scenarios = {
       rows: p.doc.querySelectorAll('#engm-profile-list .tv-li').length,
       said: li.querySelector('.tv-sure .tv-err').textContent,
     };
+  },
+  async twoAsks() {
+    const second = { ...PROFILE, id: 2, name: 'Other' };
+    const p = await page({ ...BASE, 'GET /api/engine/profiles': { ...BASE['GET /api/engine/profiles'], profiles: [PROFILE, second] },
+      'GET /api/engine/roots': { roots: [{ id: 5, kind: 'tv', path: '/data/tv', exists: true }, { id: 6, kind: 'movie', path: '/data/film', exists: true }] },
+      'GET /api/engine/numbering-review': { episodes: [] } });
+    await p.shown('settings/profiles');
+    await p.shown('settings/media');
+    const out = {};
+    for (const [key, sel, words] of [['profiles', '#engm-profile-list .tv-li', 'Delete'], ['roots', '#engm-root-list .tv-li', 'Remove']]) {
+      const [a, b] = p.doc.querySelectorAll(sel);
+      await p.press(a, words);
+      await p.press(b, words);
+      out[key] = { all: p.doc.querySelectorAll('.tv-sure').length, inSecond: b.querySelectorAll('.tv-sure').length };
+      await p.press(b, 'Cancel');
+    }
+    return out;
+  },
+  async librariesDown() {
+    const p = await page({ ...BASE, 'GET /api/engine/libraries': () => Promise.reject({ error: 'x' }) });
+    await p.shown('settings/profiles');
+    return p.doc.querySelector('#engm-library-list').querySelectorAll('button').map((b) => b.textContent);
+  },
+  async library() {
+    const lib = (title) => ({ plex_library_id: '1', title, type: 'show', settings: { kind: 'tv', profile_id: 1, root_folder_id: 5, monitor_new: 'future' } });
+    const p = await page({ ...BASE, 'GET /api/engine/libraries': { libraries: [lib('TV'), lib('Kids shows')], plex_available: true },
+      'GET /api/engine/roots': { roots: [{ id: 5, kind: 'tv', path: '/data/tv', exists: true }] } });
+    await p.shown('settings/profiles');
+    return p.doc.querySelectorAll('#engm-library-list .engm-sum').map((e) => e.textContent);
+  },
+  async refusedStart() {
+    const p = await page({ 'POST /api/engine/test-run': (() => {
+      let n = 0;
+      return () => (n++ ? Promise.reject({ status: 422, error: 'not_ready', data: { error: 'not_ready', message: 'No download client is on.' } })
+        : Promise.resolve({ run: { run_id: 'a', running: false, steps: [{ name: 'Find a release', state: 'ok', text: '' }] } }));
+    })() });
+    p.doc.body.appendChild(build(p.doc, ['form', { id: 'engine-test-form' },
+      ['input', { id: 'engine-test-title' }], ['div', { 'data-eng-seg': 'kind' }, ['button', { class: 'eng-seg-b', 'data-value': 'tv', 'aria-checked': 'true' }]],
+      ['div', { 'data-eng-seg': 'days' }, ['button', { class: 'eng-seg-b', 'data-value': '7', 'aria-checked': 'true' }]],
+      ['button', { id: 'btn-engine-prev' }], ['button', { id: 'btn-engine-next' }],
+      ['button', { id: 'btn-engine-test' }, 'Run test'], ['div', { id: 'engine-test-why' }], ['ol', { id: 'engine-test-steps', hidden: '' }]]));
+    p.load('engine_test.js');
+    const input = p.doc.getElementById('engine-test-title');
+    input.value = 'Example Show';
+    const steps = p.doc.getElementById('engine-test-steps');
+    await p.press(p.doc, 'Run test');
+    const before = steps.children.length;
+    await p.press(p.doc, 'Run test');
+    return { before, after: steps.children.length, hidden: steps.hidden, said: p.doc.getElementById('engine-test-why').textContent };
   },
   async removeMapping() {
     const mapping = { id: 3, client_id: 1, remote_prefix: '/dl', local_prefix: '/data/dl' };
@@ -160,6 +218,25 @@ const scenarios = {
       posted: p.calls.filter((c) => c[0] === 'POST'),
       left: p.doc.querySelector('#engm-review-list').textContent,
     };
+  },
+  async reviewReasons() {
+    const named = { ...EPISODE, reason: 'The source numbers this filed episode S01E03.' };
+    const silent = { ...EPISODE, episode_id: 8, reason: 'The sources number this episode differently.' };
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [named, silent] } });
+    await p.shown('settings/media');
+    return p.doc.querySelectorAll('#engm-review-list .tv-li').map((li) => li.querySelectorAll('.engm-sum').map((e) => e.textContent));
+  },
+  async mappingWords() {
+    const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [] },
+      'GET /api/engine/path-mappings': { mappings: [{ id: 3, client_id: 1, remote_prefix: '/dl', local_prefix: '/data/dl' }] },
+      'DELETE /api/engine/path-mappings/3': { ok: true } });
+    const seen = [];
+    p.MM.reauth.run = (fn, words) => { seen.push(words); return fn(); };
+    await p.shown('settings/media');
+    const li = p.doc.querySelector('#engm-mapping-list .tv-li');
+    await p.press(li, 'Remove');
+    await p.press(li, 'Remove mapping');
+    return { seen, icon: li.querySelector('.tv-ico svg').getAttribute('class') };
   },
   async keep() {
     const p = await page({ ...BASE, 'GET /api/engine/numbering-review': { episodes: [EPISODE] }, 'POST /api/engine/numbering-review/7/accept': { ok: true } });

@@ -39,20 +39,26 @@ def _roots_outside(conn: sqlite3.Connection, delete_roots: list[str]) -> list[st
     paths = [r["path"] for r in list_root_folders(conn)]
     if not paths:
         return []
+    fix = "(MEDIAMAN_DELETE_ROOTS in your container settings)"
     if not delete_roots:
         return [
-            "MEDIAMAN_DELETE_ROOTS is not set, so the engine cannot remove the old file when"
-            " it upgrades one and upgrades will stall. Set it to the folders that hold your"
-            " library."
+            "mediaman has no folders it may delete from, so the engine cannot remove the old"
+            " file when it upgrades one and upgrades will stall. Add the folders that hold"
+            f" your library to the folders mediaman may delete from {fix}."
         ]
     # A file in the root must be deletable, and the check refuses a delete root itself, so a
     # child of the root is what is asked about.
+    outside = [
+        p for p in paths if not path_within_delete_roots(os.path.join(p, "file"), delete_roots)
+    ]
+    if not outside:
+        return []
+    one = len(outside) == 1
     return [
-        f"The root folder {path} is not inside MEDIAMAN_DELETE_ROOTS, so the engine cannot"
-        " remove the old file when it upgrades one there and those upgrades will stall."
-        " Add it to MEDIAMAN_DELETE_ROOTS."
-        for path in paths
-        if not path_within_delete_roots(os.path.join(path, "file"), delete_roots)
+        f"mediaman may not delete from the root folder{'' if one else 's'} {', '.join(outside)},"
+        " so the engine cannot remove the old file when it upgrades one there and those"
+        f" upgrades will stall. Add {'it' if one else 'them'} to the folders mediaman may delete"
+        f" from {fix}."
     ]
 
 

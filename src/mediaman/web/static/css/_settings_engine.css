@@ -80,6 +80,7 @@
   animation: tv-come var(--dur) var(--ease-out);
 }
 .setg-pg .eng-sure > div { display: flex; gap: 8px; margin-top: 10px; }
+.setg-pg .eng-keep { white-space: nowrap; }
 .setg-pg .eng-err { margin-top: 8px; font-size: 13px; line-height: 1.45; color: var(--danger-text); }
 .setg-pg .eng-err:empty { display: none; }
 

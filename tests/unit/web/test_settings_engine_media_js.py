@@ -67,6 +67,11 @@ def test_qualities_out_of_order_are_refused_in_words_before_anything_is_sent(bod
     assert bodies["cutoffAbove"]["field"] == "cutoff_quality"
 
 
+def test_two_qualities_of_one_tier_are_level_not_out_of_order(bodies) -> None:
+    assert "body" in bodies["sameTier"]
+    assert "body" in bodies["oneTier"]
+
+
 def test_with_upgrades_off_upgrade_until_follows_the_maximum_and_is_never_in_the_way(
     bodies,
 ) -> None:
@@ -141,3 +146,40 @@ def test_removing_a_path_mapping_goes_through_the_password_check() -> None:
 def test_backing_out_of_the_password_check_keeps_the_mapping_and_says_nothing() -> None:
     got = _run("removeMappingCancelled")
     assert got == {"deleted": False, "rows": 1, "said": ""}
+
+
+def test_asking_to_delete_a_second_row_closes_the_first_ask() -> None:
+    got = _run("twoAsks")
+    assert got["profiles"] == {"all": 1, "inSecond": 1}
+    assert got["roots"] == {"all": 1, "inSecond": 1}
+
+
+def test_libraries_that_could_not_load_offer_try_again() -> None:
+    assert "Try again" in _run("librariesDown")
+
+
+def test_a_library_named_for_its_kind_does_not_say_the_kind_again() -> None:
+    named, other = _run("library")
+    assert named == "HD for TV · /data/tv · new episodes only"
+    assert other == "TV · HD for TV · /data/tv · new episodes only"
+
+
+def test_a_review_reason_that_names_the_sources_number_is_the_only_place_it_is_said() -> None:
+    named, silent = _run("reviewReasons")
+    assert named == ["S01E02 · Pilot", "The source numbers this filed episode S01E03."]
+    assert silent[1] == "The source numbers it S01E03"
+
+
+def test_a_refused_start_clears_the_steps_of_the_run_before() -> None:
+    got = _run("refusedStart")
+    assert got["before"] == 1
+    assert got["after"] == 0 and got["hidden"] is True
+    assert got["said"] == "No download client is on."
+
+
+def test_changing_a_path_mapping_asks_for_the_password_in_its_own_words() -> None:
+    got = _run("mappingWords")
+    assert got["seen"] == [
+        {"descText": "Confirm your password to change where downloads are found."}
+    ]
+    assert "hard-drive" in got["icon"]

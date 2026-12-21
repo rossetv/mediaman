@@ -116,16 +116,19 @@ class TestLogin:
         c.broken["remove"] = DownloadNoAnswerError("timed out")
         results = run(c, {})
         problems = texts(results, Level.PROBLEM)
-        assert "Could not check" in problems and "timed out" in problems
+        assert "Could not check" in problems and "timed out" not in problems
         assert "cannot delete" not in problems
 
     def test_a_login_that_gets_in_nowhere_is_one_problem_not_three(self):
         c = StubNzbget()
-        down = DownloadClientError("connection refused")
-        c.broken.update(version=down, history=down, remove=down)
-        results = run(c, {})
-        problems = [r for r in results if r.level is Level.PROBLEM]
-        assert len(problems) == 1 and "connection refused" in problems[0].text
+        down = DownloadClientError(
+            "NZBGet call 'version' failed: HTTP 0 from nzb.test/jsonrpc: refused by SSRF guard"
+        )
+        c.broken.update(version=down, history=down, remove=down, categories=down, keep_history=down)
+        results = run(c, {"mm-tv": "/library/tv"})
+        assert len(results) == 1 and results[0].level is Level.PROBLEM
+        assert "reach NZBGet" in results[0].text
+        assert not any(w in results[0].text for w in ("HTTP", "SSRF", "jsonrpc", "call '"))
 
     def test_the_probes_never_add_a_download_and_only_ask_to_delete_an_unused_id(self):
         c = StubNzbget()

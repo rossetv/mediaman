@@ -83,13 +83,17 @@ def _quality_names(kind: Literal["movie", "tv"]) -> list[str]:
     return [x.name for tier in q.ladder(kind) for x in tier if x != q.UNKNOWN]
 
 
-def _rank_for(kind: Literal["movie", "tv"]) -> config_store.Rank:
+def _places(kind: Literal["movie", "tv"]) -> dict[str, int]:
+    """Each quality's tier on the ladder; qualities of one tier rank level."""
     from mediaman.domain.engine.release import quality as q
 
-    places = {
+    return {
         x.name: place for place, tier in enumerate(q.ladder(kind)) for x in tier if x != q.UNKNOWN
     }
-    return places.get
+
+
+def _rank_for(kind: Literal["movie", "tv"]) -> config_store.Rank:
+    return _places(kind).get
 
 
 _PROFILE_FLAGS = (
@@ -113,6 +117,7 @@ def list_profiles() -> JSONResponse:
         {
             "profiles": [_profile_out(p) for p in config_store.list_profiles(get_db())],
             "qualities": {kind: _quality_names(kind) for kind in ("movie", "tv")},
+            "quality_ranks": {kind: _places(kind) for kind in ("movie", "tv")},
         }
     )
 

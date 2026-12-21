@@ -48,14 +48,15 @@
   }
 
   // A profile's body from the form's values, or { error, field } in words for the person.
-  // *order* is the kind's qualities, worst first. A new profile leaves out what has no value;
+  // *ranks* maps each of the kind's qualities to its tier, as the server ranks them; two
+  // qualities in one tier (WEBRip and WEBDL of a resolution) are level. A new profile leaves out what has no value;
   // an edit sends it as null to clear it, and never sends the kind, which a profile keeps.
-  function profileBody(v, isNew, order) {
+  function profileBody(v, isNew, ranks) {
     var name = String(v.name || '').trim();
     if (!name) return { error: 'Give the profile a name.', field: 'name' };
     // With upgrades off the ceiling means nothing, so it follows the maximum and is never in the way.
     var cutoffQuality = v.upgrades_allowed ? v.cutoff_quality : v.max_quality;
-    var at = function (q) { return (order || []).indexOf(q); };
+    var at = function (q) { return (ranks || {})[q]; };
     if (at(v.min_quality) > at(v.max_quality)) {
       return { error: 'The minimum quality is above the maximum.', field: 'min_quality' };
     }
@@ -306,10 +307,18 @@
     return p;
   }
 
+  // Only one row asks at a time; one whose delete is under way is left to finish.
+  function closeOtherAsks(li) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tv-sure'), function (other) {
+      if (other.parentNode !== li && !other.querySelector('.btn--danger[aria-disabled="true"]')) other.remove();
+    });
+  }
+
   // Asks under a row before it is deleted; a refusal is said in its place.
   function ask(li, opener, words, yesLabel, run) {
     var shown = li.querySelector('.tv-sure');
     if (shown) { shown.querySelector('.btn--ghost').focus(); return; }
+    closeOtherAsks(li);
     var sure = el('div', 'tv-sure', null, { role: 'alertdialog', 'aria-label': words });
     var yes = button(yesLabel, 'danger', go);
     var no = button('Cancel', 'ghost', cancel);
@@ -337,7 +346,7 @@
 
   /* ── the section ── */
 
-  var state = { profiles: [], qualities: { movie: [], tv: [] }, libraries: [], roots: [], plex: true };
+  var state = { profiles: [], qualities: { movie: [], tv: [] }, ranks: { movie: {}, tv: {} }, libraries: [], roots: [], plex: true };
   var profileWrap, libraryWrap, addBtn, fold;
 
   function options(kind) { return state.qualities[kind].map(function (q) { return [q, q]; }); }
@@ -410,7 +419,7 @@
         max_quality: max.value, upgrades_allowed: upgrades.on(), dolby_vision_allowed: dv.on(),
         preferred_language: language.value, refused_terms: terms.terms(),
         min_mb_per_min: low.value, max_mb_per_min: high.value,
-      }, isNew, state.qualities[kind.value]);
+      }, isNew, state.ranks[kind.value]);
       if (made.error) {
         status.textContent = made.error;
         fields[made.field].setAttribute('aria-invalid', 'true');
@@ -623,12 +632,15 @@
     if (!s) return 'Not set up yet.';
     var profile = byId(state.profiles, s.profile_id);
     var root = byId(state.roots, s.root_folder_id);
+    var kindWord = KIND_WORDS[s.kind] || s.kind;
+    // A library named for its kind already says it.
+    var named = (lib.title || '').toLowerCase().indexOf(s.kind === 'movie' ? 'movie' : s.kind) !== -1;
     return [
-      KIND_WORDS[s.kind] || s.kind,
+      named ? null : kindWord,
       profile ? profile.name : 'no profile',
       root ? root.path : 'no folder',
       monitorWords(s.kind, s.monitor_new),
-    ].join(' · ');
+    ].filter(Boolean).join(' · ');
   }
 
   function libraryRow(lib) {
@@ -688,6 +700,7 @@
     ]).then(function (got) {
       state.profiles = got[0].profiles;
       state.qualities = got[0].qualities;
+      state.ranks = got[0].quality_ranks;
       state.libraries = got[1].libraries;
       state.plex = got[1].plex_available;
       state.roots = got[2].roots;
@@ -696,7 +709,7 @@
       drawLibraries();
     }, function () {
       profileWrap.replaceChildren(MM.settings.rows.note('Couldn’t load the profiles.', 'err', load));
-      libraryWrap.replaceChildren(MM.settings.rows.note('Couldn’t load the libraries.', 'err'));
+      libraryWrap.replaceChildren(MM.settings.rows.note('Couldn’t load the libraries.', 'err', load));
     });
   }
 

@@ -72,6 +72,8 @@ def test_a_profile_is_added_listed_and_changed(api):
     assert [p["name"] for p in listed["profiles"]] == ["HD", "Other"]
     assert "WEBDL-1080p" in listed["qualities"]["tv"]
     assert "Unknown" not in listed["qualities"]["tv"]
+    ranks = listed["quality_ranks"]["tv"]
+    assert ranks["WEBRip-1080p"] == ranks["WEBDL-1080p"] < ranks["Bluray-1080p"]
 
 
 def test_a_size_limit_can_be_cleared_with_null(api):

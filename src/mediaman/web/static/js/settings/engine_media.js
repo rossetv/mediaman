@@ -25,6 +25,9 @@
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
 
+  // What the password sheet says when a change to the path mappings asks for it.
+  var REAUTH_WORDS = { descText: 'Confirm your password to change where downloads are found.' };
+
   function sxe(season, episode) { return 'S' + pad(season) + 'E' + pad(episode); }
 
   // The server's reasons are lower-case phrases; on the page they stand as sentences.
@@ -127,6 +130,10 @@
   function ask(li, opener, words, yesLabel, run) {
     var shown = li.querySelector('.tv-sure');
     if (shown) { shown.querySelector('.btn--ghost').focus(); return; }
+    // Only one row asks at a time; one whose removal is under way is left to finish.
+    Array.prototype.forEach.call(document.querySelectorAll('.tv-sure'), function (other) {
+      if (other.parentNode !== li && !other.querySelector('.btn--danger[aria-disabled="true"]')) other.remove();
+    });
     var sure = el('div', 'tv-sure', null, { role: 'alertdialog', 'aria-label': words });
     var yes = button(yesLabel, 'danger', go);
     var no = button('Cancel', 'ghost', cancel);
@@ -315,7 +322,7 @@
       // Adding one moves where finished downloads are read from, so it needs a recent password check.
       MM.reauth.run(function () {
         return MM.api.post('/api/engine/path-mappings', { client_id: Number(client.value), remote_prefix: r, local_prefix: l });
-      }).then(function (got) {
+      }, REAUTH_WORDS).then(function (got) {
         setBusy(save, '');
         state.mappings.push(got.mapping);
         drawMappings();
@@ -344,7 +351,7 @@
       ask(li, del, 'Remove this mapping? Downloads at ' + m.remote_prefix + ' are looked for there again.', 'Remove mapping', function () {
         return MM.reauth.run(function () {
           return MM.api.delete('/api/engine/path-mappings/' + m.id);
-        }).catch(function (err) {
+        }, REAUTH_WORDS).catch(function (err) {
           if (err.error !== 'not_found') throw err;
         }).then(function () {
           state.mappings = state.mappings.filter(function (x) { return x.id !== m.id; });
@@ -357,7 +364,7 @@
       });
     });
     del.setAttribute('aria-label', 'Remove the mapping of ' + m.remote_prefix);
-    li.appendChild(el('div', 'tv-in', [el('span', 'tv-ico', MM.dom.icon('i-link-slash')), txt, el('div', 'tv-acts', del)]));
+    li.appendChild(el('div', 'tv-in', [el('span', 'tv-ico', MM.dom.icon('i-hard-drive')), txt, el('div', 'tv-acts', del)]));
     return li;
   }
 
@@ -403,8 +410,11 @@
     var li = el('li', 'tv-li');
     var where = sxe(ep.season_number, ep.episode_number) + (ep.title ? ' · ' + ep.title : '');
     var bits = [el('div', 'engm-title', el('span', 'tv-lbl', ep.series_title || 'A series')), el('div', 'engm-sum', where)];
-    if (sourceDiffers(ep)) bits.push(el('div', 'engm-sum', 'The source numbers it ' + sxe(ep.source_season, ep.source_episode)));
-    bits.push(el('div', 'engm-sum engm-reason', sentence(ep.reason)));
+    var reason = sentence(ep.reason);
+    var theirs = sxe(ep.source_season, ep.source_episode);
+    // Said once: a reason that names the source's number already tells it.
+    if (sourceDiffers(ep) && reason.indexOf(theirs) === -1) bits.push(el('div', 'engm-sum', 'The source numbers it ' + theirs));
+    bits.push(el('div', 'engm-sum engm-reason', reason));
     var status = el('p', 'tv-err');
     status.setAttribute('role', 'alert');
     var name = (ep.series_title || 'this series') + ' ' + sxe(ep.season_number, ep.episode_number);

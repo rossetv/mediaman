@@ -148,6 +148,10 @@
       go.textContent = 'Run test';
       var data = err && err.data;
       if (err && err.status === 409 && data && data.run) { follow(data.run); return; }
+      // A refused start leaves no run to show; the last run's steps would sit under the refusal.
+      var steps = byId('engine-test-steps');
+      steps.hidden = true;
+      steps.replaceChildren();
       if (err && err.status === 422 && !(data && data.error === 'not_ready')) {
         why.textContent = 'Type a title of at most 200 letters, on one line.';
         return;

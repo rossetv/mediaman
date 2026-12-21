@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import logging
 import os
 import re
 import shutil
@@ -37,6 +38,8 @@ _NO_SUCH_JOB = DownloadJob(
     remaining_bytes=0,
     in_history=True,
 )
+
+logger = logging.getLogger(__name__)
 
 _PROBE_PREFIX = ".mediaman-check-"
 #: What tempfile makes of the prefix: eight random characters.
@@ -69,11 +72,14 @@ def check_nzbget(
     mediaman sees them, that its finished downloads are imported into; each is checked. *mappings* are the (remote, local)
     path prefixes that turn a path NZBGet reports into one mediaman can open.
     """
-    results = _check_login(client)
+    results, reachable = _check_login(client)
+    if not reachable:
+        return results
     try:
         found = {c.name: c.dest_dir for c in client.categories()}
     except DownloadClientError as exc:
-        results.append(_problem(f"Could not read NZBGet's categories: {exc}"))
+        logger.info("could not read the categories of NZBGet: %s", exc)
+        results.append(_problem("Could not read NZBGet's categories."))
         found = None
     results.append(_check_history_kept(client))
     if found is None:
@@ -101,8 +107,9 @@ def _problem(text: str) -> CheckResult:
     return CheckResult(Level.PROBLEM, text)
 
 
-def _check_login(client: NzbgetClient) -> list[CheckResult]:
-    """Test each right with a call that changes nothing.
+def _check_login(client: NzbgetClient) -> tuple[list[CheckResult], bool]:
+    """Test each right with a call that changes nothing; False when nothing got through,
+    so there is no use asking for more.
 
     Every NZBGet login that gets in may append, and the add-only login may do nothing
     else, so append is proven by any call being let through. Reading the history and
@@ -132,21 +139,21 @@ def _check_login(client: NzbgetClient) -> list[CheckResult]:
         delete_ok = False
 
     if version_error and not (read_ok or delete_ok):
+        logger.info("could not use NZBGet: %s", version_error)
         return [
             _problem(
-                "mediaman could not use NZBGet with this login. Check the address, the user "
-                f"name and the password, and use a login that is not add-only: {version_error}"
+                "mediaman could not reach NZBGet with this address and login. Check the "
+                "address, the user name and the password, and use a login that is not add-only."
             )
-        ]
+        ], False
     results = [CheckResult(Level.OK, "The NZBGet login can add downloads.")]
     for allowed, right, text in (
         (read_ok, "read the history", "mediaman needs this to see what finished"),
         (delete_ok, "delete from the history", "mediaman needs this to clear finished jobs"),
     ):
         if allowed is None:
-            results.append(
-                _problem(f"Could not check whether the NZBGet login can {right}: {delete_error}")
-            )
+            logger.info("could not check whether the NZBGet login can %s: %s", right, delete_error)
+            results.append(_problem(f"Could not check whether the NZBGet login can {right}."))
         elif allowed:
             results.append(CheckResult(Level.OK, f"The NZBGet login can {right}."))
         else:
@@ -156,14 +163,15 @@ def _check_login(client: NzbgetClient) -> list[CheckResult]:
                     "login, not the add-only one."
                 )
             )
-    return results
+    return results, True
 
 
 def _check_history_kept(client: NzbgetClient) -> CheckResult:
     try:
         days = client.keep_history_days()
     except DownloadClientError as exc:
-        return _problem(f"Could not read NZBGet's history setting: {exc}")
+        logger.info("could not read the history setting of NZBGet: %s", exc)
+        return _problem("Could not read NZBGet's history setting.")
     if days > 0:
         return CheckResult(Level.OK, f"NZBGet keeps its history for {days} days.")
     return _problem(

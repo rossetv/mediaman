@@ -42,6 +42,16 @@ def test_a_root_folder_outside_the_delete_roots_is_named(conn, secret_key, media
     assert len(problems) == 1 and str(media / "elsewhere") in problems[0]
 
 
+def test_every_root_folder_outside_the_delete_roots_is_in_one_message(conn, secret_key, media):
+    store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
+    store.add_root_folder(conn, "tv", str(media / "elsewhere"), NOW)
+
+    (problem,) = engine_problems(conn, secret_key, [str(media.parent / "other")])
+
+    assert str(media / "movies") in problem and str(media / "elsewhere") in problem
+    assert problem.count("MEDIAMAN_DELETE_ROOTS") == 1
+
+
 def test_a_root_folder_that_is_itself_a_delete_root_is_fine(conn, secret_key, media):
     store.add_root_folder(conn, "movie", str(media / "movies"), NOW)
     assert engine_problems(conn, secret_key, [str(media / "movies")]) == []
