@@ -322,9 +322,6 @@ class NzbgetClient:
         if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")
 
-    def pause(self, job: DownloadJob) -> None:
-        self._edit_group(job, "GroupPause")
-
     def resume(self, job: DownloadJob) -> None:
         self._edit_group(job, "GroupResume")
 

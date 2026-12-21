@@ -363,30 +363,23 @@ class TestRemove:
             client.remove(self.job(True))
 
 
-class TestPauseResume:
+class TestResume:
     def job(self, in_history=False):
         return DownloadJob("5", None, "n", JobStatus.DOWNLOADING, "tv", 1, 1, in_history)
-
-    def test_pause_holds_the_group_by_its_id(self, client, rpc):
-        rpc.results["editqueue"] = True
-        client.pause(self.job())
-        assert rpc.params("editqueue") == ["GroupPause", 0, "", [5]]
 
     def test_resume_releases_the_group_by_its_id(self, client, rpc):
         rpc.results["editqueue"] = True
         client.resume(self.job())
         assert rpc.params("editqueue") == ["GroupResume", 0, "", [5]]
 
-    @pytest.mark.parametrize("act", ["pause", "resume"])
-    def test_client_saying_no_is_an_error_not_a_silent_success(self, client, rpc, act):
+    def test_client_saying_no_is_an_error_not_a_silent_success(self, client, rpc):
         rpc.results["editqueue"] = False
         with pytest.raises(DownloadNoMatchError):
-            getattr(client, act)(self.job())
+            client.resume(self.job())
 
-    @pytest.mark.parametrize("act", ["pause", "resume"])
-    def test_a_job_in_the_history_is_refused_without_a_call(self, client, rpc, act):
+    def test_a_job_in_the_history_is_refused_without_a_call(self, client, rpc):
         with pytest.raises(DownloadClientError):
-            getattr(client, act)(self.job(in_history=True))
+            client.resume(self.job(in_history=True))
         assert rpc.calls == []
 
 

@@ -88,14 +88,6 @@ class RuntimeParts:
     slots: dict[int, IndexerSlot]
 
 
-_current: RuntimeParts | None = None
-
-
-def current() -> RuntimeParts | None:
-    """The parts of the engine running in this process; None while none runs."""
-    return _current
-
-
 class _Stopped(Exception):
     """A stop came while the start was still going."""
 
@@ -159,7 +151,6 @@ class Runtime:
     def start(self) -> RuntimeParts | None:
         """Build and start the engine for the gate's mode; its parts, or None when it did
         not start (the reason is logged and mediaman runs on without it)."""
-        global _current
         try:
             parts = self._start(engine_mode())
         except _Stopped:
@@ -169,7 +160,7 @@ class Runtime:
             parts = None
         with self._lock:
             if parts is not None and not self._stopping:
-                self.parts = _current = parts
+                self.parts = parts
                 return parts
             stops, self._stops = self._stops, []
         _run_stops(stops)
@@ -362,12 +353,9 @@ class Runtime:
         """Stop every part, the last started first, within *timeout* seconds; True when all
         stopped in time. A part still busy at the deadline is left to end with the process
         (its work resumes at the next start)."""
-        global _current
         with self._lock:
             self._stopping = True
             stops, self._stops = self._stops, []
-            if _current is self.parts:
-                _current = None
         helper = threading.Thread(target=_run_stops, args=(stops,), name="engine-stop", daemon=True)
         helper.start()
         helper.join(timeout)

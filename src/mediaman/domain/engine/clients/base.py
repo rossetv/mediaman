@@ -101,14 +101,9 @@ class DownloadClient(Protocol):
         """
         ...
 
-    def pause(self, job: DownloadJob) -> None:
-        """Hold a queued job so the client stops downloading it. Raises DownloadClientError
-        when the client cannot be reached or does not run the call, and for a job already
-        in its history."""
-        ...
-
     def resume(self, job: DownloadJob) -> None:
-        """Let a held job download again; the same errors as pause()."""
+        """Let a held job download again. Raises DownloadClientError when the client cannot be
+        reached or does not run the call, and for a job already in its history."""
         ...
 
     def version(self) -> str: ...

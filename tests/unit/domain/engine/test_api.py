@@ -185,9 +185,6 @@ class _Client:
     def remove(self, job: DownloadJob) -> None:
         self.jobs.pop(job.tracking_id or "", None)
 
-    def pause(self, job: DownloadJob) -> None:
-        self.change(job.tracking_id or "", status=JobStatus.PAUSED)
-
     def resume(self, job: DownloadJob) -> None:
         self.change(job.tracking_id or "", status=JobStatus.QUEUED)
 

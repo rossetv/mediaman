@@ -208,7 +208,7 @@ def test_a_shadow_engine_searches_and_records_but_sends_imports_writes_and_mails
     assert world.runtime.rss is not None
     world.runtime.rss.poll()
 
-    assert parts is not None and runtime.current() is parts
+    assert parts is not None and world.runtime.parts is parts
     assert (parts.grabber, parts.watcher, parts.workers, parts.client_for()) == (
         None, None, None, None,
     )  # fmt: skip
@@ -273,7 +273,7 @@ def test_a_client_that_keeps_no_history_stops_the_start_and_starts_nothing(
 
     assert world.runtime.start() is None
 
-    assert runtime.current() is None
+    assert world.runtime.parts is None
     assert set(threading.enumerate()) <= before
     assert world.client.calls == ["keep_history_days"]
     assert "KeepHistory is 0" in caplog.text
@@ -294,7 +294,7 @@ def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothi
     world.client.release.set()
     starting.join(WAIT)
 
-    assert result == [None] and runtime.current() is None
+    assert result == [None] and world.runtime.parts is None
     assert set(threading.enumerate()) <= before
     assert world.client.calls == ["keep_history_days"]
 
@@ -311,7 +311,6 @@ def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
     assert world.runtime.stop(0.2) is False
 
     assert time.monotonic() - began < 2
-    assert runtime.current() is None
     stuck.set()
 
 
