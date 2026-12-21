@@ -9,14 +9,19 @@ A series' numbering_source says whose numbers it keeps:
 - ``frozen``: the numbering copied at migration. No source renumbers a stored episode;
   a source episode is tied to a stored one by tvdb episode id, else tmdb episode id,
   else air date and title. One that matches none is added only when it plainly follows
-  the stored episodes (see _follows); any other is handed back, never added.
+  the stored episodes (see _follows); any other is handed back, never added. A regular
+  one is added flagged unless TVmaze has an episode at its number that aired within a
+  day of it.
 
 Two sources dispute an episode when one has nothing at its number, when their air
 dates are more than a day apart, or when its title is one the other source gives a
-different episode (two episodes swapped on one day). A disputed episode's item carries
-``disputed: True``. refresh_episodes flags it for
-review, and the wanted list skips a flagged episode, so nothing is grabbed for it until
-a person accepts its numbering or a later refresh finds the sources agree.
+different episode (two episodes swapped on one day). An item's ``disputed`` is True
+for a disputed episode, False for one TVmaze agrees with, and None when TVmaze was not
+consulted or does not list the series; ``dispute`` then says why, with what each
+source has. refresh_episodes flags a disputed episode for review, and the wanted list
+skips a flagged episode, so nothing is grabbed for it until a person accepts its
+numbering or a later refresh finds the sources agree. A refresh that could not cross-check
+leaves every flag as it is.
 
 XEM entries are numbered as TVDB numbers them (season_number, episode_number,
 absolute_number) with the scene numbers in the scene fields. TVDB and TMDB numbers are
@@ -27,6 +32,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -49,7 +55,9 @@ Place = tuple[int, int]
 class RefreshPlan:
     """episodes is what refresh_episodes takes. unmatched holds the source episodes left
     out: a frozen series' ones that could be neither tied to a stored episode nor added,
-    and the regular episodes an admin-picked group does not place."""
+    the regular episodes an admin-picked group does not place, and the specials it leaves
+    out at a number it gives another special. The group's left-out episodes are also in
+    episodes, marked ``unplaced``, so the store keeps their rows for review."""
 
     episodes: tuple[dict[str, Any], ...]
     disputes: tuple[Dispute, ...]
@@ -78,37 +86,55 @@ def plan_refresh(
     group is the episode group a ``tmdb_group:<id>`` source names, and is needed then;
     tvmaze is TVmaze's seasons. absolute_group is TMDB's absolute episode group, if the
     series has one; stored is the series' current episode rows, used only for a frozen
-    series. Absolute numbers are given to anime only, from the most trusted source that
-    has one: XEM, then TMDB's absolute group, then a running count when TVmaze agrees
-    with the whole season structure. An episode with neither a tmdb nor a tvdb id cannot
-    be matched on a later refresh and is left out.
+    series. Absolute numbers are given to anime only, all from one source, the most
+    trusted that has any: XEM, then TMDB's absolute group, then a running count when
+    TVmaze agrees with the whole season structure. A number the result gives two
+    episodes is given to neither, and both are disputed. An episode with neither a tmdb
+    nor a tvdb id cannot be matched on a later refresh and is left out.
     """
     check_numbering_source(numbering_source)
+    # A TVmaze with no regular episode has nothing to compare: the series is not listed.
+    listing = tvmaze if tvmaze is not None and _episodes(tvmaze, regular=True) else None
+    scene = {_place(x): x for x in xem if x.season_number > 0}
+    anime = series_type == "anime"
     if numbering_source == "frozen":
-        return _plan_frozen(tmdb, stored)
+        return _plan_frozen(
+            tmdb, stored, listing, scene if anime else None, absolute_group if anime else None
+        )
     episodes = _episodes(tmdb.seasons)
     unplaced: list[EpisodeInfo] = []
     if numbering_source != "tmdb":
         if group is None or numbering_source != f"tmdb_group:{group.id}":
             raise ValueError(f"{numbering_source} needs that episode group's order")
         episodes, unplaced = _in_group_order(episodes, group)
-    disputes = cross_check(episodes, tvmaze) if tvmaze is not None else []
-    disputed = {(d.season_number, d.episode_number) for d in disputes}
+    disputes = cross_check(episodes, listing) if listing is not None else []
+    disputed = {(d.season_number, d.episode_number): d for d in reversed(disputes)}
 
     def trusted(place: Place) -> bool:
-        return tvmaze is not None and place not in disputed
+        return listing is not None and place not in disputed
 
-    scene = {_place(x): x for x in xem if x.season_number > 0}
     absolute: dict[Place, int] = {}
-    if series_type == "anime":
+    if anime:
         absolute = _absolute_numbers(
-            episodes, scene, absolute_group, trusted, running=tvmaze is not None and not disputes
+            episodes, scene, absolute_group, trusted, running=listing is not None and not disputes
         )
+        given = Counter(absolute.values())
+        for ep in episodes:
+            place = _place(ep)
+            if place in absolute and given[absolute[place]] > 1:
+                clash = Dispute(
+                    *place,
+                    reason=f"absolute number {absolute.pop(place)} would be given to two episodes",
+                    tmdb=_describe(ep),
+                )
+                disputes.append(clash)
+                disputed.setdefault(place, clash)
     items = []
     for ep in episodes:
         if ep.tmdb_episode_id is None and ep.tvdb_episode_id is None:
             continue
         place = _place(ep)
+        dispute = disputed.get(place)
         item: dict[str, Any] = {
             "season_number": ep.season_number,
             "episode_number": ep.episode_number,
@@ -117,8 +143,10 @@ def plan_refresh(
             "title": ep.title,
             "air_date_utc": ep.air_date_utc,
             "absolute_number": absolute.get(place),
-            "disputed": place in disputed,
+            "disputed": True if dispute else (False if listing is not None else None),
         }
+        if dispute is not None:
+            item["dispute"] = _dispute_text(dispute)
         mapped = scene.get(place)
         if mapped is not None and trusted(place):
             item |= {
@@ -127,7 +155,26 @@ def plan_refresh(
                 "scene_absolute": mapped.scene_absolute,
             }
         items.append(item)
+    for ep in unplaced:
+        if ep.tmdb_episode_id is not None or ep.tvdb_episode_id is not None:
+            items.append({**_ids_and_number(ep), "unplaced": True})
+    disputes.sort(key=lambda d: (d.season_number, d.episode_number or 0))
     return RefreshPlan(episodes=tuple(items), disputes=tuple(disputes), unmatched=tuple(unplaced))
+
+
+def _ids_and_number(ep: EpisodeInfo) -> dict[str, Any]:
+    return {
+        "season_number": ep.season_number,
+        "episode_number": ep.episode_number,
+        "tmdb_episode_id": ep.tmdb_episode_id,
+        "tvdb_episode_id": ep.tvdb_episode_id,
+    }
+
+
+def _dispute_text(dispute: Dispute) -> str:
+    seen = (("TMDB", dispute.tmdb), ("TVmaze", dispute.tvmaze))
+    sides = [f"{name}: {what}" for name, what in seen if what]
+    return f"{dispute.reason} ({'; '.join(sides)})" if sides else dispute.reason
 
 
 def cross_check(episodes: Sequence[EpisodeInfo], tvmaze: Sequence[SeasonInfo]) -> list[Dispute]:
@@ -209,7 +256,8 @@ def _in_group_order(
 
     Each of the group's groups is a season, numbered from 1 in the group's order, and
     one that holds only specials is season 0. A special the group leaves out keeps its
-    own number.
+    own number, unless the group gives that number to another special: then it is left
+    out too.
     """
     by_id = {e.tmdb_episode_id: e for e in episodes if e.tmdb_episode_id is not None}
     specials = {e.tmdb_episode_id for e in episodes if e.season_number == 0}
@@ -247,7 +295,7 @@ def _in_group_order(
     left = [e for e in episodes if e.tmdb_episode_id not in placed]
     taken = {_place(e) for e in numbered}
     numbered += [e for e in left if e.season_number == 0 and _place(e) not in taken]
-    unplaced = [e for e in left if e.season_number > 0]
+    unplaced = [e for e in left if e.season_number > 0 or _place(e) in taken]
     return sorted(numbered, key=_place), unplaced
 
 
@@ -259,33 +307,39 @@ def _absolute_numbers(
     *,
     running: bool,
 ) -> dict[Place, int]:
+    """The regular episodes' absolute numbers, all from the first source that has any.
+
+    Two sources count differently where one skips a recap or a split episode, so an
+    episode the chosen source lacks gets no number rather than one from another source.
+    """
     regular = [e for e in episodes if e.season_number > 0]
+    from_xem = {
+        place: m.absolute_number
+        for place, m in scene.items()
+        if m.absolute_number is not None and trusted(place)
+    }
+    if from_xem:
+        return {_place(e): from_xem[_place(e)] for e in regular if _place(e) in from_xem}
+    in_group = _group_positions(absolute_group, episodes)
+    if in_group:
+        return {
+            _place(e): in_group[e.tmdb_episode_id] for e in regular if e.tmdb_episode_id in in_group
+        }
+    return _running_count(regular) if running else {}
+
+
+def _group_positions(
+    absolute_group: EpisodeGroup | None, episodes: Iterable[EpisodeInfo]
+) -> dict[int, int]:
+    """Each tmdb episode id's absolute number in TMDB's absolute group, specials skipped."""
+    if absolute_group is None:
+        return {}
     specials = {e.tmdb_episode_id for e in episodes if e.season_number == 0}
-    in_group: dict[int, int] = {}
-    if absolute_group is not None:
-        position = 0
-        for entry in sorted(
-            absolute_group.episodes, key=lambda e: (e.group_order, e.episode_order)
-        ):
-            if entry.tmdb_episode_id in specials or entry.tmdb_episode_id in in_group:
-                continue
-            position += 1
-            in_group[entry.tmdb_episode_id] = position
-    count = _running_count(regular) if running else {}
-    numbers: dict[Place, int] = {}
-    for ep in regular:
-        place = _place(ep)
-        mapped = scene.get(place)
-        candidates = (
-            mapped.absolute_number if mapped is not None and trusted(place) else None,
-            in_group.get(ep.tmdb_episode_id) if ep.tmdb_episode_id is not None else None,
-            ep.absolute_number,
-            count.get(place),
-        )
-        found = next((n for n in candidates if n is not None), None)
-        if found is not None:
-            numbers[place] = found
-    return numbers
+    positions: dict[int, int] = {}
+    for entry in sorted(absolute_group.episodes, key=lambda e: (e.group_order, e.episode_order)):
+        if entry.tmdb_episode_id not in specials and entry.tmdb_episode_id not in positions:
+            positions[entry.tmdb_episode_id] = len(positions) + 1
+    return positions
 
 
 def _running_count(regular: Sequence[EpisodeInfo]) -> dict[Place, int]:
@@ -300,8 +354,14 @@ def _running_count(regular: Sequence[EpisodeInfo]) -> dict[Place, int]:
 
 
 def _plan_frozen(
-    tmdb: SeriesInfo, stored: Iterable[sqlite3.Row | Mapping[str, Any]]
+    tmdb: SeriesInfo,
+    stored: Iterable[sqlite3.Row | Mapping[str, Any]],
+    tvmaze: Sequence[SeasonInfo] | None,
+    scene: Mapping[Place, EpisodeInfo] | None,
+    absolute_group: EpisodeGroup | None,
 ) -> RefreshPlan:
+    """scene is given for anime only. A new regular episode is disputed when TVmaze does
+    not confirm its number or, for anime, when it can get no absolute number of its own."""
     rows = list(stored)
     by_id: dict[tuple[str, int | None], list[Any]] = {}
     by_key: dict[tuple[str, str], list[Any]] = {}
@@ -328,6 +388,9 @@ def _plan_frozen(
             # Another part of an episode the stored numbering keeps as one adds nothing.
             items += _frozen_items(ep, [r for r in found if r["id"] not in used], used)
     unmatched: list[EpisodeInfo] = []
+    theirs = None if tvmaze is None else {_place(e): e for e in _episodes(tvmaze)}
+    in_group = _group_positions(absolute_group, _episodes(tmdb.seasons))
+    absolutes = _Absolutes(rows, in_group) if scene is not None else None
     for ep in left:
         key = _key(ep.title, ep.air_date_utc)
         candidates = [r for r in by_key.get(key, []) if r["id"] not in used] if key else []
@@ -335,20 +398,89 @@ def _plan_frozen(
             matched.append((_place(ep), candidates))
             items += _frozen_items(ep, candidates, used)
         elif _follows(ep, rows, matched) and (ep.tmdb_episode_id or ep.tvdb_episode_id):
-            items.append(
-                {
-                    "season_number": ep.season_number,
-                    "episode_number": ep.episode_number,
-                    "tmdb_episode_id": ep.tmdb_episode_id,
-                    "tvdb_episode_id": ep.tvdb_episode_id,
-                    "title": ep.title,
-                    "air_date_utc": ep.air_date_utc,
-                    "frozen_new": True,
-                }
-            )
+            item: dict[str, Any] = {
+                **_ids_and_number(ep),
+                "title": ep.title,
+                "air_date_utc": ep.air_date_utc,
+                "frozen_new": True,
+            }
+            doubt = _unconfirmed(ep, theirs)
+            if scene is not None and absolutes is not None and ep.season_number > 0:
+                mapped = scene.get(_place(ep)) if doubt is None else None
+                number, problem = absolutes.give(ep, mapped, guess=doubt is None)
+                item["absolute_number"] = number
+                doubt = doubt or problem
+            item["disputed"] = doubt is not None
+            if doubt is not None:
+                item["dispute"] = doubt
+            items.append(item)
         else:
             unmatched.append(ep)
     return RefreshPlan(episodes=tuple(items), disputes=(), unmatched=tuple(unmatched))
+
+
+def _unconfirmed(ep: EpisodeInfo, theirs: Mapping[Place, EpisodeInfo] | None) -> str | None:
+    """Why TVmaze does not confirm a new frozen episode's number, or None if it does.
+
+    TVmaze numbers as TVDB does, and so as the stored numbering: it must have an episode
+    at the same number that aired within a day. Specials are not compared.
+    """
+    if ep.season_number == 0:
+        return None
+    if theirs is None:
+        return (
+            "TVmaze was not consulted, so nothing confirms this new episode's number"
+            f" (TMDB: {_describe(ep)})"
+        )
+    other = theirs.get(_place(ep))
+    if (
+        other is not None
+        and other.air_date_utc
+        and _days_apart(ep.air_date_utc, other.air_date_utc) <= _AIR_DATE_SLACK_DAYS
+    ):
+        return None
+    seen = _describe(other) if other is not None else "nothing at this number"
+    return (
+        f"TVmaze does not confirm this new episode's number (TMDB: {_describe(ep)}; TVmaze: {seen})"
+    )
+
+
+class _Absolutes:
+    """The absolute numbers a frozen anime series holds, and those given to its new episodes."""
+
+    def __init__(self, rows: Sequence[Any], in_group: Mapping[int, int]) -> None:
+        self._in_group = in_group
+        self._places = {_place_of(r) for r in rows}
+        self._numbers = {
+            _place_of(r): r["absolute_number"] for r in rows if r["absolute_number"] is not None
+        }
+
+    def give(
+        self, ep: EpisodeInfo, mapped: EpisodeInfo | None, *, guess: bool
+    ) -> tuple[int | None, str | None]:
+        """A new episode's number, from XEM or the absolute group, else the episode before
+        it plus one when *guess* allows; or None and why there is none."""
+        place = _place(ep)
+        number = mapped.absolute_number if mapped is not None else None
+        if number is None and ep.tmdb_episode_id is not None:
+            number = self._in_group.get(ep.tmdb_episode_id)
+        if number is None and guess:
+            before = self._numbers.get(self._before(place))
+            number = before + 1 if before is not None else None
+        self._places.add(place)
+        if number is None:
+            return None, "no source gives this new episode an absolute number"
+        if number in self._numbers.values():
+            return None, f"absolute number {number} is already another episode's"
+        self._numbers[place] = number
+        return number, None
+
+    def _before(self, place: Place) -> Place:
+        season, number = place
+        if number > 1:
+            return season, number - 1
+        earlier = [p for p in self._places if season > 1 and p[0] == season - 1]
+        return max(earlier) if earlier else (season - 1, 0)
 
 
 def _follows(
@@ -408,8 +540,9 @@ def _frozen_items(ep: EpisodeInfo, rows: Sequence[Any], used: set[int]) -> list[
     return items
 
 
-def _episodes(seasons: Sequence[SeasonInfo]) -> list[EpisodeInfo]:
-    return sorted((e for s in seasons for e in s.episodes), key=_place)
+def _episodes(seasons: Sequence[SeasonInfo], *, regular: bool = False) -> list[EpisodeInfo]:
+    found = (e for s in seasons for e in s.episodes if not regular or e.season_number > 0)
+    return sorted(found, key=_place)
 
 
 def _place(ep: EpisodeInfo) -> Place:
