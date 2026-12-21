@@ -164,3 +164,13 @@ def test_a_tv_that_has_read_past_the_picture_plays_on_to_where_it_ends(
     play = tv.poll("playing", 1505)["play"]
 
     assert play["state"] == "playing" and play["url"] is not None
+
+
+def test_a_tv_that_fails_where_the_picture_ends_sees_the_episode_end(
+    tv, amy, home, plex, monkeypatch
+):
+    _read_past_the_picture(tv, amy, home, plex, monkeypatch)
+
+    play = tv.poll("error", 1500.4)["play"]
+
+    assert (play["state"], play["url"]) == ("upnext", None)

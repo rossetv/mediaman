@@ -191,6 +191,9 @@ def _with_pictures() -> dict[str, bytes]:
         "AC-3 beside the video": segment(
             [(0, frames(2))], streams=((0x1B, VIDEO_PID), (0x81, AUDIO_PID))
         ),
+        "a video stream of a kind not known": segment(
+            [(0, frames(2))], streams=((0xEA, VIDEO_PID), (0x0F, AUDIO_PID))
+        ),
         "lost sync": b"\x00" + good[1:],
         "less than a packet": good[:100],
     }

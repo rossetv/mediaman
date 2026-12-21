@@ -19,6 +19,8 @@ _PTS_WRAP = 1 << 33
 
 _ADTS_AAC = 0x0F
 _VIDEO_TYPES = frozenset({0x01, 0x02, 0x10, 0x1B, 0x24})
+#: MPEG audio, AAC in ADTS and LATM, AC-3 and E-AC-3.
+_AUDIO_TYPES = frozenset({0x03, 0x04, _ADTS_AAC, 0x11, 0x81, 0x87})
 _SAMPLE_RATES = (
     96000,
     88200,
@@ -174,8 +176,8 @@ def _program_map_pid(packets: list[tuple[int, bool, bytes]]) -> int:
 
 def no_picture(head: bytes) -> bool:
     """Whether *head*, the first bytes of a TS segment, holds no picture for sure: its packets
-    carry no PAT, or its program map names no video stream. Bytes it cannot read are taken to
-    hold one."""
+    carry no PAT, or its program map names only sound. Bytes it cannot read, and a stream of a
+    kind it does not know, are taken to hold one."""
     whole = len(head) - len(head) % PACKET
     try:
         packets = [_payload(head, at) for at in range(0, whole, PACKET)]
@@ -186,7 +188,7 @@ def no_picture(head: bytes) -> bool:
         kinds = _kinds(packets, _program_map_pid(packets))
     except TsAudioError:
         return False
-    return not any(kind in _VIDEO_TYPES for kind, _ in kinds)
+    return bool(kinds) and all(kind in _AUDIO_TYPES for kind, _ in kinds)
 
 
 def _streams(packets: list[tuple[int, bool, bytes]], pmt_pid: int) -> tuple[int, int]:
