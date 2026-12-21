@@ -72,6 +72,9 @@ def shadow_check(
     theirs: list[Any] = []
     mine: list[Any] = []
     decided = shadow.engine_picks(conn, since)
+    # An arr grab is judged against the engine's picks from their first decision, so the
+    # history is read back that far, not only to the start of the window.
+    read_from = min([since, *(datetime.fromisoformat(p.at) for p in decided)])
     for name, kind in _ARRS:
         build = build_sonarr_from_db if kind == "tv" else build_radarr_from_db
         try:
@@ -80,7 +83,8 @@ def shadow_check(
                 arrs[name] = "not_set_up"
                 continue
             picks, complete = read_cache.remembered(
-                ("arr_picks", name, days), partial(shadow.arr_picks, client, kind, since)
+                ("arr_picks", name, days, read_from.isoformat() if read_from < since else None),
+                partial(shadow.arr_picks, client, kind, read_from),
             )
         except (ArrError, SafeHTTPError, requests.RequestException, ValueError, ConfigDecryptError):
             logger.warning("the engine check could not read the %s history", name, exc_info=True)
@@ -90,7 +94,7 @@ def shadow_check(
         read_since[name] = complete.isoformat()
         theirs += picks
         mine += [p for p in decided if p.kind == kind and datetime.fromisoformat(p.at) >= complete]
-    rows = shadow.compare(mine, theirs)
+    rows = shadow.compare(mine, theirs, since)
     shown = [r for r in rows if verdict is None or r.verdict == verdict]
     start = (page - 1) * per_page
     return respond_ok(

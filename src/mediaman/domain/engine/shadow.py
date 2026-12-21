@@ -36,6 +36,8 @@ KEEP_DAYS = 30
 #: How far back the arrs' history is read: at most this many pages of _PAGE_SIZE grabs.
 MAX_PAGES = 8
 _PAGE_SIZE = 250
+#: How long before the engine's first decision an arr grab still counts as the same take.
+_GRAB_BEFORE_DECISION = timedelta(hours=1)
 
 Verdict = Literal["differ", "engine_only", "arr_only", "agree"]
 VERDICTS: tuple[Verdict, ...] = ("differ", "engine_only", "arr_only", "agree")
@@ -179,9 +181,9 @@ class Pick:
 
 
 def engine_picks(conn: sqlite3.Connection, since: datetime) -> list[Pick]:
-    """The engine's shadow picks first decided at or after *since*."""
+    """The engine's shadow picks decided at or after *since*, each dated by its first decision."""
     rows = conn.execute(
-        "SELECT * FROM engine_shadow_decisions WHERE first_decided_at >= ? ORDER BY first_decided_at",
+        "SELECT * FROM engine_shadow_decisions WHERE decided_at >= ? ORDER BY first_decided_at",
         (since.isoformat(),),
     ).fetchall()
     return [
@@ -318,9 +320,14 @@ class Row:
         }
 
 
-def compare(engine: Iterable[Pick], arr: Iterable[Pick]) -> list[Row]:
+def compare(
+    engine: Iterable[Pick], arr: Iterable[Pick], since: datetime | None = None
+) -> list[Row]:
     """One row per movie and per season of a show that either side took, disagreements first,
-    then by title and season."""
+    then by title and season.
+
+    An arr grab before *since* is set beside the engine's picks only when the engine first
+    decided the same unit no later than shortly after that grab; otherwise it is left out."""
     sides: dict[tuple[object, ...], tuple[list[Pick], list[Pick]]] = defaultdict(lambda: ([], []))
     engine, arr = list(engine), list(arr)
     # A title one side knows no outside id for is matched by name to one the other side does.
@@ -329,8 +336,18 @@ def compare(engine: Iterable[Pick], arr: Iterable[Pick]) -> list[Row]:
     }
     for pick in engine:
         sides[_unit(pick, ids)][0].append(pick)
+    first_decided: dict[tuple[object, ...], datetime] = {}
+    for pick in engine:
+        unit, when = _unit(pick, ids), _when({"date": pick.at})
+        if when is not None and when < first_decided.get(unit, when + timedelta(1)):
+            first_decided[unit] = when
     for pick in arr:
-        sides[_unit(pick, ids)][1].append(pick)
+        unit = _unit(pick, ids)
+        if since is not None and (when := _when({"date": pick.at})) is not None and when < since:
+            first = first_decided.get(unit)
+            if first is None or when < first - _GRAB_BEFORE_DECISION:
+                continue
+        sides[unit][1].append(pick)
     rows = []
     for mine, theirs in sides.values():
         named = (mine or theirs)[0]

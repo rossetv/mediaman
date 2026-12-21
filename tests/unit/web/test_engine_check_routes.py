@@ -22,10 +22,10 @@ class _Sonarr:
         return (self.records if "page=1&" in path else []), self.total
 
 
-def _grabbed(episode, group):
+def _grabbed(episode, group, ago=timedelta(hours=1)):
     return {
         "eventType": "grabbed",
-        "date": (now_utc() - timedelta(hours=1)).isoformat(),
+        "date": (now_utc() - ago).isoformat(),
         "downloadId": f"d{episode}",
         "sourceTitle": f"Show.S01E0{episode}.1080p.WEB-DL-{group}",
         "quality": {"quality": {"name": "WEBDL-1080p"}},
@@ -190,11 +190,55 @@ def test_the_settings_package_mounts_both_routes(app_factory, authed_client, con
     assert client.get("/api/engine/health").status_code == 200
 
 
-def test_a_pick_first_decided_before_the_window_is_not_engine_only_after_a_later_decision(conn):
+def test_engine_picks_are_chosen_by_their_last_decision_and_dated_by_their_first(conn):
     from mediaman.domain.engine import shadow
 
     long_ago = (now_utc() - timedelta(days=30)).isoformat()
     _decided(conn, "tv", "Show.S01E01.1080p.WEB-DL-GRP", first_at=long_ago)
 
-    assert shadow.engine_picks(conn, now_utc() - timedelta(days=7)) == []
-    assert len(shadow.engine_picks(conn, now_utc() - timedelta(days=60))) == 1
+    (pick,) = shadow.engine_picks(conn, now_utc() - timedelta(days=7))
+    assert pick.at == long_ago
+    assert shadow.engine_picks(conn, now_utc() + timedelta(hours=1)) == []
+
+
+def _first_decided_days_ago(days):
+    return (now_utc() - timedelta(days=days)).isoformat()
+
+
+def test_a_pick_decided_before_the_window_and_grabbed_inside_it_agrees(api, conn, monkeypatch):
+    _decided(conn, "tv", "Show.S01E01.1080p.WEB-DL-GRP", first_at=_first_decided_days_ago(10))
+    _arrs(monkeypatch, sonarr=_Sonarr(_grabbed(1, "GRP", timedelta(days=2))))
+
+    body = api.get("/api/engine/shadow?days=7").json()
+
+    assert [r["verdict"] for r in body["rows"]] == ["agree"]
+
+
+def test_a_pick_the_arr_never_grabbed_stays_engine_only_however_old_its_first_decision(
+    api, conn, monkeypatch
+):
+    _decided(conn, "tv", "Show.S01E01.1080p.WEB-DL-GRP", first_at=_first_decided_days_ago(40))
+    _arrs(monkeypatch, sonarr=_Sonarr())
+
+    body = api.get("/api/engine/shadow?days=7").json()
+
+    assert [r["verdict"] for r in body["rows"]] == ["engine_only"]
+
+
+def test_a_grab_before_the_window_is_not_left_to_make_a_decided_again_pick_engine_only(
+    api, conn, monkeypatch
+):
+    _decided(conn, "tv", "Show.S01E01.1080p.WEB-DL-GRP", first_at=_first_decided_days_ago(30))
+    _arrs(monkeypatch, sonarr=_Sonarr(_grabbed(1, "GRP", timedelta(days=20))))
+
+    body = api.get("/api/engine/shadow?days=7").json()
+
+    assert [r["verdict"] for r in body["rows"]] == ["agree"]
+
+
+def test_a_grab_before_the_window_and_before_the_first_decision_is_not_shown_as_arr_only(
+    api, conn, monkeypatch
+):
+    _arrs(monkeypatch, sonarr=_Sonarr(_grabbed(1, "GRP", timedelta(days=20))))
+
+    assert api.get("/api/engine/shadow?days=7").json()["rows"] == []

@@ -385,7 +385,13 @@ class TestRun:
                 if job.category == CATEGORY and job.tracking_id not in owned:
                     client.remove(job)
                     if job.in_history and job.output_path:
-                        self._remove_download(job)
+                        try:
+                            self._remove_download(job)
+                        except OSError:
+                            logger.warning(
+                                "the engine test could not clear a leftover download folder",
+                                exc_info=True,
+                            )
                     logger.info("the engine test removed an NZBGet job an earlier run left")
         except DownloadClientError:
             logger.warning("the engine test could not clear NZBGet of earlier jobs", exc_info=True)

@@ -395,3 +395,21 @@ def test_an_nzbget_that_cannot_be_asked_for_leftovers_does_not_stop_the_run(down
     run.run()
 
     assert "No release" in _texts(run)
+
+
+def test_a_leftover_folder_that_cannot_be_read_does_not_stop_the_run(
+    download, work, tmp_path, monkeypatch
+):
+    client = _LeftoverNzbget(download)
+    client.left[0] = replace(client.left[0], name=download.name, output_path=str(download))
+
+    def vanishing(*_a, **_k):
+        raise FileNotFoundError("gone mid-walk")
+
+    monkeypatch.setattr("mediaman.domain.engine.test_run.os.walk", vanishing)
+
+    run = TestRun(_setup(client, work, items=[]))
+    run.run()
+
+    assert "No release" in _texts(run)
+    assert len(client.removed) == 2
