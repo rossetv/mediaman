@@ -526,6 +526,29 @@ def test_in_shadow_mode_the_search_decides_and_grabs_nothing(world, monkeypatch)
     assert grabber.calls == []
 
 
+def test_in_shadow_mode_the_pick_is_kept_once_however_often_it_is_decided(world, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    old = (NOW - timedelta(days=31)).isoformat()
+    world.conn.execute(
+        "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
+        " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
+        " VALUES ('movie', 9, 'Old', 'Old.Film', 'g', 1, 'DVD', 1, 'r', 'rss', ?, ?)",
+        (old, old),
+    )
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    for _ in range(2):
+        world.queue()
+        assert runner.run_next() == "shadow"
+
+    rows = world.conn.execute("SELECT * FROM engine_shadow_decisions").fetchall()
+    assert len(rows) == 1
+    (row,) = rows
+    assert (row["release_title"], row["tvdb_id"], row["season_number"]) == (PACK, 4242, 1)
+    assert json.loads(row["episodes"])[0] == [1, 1]
+    assert (row["quality"], row["release_group"], row["origin"]) == ("WEBDL-1080p", "GRP", "search")
+    assert row["reason"]
+
+
 def test_a_search_nobody_pressed_for_leaves_a_fifth_of_the_daily_queries_for_presses(world):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)

@@ -1,4 +1,4 @@
-"""Re-encrypt every encrypted setting from the previous ``MEDIAMAN_SECRET_KEY`` to the current one.
+"""Re-encrypt every encrypted setting and engine secret from the previous key to the current one.
 
 The core of ``mediaman-rotate-key`` (mediaman.cli.rotate_key). It decrypts
 each row with one named key at a time, never through decrypt_value's fallback,
@@ -79,46 +79,88 @@ def reencrypt_settings(
     return report
 
 
+# The engine's secret columns, each sealed with the aad "<table>:<column>:<id>".
+_ENGINE_SECRETS = (("engine_indexers", "api_key"), ("engine_download_clients", "password"))
+
+
+@dataclass(frozen=True)
+class _Secret:
+    label: str  # the aad the value was sealed with, and the name reported
+    value: str
+    write: str  # UPDATE taking (ciphertext, *write_args)
+    write_args: tuple[object, ...]
+
+
+def _stored_secrets(conn: sqlite3.Connection) -> list[_Secret]:
+    rows = conn.execute("SELECT key, value FROM settings WHERE encrypted=1 ORDER BY key").fetchall()
+    secrets = [
+        _Secret(
+            r["key"],
+            r["value"],
+            "UPDATE settings SET value=?, updated_at=? WHERE key=? AND encrypted=1",
+            (_now_iso(), r["key"]),
+        )
+        for r in rows
+    ]
+    # An install that never set the engine up may lack its tables.
+    present = {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
+    for table, column in _ENGINE_SECRETS:
+        if table not in present:
+            continue
+        # rationale: table and column come from _ENGINE_SECRETS, never from a caller.
+        for r in conn.execute(
+            f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL AND {column} != ''"
+            " ORDER BY id"
+        ).fetchall():
+            secrets.append(
+                _Secret(
+                    f"{table}:{column}:{r['id']}",
+                    r[column],
+                    f"UPDATE {table} SET {column}=? WHERE id=?",
+                    (r["id"],),
+                )
+            )
+    return secrets
+
+
 def _reencrypt_in_transaction(
     conn: sqlite3.Connection, secret_key: str, previous_secret_key: str
 ) -> RotationReport:
-    rows = conn.execute("SELECT key, value FROM settings WHERE encrypted=1 ORDER BY key").fetchall()
-
     current: list[str] = []
-    moved: list[tuple[str, str]] = []
+    moved: list[tuple[_Secret, str]] = []
     unreadable: list[str] = []
-    for row in rows:
-        key, value = row["key"], row["value"]
-        if _opens_under(conn, key, value, secret_key, None):
-            current.append(key)
+    for secret in _stored_secrets(conn):
+        if _opens_under(conn, secret.label, secret.value, secret_key, None):
+            current.append(secret.label)
             continue
-        plaintext = _plaintext_under(conn, key, value, previous_secret_key)
+        plaintext = _plaintext_under(conn, secret.label, secret.value, previous_secret_key)
         if plaintext is None:
-            unreadable.append(key)
+            unreadable.append(secret.label)
         else:
-            moved.append((key, plaintext))
+            moved.append((secret, plaintext))
 
     if unreadable:
         raise RotationError(
-            "These encrypted settings decrypt under neither MEDIAMAN_SECRET_KEY nor "
+            "These encrypted values decrypt under neither MEDIAMAN_SECRET_KEY nor "
             f"MEDIAMAN_SECRET_KEY_PREVIOUS: {', '.join(map(repr, unreadable))}. Check that "
             "MEDIAMAN_SECRET_KEY_PREVIOUS is the old key. Nothing was changed."
         )
 
-    now = _now_iso()
-    for key, plaintext in moved:
-        ciphertext = encrypt_value(plaintext, secret_key, conn=conn, aad=key.encode())
-        if not _opens_under(conn, key, ciphertext, secret_key, plaintext):
+    for secret, plaintext in moved:
+        label = secret.label
+        ciphertext = encrypt_value(plaintext, secret_key, conn=conn, aad=label.encode())
+        if not _opens_under(conn, label, ciphertext, secret_key, plaintext):
             # rationale: cannot happen with a working AES-GCM; checked so a
             # broken build never commits a value nobody can read back.
-            raise RotationError(f"Re-encrypted {key!r} did not decrypt back. Nothing was changed.")
-        conn.execute(
-            "UPDATE settings SET value=?, updated_at=? WHERE key=? AND encrypted=1",
-            (ciphertext, now, key),
-        )
+            raise RotationError(
+                f"Re-encrypted {label!r} did not decrypt back. Nothing was changed."
+            )
+        conn.execute(secret.write, (ciphertext, *secret.write_args))
 
     return RotationReport(
-        reencrypted=tuple(key for key, _ in moved), already_current=tuple(current)
+        reencrypted=tuple(s.label for s, _ in moved), already_current=tuple(current)
     )
 
 

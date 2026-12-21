@@ -36,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import shadow, state
 from mediaman.domain.engine.api import (
     EngineUnavailable,
     EpisodeRef,
@@ -236,7 +236,9 @@ class SearchRunner:
         if not ranked:
             return "none_taken"
         if engine_mode() != "on":
-            logger.info("shadow: would grab %s", ", ".join(c.name for c in best_set(ranked, ctx)))
+            picks = best_set(ranked, ctx)
+            logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
+            shadow.record(conn, picks, ranked, ctx, origin="search", now=now)
             return "shadow"
         return self._grab(ranked, ctx, job["reason"], job["requested_by"])
 
@@ -334,7 +336,9 @@ class SearchRunner:
         if not ranked:
             return "none_taken"
         if engine_mode() != "on":
-            logger.info("shadow: would grab %s", ", ".join(c.name for c in best_set(ranked, ctx)))
+            picks = best_set(ranked, ctx)
+            logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
+            shadow.record(conn, picks, ranked, ctx, origin="retry", now=now)
             return "shadow"
         return self._grab(ranked, ctx, "retry", None)
 
