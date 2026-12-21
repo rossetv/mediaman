@@ -313,3 +313,27 @@ def test_an_mcp_stop_that_hangs_does_not_hold_the_shutdown(monkeypatch):
     asyncio.run(run())
 
     assert order == ["reaper stopped", "db closed"]
+
+
+def test_a_startup_step_that_fails_after_the_engine_started_still_stops_the_engine(monkeypatch):
+    order: list[str] = []
+    _boot(monkeypatch, order, None)
+    monkeypatch.setattr(
+        app_factory,
+        "start_engine",
+        lambda app, cfg: lambda: order.append("engine stopped"),
+    )
+
+    async def no_mcp(app):
+        raise RuntimeError("mcp cannot start")
+
+    monkeypatch.setattr(app_factory, "start_mcp", no_mcp)
+
+    async def run() -> None:
+        async with app_factory.lifespan(FastAPI()):
+            pass
+
+    with pytest.raises(RuntimeError, match="mcp cannot start"):
+        asyncio.run(run())
+
+    assert order == ["reaper stopped", "engine stopped", "db closed"]

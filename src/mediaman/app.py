@@ -515,6 +515,10 @@ def _start_stream_reaper(reap: Callable[[], int], interval: float) -> Callable[[
     return shutdown
 
 
+def _no_stop() -> None:
+    return None
+
+
 def _shutdown(app: FastAPI, scheduler_started: bool) -> None:
     """Tear down in reverse dependency order: scheduler, then DB.
 
@@ -603,23 +607,34 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     stop_engine = start_engine(app, config)
 
-    stop_stream_reaper = _start_watch_streams(config.secret_key)
-
-    mcp_stack = await start_mcp(app)
-
-    logger.info("Mediaman started on port %s", config.port)
-    yield
-
-    # The reaper saves TV places, so it stops first; the engine and MCP stops are bounded so
-    # neither can hold the rest of the shutdown.
-    stop_stream_reaper()
-    stop_engine()
+    stop_stream_reaper: Callable[[], None] = _no_stop
+    mcp_stack = None
     try:
-        with anyio.move_on_after(_MCP_STOP_SECONDS):
-            await mcp_stack.aclose()
-    except Exception:  # rationale: a failing MCP stop must not skip the rest of the shutdown
-        logger.exception("MCP session manager failed to stop")
-    _shutdown(app, scheduler_started)
+        stop_stream_reaper = _start_watch_streams(config.secret_key)
+
+        mcp_stack = await start_mcp(app)
+
+        logger.info("Mediaman started on port %s", config.port)
+        yield
+    finally:
+        # The reaper saves TV places, so it stops first; the engine and MCP stops are bounded so
+        # neither can hold the rest of the shutdown. A startup step that failed ends here too,
+        # so the engine it started never runs on.
+        try:
+            stop_stream_reaper()
+        # rationale: a failing reaper stop must not skip the engine's or the database's.
+        except Exception:
+            logger.exception("the Watch stream reaper failed to stop")
+        stop_engine()
+        if mcp_stack is not None:
+            try:
+                with anyio.move_on_after(_MCP_STOP_SECONDS):
+                    await mcp_stack.aclose()
+            except (
+                Exception
+            ):  # rationale: a failing MCP stop must not skip the rest of the shutdown
+                logger.exception("MCP session manager failed to stop")
+        _shutdown(app, scheduler_started)
 
 
 def _register_routers(app: FastAPI) -> None:
