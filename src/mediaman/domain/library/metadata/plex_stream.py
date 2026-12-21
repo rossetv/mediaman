@@ -935,6 +935,11 @@ class StreamManager:
                 break
             except PlexUnavailable as exc:
                 refused = isinstance(exc, _Unservable)
+                if hevc and refused:
+                    # Output mediaman cannot serve will not be served on a second try either, and
+                    # the caller starts again as H.264.
+                    self._call_quietly("stop", session_id)
+                    raise HevcNotTranscoded from exc
                 why = str(exc)
                 self._call_quietly("stop", session_id)
                 if attempt == 1 or self._clock() >= deadline:
@@ -1795,6 +1800,8 @@ class StreamManager:
                 decided = body
             if action == "decision" and hevc and not _video_transcoded(body):
                 raise HevcNotTranscoded
+            if hevc and _names_other_than_hevc(body, action):
+                raise HevcNotTranscoded
             if action == "decision" and quality == ORIGINAL and not _video_copied(body):
                 raise _Unservable("Plex would not copy the video")
             if action == "decision" and chosen is not None:
@@ -2550,6 +2557,35 @@ def _video_transcoded(body: bytes) -> bool:
     """True when a decision says the video is converted, not copied, ignored or left out."""
     video = [s for s in _decided_streams(body) if s.get("streamType") == "1"]
     return bool(video) and all(s.get("decision") == "transcode" for s in video)
+
+
+_CODECS_RE = re.compile(r'CODECS="([^"]*)"')
+
+
+def _names_other_than_hevc(body: bytes, action: str) -> bool:
+    """True when what Plex says of the video it converts to names a codec that is not HEVC.
+
+    A decision names it in its transcode session, a master playlist in its ``CODECS``; where
+    nothing names one, this is False and the other checks stand."""
+    named: list[str] = []
+    if action == "decision":
+        try:
+            root = ET.fromstring(body)
+        except (ParseError, ValueError, LookupError):
+            return False
+        named = [
+            t.get("videoCodec", "").lower()
+            for t in root.iter("TranscodeSession")
+            if t.get("videoCodec")
+        ]
+    else:
+        for found in _CODECS_RE.findall(body.decode("utf-8", "replace")):
+            video = [c.strip().lower() for c in found.split(",") if c.strip()[:4] in _VIDEO_FOURCC]
+            named += ["hevc" if v[:4] in ("hvc1", "hev1") else v for v in video]
+    return any(c != "hevc" for c in named)
+
+
+_VIDEO_FOURCC = ("avc1", "avc3", "hvc1", "hev1", "vp09", "av01")
 
 
 def _only_ts(playlist: str) -> bool:

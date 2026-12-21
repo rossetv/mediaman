@@ -93,6 +93,7 @@ class FakePlex:
         self.fail_decisions = 0
         self.decision = b"<MediaContainer/>"
         self.child_playlist = CHILD_PLAYLIST
+        self.master_codecs = ""
         self.sessions: list[dict] = []
         self.unreachable = False
         self.variant = None
@@ -168,7 +169,9 @@ class FakePlex:
             if session not in self.decided:
                 return FakeResponse(400)
             variant = self.variant or f"session/{session}/base/index.m3u8"
-            master = f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\n{variant}\n"
+            master = (
+                f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000{self.master_codecs}\n{variant}\n"
+            )
             return FakeResponse(200, master.encode())
         if path == f"{TRANSCODE}/ping" and self.ping_status != 200:
             return FakeResponse(self.ping_status)
@@ -3482,6 +3485,52 @@ def test_hevc_that_plex_does_not_transcode_is_signalled_and_leaves_no_session(ma
 
     assert len(plex.calls_to("stop")) == 1
     assert not plex.calls_to("start.m3u8")
+
+
+def test_hevc_is_refused_when_the_decision_says_the_video_goes_out_as_h264(manager, plex):
+    plex.decision = _decision("transcode", '<TranscodeSession videoCodec="h264" container="mp4"/>')
+    plex.child_playlist = FMP4_PLAYLIST
+
+    with pytest.raises(plex_stream.HevcNotTranscoded):
+        _start(manager, tv=plex_stream.TvTracks(), hevc=True)
+
+    assert len(plex.calls_to("stop")) == 1
+
+
+def test_hevc_is_refused_when_the_master_playlist_names_an_h264_codec(manager, plex):
+    plex.decision = _decision("transcode")
+    plex.child_playlist = FMP4_PLAYLIST
+    plex.master_codecs = ',CODECS="avc1.640028,mp4a.40.2"'
+
+    with pytest.raises(plex_stream.HevcNotTranscoded):
+        _start(manager, tv=plex_stream.TvTracks(), hevc=True)
+
+
+@pytest.mark.parametrize(
+    ("decided", "codecs"),
+    [
+        ('<TranscodeSession videoCodec="hevc"/>', ""),
+        ("", ',CODECS="hvc1.1.6.L120.90,mp4a.40.2"'),
+        ("", ',CODECS="hev1.1.6.L120.90,mp4a.40.2"'),
+    ],
+)
+def test_hevc_that_the_playlists_name_as_hevc_starts(manager, plex, decided, codecs):
+    plex.decision = _decision("transcode", decided)
+    plex.child_playlist = FMP4_PLAYLIST
+    plex.master_codecs = codecs
+
+    _start(manager, tv=plex_stream.TvTracks(), hevc=True)
+
+
+def test_an_hevc_start_whose_output_cannot_be_served_is_signalled_without_a_retry(manager, plex):
+    plex.decision = _decision("transcode")
+    plex.child_playlist = FMP4_PLAYLIST.replace('URI="header"', 'URI="/etc/header"')
+
+    with pytest.raises(plex_stream.HevcNotTranscoded):
+        _start(manager, tv=plex_stream.TvTracks(), hevc=True)
+
+    assert len(plex.calls_to("start.m3u8")) == 1
+    assert len(plex.calls_to("stop")) == 1
 
 
 def test_hevc_with_a_playlist_that_is_not_fmp4_is_signalled(manager, plex):

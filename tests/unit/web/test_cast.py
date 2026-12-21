@@ -2400,6 +2400,18 @@ def test_a_tv_whose_plex_will_not_convert_to_hevc_gets_h264_and_is_marked(
     assert "hevc" not in str(plex.calls[asked:])
 
 
+def test_a_tv_whose_hevc_output_cannot_be_served_gets_h264_and_is_marked(
+    app, conn, tv_id, plex, tv, monkeypatch
+):
+    monkeypatch.setattr(cast, "_may_still_watch", lambda conn, ticket: True)
+    plex.video_decision = "transcode"
+    plex.playlist = HEVC_PLAYLIST.replace('URI="header"', 'URI="/etc/header"')
+    started = _tv_play(app, conn, tv_id, decodes=plex_stream_decodes(hevc_mp4=True))
+    assert started["adapt"]["hevc"] is False
+    marked = conn.execute("SELECT hevc_off_ua FROM tvs WHERE id = ?", (tv_id,)).fetchone()[0]
+    assert marked == "agent-1"
+
+
 def test_a_play_told_h264_only_is_not_offered_hevc(app, conn, tv_id, plex):
     plex.video_decision = "transcode"
     plex.playlist = HEVC_PLAYLIST

@@ -303,6 +303,7 @@ def _start(
                             mark_hevc_off(conn, tv_id, agent)
                         logger.info("cast: Plex would not convert to HEVC, using H.264")
                     except PlexError:
+                        # Plex being unreachable says nothing of the TV, so it is not marked.
                         logger.warning("cast: the HEVC start failed, using H.264", exc_info=True)
                     hevc = False
                 return begin(False)
