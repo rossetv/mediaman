@@ -64,6 +64,14 @@ def test_the_page_holds_every_step_and_the_refusal_in_place_of_them(page: _Page)
     assert page.steps == [*setup_routes.PAGE_STEPS[:1], "stop", *setup_routes.PAGE_STEPS[1:]]
 
 
+def test_bringing_a_library_in_comes_after_the_libraries_and_is_not_counted_as_progress() -> None:
+    from mediaman.domain.setup.progress import STEPS
+
+    steps = setup_routes.PAGE_STEPS
+    assert steps.index("source") == steps.index("libraries") + 1 == steps.index("apps") - 1
+    assert "source" not in STEPS
+
+
 def test_every_id_on_the_page_is_its_own(page: _Page) -> None:
     assert len(page.ids) == len(set(page.ids))
 

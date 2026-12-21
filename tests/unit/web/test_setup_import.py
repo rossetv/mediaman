@@ -1,0 +1,389 @@
+"""Bringing a library in during setup: the jobs, who may see them, and where the keys never go."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mediaman.domain.auth.reauth import grant_recent_reauth
+from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine.migrate import service
+from mediaman.domain.setup import adopt_run
+from mediaman.platform.db import write_transaction
+from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes import setup as setup_routes
+from mediaman.web.routes import setup_import
+from tests.unit.domain.engine.migrate.test_service import FakeRadarr, FakeSonarr
+
+SONARR_KEY = "sonarr-key-setup-import-5d1e"
+RADARR_KEY = "radarr-key-setup-import-8c2f"
+SONARR_URL = "http://192.168.1.20:8989"
+RADARR_URL = "http://192.168.1.20:7878"
+BODY = {
+    "sonarr": {"url": SONARR_URL, "key": SONARR_KEY},
+    "radarr": {"url": RADARR_URL, "key": RADARR_KEY},
+}
+
+
+@pytest.fixture(autouse=True)
+def _clean_jobs():
+    setup_import._jobs.clear()
+    for limiter in (setup_import._START_LIMITER, setup_import._POLL_LIMITER):
+        limiter.reset()
+    yield
+    jobs = list(setup_import._jobs.values())
+    for job in jobs:
+        job.ask_to_stop()
+    for job in jobs:
+        _until(job, "done", "failed")
+    setup_import._jobs.clear()
+
+
+@pytest.fixture
+def app(app_factory, conn, db_path):
+    return app_factory(setup_routes.router, conn=conn, state_extras={"db_path": str(db_path)})
+
+
+@pytest.fixture
+def client_for(app, conn):
+    def build(name: str = "amy") -> TestClient:
+        if conn.execute("SELECT 1 FROM admin_users WHERE username=?", (name,)).fetchone() is None:
+            conn.execute(
+                "INSERT INTO admin_users (username, password_hash, role, created_at)"
+                " VALUES (?, 'unused', 'admin', '2026')",
+                (name,),
+            )
+            conn.commit()
+        token = create_session(conn, name)
+        grant_recent_reauth(conn, token, name)
+        client = TestClient(app, follow_redirects=False)
+        client.cookies.set(HOST_SESSION_COOKIE, token)
+        return client
+
+    return build
+
+
+def _job(job_id: str) -> setup_import._Job:
+    return next(j for j in setup_import._jobs.values() if j.id == job_id)
+
+
+def _until(job: setup_import._Job, *states: str) -> setup_import._Job:
+    """Wait, a few seconds at most, for *job* to reach one of *states*; ended ones fully."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        ended = job.state not in ("done", "failed") or job.ended_at is not None
+        if job.state in states and ended:
+            return job
+        time.sleep(0.01)
+    raise AssertionError(f"the job stayed {job.state}")
+
+
+def _start_arr(client: TestClient, body: dict | None = None) -> str:
+    resp = client.post("/api/setup/import/arr/dry-run", json=body or BODY)
+    assert resp.status_code == 202, resp.text
+    return resp.json()["id"]
+
+
+def _fake_readers(monkeypatch, sonarr=None, radarr=None) -> None:
+    monkeypatch.setattr(
+        service, "ArrReader", lambda label, url, key: {"Sonarr": sonarr, "Radarr": radarr}[label]
+    )
+
+
+def _setting(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return None if row is None else row["value"]
+
+
+def test_an_import_brings_the_library_in_and_its_keys_are_never_answered_logged_or_kept(
+    client_for, conn, tmp_path, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    (tmp_path / "tv").mkdir()
+    (tmp_path / "movies").mkdir()
+    _fake_readers(
+        monkeypatch, FakeSonarr(tmp_path / "tv", 2), FakeRadarr(tmp_path / "movies", 2, 1)
+    )
+    client = client_for()
+    answers: list[str] = []
+
+    job_id = _start_arr(client)
+    job = _until(_job(job_id), "ready")
+    answers.append(client.get(f"/api/setup/import/{job_id}").text)
+    applied = client.post(f"/api/setup/import/{job_id}/apply")
+    assert applied.status_code == 202
+    _until(job, "done")
+    final = client.get(f"/api/setup/import/{job_id}")
+    answers += [applied.text, final.text, client.get("/api/setup/import").text]
+
+    view = final.json()
+    assert (view["state"], view["kind"], view["error"]) == ("done", "arr", None)
+    assert (view["summary"]["series"], view["summary"]["movies"]) == (2, 2)
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 2
+    assert _setting(conn, "setup_source") == "arr"
+    audits = [tuple(row) for row in conn.execute("SELECT * FROM audit_log WHERE actor = 'amy'")]
+    assert any("migrate.arr_applied" in str(row) for row in audits)
+    settings = [tuple(row) for row in conn.execute("SELECT * FROM settings")]
+    assert job.targets is None
+    for key in (SONARR_KEY, RADARR_KEY):
+        for where in (*answers, caplog.text, str(audits), str(settings)):
+            assert key not in where
+    assert not {"sonarr_api_key", "radarr_api_key"} & {row[0] for row in settings}
+
+
+def test_another_session_is_told_the_job_expired_just_as_for_an_unknown_id(client_for, monkeypatch):
+    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 0})
+    job_id = _start_arr(client_for())
+    _until(_job(job_id), "ready")
+    other = client_for()  # the same admin, signed in elsewhere
+
+    unknown = other.get("/api/setup/import/not-a-job")
+    for resp in (
+        other.get(f"/api/setup/import/{job_id}"),
+        other.post(f"/api/setup/import/{job_id}/apply"),
+        other.post(f"/api/setup/import/{job_id}/cancel"),
+    ):
+        assert (resp.status_code, resp.json()) == (unknown.status_code, unknown.json())
+    assert unknown.status_code == 404 and unknown.json()["error"] == "expired"
+    assert other.get("/api/setup/import").json()["job"] is None
+    assert _job(job_id).state == "ready"
+
+
+def test_a_dry_run_left_unapplied_lets_go_of_its_keys(client_for, monkeypatch):
+    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 0})
+    monkeypatch.setattr(setup_import, "_READY_SECONDS", 0.05)
+    client = client_for()
+    job_id = _start_arr(client)
+
+    job = _until(_job(job_id), "failed")
+
+    assert job.targets is None
+    assert client.get(f"/api/setup/import/{job_id}").json()["error"]["code"] == "expired"
+    assert client.post(f"/api/setup/import/{job_id}/apply").status_code == 404
+
+
+def _held_dry_run(monkeypatch) -> tuple[threading.Event, threading.Event]:
+    """A dry run that waits to be let go, then reports progress once."""
+    started, release = threading.Event(), threading.Event()
+
+    def dry_run(db_path, secret_key, sonarr, radarr, progress):
+        started.set()
+        release.wait(10)
+        progress(service.ADDING_TITLES, 1, 2)
+        return {"series": 1}
+
+    monkeypatch.setattr(service, "dry_run", dry_run)
+    return started, release
+
+
+def test_a_second_import_while_one_runs_is_refused_as_busy(client_for, monkeypatch):
+    started, release = _held_dry_run(monkeypatch)
+    first = client_for()
+    job_id = _start_arr(first)
+    assert started.wait(5)
+
+    again = client_for("bea").post("/api/setup/import/arr/dry-run", json=BODY)
+    plex = first.post("/api/setup/import/plex", json={"choices": []})
+    release.set()
+
+    assert (again.status_code, again.json()["error"]) == (409, "busy")
+    assert plex.status_code == 409
+    assert _until(_job(job_id), "ready").state == "ready"
+
+
+def test_a_poll_is_answered_while_the_apply_holds_the_write_lock(client_for, monkeypatch):
+    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 1})
+    holding, release = threading.Event(), threading.Event()
+    released_by_poller: list[bool] = []
+
+    def apply(conn, secret_key, sonarr, radarr, progress, *, actor):
+        with write_transaction(conn):
+            conn.execute("DELETE FROM settings WHERE key = 'no-such-key'")
+            progress(service.ADDING_TITLES, 1, 2)
+            holding.set()
+            released_by_poller.append(release.wait(10))
+        return {"series": 1}
+
+    monkeypatch.setattr(service, "apply", apply)
+    client = client_for()
+    job_id = _start_arr(client)
+    _until(_job(job_id), "ready")
+    client.post(f"/api/setup/import/{job_id}/apply")
+    assert holding.wait(5)
+
+    view = client.get(f"/api/setup/import/{job_id}").json()
+    release.set()
+
+    assert (view["state"], view["phase"], view["done"]) == ("applying", service.ADDING_TITLES, 1)
+    assert _until(_job(job_id), "done") and released_by_poller == [True]
+
+
+@pytest.mark.parametrize(
+    ("body", "named"),
+    [
+        ({"sonarr": {"url": SONARR_URL, "key": "k"}, "radarr": {"url": "ftp://192.168.1.20/", "key": "k"}}, "radarr"),
+        ({"sonarr": {"url": "http://169.254.169.254/", "key": "k"}}, "sonarr"),
+        ({"sonarr": {"url": "http://admin:pw@192.168.1.20:8989", "key": "k"}}, "sonarr"),
+    ],
+)  # fmt: skip
+def test_an_address_the_settings_refuse_is_bad_url_and_starts_nothing(client_for, body, named):
+    resp = client_for().post("/api/setup/import/arr/dry-run", json=body)
+
+    assert (resp.status_code, resp.json()["error"], resp.json()["app"]) == (400, "bad_url", named)
+    assert setup_import._jobs == {}
+
+
+def test_asking_for_neither_app_starts_nothing(client_for):
+    resp = client_for().post("/api/setup/import/arr/dry-run", json={})
+
+    assert resp.status_code == 400
+    assert setup_import._jobs == {}
+
+
+def test_apply_with_a_root_folder_mediaman_cannot_see_fails_naming_it(
+    client_for, conn, tmp_path, monkeypatch
+):
+    unseen = tmp_path / "not-mounted"
+    _fake_readers(monkeypatch, FakeSonarr(unseen, 1))
+    client = client_for()
+    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    _until(_job(job_id), "ready")
+
+    client.post(f"/api/setup/import/{job_id}/apply")
+    job = _until(_job(job_id), "failed")
+
+    error = client.get(f"/api/setup/import/{job_id}").json()["error"]
+    assert (error["code"], error["paths"]) == ("missing_roots", [str(unseen)])
+    assert str(unseen) in error["message"]
+    assert job.targets is None
+    assert _setting(conn, "setup_source") is None
+
+
+def test_cancel_stops_a_running_import_and_lets_go_of_its_keys(client_for, monkeypatch):
+    started, release = _held_dry_run(monkeypatch)
+    client = client_for()
+    job_id = _start_arr(client)
+    assert started.wait(5)
+
+    assert client.post(f"/api/setup/import/{job_id}/cancel").status_code == 204
+    release.set()
+    job = _until(_job(job_id), "failed")
+
+    assert job.error["code"] == "cancelled"
+    assert job.targets is None
+
+
+def test_an_unexpected_error_ends_the_job_with_a_fixed_message_and_no_key(
+    client_for, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+
+    def dry_run(db_path, secret_key, sonarr, radarr, progress):
+        raise sqlite3.OperationalError(f"disk I/O error near {sonarr.key}")
+
+    monkeypatch.setattr(service, "dry_run", dry_run)
+    client = client_for()
+    job_id = _start_arr(client)
+    _until(_job(job_id), "failed")
+
+    resp = client.get(f"/api/setup/import/{job_id}")
+
+    assert resp.json()["error"]["code"] == "failed"
+    assert "OperationalError" in caplog.text
+    for where in (resp.text, caplog.text):
+        assert SONARR_KEY not in where
+
+
+@pytest.fixture
+def plex_set_up(monkeypatch):
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda conn, key: object())
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: None)
+
+
+def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
+    client_for, conn, plex_set_up, monkeypatch
+):
+    prepared: list = []
+    monkeypatch.setattr(adopt_run, "prepare", lambda conn, choices: prepared.append(choices))
+    summary = {"series": 1, "movies": 2, "wanted": 0, "skipped": [], "skipped_total": 0}
+    monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
+    choice = {"plex_library": "1", "kind": "movie", "folder": "/media/films"}
+    client = client_for()
+
+    resp = client.post("/api/setup/import/plex", json={"choices": [choice]})
+    _until(_job(resp.json()["id"]), "done")
+
+    assert resp.status_code == 202
+    assert prepared == [[choice]]
+    assert client.get(f"/api/setup/import/{resp.json()['id']}").json()["summary"] == summary
+    assert _setting(conn, "setup_source") == "plex"
+
+
+def test_a_plex_choice_the_engine_would_refuse_is_told_and_starts_nothing(
+    client_for, plex_set_up, tmp_path
+):
+    choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "missing")}
+
+    resp = client_for().post("/api/setup/import/plex", json={"choices": [choice]})
+
+    assert (resp.status_code, resp.json()["error"]) == (400, "bad_choice")
+    assert str(tmp_path / "missing") in resp.json()["message"]
+    assert setup_import._jobs == {}
+
+
+def test_cancel_stops_a_plex_adoption_at_its_next_title(client_for, plex_set_up, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
+    monkeypatch.setattr(adopt_run, "prepare", lambda conn, choices: None)
+
+    def run(conn, plex, tmdb, progress):
+        started.set()
+        release.wait(10)
+        tmdb.find_by_tvdb(1)
+        return {}
+
+    monkeypatch.setattr(adopt_run, "run", run)
+    client = client_for()
+    job_id = client.post("/api/setup/import/plex", json={"choices": []}).json()["id"]
+    assert started.wait(5)
+
+    client.post(f"/api/setup/import/{job_id}/cancel")
+    release.set()
+
+    assert _until(_job(job_id), "failed").error["code"] == "cancelled"
+
+
+def test_plex_that_cannot_be_read_is_told_without_its_error_text(
+    client_for, plex_set_up, monkeypatch
+):
+    def ensure_scanned(conn, plex):
+        raise ConnectionError("http://192.168.1.30:32400/library?X-Plex-Token=plex-token-9f")
+
+    monkeypatch.setattr(adopt_run, "ensure_scanned", ensure_scanned)
+
+    resp = client_for().get("/api/setup/import/plex/libraries")
+
+    assert (resp.status_code, resp.json()["error"]) == (502, "unreachable")
+    assert "plex-token-9f" not in resp.text
+
+
+def test_starting_empty_records_it_and_setup_moves_past_the_library_step(client_for, conn):
+    for key, value in (("plex_url", "u"), ("plex_token", "t"), ("plex_libraries", '["1"]')):
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, '2026')",
+            (key, value),
+        )
+    conn.commit()
+    client = client_for()
+    assert client.get("/setup").headers["location"] == "/setup/source"
+
+    assert client.post("/api/setup/import/empty").status_code == 204
+
+    assert _setting(conn, "setup_source") == "empty"
+    assert client.get("/setup").headers["location"] == "/setup/apps"
+    assert client.get("/api/setup/state").json()["source"] == "empty"
