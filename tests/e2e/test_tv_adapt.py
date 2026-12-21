@@ -101,6 +101,25 @@ class _Adapting:
         self.page.on("pageerror", lambda e: self.errors.append(str(e)))
         self.console: list[str] = []
         self.page.on("console", lambda m: self.console.append(f"{m.type}: {m.text}"))
+        import logging
+
+        self.page.on("console", lambda m: logging.getLogger("trace").warning("tv says %s", m.text))
+        self.page.add_init_script(
+            """(() => {
+              const draw = CanvasRenderingContext2D.prototype.drawImage;
+              CanvasRenderingContext2D.prototype.drawImage = function (...a) {
+                console.log('drawImage start ' + (a[0] && a[0].tagName));
+                try { return draw.apply(this, a); } finally { console.log('drawImage end'); }
+              };
+              const load = HTMLMediaElement.prototype.load;
+              HTMLMediaElement.prototype.load = function () { console.log('media load'); return load.call(this); };
+              addEventListener('emptied', () => console.log('media emptied'), true);
+              addEventListener('waiting', () => console.log('media waiting'), true);
+              addEventListener('playing', () => console.log('media playing'), true);
+              addEventListener('loadstart', () => console.log('media loadstart'), true);
+              setInterval(() => console.log('tick'), 2000);
+            })()"""
+        )
         self.steps: list = []
         self.page.on(
             "request", lambda r: r.url.endswith("/api/tv/device/step") and self.steps.append(r)
