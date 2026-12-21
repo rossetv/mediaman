@@ -6,6 +6,10 @@ to a crash. A write called while the connection already has a transaction open
 raises OpenTransactionError: it would join that transaction and its record would
 land only when the caller commits, after the outside effect. The schema has no CHECK on value lists, so this module is the one
 place that validates them.
+
+A change worth showing to a person (a download sent, imported, failed or cancelled, a title
+that gave up) also writes a row of ``engine_events`` in the transaction of the change, so the
+two never disagree. Readers are in ``live.events``.
 """
 
 from __future__ import annotations
@@ -52,6 +56,8 @@ GRAB_TRANSITIONS: dict[str, frozenset[str]] = {
 GRAB_STATES = frozenset(GRAB_TRANSITIONS)
 # A grab in one of these states no longer holds its episodes or movie.
 _FINISHED = frozenset({"imported", "failed", "cancelled"})
+# Leaving 'sending' for one of these is the download client taking the grab.
+_SENT = frozenset({"queued", "downloading", "completed"})
 
 FAILURE_CAP = 8
 BLOCKLIST_TIME_SLACK = timedelta(minutes=2)
@@ -268,6 +274,10 @@ def set_grab_state(
         if new_state == "imported":
             for kind, title_id, season in grab_units(conn, grab_id):
                 conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season, now))
+        if new_state in _FINISHED:
+            _grab_event(conn, new_state, grab_id, now)
+        elif row["state"] == "sending" and new_state in _SENT:
+            _grab_event(conn, "grabbed", grab_id, now)
 
 
 def set_grab_source(
@@ -302,6 +312,7 @@ def fail_sending_grab(
         ).rowcount
         if moved:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+            _grab_event(conn, "failed", grab_id, now)
     return bool(moved)
 
 
@@ -333,6 +344,7 @@ def fail_release(
         )
         units = grab_units(conn, grab_id)
         conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        _grab_event(conn, "failed", grab_id, now)
         for entry in blocklist:
             guid = entry.get("guid")
             if guid is not None and _one(
@@ -362,7 +374,9 @@ def fail_release(
         return [
             season
             for kind, title_id, season in units
-            if _count_failure(conn, kind, title_id, season, now, None)
+            if _count_failure(
+                conn, kind, title_id, season, now, None, grab_id=grab_id, reason=error
+            )
         ]
 
 
@@ -378,6 +392,7 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
         ).rowcount
         if moved:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+            _grab_event(conn, "cancelled", grab_id, now)
     return bool(moved)
 
 
@@ -532,6 +547,9 @@ def _count_failure(
     season_number: int,
     now: str,
     next_search_at: str | None,
+    *,
+    grab_id: int | None = None,
+    reason: str = "",
 ) -> bool:
     conn.execute(
         "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
@@ -547,7 +565,10 @@ def _count_failure(
         " AND failures >= ? AND gave_up_at IS NULL",
         (now, kind, title_id, season_number, FAILURE_CAP),
     )
-    return cur.rowcount == 1
+    gave_up = cur.rowcount == 1
+    if gave_up:
+        _gave_up_event(conn, kind, title_id, season_number, now, grab_id, reason)
+    return gave_up
 
 
 def reset_attempts(
@@ -565,6 +586,152 @@ RESET_ATTEMPTS_SQL = (
     " VALUES (?, ?, ?, 0, ?) ON CONFLICT (kind, title_id, season_number) DO UPDATE SET"
     " failures = 0, gave_up_at = NULL, next_search_at = NULL, reset_at = excluded.reset_at"
 )
+
+
+# === Events ===
+
+
+def mark_retrying(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Flag the failed event of a grab as retrying when another grab now holds any of its
+    episodes or its movie; False when there is no such event or no such grab."""
+    with own_transaction(conn):
+        cur = conn.execute(
+            "UPDATE engine_events SET retrying = 1 WHERE grab_id = ? AND kind = 'failed'"
+            " AND EXISTS (SELECT 1 FROM engine_grab_items mine JOIN engine_grab_items other"
+            " ON other.episode_id = mine.episode_id OR other.movie_id = mine.movie_id"
+            " WHERE mine.grab_id = ? AND other.grab_id != mine.grab_id AND other.active = 1)",
+            (grab_id, grab_id),
+        )
+    return cur.rowcount == 1
+
+
+def _title(conn: sqlite3.Connection, kind: str, title_id: int) -> sqlite3.Row | None:
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    return _one(conn, f"SELECT tmdb_id, title FROM {table} WHERE id = ?", title_id)
+
+
+def _insert_event(
+    conn: sqlite3.Connection,
+    kind: str,
+    now: str,
+    *,
+    ref: str,
+    grab_id: int | None,
+    title_kind: str,
+    title: sqlite3.Row,
+    episodes: Iterable[tuple[int, int]] = (),
+    release_name: str = "",
+    quality: str = "",
+    replaced: bool = False,
+    reason: str = "",
+) -> None:
+    conn.execute(
+        "INSERT INTO engine_events (at, kind, ref, grab_id, title_kind, tmdb_id, title, episodes,"
+        " release_name, quality, replaced, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            now,
+            kind,
+            ref,
+            grab_id,
+            title_kind,
+            title["tmdb_id"],
+            title["title"],
+            json.dumps([list(e) for e in episodes]),
+            release_name,
+            quality,
+            int(replaced),
+            reason,
+        ),
+    )
+
+
+def _grab_episodes(conn: sqlite3.Connection, grab_id: int) -> list[tuple[int, int]]:
+    rows = conn.execute(
+        "SELECT e.season_number, e.episode_number FROM engine_grab_items i"
+        " JOIN engine_episodes e ON e.id = i.episode_id WHERE i.grab_id = ?"
+        " ORDER BY e.season_number, e.episode_number",
+        (grab_id,),
+    ).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def _grab_event(conn: sqlite3.Connection, kind: str, grab_id: int, now: str) -> None:
+    """Record what became of a grab, from the row as the caller's write left it. A title
+    that is gone has nothing to show, so it writes no event."""
+    grab = _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
+    title = None if grab is None else _title(conn, grab["kind"], grab["title_id"])
+    if grab is None or title is None:
+        return
+    if kind == "grabbed" and _one(
+        conn, "SELECT 1 FROM engine_events WHERE grab_id = ? AND kind = 'grabbed'", grab_id
+    ):
+        return  # a held grab sent again
+    replaced = kind == "imported" and bool(
+        _one(
+            conn,
+            "SELECT 1 FROM engine_import_steps WHERE grab_id = ? AND old_file_id IS NOT NULL",
+            grab_id,
+        )
+    )
+    _insert_event(
+        conn,
+        kind,
+        now,
+        ref=grab["tracking_id"],
+        grab_id=grab_id,
+        title_kind=grab["kind"],
+        title=title,
+        episodes=_grab_episodes(conn, grab_id),
+        release_name=grab["release_title"],
+        quality=grab["quality_name"] or "",
+        replaced=replaced,
+        reason=(grab["last_error"] or "") if kind in ("failed", "cancelled") else "",
+    )
+
+
+def _gave_up_event(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    season: int,
+    now: str,
+    grab_id: int | None,
+    reason: str,
+) -> None:
+    title = _title(conn, kind, title_id)
+    if title is None:
+        return
+    grab = (
+        None if grab_id is None else _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
+    )
+    if grab is None:
+        suffix = "" if season < 0 else f"-s{season}"
+        ref, release_name, quality, episodes = (
+            f"search-{kind}-{title['tmdb_id']}{suffix}",
+            "",
+            "",
+            [],
+        )
+    else:
+        ref, release_name, quality = (
+            grab["tracking_id"],
+            grab["release_title"],
+            grab["quality_name"] or "",
+        )
+        episodes = [e for e in _grab_episodes(conn, grab["id"]) if e[0] == season]
+    _insert_event(
+        conn,
+        "gave_up",
+        now,
+        ref=ref,
+        grab_id=grab_id,
+        title_kind=kind,
+        title=title,
+        episodes=episodes,
+        release_name=release_name,
+        quality=quality,
+        reason=reason,
+    )
 
 
 # === Plex scans ===

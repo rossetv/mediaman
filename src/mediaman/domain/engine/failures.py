@@ -54,7 +54,8 @@ def release_failed(
 ) -> list[int] | None:
     """The grab's release is bad: fail and blocklist it with its twins, count the failure, then
     hand each season or movie that has not given up to *next_release* (a retry search is
-    queued for it without one, or when it raises), and owe the requesters of each that just
+    queued for it without one, or when it raises), flag the failed event as retrying when
+    another grab now holds what this one held, and owe the requesters of each that just
     gave up their mail. Returns the seasons (-1 for a movie) that gave up; None when the
     grab could not fail from where it is, and then nothing follows."""
     grab = state.get_grab(conn, grab_id)
@@ -73,6 +74,7 @@ def release_failed(
             continue  # searched weekly only, by the planner
         unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
         _next(conn, unit, now, next_release)
+    state.mark_retrying(conn, grab_id)
     return gave_up
 
 

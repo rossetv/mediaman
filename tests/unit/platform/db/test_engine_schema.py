@@ -40,6 +40,7 @@ ENGINE_TABLES = {
     "engine_wanted_attempts",
     "engine_plex_scans",
     "engine_shadow_decisions",
+    "engine_events",
     "engine_meta",
 }
 
@@ -577,9 +578,16 @@ def test_every_set_null_foreign_key_column_has_an_index(conn):
     assert missing == []
 
 
+def _undo_version_6(conn: sqlite3.Connection) -> None:
+    conn.execute("DROP TABLE engine_events")
+    conn.execute("DROP INDEX idx_engine_episodes_air_date")
+    conn.execute("ALTER TABLE engine_movies DROP COLUMN release_date")
+
+
 def _as_version_4(conn: sqlite3.Connection) -> None:
     """Make the open database look as the last release before the shadow table left it."""
     conn.execute("DROP TABLE engine_shadow_decisions")
+    _undo_version_6(conn)
     conn.execute("UPDATE engine_meta SET value = '4' WHERE key = 'schema_version'")
     conn.commit()
 
@@ -621,3 +629,75 @@ def test_a_version_older_than_the_oldest_step_is_still_refused_when_configured(d
 
     with pytest.raises(EngineSchemaChangedError, match="migration"):
         init_db(str(db_path))
+
+
+def _as_version_5(conn: sqlite3.Connection) -> None:
+    """Make the open database look as the last release before the events table left it."""
+    _undo_version_6(conn)
+    conn.execute("UPDATE engine_meta SET value = '5' WHERE key = 'schema_version'")
+    conn.commit()
+
+
+def test_a_configured_version_5_database_is_migrated_and_keeps_its_data(db_path):
+    conn = init_db(str(db_path))
+    conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('Example Indexer', 'https://indexer.example', 'enc:abc', ?)",
+        (NOW,),
+    )
+    conn.execute(
+        "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
+        " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
+        " VALUES ('movie', 1, 'Example', 'Example.2020', 'g', 1, 'q', 1, 'r', 'o', ?, ?)",
+        (NOW, NOW),
+    )
+    _movie(conn)
+    _as_version_5(conn)
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        assert _meta(conn, "schema_version") == str(ENGINE_SCHEMA_VERSION)
+        assert _count(conn, "engine_indexers") == 1
+        assert _count(conn, "engine_shadow_decisions") == 1
+        assert conn.execute("SELECT release_date FROM engine_movies").fetchall()[0][0] is None
+        assert "idx_engine_episodes_air_date" in {
+            r[1] for r in conn.execute("PRAGMA index_list(engine_episodes)")
+        }
+        conn.execute(
+            "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title)"
+            " VALUES (?, 'failed', 'r', 'tv', 1, 'Example')",
+            (NOW,),
+        )
+        names = {r[1] for r in conn.execute("PRAGMA index_list(engine_events)")}
+        assert {"idx_engine_events_at", "idx_engine_events_title"} <= names
+    finally:
+        conn.close()
+
+
+def test_the_migrated_tables_are_the_ones_a_new_database_gets(db_path, tmp_path):
+    migrated = init_db(str(db_path))
+    _as_version_5(migrated)
+    migrated.close()
+    migrated = init_db(str(db_path))
+    fresh = init_db(str(tmp_path / "fresh.db"))
+    try:
+
+        def shape(c, table):
+            return [tuple(r) for r in c.execute(f"PRAGMA table_info({table})")]
+
+        for table in ("engine_events", "engine_movies"):
+            assert shape(migrated, table) == shape(fresh, table)
+    finally:
+        migrated.close()
+        fresh.close()
+
+
+def test_events_are_numbered_without_reuse_after_the_newest_is_deleted(conn):
+    insert = (
+        "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title)"
+        " VALUES (?, 'failed', 'r', 'tv', 1, 'Example')"
+    )
+    conn.execute(insert, (NOW,))
+    conn.execute("DELETE FROM engine_events")
+    assert conn.execute(insert, (NOW,)).lastrowid == 2

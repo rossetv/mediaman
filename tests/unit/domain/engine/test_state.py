@@ -324,6 +324,7 @@ _WRITES = {
     "fail_sending_grab": lambda c: state.fail_sending_grab(c, 1, NOW, error="x", our_fault=True),
     "fail_release": lambda c: state.fail_release(c, 1, NOW, error="x"),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
+    "mark_retrying": lambda c: state.mark_retrying(c, 1),
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
@@ -388,3 +389,125 @@ def test_a_grab_not_yet_importing_can_be_cancelled_and_frees_its_items(conn, eps
         state.set_grab_state(conn, gid, step, NOW)
     state.set_grab_state(conn, gid, "cancelled", LATER)
     assert _active(conn, gid) == [0, 0]
+
+
+# === Events ===
+
+
+def _events(conn):
+    return [
+        (r["kind"], r["ref"], r["reason"])
+        for r in conn.execute("SELECT kind, ref, reason FROM engine_events ORDER BY id")
+    ]
+
+
+def test_sending_a_grab_to_the_client_writes_one_grabbed_event_with_what_it_is(conn, eps):
+    gid = _grab(conn, "t1", episodes=eps, quality_name="WEBDL-1080p")
+    assert _events(conn) == []
+    state.set_grab_state(conn, gid, "queued", LATER)
+    state.set_grab_state(conn, gid, "downloading", LATER)
+    row = conn.execute("SELECT * FROM engine_events").fetchone()
+    assert (row["kind"], row["ref"], row["at"], row["grab_id"]) == ("grabbed", "t1", LATER, gid)
+    assert (row["title_kind"], row["tmdb_id"], row["title"]) == ("tv", 1, "Example Show")
+    assert (row["episodes"], row["release_name"], row["quality"]) == (
+        "[[1, 1], [1, 2]]",
+        "Example.Show.S01E01",
+        "WEBDL-1080p",
+    )
+    assert _events(conn) == [("grabbed", "t1", "")]
+
+
+def test_a_held_grab_sent_again_is_grabbed_only_once(conn, eps):
+    gid = _grab(conn, "t1", episodes=eps)
+    state.set_grab_state(conn, gid, "held", NOW, error="disk full", our_fault=True)
+    state.set_grab_state(conn, gid, "sending", NOW)
+    state.set_grab_state(conn, gid, "queued", LATER)
+    assert [e[0] for e in _events(conn)] == ["grabbed"]
+
+
+def test_every_download_ends_in_exactly_one_terminal_event(conn, eps):
+    ends = {
+        "imported": ("completed", "importing"),
+        "failed": ("downloading",),
+        "cancelled": ("queued",),
+    }
+    for n, (end, path) in enumerate(ends.items()):
+        series = store.add_series(conn, tmdb_id=100 + n, title=f"Show {n}", now=NOW)
+        ep = store.add_episode(conn, series, 1, 1)
+        gid = state.begin_grab(
+            conn, tracking_id=f"x{n}", kind="tv", title_id=series, release_title="r",
+            origin="press", now=NOW, episode_ids=[ep],
+        )  # fmt: skip
+        for step in path:
+            state.set_grab_state(conn, gid, step, NOW)
+        state.set_grab_state(conn, gid, end, LATER, error=None if end == "imported" else "why")
+        with pytest.raises(ValueError):
+            state.set_grab_state(conn, gid, end, LATER)
+    terminal = [e for e in _events(conn) if e[0] != "grabbed"]
+    assert terminal == [("imported", "x0", ""), ("failed", "x1", "why"), ("cancelled", "x2", "why")]
+
+
+def test_an_import_that_took_the_place_of_a_file_is_a_replacement(conn, eps):
+    gid = _grab(conn, "t1", episodes=eps)
+    for step in ("completed", "importing"):
+        state.set_grab_state(conn, gid, step, NOW)
+    state.begin_import_step(conn, gid, "/dl/a.mkv", NOW, old_file_id=7)
+    state.set_grab_state(conn, gid, "imported", LATER)
+    assert conn.execute("SELECT replaced FROM engine_events WHERE kind = 'imported'").fetchone()[0]
+
+
+def test_a_failed_send_and_a_cancelled_grab_write_their_events(conn, eps):
+    gid = _grab(conn, "t1", episodes=[eps[0]])
+    assert state.fail_sending_grab(conn, gid, LATER, error="client down", our_fault=True)
+    assert not state.fail_sending_grab(conn, gid, LATER, error="again", our_fault=True)
+    other = _grab(conn, "t2", episodes=[eps[0]])
+    assert state.cancel_grab(conn, other, LATER, error="gone")
+    assert not state.cancel_grab(conn, other, LATER, error="gone")
+    assert _events(conn) == [("failed", "t1", "client down"), ("cancelled", "t2", "gone")]
+
+
+def test_a_change_and_its_event_stand_or_fall_together(conn, eps):
+    gid = _grab(conn, "t1", episodes=eps)
+    conn.execute("DROP TABLE engine_events")
+    with pytest.raises(sqlite3.OperationalError):
+        state.set_grab_state(conn, gid, "failed", LATER, error="boom")
+    assert state.get_grab(conn, gid)["state"] == "sending"
+    assert _active(conn, gid) == [1, 1]
+
+
+def test_a_refused_transition_writes_no_event(conn, eps):
+    gid = _grab(conn, "t1", episodes=eps)
+    with pytest.raises(ValueError):
+        state.set_grab_state(conn, gid, "imported", LATER)
+    assert _events(conn) == []
+
+
+def test_the_search_that_reaches_the_cap_writes_one_gave_up_event(conn, eps):
+    for _ in range(state.FAILURE_CAP - 1):
+        assert not state.record_failure(conn, "tv", 1, NOW, season_number=1)
+    assert _events(conn) == []
+    assert state.record_failure(conn, "tv", 1, LATER, season_number=1)
+    assert not state.record_failure(conn, "tv", 1, LATER, season_number=1)
+    assert _events(conn) == [("gave_up", "search-tv-1-s1", "")]
+
+
+def test_a_movie_that_gives_up_has_a_search_ref_without_a_season(conn):
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    for _ in range(state.FAILURE_CAP):
+        state.record_failure(conn, "movie", movie, NOW)
+    row = conn.execute("SELECT * FROM engine_events").fetchone()
+    assert (row["kind"], row["ref"], row["title_kind"], row["episodes"]) == (
+        "gave_up",
+        "search-movie-9",
+        "movie",
+        "[]",
+    )
+
+
+def test_a_title_that_is_gone_writes_no_event_and_does_not_fail_the_change(conn, eps):
+    gid = _grab(conn, "t1", episodes=eps)
+    conn.execute("DELETE FROM engine_series")
+    conn.commit()
+    state.set_grab_state(conn, gid, "failed", LATER, error="x")
+    assert state.get_grab(conn, gid)["state"] == "failed"
+    assert _events(conn) == []
