@@ -113,7 +113,7 @@ def _since(
 ) -> datetime | None:
     """Return from when a run reads library *library_id*, or None when it walks it whole."""
     started = parse_iso_utc(engine._started_at or "")
-    if not mark or started is None:
+    if engine._full_walk or not mark or started is None:
         return None
     if mark.get("uuid") != engine._library_uuids.get(library_id):
         return None

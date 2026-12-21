@@ -440,6 +440,17 @@ class TestLibrarySync:
         assert resp.status_code == 200
         assert resp.json() == {"ok": True, "synced": 42, "errors": 0, "removed": 0}
 
+    def test_a_press_of_sync_library_asks_for_a_full_walk(
+        self, app_factory, authed_client, conn, db_path
+    ):
+        app = _app(app_factory, conn, db_path)
+        client = authed_client(app, conn)
+        with patch(
+            "mediaman.domain.library.scanner.runner.run_library_sync", return_value={"synced": 1}
+        ) as run:
+            client.post("/api/library/sync")
+        assert run.call_args.kwargs["full"] is True
+
     def test_library_sync_says_what_failed_and_what_went(
         self, app_factory, authed_client, conn, db_path
     ):

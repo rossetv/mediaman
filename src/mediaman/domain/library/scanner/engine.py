@@ -170,6 +170,7 @@ class ScanEngine:
         self._secret_key = secret_key
         # When the current run began, before it listed anything in Plex.
         self._started_at: str | None = None
+        self._full_walk = False
         # The keys Plex lists in the current run, as far as it has been read.
         self._listed_keys: set[str] = set()
         # Why each library the current scan could not read from Plex was left out of it.
@@ -190,7 +191,7 @@ class ScanEngine:
             unusable=unusable_arrs,
         )
 
-    def sync_library(self) -> dict[str, int]:
+    def sync_library(self, *, full: bool = False) -> dict[str, int]:
         """Sync media items from Plex without the weekly scan's follow-ups.
 
         A lightweight alternative to run_scan that brings the ``media_items``
@@ -202,8 +203,10 @@ class ScanEngine:
         once, as an orphan. Titles are read and stored a page at a time, each
         page committed before the next is read, so no SQLite write lock is held
         while Plex is waited on and what the sync holds does not grow with the
-        library. See _sync_library.
+        library. See _sync_library. With *full* every library is read whole, as a person's
+        press of the button asks.
         """
+        self._full_walk = full
         self._started_at = now_iso()
         self._listed_keys = set()
         self._unread_places = set()

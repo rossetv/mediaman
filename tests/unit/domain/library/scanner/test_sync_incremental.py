@@ -107,7 +107,7 @@ class _Plex(PlexLibraryReads):
         return super().read_shows(library_id, keys)
 
 
-def _sync(conn, plex, **engine):
+def _sync(conn, plex, *, full=False, **engine):
     return ScanEngine(
         conn=conn,
         plex_client=plex,
@@ -116,7 +116,7 @@ def _sync(conn, plex, **engine):
         library_titles={"1": "Films", "2": "TV"},
         secret_key="k",
         **engine,
-    ).sync_library()
+    ).sync_library(full=full)
 
 
 def _rows(conn):
@@ -243,6 +243,18 @@ def test_a_library_is_read_whole_again_a_week_after_it_last_was(synced, freezer)
 
     freezer.tick(timedelta(hours=1))
     _sync(conn, plex)
+
+    everything = {"m1", "m2", "m3", "m5", "m6", "m7", "A", "B", "D", *_MORE_FILMS, *_MORE_SHOWS}
+    assert _read(plex) == everything
+
+
+def test_a_sync_asked_for_in_full_reads_every_library_whole_at_once(synced, freezer):
+    conn, plex = synced
+    freezer.tick(timedelta(minutes=1))
+    _sync(conn, plex)
+    assert _read(plex) == set()
+
+    _sync(conn, plex, full=True)
 
     everything = {"m1", "m2", "m3", "m5", "m6", "m7", "A", "B", "D", *_MORE_FILMS, *_MORE_SHOWS}
     assert _read(plex) == everything

@@ -530,7 +530,7 @@ class SyncBusy(Exception):
 
 
 def run_library_sync(
-    conn: sqlite3.Connection, secret_key: str, *, wait: bool = True
+    conn: sqlite3.Connection, secret_key: str, *, wait: bool = True, full: bool = False
 ) -> ScanSummary:
     """Sync library from Plex without the weekly scan's follow-ups.
 
@@ -540,7 +540,8 @@ def run_library_sync(
 
     It drops titles Plex no longer lists, so it waits for an eviction pass to end, and none
     begins while it runs. With *wait* off it raises `SyncBusy` instead of waiting, for a
-    person's press that must answer.
+    person's press that must answer. With *full* every library is read whole, not just for
+    what changed.
     """
     from mediaman.domain.eviction.run import PASS_LOCK
     from mediaman.domain.library.scanner.engine import ScanEngine
@@ -562,7 +563,7 @@ def run_library_sync(
             library_uuids=bundle.lib_uuids,
             secret_key=secret_key,
         )
-        result = engine.sync_library()
+        result = engine.sync_library(full=full)
         _link_arr_ids(conn, secret_key)
     finally:
         PASS_LOCK.release()
