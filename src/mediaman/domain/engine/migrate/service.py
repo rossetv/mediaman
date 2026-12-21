@@ -1,0 +1,600 @@
+"""The move from Sonarr and Radarr into the engine's own library, for the command and the web.
+
+``dry_run`` reads the apps, tries the whole move on a temporary copy of the database and
+says what it would do; ``apply`` does it on the real database, committing in short steps so
+mediaman keeps working meanwhile: the configuration, then the titles a few at a time, then
+the blocklist. Each title goes in with its episodes and files in one transaction, so a
+reader of the library, the engine's own included, only ever sees whole titles. A title
+already adopted is skipped, so a run that stops part-way can simply be run again.
+
+The API keys are arguments only: never stored, logged or put in an error's text. Both apps
+are only ever read with GET. ``progress(phase, done, total)`` is called as the move goes,
+sometimes with the database's write lock held, so it must only note the values in memory;
+an exception it raises stops the move as any failure does. ``total`` is 0 where a phase has
+no count.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import sqlite3
+import tempfile
+import time
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
+from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
+from mediaman.domain.engine.migrate.adopt_titles import (
+    adopt_titles,
+    find_tmdb_ids,
+    missing_root_folders,
+)
+from mediaman.domain.engine.migrate.arr_read import (
+    ArrReader,
+    ArrReadError,
+    MovieFilesByMovie,
+    PerSeries,
+    slim_blocklist_entry,
+    slim_movie,
+    slim_series,
+)
+from mediaman.domain.engine.migrate.config import adopt_blocklist, adopt_config
+from mediaman.domain.engine.migrate.numbering_check import compare_numbering
+from mediaman.domain.engine.migrate.report import MigrationReport
+from mediaman.platform.db import init_db, open_thread_connection, write_transaction
+from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
+from mediaman.platform.db.engine_schema import EngineSchemaChangedError
+from mediaman.shared.audit import security_event_or_raise
+from mediaman.shared.settings_reader import get_string_setting
+from mediaman.shared.time import now_iso
+
+# A batch of titles holds the write lock for at most this many titles or seconds; the
+# pause after it is longer than SQLite's longest wait between tries for the lock, so
+# mediaman's own writers get in.
+BATCH_TITLES = 25
+BATCH_SECONDS = 1.0
+BATCH_PAUSE_SECONDS = 0.15
+_COPY_PREFIX = ".migrate-dry-run-"
+# A dry run's copy left by a run that was killed is removed once it is this old.
+_STALE_COPY_SECONDS = 3600
+# Free space a dry run leaves on the data volume beyond the copy itself.
+_COPY_MARGIN_BYTES = 64 * 1024 * 1024
+# The summary lists at most this many titles not adopted, and counts the rest.
+SUMMARY_LIMIT = 50
+
+ADDING_TITLES = "Adding titles"
+_TITLE_KINDS = ("series", "movie")
+_NOTHING_CHANGED = "Nothing was changed."
+KEPT = "What was adopted before this is kept, each title whole; run it again to adopt the rest."
+
+Progress = Callable[[str, int, int], None]
+
+
+def _no_progress(phase: str, done: int, total: int) -> None:
+    return None
+
+
+def no_pause(seconds: float) -> None:
+    return None
+
+
+@dataclass(frozen=True)
+class ArrTarget:
+    """One app to read: its address and API key. The key is left out of the repr."""
+
+    url: str
+    key: str = field(repr=False)
+
+
+class MigrationError(Exception):
+    """The move cannot start or go on; the text says why in plain words, never with a key."""
+
+
+class ArrUnreachable(MigrationError):
+    """An app could not be read: not reached, the key refused, or an answer not understood."""
+
+
+class MissingRootsError(MigrationError):
+    """Root folders that titles would go in are not folders this process can see."""
+
+    def __init__(self, paths: list[str]) -> None:
+        self.paths = list(paths)
+        super().__init__(
+            f"These root folders are not folders mediaman can see: {', '.join(self.paths)}."
+            " Mount them in mediaman's container at the same paths, then run it again."
+            f" {_NOTHING_CHANGED}"
+        )
+
+
+class EngineOnError(MigrationError):
+    """The engine is on and the move may not run alongside it."""
+
+
+class NoRoomForCopy(MigrationError):
+    """The data volume has no room for a dry run's copy of the database."""
+
+    def __init__(self, free_mib: int, needed_mib: int) -> None:
+        self.free_mib, self.needed_mib = free_mib, needed_mib
+        super().__init__(
+            "There is not enough free space beside the database for a dry run's copy of it"
+            f" ({free_mib} MiB free, {needed_mib} MiB needed)."
+        )
+
+
+class SchemaTooOld(MigrationError):
+    """The database is at a schema this version cannot work on."""
+
+
+def validate_arr_url(url: str) -> str | None:
+    """Why *url* may not be used as a Sonarr or Radarr address, in plain words, or None.
+
+    The rule Settings apply to those addresses: a LAN or loopback address is allowed, since
+    that is where the apps live; another scheme, a user name or password in it, a cloud
+    metadata address or a name that does not resolve is not.
+    """
+    # Imported here: the settings rule lives with the web routes, which the command never loads.
+    from mediaman.web.routes.settings.core import _url_refusal
+
+    refusal = _url_refusal("sonarr_url", "This address", url.strip())
+    return None if refusal is None else refusal[1]
+
+
+def _empty_data() -> dict[str, Any]:
+    data: dict[str, Any] = {}
+    for app in ("sonarr", "radarr"):
+        for name in ("series", "movies", "moviefiles", "blocklist", "profiles", "rootfolders"):
+            data[f"{app}_{name}"] = []
+    data["sonarr_episodes"] = {}
+    data["sonarr_episodefiles"] = {}
+    return data
+
+
+def read_arrs(
+    sonarr: ArrReader | None, radarr: ArrReader | None, report: MigrationReport
+) -> dict[str, Any]:
+    """Everything the adopters need, read from whichever apps were given.
+
+    The title lists, the blocklists, the profiles and the root folders are read now, the
+    titles and blocklists cut down to the fields the adopters read. A series' episodes and
+    files, and a page of movies' files, are read when the adopters reach them and dropped
+    after, so a large library never sits in memory whole.
+
+    Raises:
+        ArrReadError: an app could not be read.
+    """
+    data = _empty_data()
+    for app, reader in (("sonarr", sonarr), ("radarr", radarr)):
+        if reader is None:
+            continue
+        data[f"{app}_blocklist"] = [slim_blocklist_entry(e) for e in reader.blocklist()]
+        data[f"{app}_profiles"] = reader.quality_profiles()
+        data[f"{app}_rootfolders"] = reader.root_folders()
+    if sonarr is not None:
+        data["sonarr_series"] = [slim_series(s) for s in sonarr.series()]
+        data["sonarr_episodes"] = PerSeries(sonarr.episodes)
+        data["sonarr_episodefiles"] = PerSeries(sonarr.episode_files)
+    if radarr is not None:
+        data["radarr_movies"] = [slim_movie(m) for m in radarr.movies()]
+        data["radarr_moviefiles"] = MovieFilesByMovie(radarr, data["radarr_movies"])
+    for reader in (sonarr, radarr):
+        for line in reader.notes if reader is not None else []:
+            report.note(line)
+    return data
+
+
+class _Batches:
+    """Called before each title: once the open write holds ``BATCH_TITLES`` titles or has
+    held the lock ``BATCH_SECONDS``, commits it, pauses so other writers get in, and opens
+    the next."""
+
+    def __init__(self, conn: sqlite3.Connection, pause: Callable[[float], None]) -> None:
+        self._conn = conn
+        self._pause = pause
+        self._held = 0
+        self._started = 0.0
+
+    def begin(self) -> None:
+        self._conn.execute("BEGIN IMMEDIATE")
+        self._held, self._started = 0, time.monotonic()
+
+    @contextlib.contextmanager
+    def idle(self) -> Iterator[None]:
+        """Commits the open write, if any, and pauses so other writers get in; opens the next
+        when the block ends. Anything slow, such as a read from an arr, belongs in the block."""
+        if self._conn.in_transaction:
+            self._conn.commit()
+            if self._held:
+                self._pause(BATCH_PAUSE_SECONDS)
+        yield
+        self.begin()
+
+    def __call__(self) -> None:
+        if self._held >= BATCH_TITLES or time.monotonic() - self._started >= BATCH_SECONDS:
+            self._conn.commit()
+            self._pause(BATCH_PAUSE_SECONDS)
+            self.begin()
+        self._held += 1
+
+
+def run_adopters(
+    conn: sqlite3.Connection,
+    data: dict[str, Any],
+    report: MigrationReport,
+    tmdb: TmdbMetadataClient | None = None,
+    *,
+    refuse_missing_roots: bool = False,
+    pause: Callable[[float], None] = no_pause,
+    progress: Progress = _no_progress,
+    roots_fix: str = "--apply refuses to start until it is.",
+) -> dict[str, dict[Any, int]]:
+    """Run each adopter in order on ``conn``, committing as it goes: the configuration in
+    one transaction, the titles in batches, then the blocklist. TMDB is only asked with no
+    write open. On an error the open transaction is rolled back and what was committed
+    before it stays, each title whole. Returns each app's arr profile id -> engine profile id.
+
+    The blocklist goes last because its entries name titles the engine must already have.
+    *roots_fix* ends the note on a root folder titles use that is not on disk.
+
+    Raises:
+        MissingRootsError: *refuse_missing_roots* is set and a root folder titles would go
+            in is missing; nothing was written.
+        ArrReadError: an app could not be read for a title's episodes or files.
+    """
+    now = now_iso()
+    total = len(data.get("sonarr_series") or []) + len(data.get("radarr_movies") or [])
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        profiles = adopt_config(conn, data, report, now)
+        missing = missing_root_folders(conn, data)
+        used = [path for path, count in missing.items() if count]
+        if used and refuse_missing_roots:
+            raise MissingRootsError(used)
+        conn.commit()
+        for path, count in missing.items():
+            report.note(
+                f"Root folder {path}, which {count} titles go in, is not a folder mediaman"
+                f" can see; {roots_fix}"
+                if count
+                else f"Root folder {path} is not a folder mediaman can see; no title goes in it."
+            )
+        tmdb_ids = None
+        if tmdb is not None:
+            progress("Looking up TMDB ids", 0, 0)
+            tmdb_ids = find_tmdb_ids(conn, data, tmdb)
+        batches = _Batches(conn, pause)
+        done = 0
+
+        def checkpoint() -> None:
+            nonlocal done
+            batches()
+            progress(ADDING_TITLES, done, total)
+            done += 1
+
+        batches.begin()
+        adopt_titles(
+            conn,
+            data,
+            report,
+            now,
+            tmdb_ids=tmdb_ids,
+            profiles=profiles,
+            checkpoint=checkpoint,
+            idle=batches.idle,
+        )
+        conn.commit()
+        progress(ADDING_TITLES, total, total)
+        progress("Adding the blocklist", 0, 0)
+        conn.execute("BEGIN IMMEDIATE")
+        adopt_blocklist(conn, data, report, now)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    if tmdb is None and data.get("sonarr_series"):
+        report.note(
+            "Series without a TMDB id were skipped: no TMDB key is set. Add the TMDB Read"
+            " Token in mediaman's Settings and run again to adopt them."
+        )
+    return profiles
+
+
+def tmdb_client(conn: sqlite3.Connection, secret_key: str) -> TmdbMetadataClient | None:
+    """A TMDB client on the saved Read Token, or None when none is saved."""
+    token = get_string_setting(conn, "tmdb_read_token", secret_key=secret_key, default="")
+    return TmdbMetadataClient(token.strip()) if token.strip() else None
+
+
+def compare_numbering_safely(
+    conn: sqlite3.Connection,
+    data: dict[str, Any],
+    report: MigrationReport,
+    tmdb: TmdbMetadataClient | None,
+) -> None:
+    """Compare the numbering on *conn* with TMDB and TVmaze, noting a failure on *report*."""
+    try:
+        compare_numbering(conn, data, report, tmdb, TvmazeClient() if tmdb else None)
+    except Exception as exc:  # rationale: the comparison only informs; it must not stop the run
+        report.note(f"Numbering could not be compared ({type(exc).__name__}).")
+
+
+def _remove_copy(path: str) -> None:
+    for name in (path, f"{path}-wal", f"{path}-shm", f"{path}-journal"):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name)
+
+
+def _remove_stale_copies(directory: Path) -> None:
+    """Remove the copies a killed dry run left: those, with their -wal and -shm, that nothing
+    has written to for an hour."""
+    newest: dict[str, float] = {}
+    for entry in directory.glob(f"{_COPY_PREFIX}*"):
+        base = entry.name.removesuffix("-journal").removesuffix("-wal").removesuffix("-shm")
+        with contextlib.suppress(OSError):
+            newest[base] = max(newest.get(base, 0.0), entry.stat().st_mtime)
+    for base, modified in newest.items():
+        if time.time() - modified >= _STALE_COPY_SECONDS:
+            _remove_copy(str(directory / base))
+
+
+def _refuse_without_room_for_copy(db_path: Path) -> None:
+    size = sum(p.stat().st_size for p in (db_path, Path(f"{db_path}-wal")) if p.exists())
+    free = shutil.disk_usage(db_path.parent).free
+    if free < size + _COPY_MARGIN_BYTES:
+        raise NoRoomForCopy(free // 2**20, (size + _COPY_MARGIN_BYTES) // 2**20)
+
+
+@contextlib.contextmanager
+def dry_run_copy(db_path: Path, *, upgrade: bool) -> Iterator[sqlite3.Connection]:
+    """The database copied to a temporary file beside it, removed when the block ends,
+    whatever happens; the real file is never written. The copy is a file, not memory: a
+    large database would otherwise sit in the process's heap, and it sits on the data's own
+    volume: the system's temporary folder can be a small memory disk.
+
+    *upgrade* brings the copy's schema up to date, for a process that has not done so for
+    the real file. A running app has, and must not: that would point its own connections
+    at the copy.
+
+    Raises:
+        SchemaTooOld: the database is at a schema this version cannot work on.
+        NoRoomForCopy: the volume has no room for the copy.
+        sqlite3.Error: the database could not be read.
+    """
+    try:
+        check_schema_version(str(db_path))
+    except (SchemaTooOldError, EngineSchemaChangedError) as exc:
+        raise SchemaTooOld(str(exc)) from exc
+    _remove_stale_copies(db_path.parent)
+    _refuse_without_room_for_copy(db_path)
+    with tempfile.NamedTemporaryFile(
+        dir=db_path.parent, prefix=_COPY_PREFIX, suffix=".db", delete=False
+    ) as scratch:
+        work = scratch.name
+    try:
+        source = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            copy = sqlite3.connect(work)
+            try:
+                source.backup(copy)
+            finally:
+                copy.close()
+        finally:
+            source.close()
+        conn = init_db(work) if upgrade else open_thread_connection(work)
+    except BaseException:
+        _remove_copy(work)
+        raise
+    try:
+        yield conn
+    finally:
+        conn.close()
+        _remove_copy(work)
+
+
+class _SummaryReport(MigrationReport):
+    """The report, also keeping for the summary which title each title-not-adopted line is
+    about, so a title with ": " in its name is still told apart from the reason."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.title: Mapping[str, Any] = {}
+        self.skipped_titles: list[dict[str, str]] = []
+
+    def unresolved(self, kind: str, line: str) -> None:
+        super().unresolved(kind, line)
+        if kind in _TITLE_KINDS and len(self.skipped_titles) < SUMMARY_LIMIT:
+            self.skipped_titles.append(_title_and_reason(line, self.title))
+
+
+def _title_and_reason(line: str, record: Mapping[str, Any]) -> dict[str, str]:
+    """Split an adopter's ``"<name>: <reason>"`` line, the name starting with the title."""
+    title = record.get("title")
+    title = title.strip() if isinstance(title, str) else ""
+    split = line.find(": ", len(title) if title and line.startswith(title) else 0)
+    if split < 0:
+        return {"title": line, "reason": ""}
+    return {"title": line[:split], "reason": line[split + 2 :]}
+
+
+def _following_titles(
+    progress: Progress, report: _SummaryReport, data: Mapping[str, Any]
+) -> Progress:
+    """*progress*, also telling *report* which title is being adopted."""
+    titles = [*(data.get("sonarr_series") or []), *(data.get("radarr_movies") or [])]
+
+    def follow(phase: str, done: int, total: int) -> None:
+        if phase == ADDING_TITLES and done < len(titles):
+            report.title = titles[done]
+        progress(phase, done, total)
+
+    return follow
+
+
+def _readers(sonarr: ArrTarget | None, radarr: ArrTarget | None) -> list[ArrReader | None]:
+    try:
+        return [
+            None if target is None else ArrReader(label, target.url.strip(), target.key.strip())
+            for label, target in (("Sonarr", sonarr), ("Radarr", radarr))
+        ]
+    except ArrReadError as exc:
+        raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
+
+
+def _read(
+    sonarr: ArrTarget | None,
+    radarr: ArrTarget | None,
+    report: MigrationReport,
+    progress: Progress,
+) -> dict[str, Any]:
+    names = " and ".join(n for n, t in (("Sonarr", sonarr), ("Radarr", radarr)) if t is not None)
+    if not names:
+        raise MigrationError("Give Sonarr, Radarr or both.")
+    son, rad = _readers(sonarr, radarr)
+    progress(f"Reading {names}", 0, 0)
+    try:
+        return read_arrs(son, rad, report)
+    except ArrReadError as exc:
+        raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
+
+
+def _summary(
+    conn: sqlite3.Connection, report: _SummaryReport, profiles: Mapping[str, Mapping[Any, int]]
+) -> dict[str, Any]:
+    """What the library holds from the apps now, as the setup page shows it."""
+    profile_ids = sorted({pid for by_arr in profiles.values() for pid in by_arr.values()})
+    names = [
+        row["name"]
+        for row in conn.execute(
+            "SELECT name FROM engine_quality_profiles"
+            f" WHERE id IN ({', '.join('?' * len(profile_ids))}) ORDER BY name",
+            profile_ids,
+        )
+    ]
+    roots = [
+        {"path": row["path"], "present": os.path.isdir(row["path"])}
+        for row in conn.execute("SELECT path FROM engine_root_folders ORDER BY path")
+    ]
+    from_sonarr = (
+        "JOIN arr_id_map m ON m.service = 'sonarr' AND m.arr_kind = 'series'"
+        " AND m.engine_id = e.series_id"
+    )
+    with_files = conn.execute(
+        f"SELECT COUNT(*) FROM engine_episodes e {from_sonarr} WHERE e.file_id IS NOT NULL"
+    ).fetchone()[0]
+    # Aired, monitored and without a file: what the engine would search for first.
+    wanted_episodes = conn.execute(
+        f"SELECT COUNT(*) FROM engine_episodes e {from_sonarr}"
+        " JOIN engine_series s ON s.id = e.series_id"
+        " JOIN engine_seasons n ON n.series_id = e.series_id"
+        " AND n.season_number = e.season_number"
+        " WHERE e.file_id IS NULL AND e.monitored = 1 AND s.monitored = 1"
+        " AND n.monitored = 1 AND n.evicted_at IS NULL AND e.air_date_utc <= ?",
+        (now_iso(),),
+    ).fetchone()[0]
+    wanted_movies = conn.execute(
+        "SELECT COUNT(*) FROM engine_movies t JOIN arr_id_map m ON m.service = 'radarr'"
+        " AND m.arr_kind = 'movie' AND m.engine_id = t.id"
+        " WHERE t.file_id IS NULL AND t.monitored = 1 AND t.evicted_at IS NULL"
+    ).fetchone()[0]
+    adopted_or_kept = {
+        kind: report.count(kind, "adopted") + report.count(kind, "skipped") for kind in _TITLE_KINDS
+    }
+    return {
+        "series": adopted_or_kept["series"],
+        "movies": adopted_or_kept["movie"],
+        "episodes_with_files": with_files,
+        "wanted": wanted_episodes + wanted_movies,
+        "profiles": names,
+        "roots": roots,
+        "skipped": list(report.skipped_titles),
+        "skipped_total": sum(report.count(kind, "unresolved") for kind in _TITLE_KINDS),
+        "notes": report.to_dict(SUMMARY_LIMIT)["notes"],
+    }
+
+
+_ROOTS_FIX = (
+    "the import refuses to start until it is. Mount it in mediaman's container at the same path."
+)
+
+
+def dry_run(
+    db_path: str | Path,
+    secret_key: str,
+    sonarr: ArrTarget | None,
+    radarr: ArrTarget | None,
+    progress: Progress,
+) -> dict[str, Any]:
+    """What ``apply`` would do, tried on a temporary copy of the database at *db_path*.
+
+    The numbering comparison with TMDB and TVmaze is left out, so the dry run takes about
+    as long as reading the apps; the summary's notes say so.
+
+    Raises:
+        ArrUnreachable, NoRoomForCopy, SchemaTooOld: nothing was changed.
+    """
+    report = _SummaryReport()
+    data = _read(sonarr, radarr, report, progress)
+    progress("Copying the database", 0, 0)
+    with dry_run_copy(Path(db_path), upgrade=False) as conn:
+        try:
+            profiles = run_adopters(
+                conn,
+                data,
+                report,
+                tmdb_client(conn, secret_key),
+                progress=_following_titles(progress, report, data),
+                roots_fix=_ROOTS_FIX,
+            )
+        except ArrReadError as exc:
+            raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
+        if data["sonarr_series"]:
+            report.note(
+                "Numbering was not compared with TMDB and TVmaze here, to keep this check"
+                " short; the mediaman-migrate-arr command's dry run compares it."
+            )
+        return _summary(conn, report, profiles)
+
+
+def apply(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    sonarr: ArrTarget | None,
+    radarr: ArrTarget | None,
+    progress: Progress,
+    *,
+    actor: str = "setup",
+) -> dict[str, Any]:
+    """Copy the apps' library into the engine on *conn*, a connection of this thread's own,
+    and write an audit entry for it as *actor*.
+
+    It may run with the engine on: each title is committed whole, so the engine never sees
+    half a title. The blocklist is adopted last, once the titles it names are in.
+
+    Raises:
+        ArrUnreachable: an app could not be read; the text says what was kept.
+        MissingRootsError: nothing was changed.
+    """
+    report = _SummaryReport()
+    data = _read(sonarr, radarr, report, progress)
+    try:
+        profiles = run_adopters(
+            conn,
+            data,
+            report,
+            tmdb_client(conn, secret_key),
+            refuse_missing_roots=True,
+            pause=time.sleep,
+            progress=_following_titles(progress, report, data),
+            roots_fix=_ROOTS_FIX,
+        )
+    except ArrReadError as exc:
+        raise ArrUnreachable(f"{exc}. {KEPT}") from exc
+    with write_transaction(conn):
+        security_event_or_raise(
+            conn, event="migrate.arr_applied", actor=actor, detail=dict(report.totals())
+        )
+    return _summary(conn, report, profiles)

@@ -14,6 +14,7 @@ import requests
 from mediaman.cli import migrate_arr
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbMetadataClient
+from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.arr_read import ArrReadError
 from mediaman.platform.db import init_db
 
@@ -72,7 +73,7 @@ def _adopters(monkeypatch, seen: list, data=None, fail_in: str | None = None):
         return adopt
 
     for name in ("adopt_config", "adopt_titles", "adopt_blocklist"):
-        monkeypatch.setattr(migrate_arr, name, make(name))
+        monkeypatch.setattr(service, name, make(name))
     arr_data = {"sonarr_series": []} if data is None else data
     monkeypatch.setattr(migrate_arr, "read_arrs", lambda sonarr, radarr, report: arr_data)
 
@@ -84,7 +85,7 @@ def _numbering(monkeypatch, calls: list, fail: bool = False):
             raise RuntimeError("unexpected")
         report.numbering_difference("Example Show: S01E02 differs")
 
-    monkeypatch.setattr(migrate_arr, "compare_numbering", compare)
+    monkeypatch.setattr(service, "compare_numbering", compare)
 
 
 def _save_tmdb_token(data_dir) -> None:
@@ -242,7 +243,7 @@ class TestMigrateArrCli:
                 raise ValueError("boom")
 
         _adopters(monkeypatch, [])
-        monkeypatch.setattr(migrate_arr, "adopt_titles", watch)
+        monkeypatch.setattr(service, "adopt_titles", watch)
         _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
 
         if fail:
@@ -265,7 +266,7 @@ class TestMigrateArrCli:
                 report.unresolved("movie", f"Invented Film {n}: no path")
 
         _adopters(monkeypatch, [])
-        monkeypatch.setattr(migrate_arr, "adopt_titles", many_lines)
+        monkeypatch.setattr(service, "adopt_titles", many_lines)
         report_file = tmp_path / "report.txt"
         _env(
             monkeypatch,
@@ -400,7 +401,7 @@ def _arr_library(base) -> dict:
         }
 
     tv, movies = base / "tv", base / "movies"
-    data = migrate_arr._empty_data()
+    data = service._empty_data()
     data |= {
         "sonarr_rootfolders": [{"path": str(tv)}],
         "radarr_rootfolders": [{"path": str(movies)}],
@@ -487,11 +488,9 @@ def test_the_real_adopters_run_end_to_end_on_a_fresh_database(
     (tmp_path / "movies").mkdir()
     tmdb = LockCheckingTmdb(data_dir)
     pauses: list[bool] = []
-    monkeypatch.setattr(migrate_arr, "_tmdb_client", lambda conn, key: tmdb)
-    monkeypatch.setattr(migrate_arr, "BATCH_TITLES", 1)
-    monkeypatch.setattr(
-        migrate_arr.time, "sleep", lambda s: pauses.append(_can_write_now(data_dir))
-    )
+    monkeypatch.setattr(migrate_arr, "tmdb_client", lambda conn, key: tmdb)
+    monkeypatch.setattr(service, "BATCH_TITLES", 1)
+    monkeypatch.setattr(time, "sleep", lambda s: pauses.append(_can_write_now(data_dir)))
     _real_run(monkeypatch, data_dir, _arr_library(tmp_path), "--apply")
 
     migrate_arr.migrate_arr_cli()
@@ -530,8 +529,8 @@ def test_the_real_adopters_run_end_to_end_on_a_fresh_database(
 
 def test_a_batch_ends_after_its_time_whatever_its_count(data_dir, monkeypatch, tmp_path, capsys):
     data = _five_films_the_fourth_failing(monkeypatch, tmp_path)
-    monkeypatch.setattr(migrate_arr, "BATCH_TITLES", 1000)
-    monkeypatch.setattr(migrate_arr, "BATCH_SECONDS", 0.0)
+    monkeypatch.setattr(service, "BATCH_TITLES", 1000)
+    monkeypatch.setattr(service, "BATCH_SECONDS", 0.0)
     _real_run(monkeypatch, data_dir, data, "--apply")
 
     with pytest.raises(SystemExit):
@@ -607,7 +606,7 @@ def _five_films_the_fourth_failing(monkeypatch, tmp_path) -> dict:
         return real_add_movie(conn, **fields)
 
     monkeypatch.setattr(store, "add_movie", add_movie)
-    monkeypatch.setattr(migrate_arr.time, "sleep", lambda s: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     return data
 
 
@@ -615,8 +614,8 @@ def test_a_failure_part_way_keeps_the_batches_committed_and_says_run_again(
     data_dir, monkeypatch, tmp_path, capsys
 ):
     data = _five_films_the_fourth_failing(monkeypatch, tmp_path)
-    monkeypatch.setattr(migrate_arr, "BATCH_TITLES", 2)
-    monkeypatch.setattr(migrate_arr, "BATCH_SECONDS", 3600.0)
+    monkeypatch.setattr(service, "BATCH_TITLES", 2)
+    monkeypatch.setattr(service, "BATCH_SECONDS", 3600.0)
     _real_run(monkeypatch, data_dir, data, "--apply")
 
     with pytest.raises(SystemExit):
@@ -656,7 +655,7 @@ def test_a_dry_run_is_refused_when_the_volume_has_no_room_for_the_copy(
     data_dir, monkeypatch, capsys
 ):
     usage = namedtuple("usage", "total used free")
-    monkeypatch.setattr(migrate_arr.shutil, "disk_usage", lambda _path: usage(10**9, 10**9, 1024))
+    monkeypatch.setattr(service.shutil, "disk_usage", lambda _path: usage(10**9, 10**9, 1024))
     _adopters(monkeypatch, [])
     _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
 

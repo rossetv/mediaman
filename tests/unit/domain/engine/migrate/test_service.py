@@ -1,0 +1,373 @@
+"""Tests for the migration service the setup page and the command share."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sqlite3
+import threading
+import time
+
+import pytest
+import requests
+
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.migrate import service
+from mediaman.domain.engine.migrate.service import ArrTarget
+from mediaman.platform.db import get_db, init_db, open_thread_connection
+
+SECRET_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"
+SONARR_KEY = "sonarr-key-for-service-tests-3333"
+RADARR_KEY = "radarr-key-for-service-tests-4444"
+SONARR = ArrTarget("http://192.168.1.20:8989", SONARR_KEY)
+RADARR = ArrTarget("http://192.168.1.20:7878", RADARR_KEY)
+
+EPISODES = 3
+FILES = 2  # the first two episodes of each series have a file; the third is wanted
+_PROFILE = {
+    "id": 1,
+    "name": "Example HD",
+    "cutoff": 1,
+    "upgradeAllowed": True,
+    "items": [{"quality": {"id": 1, "name": "Bluray-1080p"}, "allowed": True}],
+}
+_QUALITY = {"quality": {"name": "Bluray-1080p"}}
+
+
+class FakeSonarr:
+    """A Sonarr of invented series under *root*; each answer is built when asked."""
+
+    def __init__(self, root, count: int, extra: list[dict] | None = None) -> None:
+        self.root, self.count, self.extra = root, count, extra or []
+        self.notes: list[str] = []
+
+    def blocklist(self):
+        return []
+
+    def quality_profiles(self):
+        return [_PROFILE]
+
+    def root_folders(self):
+        return [{"path": str(self.root)}]
+
+    def series(self):
+        return [
+            {
+                "id": i, "title": f"Example Show {i}", "tmdbId": 1000 + i, "tvdbId": 5000 + i,
+                "path": f"{self.root}/Example Show {i}", "qualityProfileId": 1, "monitored": True,
+                "seasons": [{"seasonNumber": 1, "monitored": True}],
+            }
+            for i in range(1, self.count + 1)
+        ] + self.extra  # fmt: skip
+
+    def episodes(self, series_id):
+        return [
+            {
+                "id": series_id * 100 + n, "seasonNumber": 1, "episodeNumber": n,
+                "monitored": True, "airDateUtc": f"2020-01-0{n}T00:00:00Z",
+                "episodeFileId": series_id * 100 + n if n <= FILES else 0,
+            }
+            for n in range(1, EPISODES + 1)
+        ]  # fmt: skip
+
+    def episode_files(self, series_id):
+        return [
+            {
+                "id": series_id * 100 + n, "relativePath": f"Season 01/E{n:02d}.mkv",
+                "size": 1, "quality": _QUALITY,
+            }
+            for n in range(1, FILES + 1)
+        ]  # fmt: skip
+
+
+class FakeRadarr:
+    """A Radarr of invented movies under *root*; the first *with_files* have a file."""
+
+    def __init__(self, root, count: int, with_files: int, tmdb: bool = True) -> None:
+        self.root, self.count, self.with_files, self.tmdb = root, count, with_files, tmdb
+        self.notes: list[str] = []
+
+    def blocklist(self):
+        return []
+
+    def quality_profiles(self):
+        return [_PROFILE]
+
+    def root_folders(self):
+        return [{"path": str(self.root)}]
+
+    def movies(self):
+        return [
+            {
+                "id": i, "title": f"Example Film {i}", "monitored": True,
+                "path": f"{self.root}/Example Film {i}", "qualityProfileId": 1,
+                **({"tmdbId": 2000 + i} if self.tmdb else {}),
+                **({"movieFileId": 500 + i, "hasFile": True} if i <= self.with_files else {}),
+            }
+            for i in range(1, self.count + 1)
+        ]  # fmt: skip
+
+    def movie_files(self, file_ids):
+        return [
+            {"id": f, "movieId": f - 500, "relativePath": f"Film {f}.mkv", "size": 1,
+             "quality": _QUALITY}
+            for f in file_ids
+        ]  # fmt: skip
+
+
+def _apps(monkeypatch, sonarr=None, radarr=None) -> list[str]:
+    """Stand the fakes in for the readers; returns the keys each was given."""
+    keys: list[str] = []
+
+    def reader(label, url, key):
+        keys.append(key)
+        return {"Sonarr": sonarr, "Radarr": radarr}[label]
+
+    monkeypatch.setattr(service, "ArrReader", reader)
+    return keys
+
+
+def _database(tmp_path) -> str:
+    path = str(tmp_path / "mediaman.db")
+    init_db(path).close()
+    return path
+
+
+def _no_progress(phase, done, total):
+    return None
+
+
+def _roots(tmp_path, *names: str):
+    for name in names:
+        (tmp_path / name).mkdir()
+    return tmp_path / "tv", tmp_path / "movies"
+
+
+def _whole_titles_only(reader: sqlite3.Connection, filmed: set[int]) -> int:
+    """Asserts every title *reader* sees has all its episodes and files; returns how many."""
+    series = reader.execute(
+        "SELECT (SELECT COUNT(*) FROM engine_episodes e WHERE e.series_id = s.id),"
+        " (SELECT COUNT(*) FROM engine_episodes e WHERE e.series_id = s.id"
+        "  AND e.file_id IS NOT NULL) FROM engine_series s"
+    ).fetchall()
+    assert all(tuple(row) == (EPISODES, FILES) for row in series), series
+    movies = reader.execute("SELECT tmdb_id, file_id FROM engine_movies").fetchall()
+    assert all(file_id is not None for tmdb_id, file_id in movies if tmdb_id in filmed), movies
+    return len(series) + len(movies)
+
+
+def test_apply_with_the_engine_on_lets_a_reader_between_titles_see_only_whole_titles(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 4), FakeRadarr(movies, 3, with_files=2))
+    db = _database(tmp_path)
+    monkeypatch.setattr(service, "BATCH_TITLES", 1)
+    reader = sqlite3.connect(db)
+    seen: list[int] = []
+
+    def look() -> None:
+        seen.append(_whole_titles_only(reader, filmed={2001, 2002}))
+
+    def looking_after(real):
+        def add(*args, **kwargs):
+            written = real(*args, **kwargs)
+            look()
+            return written
+
+        return add
+
+    # Mid-title, after a part of it is written, and between batches, where the lock is free.
+    for name in ("add_episode", "add_movie"):
+        monkeypatch.setattr(store, name, looking_after(getattr(store, name)))
+    monkeypatch.setattr(time, "sleep", lambda seconds: look())
+    titles: list[tuple[int, int]] = []
+
+    def progress(phase, done, total):
+        if phase == service.ADDING_TITLES:
+            titles.append((done, total))
+
+    conn = open_thread_connection(db)
+    try:
+        summary = service.apply(conn, SECRET_KEY, SONARR, RADARR, progress)
+    finally:
+        conn.close()
+        reader.close()
+
+    assert (summary["series"], summary["movies"]) == (4, 3)
+    # The reader watched the library grow a title at a time, never seeing half of one.
+    assert set(range(7)) <= set(seen)
+    assert titles == [(n, 7) for n in range(8)]
+
+
+def test_a_dry_run_sums_up_what_it_would_bring_in_and_changes_nothing(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv")  # the movies folder is not on disk
+    colon = {
+        "id": 90, "title": "Example Show: The Sequel", "path": f"{tv}/Example Show The Sequel",
+        "qualityProfileId": 1, "seasons": [],
+    }  # fmt: skip
+    _apps(monkeypatch, FakeSonarr(tv, 2, extra=[colon]), FakeRadarr(movies, 3, with_files=2))
+    db = _database(tmp_path)
+
+    summary = service.dry_run(db, SECRET_KEY, SONARR, RADARR, _no_progress)
+
+    assert {k: summary[k] for k in ("series", "movies", "episodes_with_files", "wanted")} == {
+        "series": 2,
+        "movies": 3,
+        "episodes_with_files": 2 * FILES,
+        "wanted": 2 * (EPISODES - FILES) + 1,
+    }
+    assert len(summary["profiles"]) == 2
+    assert summary["roots"] == [
+        {"path": str(movies), "present": False},
+        {"path": str(tv), "present": True},
+    ]
+    assert summary["skipped"] == [
+        {"title": "Example Show: The Sequel", "reason": "no TMDB id and no TVDB id to find one by"}
+    ]
+    assert summary["skipped_total"] == 1
+    assert any(str(movies) in note for note in summary["notes"])
+    assert any("umbering" in note for note in summary["notes"])
+    real = sqlite3.connect(db)
+    assert real.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 0
+    real.close()
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".migrate-dry-run-")] == []
+
+
+def test_a_dry_run_in_the_app_leaves_its_connections_on_the_real_database(tmp_path, monkeypatch):
+    tv, _ = _roots(tmp_path, "tv")
+    _apps(monkeypatch, FakeSonarr(tv, 1))
+    db = _database(tmp_path)
+    init_db(db).close()  # as the app does at start, which points get_db at the file
+
+    service.dry_run(db, SECRET_KEY, SONARR, None, _no_progress)
+
+    opened: list[str] = []
+    worker = threading.Thread(
+        target=lambda: opened.append(get_db().execute("PRAGMA database_list").fetchone()[2])
+    )
+    worker.start()
+    worker.join()
+    assert [os.path.realpath(p) for p in opened] == [os.path.realpath(db)]
+
+
+def test_the_titles_not_adopted_are_listed_up_to_a_cap_and_all_counted(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, service.SUMMARY_LIMIT + 10, 0, tmdb=False))
+
+    summary = service.dry_run(_database(tmp_path), SECRET_KEY, None, RADARR, _no_progress)
+
+    assert len(summary["skipped"]) == service.SUMMARY_LIMIT
+    assert summary["skipped_total"] == service.SUMMARY_LIMIT + 10
+
+
+def test_apply_refuses_before_any_write_naming_the_roots_not_on_disk(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+    conn = open_thread_connection(db)
+
+    with pytest.raises(service.MissingRootsError) as refused:
+        service.apply(conn, SECRET_KEY, SONARR, RADARR, _no_progress)
+
+    assert refused.value.paths == [str(movies)]
+    assert str(movies) in str(refused.value) and str(tv) not in str(refused.value)
+    assert conn.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 0
+    conn.close()
+
+
+def test_a_progress_that_raises_stops_apply_and_keeps_the_titles_before_it_whole(
+    tmp_path, monkeypatch
+):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 6, with_files=6))
+    monkeypatch.setattr(service, "BATCH_TITLES", 1)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    db = _database(tmp_path)
+
+    class Cancelled(Exception):
+        pass
+
+    def cancel_at_the_fourth(phase, done, total):
+        if phase == service.ADDING_TITLES and done == 3:
+            raise Cancelled
+
+    conn = open_thread_connection(db)
+    with pytest.raises(Cancelled):
+        service.apply(conn, SECRET_KEY, None, RADARR, cancel_at_the_fourth)
+    conn.close()
+
+    check = sqlite3.connect(db)
+    rows = check.execute("SELECT file_id FROM engine_movies").fetchall()
+    check.close()
+    assert len(rows) == 3 and all(file_id is not None for (file_id,) in rows)
+
+
+def test_keys_reach_the_apps_and_nothing_else(tmp_path, monkeypatch, caplog):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    given = _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+    conn = open_thread_connection(db)
+    caplog.set_level(logging.DEBUG)
+
+    summary = service.apply(conn, SECRET_KEY, SONARR, RADARR, _no_progress, actor="admin")
+
+    stored = json.dumps(
+        [
+            [tuple(r) for r in conn.execute(f"SELECT * FROM {table}")]
+            for table in ("audit_log", "settings")
+        ]
+    )
+    actors = [r[0] for r in conn.execute("SELECT actor FROM audit_log")]
+    conn.close()
+    assert sorted(given) == sorted([SONARR_KEY, RADARR_KEY])
+    assert "admin" in actors
+    for key in (SONARR_KEY, RADARR_KEY):
+        assert key not in repr(SONARR) + repr(RADARR)
+        assert key not in json.dumps(summary) + stored + caplog.text
+
+
+def test_an_app_that_refuses_the_key_is_unreachable_and_nothing_is_changed(
+    tmp_path, monkeypatch, caplog
+):
+    def refuse(self, url, params=None, timeout=None, allow_redirects=True):
+        class Reply:
+            status_code = 401
+
+        return Reply()
+
+    monkeypatch.setattr(requests.Session, "get", refuse)
+    db = _database(tmp_path)
+
+    with pytest.raises(service.ArrUnreachable) as refused:
+        service.dry_run(db, SECRET_KEY, SONARR, None, _no_progress)
+
+    message = str(refused.value)
+    assert "refused the API key" in message and "Nothing was changed" in message
+    assert SONARR_KEY not in message + caplog.text
+
+
+@pytest.mark.parametrize("url", ["http://192.168.1.20:8989", "http://127.0.0.1:7878/sonarr"])
+def test_a_lan_or_loopback_address_may_be_used(url, monkeypatch):
+    monkeypatch.delenv("MEDIAMAN_STRICT_EGRESS", raising=False)
+
+    assert service.validate_arr_url(url) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://192.168.1.20:8989",
+        "http://someone:secret@192.168.1.20:8989",
+        "http://169.254.169.254/latest",
+        "192.168.1.20:8989",
+    ],
+)
+def test_another_scheme_credentials_or_a_metadata_address_are_refused_in_words(url, monkeypatch):
+    monkeypatch.delenv("MEDIAMAN_STRICT_EGRESS", raising=False)
+
+    reason = service.validate_arr_url(url)
+
+    assert reason and "secret" not in reason
