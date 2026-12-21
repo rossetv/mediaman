@@ -1186,7 +1186,15 @@ def _upgrade(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
-    """Plex and the libraries are saved; apps and email were skipped, and the address is left."""
+    """Plex and the libraries are saved; apps and email were skipped, and the address is left.
+
+    A new install, already checked at its first start, so it is not taken for an older one
+    that finished setup before it was saved as finished.
+    """
+    conn.execute(
+        "INSERT OR IGNORE INTO eviction_meta (key, value) VALUES ('setup_finished_checked', ?)",
+        (lib.NOW,),
+    )
     _set(conn, "setup_skipped", '["apps", "email"]')
 
 
