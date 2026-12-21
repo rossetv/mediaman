@@ -1,0 +1,391 @@
+from __future__ import annotations
+
+import base64
+
+import pytest
+import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
+
+from mediaman.domain.engine.clients.base import (
+    DownloadClientError,
+    DownloadJob,
+    DownloadNoAnswerError,
+    DownloadRefusedError,
+    JobStatus,
+)
+from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+from mediaman.platform.http.client import _core as http_core
+
+
+class FakeNzbget:
+    """Answers JSON-RPC by method name and records each call."""
+
+    def __init__(self, fake_http, fake_response):
+        self.results: dict[str, object] = {}
+        self.calls: list[tuple[str, list, dict]] = []
+        self._resp = fake_response
+
+        def handler(method, url, **kwargs):
+            body = kwargs["json"]
+            self.calls.append((body["method"], body["params"], kwargs))
+            return self._resp(json_data={"result": self.results[body["method"]]})
+
+        fake_http.handler(handler)
+
+    def params(self, method):
+        return next(p for m, p, _ in self.calls if m == method)
+
+
+@pytest.fixture
+def rpc(fake_http, fake_response):
+    return FakeNzbget(fake_http, fake_response)
+
+
+@pytest.fixture
+def client():
+    return NzbgetClient(NzbgetConfig("http://nzbget.example.invalid:6789", "user", "pw"))
+
+
+def hist(**over):
+    base = {
+        "NZBID": 7,
+        "Name": "Show.S01E01",
+        "Category": "tv",
+        "FileSizeLo": 1000,
+        "FileSizeHi": 0,
+        "ParStatus": "SUCCESS",
+        "UnpackStatus": "SUCCESS",
+        "MoveStatus": "SUCCESS",
+        "ScriptStatus": "NONE",
+        "DeleteStatus": "NONE",
+        "MarkStatus": "NONE",
+        "DestDir": "/dl/intermediate/Show",
+        "FinalDir": "",
+        "Parameters": [],
+    }
+    return base | over
+
+
+def one_history(client, rpc, **over):
+    rpc.results["history"] = [hist(**over)]
+    return client.history()[0]
+
+
+class TestAdd:
+    def test_sends_base64_nzb_with_category_priority_and_tracking_parameter(self, client, rpc):
+        rpc.results["version"] = "21.1"
+        rpc.results["append"] = 42
+        job_id = client.add_nzb(b"<nzb/>", "My Show", "tv", 50, "abc123")
+        assert job_id == "42"
+        p = rpc.params("append")
+        assert p[0] == "My Show.nzb"
+        assert base64.b64decode(p[1]) == b"<nzb/>"
+        assert p[2:4] == ["tv", 50]
+        assert p[8] == "all"
+        assert p[9] == [["drone", "abc123"]]
+
+    @pytest.mark.parametrize("result", [0, -1, True, "7", None])
+    def test_a_non_positive_or_non_integer_result_is_a_refusal(self, client, rpc, result):
+        rpc.results["append"] = result
+        with pytest.raises(DownloadRefusedError):
+            client.add_nzb(b"x", "n", "tv", 0, "t")
+
+
+def test_the_password_is_not_in_the_config_repr():
+    assert "hunter2" not in repr(NzbgetConfig("http://nzbget.example.invalid", "user", "hunter2"))
+
+
+class TestAddNoAnswer:
+    def _fail_with(self, client, fake_http, exc=None, response=None):
+        def handler(method, url, **kwargs):
+            if exc is not None:
+                raise exc
+            return response
+
+        fake_http.handler(handler)
+        with pytest.raises(DownloadClientError) as raised:
+            client.add_nzb(b"x", "n", "tv", 0, "t")
+        return raised.value
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            requests.ReadTimeout("slow"),
+            requests.ConnectionError("reset by peer"),
+            requests.exceptions.ChunkedEncodingError("cut off"),
+        ],
+        ids=["read-timeout", "dropped-connection", "chunked-encoding"],
+    )
+    def test_a_failure_after_sending_may_have_been_added(self, client, fake_http, exc):
+        assert isinstance(self._fail_with(client, fake_http, exc), DownloadNoAnswerError)
+
+    def test_a_body_cut_off_while_reading_may_have_been_added(
+        self, client, fake_http, fake_response
+    ):
+        def broken(chunk_size=65536):
+            raise requests.exceptions.ChunkedEncodingError("cut off")
+            yield b""  # pragma: no cover
+
+        resp = fake_response(status=200)
+        resp.iter_content = broken
+        err = self._fail_with(client, fake_http, response=resp)
+        assert isinstance(err, DownloadNoAnswerError)
+
+    @pytest.mark.parametrize("status", [500, 502, 504])
+    def test_a_server_or_proxy_error_may_have_been_added(
+        self, client, fake_http, fake_response, status
+    ):
+        err = self._fail_with(client, fake_http, response=fake_response(status=status))
+        assert isinstance(err, DownloadNoAnswerError)
+
+    def test_a_refused_connection_was_never_sent(self, client, fake_http):
+        refused = requests.ConnectionError(
+            MaxRetryError(None, "/jsonrpc", reason=NewConnectionError(None, "refused"))
+        )
+        err = self._fail_with(client, fake_http, refused)
+        assert not isinstance(err, DownloadNoAnswerError)
+
+    def test_a_connect_timeout_was_never_sent(self, client, fake_http):
+        err = self._fail_with(client, fake_http, requests.ConnectTimeout("no route"))
+        assert not isinstance(err, DownloadNoAnswerError)
+
+    @pytest.mark.parametrize("body", ["<html>proxy page</html>", "", "[1, 2]", "42"])
+    def test_a_200_reply_that_is_not_a_json_object_may_have_been_added(
+        self, client, fake_http, fake_response, body
+    ):
+        err = self._fail_with(client, fake_http, response=fake_response(text=body))
+        assert isinstance(err, DownloadNoAnswerError)
+
+    def test_an_error_object_in_a_well_formed_reply_is_a_plain_error(
+        self, client, fake_http, fake_response
+    ):
+        reply = fake_response(json_data={"error": {"message": "denied"}})
+        err = self._fail_with(client, fake_http, response=reply)
+        assert not isinstance(err, DownloadNoAnswerError)
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_a_refused_login_was_never_added(self, client, fake_http, fake_response, status):
+        err = self._fail_with(client, fake_http, response=fake_response(status=status))
+        assert not isinstance(err, DownloadNoAnswerError)
+
+    def test_an_egress_refusal_was_never_sent(self, client, fake_http, monkeypatch):
+        monkeypatch.setattr(
+            http_core, "resolve_safe_outbound_url", lambda *a, **k: (False, None, None)
+        )
+        err = self._fail_with(client, fake_http, requests.ReadTimeout("not reached"))
+        assert not isinstance(err, DownloadNoAnswerError)
+
+
+class TestQueue:
+    def group(self, **over):
+        return {
+            "NZBID": 3,
+            "NZBName": "Show.S01E02",
+            "Category": "tv",
+            "FileSizeLo": 0,
+            "FileSizeHi": 1,
+            "RemainingSizeLo": 0,
+            "RemainingSizeHi": 1,
+            "PausedSizeLo": 0,
+            "PausedSizeHi": 0,
+            "ActiveDownloads": 2,
+            "Parameters": [{"Name": "drone", "Value": "tid9"}],
+        } | over
+
+    def test_active_group_reports_sizes_over_32_bits_and_tracking_id(self, client, rpc):
+        rpc.results["status"] = {"DownloadPaused": False}
+        rpc.results["listgroups"] = [self.group(RemainingSizeHi=0, RemainingSizeLo=2**31)]
+        (job,) = client.queue()
+        assert job.status is JobStatus.DOWNLOADING
+        assert job.total_bytes == 2**32
+        assert job.remaining_bytes == 2**31
+        assert job.progress == 0.5
+        assert job.tracking_id == "tid9"
+        assert job.client_id == "3"
+        assert not job.in_history
+
+    def test_paused_bytes_are_not_counted_as_remaining(self, client, rpc):
+        rpc.results["status"] = {"DownloadPaused": False}
+        rpc.results["listgroups"] = [
+            self.group(FileSizeHi=0, FileSizeLo=100, RemainingSizeHi=0, RemainingSizeLo=100)
+            | {"PausedSizeLo": 40}
+        ]
+        (job,) = client.queue()
+        assert job.status is JobStatus.DOWNLOADING
+        assert job.remaining_bytes == 60
+
+    def test_group_without_active_downloads_is_queued(self, client, rpc):
+        rpc.results["status"] = {"DownloadPaused": False}
+        rpc.results["listgroups"] = [self.group(ActiveDownloads=0)]
+        assert client.queue()[0].status is JobStatus.QUEUED
+
+    def test_global_pause_and_fully_paused_group_are_paused(self, client, rpc):
+        rpc.results["listgroups"] = [self.group(PausedSizeHi=1)]
+        rpc.results["status"] = {"DownloadPaused": False}
+        assert client.queue()[0].status is JobStatus.PAUSED
+        rpc.results["listgroups"] = [self.group()]
+        rpc.results["status"] = {"DownloadPaused": True}
+        assert client.queue()[0].status is JobStatus.PAUSED
+
+    def test_job_added_elsewhere_has_no_tracking_id(self, client, rpc):
+        rpc.results["status"] = {"DownloadPaused": False}
+        rpc.results["listgroups"] = [self.group(Parameters=[])]
+        assert client.queue()[0].tracking_id is None
+
+
+class TestHistory:
+    def test_clean_item_completes_with_final_dir_preferred(self, client, rpc):
+        job = one_history(
+            client,
+            rpc,
+            FinalDir="/dl/completed/Show",
+            Parameters=[{"Name": "drone", "Value": "tid"}],
+        )
+        assert job.status is JobStatus.COMPLETED
+        assert job.output_path == "/dl/completed/Show"
+        assert job.tracking_id == "tid"
+        assert job.in_history
+
+    def test_dest_dir_used_when_no_final_dir(self, client, rpc):
+        assert one_history(client, rpc).output_path == "/dl/intermediate/Show"
+
+    @pytest.mark.parametrize("field", ["ParStatus", "UnpackStatus", "ScriptStatus"])
+    def test_failed_par_unpack_or_script_fails_the_job(self, client, rpc, field):
+        job = one_history(client, rpc, **{field: "FAILURE"})
+        assert job.status is JobStatus.FAILED
+        assert not job.our_fault
+
+    def test_unpack_space_is_a_warning_that_is_our_fault(self, client, rpc):
+        job = one_history(client, rpc, UnpackStatus="SPACE")
+        assert job.status is JobStatus.WARNING
+        assert job.our_fault
+        assert "disk full" in job.message
+
+    def test_failed_par_is_not_softened_by_a_move_warning(self, client, rpc):
+        job = one_history(client, rpc, ParStatus="FAILURE", MoveStatus="FAILURE")
+        assert job.status is JobStatus.FAILED
+
+    def test_space_does_not_excuse_a_failed_par(self, client, rpc):
+        job = one_history(client, rpc, ParStatus="FAILURE", UnpackStatus="SPACE")
+        assert job.status is JobStatus.FAILED
+        assert not job.our_fault
+
+    def test_space_with_a_move_warning_is_not_our_fault(self, client, rpc):
+        job = one_history(client, rpc, UnpackStatus="SPACE", MoveStatus="FAILURE")
+        assert job.status is JobStatus.WARNING
+        assert not job.our_fault
+
+    @pytest.mark.parametrize("delete_status", ["NONE", "", "MANUAL"])
+    def test_marked_bad_fails_the_job_whatever_the_delete_status(self, client, rpc, delete_status):
+        job = one_history(client, rpc, MarkStatus="BAD", DeleteStatus=delete_status)
+        assert job.status is JobStatus.FAILED
+        assert "marked bad" in job.message
+
+    def test_move_failure_is_a_warning(self, client, rpc):
+        job = one_history(client, rpc, MoveStatus="FAILURE")
+        assert job.status is JobStatus.WARNING
+        assert not job.our_fault
+
+    @pytest.mark.parametrize("status", ["HEALTH", "DUPE", "SCAN", "COPY", "BAD"])
+    def test_delete_reasons_fail_the_job(self, client, rpc, status):
+        assert one_history(client, rpc, DeleteStatus=status).status is JobStatus.FAILED
+
+    def test_other_delete_status_is_a_warning_and_blank_is_fine(self, client, rpc):
+        assert one_history(client, rpc, DeleteStatus="WHATEVER").status is JobStatus.WARNING
+        assert one_history(client, rpc, DeleteStatus="").status is JobStatus.COMPLETED
+
+    def test_manual_delete_is_ignored_unless_marked_bad(self, client, rpc):
+        rpc.results["history"] = [
+            hist(NZBID=1, DeleteStatus="MANUAL"),
+            hist(NZBID=2, DeleteStatus="MANUAL", MarkStatus="BAD"),
+        ]
+        jobs = client.history()
+        assert [(j.client_id, j.status) for j in jobs] == [("2", JobStatus.FAILED)]
+
+
+class TestRemove:
+    def job(self, in_history):
+        return DownloadJob("5", None, "n", JobStatus.QUEUED, "tv", 1, 1, in_history)
+
+    def test_queued_job_is_final_deleted_with_the_four_argument_form(self, client, rpc):
+        rpc.results["editqueue"] = True
+        client.remove(self.job(False))
+        assert rpc.params("editqueue") == ["GroupFinalDelete", 0, "", [5]]
+
+    def test_history_job_is_final_deleted_with_the_four_argument_form(self, client, rpc):
+        rpc.results["editqueue"] = True
+        client.remove(self.job(True))
+        assert rpc.params("editqueue") == ["HistoryFinalDelete", 0, "", [5]]
+
+    def test_remove_takes_no_delete_files_option(self, client, rpc):
+        rpc.results["editqueue"] = True
+        with pytest.raises(TypeError):
+            client.remove(self.job(True), delete_files=True)  # type: ignore[call-arg]
+
+    def test_client_saying_no_is_an_error(self, client, rpc):
+        rpc.results["editqueue"] = False
+        with pytest.raises(DownloadClientError):
+            client.remove(self.job(True))
+
+
+class TestConfigAndTest:
+    def test_categories_read_from_config_with_default_dest_dir(self, client, rpc):
+        rpc.results["config"] = [
+            {"Name": "MainDir", "Value": "/dl"},
+            {"Name": "DestDir", "Value": "${MainDir}/completed"},
+            {"Name": "AppendCategoryDir", "Value": "yes"},
+            {"Name": "Category1.Name", "Value": "tv"},
+            {"Name": "Category2.Name", "Value": "movies"},
+            {"Name": "Category2.DestDir", "Value": "/films"},
+        ]
+        cats = client.categories()
+        assert [(c.name, c.dest_dir) for c in cats] == [
+            ("tv", "/dl/completed/tv"),
+            ("movies", "/films"),
+        ]
+
+    def test_keep_history_days_and_version(self, client, rpc):
+        rpc.results["config"] = [{"Name": "KeepHistory", "Value": "30"}]
+        rpc.results["version"] = "21.1"
+        assert client.keep_history_days() == 30
+        assert client.version() == "21.1"
+
+    def test_test_rejects_a_client_older_than_16(self, client, rpc):
+        rpc.results["version"] = "15.0"
+        with pytest.raises(DownloadClientError):
+            client.test()
+
+    def test_keep_history_defaults_to_seven_days_when_the_setting_is_missing(self, client, rpc):
+        rpc.results["config"] = [{"Name": "MainDir", "Value": "/dl"}]
+        assert client.keep_history_days() == 7
+
+    def test_test_refuses_keep_history_of_zero(self, client, rpc):
+        rpc.results["version"] = "21.1"
+        rpc.results["config"] = [{"Name": "KeepHistory", "Value": "0"}]
+        with pytest.raises(DownloadClientError, match="KeepHistory"):
+            client.test()
+
+    def test_test_refuses_a_category_that_does_not_exist(self, client, rpc):
+        rpc.results["version"] = "21.1"
+        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
+        with pytest.raises(DownloadClientError, match="movies"):
+            client.test(category="movies")
+
+    def test_test_accepts_an_existing_category_and_a_missing_one_when_none_is_asked(
+        self, client, rpc
+    ):
+        rpc.results["version"] = "21.1"
+        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
+        client.test(category="tv")
+        client.test(category=" ")
+        client.test()
+
+    def test_test_accepts_a_current_client_with_a_suffixed_version(self, client, rpc):
+        rpc.results["version"] = "21.1-testing"
+        rpc.results["config"] = [{"Name": "Category1.Name", "Value": "tv"}]
+        client.test()
+
+    def test_error_object_in_reply_is_a_client_error(self, client, fake_http, fake_response):
+        fake_http.default(fake_response(json_data={"error": {"message": "denied"}}))
+        with pytest.raises(DownloadClientError):
+            client.version()

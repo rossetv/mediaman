@@ -91,14 +91,19 @@ def _resolve_outbound(
     resolve: Callable[..., tuple[bool, str | None, tuple[str, ...] | None]],
     url: str,
     allowed_hosts: frozenset[str] | None,
+    strict_egress: bool = False,
 ) -> tuple[bool, str | None, tuple[str, ...] | None]:
     """Run the SSRF guard *resolve* on *url*, returning ``(safe, hostname, pinned_ips)``.
 
+    ``strict_egress`` is forwarded only when true, for the same reason.
     ``allowed_hosts`` is only forwarded when the caller actually supplied an
     allowlist: a ``None`` allowlist is equivalent to omitting the kwarg from
     the upstream call, which preserves compatibility with monkeypatches that
     accept ``url`` alone (and the older ``url, strict_egress=...`` shape).
     """
-    if allowed_hosts is None:
-        return resolve(url)
-    return resolve(url, allowed_hosts=allowed_hosts)
+    kwargs: dict[str, Any] = {}
+    if allowed_hosts is not None:
+        kwargs["allowed_hosts"] = allowed_hosts
+    if strict_egress:
+        kwargs["strict_egress"] = True
+    return resolve(url, **kwargs)
