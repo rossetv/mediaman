@@ -19,6 +19,10 @@ class DownloadNoAnswerError(DownloadClientError):
     is a plain DownloadClientError."""
 
 
+class DownloadNoMatchError(DownloadClientError):
+    """The client ran the call but it matched nothing to act on."""
+
+
 class DownloadRefusedError(DownloadClientError):
     """The client was reachable but would not take the download."""
 
