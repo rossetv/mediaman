@@ -44,6 +44,7 @@ def _configure_connection(conn: sqlite3.Connection) -> None:
     # Each thread has its own connection: a small private page cache, with reads served from the
     # memory-mapped file the OS shares, keeps a connection to a few hundred KB instead of 2 MB.
     conn.execute("PRAGMA cache_size=-256")
+    # mmap is safe on the local data volume; on a network mount an I/O error would be SIGBUS.
     conn.execute("PRAGMA mmap_size=268435456")
 
 
