@@ -66,7 +66,13 @@ from mediaman.domain.engine.indexers.search import (
     search_all,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.search.context import NoProfile, aired_ids, load_context, unit_for
+from mediaman.domain.engine.search.context import (
+    NoProfile,
+    aired_ids,
+    holds_unaired,
+    load_context,
+    unit_for,
+)
 from mediaman.domain.engine.search.queries import (
     episode_queries,
     movie_query,
@@ -490,11 +496,7 @@ class SearchRunner:
                 published_at=candidate.published_at,
             )
             verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-            if (
-                ctx.unit.kind == "tv"
-                and not candidate.season_pack
-                and not aired.issuperset(candidate.episode_ids)
-            ):
+            if holds_unaired(ctx.unit, candidate, aired):
                 verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
             verdicts[_key(candidate)] = verdict
         return list(verdicts.values())

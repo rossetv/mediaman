@@ -39,6 +39,8 @@ BACKOFF_MAX = timedelta(hours=24)
 GAVE_UP_EVERY = timedelta(days=7)
 CUTOFF_PER_HOUR = 12
 CUTOFF_AGAIN_AFTER = timedelta(hours=24)
+#: How long a finished search is kept; longer than the give-up wait, so no backoff is lost.
+JOB_KEPT_FOR = timedelta(days=30)
 _NEVER = datetime.min.replace(tzinfo=UTC)
 
 
@@ -201,12 +203,14 @@ def _missing_due(
 def _cutoff_due(
     conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
 ) -> list[DueSearch]:
+    since = now - timedelta(hours=1)
     recent = sum(
         1
         for (created,) in conn.execute(
-            "SELECT created_at FROM engine_search_jobs WHERE reason = 'cutoff'"
+            "SELECT created_at FROM engine_search_jobs WHERE reason = 'cutoff' AND created_at > ?",
+            (since.isoformat(),),
         )
-        if (t := parse_iso_utc(created)) is not None and t > now - timedelta(hours=1)
+        if (t := parse_iso_utc(created)) is not None and t > since
     )
     room = CUTOFF_PER_HOUR - recent
     if room <= 0:
@@ -228,8 +232,9 @@ def _oldest_first(entry: tuple[datetime | None, Unit]) -> tuple[datetime, int, i
 def due_searches(conn: sqlite3.Connection, now: datetime) -> list[DueSearch]:
     """The searches to queue now: missing units that are due, then the cutoff sweep's share.
 
-    A unit with a search already waiting is left out.
+    A unit with a search already waiting is left out. Old finished searches are deleted first.
     """
+    search_state.prune_finished(conn, (now - JOB_KEPT_FOR).isoformat())
     found = wanted_lists(conn, now)
     waiting = search_state.waiting_units(conn)
     return [

@@ -149,7 +149,16 @@ def world(conn, monkeypatch):
 def test_the_interval_is_kept_between_two_and_sixty_minutes_and_nothing_runs_until_started(world):
     assert (clamp_interval(0.5), clamp_interval(5), clamp_interval(500)) == (2, 5, 60)
     loop = world.loop(world.indexers(_Indexer()))
-    assert not loop._thread.is_alive()
+    assert loop._thread is None
+
+
+def test_the_loop_can_be_started_again_after_it_is_stopped(world):
+    loop = world.loop(world.indexers(_Indexer()))
+    for _ in range(2):
+        loop.start()
+        assert loop._thread.is_alive()
+        loop.stop(timeout=5)
+        assert not loop._thread.is_alive()
 
 
 def test_a_new_episode_is_grabbed_as_an_rss_grab_ahead_of_the_backlog(world):

@@ -201,3 +201,25 @@ def test_an_episode_with_only_an_air_date_counts_as_airing_when_that_day_ends(co
     assert planner.wanted_lists(conn, NOW).missing == ()
     assert planner.wanted_lists(conn, day_end).missing[0].last_aired == day_end
     assert planner.due_searches(conn, day_end + 15 * MINUTE) == [DueSearch(unit, "new_episode")]
+
+
+def test_a_tick_deletes_old_finished_searches_and_keeps_the_rest(conn):
+    def job(n, ago, *, finished):
+        unit = Unit("movie", _movie(conn, n))
+        job_id = search_state.enqueue(conn, unit, "backlog", _iso(NOW - ago))
+        if finished:
+            conn.execute(
+                "UPDATE engine_search_jobs SET finished_at = created_at WHERE id = ?", (job_id,)
+            )
+        conn.commit()
+        return job_id
+
+    old_done = job(1, planner.JOB_KEPT_FOR + timedelta(days=1), finished=True)
+    old_waiting = job(2, planner.JOB_KEPT_FOR + timedelta(days=1), finished=False)
+    recent_done = job(3, timedelta(days=1), finished=True)
+
+    planner.due_searches(conn, NOW)
+
+    kept = {r[0] for r in conn.execute("SELECT id FROM engine_search_jobs")}
+    assert kept == {old_waiting, recent_done}
+    assert old_done not in kept

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,7 +13,13 @@ from mediaman.domain.engine.api import TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.release import quality as q
-from mediaman.domain.engine.search.context import NoProfile, aired_ids, load_context, unit_for
+from mediaman.domain.engine.search.context import (
+    NoProfile,
+    aired_ids,
+    holds_unaired,
+    load_context,
+    unit_for,
+)
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -137,3 +144,13 @@ def test_a_title_is_found_by_its_tmdb_id_and_an_unknown_season_is_refused(conn):
         unit_for(conn, TitleKey("tv", 901), 5)
     with pytest.raises(UnknownTitle):
         unit_for(conn, TitleKey("tv", 902))
+
+
+def test_only_an_episode_release_holding_an_unaired_episode_is_unaired():
+    ep = SimpleNamespace(season_pack=False, episode_ids=(1, 2))
+    pack = SimpleNamespace(season_pack=True, episode_ids=(1, 2))
+    tv, movie = Unit("tv", 1, 1), Unit("movie", 1)
+    assert holds_unaired(tv, ep, frozenset({1}))
+    assert not holds_unaired(tv, ep, frozenset({1, 2}))
+    assert not holds_unaired(tv, pack, frozenset())
+    assert not holds_unaired(movie, SimpleNamespace(season_pack=False, episode_ids=()), frozenset())

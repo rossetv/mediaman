@@ -10,7 +10,7 @@ from typing import cast
 from mediaman.domain.engine.api import TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
-from mediaman.domain.engine.decide.types import Episode, TitleContext, Unit
+from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
@@ -68,6 +68,15 @@ def aired_ids(conn: sqlite3.Connection, unit: Unit, now: datetime) -> frozenset[
     ).fetchall()
     return frozenset(
         r["id"] for r in rows if (aired := aired_at(r["air_date_utc"])) is not None and aired <= now
+    )
+
+
+def holds_unaired(unit: Unit, candidate: Candidate, aired: frozenset[int]) -> bool:
+    """Whether a TV release that is not a season pack holds an episode not in *aired*."""
+    return (
+        unit.kind == "tv"
+        and not candidate.season_pack
+        and not aired.issuperset(candidate.episode_ids)
     )
 
 

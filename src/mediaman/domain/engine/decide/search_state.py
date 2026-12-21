@@ -143,6 +143,19 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
             )
 
 
+def prune_finished(conn: sqlite3.Connection, before: str) -> int:
+    """Delete the searches that finished and were created before *before*; returns how many.
+
+    Their candidates go with them. Waiting and running searches are never touched.
+    """
+    with own_transaction(conn):
+        cur = conn.execute(
+            "DELETE FROM engine_search_jobs WHERE finished_at IS NOT NULL AND created_at < ?",
+            (before,),
+        )
+    return cur.rowcount
+
+
 def waiting_units(conn: sqlite3.Connection) -> set[Unit]:
     """The units that have a search queued and not yet started."""
     rows = conn.execute(
@@ -184,13 +197,14 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
     """The searches for a movie, or a season (with those for the whole show), since the unit
     was last grabbed or its failures reset. A search closed unstarted does not count."""
     season = _season_param(unit)
+    start = _window_start(conn, unit)
     jobs = conn.execute(
         "SELECT created_at, started_at FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
-        " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)",
-        (unit.kind, unit.title_id, season),
+        " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
+        " AND (? IS NULL OR created_at > ?)",
+        (unit.kind, unit.title_id, season, *(2 * [None if start is None else start.isoformat()])),
     ).fetchall()
-    start = _window_start(conn, unit)
     asked, started = [], []
     for job in jobs:
         created = parse_iso_utc(job["created_at"])

@@ -54,7 +54,12 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.search.context import NoProfile, aired_ids, load_context
+from mediaman.domain.engine.search.context import (
+    NoProfile,
+    aired_ids,
+    holds_unaired,
+    load_context,
+)
 from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
 from mediaman.domain.engine.search.space import free_bytes_for
 from mediaman.platform.db import get_db
@@ -336,14 +341,16 @@ class RssLoop:
         self._connect = connect
         self._clock = clock
         self._stopping = threading.Event()
-        self._thread = threading.Thread(target=self._loop, name="engine-rss", daemon=True)
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
+        self._stopping.clear()
+        self._thread = threading.Thread(target=self._loop, name="engine-rss", daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float | None = None) -> None:
         self._stopping.set()
-        if self._thread.is_alive():
+        if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout)
 
     def _loop(self) -> None:
@@ -527,12 +534,7 @@ class RssLoop:
                 published_at=candidate.published_at,
             )
             verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-            unaired = (
-                ctx.unit.kind == "tv"
-                and not candidate.season_pack
-                and not aired.issuperset(candidate.episode_ids)
-            )
-            if verdict.accepted and not unaired:
+            if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
                 accepted.append(candidate)
         grabs = 0
         for candidate in best_set(rank(accepted, ctx, now=now), ctx):
