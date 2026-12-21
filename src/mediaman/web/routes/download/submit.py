@@ -18,6 +18,7 @@ import requests
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.add_outcome import movie_add_landed, series_add_landed
 from mediaman.domain.acquisition.base import ArrClient, ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
@@ -38,6 +39,16 @@ from mediaman.domain.downloads.notifications import (
     record_notification_on_its_way,
     remember_tvdb_id,
 )
+from mediaman.domain.engine.api import (
+    AddOutcome,
+    Engine,
+    EngineUnavailable,
+    TitleKey,
+    TitleStatus,
+    UnknownTitle,
+)
+from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.media_actions.requests import is_anime_show
 from mediaman.platform.crypto import generate_poll_token, validate_download_token
 from mediaman.platform.crypto.tokens import DownloadTokenPayload
 from mediaman.platform.db import get_db
@@ -491,6 +502,86 @@ def _submit_to_sonarr(payload: DownloadPayload, conn: sqlite3.Connection) -> JSO
     )
 
 
+def _submit_to_engine(
+    payload: DownloadPayload, conn: sqlite3.Connection, engine: Engine, media_type: str
+) -> JSONResponse:
+    """``_submit_to_radarr`` or ``_submit_to_sonarr`` by the engine. Raises SafeHTTPError as
+    they do for a title already there, and the engine's own errors."""
+    token = payload["token"]
+    tmdb_id = payload["tmdb_id"]
+    if not tmdb_id:
+        _unmark_token_used(token)
+        return respond_failure(
+            "Missing stable media identifier — this download link cannot "
+            "be used.  Ask the admin to re-issue it with a TMDB ID.",
+            status=422,
+        )
+    movie = media_type == "movie"
+    season = payload["season"]
+    season_number = season.season_number if season else None
+    email = payload["email"]
+    tracked = engine.title_for("movie" if movie else "tv", tmdb_id=tmdb_id)
+    tvdb_id = (season.tvdb_id if season else None) or (tracked.tvdb_id if tracked else None)
+    service = "radarr" if movie else "sonarr"
+
+    def already_there(fetched: bool) -> SafeHTTPError:
+        refused = _held_error(SafeHTTPError(409, "already tracked", service), fetched)
+        return _already_there_error(
+            payload, conn, refused, media_type=media_type, service=service, tvdb_id=tvdb_id
+        )
+
+    if tracked is not None:
+        key = tracked.key
+        found = engine.states([key]).get(key)
+        # Wanted, or there: the link adds nothing to it. A show it tracks is there already.
+        fetched = found is not None and found.status is not TitleStatus.NOT_WANTED
+        if season_number is None and (fetched or not movie):
+            raise already_there(fetched)
+        if season_number is not None:
+            held = (
+                next((s for s in found.seasons if s.number == season_number), None)
+                if found
+                else None
+            )
+            if held is not None and watch_catalog.season_held(held):
+                raise already_there(True)
+            # Asked for again on this press, as Sonarr's season is monitored again.
+            engine.set_wanted(key, True, frozenset({season_number}))
+            if add_went_unanswered(conn, token):
+                email = None
+        elif engine.add_title(key).outcome is AddOutcome.EVICTED:
+            # A film left unwanted is wanted again by this press, as Radarr's is re-monitored.
+            engine.set_wanted(key, True)
+    else:
+        key = TitleKey("movie" if movie else "tv", tmdb_id)
+        seasons = None if season_number is None else frozenset({season_number})
+        anime = not movie and is_anime_show(conn, payload["secret_key"], tmdb_id)
+        added = engine.add_title(key, seasons, anime=anime)
+        tvdb_id = tvdb_id or added.title.tvdb_id
+    logger.info(
+        "Download token: asked the engine for '%s' (tmdb:%s season:%s) for %s",
+        payload["title"],
+        tmdb_id,
+        "all" if season_number is None else season_number,
+        mask_email(payload["email"]),
+    )
+    return _record_and_respond(
+        conn=conn,
+        email=email,
+        username=payload["username"],
+        title=payload["title"],
+        media_type=media_type,
+        tmdb_id=tmdb_id,
+        tvdb_id=tvdb_id,
+        service=service,
+        audit_action=payload["audit_action"],
+        audit_detail=payload["audit_detail"],
+        actor=payload["actor"],
+        secret_key=payload["secret_key"],
+        season_number=season_number,
+    )
+
+
 def _validate_token_request(
     request: Request, token: str, secret_key: str
 ) -> tuple[DownloadTokenPayload | None, JSONResponse | None]:
@@ -703,7 +794,10 @@ def download_submit(request: Request, token: str) -> JSONResponse:
     tmdb_id = dl_payload["tmdb_id"]
 
     try:
-        if media_type == "movie":
+        engine = arr_or_engine.engine_or_none()
+        if engine is not None:
+            result = _submit_to_engine(dl_payload, conn, engine, media_type)
+        elif media_type == "movie":
             result = _submit_to_radarr(dl_payload, conn)
         else:
             result = _submit_to_sonarr(dl_payload, conn)
@@ -728,6 +822,12 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         if answer.status_code == 409:
             _note_asker(conn, actor, dl_payload, media_type)
         return answer
+    except EngineUnavailable as exc:
+        _unmark_token_used(token)
+        return respond_failure(str(exc), status=503)
+    except UnknownTitle:
+        _unmark_token_used(token)
+        return respond_failure("The download service doesn’t know this title.", status=404)
     except (requests.RequestException, ArrError, ValueError, sqlite3.Error) as exc:
         # ``ArrError`` covers the Arr-domain failures (``ArrConfigError`` from
         # missing root folder / quality profile, ``ArrUpstreamError`` from a

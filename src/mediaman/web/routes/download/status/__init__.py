@@ -17,6 +17,7 @@ import requests
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import ArrError, answer_within
 from mediaman.domain.acquisition.build import (
     build_nzbget_from_db,
@@ -36,6 +37,7 @@ from mediaman.domain.downloads.notifications import requested_tvdb_id
 from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue.nzb import parse_nzb_queue, time_left_for
 from mediaman.domain.downloads.strip import WAITING_LINE
+from mediaman.domain.engine.api import EngineUnavailable, TitleKey
 from mediaman.platform.crypto import generate_poll_token, validate_poll_token
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
@@ -48,6 +50,7 @@ from mediaman.web.routes.download._cache_keys import _key_fingerprint
 from mediaman.web.routes.download._season import season_of_media_id
 from mediaman.web.routes.downloads_strip import library_of, library_title
 
+from ._engine import engine_status
 from ._radarr import _radarr_queue_item, _radarr_ready_item, _radarr_searching_item
 
 # ``_format_timeleft`` is re-exported from ``._shared`` because the status
@@ -161,6 +164,11 @@ def _downloader_time_left(
 
 
 def _radarr_status(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> DownloadItem:
+    if (engine := arr_or_engine.engine_or_none()) is not None:
+        found = engine_status(engine, TitleKey("movie", tmdb_id), None)
+        title = engine.title_for("movie", tmdb_id=tmdb_id)
+        year = title.year if title is not None else None
+        return _playable(conn, secret_key, found, "movie", tmdb_id, year)
     client = build_radarr_from_db(conn, secret_key)
     if not client:
         return _UNKNOWN_ITEM
@@ -199,6 +207,9 @@ def _radarr_status(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> D
 def _sonarr_status(
     conn: sqlite3.Connection, secret_key: str, tmdb_id: int, season_number: int | None = None
 ) -> DownloadItem:
+    if (engine := arr_or_engine.engine_or_none()) is not None:
+        found = engine_status(engine, TitleKey("tv", tmdb_id), season_number)
+        return _playable(conn, secret_key, found, "tv", tmdb_id)
     client = build_sonarr_from_db(conn, secret_key)
     if not client:
         return _UNKNOWN_ITEM
@@ -370,7 +381,7 @@ def download_status(
                 conn=conn,
                 secret_key=config.secret_key,
             )
-    except (requests.RequestException, SafeHTTPError, ArrError):
+    except (requests.RequestException, SafeHTTPError, ArrError, EngineUnavailable):
         # Both transport (RequestException) and Arr-level non-2xx
         # (SafeHTTPError) failures are bounded behaviours we report as
         # "unknown" rather than 500. Without SafeHTTPError in this clause

@@ -569,7 +569,7 @@ def _engine_unavailable(role: str, exc: EngineUnavailable) -> AddResult:
     return _no("refused", "unanswered", said, 503)
 
 
-def _is_anime(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> bool:
+def is_anime_show(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> bool:
     """Whether TMDB has the show as anime: animation from Japan. False when it cannot tell."""
     try:
         client = TmdbClient.from_db(conn, secret_key, timeout=5.0, retry=False)
@@ -677,7 +677,7 @@ def _engine_show(
     if seasons is not None and not seasons:
         return _from_seasons(no_season(), None, conn, title)
     wanted = None if seasons is None else frozenset(seasons)
-    anime = _is_anime(conn, secret_key, tmdb_id)
+    anime = is_anime_show(conn, secret_key, tmdb_id)
     try:
         added = engine.add_title(key, wanted, anime=anime)
     except ValueError:
