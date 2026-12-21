@@ -358,6 +358,32 @@ def test_tidying_runs_on_the_first_round_and_then_only_after_its_interval(conn, 
     assert calls == [START, START + watcher.TIDY_SECONDS]
 
 
+def _with_open_step(conn, at, tmdb_id):
+    movie = store.add_movie(conn, tmdb_id=tmdb_id, title="Example Movie", now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id=f"trk-{at}", kind="movie", title_id=movie,
+        release_title="Example.Movie", origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    _at(conn, gid, "completed")
+    state.set_grab_state(conn, gid, "importing", NOW)
+    state.set_grab_state(conn, gid, at, NOW)
+    state.begin_import_step(conn, gid, "/downloads/x.mkv", NOW, target_path="/library/x.mkv")
+    return gid
+
+
+def test_tidying_hands_over_again_the_finished_grabs_whose_import_left_a_step_open(
+    conn, imports, make
+):
+    _with_open_step(conn, "imported", 1)
+    _with_open_step(conn, "held", 2)
+    w = make()
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-imported"]
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1))
+    w.poll()
+    assert len(imports.calls) == 1
+
+
 def test_tidying_that_raises_does_not_stop_the_round(conn, client, imports, make):
     def broken():
         raise OSError("disk gone")

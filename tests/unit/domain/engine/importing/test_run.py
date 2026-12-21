@@ -233,6 +233,24 @@ def test_a_failed_delete_waits_and_a_resume_finishes_it(conn, lib, show):
     assert store.get_episode_file(conn, old) is None
 
 
+def test_handing_over_an_imported_grab_whose_delete_waited_finishes_the_delete(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+
+    def fails(files, **_kw):
+        return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
+
+    _importer(conn, delete=fails).import_job(_job(), str(job))
+    assert state.get_grab(conn, gid)["state"] == "imported"
+    assert _importer(conn).import_job(_job(), "").result is Result.IMPORTED
+    assert _steps(conn, gid) == ["done"]
+    assert not (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    assert store.get_episode_file(conn, old) is None
+
+
 def test_a_crash_right_after_the_rename_resumes_without_losing_the_file(conn, lib, show):
     root, job = lib
     _, eps = show

@@ -291,12 +291,18 @@ class Importer:
     def import_job(self, job: DownloadJob, local_path: str) -> ImportResult:
         """Import the finished *job*, whose files are at *local_path* (mapped already).
 
-        Handing the same job over again resumes its import rather than starting another.
+        Handing the same job over again resumes its import rather than starting another,
+        and so does handing over a grab imported or cancelled with a step still open (an
+        old file whose delete waited): its files are not read again.
         """
         conn = self._connect()
         grab = find_grab(conn, job)
         if grab is None:
             return ImportResult(Result.NOT_OURS)
+        if grab.state in ("imported", "cancelled") and any(
+            s["step"] in _OPEN for s in _steps(conn, grab.grab_id)
+        ):
+            return self._finish(conn, grab, ())
         if grab.state not in ("completed", "held", "importing"):
             return ImportResult(Result.NOT_READY, grab.grab_id, f"the grab is {grab.state}")
         if grab.state != "importing":

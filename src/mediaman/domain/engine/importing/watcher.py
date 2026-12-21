@@ -10,8 +10,10 @@ with its folder and its grab cancelled, and so is the job of an import an evicti
 
 Rounds come every few seconds while a grab is on its way and every half minute or so when
 none is; wake() brings the next one at once. An import that keeps failing is handed over
-again after a longer wait each time. The injected tidy callable (what a crash left behind,
-and old files whose delete waited) runs on the first round and then every hour or so.
+again after a longer wait each time. On the first round and then every hour or so, the
+injected tidy callable sweeps what a crash left behind, and a grab imported or cancelled with
+an import step still open (an old file whose delete waited on an unmounted disk) is handed
+over again to finish it.
 Nothing runs until start() is called.
 """
 
@@ -56,6 +58,7 @@ TIDY_SECONDS = 3600.0
 # The grabs a round looks at, and the ones among them the client still has work on.
 _WATCHED = ("sending", "queued", "downloading", "completed", "importing")
 _BUSY = frozenset({"sending", "queued", "downloading", "completed"})
+_OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -78,7 +81,7 @@ class Watcher:
         """*connect* gives the calling thread's connection; *client_for* the download client,
         or None when none is set up; *mapper* turns a path as the client sees it into one
         here; *hand_over* queues an import and returns its future; *tidy* sweeps what a
-        crash left and hands over again the imports whose old files wait to be deleted."""
+        crash left."""
         self._connect = connect
         self._client_for = client_for
         self._mapper = mapper
@@ -97,8 +100,8 @@ class Watcher:
     def poll(self) -> bool:
         """Run one round. True when the next should come soon: a grab is on its way, or an
         import is still to be cleaned up after."""
-        self._run_tidy()
         conn = self._connect()
+        self._run_tidy(conn)
         marks = ", ".join("?" for _ in _WATCHED)
         grabs = conn.execute(
             "SELECT id, tracking_id, state, state_since FROM engine_grabs"
@@ -152,15 +155,26 @@ class Watcher:
                 logger.exception("download watcher round failed")
             self._wake.wait(ACTIVE_SECONDS if active else IDLE_SECONDS)
 
-    def _run_tidy(self) -> None:
+    def _run_tidy(self, conn: sqlite3.Connection) -> None:
         now = self._clock()
-        if self._tidy is None or (self._next_tidy is not None and now < self._next_tidy):
+        if self._next_tidy is not None and now < self._next_tidy:
             return
         self._next_tidy = now + TIDY_SECONDS
-        try:
-            self._tidy()
-        except Exception:
-            logger.exception("tidying after imports failed")
+        if self._tidy is not None:
+            try:
+                self._tidy()
+            except Exception:
+                logger.exception("tidying after imports failed")
+        marks = ", ".join("?" for _ in _OPEN_STEPS)
+        left = conn.execute(
+            "SELECT DISTINCT g.tracking_id FROM engine_grabs g"
+            " JOIN engine_import_steps s ON s.grab_id = g.id"
+            f" WHERE g.state IN ('imported', 'cancelled') AND s.step IN ({marks})",
+            _OPEN_STEPS,
+        ).fetchall()
+        for (tracking,) in left:
+            # Its job and folder are gone, so it is not followed or cleaned up after.
+            self._hand_over(_stand_in(tracking), "")
 
     # --- reading the client ---------------------------------------------------
 
@@ -339,6 +353,14 @@ class Watcher:
         done = cleanup.remove_job(client, job, category_root=root, mapper=self._mapper)
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
             logger.warning("the job of %s was kept: %s", what, done.detail)
+
+
+def _stand_in(tracking_id: str) -> DownloadJob:
+    """A job that carries only the tracking id, to hand a grab over by."""
+    return DownloadJob(
+        client_id="", tracking_id=tracking_id, name="", status=JobStatus.COMPLETED,
+        category="", total_bytes=0, remaining_bytes=0, in_history=True,
+    )  # fmt: skip
 
 
 def _by_tracking(jobs: list[DownloadJob]) -> dict[str, DownloadJob]:
