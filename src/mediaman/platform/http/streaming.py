@@ -45,6 +45,7 @@ import time
 from collections.abc import Callable, Iterator
 
 import requests
+from urllib3 import exceptions as urllib3_exc
 
 
 class _SizeCapExceeded(Exception):
@@ -84,8 +85,19 @@ def _chunks(response: requests.Response, *, timed: bool) -> Iterator[bytes]:
     if not timed:
         yield from response.iter_content(chunk_size=65536)
         return
-    while piece := response.raw.read1(65536):
-        yield piece
+    # read1 bypasses iter_content, so map urllib3's errors to requests' the way it does;
+    # the retry loop only knows requests' exceptions.
+    try:
+        while piece := response.raw.read1(65536):
+            yield piece
+    except urllib3_exc.ReadTimeoutError as exc:
+        raise requests.exceptions.ReadTimeout(exc) from exc
+    except urllib3_exc.ProtocolError as exc:
+        raise requests.exceptions.ChunkedEncodingError(exc) from exc
+    except urllib3_exc.DecodeError as exc:
+        raise requests.exceptions.ContentDecodingError(exc) from exc
+    except urllib3_exc.SSLError as exc:
+        raise requests.exceptions.SSLError(exc) from exc
 
 
 def _read_capped(

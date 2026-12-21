@@ -1267,6 +1267,44 @@ class TestTotalReadDeadline:
             _read_capped(resp, 1024, total_timeout=5.0, clock=lambda: now[0])
         assert now[0] < 10  # stopped near the deadline, not after the whole drip
 
+    def test_a_body_that_stalls_mid_read_surfaces_as_a_retryable_requests_error(self, monkeypatch):
+        import socket
+        import threading
+
+        from mediaman.platform.http.retry import _RETRYABLE_EXCEPTIONS
+        from mediaman.platform.http.streaming import _read_capped
+
+        # The suite fakes DNS; this test talks to a real loopback listener.
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda host, port, *a, **k: [
+                (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", port))
+            ],
+        )
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        done = threading.Event()
+
+        def serve():
+            conn, _ = srv.accept()
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n<nzb")
+            done.wait(5)
+            conn.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        try:
+            resp = requests.get(
+                f"http://127.0.0.1:{srv.getsockname()[1]}/x", stream=True, timeout=(2, 0.3)
+            )
+            with pytest.raises(_RETRYABLE_EXCEPTIONS):
+                _read_capped(resp, 10**6, total_timeout=5.0)
+        finally:
+            done.set()
+            srv.close()
+
     def test_a_body_that_arrives_in_time_is_read_whole(self):
         from mediaman.platform.http.streaming import _read_capped
 
