@@ -3,6 +3,9 @@
 Plain SQL over the ``engine_`` tables. Value lists the schema does not check (kind,
 series type, monitor_new) are checked here before anything is written. Every function
 takes the connection first and uses ``sqlite3.Row`` rows; writes run in one transaction.
+
+A title's path is relative to its root folder, and a file's relative_path is relative to
+the title's folder.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from mediaman.domain.engine.state import IMPORT_STEPS, own_transaction
 from mediaman.platform.db import write_transaction
 
 ROOT_KINDS = frozenset({"movie", "tv", "anime"})
@@ -45,7 +49,8 @@ _EPISODE_FIELDS = frozenset(
 )  # fmt: skip
 
 _TITLE_TABLES = {"series": "engine_series", "movie": "engine_movies"}
-_QUALITY_FIELDS = (
+_FILE_FIELDS = (
+    "size_bytes",
     "quality_source",
     "quality_resolution",
     "quality_modifier",
@@ -60,6 +65,10 @@ _QUALITY_FIELDS = (
     "release_title",
     "imported_from_grab_id",
 )
+
+
+class TitleEvicted(Exception):
+    """The movie, or a season of the episodes, a file is for was evicted."""
 
 
 def _check(value: str, allowed: frozenset[str], what: str) -> str:
@@ -138,7 +147,7 @@ def clean_relative_path(relative: str) -> str:
 
 def add_root_folder(conn: sqlite3.Connection, kind: str, path: str, now: str) -> int:
     _check(kind, ROOT_KINDS, "root folder kind")
-    if not path.startswith("/") or _has_control(path) or ".." in path.split("/"):
+    if not path.startswith("/") or "\\" in path or _has_control(path) or ".." in path.split("/"):
         raise ValueError(f"root folder must be an absolute path: {path!r}")
     clean = "/" + "/".join(p for p in path.split("/") if p not in ("", "."))
     inside = clean.rstrip("/") + "/"
@@ -164,6 +173,8 @@ def _check_location(conn: sqlite3.Connection, kind: str, values: dict[str, Any])
     if root is not None:
         _check_root(conn, kind, root)
     if values.get("path") is not None:
+        if root is None:
+            raise ValueError("a title path needs the root folder it is relative to")
         values["path"] = clean_relative_path(values["path"])
 
 
@@ -263,9 +274,10 @@ def add_episode(
         "episode_number": episode_number,
     }
     with write_transaction(conn):
-        if get_series(conn, series_id) is None:
+        series = get_series(conn, series_id)
+        if series is None:
             raise LookupError(f"no series {series_id}")
-        add_season(conn, series_id, season_number)
+        add_season(conn, series_id, season_number, series["monitor_new"] != "none")
         return _insert(conn, "engine_episodes", values)
 
 
@@ -301,14 +313,17 @@ def get_movie(conn: sqlite3.Connection, movie_id: int) -> sqlite3.Row | None:
 # --- Files ---------------------------------------------------------------
 
 
-def _file_values(relative_path: str, now: str, quality: Mapping[str, Any]) -> dict[str, Any]:
-    unknown = set(quality) - set(_QUALITY_FIELDS)
+def _file_values(relative_path: str, now: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+    unknown = set(fields) - set(_FILE_FIELDS)
     if unknown:
         raise ValueError(f"unknown file fields: {sorted(unknown)}")
+    size = fields.get("size_bytes", 0)
+    if not isinstance(size, int) or size < 0:
+        raise ValueError(f"bad file size: {size!r}")
     values: dict[str, Any] = {
         "relative_path": clean_relative_path(relative_path),
         "added_at": now,
-        **quality,
+        **fields,
     }
     # A file given no quality at all is of unknown quality.
     if "quality_known" not in values and not any(
@@ -318,37 +333,147 @@ def _file_values(relative_path: str, now: str, quality: Mapping[str, Any]) -> di
     return values
 
 
-def add_episode_file(
-    conn: sqlite3.Connection,
-    episode_id: int,
-    relative_path: str,
-    now: str,
-    **quality: Any,
-) -> int:
-    """Store a file for the episode and make it the episode's current file."""
-    with write_transaction(conn):
+def _episode_series(conn: sqlite3.Connection, episode_ids: list[int]) -> int:
+    """The one series the episodes belong to; raises when one is missing or they are of two."""
+    if not episode_ids:
+        raise ValueError("a file holds at least one episode")
+    series: set[int] = set()
+    for episode_id in episode_ids:
         episode = get_episode(conn, episode_id)
         if episode is None:
             raise LookupError(f"no episode {episode_id}")
-        values = _file_values(relative_path, now, quality)
-        file_id = _insert(
-            conn, "engine_episode_files", {**values, "series_id": episode["series_id"]}
-        )
-        conn.execute("UPDATE engine_episodes SET file_id = ? WHERE id = ?", (file_id, episode_id))
-        return file_id
+        series.add(episode["series_id"])
+    if len(series) > 1:
+        raise ValueError("a file holds the episodes of one series")
+    return series.pop()
+
+
+def _ids(episode_ids: int | Iterable[int]) -> list[int]:
+    return [episode_ids] if isinstance(episode_ids, int) else list(dict.fromkeys(episode_ids))
+
+
+def _store_episode_file(
+    conn: sqlite3.Connection, episode_ids: list[int], relative_path: str, now: str, fields: Any
+) -> int:
+    series_id = _episode_series(conn, episode_ids)
+    values = _file_values(relative_path, now, fields)
+    file_id = _insert(conn, "engine_episode_files", {**values, "series_id": series_id})
+    conn.executemany(
+        "UPDATE engine_episodes SET file_id = ? WHERE id = ?", [(file_id, e) for e in episode_ids]
+    )
+    return file_id
+
+
+def _store_movie_file(
+    conn: sqlite3.Connection, movie_id: int, relative_path: str, now: str, fields: Any
+) -> int:
+    if get_movie(conn, movie_id) is None:
+        raise LookupError(f"no movie {movie_id}")
+    values = _file_values(relative_path, now, fields)
+    file_id = _insert(conn, "engine_movie_files", {**values, "movie_id": movie_id})
+    conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (file_id, movie_id))
+    return file_id
+
+
+def add_episode_file(
+    conn: sqlite3.Connection,
+    episode_ids: int | Iterable[int],
+    relative_path: str,
+    now: str,
+    **fields: Any,
+) -> int:
+    """Store a file for one episode or several (a multi-episode file), all of one series,
+    and make it the current file of each."""
+    ids = _ids(episode_ids)
+    with write_transaction(conn):
+        return _store_episode_file(conn, ids, relative_path, now, fields)
 
 
 def add_movie_file(
-    conn: sqlite3.Connection, movie_id: int, relative_path: str, now: str, **quality: Any
+    conn: sqlite3.Connection, movie_id: int, relative_path: str, now: str, **fields: Any
 ) -> int:
     """Store a file for the movie and make it the movie's current file."""
     with write_transaction(conn):
-        if get_movie(conn, movie_id) is None:
-            raise LookupError(f"no movie {movie_id}")
-        values = _file_values(relative_path, now, quality)
-        file_id = _insert(conn, "engine_movie_files", {**values, "movie_id": movie_id})
-        conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (file_id, movie_id))
-        return file_id
+        return _store_movie_file(conn, movie_id, relative_path, now, fields)
+
+
+def is_evicted(
+    conn: sqlite3.Connection, *, episode_ids: Iterable[int] = (), movie_id: int | None = None
+) -> bool:
+    """Whether the movie, or the season of any of the episodes, is evicted."""
+    if movie_id is not None:
+        row = _one(conn, "SELECT evicted_at FROM engine_movies WHERE id = ?", movie_id)
+        if row is not None and row["evicted_at"] is not None:
+            return True
+    for episode_id in episode_ids:
+        row = _one(
+            conn,
+            "SELECT 1 FROM engine_episodes e JOIN engine_seasons n"
+            " ON n.series_id = e.series_id AND n.season_number = e.season_number"
+            " WHERE e.id = ? AND n.evicted_at IS NOT NULL",
+            episode_id,
+        )
+        if row is not None:
+            return True
+    return False
+
+
+def _recorded_before(
+    conn: sqlite3.Connection, table: str, relative_path: str, fields: Mapping[str, Any]
+) -> int | None:
+    grab_id = fields.get("imported_from_grab_id")
+    if grab_id is None:
+        return None
+    row = _one(
+        conn,
+        f"SELECT id FROM {table} WHERE imported_from_grab_id = ? AND relative_path = ?",
+        grab_id,
+        clean_relative_path(relative_path),
+    )
+    return None if row is None else int(row["id"])
+
+
+def record_episode_file(
+    conn: sqlite3.Connection,
+    episode_ids: Iterable[int],
+    relative_path: str,
+    now: str,
+    **fields: Any,
+) -> int:
+    """Record an imported file for its episodes, as add_episode_file does, in a transaction
+    of its own that is committed when this returns.
+
+    Raises TitleEvicted, writing nothing, when the season of any of the episodes is
+    evicted, and OpenTransactionError when the caller has a transaction open. Recording
+    the same grab's file at the same path again links the row already there, so an import
+    resumed after a crash does not store the file twice.
+    """
+    ids = _ids(episode_ids)
+    with own_transaction(conn):
+        if is_evicted(conn, episode_ids=ids):
+            raise TitleEvicted("a season of this file's episodes was evicted")
+        found = _recorded_before(conn, "engine_episode_files", relative_path, fields)
+        if found is None:
+            return _store_episode_file(conn, ids, relative_path, now, fields)
+        _episode_series(conn, ids)
+        conn.executemany(
+            "UPDATE engine_episodes SET file_id = ? WHERE id = ?", [(found, e) for e in ids]
+        )
+        return found
+
+
+def record_movie_file(
+    conn: sqlite3.Connection, movie_id: int, relative_path: str, now: str, **fields: Any
+) -> int:
+    """Record an imported file for the movie: record_episode_file's rules, for a movie."""
+    with own_transaction(conn):
+        if is_evicted(conn, movie_id=movie_id):
+            raise TitleEvicted(f"movie {movie_id} was evicted")
+        found = _recorded_before(conn, "engine_movie_files", relative_path, fields)
+        if found is None:
+            return _store_movie_file(conn, movie_id, relative_path, now, fields)
+        conn.execute("UPDATE engine_movies SET file_id = ? WHERE id = ?", (found, movie_id))
+        return found
 
 
 def get_episode_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None:
@@ -363,17 +488,26 @@ def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
     """Delete a file row (kind ``"episode"`` or ``"movie"``) once it is no longer current.
 
     A replaced file's row stays until the import has deleted the file on disk; this is
-    the call that then drops the row. A file still linked as current is refused.
+    the call that then drops the row. A file still linked as current is refused, and so
+    is one an import that has not yet removed it still names as the file it replaces.
     """
     if kind == "episode":
-        files, titles = "engine_episode_files", "engine_episodes"
+        files, titles, grab_kind = "engine_episode_files", "engine_episodes", "tv"
     elif kind == "movie":
-        files, titles = "engine_movie_files", "engine_movies"
+        files, titles, grab_kind = "engine_movie_files", "engine_movies", "movie"
     else:
         raise ValueError(f"unknown file kind: {kind!r}")
     with write_transaction(conn):
         if conn.execute(f"SELECT 1 FROM {titles} WHERE file_id = ?", (file_id,)).fetchone():
             raise ValueError(f"file {file_id} is still the current file")
+        open_steps = ", ".join(f"'{s}'" for s in IMPORT_STEPS[: IMPORT_STEPS.index("old_removed")])
+        held = conn.execute(
+            "SELECT s.id FROM engine_import_steps s JOIN engine_grabs g ON g.id = s.grab_id"
+            f" WHERE s.old_file_id = ? AND g.kind = ? AND s.step IN ({open_steps})",
+            (file_id, grab_kind),
+        ).fetchone()
+        if held is not None:
+            raise ValueError(f"file {file_id} is still named by import step {held['id']}")
         conn.execute(f"DELETE FROM {files} WHERE id = ?", (file_id,))
 
 

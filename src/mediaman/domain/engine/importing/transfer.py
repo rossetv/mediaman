@@ -1,0 +1,276 @@
+"""Put a downloaded file at its place in the library.
+
+On one disk this is a rename, which takes no time and no room. Across disks it is a
+copy to a hidden temp file in the target folder, synced to disk and checked against the
+source before it takes the final name.
+
+Nothing here deletes a file that is not its own: a copy leaves the source where it is,
+and a file already at the target is never replaced; an old file the caller names an aside
+for is moved there just before the new file takes its name. Every failure comes back as a typed
+outcome, so the caller can tell a problem on our side from a bad release.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import hashlib
+import logging
+import os
+import stat
+import sys
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Literal
+
+#: Every temp file a copy makes starts with this, so one a crash left behind can be found.
+TEMP_PREFIX = ".mediaman-part-"
+#: Free space a copy leaves on the disk on top of the file itself.
+ROOM_MARGIN = 1 << 30
+_CHUNK = 8 << 20
+# How much of each end of a file the check reads.
+_SAMPLE = 4 << 20
+
+Progress = Callable[[int, int], None]
+
+logger = logging.getLogger(__name__)
+
+
+class Failure(StrEnum):
+    NO_ROOM = "no_room"
+    VERIFY_FAILED = "verify_failed"
+    PERMISSION_DENIED = "permission_denied"
+    TARGET_EXISTS = "target_exists"
+    SOURCE_VANISHED = "source_vanished"
+    #: The source is a folder, a link or a device, not a plain file.
+    NOT_A_FILE = "not_a_file"
+    #: The target folder is not there; it is not made here, since under a root that is
+    #: not mounted it would land on the wrong disk.
+    TARGET_FOLDER_MISSING = "target_folder_missing"
+    IO_ERROR = "io_error"
+    #: The two are on different disks and the caller asked for no copy: nothing was moved.
+    NEEDS_COPY = "needs_copy"
+
+
+@dataclass(frozen=True)
+class Placed:
+    """The file is at the target. After "copied" or "linked" the source is still there;
+    "already" means the target held this same file before the call."""
+
+    how: Literal["renamed", "linked", "copied", "already"]
+
+
+@dataclass(frozen=True)
+class Failed:
+    failure: Failure
+    detail: str = ""
+
+
+Outcome = Placed | Failed
+
+
+def transfer(
+    src: str,
+    dest: str,
+    *,
+    keep_source: bool = False,
+    progress: Progress | None = None,
+    copy: bool = True,
+    aside: str | None = None,
+) -> Outcome:
+    """Move *src* to *dest*, or with *keep_source* hard-link it there, falling back to a
+    checked copy when the two are on different disks, or to NEEDS_COPY without *copy*.
+    *progress* gets (bytes done, total) while a copy runs; an exception it raises ends
+    the copy and takes the temp file with it. With *aside*, a plain file at *dest* is the
+    old file the new one replaces: it is moved to *aside* only just before the new file
+    takes its name, and back if the new file does not."""
+    try:
+        source = os.lstat(src)
+        if not stat.S_ISREG(source.st_mode):
+            return Failed(Failure.NOT_A_FILE, src)
+        found = _already_there(src, dest, aside)
+        if found is not None:
+            return found
+        moved = _move_aside(dest, aside)
+        try:
+            # rename and replace overwrite silently, so the target was checked just above.
+            if keep_source:
+                os.link(src, dest)
+            else:
+                os.rename(src, dest)
+        except OSError as exc:
+            if moved:
+                _put_back(aside, dest)
+            if not _copy_instead(exc, keep_source):
+                raise
+            if not copy:
+                return Failed(Failure.NEEDS_COPY, src)
+            return _copy(src, source, dest, progress, aside)
+        _sync_folder(os.path.dirname(dest))
+        return Placed("linked" if keep_source else "renamed")
+    except OSError as exc:
+        return outcome_of_error(exc, src)
+
+
+def outcome_of_error(exc: OSError, src: str) -> Failed:
+    """The typed failure for an error met while moving *src*."""
+    code = exc.errno
+    if code in (errno.ENOSPC, errno.EDQUOT):
+        return Failed(Failure.NO_ROOM, str(exc))
+    if code in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return Failed(Failure.PERMISSION_DENIED, str(exc))
+    if code == errno.EEXIST:
+        return Failed(Failure.TARGET_EXISTS, str(exc))
+    if code == errno.ENOENT:
+        if not os.path.lexists(src):
+            return Failed(Failure.SOURCE_VANISHED, str(exc))
+        return Failed(Failure.TARGET_FOLDER_MISSING, str(exc))
+    return Failed(Failure.IO_ERROR, str(exc))
+
+
+def same_content(a: str, b: str) -> bool:
+    """Whether two files have the same size and the same bytes at each end."""
+    size = os.stat(a).st_size
+    return os.stat(b).st_size == size and _ends_hash(a, size) == _ends_hash(b, size)
+
+
+def _copy_instead(exc: OSError, keep_source: bool) -> bool:
+    if exc.errno == errno.EXDEV:
+        return True
+    # A filesystem without hard links answers EPERM, ENOTSUP or EMLINK; the copy then
+    # reports a real permission problem itself.
+    return keep_source and exc.errno in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK)
+
+
+def _already_there(src: str, dest: str, aside: str | None) -> Outcome | None:
+    """None when nothing is at *dest*, or only the old file that can go to *aside*;
+    "already" when it is this same file, as a resumed import finds it; otherwise the
+    target exists."""
+    try:
+        there = os.lstat(dest)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISREG(there.st_mode) and same_content(src, dest):
+        return Placed("already")
+    if _can_go_aside(there, aside):
+        return None
+    return Failed(Failure.TARGET_EXISTS, dest)
+
+
+def _can_go_aside(there: os.stat_result, aside: str | None) -> bool:
+    return aside is not None and stat.S_ISREG(there.st_mode) and not os.path.lexists(aside)
+
+
+def _move_aside(dest: str, aside: str | None) -> bool:
+    """Move the old file at *dest* to *aside*; False when nothing is at *dest*. Raises
+    FileExistsError when what is there cannot go aside."""
+    try:
+        there = os.lstat(dest)
+    except FileNotFoundError:
+        return False
+    if aside is None or not _can_go_aside(there, aside):
+        raise FileExistsError(errno.EEXIST, "a file is already at the target", dest)
+    os.rename(dest, aside)
+    return True
+
+
+def _put_back(aside: str | None, dest: str) -> None:
+    """Return the old file moved aside to its name, when the new file did not take it."""
+    if aside is None:
+        return
+    try:
+        # rename replaces silently, so the name is checked just before.
+        if not os.path.lexists(dest):
+            os.rename(aside, dest)
+    except OSError as exc:
+        logger.warning("could not put the old file %s back at %s: %s", aside, dest, exc)
+
+
+def _copy(
+    src: str, source: os.stat_result, dest: str, progress: Progress | None, aside: str | None
+) -> Outcome:
+    folder = os.path.dirname(dest)
+    room = os.statvfs(folder)
+    free = room.f_bavail * room.f_frsize
+    needed = source.st_size + ROOM_MARGIN
+    if free < needed:
+        return Failed(Failure.NO_ROOM, f"{needed} bytes needed, {free} free")
+    with open(src, "rb", buffering=0) as reader:
+        fd, temp = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=folder)
+        placed = False
+        try:
+            try:
+                # mkstemp makes the file private; a renamed file would keep the source's mode.
+                # A mount without modes refuses this, and its files are readable anyway.
+                with contextlib.suppress(OSError):
+                    os.fchmod(fd, source.st_mode & 0o777)
+                _copy_bytes(reader.fileno(), fd, source.st_size, progress)
+                os.fsync(fd)
+                if sys.platform == "linux":
+                    # So the check below reads the copy back from the disk, not from memory.
+                    with contextlib.suppress(OSError):
+                        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            finally:
+                os.close(fd)
+            now = os.stat(src)
+            if (now.st_size, now.st_mtime_ns) != (source.st_size, source.st_mtime_ns):
+                return Failed(Failure.VERIFY_FAILED, "the source changed during the copy")
+            if not same_content(src, temp):
+                return Failed(Failure.VERIFY_FAILED, "the copy does not match the source")
+            try:
+                moved = _move_aside(dest, aside)
+            except FileExistsError:
+                return Failed(Failure.TARGET_EXISTS, dest)
+            try:
+                os.replace(temp, dest)
+            except OSError:
+                if moved:
+                    _put_back(aside, dest)
+                raise
+            placed = True
+        finally:
+            if not placed:
+                with contextlib.suppress(OSError):
+                    os.unlink(temp)
+    _sync_folder(folder)
+    return Placed("copied")
+
+
+def _copy_bytes(reader: int, writer: int, total: int, progress: Progress | None) -> None:
+    done = 0
+    while chunk := os.read(reader, _CHUNK):
+        view = memoryview(chunk)
+        while view:
+            written = os.write(writer, view)
+            if written <= 0:
+                raise OSError(errno.EIO, "the disk took no bytes")
+            view = view[written:]
+        done += len(chunk)
+        if progress is not None:
+            progress(done, total)
+
+
+def _ends_hash(path: str, size: int) -> bytes:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        digest.update(handle.read(_SAMPLE))
+        if size > _SAMPLE:
+            handle.seek(max(_SAMPLE, size - _SAMPLE))
+            digest.update(handle.read(_SAMPLE))
+    return digest.digest()
+
+
+def _sync_folder(folder: str) -> None:
+    """Sync the folder's entries once the file has its name. The file is in place by
+    then, so a folder that cannot be synced (some network and FUSE mounts) is logged,
+    not a failure."""
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        logger.warning("could not sync folder %s: %s", folder, exc)

@@ -1,0 +1,282 @@
+"""Cleanup after an import: never a step outside the category's incoming folder."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+
+import pytest
+
+from mediaman.domain.engine.clients.base import (
+    DownloadJob,
+    DownloadNoAnswerError,
+    DownloadNoMatchError,
+    JobStatus,
+)
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing.cleanup import (
+    MIN_TEMP_AGE,
+    Outcome,
+    remove_failed_folder,
+    remove_history,
+    remove_job_folder,
+    sweep_temp,
+)
+
+ROOT = "/downloads/.mediaman-incoming/mm-tv"
+NOW = 1_900_000_000.0
+
+
+@pytest.fixture
+def lib(tmp_path):
+    library = tmp_path / "library"
+    show = library / "Some Show (2020)"
+    show.mkdir(parents=True)
+    (show / "Some Show - S01E01.mkv").write_bytes(b"media")
+    for category in ("mm-tv", "mm-tv-evil"):
+        job = library / ".mediaman-incoming" / category / "Some.Show.S01E02"
+        (job / "sub").mkdir(parents=True)
+        (job / "sub" / "Some.Show.S01E02.mkv").write_bytes(b"new")
+    return library
+
+
+@pytest.fixture
+def mapper(lib):
+    return PathMapper([("/downloads", str(lib))])
+
+
+def _media(lib):
+    return lib / "Some Show (2020)" / "Some Show - S01E01.mkv"
+
+
+def test_a_job_folder_inside_its_category_is_removed_with_its_files(lib, mapper):
+    result = remove_job_folder(
+        "/downloads/.mediaman-incoming/mm-tv/Some.Show.S01E02", category_root=ROOT, mapper=mapper
+    )
+
+    assert result.outcome is Outcome.REMOVED
+    assert not (lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02").exists()
+    assert (lib / ".mediaman-incoming" / "mm-tv").is_dir()
+    assert _media(lib).exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ROOT,
+        f"{ROOT}/.",
+        "/downloads/.mediaman-incoming",
+        "/downloads",
+        "/downloads/Some Show (2020)",
+        f"{ROOT}/../../Some Show (2020)",
+        "/downloads/.mediaman-incoming/mm-tv-evil/Some.Show.S01E02",
+        "",
+    ],
+)
+def test_a_path_not_strictly_inside_the_category_is_refused(lib, mapper, path):
+    result = remove_job_folder(path, category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.REFUSED
+    assert _media(lib).exists()
+    for category in ("mm-tv", "mm-tv-evil"):
+        assert (lib / ".mediaman-incoming" / category / "Some.Show.S01E02" / "sub").is_dir()
+
+
+def test_a_relative_path_is_refused_wherever_the_process_stands(lib, mapper, monkeypatch):
+    category = lib / ".mediaman-incoming" / "mm-tv"
+    monkeypatch.chdir(category)
+
+    result = remove_job_folder("Some.Show.S01E02", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.REFUSED
+    assert (category / "Some.Show.S01E02").is_dir()
+
+
+def test_a_mapping_that_ends_in_dot_dot_is_refused(lib):
+    job = lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02"
+    mapper = PathMapper([("/downloads/odd", f"{job}/..")])
+
+    result = remove_job_folder("/downloads/odd", category_root=str(job.parent), mapper=mapper)
+
+    assert result.outcome is Outcome.REFUSED
+    assert job.is_dir()
+
+
+def test_a_category_mapped_onto_the_library_is_refused(lib, mapper):
+    result = remove_job_folder(
+        "/downloads/Some Show (2020)", category_root="/downloads", mapper=mapper
+    )
+
+    assert result.outcome is Outcome.REFUSED
+    assert _media(lib).exists()
+
+
+def test_an_incoming_folder_that_links_into_the_library_is_refused(tmp_path, lib):
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / ".mediaman-incoming").symlink_to(lib.parent)
+    mapper = PathMapper([("/downloads", str(other))])
+
+    result = remove_job_folder(
+        "/downloads/.mediaman-incoming/library/Some Show (2020)",
+        category_root="/downloads/.mediaman-incoming/library",
+        mapper=mapper,
+    )
+
+    assert result.outcome is Outcome.REFUSED
+    assert _media(lib).exists()
+
+
+def test_a_job_path_that_is_a_symlink_is_refused(lib, mapper):
+    (lib / ".mediaman-incoming" / "mm-tv" / "Linked").symlink_to(lib / "Some Show (2020)")
+
+    result = remove_job_folder(f"{ROOT}/Linked", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.REFUSED
+    assert (lib / ".mediaman-incoming" / "mm-tv" / "Linked").is_symlink()
+    assert _media(lib).exists()
+
+
+def test_a_symlink_on_the_way_down_is_not_followed_out(lib, mapper):
+    (lib / ".mediaman-incoming" / "mm-tv" / "up").symlink_to(lib)
+
+    result = remove_job_folder(f"{ROOT}/up/Some Show (2020)", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.REFUSED
+    assert _media(lib).exists()
+
+
+def test_a_symlink_inside_the_job_folder_loses_nothing_it_points_at(lib, mapper):
+    job = lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02"
+    (job / "sub" / "show").symlink_to(lib / "Some Show (2020)")
+
+    result = remove_job_folder(f"{ROOT}/Some.Show.S01E02", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.REMOVED
+    assert not job.exists()
+    assert _media(lib).exists()
+
+
+def test_a_nested_job_folder_is_removed(lib, mapper):
+    result = remove_job_folder(f"{ROOT}/Some.Show.S01E02/sub", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.REMOVED
+    assert not (lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02" / "sub").exists()
+    assert (lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02").is_dir()
+
+
+def test_a_file_in_place_of_the_job_folder_is_refused(lib, mapper):
+    loose = lib / ".mediaman-incoming" / "mm-tv" / "loose.mkv"
+    loose.write_bytes(b"x")
+
+    result = remove_job_folder(f"{ROOT}/loose.mkv", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.REFUSED
+    assert loose.exists()
+
+
+def test_a_job_folder_already_removed_is_reported_gone(lib, mapper):
+    result = remove_job_folder(f"{ROOT}/Never.There", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.ALREADY_GONE
+
+
+def test_a_category_folder_that_is_not_there_is_not_reported_gone(tmp_path):
+    mapper = PathMapper([("/downloads", str(tmp_path / "unmounted"))])
+
+    result = remove_job_folder(f"{ROOT}/Some.Show.S01E02", category_root=ROOT, mapper=mapper)
+
+    assert result.outcome is Outcome.FAILED
+
+
+def test_a_failed_folder_stays_until_its_release_is_blocklisted(lib, mapper):
+    job = lib / ".mediaman-incoming" / "mm-tv" / "Some.Show.S01E02"
+    path = f"{ROOT}/Some.Show.S01E02"
+
+    kept = remove_failed_folder(path, category_root=ROOT, mapper=mapper, blocklisted=False)
+    assert kept.outcome is Outcome.KEPT
+    assert job.is_dir()
+
+    removed = remove_failed_folder(path, category_root=ROOT, mapper=mapper, blocklisted=True)
+    assert removed.outcome is Outcome.REMOVED
+    assert not job.exists()
+
+
+# === Client history ===
+
+
+class _Client:
+    def __init__(self, error=None):
+        self.removed = []
+        self.error = error
+
+    def remove(self, job):
+        if self.error:
+            raise self.error
+        self.removed.append(job)
+
+
+_JOB = DownloadJob("7", "track-1", "Some.Show.S01E02", JobStatus.COMPLETED, "mm-tv", 1, 0, True)
+
+
+def test_history_is_kept_until_the_import_is_recorded():
+    client = _Client()
+
+    assert remove_history(client, _JOB, recorded=False).outcome is Outcome.KEPT
+    assert client.removed == []
+    assert remove_history(client, _JOB, recorded=True).outcome is Outcome.REMOVED
+    assert client.removed == [_JOB]
+
+
+def test_history_the_client_no_longer_has_counts_as_gone():
+    client = _Client(DownloadNoMatchError("nothing matched"))
+
+    assert remove_history(client, _JOB, recorded=True).outcome is Outcome.ALREADY_GONE
+
+
+def test_history_with_no_answer_is_a_failure_not_a_removal():
+    client = _Client(DownloadNoAnswerError("timed out"))
+
+    assert remove_history(client, _JOB, recorded=True).outcome is Outcome.FAILED
+
+
+# === Temp files ===
+
+
+def _temp(folder, age):
+    fd, path = tempfile.mkstemp(prefix=".mediaman-part-", dir=folder)
+    os.close(fd)
+    os.utime(path, (NOW - age, NOW - age))
+    return os.path.basename(path)
+
+
+def test_only_old_temp_files_are_swept(tmp_path):
+    old = _temp(tmp_path, MIN_TEMP_AGE + 60)
+    fresh = _temp(tmp_path, 60)
+    future = _temp(tmp_path, -3600)
+
+    removed = sweep_temp(str(tmp_path), NOW, MIN_TEMP_AGE)
+
+    assert removed == [old]
+    assert sorted(os.listdir(tmp_path)) == sorted([fresh, future])
+
+
+def test_a_sweep_leaves_lookalikes_links_and_folders(tmp_path):
+    media = tmp_path / "Some Show - S01E01.mkv"
+    media.write_bytes(b"media")
+    names = [".mediaman-part-abc", ".mediaman-part-abcdefghi", "x.mediaman-part-abcdefgh"]
+    for name in names:
+        (tmp_path / name).write_bytes(b"x")
+    (tmp_path / ".mediaman-part-linkxxxx").symlink_to(media)
+    (tmp_path / ".mediaman-part-folderxx").mkdir()
+    for name in [*names, media.name, ".mediaman-part-linkxxxx", ".mediaman-part-folderxx"]:
+        os.utime(tmp_path / name, (NOW - 10 * MIN_TEMP_AGE,) * 2, follow_symlinks=False)
+
+    assert sweep_temp(str(tmp_path), NOW, MIN_TEMP_AGE) == []
+    assert len(os.listdir(tmp_path)) == 6
+    assert media.read_bytes() == b"media"
+
+
+def test_a_sweep_refuses_a_threshold_a_running_copy_could_fall_under(tmp_path):
+    with pytest.raises(ValueError):
+        sweep_temp(str(tmp_path), NOW, 60)

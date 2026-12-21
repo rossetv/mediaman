@@ -1,0 +1,1219 @@
+"""Import a finished download: plan it, place each file, record it, then remove what it replaced.
+
+Every file's import is written down in engine_import_steps before anything on disk
+changes, and moves one step at a time, each committed before the next begins:
+
+    planned -> transferring -> verified -> recorded -> old_removed -> done
+
+so an import a crash cut short picks up where it stopped. A file that has to be copied
+to another disk is not copied here: its step waits at transferring and the import comes
+back COPYING with the copies to make; once they are made, resume() is given their
+outcomes and carries on from that step. The order keeps the owner's
+media safe:
+
+* every file's step is written in one transaction, before any of them runs, and the
+  grab is imported only once each of them is recorded;
+* the old file is never touched before the new one is in place and recorded, and it
+  goes only through delete_tracked_files, within the configured delete folders, only
+  once no episode or movie still has it as its current file, and only while its root
+  folder is mounted; its subtitles first take the new file's name;
+* an evicted title stops the import before a file is placed, and again when it would be
+  recorded (the store refuses the record); a file placed by then is put back;
+* a new file named as the file it replaces (letter case aside, on a share that ignores
+  it) moves that file aside, in its own folder, only just before it takes the name (once
+  its copy is made and checked, for a copy), so the title keeps its file until then; the
+  old file is put back if the import stops, or deleted if the title was evicted meanwhile.
+
+A new file that replaces several old ones carries the first on its step and lists the
+others on steps of their own that only delete, written with it, which never get ahead
+of the new file's step. Retrying, blocklisting and the next candidate are not decided
+here: a fault of ours holds the grab, a release with nothing to import fails it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import json
+import logging
+import os
+import posixpath
+import sqlite3
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+from hashlib import sha256
+from pathlib import Path
+from typing import Any
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import cleanup, disks, naming
+from mediaman.domain.engine.importing.sample import RuntimeReader, read_runtime
+from mediaman.domain.engine.importing.select import (
+    GrabMatch,
+    JobTooLarge,
+    Left,
+    Reason,
+    UnsafeJobPath,
+    VideoFile,
+    find_grab,
+    select_files,
+    video_files,
+)
+from mediaman.domain.engine.importing.transfer import (
+    Failed,
+    Failure,
+    Outcome,
+    same_content,
+    transfer,
+)
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
+from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
+from mediaman.platform.storage import (
+    DeletionRefused,
+    TrackedFilesResult,
+    delete_tracked_files,
+    unavailable_folder,
+)
+from mediaman.platform.storage.deletion import _SIDECAR_EXTENSIONS, _extension, _is_sidecar
+from mediaman.shared.time import now_iso
+
+logger = logging.getLogger(__name__)
+
+#: The name an old file is moved aside to while a new file of the same name takes its place.
+ASIDE_PREFIX = ".mediaman-old-"
+#: The file that says a root folder is the library disk itself, so it counts as mounted
+#: while it holds nothing else yet.
+ROOT_MARKER = ".mediaman-root"
+#: How long after an import's last step the sweep still looks at the folders it wrote to.
+SWEEP_DAYS = 14
+
+_GRAB_QUALITY = (
+    "quality_source",
+    "quality_resolution",
+    "quality_modifier",
+    "quality_name",
+    "revision_version",
+    "revision_real",
+)
+_OPEN = ("planned", "transferring", "verified", "recorded", "old_removed")
+_RECORDED = frozenset({"recorded", "old_removed", "done"})
+
+Move = Callable[..., Outcome]
+Delete = Callable[..., TrackedFilesResult]
+
+
+class Result(StrEnum):
+    IMPORTED = "imported"
+    #: Mediaman did not add this job.
+    NOT_OURS = "not_ours"
+    #: The grab is not at a state an import starts from, or already finished.
+    NOT_READY = "not_ready"
+    #: A fault of ours (a disk, a mount, a permission, a missing root folder): the grab is held.
+    HELD = "held"
+    #: The release holds nothing to import: the grab failed.
+    FAILED = "failed"
+    #: The title was evicted or the grab cancelled: the import stopped.
+    STOPPED = "stopped"
+    #: Files wait at their transfer for copies to another disk (ImportResult.copies).
+    COPYING = "copying"
+
+
+@dataclass(frozen=True)
+class ImportResult:
+    result: Result
+    grab_id: int | None = None
+    detail: str = ""
+    #: Files left out that a person should look at.
+    flagged: tuple[Left, ...] = ()
+    #: An old file whose delete waits (its root folder was not mounted, or the delete failed).
+    old_files_waiting: bool = False
+    #: The copies a COPYING import waits for, as (step id, source, target, aside): aside is
+    #: where the old file at the target goes just before the copy takes its name, or None.
+    copies: tuple[tuple[int, str, str, str | None], ...] = ()
+
+    @property
+    def folder_removable(self) -> bool:
+        """Whether the job's folder and history entry may go: every file is recorded and
+        none was left for a person to look at."""
+        return self.result is Result.IMPORTED and not self.flagged
+
+
+class _Stop(Exception):
+    """The title was evicted or the grab cancelled; the step is stopped."""
+
+
+class _Copy(Exception):
+    """The file is on another disk; its step waits at transferring for the copy."""
+
+
+class _Hold(Exception):
+    """A fault of ours; the step stays where it is, or fails when *fail* says so."""
+
+    def __init__(self, detail: str, *, fail: bool = False) -> None:
+        super().__init__(detail)
+        self.fail = fail
+
+
+@dataclass(frozen=True)
+class _Title:
+    kind: str  # "series" or "movie"
+    row: sqlite3.Row
+    root_id: int
+    root: str
+
+
+def _mounted(root: str) -> bool:
+    """A media mount that dropped leaves its mount point missing or empty. What mediaman
+    makes itself (all named ``.mediaman-...``) does not count, but for the marker mediaman
+    writes into a root it has seen mounted: the download client can recreate the incoming
+    folder on the boot disk under a mount point left empty."""
+    try:
+        if os.path.isfile(posixpath.join(root, ROOT_MARKER)):
+            return True
+        return _has_content(root)
+    except OSError:
+        return False
+
+
+def _has_content(root: str) -> bool:
+    with os.scandir(root) as entries:
+        return any(not entry.name.startswith(".mediaman-") for entry in entries)
+
+
+def mark_root(root: str) -> bool:
+    """Write the marker into a root folder a person has just added, so that it counts as
+    mounted while it is still empty. A root that holds real content is marked. One that
+    holds nothing, or only mediaman's own folders (what an unmounted mount point looks like
+    once the download client recreates its incoming folder), is marked only when the mount
+    table shows it is a mount itself. A missing root is never marked. Returns whether the
+    root is marked."""
+    try:
+        with os.scandir(root) as entries:
+            names = [entry.name for entry in entries]
+        real = any(not name.startswith(".mediaman-") for name in names)
+        if not real and ROOT_MARKER not in names and not disks.is_own_mount(root):
+            return False
+    except OSError:
+        return False
+    if ROOT_MARKER in names:
+        return True
+    return _write_marker(root)
+
+
+def _write_marker(root: str) -> bool:
+    try:
+        fd = os.open(
+            posixpath.join(root, ROOT_MARKER),
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o644,
+        )
+    except FileExistsError:
+        return True
+    except OSError as exc:
+        logger.warning("the marker of the root folder %s was not written: %s", root, exc)
+        return False
+    os.close(fd)
+    return True
+
+
+def _mark_seen(root: str) -> None:
+    """Mark a root seen holding real content, so it still counts as mounted if emptied."""
+    try:
+        marked = os.path.isfile(posixpath.join(root, ROOT_MARKER))
+        if not marked and _has_content(root):
+            _write_marker(root)
+    except OSError as exc:
+        logger.warning("the root folder %s was not marked: %s", root, exc)
+
+
+def aside_path(target: str) -> str:
+    """Where the old file at *target* waits while the new one takes its name."""
+    digest = sha256(target.encode("utf-8")).hexdigest()[:16]
+    return posixpath.join(posixpath.dirname(target), f"{ASIDE_PREFIX}{digest}")
+
+
+def stop_for_eviction(
+    conn: sqlite3.Connection,
+    grab_ids: Sequence[int],
+    now: str,
+    *,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> list[int]:
+    """Cancel the grabs an eviction returned (mark_evicted's list), and remove their jobs
+    and job folders from the download client, so nothing more of the evicted title is
+    downloaded or left on disk. *client* is None when none is set up.
+
+    A grab being sent or imported cannot be cancelled from outside, and its files are not
+    touched: an import stops at its next eviction check, and the watcher removes the job of
+    a grab being sent once its send lands. Returns those grabs' ids."""
+    left: list[int] = []
+    cancelled: list[str] = []
+    for grab_id in grab_ids:
+        row = state.get_grab(conn, grab_id)
+        if row is None or "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
+            if row is not None and row["state"] in ("sending", "importing"):
+                left.append(grab_id)
+            continue
+        try:
+            # The row first: once cancelled, no import can start on the folder removed below.
+            state.set_grab_state(conn, grab_id, "cancelled", now, error="the title was evicted")
+        except ValueError:
+            # An import took the grab since it was read.
+            left.append(grab_id)
+            continue
+        if any(step["step"] in _OPEN for step in _steps(conn, grab_id)):
+            # A file it placed and did not record goes back to the folder when it resumes.
+            logger.info("the job of evicted grab %s is kept until its import stops", grab_id)
+        else:
+            cancelled.append(row["tracking_id"])
+    if client is not None:
+        for tracking, done in cleanup.remove_jobs(client, cancelled, mapper=mapper).items():
+            if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+                logger.warning(
+                    "the job of an evicted title was kept (%s): %s", tracking, done.detail
+                )
+    return left
+
+
+class Importer:
+    """Imports finished downloads. Each call takes its connection from *connect*, so a
+    worker thread uses its own; nothing here starts a thread."""
+
+    def __init__(
+        self,
+        connect: Callable[[], sqlite3.Connection],
+        *,
+        request_scan: Callable[[str], Any] | None = None,
+        clock: Callable[[], str] = now_iso,
+        runtime_min: int | None = None,
+        read: RuntimeReader = read_runtime,
+        move: Move = transfer,
+        delete: Delete = delete_tracked_files,
+    ) -> None:
+        self._connect = connect
+        self._request_scan = request_scan
+        self._clock = clock
+        self._runtime_min = runtime_min
+        self._read = read
+        self._move = move
+        self._delete = delete
+
+    # --- entry points -------------------------------------------------------
+
+    def import_job(self, job: DownloadJob, local_path: str) -> ImportResult:
+        """Import the finished *job*, whose files are at *local_path* (mapped already).
+
+        Handing the same job over again resumes its import rather than starting another,
+        and so does handing over a grab imported or cancelled with a step still open (an
+        old file whose delete waited): its files are not read again. A grab imported already
+        only has its folder looked at, for what was left for a person.
+        """
+        conn = self._connect()
+        grab = find_grab(conn, job)
+        if grab is None:
+            return ImportResult(Result.NOT_OURS)
+        open_steps = any(s["step"] in _OPEN for s in _steps(conn, grab.grab_id))
+        if grab.state in ("imported", "cancelled") and open_steps:
+            finished = self._finish(conn, grab, ())
+            if finished.result is not Result.IMPORTED or not local_path:
+                return finished
+            left = self._left_over(conn, grab, local_path)
+            return dataclasses.replace(finished, flagged=left.flagged) if left.flagged else finished
+        if grab.state == "imported":
+            return self._left_over(conn, grab, local_path)
+        if grab.state not in ("completed", "held", "importing"):
+            return ImportResult(Result.NOT_READY, grab.grab_id, f"the grab is {grab.state}")
+        if grab.state != "importing":
+            state.set_grab_state(conn, grab.grab_id, "importing", self._clock())
+        try:
+            flagged = self._plan(conn, grab, local_path)
+        except _Hold as hold:
+            return self._held(conn, grab.grab_id, str(hold))
+        except _Stop as stop:
+            return self._stopped(conn, grab.grab_id, str(stop))
+        except _NothingToImport as nothing:
+            state.set_grab_state(conn, grab.grab_id, "failed", self._clock(), error=str(nothing))
+            return ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
+        return self._finish(conn, grab, flagged)
+
+    def _left_over(
+        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str
+    ) -> ImportResult:
+        """An imported grab: the files of its download no step took that a person should
+        look at, so its folder is kept for them. Nothing is planned or moved."""
+        if not local_path:
+            # Handed over without its job (Path("") would read the working folder).
+            return ImportResult(Result.IMPORTED, grab.grab_id)
+        taken = {r["source_path"] for r in _steps(conn, grab.grab_id)}
+        try:
+            files = [f for f in video_files(Path(local_path)) if str(f.path) not in taken]
+        except FileNotFoundError:
+            files = []
+        except (JobTooLarge, UnsafeJobPath, OSError) as exc:
+            return ImportResult(
+                Result.NOT_READY, grab.grab_id, f"the download cannot be read: {exc}"
+            )
+        selection = select_files(files, grab, runtime_min=self._runtime_min, read=self._read)
+        skipped = (Reason.SAMPLE, Reason.EXTRA)
+        flagged = [f for f in selection.flagged if f.reason not in skipped]
+        flagged += [Left(c.file, Reason.NOT_MAIN) for c in selection.chosen]
+        return ImportResult(Result.IMPORTED, grab.grab_id, flagged=tuple(flagged))
+
+    def resume(self, grab_id: int, copied: Mapping[int, Outcome] | None = None) -> ImportResult:
+        """Carry on the unfinished steps of a grab's import, as after a crash. *copied*
+        holds, by step id, the outcome of each copy a COPYING import asked for."""
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT tracking_id FROM engine_grabs WHERE id = ?", (grab_id,)
+        ).fetchone()
+        if row is None:
+            return ImportResult(Result.NOT_OURS, grab_id)
+        grab = find_grab(conn, _tracking(row["tracking_id"]))
+        assert grab is not None  # found by its own tracking id
+        return self._finish(conn, grab, (), copied or {})
+
+    def root_for(self, tracking_id: str) -> str | None:
+        """The root folder a grab's files go to, or None when it is not known yet."""
+        conn = self._connect()
+        grab = find_grab(conn, _tracking(tracking_id))
+        if grab is None:
+            return None
+        title = _title(conn, grab)
+        return None if title is None else title.root
+
+    def unfinished(self) -> list[tuple[int, str]]:
+        """The grabs with an import step still open, as (grab id, tracking id)."""
+        marks = ", ".join("?" for _ in _OPEN)
+        rows = (
+            self._connect()
+            .execute(
+                "SELECT DISTINCT g.id, g.tracking_id FROM engine_import_steps s"
+                f" JOIN engine_grabs g ON g.id = s.grab_id WHERE s.step IN ({marks}) ORDER BY g.id",
+                _OPEN,
+            )
+            .fetchall()
+        )
+        return [(int(r[0]), str(r[1])) for r in rows]
+
+    def sweep_leftovers(self) -> None:
+        """Tidy what a crash left in the folders of imports still open or whose last step is
+        under SWEEP_DAYS old: copy temp files older than cleanup.MIN_TEMP_AGE, and old files
+        moved aside whose import no longer runs. Such an old file goes back to its name while
+        it is still current (beside it, under a free name, when the name is taken), and is
+        deleted otherwise."""
+        conn = self._connect()
+        clock = datetime.fromisoformat(self._clock())
+        now = clock.timestamp()
+        recent = "(step IN ({}) OR updated_at >= ?)".format(", ".join("?" for _ in _OPEN))
+        bound = (*_OPEN, (clock - timedelta(days=SWEEP_DAYS)).isoformat())
+        targets = conn.execute(
+            "SELECT DISTINCT target_path FROM engine_import_steps"
+            f" WHERE target_path IS NOT NULL AND {recent}",
+            bound,
+        ).fetchall()
+        for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
+            try:
+                cleanup.sweep_temp(folder, now, cleanup.MIN_TEMP_AGE)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.warning("temp files in %s not swept: %s", folder, exc)
+        asides = conn.execute(
+            f"SELECT DISTINCT temp_path FROM engine_import_steps WHERE temp_path IS NOT NULL AND {recent}",
+            bound,
+        ).fetchall()
+        for (aside,) in asides:
+            if os.path.lexists(aside):
+                self._settle_aside(conn, aside)
+
+    def _settle_aside(self, conn: sqlite3.Connection, aside: str) -> None:
+        steps = conn.execute(
+            "SELECT s.*, g.tracking_id FROM engine_import_steps s"
+            " JOIN engine_grabs g ON g.id = s.grab_id WHERE s.temp_path = ? ORDER BY s.id DESC",
+            (aside,),
+        ).fetchall()
+        if any(step["step"] in _OPEN for step in steps):
+            return
+        step = steps[0]
+        grab = find_grab(conn, _tracking(step["tracking_id"]))
+        title = None if grab is None else _title(conn, grab)
+        if grab is None or title is None or not _mounted(title.root):
+            return
+        old_id, target = step["old_file_id"], step["target_path"]
+        if old_id is None or not _still_current(conn, grab.kind, old_id):
+            self._delete_aside(conn, grab, aside)
+            return
+        try:
+            # rename replaces silently, so the name is checked just before.
+            if os.path.lexists(target):
+                _keep_aside(conn, grab.kind, title, old_id, aside, target)
+            else:
+                os.rename(aside, target)
+        except OSError as exc:
+            logger.warning("could not put the old file %s back at %s: %s", aside, target, exc)
+
+    # --- planning -------------------------------------------------------------
+
+    def _plan(self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str) -> tuple[Left, ...]:
+        """Write a step for each chosen file not planned yet; returns the flagged files."""
+        live = [r for r in _steps(conn, grab.grab_id) if r["step"] != "failed"]
+        planned = {r["source_path"] for r in live}
+        try:
+            files = video_files(Path(local_path))
+        except FileNotFoundError:
+            if planned:
+                return ()
+            raise _Hold(f"the download is not at {local_path}") from None
+        except (JobTooLarge, UnsafeJobPath) as exc:
+            raise _NothingToImport(str(exc), ()) from None
+        except OSError as exc:
+            raise _Hold(f"the download cannot be read: {exc}") from None
+        selection = select_files(files, grab, runtime_min=self._runtime_min, read=self._read)
+        # What a live step covers is not planned again: after a crash the folder holds only
+        # what is left, and the smaller file left of a movie would pass for its main file.
+        mains = [r["source_path"] for r in live if r["target_path"] is not None]
+        covered = {e for ids in _items(grab, mains).values() for e in ids}
+        chosen = [
+            c
+            for c in selection.chosen
+            if str(c.file.path) not in planned
+            and not (grab.kind == "movie" and mains)
+            and not covered.intersection(c.episode_ids)
+        ]
+        if not chosen:
+            if planned:
+                left = (Reason.SAMPLE, Reason.EXTRA)
+                return tuple(f for f in selection.flagged if f.reason not in left)
+            flagged = selection.flagged
+            if flagged and all(f.reason is Reason.UNKNOWN_RUNTIME for f in flagged):
+                raise _Hold("no file's runtime could be read")
+            raise _NothingToImport("the download holds nothing to import", flagged)
+        title = _title(conn, grab)
+        if title is None:
+            raise _Hold("the title has no root folder to import into")
+        if not _mounted(title.root):
+            raise _Hold(f"the root folder {title.root} is not mounted")
+        _mark_seen(title.root)
+        ids = [c.episode_ids for c in chosen] if grab.kind == "tv" else []
+        if store.is_evicted(conn, episode_ids=[e for i in ids for e in i], movie_id=grab.movie_id):
+            raise _Stop("the title was evicted")
+        parsed = _parsed(grab)
+        # (source, target, aside, old file ids) of each file, all written in one go below.
+        plans: list[tuple[str, str, str | None, list[int]]] = []
+        for one in chosen:
+            try:
+                target = self._target(conn, title, one.episode_ids, one.file, parsed)
+                if title.row["path"] is None:
+                    store.set_title_path(
+                        conn, title.kind, title.row["id"], title.root_id, target.folder
+                    )
+                    title = _title(conn, grab) or title
+            except ValueError as exc:
+                raise _Hold(f"no place in the library for {one.file.path}: {exc}") from None
+            full = posixpath.join(title.root, target.relative_path)
+            old = _old_files(conn, grab, one.episode_ids)
+            at_target = [f for f in old if _is_at(_file_path(conn, grab.kind, f), full)]
+            old = at_target + [f for f in old if f not in at_target]
+            plans.append((str(one.file.path), full, aside_path(full) if at_target else None, old))
+        _begin_steps(conn, grab.grab_id, plans, self._clock())
+        return selection.flagged
+
+    def _target(
+        self,
+        conn: sqlite3.Connection,
+        title: _Title,
+        episode_ids: tuple[int, ...],
+        file: VideoFile,
+        parsed: ParsedRelease,
+    ) -> naming.Target:
+        row = title.row
+        folder = row["path"]
+        if title.kind == "movie":
+            return naming.movie_target(row["title"], row["year"], file.path.suffix, folder=folder)
+        episodes = [store.get_episode(conn, e) for e in episode_ids]
+        named = [
+            naming.NamedEpisode(e["season_number"], e["episode_number"], e["title"])
+            for e in episodes
+            if e
+        ]
+        if not named:
+            raise ValueError("none of its episodes is in the library")
+        named.sort(key=lambda e: (e.season, e.number))
+        return naming.episode_target(
+            row["title"],
+            named,
+            parsed.quality,
+            parsed.revision,
+            file.path.suffix,
+            folder=folder,
+            season_folder=_season_folder(conn, row["id"], named[0].season),
+        )
+
+    # --- running the steps ----------------------------------------------------
+
+    def _finish(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        flagged: Sequence[Left],
+        copied: Mapping[int, Outcome] | None = None,
+    ) -> ImportResult:
+        """Run every open step of the grab, then settle the grab's state."""
+        steps = [r for r in _steps(conn, grab.grab_id) if r["step"] in _OPEN]
+        cancelled = _grab_state(conn, grab.grab_id) == "cancelled"
+        title = _title(conn, grab)
+        held = stopped = ""
+        waiting = False
+        copies: list[tuple[int, str, str, str | None]] = []
+        mains = [s for s in steps if s["target_path"] is not None]
+        items = _items(grab, [s["source_path"] for s in mains])
+        for step in mains:
+            try:
+                if title is None:
+                    raise _Hold("the title has no root folder to import into")
+                outcome = (copied or {}).get(step["id"])
+                waiting |= not self._run_main(conn, grab, title, step, items, cancelled, outcome)
+            except _Copy:
+                copies.append(
+                    (step["id"], step["source_path"], step["target_path"], step["temp_path"])
+                )
+            except _Stop as stop:
+                self._fail_and_put_back(conn, step, str(stop), grab=grab, items=items)
+                stopped = str(stop)
+            except _Hold as hold:
+                if hold.fail:
+                    self._fail_and_put_back(conn, step, str(hold), grab=grab, items=items)
+                held = held or str(hold)
+            except OSError as exc:
+                self._fail_and_put_back(conn, step, str(exc), grab=grab, items=items)
+                held = held or str(exc)
+        for step in (s for s in steps if s["target_path"] is None):
+            parent = _parent(conn, step)
+            if parent is None or parent["step"] == "failed":
+                self._fail(conn, step, "the file it was to be replaced by was not imported")
+            elif parent["step"] in _RECORDED and title is not None:
+                waiting |= not self._run_delete_only(conn, grab, title, step)
+        if copies and not stopped:
+            return ImportResult(
+                Result.COPYING, grab.grab_id, flagged=tuple(flagged), copies=tuple(copies)
+            )
+        return self._settle(conn, grab, flagged, held=held, stopped=stopped, waiting=waiting)
+
+    def _run_main(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        title: _Title,
+        step: sqlite3.Row,
+        items: dict[str, tuple[int, ...]],
+        cancelled: bool,
+        copied: Outcome | None = None,
+    ) -> bool:
+        """Take one file's step to done; False when its old file's delete has to wait.
+        *copied* is the outcome of the copy the step waited for; without one, a file on
+        another disk raises _Copy."""
+        step_id, src, target, aside = (
+            step["id"],
+            step["source_path"],
+            step["target_path"],
+            step["temp_path"],
+        )
+        current = step["step"]
+        episode_ids = items.get(src, ())
+        if current == "planned":
+            self._check_live(conn, grab, episode_ids, cancelled)
+            if not _mounted(title.root):
+                raise _Hold(f"the root folder {title.root} is not mounted")
+            if (
+                os.path.lexists(target)
+                and not _same_file(src, target)
+                and not _old_file_at(target, aside)
+            ):
+                raise _Hold(f"another file is already at {target}", fail=True)
+            try:
+                os.makedirs(posixpath.dirname(target), exist_ok=True)
+            except OSError as exc:
+                raise _Hold(f"the folder for {target} cannot be made: {exc}", fail=True) from None
+            current = self._advance(conn, step_id, "transferring")
+        if current == "transferring":
+            outcome = copied
+            if outcome is None:
+                outcome = self._move(src, target, copy=False, aside=aside or None)
+                if isinstance(outcome, Failed) and outcome.failure is Failure.NEEDS_COPY:
+                    self._check_live(conn, grab, episode_ids, cancelled)
+                    raise _Copy
+            if isinstance(outcome, Failed):
+                # A rename a crash cut short of its step: the file is at the target already.
+                vanished = outcome.failure is Failure.SOURCE_VANISHED
+                if not (vanished and _plain_file(target) and not _old_file_at(target, aside)):
+                    raise _Hold(f"{outcome.failure}: {outcome.detail}", fail=True)
+            current = self._advance(conn, step_id, "verified")
+        if current == "verified":
+            if cancelled:
+                raise _Stop("the grab was cancelled")
+            self._record(conn, grab, title, step, episode_ids)
+            current = self._advance(conn, step_id, "recorded")
+            if self._request_scan is not None:
+                try:
+                    self._request_scan(posixpath.dirname(target))
+                except sqlite3.Error as exc:
+                    # The file is recorded already; Plex finds it at its next scan.
+                    logger.warning("plex scan of %s not planned: %s", target, exc)
+        return self._remove_old(conn, grab, title, step, current, aside or None)
+
+    def _run_delete_only(
+        self, conn: sqlite3.Connection, grab: GrabMatch, title: _Title, step: sqlite3.Row
+    ) -> bool:
+        current = step["step"]
+        while current not in _RECORDED:
+            current = self._advance(
+                conn, step["id"], state.IMPORT_STEPS[state.IMPORT_STEPS.index(current) + 1]
+            )
+        return self._remove_old(conn, grab, title, step, current, None)
+
+    def _remove_old(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        title: _Title,
+        step: sqlite3.Row,
+        current: str,
+        aside: str | None,
+    ) -> bool:
+        """From recorded on: delete the old file once nothing has it as its current file,
+        drop its row, and finish the step. False when the delete has to wait."""
+        old_id = step["old_file_id"]
+        kind = "movie" if grab.kind == "movie" else "episode"
+        if current == "recorded":
+            if old_id is not None and not self._delete_old(conn, grab, title, step, aside):
+                return False
+            current = self._advance(conn, step["id"], "old_removed")
+        if current == "old_removed":
+            if old_id is not None and not _still_current(conn, grab.kind, old_id):
+                try:
+                    store.remove_file(conn, kind, old_id)
+                except ValueError as exc:
+                    # Another import still names it; the last one to finish drops the row.
+                    logger.info("file row %s kept: %s", old_id, exc)
+            self._advance(conn, step["id"], "done")
+        return True
+
+    def _delete_old(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        title: _Title,
+        step: sqlite3.Row,
+        aside: str | None,
+    ) -> bool:
+        """Delete the step's old file from disk; True when it is gone or is to stay."""
+        old_id = step["old_file_id"]
+        row = _file_row(conn, grab.kind, old_id)
+        if row is None:
+            return True
+        if _still_current(conn, grab.kind, old_id):
+            # It still holds an episode this import did not replace.
+            if aside and os.path.lexists(aside):
+                _keep_aside(conn, grab.kind, title, old_id, aside, step["target_path"])
+            return True
+        path = aside or _file_path(conn, grab.kind, old_id)
+        if path is None:
+            logger.warning("old file %s kept: its title has no folder", old_id)
+            return False
+        if not _mounted(title.root) or unavailable_folder(path, [title.root]) is not None:
+            logger.warning("old file %s kept for now: its root folder is not mounted", path)
+            return False
+        protected = _current_paths(conn, grab)
+        target = step["target_path"]
+        if target is None:
+            parent = _parent(conn, step)
+            target = None if parent is None else parent["target_path"]
+        if target:
+            protected.add(target)
+            if not aside:
+                _move_sidecars(path, target)
+        try:
+            done = self._delete(
+                [{"path": path, "size": row["size_bytes"]}],
+                allowed_roots=read_delete_allowed_roots_setting(conn),
+                protected_paths=protected,
+            )
+        except DeletionRefused as exc:
+            logger.warning("old file %s kept: %s", path, exc)
+            return False
+        if done.failed:
+            logger.warning("old file %s kept: %s", path, done.failed)
+            return False
+        return True
+
+    def _record(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        title: _Title,
+        step: sqlite3.Row,
+        episode_ids: tuple[int, ...],
+    ) -> None:
+        target = step["target_path"]
+        try:
+            size = os.stat(target).st_size
+        except OSError as exc:
+            raise _Hold(f"the placed file is gone: {exc}", fail=True) from None
+        relative = posixpath.relpath(target, posixpath.join(title.root, title.row["path"]))
+        fields = _file_fields(conn, grab, size)
+        try:
+            if grab.kind == "movie":
+                if grab.movie_id is None:
+                    raise _Hold("the grab names no movie", fail=True)
+                store.record_movie_file(conn, grab.movie_id, relative, self._clock(), **fields)
+            else:
+                if not episode_ids:
+                    raise _Hold(f"the episodes of {target} cannot be told", fail=True)
+                store.record_episode_file(conn, episode_ids, relative, self._clock(), **fields)
+        except store.TitleEvicted as exc:
+            raise _Stop(str(exc)) from None
+
+    def _check_live(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        episode_ids: tuple[int, ...],
+        cancelled: bool,
+    ) -> None:
+        if cancelled:
+            raise _Stop("the grab was cancelled")
+        if store.is_evicted(conn, episode_ids=episode_ids, movie_id=grab.movie_id):
+            raise _Stop("the title was evicted")
+
+    def _fail_and_put_back(
+        self,
+        conn: sqlite3.Connection,
+        step: sqlite3.Row,
+        error: str,
+        *,
+        grab: GrabMatch,
+        items: dict[str, tuple[int, ...]],
+    ) -> None:
+        """Fail a step that stopped before it was recorded, and undo what it placed: the new
+        file back to the download, the old file back to its name. An old file of a title
+        evicted meanwhile is deleted instead: the eviction no longer tracks it,
+        so put back it would stay in the library for good."""
+        reached = _step_now(conn, step["id"])
+        if reached in _RECORDED:
+            return
+        self._fail(conn, step, error)
+        src, target, aside = step["source_path"], step["target_path"], step["temp_path"]
+        try:
+            # Only a step that got to its transfer can have put a file at the target.
+            placed = _plain_file(target) and not _old_file_at(target, aside)
+            if reached in ("transferring", "verified") and placed:
+                if not os.path.lexists(src):
+                    os.rename(target, src)
+                elif same_content(src, target):
+                    # A copy or a link of a download that is still there.
+                    os.unlink(target)
+        except OSError as exc:
+            logger.warning("could not put back %s: %s", target, exc)
+        if aside and os.path.lexists(aside):
+            episode_ids = items.get(src, ())
+            old_id = step["old_file_id"]
+            if store.is_evicted(conn, episode_ids=episode_ids, movie_id=grab.movie_id) and (
+                old_id is None or not _still_current(conn, grab.kind, old_id)
+            ):
+                self._delete_aside(conn, grab, aside)
+                return
+        try:
+            if aside and os.path.lexists(aside) and not os.path.lexists(target):
+                os.rename(aside, target)
+        except OSError as exc:
+            logger.warning("could not put the old file %s back at %s: %s", aside, target, exc)
+
+    def _delete_aside(self, conn: sqlite3.Connection, grab: GrabMatch, aside: str) -> None:
+        """Delete an evicted title's old file from where it waits; if it cannot go, it stays
+        there, hidden, rather than back in the library untracked."""
+        try:
+            done = self._delete(
+                [{"path": aside, "size": 0}],
+                allowed_roots=read_delete_allowed_roots_setting(conn),
+                protected_paths=_current_paths(conn, grab),
+            )
+        except DeletionRefused as exc:
+            logger.warning("old file %s of an evicted title kept: %s", aside, exc)
+            return
+        if done.failed:
+            logger.warning("old file %s of an evicted title kept: %s", aside, done.failed)
+
+    # --- state ----------------------------------------------------------------
+
+    def _advance(self, conn: sqlite3.Connection, step_id: int, step: str) -> str:
+        try:
+            state.advance_import_step(conn, step_id, step, self._clock())
+        except ValueError:
+            # Stopped from elsewhere since this run read it.
+            raise _Stop("the import step was stopped") from None
+        return step
+
+    def _fail(self, conn: sqlite3.Connection, step: sqlite3.Row, error: str) -> None:
+        with contextlib.suppress(ValueError):
+            state.advance_import_step(
+                conn, step["id"], state.IMPORT_FAILED, self._clock(), error=error
+            )
+
+    def _settle(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        flagged: Sequence[Left],
+        *,
+        held: str,
+        stopped: str,
+        waiting: bool,
+    ) -> ImportResult:
+        grab_id = grab.grab_id
+        if stopped:
+            return self._stopped(conn, grab_id, stopped)
+        if held:
+            return self._held(conn, grab_id, held)
+        left = _not_imported(conn, grab_id)
+        if left:
+            return self._held(conn, grab_id, left)
+        _move_grab(conn, grab_id, "importing", self._clock(), None)
+        _move_grab(conn, grab_id, "imported", self._clock(), None)
+        return ImportResult(
+            Result.IMPORTED, grab_id, flagged=tuple(flagged), old_files_waiting=waiting
+        )
+
+    def _held(self, conn: sqlite3.Connection, grab_id: int, detail: str) -> ImportResult:
+        _move_grab(conn, grab_id, "held", self._clock(), detail, our_fault=True)
+        return ImportResult(Result.HELD, grab_id, detail)
+
+    def _stopped(self, conn: sqlite3.Connection, grab_id: int, detail: str) -> ImportResult:
+        now = self._clock()
+        _move_grab(conn, grab_id, "held", now, detail)
+        _move_grab(conn, grab_id, "cancelled", now, detail)
+        return ImportResult(Result.STOPPED, grab_id, detail)
+
+
+class _NothingToImport(Exception):
+    def __init__(self, detail: str, flagged: tuple[Left, ...]) -> None:
+        super().__init__(detail)
+        self.flagged = flagged
+
+
+def _move_grab(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    to: str,
+    now: str,
+    error: str | None,
+    *,
+    our_fault: bool | None = None,
+) -> None:
+    row = state.get_grab(conn, grab_id)
+    if row is not None and to in state.GRAB_TRANSITIONS[row["state"]]:
+        state.set_grab_state(conn, grab_id, to, now, error=error, our_fault=our_fault)
+
+
+def _tracking(tracking_id: str) -> DownloadJob:
+    """A stand-in job that carries only the tracking id, to find a grab by."""
+    return DownloadJob(
+        client_id="", tracking_id=tracking_id, name="", status=JobStatus.COMPLETED,
+        category="", total_bytes=0, remaining_bytes=0, in_history=True,
+    )  # fmt: skip
+
+
+def _grab_state(conn: sqlite3.Connection, grab_id: int) -> str:
+    row = state.get_grab(conn, grab_id)
+    return "" if row is None else str(row["state"])
+
+
+def _step_now(conn: sqlite3.Connection, step_id: int) -> str:
+    row = conn.execute("SELECT step FROM engine_import_steps WHERE id = ?", (step_id,)).fetchone()
+    return "" if row is None else str(row["step"])
+
+
+def _steps(conn: sqlite3.Connection, grab_id: int) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM engine_import_steps WHERE grab_id = ? ORDER BY id", (grab_id,)
+    ).fetchall()
+
+
+def _not_imported(conn: sqlite3.Connection, grab_id: int) -> str:
+    """Why the grab is not imported yet, or "" once every file of it is recorded: the
+    folder of a grab marked imported may be deleted, with any file still in it."""
+    latest = {s["source_path"]: s["step"] for s in _steps(conn, grab_id) if s["target_path"]}
+    if not latest:
+        return "no file of the download was planned"
+    left = sorted(src for src, step in latest.items() if step not in _RECORDED)
+    return f"{left[0]} was not imported" if left else ""
+
+
+def _parent(conn: sqlite3.Connection, step: sqlite3.Row) -> sqlite3.Row | None:
+    """The new file's step a delete-only step belongs to: the latest one for its source."""
+    row: sqlite3.Row | None = conn.execute(
+        "SELECT * FROM engine_import_steps WHERE grab_id = ? AND source_path = ?"
+        " AND target_path IS NOT NULL AND id < ? ORDER BY id DESC LIMIT 1",
+        (step["grab_id"], step["source_path"], step["id"]),
+    ).fetchone()
+    return row
+
+
+def _keep_aside(
+    conn: sqlite3.Connection, grab_kind: str, title: _Title, file_id: int, aside: str, target: str
+) -> None:
+    """Bring an old file moved aside that still holds an episode back into sight, under a
+    free name beside the new file that took its name, and point its row there."""
+    folder, name = posixpath.split(target)
+    stem, ext = posixpath.splitext(name)
+    number = 2
+    while os.path.lexists(kept := posixpath.join(folder, f"{stem} ({number}){ext}")):
+        number += 1
+    try:
+        os.rename(aside, kept)
+    except OSError as exc:
+        logger.warning("old file %s still in use kept aside: %s", aside, exc)
+        return
+    relative = posixpath.relpath(kept, posixpath.join(title.root, title.row["path"]))
+    table = "engine_movie_files" if grab_kind == "movie" else "engine_episode_files"
+    with state.own_transaction(conn):
+        conn.execute(f"UPDATE {table} SET relative_path = ? WHERE id = ?", (relative, file_id))
+
+
+def _move_sidecars(old: str, new: str) -> None:
+    """Give the old video's sidecars (subtitles and the like, as the deleter tells them)
+    the new video's name, so its delete does not take them; one whose new name is taken
+    already is left to go with the old video."""
+    old_stem = Path(old).stem
+    new_stem = posixpath.join(posixpath.dirname(new), Path(new).stem)
+    try:
+        sidecars = _sidecars(old)
+    except OSError as exc:
+        logger.warning("sidecars of %s not looked for: %s", old, exc)
+        return
+    for sidecar in sidecars:
+        moved = new_stem + posixpath.basename(sidecar)[len(old_stem) :]
+        try:
+            # rename replaces silently, so the name is checked just before.
+            if not os.path.lexists(moved):
+                os.rename(sidecar, moved)
+        except OSError as exc:
+            logger.warning("sidecar %s not moved to %s: %s", sidecar, moved, exc)
+
+
+def _sidecars(video: str) -> list[str]:
+    """The sidecars delete_tracked_files would take with *video*, told by its rules while
+    the video is still there: none while another video of the same stem owns them, and
+    none a longer stem claims."""
+    folder, name = posixpath.split(video)
+    stem = Path(name).stem
+    with os.scandir(folder) as entries:
+        regular = {
+            e.name: e.is_file(follow_symlinks=False)
+            for e in entries
+            if not e.is_dir(follow_symlinks=False)
+        }
+    owners = {
+        Path(n).stem for n in regular if n != name and _extension(n) not in _SIDECAR_EXTENSIONS
+    }
+    if stem in owners:
+        return []
+    owners.add(stem)
+    return [
+        posixpath.join(folder, n)
+        for n, plain in regular.items()
+        if plain and _is_sidecar(n, stem, owners)
+    ]
+
+
+def _begin_steps(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    plans: Sequence[tuple[str, str, str | None, list[int]]],
+    now: str,
+) -> None:
+    """Write every file's step, and the delete-only steps of its other old files, in one
+    transaction: a crash part-way would leave a file of the download, or an old file it
+    replaces, out of the import for good."""
+    with state.own_transaction(conn):
+        for source, target, aside, old in plans:
+            rows: list[tuple[str | None, str | None, int | None]] = [
+                (aside, target, old[0] if old else None)
+            ]
+            rows += [(None, None, extra) for extra in old[1:]]
+            conn.executemany(
+                "INSERT INTO engine_import_steps (grab_id, source_path, temp_path, target_path,"
+                " old_file_id, step, updated_at) VALUES (?, ?, ?, ?, ?, 'planned', ?)",
+                [(grab_id, source, *row, now) for row in rows],
+            )
+
+
+def _is_at(path: str | None, target: str) -> bool:
+    """Whether the file at *path* is the one at *target*: the same name, or on a share that
+    ignores letter case, a name that differs only by case."""
+    if path is None:
+        return False
+    if path == target:
+        return True
+    try:
+        return os.path.samefile(path, target)
+    except OSError:
+        return False
+
+
+def _old_file_at(target: str, aside: str | None) -> bool:
+    """Whether the file at *target* is the old one the step replaces: it goes aside only
+    just before the new file takes its name, so it is there for as long as the aside is not."""
+    if not aside:
+        return False
+    return _plain_file(target) and not os.path.lexists(aside)
+
+
+def _plain_file(path: str) -> bool:
+    return os.path.isfile(path) and not os.path.islink(path)
+
+
+def _same_file(src: str, target: str) -> bool:
+    try:
+        return _plain_file(target) and same_content(src, target)
+    except OSError:
+        return False
+
+
+def _title(conn: sqlite3.Connection, grab: GrabMatch) -> _Title | None:
+    """The grab's title with its root folder: its own, else its library's. None without one."""
+    kind, table = (
+        ("movie", "engine_movies") if grab.kind == "movie" else ("series", "engine_series")
+    )
+    title_id = grab.movie_id if grab.kind == "movie" else grab.title_id
+    row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (title_id,)).fetchone()
+    if row is None:
+        return None
+    root_id = row["root_folder_id"]
+    if root_id is None and row["path"] is None and row["plex_library_id"] is not None:
+        found = conn.execute(
+            "SELECT root_folder_id FROM engine_library_settings WHERE plex_library_id = ?",
+            (row["plex_library_id"],),
+        ).fetchone()
+        root_id = None if found is None else found["root_folder_id"]
+    if root_id is None:
+        return None
+    root = conn.execute("SELECT path FROM engine_root_folders WHERE id = ?", (root_id,)).fetchone()
+    return None if root is None else _Title(kind, row, root_id, root["path"])
+
+
+def _items(grab: GrabMatch, sources: Sequence[str]) -> dict[str, tuple[int, ...]]:
+    """The episodes each planned file holds, told again from the file names alone, since a
+    file already moved can no longer be read."""
+    if grab.kind != "tv" or not sources:
+        return {}
+    files = [VideoFile(Path(s), posixpath.basename(s), 0) for s in sources]
+    chosen = select_files(files, grab, read=lambda _path: float("inf")).chosen
+    return {str(c.file.path): c.episode_ids for c in chosen}
+
+
+def _old_files(
+    conn: sqlite3.Connection, grab: GrabMatch, episode_ids: tuple[int, ...]
+) -> list[int]:
+    if grab.kind == "movie":
+        movie = store.get_movie(conn, grab.movie_id) if grab.movie_id is not None else None
+        return [movie["file_id"]] if movie is not None and movie["file_id"] is not None else []
+    found = {
+        e["file_id"]
+        for e in (store.get_episode(conn, i) for i in episode_ids)
+        if e is not None and e["file_id"] is not None
+    }
+    return sorted(found)
+
+
+def _file_row(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> sqlite3.Row | None:
+    if grab_kind == "movie":
+        return store.get_movie_file(conn, file_id)
+    return store.get_episode_file(conn, file_id)
+
+
+def _file_path(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> str | None:
+    """The full path of a file row: its title's folder joined with its relative path."""
+    row = _file_row(conn, grab_kind, file_id)
+    if row is None:
+        return None
+    if grab_kind == "movie":
+        folder = store.get_title_path(conn, "movie", row["movie_id"])
+    else:
+        folder = store.get_title_path(conn, "series", row["series_id"])
+    if folder is None:
+        return None
+    return posixpath.join(folder, store.clean_relative_path(row["relative_path"]))
+
+
+def _still_current(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> bool:
+    table = "engine_movies" if grab_kind == "movie" else "engine_episodes"
+    return (
+        conn.execute(f"SELECT 1 FROM {table} WHERE file_id = ?", (file_id,)).fetchone() is not None
+    )
+
+
+def _current_paths(conn: sqlite3.Connection, grab: GrabMatch) -> set[str]:
+    """The full paths of every current file of the grab's title, which a delete must spare."""
+    if grab.kind == "movie":
+        ids = conn.execute(
+            "SELECT file_id FROM engine_movies WHERE id = ? AND file_id IS NOT NULL",
+            (grab.movie_id,),
+        ).fetchall()
+    else:
+        ids = conn.execute(
+            "SELECT DISTINCT file_id FROM engine_episodes WHERE series_id = ? AND file_id IS NOT NULL",
+            (grab.title_id,),
+        ).fetchall()
+    paths = (_file_path(conn, grab.kind, r[0]) for r in ids)
+    return {p for p in paths if p is not None}
+
+
+def _season_folder(conn: sqlite3.Connection, series_id: int, season: int) -> str | None:
+    """The folder the season's files already sit in, so a new one joins them."""
+    row = conn.execute(
+        "SELECT f.relative_path FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
+        " WHERE e.series_id = ? AND e.season_number = ? ORDER BY f.id DESC LIMIT 1",
+        (series_id, season),
+    ).fetchone()
+    if row is None:
+        return None
+    parts = row["relative_path"].split("/")
+    return parts[0] if len(parts) == 2 else None
+
+
+def _parsed(grab: GrabMatch) -> ParsedRelease:
+    return parse_release(grab.release_title, "movie" if grab.kind == "movie" else "tv")
+
+
+def _file_fields(conn: sqlite3.Connection, grab: GrabMatch, size: int) -> dict[str, Any]:
+    """What the store keeps about the file: its size and its quality, as the grab judged it
+    (read from the release name when the grab did not keep it)."""
+    parsed = _parsed(grab)
+    quality = parsed.quality
+    fields: dict[str, Any] = {
+        "size_bytes": size,
+        "quality_source": quality.source.name.lower(),
+        "quality_resolution": quality.resolution,
+        "quality_modifier": quality.modifier.name.lower(),
+        "quality_name": quality.name,
+        "revision_version": parsed.revision.version,
+        "revision_real": int(parsed.revision.real > 0),
+        "dolby_vision": int(parsed.dolby_vision),
+        "hdr": int(parsed.hdr),
+        "languages": json.dumps(list(parsed.languages)),
+        "release_group": parsed.release_group,
+        "release_title": grab.release_title,
+        "imported_from_grab_id": grab.grab_id,
+    }
+    row = state.get_grab(conn, grab.grab_id)
+    if row is not None and row["quality_name"]:
+        fields |= {name: row[name] for name in _GRAB_QUALITY}
+    fields["quality_known"] = int(fields["quality_name"] != UNKNOWN.name)
+    return fields

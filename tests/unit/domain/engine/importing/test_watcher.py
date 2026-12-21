@@ -1,0 +1,631 @@
+"""The watcher: grabs follow the client, finished jobs are imported, and cleanup comes last."""
+
+from __future__ import annotations
+
+import shutil
+import threading
+from concurrent.futures import Future
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadClientError,
+    DownloadJob,
+    JobStatus,
+)
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import watcher
+from mediaman.domain.engine.importing.run import ImportResult, Result
+from mediaman.domain.engine.importing.select import Left, Reason
+from mediaman.domain.engine.importing.watcher import Watcher
+from mediaman.domain.engine.library import store, wanted
+
+START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
+NOW = datetime.fromtimestamp(START, UTC).isoformat()
+
+
+def _job(tracking="trk-1", status=JobStatus.QUEUED, in_history=False, **kw):
+    fields: dict[str, Any] = {
+        "client_id": "7",
+        "tracking_id": tracking,
+        "name": "job",
+        "status": status,
+        "category": "mm-tv",
+        "total_bytes": 100,
+        "remaining_bytes": 50,
+        "in_history": in_history,
+    }
+    return DownloadJob(**{**fields, **kw})
+
+
+def _done(path="/downloads/.mediaman-incoming/mm-tv/Example.Show", **kw):
+    return _job(status=JobStatus.COMPLETED, in_history=True, output_path=path, **kw)
+
+
+class _Client:
+    def __init__(self):
+        self.queued: list[DownloadJob] = []
+        self.finished: list[DownloadJob] = []
+        self.removed: list[DownloadJob] = []
+        self.reads = 0
+        self.down = False
+        self.dest = "/downloads/.mediaman-incoming/mm-tv"
+
+    def queue(self):
+        self.reads += 1
+        if self.down:
+            raise DownloadClientError("no answer")
+        return self.queued
+
+    def history(self):
+        return self.finished
+
+    def categories(self):
+        return [ClientCategory("mm-tv", self.dest)]
+
+    def remove(self, job):
+        self.removed.append(job)
+
+
+class _Imports:
+    """The import callable: each hand-over is a future the test resolves."""
+
+    def __init__(self):
+        self.calls: list[tuple[DownloadJob, str]] = []
+        self.futures: list[Future[ImportResult]] = []
+
+    def __call__(self, job, local_path):
+        self.calls.append((job, local_path))
+        future: Future[ImportResult] = Future()
+        self.futures.append(future)
+        return future
+
+
+@pytest.fixture
+def lib(tmp_path):
+    folder = tmp_path / "library" / ".mediaman-incoming" / "mm-tv" / "Example.Show"
+    folder.mkdir(parents=True)
+    (folder / "Example.Show.S01E01.mkv").write_bytes(b"video")
+    return tmp_path / "library", folder
+
+
+@pytest.fixture
+def client():
+    return _Client()
+
+
+@pytest.fixture
+def imports():
+    return _Imports()
+
+
+@pytest.fixture
+def make(conn, lib, client, imports):
+    root, _ = lib
+    mapper = PathMapper([("/downloads", str(root))])
+    clock = [START]
+
+    def build(client_for=None, **kw):
+        w = Watcher(lambda: conn, client_for or (lambda: client), mapper, imports,
+                    clock=lambda: clock[0], **kw)  # fmt: skip
+        w.clock = clock
+        return w
+
+    return build
+
+
+def _grab(conn, tracking="trk-1", at=NOW):
+    movie = store.add_movie(conn, tmdb_id=1, title="Example Movie", now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id=tracking, kind="movie", title_id=movie, release_title="Example.Movie",
+        origin="press", now=at, movie_id=movie,
+    )  # fmt: skip
+    return gid
+
+
+def _state(conn, gid):
+    return state.get_grab(conn, gid)["state"]
+
+
+def _at(conn, gid, new):
+    """Walk a fresh grab to *new* through allowed states."""
+    path = {
+        "queued": ["queued"],
+        "downloading": ["queued", "downloading"],
+        "completed": ["queued", "downloading", "completed"],
+    }[new]
+    for step in path:
+        state.set_grab_state(conn, gid, step, NOW)
+
+
+def test_a_grab_follows_its_job_from_queued_to_downloading_and_keeps_the_client_id(
+    conn, client, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    w = make()
+    client.queued = [_job(status=JobStatus.QUEUED)]
+    w.poll()
+    assert _state(conn, gid) == "queued"
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w.poll()
+    assert _state(conn, gid) == "downloading"
+    assert state.get_grab(conn, gid)["client_job_id"] == "7"
+
+
+def test_a_downloading_grab_stays_put_when_its_job_is_paused(conn, client, make):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.queued = [_job(status=JobStatus.PAUSED)]
+    make().poll()
+    assert _state(conn, gid) == "downloading"
+
+
+def test_a_grab_the_sender_is_still_adding_is_left_until_the_grace_has_passed(conn, client, make):
+    gid = _grab(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w = make()
+    w.clock[0] = START + watcher.SENDING_GRACE - 1
+    w.poll()
+    assert _state(conn, gid) == "sending"
+    w.clock[0] = START + watcher.SENDING_GRACE
+    w.poll()
+    assert _state(conn, gid) == "downloading"
+
+
+def test_a_job_mediaman_did_not_add_is_ignored(conn, client, imports, make):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_done(tracking=None), _done(tracking="someone-elses")]
+    make().poll()
+    assert _state(conn, gid) == "downloading" and imports.calls == []
+
+
+def test_a_finished_job_is_handed_to_the_import_once_with_its_folder_mapped(
+    conn, lib, client, imports, make
+):
+    root, folder = lib
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_done()]
+    w = make()
+    w.poll()
+    w.poll()
+    assert _state(conn, gid) == "completed"
+    assert [(j.tracking_id, p) for j, p in imports.calls] == [("trk-1", str(folder))]
+
+
+def test_a_finished_job_with_no_folder_holds_its_grab_instead_of_importing(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_done(path=None)]
+    make().poll()
+    assert _state(conn, gid) == "held" and imports.calls == []
+    assert state.get_grab(conn, gid)["last_error"]
+
+
+def test_a_failed_download_only_marks_its_grab_failed(conn, lib, client, imports, make):
+    _, folder = lib
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.finished = [_job(status=JobStatus.FAILED, in_history=True, message="par failed")]
+    make().poll()
+    row = state.get_grab(conn, gid)
+    assert row["state"] == "failed" and row["last_error"] == "par failed"
+    assert imports.calls == [] and client.removed == [] and folder.exists()
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_warning_from_our_own_disk_holds_the_grab_without_blaming_the_release(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.finished = [
+        _job(status=JobStatus.WARNING, in_history=True, message="disk full", our_fault=True)
+    ]
+    make().poll()
+    row = state.get_grab(conn, gid)
+    assert row["state"] == "held" and row["our_fault"] == 1 and imports.calls == []
+
+
+def test_a_grab_the_client_no_longer_has_is_left_as_it_is(conn, client, make):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    make().poll()
+    assert _state(conn, gid) == "downloading"
+
+
+# --- after the import -------------------------------------------------------------
+
+
+def _imported(imports, **kw):
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, **kw))
+
+
+def _handed_over(conn, client, imports, make):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_done()]
+    w = make()
+    w.poll()
+    assert len(imports.calls) == 1
+    return w
+
+
+def test_nothing_is_removed_while_the_import_is_still_running(conn, lib, client, imports, make):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    w.poll()
+    assert folder.exists() and client.removed == []
+
+
+def test_an_imported_job_loses_its_folder_and_its_history_entry(conn, lib, client, imports, make):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    _imported(imports)
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_job_with_files_left_for_a_person_keeps_its_folder_and_history(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    _imported(imports, flagged=(Left(None, Reason.EXTRA),))
+    w.poll()
+    assert folder.exists() and client.removed == []
+
+
+@pytest.mark.parametrize("outcome", [Result.HELD, Result.FAILED])
+def test_an_import_that_did_not_finish_removes_nothing(conn, lib, client, imports, make, outcome):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    imports.futures[0].set_result(ImportResult(outcome, 1))
+    w.poll()
+    assert folder.exists() and client.removed == []
+
+
+def test_an_import_stopped_for_an_eviction_loses_its_folder_and_its_history_entry(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    imports.futures[0].set_result(ImportResult(Result.STOPPED, 1))
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def _evict(conn, gid):
+    wanted.mark_evicted(conn, "movie", state.get_grab(conn, gid)["title_id"], None, NOW)
+
+
+def test_an_evicted_titles_download_is_removed_from_the_client_and_its_grab_cancelled(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    _evict(conn, gid)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make().poll()
+    assert _state(conn, gid) == "cancelled"
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_send_that_lands_after_the_title_was_evicted_is_removed_not_imported(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    gid = _grab(conn)
+    _evict(conn, gid)
+    client.finished = [_done()]
+    w = make()
+    w.clock[0] += watcher.SENDING_GRACE
+    w.poll()
+    assert _state(conn, gid) == "cancelled"
+    assert imports.calls == [] and not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_grab_left_importing_with_no_step_by_a_crash_is_handed_over_again(
+    conn, client, imports, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    state.set_grab_state(conn, gid, "importing", NOW)
+    client.finished = [_done()]
+    make().poll()
+    assert len(imports.calls) == 1
+
+
+def test_tidying_runs_on_the_first_round_and_then_only_after_its_interval(conn, make):
+    calls = []
+    w = make(tidy=lambda: calls.append(w.clock[0]))
+    w.poll()
+    w.clock[0] += watcher.TIDY_SECONDS - 1
+    w.poll()
+    w.clock[0] += 1
+    w.poll()
+    assert calls == [START, START + watcher.TIDY_SECONDS]
+
+
+def _with_open_step(conn, at, tmdb_id):
+    movie = store.add_movie(conn, tmdb_id=tmdb_id, title="Example Movie", now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id=f"trk-{at}", kind="movie", title_id=movie,
+        release_title="Example.Movie", origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    _at(conn, gid, "completed")
+    state.set_grab_state(conn, gid, "importing", NOW)
+    state.set_grab_state(conn, gid, at, NOW)
+    state.begin_import_step(conn, gid, "/downloads/x.mkv", NOW, target_path="/library/x.mkv")
+    return gid
+
+
+def test_tidying_hands_over_again_the_finished_grabs_whose_import_left_a_step_open(
+    conn, imports, make
+):
+    _with_open_step(conn, "imported", 1)
+    _with_open_step(conn, "held", 2)
+    w = make()
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-imported"]
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1))
+    w.poll()
+    assert len(imports.calls) == 1
+
+
+def test_tidying_that_raises_does_not_stop_the_round(conn, client, imports, make):
+    def broken():
+        raise OSError("disk gone")
+
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make(tidy=broken).poll()
+    assert _state(conn, gid) == "downloading"
+
+
+def test_an_import_that_raised_removes_nothing_and_does_not_stop_the_round(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    imports.futures[0].set_exception(RuntimeError("disk gone"))
+    w.poll()
+    assert folder.exists() and client.removed == []
+
+
+def test_a_folder_outside_the_category_is_kept_and_so_is_the_history_entry(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    client.dest = "/downloads"  # a category folder that is not <library>/.mediaman-incoming/<name>
+    w = _handed_over(conn, client, imports, make)
+    _imported(imports)
+    w.poll()
+    assert folder.exists() and client.removed == []
+
+
+def test_a_folder_already_gone_still_loses_its_history_entry(conn, lib, client, imports, make):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    shutil.rmtree(folder)
+    _imported(imports)
+    w.poll()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def _fail_import(imports, w):
+    imports.futures[-1].set_exception(RuntimeError("disk gone"))
+    w.poll()  # reaps it
+
+
+def test_an_import_that_keeps_raising_is_handed_over_again_after_longer_and_longer_waits(
+    conn, client, imports, make, monkeypatch
+):
+    monkeypatch.setattr(watcher, "MAX_RETRY_SECONDS", 12.0)
+    w = _handed_over(conn, client, imports, make)
+    for wait in (5.0, 10.0, 12.0, 12.0):  # the third would be 20 s without the cap
+        _fail_import(imports, w)
+        handed = len(imports.calls)
+        w.clock[0] += wait - 0.5
+        w.poll()
+        assert len(imports.calls) == handed
+        w.clock[0] += 0.5
+        w.poll()
+        assert len(imports.calls) == handed + 1
+
+
+def test_an_import_that_works_after_failing_starts_the_waits_again(conn, client, imports, make):
+    w = _handed_over(conn, client, imports, make)
+    _fail_import(imports, w)
+    w.clock[0] += watcher.RETRY_SECONDS
+    w.poll()  # second hand-over
+    _fail_import(imports, w)
+    w.clock[0] += 2 * watcher.RETRY_SECONDS
+    w.poll()  # third hand-over
+    imports.futures[-1].set_result(ImportResult(Result.HELD, 1))
+    w.poll()  # reaped as worked
+    w.poll()  # handed over again with no wait, as the grab is still open
+    _fail_import(imports, w)
+    handed = len(imports.calls)
+    w.clock[0] += watcher.RETRY_SECONDS
+    w.poll()
+    assert len(imports.calls) == handed + 1
+
+
+# --- cadence and the thread -----------------------------------------------------------
+
+
+def test_a_round_asks_for_a_quick_next_one_only_while_a_grab_is_on_its_way(
+    conn, client, imports, make
+):
+    w = make()
+    assert w.poll() is False and client.reads == 0  # nothing to follow: the client is not asked
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.queued = [_job()]
+    assert w.poll() is True
+    client.queued = []
+    client.finished = [_job(status=JobStatus.FAILED, in_history=True)]
+    assert w.poll() is False
+
+
+def test_a_round_stays_quick_while_an_import_waits_to_be_cleaned_up(conn, client, imports, make):
+    w = _handed_over(conn, client, imports, make)
+    state.set_grab_state(conn, 1, "importing", NOW)
+    state.set_grab_state(conn, 1, "imported", NOW)
+    assert w.poll() is True
+    _imported(imports)
+    assert w.poll() is False
+
+
+def test_a_client_that_does_not_answer_changes_nothing_and_is_asked_again_later(conn, client, make):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    client.down = True
+    assert make().poll() is True  # still asked quickly: the grab may have finished meanwhile
+    assert _state(conn, gid) == "queued"
+
+
+def test_a_client_that_does_not_answer_is_not_asked_quickly_for_a_grab_it_is_done_with(
+    conn, client, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    state.set_grab_state(conn, gid, "importing", NOW)
+    client.down = True
+    assert make().poll() is False
+
+
+def test_no_client_set_up_changes_nothing(conn, make):
+    gid = _grab(conn)
+    _at(conn, gid, "queued")
+    make(lambda: None).poll()
+    assert _state(conn, gid) == "queued"
+
+
+class _Stop:
+    """A stop event that never waits: it records the timeouts and ends after *rounds*."""
+
+    def __init__(self, rounds):
+        self.rounds = rounds
+        self.waited: list[float] = []
+
+    def is_set(self):
+        return len(self.waited) >= self.rounds
+
+    def wait(self, timeout):
+        self.waited.append(timeout)
+
+    def clear(self):
+        pass
+
+
+def test_the_loop_waits_a_few_seconds_when_busy_and_much_longer_when_idle(make, monkeypatch):
+    w = make()
+    answers = iter([True, True, False, RuntimeError("one bad round"), False])
+    monkeypatch.setattr(w, "poll", lambda: _next(answers))
+    w._stop = w._wake = stop = _Stop(5)
+    w._run()
+    assert stop.waited == [
+        watcher.ACTIVE_SECONDS, watcher.ACTIVE_SECONDS, watcher.IDLE_SECONDS,
+        watcher.IDLE_SECONDS, watcher.IDLE_SECONDS,
+    ]  # fmt: skip
+    assert watcher.ACTIVE_SECONDS <= 3 and 30 <= watcher.IDLE_SECONDS <= 60
+
+
+def _next(answers):
+    value = next(answers)
+    if isinstance(value, Exception):
+        raise value
+    return value
+
+
+def test_nothing_runs_until_start_and_stop_ends_the_thread(make, monkeypatch):
+    w = make()
+    ran = threading.Event()
+    monkeypatch.setattr(w, "poll", lambda: ran.set() or False)
+    assert w._thread is None and not ran.is_set()
+    w.start()
+    assert ran.wait(5)
+    thread = w._thread
+    w.stop()
+    assert thread is not None and not thread.is_alive()
+
+
+def test_a_wake_brings_the_next_round_at_once_instead_of_after_the_idle_wait(make, monkeypatch):
+    w = make()
+    rounds = threading.Semaphore(0)
+    monkeypatch.setattr(w, "poll", lambda: rounds.release() or False)  # idle: waits 45 s
+    w.start()
+    try:
+        assert rounds.acquire(timeout=5)
+        w.wake()
+        assert rounds.acquire(timeout=5)
+    finally:
+        w.stop()
+
+
+# --- imports started elsewhere: resumed at startup, or handed over by the tidy ----------
+
+
+def test_an_adopted_import_that_finishes_before_any_round_has_its_job_cleaned_up(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    client.finished = [_done()]
+    resumed: Future[ImportResult] = Future()
+    resumed.set_result(ImportResult(Result.IMPORTED, 1))
+    w = make()
+    w.adopt({"trk-1": resumed})
+    w.poll()
+    # Asked again with the real job, so files the first pass left for a person are seen.
+    assert [(job.output_path, path) for job, path in imports.calls] == [
+        (_done().output_path, str(folder))
+    ]
+    _imported(imports)
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_an_adopted_import_that_stopped_loses_its_folder_and_history_entry(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    client.finished = [_done()]
+    stopped: Future[ImportResult] = Future()
+    stopped.set_result(ImportResult(Result.STOPPED, 1))
+    w = make()
+    w.adopt({"trk-1": stopped})
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_grab_the_tidy_hands_over_has_its_job_cleaned_up_once_its_import_is_done(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    _with_open_step(conn, "imported", 1)
+    client.finished = [_done(tracking="trk-imported")]
+    w = make()
+    w.poll()
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1))
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-imported", "trk-imported"]
+    imports.futures[1].set_result(ImportResult(Result.IMPORTED, 1))
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-imported"]
