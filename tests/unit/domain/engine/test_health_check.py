@@ -126,3 +126,44 @@ def test_nzbget_is_asked_once_for_checks_close_together_and_again_after_a_minute
     monkeypatch.setattr(read_cache, "_now", lambda: read_cache.time.monotonic() + 61)
     engine_problems(conn, secret_key, [])
     assert len(asked) == 2
+
+
+def test_a_client_that_hangs_is_called_not_answering_within_the_bound(monkeypatch):
+    import threading
+    import time
+
+    from mediaman.domain.engine import health_check
+
+    monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.1)
+    release = threading.Event()
+
+    class Hangs:
+        def version(self):
+            release.wait(10)
+            return "24.1"
+
+    started = time.monotonic()
+    try:
+        assert health_check.client_answers(Hangs()) is False  # type: ignore[arg-type]
+        assert time.monotonic() - started < 2
+    finally:
+        release.set()
+
+
+def test_a_history_setting_that_hangs_is_a_problem_within_the_bound(conn, secret_key, monkeypatch):
+    import threading
+    import time
+
+    from mediaman.domain.engine import health_check
+
+    monkeypatch.setattr(health_check, "PROBE_SECONDS", 0.1)
+    release = threading.Event()
+    _nzbget(conn, secret_key)
+    monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: release.wait(10))
+
+    started = time.monotonic()
+    try:
+        (problem,) = engine_problems(conn, secret_key, [])
+        assert "Box" in problem and time.monotonic() - started < 2
+    finally:
+        release.set()

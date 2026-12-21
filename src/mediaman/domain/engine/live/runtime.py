@@ -50,7 +50,7 @@ from mediaman.domain.engine.metadata.refresh import RefreshSources, run_due_refr
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
 from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
 from mediaman.domain.engine.metadata.xem import XemClient
-from mediaman.domain.engine.restart import reconcile
+from mediaman.domain.engine.restart import mark_switched_on, reconcile
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.library.metadata.build import build_plex_from_db
@@ -185,6 +185,8 @@ class Runtime:
                 " they could be imported. Set KeepHistory above 0 and restart mediaman."
             )
             return None
+        if mode == "on":
+            mark_switched_on(conn, now=self._clock().isoformat())
         self._check_stop()
 
         grabber: Grabber | None = None

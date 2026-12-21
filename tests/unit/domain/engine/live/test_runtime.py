@@ -465,3 +465,29 @@ def test_a_process_whose_engine_threads_are_busy_still_ends_when_it_is_done(tmp_
     )
     assert (ended.returncode, ended.stdout.strip()) == (0, "busy"), ended.stderr[-2000:]
     assert time.monotonic() - began < 15
+
+
+def _switched_on_at(conn):
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = 'switched_on_at'").fetchone()
+    return row[0] if row else None
+
+
+def test_an_on_engine_with_no_download_client_still_notes_when_it_was_switched_on(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    monkeypatch.setattr(runtime, "build_download_setup", lambda conn, key: None)
+
+    world.runtime.start()
+
+    assert _switched_on_at(conn) == NOW.isoformat()
+
+
+def test_a_shadow_engine_does_not_note_a_switch_on(conn, monkeypatch, tmp_path, stopped):
+    world = World(conn, monkeypatch, tmp_path, "shadow")
+    stopped(world)
+
+    world.runtime.start()
+
+    assert _switched_on_at(conn) is None

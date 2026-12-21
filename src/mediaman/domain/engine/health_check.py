@@ -7,6 +7,9 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import threading
+from collections.abc import Callable
+from functools import partial
 
 import requests
 from cryptography.exceptions import InvalidTag
@@ -21,6 +24,33 @@ from mediaman.platform.http import SSRFRefused
 from mediaman.platform.storage.deletion import path_within_delete_roots
 
 logger = logging.getLogger(__name__)
+
+#: How long a health check waits on the download client before calling it not answering.
+PROBE_SECONDS = 2.0
+
+
+def _bounded[T](call: Callable[[], T]) -> T:
+    """Run *call*, giving up after ``PROBE_SECONDS`` as a client that hangs rather than
+    refuses would otherwise hold the page for the HTTP client's whole timeout. The stuck
+    call is left to end on its own, in a daemon thread."""
+    done = threading.Event()
+    out: list[T] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            out.append(call())
+        except BaseException as exc:  # handed to the caller below
+            errors.append(exc)
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="engine-health-probe", daemon=True).start()
+    if not done.wait(PROBE_SECONDS):
+        raise DownloadClientError(f"the download client did not answer in {PROBE_SECONDS:g}s")
+    if errors:
+        raise errors[0]
+    return out[0]
 
 
 def engine_problems(
@@ -44,7 +74,7 @@ def client_answers(client: DownloadClient) -> bool:
     """Whether the download client answers now, asked for its version: cheap, and never
     kept, so an outage shows at once."""
     try:
-        client.version()
+        _bounded(client.version)
     except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
         logger.info("the download client did not answer: %s", exc)
         return False
@@ -97,7 +127,7 @@ def _history_dropped(conn: sqlite3.Connection, secret_key: str) -> list[str]:
         try:
             days = read_cache.remembered(
                 ("keep_history_days", row["id"], row["url"], row["username"]),
-                client.keep_history_days,
+                partial(_bounded, client.keep_history_days),
             )
         except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
             logger.info("could not read the history setting of NZBGet %s: %s", name, exc)
