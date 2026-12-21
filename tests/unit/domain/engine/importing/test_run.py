@@ -48,13 +48,13 @@ def _job(tracking="trk-1"):
     )  # fmt: skip
 
 
-def _grab(conn, episodes=(), movie=None, release=RELEASE, tracking="trk-1", title=None):
+def _grab(conn, episodes=(), movie=None, release=RELEASE, tracking="trk-1", title=None, **kw):
     kind = "movie" if movie is not None else "tv"
     if title is None:
         title = movie if movie is not None else store.get_episode(conn, episodes[0])["series_id"]
     gid = state.begin_grab(
         conn, tracking_id=tracking, kind=kind, title_id=title, release_title=release,
-        origin="press", now=NOW, episode_ids=episodes, movie_id=movie,
+        origin="press", now=NOW, episode_ids=episodes, movie_id=movie, **kw,
     )  # fmt: skip
     state.set_grab_state(conn, gid, "completed", NOW)
     return gid
@@ -236,8 +236,9 @@ def test_an_evicted_season_is_not_imported_and_its_grab_is_cancelled(conn, lib, 
     _video(job / f"{RELEASE}.mkv")
     gid = _grab(conn, [eps[0]])
     wanted.mark_evicted(conn, "series", series, 1, NOW)
-    result = _importer(conn).import_job(_job(), str(job))
-    assert result.result is Result.STOPPED
+    moved = []
+    result = _importer(conn, move=lambda *a, **_k: moved.append(a)).import_job(_job(), str(job))
+    assert result.result is Result.STOPPED and moved == []
     assert (job / f"{RELEASE}.mkv").exists()
     assert state.get_grab(conn, gid)["state"] == "cancelled"
     assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 0
@@ -344,3 +345,86 @@ def test_stopping_for_an_eviction_cancels_only_the_grabs_nothing_is_working_on(c
     assert left == [importing]
     assert state.get_grab(conn, queued)["state"] == "cancelled"
     assert state.get_grab(conn, importing)["state"] == "importing"
+
+
+@pytest.mark.parametrize("same_name", [False, True], ids=["new-name", "same-name"])
+@pytest.mark.parametrize(
+    "crash_after", ["transferring", "verified", "the record", "recorded", "old_removed"]
+)
+def test_an_upgrade_cut_short_after_any_step_resumes_to_one_file(
+    conn, lib, show, monkeypatch, same_name, crash_after
+):
+    root, job = lib
+    _, eps = show
+    if same_name:
+        _video(job / f"{RELEASE}.mkv", b"old video")
+        _grab(conn, [eps[0]], tracking="trk-0")
+        _importer(conn).import_job(_job("trk-0"), str(job))
+        old_path = root / "Example Show" / _current(conn, eps[0])["relative_path"]
+    else:
+        _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+        old_path = root / "Example Show" / "Season 1" / "old.mkv"
+    _video(job / f"{RELEASE}.mkv", b"better video")
+    gid = _grab(conn, [eps[0]])
+    advance, record = state.advance_import_step, store.record_episode_file
+
+    def crash_advance(conn_, step_id, step, now, **kw):
+        advance(conn_, step_id, step, now, **kw)
+        if step == crash_after:
+            raise _Crash
+
+    def crash_record(*a, **kw):
+        record(*a, **kw)
+        raise _Crash
+
+    monkeypatch.setattr(state, "advance_import_step", crash_advance)
+    if crash_after == "the record":
+        monkeypatch.setattr(store, "record_episode_file", crash_record)
+    with pytest.raises(_Crash):
+        _importer(conn).import_job(_job(), str(job))
+    monkeypatch.setattr(state, "advance_import_step", advance)
+    monkeypatch.setattr(store, "record_episode_file", record)
+    olds = list(old_path.parent.glob(".mediaman-old-*")) + [p for p in [old_path] if p.exists()]
+    if crash_after in ("transferring", "verified"):
+        assert b"old video" in [p.read_bytes() for p in olds]
+    _importer(conn).resume(gid)
+    files = conn.execute("SELECT relative_path FROM engine_episode_files").fetchall()
+    assert len(files) == 1
+    folder = root / "Example Show" / "Season 1"
+    assert [p.read_bytes() for p in folder.iterdir()] == [b"better video"]
+    assert _steps(conn, gid) == ["done"]
+    assert state.get_grab(conn, gid)["state"] == "imported"
+
+
+def test_a_movie_cut_short_after_its_rename_does_not_take_the_smaller_file_left(conn, tmp_path):
+    root = tmp_path / "movies"
+    job = root / ".mediaman-incoming" / "mm-movies" / "job"
+    release = "Example.Film.2020.1080p.WEB-DL-GRP"
+    _video(job / f"{release}.mkv", b"the film" * 10)
+    _video(job / "other.mkv", b"short")
+    root_id = store.add_root_folder(conn, "movie", str(root), NOW)
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", year=2020, now=NOW,
+                            root_folder_id=root_id)  # fmt: skip
+    gid = _grab(conn, movie=movie, release=release)
+
+    def rename_then_crash(src, dest, **kw):
+        transfer(src, dest, **kw)
+        raise _Crash
+
+    with pytest.raises(_Crash):
+        _importer(conn, move=rename_then_crash).import_job(_job(), str(job))
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    row = store.get_movie_file(conn, store.get_movie(conn, movie)["file_id"])
+    placed = Path(store.get_title_path(conn, "movie", movie)) / row["relative_path"]
+    assert placed.read_bytes() == b"the film" * 10
+    assert _steps(conn, gid) == ["done"]
+
+
+def test_the_stored_quality_is_the_one_the_grab_judged(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]], quality_name="WEBRip-1080p", quality_source="webrip")
+    _importer(conn).import_job(_job(), str(job))
+    row = _current(conn, eps[0])
+    assert (row["quality_name"], row["quality_source"]) == ("WEBRip-1080p", "webrip")

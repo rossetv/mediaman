@@ -73,13 +73,16 @@ class ImportWorkers:
     def _submit(self, tracking_id: str, work: Callable[[], ImportResult]) -> Future[ImportResult]:
         with self._lock:
             busy = self._busy.get(tracking_id)
+        if busy is not None:
+            return busy
+        key = self._disk(tracking_id)
+        with self._lock:
+            busy = self._busy.get(tracking_id)
             if busy is not None:
                 return busy
             future: Future[ImportResult] = Future()
             self._busy[tracking_id] = future
-        future.add_done_callback(lambda _f: self._done(tracking_id, future))
-        key = self._disk(tracking_id)
-        with self._lock:
+            future.add_done_callback(lambda _f: self._done(tracking_id, future))
             if self._started:
                 self._pool(key).submit(_run, work, future)
             else:

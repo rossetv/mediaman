@@ -75,6 +75,14 @@ logger = logging.getLogger(__name__)
 #: The name an old file is moved aside to while a new file of the same name takes its place.
 ASIDE_PREFIX = ".mediaman-old-"
 
+_GRAB_QUALITY = (
+    "quality_source",
+    "quality_resolution",
+    "quality_modifier",
+    "quality_name",
+    "revision_version",
+    "revision_real",
+)
 _OPEN = ("planned", "transferring", "verified", "recorded", "old_removed")
 _RECORDED = frozenset({"recorded", "old_removed", "done"})
 
@@ -252,7 +260,8 @@ class Importer:
 
     def _plan(self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str) -> tuple[Left, ...]:
         """Write a step for each chosen file not planned yet; returns the flagged files."""
-        planned = {r["source_path"] for r in _steps(conn, grab.grab_id) if r["step"] != "failed"}
+        live = [r for r in _steps(conn, grab.grab_id) if r["step"] != "failed"]
+        planned = {r["source_path"] for r in live}
         try:
             files = video_files(Path(local_path))
         except FileNotFoundError:
@@ -264,7 +273,17 @@ class Importer:
         except OSError as exc:
             raise _Hold(f"the download cannot be read: {exc}") from None
         selection = select_files(files, grab, runtime_min=self._runtime_min, read=self._read)
-        chosen = [c for c in selection.chosen if str(c.file.path) not in planned]
+        # What a live step covers is not planned again: after a crash the folder holds only
+        # what is left, and the smaller file left of a movie would pass for its main file.
+        mains = [r["source_path"] for r in live if r["target_path"] is not None]
+        covered = {e for ids in _items(grab, mains).values() for e in ids}
+        chosen = [
+            c
+            for c in selection.chosen
+            if str(c.file.path) not in planned
+            and not (grab.kind == "movie" and mains)
+            and not covered.intersection(c.episode_ids)
+        ]
         if not chosen:
             if planned:
                 left = (Reason.SAMPLE, Reason.EXTRA)
@@ -283,12 +302,15 @@ class Importer:
             raise _Stop("the title was evicted")
         parsed = _parsed(grab)
         for one in chosen:
-            target = self._target(conn, title, one.episode_ids, one.file, parsed)
-            if title.row["path"] is None:
-                store.set_title_path(
-                    conn, title.kind, title.row["id"], title.root_id, target.folder
-                )
-                title = _title(conn, grab) or title
+            try:
+                target = self._target(conn, title, one.episode_ids, one.file, parsed)
+                if title.row["path"] is None:
+                    store.set_title_path(
+                        conn, title.kind, title.row["id"], title.root_id, target.folder
+                    )
+                    title = _title(conn, grab) or title
+            except ValueError as exc:
+                raise _Hold(f"no place in the library for {one.file.path}: {exc}") from None
             full = posixpath.join(title.root, target.relative_path)
             old = _old_files(conn, grab, one.episode_ids)
             at_target = [f for f in old if _file_path(conn, grab.kind, f) == full]
@@ -560,10 +582,13 @@ class Importer:
                 elif same_content(src, target):
                     # A copy or a link of a download that is still there.
                     os.unlink(target)
+        except OSError as exc:
+            logger.warning("could not put back %s: %s", target, exc)
+        try:
             if aside and os.path.lexists(aside) and not os.path.lexists(target):
                 os.rename(aside, target)
         except OSError as exc:
-            logger.warning("could not put back %s: %s", target, exc)
+            logger.warning("could not put the old file %s back at %s: %s", aside, target, exc)
 
     # --- state ----------------------------------------------------------------
 
@@ -785,10 +810,11 @@ def _parsed(grab: GrabMatch) -> ParsedRelease:
 
 
 def _file_fields(conn: sqlite3.Connection, grab: GrabMatch, size: int) -> dict[str, Any]:
-    """What the store keeps about the file: its size and the quality its release was read as."""
+    """What the store keeps about the file: its size and its quality, as the grab judged it
+    (read from the release name when the grab did not keep it)."""
     parsed = _parsed(grab)
     quality = parsed.quality
-    return {
+    fields: dict[str, Any] = {
         "size_bytes": size,
         "quality_source": quality.source.name.lower(),
         "quality_resolution": quality.resolution,
@@ -796,7 +822,6 @@ def _file_fields(conn: sqlite3.Connection, grab: GrabMatch, size: int) -> dict[s
         "quality_name": quality.name,
         "revision_version": parsed.revision.version,
         "revision_real": int(parsed.revision.real > 0),
-        "quality_known": int(quality != UNKNOWN),
         "dolby_vision": int(parsed.dolby_vision),
         "hdr": int(parsed.hdr),
         "languages": json.dumps(list(parsed.languages)),
@@ -804,3 +829,8 @@ def _file_fields(conn: sqlite3.Connection, grab: GrabMatch, size: int) -> dict[s
         "release_title": grab.release_title,
         "imported_from_grab_id": grab.grab_id,
     }
+    row = state.get_grab(conn, grab.grab_id)
+    if row is not None and row["quality_name"]:
+        fields |= {name: row[name] for name in _GRAB_QUALITY}
+    fields["quality_known"] = int(fields["quality_name"] != UNKNOWN.name)
+    return fields
