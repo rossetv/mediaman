@@ -9,9 +9,9 @@ only under ``all``, and an episode as ``refresh_episodes`` monitors a new one.
 It is safe to run again: a title the engine already tracks, by TMDB id, is left as it is.
 A title is adopted whole or not at all. One that cannot be (no TMDB id, no file under the root
 folder or none on disk where its Plex path maps to, TMDB unreachable) is reported in the
-summary, never raised. So is each file Plex holds
-that could not be attached, and the engine episode it would have filled is left unmonitored: it
-is in the library, so the engine must not fetch it again.
+summary, never raised, once per title. A title adopted without some of its files says so on that
+one line, and the engine episode such a file would have filled is left unmonitored: it is in the
+library, so the engine must not fetch it again.
 
 Plex numbers a show by TVDB, which can differ from TMDB's order. Where both sides give an air
 date, a file is attached by number only when the dates agree within a day; otherwise to the one
@@ -273,6 +273,24 @@ def _match(
     return (same[0], None) if len(same) == 1 else (None, by_number)
 
 
+def _first_reason(reasons: list[str], fallback: str) -> str:
+    """Why a title could not be adopted, from the reasons of its files: the first, with how
+    many more there are."""
+    if not reasons:
+        return fallback
+    more = len(reasons) - 1
+    return reasons[0] + (f" (and {more} more {'file' if more == 1 else 'files'})" if more else "")
+
+
+def _came_across(title: str, reasons: list[str]) -> Skipped:
+    """The one line for a title adopted without some of its files."""
+    n = len(reasons)
+    return Skipped(
+        title,
+        f"came across, but {n} {'file was' if n == 1 else 'files were'} left out ({reasons[0]})",
+    )
+
+
 def _tracked(conn: sqlite3.Connection, table: str, tmdb_id: int) -> bool:
     return (
         conn.execute(f"SELECT 1 FROM {table} WHERE tmdb_id = ?", (tmdb_id,)).fetchone() is not None
@@ -296,22 +314,19 @@ def _movie(
         return "already tracked"
     title = item["title"]
     found: list[_Found] = []
-    dropped: list[Skipped] = []
+    dropped: list[str] = []
     for tracked in item["tracked_files"]:
         path, size = tracked["path"], tracked["size"]
         parts = _below_root(root["path"], mapper, path)
         if isinstance(parts, str):
-            dropped.append(Skipped(f"{title}: {path}", f"file {parts}"))
+            dropped.append(f"file {parts}")
         else:
             found.append((path, size, parts))
     if not found:
-        skipped.extend(dropped)
-        return "no file in a folder of its own under the root folder"
+        return _first_reason(dropped, "no file in a folder of its own under the root folder")
     path, size, parts = max(found, key=lambda f: f[1])
     dropped.extend(
-        Skipped(f"{title}: {'/'.join(other)}", "file is not the movie's largest")
-        for other_path, _, other in found
-        if other_path != path
+        "file is not the movie's largest" for other_path, _, _ in found if other_path != path
     )
     info = None
     if tmdb is not None:
@@ -343,7 +358,8 @@ def _movie(
             for alt in info.alt_titles:
                 store.add_alias(conn, "movie", movie_id, alt.title, "tmdb", alt.season_number)
         store.add_movie_file(conn, movie_id, parts[-1], now, **_file_fields(path, size, "movie"))
-    skipped.extend(dropped)
+    if dropped:
+        skipped.append(_came_across(title, dropped))
     return Adopted(item["title"], "movie", 1)
 
 
@@ -391,11 +407,9 @@ def _series(
                 loose.setdefault(path, ("is in no folder of the show's own", []))[1].append(place)
                 continue
             held.setdefault(path, (sizes.get(path, 0), parts, []))[2].append(place)
-    show = first["show_title"]
-    unattached = [Skipped(f"{show}: {path}", f"file {why}") for path, (why, _) in loose.items()]
+    unattached = [f"file {why}" for why, _ in loose.values()]
     if not held:
-        skipped.extend(unattached)
-        return "no file in a folder of its own under the root folder"
+        return _first_reason(unattached, "no file in a folder of its own under the root folder")
     folder = Counter("/".join(_show_parts(parts)) for _, parts, _ in held.values()).most_common(1)[
         0
     ][0]
@@ -429,7 +443,7 @@ def _series(
         dated = {e["id"]: d for e in rows if (d := _day(e["air_date_utc"])) is not None}
         taken: set[int] = set()
         aside: set[int] = set()
-        dropped: list[Skipped] = []
+        dropped: list[str] = []
         for _, places in loose.values():
             for place in places:
                 aside.update(i for i in _match(episode_ids, dated, *place) if i)
@@ -439,7 +453,6 @@ def _series(
             blocked = {b for _, b in matches if b}
             ids = [i for i in matched if i not in taken]
             aside.update(blocked)
-            label = f"{info.title}: {'/'.join(parts)}"
             own = "/".join(_show_parts(parts)) == folder
             if not own or not ids:
                 if not matched and blocked:
@@ -451,12 +464,10 @@ def _series(
                     aside.update(matched)
                 else:
                     why = "another file already holds its episode"
-                dropped.append(Skipped(label, f"file {why}"))
+                dropped.append(f"file {why}")
                 continue
             if blocked:
-                dropped.append(
-                    Skipped(label, "file holds numbers whose air dates disagree with TMDB's")
-                )
+                dropped.append("file holds numbers whose air dates disagree with TMDB's")
             taken.update(ids)
             store.add_episode_file(
                 conn,
@@ -467,12 +478,14 @@ def _series(
             )
             attached += 1
         if not attached:
-            skipped.extend(unattached)
-            skipped.extend(dropped)
-            raise _Unadoptable("none of its files matches an episode TMDB lists")
+            raise _Unadoptable(
+                _first_reason(
+                    unattached + dropped, "none of its files matches an episode TMDB lists"
+                )
+            )
         # Plex has a file for these; wanting them would fetch what the library already holds.
         for episode_id in aside - taken:
             conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (episode_id,))
-    skipped.extend(unattached)
-    skipped.extend(dropped)
+    if unattached or dropped:
+        skipped.append(_came_across(info.title, unattached + dropped))
     return Adopted(info.title, "series", attached)
