@@ -440,25 +440,29 @@ def _progress(
 ) -> dict[Unit, search_state.SearchProgress]:
     """How each unit has been searched for, counted as ``search_state.search_progress`` counts
     it, in two statements however many units there are."""
+    movies = sorted({u.title_id for u in units if u.kind == "movie"})
+    shows = sorted({u.title_id for u in units if u.kind == "tv"})
     # The latest grab or failure reset of each movie and season, from when searches count.
     starts: dict[tuple[str, int], list[tuple[int | None, datetime]]] = defaultdict(list)
     for r in conn.execute(
         "SELECT kind, title_id, season, MAX(at) AS at FROM ("
         " SELECT 'movie' AS kind, i.movie_id AS title_id, NULL AS season, g.created_at AS at"
         " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
-        " WHERE i.movie_id IS NOT NULL"
+        f" WHERE i.movie_id IN ({_marks(movies)})"
         " UNION ALL SELECT 'tv', e.series_id, e.season_number, g.created_at"
         " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
-        " JOIN engine_episodes e ON e.id = i.episode_id"
+        f" JOIN engine_episodes e ON e.id = i.episode_id WHERE e.series_id IN ({_marks(shows)})"
         " UNION ALL SELECT kind, title_id, CASE WHEN kind = 'movie' THEN NULL"
         " ELSE season_number END, reset_at FROM engine_wanted_attempts"
-        " WHERE kind = 'tv' OR season_number = -1"
-        ") GROUP BY kind, title_id, season"
+        f" WHERE (kind = 'tv' AND title_id IN ({_marks(shows)}))"
+        f" OR (kind = 'movie' AND season_number = -1 AND title_id IN ({_marks(movies)}))"
+        ") GROUP BY kind, title_id, season",
+        (*movies, *shows, *shows, *movies),
     ):
         at = parse_iso_utc(r["at"])
         if at is not None:
             starts[(r["kind"], r["title_id"])].append((r["season"], at))
-    title_ids = sorted({u.title_id for u in units})
+    title_ids = sorted({*movies, *shows})
     jobs: dict[tuple[str, int], list[tuple[int | None, datetime, datetime | None]]] = defaultdict(
         list
     )
