@@ -306,19 +306,16 @@ class TestMigrateArrCli:
 
         assert "MEDIAMAN_MIGRATE_SONARR_KEY" in capsys.readouterr().err
 
-    def test_apply_refuses_with_the_engine_on_before_any_write(self, data_dir, monkeypatch, capsys):
+    def test_apply_goes_ahead_with_the_engine_on(self, data_dir, monkeypatch, capsys):
         _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         seen: list = []
         _adopters(monkeypatch, seen)
 
-        with pytest.raises(SystemExit) as exc:
-            migrate_arr.migrate_arr_cli()
+        migrate_arr.migrate_arr_cli()
 
-        assert exc.value.code != 0
-        assert "MEDIAMAN_ENGINE" in capsys.readouterr().err
-        assert seen == []
-        assert _settings(data_dir) == {}
+        assert [name for name, _ in seen] == ["adopt_config", "adopt_titles", "adopt_blocklist"]
+        assert "Applied." in capsys.readouterr().out
 
     def test_neither_address_given_is_an_error(self, data_dir, monkeypatch, capsys):
         _env(monkeypatch, data_dir)

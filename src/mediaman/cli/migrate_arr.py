@@ -5,7 +5,9 @@ the database, and prints what would happen. ``--apply`` does it
 for real, committing in short steps so mediaman keeps working meanwhile: the
 configuration, then the titles a few at a time. Each title goes in whole, with
 its blocklist entries, and a title already adopted is skipped, so a run that stops
-part-way can simply be run again. Both apps are only ever read with GET.
+part-way can simply be run again. It may run with the engine on: the engine never
+sees half a title, nor one whose refused releases are not yet blocked. Both apps are
+only ever read with GET.
 
 The API keys come from ``MEDIAMAN_MIGRATE_SONARR_KEY`` and
 ``MEDIAMAN_MIGRATE_RADARR_KEY``, or from the files named by ``--sonarr-key-file``
@@ -26,7 +28,6 @@ from pathlib import Path
 from typing import NoReturn
 
 from mediaman.config import ConfigError, load_config
-from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError
 from mediaman.domain.engine.migrate.report import MigrationReport
 from mediaman.domain.engine.migrate.service import (
@@ -119,7 +120,7 @@ def migrate_arr_cli() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Copy a Sonarr and Radarr library into mediaman. Without --apply it only "
-            "reports what would be done and changes nothing."
+            "reports what would be done and changes nothing. It may run with the engine on."
         )
     )
     parser.add_argument("--sonarr-url", help="Sonarr's address, e.g. http://sonarr:8989")
@@ -139,12 +140,6 @@ def migrate_arr_cli() -> None:
         config = load_config()
     except ConfigError as exc:
         _fail(f"configuration is invalid: {exc}")
-
-    if args.apply and engine_mode() == "on":
-        _fail(
-            "the engine is on, so a title committed now could be searched before the blocklist "
-            "is adopted. Set MEDIAMAN_ENGINE to off or shadow while migrating. Nothing was changed."
-        )
 
     db_path = Path(config.data_dir) / "mediaman.db"
     if not db_path.is_file():
