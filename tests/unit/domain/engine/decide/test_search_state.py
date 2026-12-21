@@ -1,0 +1,136 @@
+"""The search queue: claimed by priority then age, and never for what is evicted or unwanted."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import store, wanted
+
+T0 = "2026-03-01T12:00:00+00:00"
+T1 = "2026-03-01T12:05:00+00:00"
+T2 = "2026-03-01T12:10:00+00:00"
+T3 = "2026-03-01T12:15:00+00:00"
+
+
+@pytest.fixture
+def movies(conn):
+    return [
+        store.add_movie(conn, tmdb_id=500 + n, title=f"Example Film {n}", now=T0) for n in range(3)
+    ]
+
+
+@pytest.fixture
+def show(conn):
+    sid = store.add_series(conn, tmdb_id=900, title="Example Show", now=T0)
+    store.refresh_episodes(
+        conn,
+        sid,
+        [
+            {"tmdb_episode_id": 90 + n, "season_number": s, "episode_number": n}
+            for s, n in ((1, 1), (1, 2), (2, 1))
+        ],
+        T0,
+    )
+    return sid
+
+
+def _claimed_title(conn, now):
+    job = search_state.claim_next(conn, now)
+    return None if job is None else job["title_id"]
+
+
+def test_a_search_is_claimed_by_priority_then_age(conn, movies):
+    a, b, c = movies
+    search_state.enqueue(conn, Unit("movie", a), "backlog", T0)
+    search_state.enqueue(conn, Unit("movie", b), "new_episode", T1)
+    search_state.enqueue(conn, Unit("movie", c), "new_episode", T2)
+    assert [_claimed_title(conn, T3) for _ in range(4)] == [b, c, a, None]
+
+
+def test_asking_again_keeps_one_waiting_search_and_a_press_lifts_it(conn, movies):
+    unit = Unit("movie", movies[0])
+    first = search_state.enqueue(conn, unit, "backlog", T0)
+    assert search_state.enqueue(conn, unit, "press", T1, requested_by=None) == first
+    assert search_state.enqueue(conn, unit, "cutoff", T2) == first
+    job = conn.execute("SELECT reason, priority FROM engine_search_jobs").fetchall()
+    assert [tuple(j) for j in job] == [("press", search_state.PRIORITIES["press"])]
+
+
+def test_a_search_queued_before_an_eviction_is_closed_and_never_runs(conn, movies, show):
+    search_state.enqueue(conn, Unit("movie", movies[0]), "press", T0)
+    search_state.enqueue(conn, Unit("tv", show, 1), "press", T0)
+    search_state.enqueue(conn, Unit("movie", movies[1]), "backlog", T1)
+    wanted.mark_evicted(conn, "movie", movies[0], None, T1)
+    wanted.mark_evicted(conn, "series", show, 1, T1)
+
+    assert _claimed_title(conn, T2) == movies[1]
+    closed = conn.execute(
+        "SELECT title_id, started_at, outcome FROM engine_search_jobs WHERE finished_at = ?",
+        (T2,),
+    ).fetchall()
+    assert sorted(tuple(r) for r in closed) == sorted(
+        [(movies[0], None, search_state.EVICTED), (show, None, search_state.EVICTED)]
+    )
+    assert search_state.search_progress(conn, Unit("movie", movies[0])) == (
+        search_state.SearchProgress()
+    )
+
+
+def test_a_search_for_what_is_no_longer_wanted_is_closed(conn, movies, show):
+    conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (movies[0],))
+    conn.execute(
+        "UPDATE engine_episodes SET monitored = 0 WHERE series_id = ? AND season_number = 2",
+        (show,),
+    )
+    conn.commit()
+    search_state.enqueue(conn, Unit("movie", movies[0]), "press", T0)
+    search_state.enqueue(conn, Unit("tv", show, 2), "press", T0)
+    search_state.enqueue(conn, Unit("tv", show, 1), "backlog", T1)
+    assert _claimed_title(conn, T2) == show
+    outcomes = conn.execute("SELECT outcome FROM engine_search_jobs WHERE outcome IS NOT NULL")
+    assert [r[0] for r in outcomes] == [search_state.NOT_WANTED] * 2
+
+
+def _ran(conn, unit, created, started):
+    job = search_state.enqueue(conn, unit, "backlog", created)
+    conn.execute("UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (started, job))
+    conn.commit()
+
+
+def _at(text):
+    return datetime.fromisoformat(text).astimezone(UTC)
+
+
+def test_progress_counts_the_searches_of_a_season_and_of_its_whole_show(conn, show):
+    season = Unit("tv", show, 1)
+    _ran(conn, season, T0, T0)
+    _ran(conn, Unit("tv", show, None), T1, T1)
+    _ran(conn, Unit("tv", show, 2), T2, T2)
+    search_state.enqueue(conn, season, "backlog", T3)
+    assert search_state.search_progress(conn, season) == search_state.SearchProgress(
+        searching_since=_at(T0), searches=2, last_searched_at=_at(T1)
+    )
+
+
+def test_progress_starts_again_after_a_grab_or_a_reset(conn, movies):
+    unit = Unit("movie", movies[0])
+    _ran(conn, unit, T0, T0)
+    state.begin_grab(
+        conn,
+        tracking_id="track-1",
+        kind="movie",
+        title_id=movies[0],
+        release_title="Example.Film.2020.1080p.WEB-DL-GRP",
+        origin="backlog",
+        now=T1,
+        movie_id=movies[0],
+    )
+    _ran(conn, unit, T2, T2)
+    assert search_state.search_progress(conn, unit).searches == 1
+    state.reset_attempts(conn, "movie", movies[0], T3)
+    assert search_state.search_progress(conn, unit) == search_state.SearchProgress()

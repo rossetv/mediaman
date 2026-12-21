@@ -1,0 +1,188 @@
+"""What is searched for and when: the wanted lists, the timing after an airing, the backoff and
+the capped cutoff sweep."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.planner import DueSearch, next_search_at
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import store, wanted
+
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+MINUTE = timedelta(minutes=1)
+
+
+def _iso(when):
+    return when.isoformat()
+
+
+def _profile(conn, kind, cutoff):
+    cur = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES (?, ?, 'SDTV', ?, 'Remux-2160p')",
+        (f"Example {kind} {cutoff}", kind, cutoff),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def _movie(conn, n, *, quality=None, **fields):
+    mid = store.add_movie(conn, tmdb_id=700 + n, title=f"Example Film {n}", now=_iso(NOW), **fields)
+    if quality is not None:
+        store.add_movie_file(conn, mid, f"film-{n}.mkv", _iso(NOW), quality_name=quality)
+    return mid
+
+
+def _units(items):
+    return {i.unit: i.slots for i in items}
+
+
+def test_the_lists_hold_aired_missing_episodes_and_files_below_cutoff_only(conn):
+    profile = _profile(conn, "tv", "WEBDL-1080p")
+    sid = store.add_series(
+        conn, tmdb_id=800, title="Example Show", now=_iso(NOW), profile_id=profile
+    )
+    aired, soon = _iso(NOW - timedelta(days=2)), _iso(NOW + timedelta(days=2))
+    store.refresh_episodes(
+        conn,
+        sid,
+        [
+            {"tmdb_episode_id": 80 + n, "season_number": s, "episode_number": e, "air_date_utc": a}
+            for n, (s, e, a) in enumerate(
+                [(1, 1, aired), (1, 2, soon), (1, 3, None), (1, 4, aired), (2, 1, aired),
+                 (3, 1, aired), (3, 2, aired), (4, 1, aired), (5, 1, aired)]
+            )
+        ],
+        _iso(NOW),
+    )  # fmt: skip
+    ep = {
+        (r["season_number"], r["episode_number"]): r["id"] for r in store.list_episodes(conn, sid)
+    }
+    for place, quality in (((2, 1), "HDTV-720p"), ((3, 1), "HDTV-720p"), ((1, 4), "Bluray-1080p")):
+        store.add_episode_file(conn, ep[place], f"{place}.mkv", _iso(NOW), quality_name=quality)
+    wanted.mark_evicted(conn, "series", sid, 4, _iso(NOW))
+    state.begin_grab(
+        conn, tracking_id="track-5", kind="tv", title_id=sid, release_title="Example.Show.S05E01",
+        origin="backlog", now=_iso(NOW), episode_ids=[ep[5, 1]],
+    )  # fmt: skip
+    downloading = _movie(conn, 1)
+    state.begin_grab(
+        conn, tracking_id="track-6", kind="movie", title_id=downloading,
+        release_title="Example.Film.1.2020", origin="backlog", now=_iso(NOW), movie_id=downloading,
+    )  # fmt: skip
+
+    lists = planner.wanted_lists(conn, NOW)
+
+    assert _units(lists.missing) == {
+        Unit("tv", sid, 1): (ep[1, 1],),
+        Unit("tv", sid, 3): (ep[3, 2],),
+    }
+    assert _units(lists.cutoff_unmet) == {Unit("tv", sid, 2): (ep[2, 1],)}
+    assert lists.missing[0].last_aired == NOW - timedelta(days=2)
+
+
+def test_a_cutoff_override_moves_a_movie_on_or_off_the_cutoff_unmet_list(conn):
+    profile = _profile(conn, "movie", "Bluray-1080p")
+    plain = _movie(conn, 1, quality="WEBDL-1080p", profile_id=profile)
+    lowered = _movie(
+        conn, 2, quality="WEBDL-1080p", profile_id=profile,
+        profile_overrides=json.dumps({"cutoff_quality": "WEBDL-1080p"}),
+    )  # fmt: skip
+    lists = planner.wanted_lists(conn, NOW)
+    assert _units(lists.cutoff_unmet) == {Unit("movie", plain): (plain,)}
+    assert lowered not in {i.unit.title_id for i in lists.missing}
+
+
+def test_a_new_episode_is_searched_at_its_steps_after_airing_then_with_backoff():
+    aired = NOW
+    seen, last, searches = [], None, 0
+    for _ in range(7):
+        due = next_search_at(aired, last_aired=aired, last_searched_at=last, searches=searches)
+        seen.append(round((due - aired) / MINUTE))
+        last, searches = due, searches + 1
+    assert seen == [15, 30, 60, 120, 240, 240 + 32, 240 + 32 + 64]
+
+
+@pytest.mark.parametrize(("searches", "wait"), [(1, 2), (2, 4), (3, 8), (20, 24 * 60)])
+def test_the_backoff_doubles_from_two_minutes_up_to_a_day(searches, wait):
+    last = NOW - timedelta(days=30)
+    assert next_search_at(NOW, last_searched_at=last, searches=searches) == last + wait * MINUTE
+
+
+def test_a_unit_never_searched_is_due_now_and_one_that_gave_up_weekly():
+    assert next_search_at(NOW) == NOW
+    gave_up, last = NOW - timedelta(days=3), NOW - timedelta(days=1)
+    assert next_search_at(NOW, gave_up_at=gave_up, last_searched_at=last, searches=9) == (
+        last + timedelta(days=7)
+    )
+    assert next_search_at(NOW, pressed=True, gave_up_at=gave_up) == NOW
+
+
+def test_a_failure_record_holds_the_unit_back_until_its_time():
+    later = NOW + timedelta(hours=3)
+    assert next_search_at(NOW, not_before=later) == later
+
+
+def _episode(conn, tmdb, aired_ago):
+    sid = store.add_series(conn, tmdb_id=tmdb, title=f"Example Show {tmdb}", now=_iso(NOW))
+    store.refresh_episodes(
+        conn,
+        sid,
+        [{"tmdb_episode_id": tmdb, "season_number": 1, "episode_number": 1,
+          "air_date_utc": _iso(NOW - aired_ago)}],
+        _iso(NOW),
+    )  # fmt: skip
+    return Unit("tv", sid, 1)
+
+
+def test_due_searches_wait_for_the_first_step_after_airing_and_skip_queued_units(conn):
+    just_aired = _episode(conn, 801, timedelta(minutes=10))
+    new = _episode(conn, 802, timedelta(minutes=20))
+    old = _episode(conn, 803, timedelta(days=400))
+    queued = Unit("movie", _movie(conn, 1))
+    search_state.enqueue(conn, queued, "backlog", _iso(NOW - MINUTE))
+
+    assert planner.due_searches(conn, NOW) == [
+        DueSearch(new, "new_episode"),
+        DueSearch(old, "backlog"),
+    ]
+    assert DueSearch(just_aired, "new_episode") in planner.due_searches(conn, NOW + 5 * MINUTE)
+
+
+def test_the_cutoff_sweep_takes_twelve_an_hour_oldest_first_and_none_searched_today(conn):
+    profile = _profile(conn, "movie", "Bluray-1080p")
+    movies = [_movie(conn, n, quality="HDTV-720p", profile_id=profile) for n in range(13)]
+    for movie, ago in ((movies[0], timedelta(minutes=30)), (movies[1], timedelta(days=2)),
+                       (movies[2], timedelta(days=3))):  # fmt: skip
+        job = search_state.enqueue(conn, Unit("movie", movie), "cutoff", _iso(NOW - ago))
+        conn.execute(
+            "UPDATE engine_search_jobs SET started_at = created_at, finished_at = created_at"
+            " WHERE id = ?",
+            (job,),
+        )
+        conn.commit()
+
+    picked = [d.unit.title_id for d in planner.due_searches(conn, NOW)]
+
+    assert picked == [*movies[3:], movies[2]]
+    assert {d.reason for d in planner.due_searches(conn, NOW)} == {"cutoff"}
+
+
+def test_a_cutoff_unmet_unit_is_swept_again_only_a_day_after_its_last_search(conn):
+    profile = _profile(conn, "movie", "Bluray-1080p")
+    unit = Unit("movie", _movie(conn, 1, quality="HDTV-720p", profile_id=profile))
+    job = search_state.enqueue(conn, unit, "cutoff", _iso(NOW - timedelta(hours=2)))
+    conn.execute(
+        "UPDATE engine_search_jobs SET started_at = created_at, finished_at = created_at"
+        " WHERE id = ?",
+        (job,),
+    )
+    conn.commit()
+    assert planner.due_searches(conn, NOW) == []
+    assert planner.due_searches(conn, NOW + timedelta(hours=23)) == [DueSearch(unit, "cutoff")]
