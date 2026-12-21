@@ -1,0 +1,177 @@
+"""Fetch a release's NZB from its indexer, or from the same post on another indexer.
+
+A download link carries the indexer's api key, so nothing here logs a link or puts one in
+a message: only the indexer's name and the link's host.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Protocol, cast, runtime_checkable
+from urllib.parse import urlsplit
+
+from mediaman.domain.engine.api import EngineUnavailable, ReleaseGone
+from mediaman.domain.engine.decide.types import Candidate
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabError,
+    NewznabIndexerError,
+    NewznabNotNzbError,
+    NewznabRateLimitedError,
+    NewznabRedirectRefusedError,
+)
+from mediaman.domain.engine.indexers.search import IndexerSlot
+from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.platform.http.client import SafeHTTPRateLimited
+
+logger = logging.getLogger(__name__)
+
+#: Seconds between two fetches from one host.
+FETCH_INTERVAL_S = 2.0
+#: No other copy of a release is tried once this long has gone on fetching it.
+FETCH_BUDGET_S = 4.0
+#: An indexer whose link redirects off its own domain is held back this long: its other links
+#: most likely do the same, and a shorter hold is cleared by its next good search.
+REDIRECT_HOLD = timedelta(hours=1)
+#: Answers that say the indexer no longer has the release; 300 is Newznab's "no such item".
+_GONE_CODES = frozenset({300, 404, 410})
+
+
+@runtime_checkable
+class NzbSource(Protocol):
+    def fetch_nzb(self, url: str) -> bytes: ...
+
+
+class HostPacer:
+    """At most one fetch per host every *interval* seconds, across threads."""
+
+    def __init__(
+        self,
+        interval: float = FETCH_INTERVAL_S,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._interval = interval
+        self._clock = clock
+        self._sleep = sleep
+        self._next: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def wait(self, host: str) -> None:
+        """Return when *host* may be fetched from; the turn is taken as it is given."""
+        with self._lock:
+            now = self._clock()
+            turn = max(now, self._next.get(host, now))
+            self._next[host] = turn + self._interval
+        if turn > now:
+            self._sleep(turn - now)
+
+
+@dataclass(frozen=True)
+class Fetched:
+    #: The copy that was fetched: the release itself or one of its fallbacks.
+    candidate: Candidate
+    nzb: bytes = field(repr=False)
+
+
+def fetch_first(
+    candidate: Candidate,
+    indexers: Mapping[int, IndexerSlot],
+    status: IndexerStatusService,
+    pacer: HostPacer,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> Fetched:
+    """The NZB of *candidate*, else of the first of its fallbacks that serves one.
+
+    The indexer that serves it has the grab counted against its daily limit. Raises
+    ``ReleaseGone`` when every indexer said the release is gone or is no longer
+    configured, and ``EngineUnavailable`` when any could not be asked or did not answer,
+    or ``FETCH_BUDGET_S`` ran out before the copies left were tried.
+    """
+    gone: list[str] = []
+    unavailable: list[str] = []
+    ends = clock() + FETCH_BUDGET_S
+    for n, copy in enumerate((candidate, *candidate.fallbacks)):
+        if n and clock() >= ends:
+            unavailable.append(f"no time left to try {len(candidate.fallbacks) + 1 - n} more")
+            break
+        slot = _slot(copy, indexers)
+        if slot is None:
+            gone.append(f"indexer {copy.indexer_id} is not configured")
+            continue
+        if _blocked(slot, status):
+            unavailable.append(f"{slot.name} is backing off or over its daily grab limit")
+            continue
+        host = _host(copy.item.link)
+        pacer.wait(host)
+        try:
+            nzb = cast(NzbSource, slot.client).fetch_nzb(copy.item.link)
+        except (NewznabError, SafeHTTPRateLimited) as exc:
+            is_gone, why = _failure(exc, slot, status)
+            (gone if is_gone else unavailable).append(f"{slot.name}: {why}")
+            logger.info("no NZB of %s from %s (%s): %s", copy.name, slot.name, host, why)
+            continue
+        status.record_success(slot.id)
+        status.record_grab(slot.id)
+        logger.info("fetched the NZB of %s from %s (%s)", copy.name, slot.name, host)
+        return Fetched(copy, nzb)
+    if unavailable:
+        raise EngineUnavailable("; ".join(unavailable + gone))
+    raise ReleaseGone("; ".join(gone))
+
+
+def blocked_everywhere(
+    candidate: Candidate, indexers: Mapping[int, IndexerSlot], status: IndexerStatusService
+) -> bool:
+    """Whether every configured indexer that offers *candidate* is backing off or over its
+    daily grab limit, so a fetch now cannot succeed."""
+    slots = [s for c in (candidate, *candidate.fallbacks) if (s := _slot(c, indexers))]
+    return bool(slots) and all(_blocked(s, status) for s in slots)
+
+
+def _slot(copy: Candidate, indexers: Mapping[int, IndexerSlot]) -> IndexerSlot | None:
+    slot = indexers.get(copy.indexer_id)
+    if slot is None or not slot.enabled or not isinstance(slot.client, NzbSource):
+        return None
+    return slot
+
+
+def _blocked(slot: IndexerSlot, status: IndexerStatusService) -> bool:
+    return status.is_blocked(slot.id, grab_limit=slot.daily_grab_limit)
+
+
+def _failure(
+    exc: NewznabError | SafeHTTPRateLimited, slot: IndexerSlot, status: IndexerStatusService
+) -> tuple[bool, str]:
+    """Whether the failure says the release is gone, and why, in words that hold no link."""
+    if isinstance(exc, NewznabRedirectRefusedError):
+        why = f"redirected to {exc.host or 'no host'}, outside its own domain"
+        status.record_failure(slot.id, f"NZB fetch {why}", minimum_backoff=REDIRECT_HOLD)
+        return False, why
+    if isinstance(exc, SafeHTTPRateLimited):
+        status.record_rate_limited(slot.id, exc.retry_after)
+        return False, "rate limited"
+    if isinstance(exc, NewznabRateLimitedError):
+        status.record_rate_limited(slot.id, None)
+        return False, "request limit reached"
+    if isinstance(exc, NewznabNotNzbError):
+        return True, "it did not serve an NZB"
+    if isinstance(exc, NewznabIndexerError) and exc.code in _GONE_CODES:
+        return True, f"the release is gone ({exc.code})"
+    code = exc.code if isinstance(exc, NewznabIndexerError) else None
+    why = f"failed ({type(exc).__name__}" + (f" {code})" if code is not None else ")")
+    status.record_failure(slot.id, f"NZB fetch {why}")
+    return False, why
+
+
+def _host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""

@@ -1,0 +1,138 @@
+"""Which release to take: twins merged into one, the rest put in order, and the set that covers
+the most wanted episodes.
+
+Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
+DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
+Order, first difference wins: quality, revision, language (Dolby Vision breaks a tie), episode
+count (a season pack outranks any other release, then a standard show prefers fewer episodes and
+an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
+then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
+Deliberate differences: torrent comparisons are gone, and one post that several indexers carry
+is merged first, so it is one candidate with the others as fallbacks.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import replace
+from datetime import datetime
+from math import log10
+
+from mediaman.domain.engine.decide.types import Candidate, TitleContext
+
+#: Twins differ in size by at most this share of the larger, and in posting time by at most this.
+TWIN_SIZE_TOLERANCE = 0.001
+TWIN_WINDOW_SECONDS = 120
+_SIZE_STEP = 200 * 1024 * 1024
+_NOT_ALNUM = re.compile(r"[^a-z0-9]+")
+
+
+def rank(candidates: Iterable[Candidate], ctx: TitleContext, *, now: datetime) -> list[Candidate]:
+    """Best first, one candidate per post. ``now`` is a timezone-aware time, for the age."""
+    merged = merge_twins(candidates)
+    numbers = {e.id: (e.season, e.number) for e in ctx.episodes}
+    return sorted(merged, key=lambda c: _key(c, ctx, numbers, now))
+
+
+def merge_twins(candidates: Iterable[Candidate]) -> list[Candidate]:
+    """One candidate per post: the same name once normalised, a size within 0.1% and a posting
+    time within 2 minutes. The one on the best indexer leads and the others follow it as
+    fallbacks. A release with no posting time is nobody's twin."""
+    groups: list[list[Candidate]] = []
+    for candidate in candidates:
+        for group in groups:
+            if _twins(group[0], candidate):
+                group.append(candidate)
+                break
+        else:
+            groups.append([candidate])
+    return [_merge(group) for group in groups]
+
+
+def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
+    """The candidates to grab for ``ctx``, taken from ``ranked`` (best first).
+
+    A movie takes the best one. For a show, ``ranked`` is walked in order (a season pack is
+    ahead of the singles it holds only when the ranking puts it there); a candidate is taken
+    when it holds a wanted episode and shares no episode at all with one already taken.
+    """
+    ordered = list(ranked)
+    if ctx.unit.kind == "movie":
+        return ordered[:1]
+    taken: list[Candidate] = []
+    covered: set[int] = set()
+    for candidate in ordered:
+        held = set(candidate.episode_ids)
+        if held & covered or not held & ctx.wanted:
+            continue
+        taken.append(candidate)
+        covered |= held
+    return taken
+
+
+def _twins(a: Candidate, b: Candidate) -> bool:
+    if _name_key(a.name) != _name_key(b.name):
+        return False
+    larger = max(a.size_bytes, b.size_bytes)
+    if abs(a.size_bytes - b.size_bytes) > larger * TWIN_SIZE_TOLERANCE:
+        return False
+    when_a, when_b = _posted(a), _posted(b)
+    if when_a is None or when_b is None:
+        return False
+    return abs((when_a - when_b).total_seconds()) <= TWIN_WINDOW_SECONDS
+
+
+def _merge(group: list[Candidate]) -> Candidate:
+    ordered = sorted(group, key=lambda c: (c.indexer_priority, c.indexer_id, c.guid))
+    lead, rest = ordered[0], ordered[1:]
+    fallbacks: dict[tuple[int, str], Candidate] = {}
+    for other in (*lead.fallbacks, *(x for c in rest for x in (c, *c.fallbacks))):
+        if (other.indexer_id, other.guid) != (lead.indexer_id, lead.guid):
+            fallbacks.setdefault((other.indexer_id, other.guid), replace(other, fallbacks=()))
+    return replace(lead, fallbacks=tuple(fallbacks.values()))
+
+
+def _key(
+    c: Candidate, ctx: TitleContext, numbers: dict[int, tuple[int, int]], now: datetime
+) -> tuple[int | float | tuple[int, int], ...]:
+    quality = ctx.merged.rank(c.quality)
+    score = ctx.merged.ranking_score(list(c.languages), c.dolby_vision, ctx.original_language)
+    lowest = min((numbers.get(i, (0, 0)) for i in c.episode_ids), default=(0, 0))
+    count = len(c.episode_ids)
+    return (
+        -(quality if quality is not None else -1),
+        -c.revision.real,
+        -c.revision.version,
+        -score,
+        not c.season_pack,
+        -count if ctx.series_type == "anime" else count,
+        lowest,
+        c.indexer_priority,
+        _age_bucket(c, now),
+        -(round(c.size_bytes / _SIZE_STEP) * _SIZE_STEP // max(1, count)),
+    )
+
+
+def _age_bucket(c: Candidate, now: datetime) -> float:
+    """Smaller is newer: Sonarr's usenet age buckets, negated."""
+    posted = _posted(c)
+    if posted is None:
+        return float("inf")  # an unknown age is the oldest
+    age = now - posted
+    hours = age.total_seconds() / 3600
+    if hours < 1:
+        return -1000
+    if hours <= 24:
+        return -100
+    if age.days <= 7:
+        return -10
+    return round(log10(age.days))  # whole days, rounded to even like Sonarr's Math.Round
+
+
+def _posted(c: Candidate) -> datetime | None:
+    return datetime.fromisoformat(c.published_at) if c.published_at else None
+
+
+def _name_key(name: str) -> str:
+    return _NOT_ALNUM.sub("", name.lower())

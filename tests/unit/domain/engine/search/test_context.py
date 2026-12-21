@@ -1,0 +1,156 @@
+"""What the store knows of a title, read as the context its releases are judged in."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.api import TitleKey, UnknownTitle
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.search.context import (
+    NoProfile,
+    aired_ids,
+    holds_unaired,
+    load_context,
+    unit_for,
+)
+
+NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+ISO = NOW.isoformat()
+
+
+def _profile(conn, kind="tv", name="Example HD", cutoff="WEBDL-1080p"):
+    cur = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES (?, ?, 'HDTV-720p', ?, 'Bluray-1080p')",
+        (name, kind, cutoff),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def _library(conn, profile_id, library="7", kind="tv"):
+    conn.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id) VALUES (?, ?, ?)",
+        (library, kind, profile_id),
+    )
+    conn.commit()
+
+
+def _show(conn, **fields):
+    sid = store.add_series(conn, tmdb_id=901, title="Example Show", now=ISO, tvdb_id=4242, **fields)
+    aired, later = (NOW - timedelta(days=3)).isoformat(), (NOW + timedelta(days=9)).isoformat()
+    places = [(1, 1, aired), (1, 2, aired), (1, 3, later), (2, 1, aired), (2, 2, aired)]
+    store.refresh_episodes(
+        conn,
+        sid,
+        [
+            {"tmdb_episode_id": 90 + n, "season_number": s, "episode_number": e, "air_date_utc": a}
+            for n, (s, e, a) in enumerate(places)
+        ],
+        ISO,
+    )
+    ids = {
+        (r["season_number"], r["episode_number"]): r["id"] for r in store.list_episodes(conn, sid)
+    }
+    return sid, ids
+
+
+def test_a_show_reads_as_wanted_evicted_filed_and_downloading_episodes(conn):
+    profile = _profile(conn)
+    sid, ep = _show(conn, profile_id=profile)
+    store.add_episode_file(conn, ep[1, 2], "s01e02.mkv", ISO, quality_name="HDTV-720p")
+    store.add_alias(conn, "series", sid, "Example Show Alt", "tmdb")
+    store.add_alias(conn, "series", sid, "Example Show Part Two", "tmdb", season_number=2)
+    wanted.mark_evicted(conn, "series", sid, 2, ISO)
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (ep[1, 3],))
+    conn.commit()
+    state.begin_grab(
+        conn, tracking_id="track-1", kind="tv", title_id=sid, release_title="Example.Show.S01E01",
+        origin="backlog", now=ISO, episode_ids=[ep[1, 1]],
+    )  # fmt: skip
+
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+
+    assert ctx.names == ("Example Show",)
+    assert ctx.aliases == ("Example Show Alt",)
+    assert ctx.tvdb_id == 4242
+    assert ctx.wanted == {ep[1, 1], ep[1, 2]}
+    assert ctx.evicted == {ep[2, 1], ep[2, 2]}
+    assert ctx.active == {ep[1, 1]}
+    assert ctx.standings[ep[1, 2]].quality == q.HDTV_720P
+    assert set(ctx.standings) == {ep[1, 2]}
+    assert {e.id for e in ctx.episodes if not e.aired} == {ep[1, 3]}
+
+
+def test_an_episode_airing_later_today_is_not_aired_though_a_season_pack_may_hold_it(conn):
+    sid, ep = _show(conn, profile_id=_profile(conn))
+    soon = (NOW + timedelta(hours=12)).isoformat()
+    conn.execute("UPDATE engine_episodes SET air_date_utc = ? WHERE id = ?", (soon, ep[1, 3]))
+    conn.commit()
+
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+
+    assert all(e.aired for e in ctx.episodes)
+    assert aired_ids(conn, Unit("tv", sid, 1), NOW) == set(ep.values()) - {ep[1, 3]}
+
+
+def test_the_library_profile_is_the_base_and_the_titles_own_with_overrides_the_merged(conn):
+    _library(conn, _profile(conn))
+    own = _profile(conn, name="Example Own", cutoff="Bluray-1080p")
+    sid, _ = _show(
+        conn,
+        plex_library_id="7",
+        profile_id=own,
+        profile_overrides=json.dumps({"refused_terms": ["cam"]}),
+    )
+
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+
+    assert (ctx.profile.cutoff, ctx.profile.refused_terms) == (q.WEBDL_1080P, ())
+    assert (ctx.merged.cutoff, ctx.merged.refused_terms) == (q.BLURAY_1080P, ("cam",))
+
+
+def test_a_title_with_no_profile_cannot_be_judged(conn):
+    sid, _ = _show(conn)
+
+    with pytest.raises(NoProfile):
+        load_context(conn, Unit("tv", sid, 1), NOW)
+
+
+def test_a_movie_with_a_file_and_an_eviction_reads_as_evicted_and_unwanted(conn):
+    mid = store.add_movie(
+        conn, tmdb_id=77, title="Example Film", now=ISO, profile_id=_profile(conn, "movie")
+    )
+    store.add_movie_file(conn, mid, "film.mkv", ISO, quality_name="Bluray-1080p")
+    wanted.mark_evicted(conn, "movie", mid, None, ISO)
+
+    ctx = load_context(conn, Unit("movie", mid), NOW)
+
+    assert (ctx.wanted, ctx.evicted) == (frozenset(), {mid})
+
+
+def test_a_title_is_found_by_its_tmdb_id_and_an_unknown_season_is_refused(conn):
+    sid, _ = _show(conn, profile_id=_profile(conn))
+
+    assert unit_for(conn, TitleKey("tv", 901), 2) == Unit("tv", sid, 2)
+    with pytest.raises(ValueError):
+        unit_for(conn, TitleKey("tv", 901), 5)
+    with pytest.raises(UnknownTitle):
+        unit_for(conn, TitleKey("tv", 902))
+
+
+def test_only_an_episode_release_holding_an_unaired_episode_is_unaired():
+    ep = SimpleNamespace(season_pack=False, episode_ids=(1, 2))
+    pack = SimpleNamespace(season_pack=True, episode_ids=(1, 2))
+    tv, movie = Unit("tv", 1, 1), Unit("movie", 1)
+    assert holds_unaired(tv, ep, frozenset({1}))
+    assert not holds_unaired(tv, ep, frozenset({1, 2}))
+    assert not holds_unaired(tv, pack, frozenset())
+    assert not holds_unaired(movie, SimpleNamespace(season_pack=False, episode_ids=()), frozenset())

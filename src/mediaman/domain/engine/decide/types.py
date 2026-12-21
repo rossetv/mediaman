@@ -1,0 +1,170 @@
+"""What deciding on a release works with: the unit searched for, a release on offer for one
+title, what is known of that title, and the verdict on the release.
+
+A movie has one slot, its title id; a show has one per episode, the episode's id. ``wanted``,
+``evicted``, ``standings`` and ``active`` are all keyed by slot.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from mediaman.domain.engine.api import Kind, Rejection
+from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.release.parsed import ParsedRelease
+from mediaman.domain.engine.release.profile import QualityProfile
+from mediaman.domain.engine.release.quality import Quality, Revision
+from mediaman.domain.engine.release.series_type import SeriesType
+from mediaman.domain.engine.release.upgrade import Standing
+
+
+@dataclass(frozen=True)
+class Unit:
+    """What one search is for: a movie, or one season of a show (``season`` None for a movie,
+    and for a whole show)."""
+
+    kind: Kind
+    #: The engine's own row id of the series or movie.
+    title_id: int
+    season: int | None = None
+
+
+@dataclass(frozen=True)
+class Episode:
+    id: int
+    season: int
+    number: int
+    absolute: int | None = None
+    scene_season: int | None = None
+    scene_number: int | None = None
+    scene_absolute: int | None = None
+    #: Aired, or airs within a day: a season pack is taken only once all of it has.
+    aired: bool = True
+
+
+@dataclass(frozen=True)
+class TitleContext:
+    """What is known of the title a release is judged for."""
+
+    unit: Unit
+    #: The title's names, its original one too; matched after normalising.
+    names: tuple[str, ...]
+    #: The library's profile, without the title's overrides: a refusal it makes too is a
+    #: PROFILE one, a refusal only ``merged`` makes is an OVERRIDE one.
+    profile: QualityProfile
+    #: The profile the title uses: its own choice of profile, with its overrides laid over.
+    merged: QualityProfile
+    #: Other names for the whole title. An alias bound to one season does not belong here:
+    #: it would let a release under that name pass as any season.
+    aliases: tuple[str, ...] = ()
+    year: int | None = None
+    tmdb_id: int | None = None
+    tvdb_id: int | None = None
+    imdb_id: str | None = None
+    series_type: SeriesType = "standard"
+    original_language: str | None = None
+    #: Minutes of one episode, or of the movie; None when not known, which skips the size check.
+    runtime_minutes: int | None = None
+    #: Every episode of a show; empty for a movie.
+    episodes: tuple[Episode, ...] = ()
+    #: Slots wanted in the library, with a file or not.
+    wanted: frozenset[int] = frozenset()
+    #: Slots evicted: never wanted again until a person asks.
+    evicted: frozenset[int] = frozenset()
+    #: The file each slot has, scored with ``merged.language_score``; a slot with no file is
+    #: absent.
+    standings: Mapping[int, Standing] = field(default_factory=dict)
+    #: Slots an active grab already covers.
+    active: frozenset[int] = frozenset()
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A release on offer, read for one title. Not hashable (the item and the parse hold a
+    dict and a list): key it by ``(indexer_id, guid)``."""
+
+    item: NewznabItem
+    indexer_priority: int
+    parsed: ParsedRelease
+    #: The episodes it holds, by id, in order; empty for a movie.
+    episode_ids: tuple[int, ...] = ()
+    #: When the indexer says it was posted, ISO 8601 in UTC; None when it does not say.
+    published_at: str | None = None
+    #: The same post on other indexers, best first, to fetch when this one fails.
+    fallbacks: tuple[Candidate, ...] = field(default=(), repr=False)
+
+    @property
+    def name(self) -> str:
+        return self.item.title
+
+    @property
+    def guid(self) -> str:
+        return self.item.guid
+
+    @property
+    def indexer_id(self) -> int:
+        return self.item.indexer_id
+
+    @property
+    def size_bytes(self) -> int:
+        return self.item.size or 0
+
+    @property
+    def quality(self) -> Quality:
+        return self.parsed.quality
+
+    @property
+    def revision(self) -> Revision:
+        return self.parsed.revision
+
+    @property
+    def languages(self) -> tuple[str, ...]:
+        return tuple(self.parsed.languages)
+
+    @property
+    def dolby_vision(self) -> bool:
+        return self.parsed.dolby_vision
+
+    @property
+    def season_pack(self) -> bool:
+        return self.parsed.series is not None and self.parsed.series.is_full_season
+
+
+class Reason(StrEnum):
+    """Why a release is refused, finer than the contract's kinds."""
+
+    #: The quality profile (``kind`` PROFILE) or the title's overrides (OVERRIDE) refuse it.
+    PROFILE = "profile"
+    UNPARSED = "unparsed"
+    WRONG_TITLE = "wrong_title"
+    NO_EPISODE = "no_episode"
+    WRONG_SEASON = "wrong_season"
+    SAMPLE = "sample"
+    MULTI_SEASON = "multi_season"
+    NOT_AIRED = "not_aired"
+    EVICTED = "evicted"
+    NOT_WANTED = "not_wanted"
+    QUEUED = "queued"
+    #: The only one about the file already there (``kind`` EXISTING_FILE).
+    NOT_AN_UPGRADE = "not_an_upgrade"
+    BLOCKLISTED = "blocklisted"
+    NO_SPACE = "no_space"
+
+
+@dataclass(frozen=True)
+class Refusal(Rejection):
+    """A contract ``Rejection`` that also says which rule refused."""
+
+    reason: Reason
+
+
+@dataclass(frozen=True)
+class Verdict:
+    candidate: Candidate
+    rejections: tuple[Refusal, ...] = ()
+
+    @property
+    def accepted(self) -> bool:
+        return not self.rejections
