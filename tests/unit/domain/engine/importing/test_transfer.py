@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 
 import pytest
 
@@ -237,3 +238,21 @@ def test_a_folder_given_as_source_is_not_a_file(paths, tmp_path):
     _src, dest = paths
     outcome = transfer(str(tmp_path / "incoming"), str(dest))
     assert isinstance(outcome, Failed) and outcome.failure is Failure.NOT_A_FILE
+
+
+@pytest.mark.parametrize("disks", ["one disk", "two disks"])
+def test_a_folder_that_cannot_be_synced_does_not_fail_a_placed_file(paths, monkeypatch, disks):
+    src, dest = paths
+    data = src.read_bytes()
+    real_fsync = os.fsync
+
+    def folder_sync_fails(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EIO, "Input/output error")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", folder_sync_fails)
+    if disks == "two disks":
+        monkeypatch.setattr(os, "rename", _cross_device)
+    assert isinstance(transfer(str(src), str(dest)), Placed)
+    assert dest.read_bytes() == data

@@ -6,6 +6,7 @@ Nothing runs until start() is called.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import queue
@@ -98,10 +99,12 @@ class DiskQueues:
             self._workers.clear()
             for key, _ in workers:
                 jobs = self._queues[key]
-                while not jobs.empty():
-                    job = jobs.get_nowait()
-                    if job is not None:
-                        job.result.cancel()
+                # The worker takes jobs without this lock, so the queue can empty under us.
+                with contextlib.suppress(queue.Empty):
+                    while True:
+                        job = jobs.get_nowait()
+                        if job is not None:
+                            job.result.cancel()
                 jobs.put(None)
         for _, worker in workers:
             worker.join()

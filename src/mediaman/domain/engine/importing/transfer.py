@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import logging
 import os
 import stat
 import sys
@@ -32,6 +33,8 @@ _CHUNK = 8 << 20
 _SAMPLE = 4 << 20
 
 Progress = Callable[[int, int], None]
+
+logger = logging.getLogger(__name__)
 
 
 class Failure(StrEnum):
@@ -149,15 +152,17 @@ def _copy(src: str, source: os.stat_result, dest: str, progress: Progress | None
         try:
             try:
                 # mkstemp makes the file private; a renamed file would keep the source's mode.
-                os.fchmod(fd, source.st_mode & 0o777)
+                # A mount without modes refuses this, and its files are readable anyway.
+                with contextlib.suppress(OSError):
+                    os.fchmod(fd, source.st_mode & 0o777)
                 _copy_bytes(reader.fileno(), fd, source.st_size, progress)
                 os.fsync(fd)
                 if sys.platform == "linux":
                     # So the check below reads the copy back from the disk, not from memory.
-                    os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                    with contextlib.suppress(OSError):
+                        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
             finally:
                 os.close(fd)
-            _sync_folder(folder)
             now = os.stat(src)
             if (now.st_size, now.st_mtime_ns) != (source.st_size, source.st_mtime_ns):
                 return Failed(Failure.VERIFY_FAILED, "the source changed during the copy")
@@ -200,12 +205,14 @@ def _ends_hash(path: str, size: int) -> bytes:
 
 
 def _sync_folder(folder: str) -> None:
-    fd = os.open(folder, os.O_RDONLY)
+    """Sync the folder's entries once the file has its name. The file is in place by
+    then, so a folder that cannot be synced (some network and FUSE mounts) is logged,
+    not a failure."""
     try:
-        os.fsync(fd)
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     except OSError as exc:
-        # Some network and FUSE mounts cannot sync a folder; the file itself is synced.
-        if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
-            raise
-    finally:
-        os.close(fd)
+        logger.warning("could not sync folder %s: %s", folder, exc)
