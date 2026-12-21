@@ -3,13 +3,18 @@
 A series' numbering_source says whose numbers it keeps:
 
 - ``tmdb``: TMDB's own order. ``tmdb_group:<id>``: the TMDB episode group an admin
-  picked; the caller passes that group's order as the TMDB series. Both are
-  cross-checked against TVmaze, regular seasons only (season 0 is not comparable).
+  picked, passed in as the TMDB client reads it; each of its groups is a season, in
+  the group's order, and a group of specials only is season 0. Both are cross-checked
+  against TVmaze, regular seasons only (season 0 is not comparable).
 - ``frozen``: the numbering copied at migration. No source renumbers a stored episode;
-  a source episode is tied to a stored one by tvdb episode id, else by air date and
-  title, and one that matches none is handed back, never added.
+  a source episode is tied to a stored one by tvdb episode id, else tmdb episode id,
+  else air date and title. One that matches none is added only when it plainly follows
+  the stored episodes (see _follows); any other is handed back, never added.
 
-A disputed episode's item carries ``disputed: True``. refresh_episodes flags it for
+Two sources dispute an episode when one has nothing at its number, when their air
+dates are more than a day apart, or when its title is one the other source gives a
+different episode (two episodes swapped on one day). A disputed episode's item carries
+``disputed: True``. refresh_episodes flags it for
 review, and the wanted list skips a flagged episode, so nothing is grabbed for it until
 a person accepts its numbering or a later refresh finds the sources agree.
 
@@ -28,19 +33,23 @@ from datetime import date
 from typing import Any
 
 from mediaman.domain.engine.library.store import normalise_alias
-from mediaman.domain.engine.metadata.types import Dispute, EpisodeInfo, SeriesInfo
+from mediaman.domain.engine.metadata.tmdb import EpisodeGroup
+from mediaman.domain.engine.metadata.types import Dispute, EpisodeInfo, SeasonInfo, SeriesInfo
 
 _GROUP_SOURCE = re.compile(r"tmdb_group:[A-Za-z0-9]+")
 # TMDB keeps the original network's local date, TVmaze a UTC time: a day apart is one airing.
 _AIR_DATE_SLACK_DAYS = 1
+# A title that says nothing about which episode it is, compared after normalise_alias.
+_PLACEHOLDER_TITLE = re.compile(r"(episode|ep|chapter)?\d*|tba|tbd|untitled")
 
 Place = tuple[int, int]
 
 
 @dataclass(frozen=True, slots=True)
 class RefreshPlan:
-    """episodes is what refresh_episodes takes; unmatched holds a frozen series' source
-    episodes that no stored episode could be tied to."""
+    """episodes is what refresh_episodes takes. unmatched holds the source episodes left
+    out: a frozen series' ones that could be neither tied to a stored episode nor added,
+    and the regular episodes an admin-picked group does not place."""
 
     episodes: tuple[dict[str, Any], ...]
     disputes: tuple[Dispute, ...]
@@ -58,24 +67,31 @@ def plan_refresh(
     numbering_source: str,
     *,
     series_type: str = "standard",
-    tvmaze: SeriesInfo | None = None,
+    group: EpisodeGroup | None = None,
+    tvmaze: Sequence[SeasonInfo] | None = None,
     xem: Sequence[EpisodeInfo] = (),
-    absolute_group: SeriesInfo | None = None,
+    absolute_group: EpisodeGroup | None = None,
     stored: Iterable[sqlite3.Row | Mapping[str, Any]] = (),
 ) -> RefreshPlan:
     """Number *tmdb*'s episodes as *numbering_source* says.
 
-    absolute_group is TMDB's absolute episode group, if the series has one; stored is
-    the series' current episode rows, used only for a frozen series. Absolute numbers
-    are given to anime only, from the most trusted source that has one: XEM, then
-    TMDB's absolute group, then a running count when TVmaze agrees with the whole
-    season structure. An episode with neither a tmdb nor a tvdb id cannot be matched
-    on a later refresh and is left out.
+    group is the episode group a ``tmdb_group:<id>`` source names, and is needed then;
+    tvmaze is TVmaze's seasons. absolute_group is TMDB's absolute episode group, if the
+    series has one; stored is the series' current episode rows, used only for a frozen
+    series. Absolute numbers are given to anime only, from the most trusted source that
+    has one: XEM, then TMDB's absolute group, then a running count when TVmaze agrees
+    with the whole season structure. An episode with neither a tmdb nor a tvdb id cannot
+    be matched on a later refresh and is left out.
     """
     check_numbering_source(numbering_source)
     if numbering_source == "frozen":
         return _plan_frozen(tmdb, stored)
-    episodes = _episodes(tmdb)
+    episodes = _episodes(tmdb.seasons)
+    unplaced: list[EpisodeInfo] = []
+    if numbering_source != "tmdb":
+        if group is None or numbering_source != f"tmdb_group:{group.id}":
+            raise ValueError(f"{numbering_source} needs that episode group's order")
+        episodes, unplaced = _in_group_order(episodes, group)
     disputes = cross_check(episodes, tvmaze) if tvmaze is not None else []
     disputed = {(d.season_number, d.episode_number) for d in disputes}
 
@@ -111,17 +127,21 @@ def plan_refresh(
                 "scene_absolute": mapped.scene_absolute,
             }
         items.append(item)
-    return RefreshPlan(episodes=tuple(items), disputes=tuple(disputes))
+    return RefreshPlan(episodes=tuple(items), disputes=tuple(disputes), unmatched=tuple(unplaced))
 
 
-def cross_check(episodes: Sequence[EpisodeInfo], tvmaze: SeriesInfo) -> list[Dispute]:
+def cross_check(episodes: Sequence[EpisodeInfo], tvmaze: Sequence[SeasonInfo]) -> list[Dispute]:
     """Where TVmaze numbers a regular season differently from *episodes* (TMDB's).
 
-    An episode is disputed when the other source has nothing at its number, or both
-    give an air date and the dates are more than a day apart.
+    An episode is disputed when the other source has nothing at its number, both give
+    an air date and the dates are more than a day apart, or the two titles differ and
+    one of them is the other source's title for a different episode. Titles that only
+    differ (a translation, a reworded name) dispute nothing.
     """
     ours = {_place(e): e for e in episodes if e.season_number > 0}
     theirs = {_place(e): e for e in _episodes(tvmaze) if e.season_number > 0}
+    our_titles = _places_by_title(ours)
+    their_titles = _places_by_title(theirs)
     disputes = []
     for place, ep in sorted(ours.items()):
         other = theirs.get(place)
@@ -138,6 +158,15 @@ def cross_check(episodes: Sequence[EpisodeInfo], tvmaze: SeriesInfo) -> list[Dis
                     tvmaze=_describe(other),
                 )
             )
+        elif _titles_clash(place, _title(ep), _title(other), our_titles, their_titles):
+            disputes.append(
+                Dispute(
+                    *place,
+                    reason="the sources give this number another episode's title",
+                    tmdb=_describe(ep),
+                    tvmaze=_describe(other),
+                )
+            )
     for place in sorted(theirs.keys() - ours.keys()):
         disputes.append(
             Dispute(
@@ -147,10 +176,85 @@ def cross_check(episodes: Sequence[EpisodeInfo], tvmaze: SeriesInfo) -> list[Dis
     return disputes
 
 
+def _title(ep: EpisodeInfo) -> str | None:
+    name = normalise_alias(ep.title or "")
+    return None if _PLACEHOLDER_TITLE.fullmatch(name) else name
+
+
+def _places_by_title(episodes: Mapping[Place, EpisodeInfo]) -> dict[str, set[Place]]:
+    found: dict[str, set[Place]] = {}
+    for place, ep in episodes.items():
+        title = _title(ep)
+        if title is not None:
+            found.setdefault(title, set()).add(place)
+    return found
+
+
+def _titles_clash(
+    place: Place,
+    ours: str | None,
+    theirs: str | None,
+    our_titles: Mapping[str, set[Place]],
+    their_titles: Mapping[str, set[Place]],
+) -> bool:
+    if ours is None or theirs is None or ours in theirs or theirs in ours:
+        return False
+    return bool(their_titles.get(ours, set()) - {place} or our_titles.get(theirs, set()) - {place})
+
+
+def _in_group_order(
+    episodes: Sequence[EpisodeInfo], group: EpisodeGroup
+) -> tuple[list[EpisodeInfo], list[EpisodeInfo]]:
+    """*episodes* renumbered as *group* orders them, and the regular ones it leaves out.
+
+    Each of the group's groups is a season, numbered from 1 in the group's order, and
+    one that holds only specials is season 0. A special the group leaves out keeps its
+    own number.
+    """
+    by_id = {e.tmdb_episode_id: e for e in episodes if e.tmdb_episode_id is not None}
+    specials = {e.tmdb_episode_id for e in episodes if e.season_number == 0}
+    parts: dict[int, list[int]] = {}
+    for entry in sorted(group.episodes, key=lambda e: (e.group_order, e.episode_order)):
+        ids = parts.setdefault(entry.group_order, [])
+        if entry.tmdb_episode_id not in ids:
+            ids.append(entry.tmdb_episode_id)
+    placed: set[int] = set()
+    numbered: list[EpisodeInfo] = []
+    season = 0
+    special = 0
+    for ids in parts.values():
+        ids = [i for i in ids if i not in placed]
+        if not ids:
+            continue
+        placed.update(ids)
+        only_specials = all(i in specials for i in ids)
+        if not only_specials:
+            season += 1
+        for n, tmdb_id in enumerate(ids, start=1):
+            if only_specials:
+                special += 1
+            known = by_id.get(tmdb_id)
+            numbered.append(
+                EpisodeInfo(
+                    season_number=0 if only_specials else season,
+                    episode_number=special if only_specials else n,
+                    title=known.title if known else None,
+                    air_date_utc=known.air_date_utc if known else None,
+                    tmdb_episode_id=tmdb_id,
+                    tvdb_episode_id=known.tvdb_episode_id if known else None,
+                )
+            )
+    left = [e for e in episodes if e.tmdb_episode_id not in placed]
+    taken = {_place(e) for e in numbered}
+    numbered += [e for e in left if e.season_number == 0 and _place(e) not in taken]
+    unplaced = [e for e in left if e.season_number > 0]
+    return sorted(numbered, key=_place), unplaced
+
+
 def _absolute_numbers(
     episodes: Sequence[EpisodeInfo],
     scene: Mapping[Place, EpisodeInfo],
-    absolute_group: SeriesInfo | None,
+    absolute_group: EpisodeGroup | None,
     trusted: Callable[[Place], bool],
     *,
     running: bool,
@@ -160,8 +264,10 @@ def _absolute_numbers(
     in_group: dict[int, int] = {}
     if absolute_group is not None:
         position = 0
-        for entry in _episodes(absolute_group, keep_order=True):
-            if entry.tmdb_episode_id is None or entry.tmdb_episode_id in specials:
+        for entry in sorted(
+            absolute_group.episodes, key=lambda e: (e.group_order, e.episode_order)
+        ):
+            if entry.tmdb_episode_id in specials or entry.tmdb_episode_id in in_group:
                 continue
             position += 1
             in_group[entry.tmdb_episode_id] = position
@@ -197,23 +303,28 @@ def _plan_frozen(
     tmdb: SeriesInfo, stored: Iterable[sqlite3.Row | Mapping[str, Any]]
 ) -> RefreshPlan:
     rows = list(stored)
-    by_tvdb: dict[int, list[Any]] = {}
+    by_id: dict[tuple[str, int | None], list[Any]] = {}
     by_key: dict[tuple[str, str], list[Any]] = {}
     for row in rows:
-        if row["tvdb_episode_id"] is not None:
-            by_tvdb.setdefault(row["tvdb_episode_id"], []).append(row)
+        for column in ("tvdb_episode_id", "tmdb_episode_id"):
+            if row[column] is not None:
+                by_id.setdefault((column, row[column]), []).append(row)
         key = _key(row["title"], row["air_date_utc"])
         if key is not None:
             by_key.setdefault(key, []).append(row)
     used: set[int] = set()
     items: list[dict[str, Any]] = []
-    episodes = _episodes(tmdb)
+    matched: list[tuple[Place, list[Any]]] = []
     left: list[EpisodeInfo] = []
-    for ep in episodes:
-        found = by_tvdb.get(ep.tvdb_episode_id, []) if ep.tvdb_episode_id is not None else []
+    for ep in _episodes(tmdb.seasons):
+        found = by_id.get(("tvdb_episode_id", ep.tvdb_episode_id), []) or by_id.get(
+            ("tmdb_episode_id", ep.tmdb_episode_id), []
+        )
         if not found:
             left.append(ep)
-        elif not all(r["id"] in used for r in found):
+            continue
+        matched.append((_place(ep), found))
+        if not all(r["id"] in used for r in found):
             # Another part of an episode the stored numbering keeps as one adds nothing.
             items += _frozen_items(ep, [r for r in found if r["id"] not in used], used)
     unmatched: list[EpisodeInfo] = []
@@ -221,10 +332,60 @@ def _plan_frozen(
         key = _key(ep.title, ep.air_date_utc)
         candidates = [r for r in by_key.get(key, []) if r["id"] not in used] if key else []
         if len(candidates) == 1:
+            matched.append((_place(ep), candidates))
             items += _frozen_items(ep, candidates, used)
+        elif _follows(ep, rows, matched) and (ep.tmdb_episode_id or ep.tvdb_episode_id):
+            items.append(
+                {
+                    "season_number": ep.season_number,
+                    "episode_number": ep.episode_number,
+                    "tmdb_episode_id": ep.tmdb_episode_id,
+                    "tvdb_episode_id": ep.tvdb_episode_id,
+                    "title": ep.title,
+                    "air_date_utc": ep.air_date_utc,
+                    "frozen_new": True,
+                }
+            )
         else:
             unmatched.append(ep)
     return RefreshPlan(episodes=tuple(items), disputes=(), unmatched=tuple(unmatched))
+
+
+def _follows(
+    ep: EpisodeInfo, rows: Sequence[Any], matched: Sequence[tuple[Place, Sequence[Any]]]
+) -> bool:
+    """Whether a frozen series can take *ep*, which matches no stored episode, at its number.
+
+    It must come after every stored episode of its season, both in number and in air
+    date (the same day counts: a double bill), or open the season after the last stored
+    regular one and air no earlier than that season's last episode. The season it
+    follows must hold at least one episode the source numbers as stored, and none it
+    numbers differently, or the source's numbers cannot be trusted there.
+    """
+    season = ep.season_number
+    seasons = {r["season_number"] for r in rows}
+    regular = [s for s in seasons if s > 0]
+    if season in seasons:
+        after = season
+    elif season > 0 and regular and season == max(regular) + 1:
+        after = max(regular)
+    else:
+        return False
+    before = [r for r in rows if r["season_number"] == after]
+    days = [d for r in before if (d := (r["air_date_utc"] or "")[:10])]
+    day = (ep.air_date_utc or "")[:10]
+    if not day or not days or day < max(days):
+        return False
+    if season == after and ep.episode_number <= max(r["episode_number"] for r in before):
+        return False
+    involved = [
+        (place, found)
+        for place, found in matched
+        if place[0] == after or any(r["season_number"] == after for r in found)
+    ]
+    return bool(involved) and all(
+        len(found) == 1 and _place_of(found[0]) == place for place, found in involved
+    )
 
 
 def _frozen_items(ep: EpisodeInfo, rows: Sequence[Any], used: set[int]) -> list[dict[str, Any]]:
@@ -247,14 +408,16 @@ def _frozen_items(ep: EpisodeInfo, rows: Sequence[Any], used: set[int]) -> list[
     return items
 
 
-def _episodes(series: SeriesInfo, *, keep_order: bool = False) -> list[EpisodeInfo]:
-    seasons = sorted(series.seasons, key=lambda s: s.season_number)
-    episodes = [e for s in seasons for e in s.episodes]
-    return episodes if keep_order else sorted(episodes, key=_place)
+def _episodes(seasons: Sequence[SeasonInfo]) -> list[EpisodeInfo]:
+    return sorted((e for s in seasons for e in s.episodes), key=_place)
 
 
 def _place(ep: EpisodeInfo) -> Place:
     return ep.season_number, ep.episode_number
+
+
+def _place_of(row: Any) -> Place:
+    return row["season_number"], row["episode_number"]
 
 
 def _key(title: str | None, air_date: str | None) -> tuple[str, str] | None:

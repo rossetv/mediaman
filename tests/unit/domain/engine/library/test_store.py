@@ -653,3 +653,73 @@ def test_an_episode_a_frozen_source_no_longer_lists_is_put_up_for_review(conn):
                                         "episode_number": 1}], LATER)  # fmt: skip
     assert [r["id"] for r in store.episodes_for_review(conn, sid)] == [unlisted]
     assert kept in _wanted_ids(conn) and unlisted not in _wanted_ids(conn)
+
+
+@pytest.mark.parametrize("with_file", [False, True])
+def test_an_episode_that_becomes_disputed_without_moving_is_flagged(conn, series, with_file):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    if with_file:
+        store.add_episode_file(conn, ep, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, disputed=True)], LATER)
+    assert [r["id"] for r in store.episodes_for_review(conn, series)] == [ep]
+    store.accept_source_numbering(conn, ep)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, disputed=True)], LATER)
+    assert store.episodes_for_review(conn, series) == []
+
+
+def test_a_disputed_episode_of_a_frozen_series_is_flagged_until_a_person_settles_it(conn):
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
+    ep = store.add_episode(conn, sid, 1, 1, tvdb_episode_id=11)
+    item = {"tvdb_episode_id": 11, "season_number": 1, "episode_number": 1, "disputed": True}
+    store.refresh_episodes(conn, sid, [item], LATER)
+    assert ep not in _wanted_ids(conn)
+    store.accept_source_numbering(conn, ep)
+    store.refresh_episodes(conn, sid, [item], LATER)
+    assert ep in _wanted_ids(conn)
+
+
+@pytest.mark.parametrize("listed", [[_ep(100, 3, 3)], [_ep(100, 1, 2)]])
+def test_shared_id_rows_a_person_accepted_are_not_flagged_again(conn, series, listed):
+    a, b = _shared_pair(conn, series)
+    store.refresh_episodes(conn, series, listed, LATER)
+    for row in store.episodes_for_review(conn, series):
+        store.accept_source_numbering(conn, row["id"])
+    store.refresh_episodes(conn, series, listed, LATER)
+    assert store.episodes_for_review(conn, series) == []
+    assert _numbers(conn, a, b) == [(1, 1), (1, 2)]
+
+
+def test_a_filed_episode_a_person_kept_at_its_number_is_not_flagged_again(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 3, 2)], LATER)
+    store.accept_source_numbering(conn, ep)
+    store.refresh_episodes(conn, series, [_ep(100, 3, 2)], LATER)
+    assert store.episodes_for_review(conn, series) == []
+
+
+def test_a_frozen_row_a_person_settled_is_not_flagged_again_by_an_unknown_id_at_its_number(conn):
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
+    ep = store.add_episode(conn, sid, 1, 1, tvdb_episode_id=11)
+    listed = [{"tvdb_episode_id": 11, "season_number": 1, "episode_number": 1}, _ep(900, 1, 1)]
+    store.refresh_episodes(conn, sid, listed, LATER)
+    store.accept_source_numbering(conn, ep)
+    store.refresh_episodes(conn, sid, listed, LATER)
+    assert store.episodes_for_review(conn, sid) == []
+
+
+def test_a_frozen_series_adds_a_new_episode_only_where_no_row_holds_its_number(conn):
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
+    held = store.add_episode(conn, sid, 1, 1, tvdb_episode_id=11)
+    listed = [
+        {"tvdb_episode_id": 11, "season_number": 1, "episode_number": 1},
+        _ep(901, 1, 1, frozen_new=True),
+        _ep(902, 1, 2, frozen_new=True, title="Next One"),
+    ]
+    store.refresh_episodes(conn, sid, listed, LATER)
+    rows = store.list_episodes(conn, sid)
+    assert [(r["episode_number"], r["tmdb_episode_id"]) for r in rows] == [(1, None), (2, 902)]
+    assert rows[1]["id"] in _wanted_ids(conn)
+    assert store.get_episode(conn, held)["numbering_review"] == 1
