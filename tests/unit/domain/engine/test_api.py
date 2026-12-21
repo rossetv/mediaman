@@ -342,7 +342,12 @@ class LiveWorld:
         self._round()
 
     def progress(self, ref, remaining_bytes, *, bytes_per_second=0) -> None:
-        self.client.change(ref, status=JobStatus.DOWNLOADING, remaining_bytes=remaining_bytes)
+        """Two reads of the client ten seconds apart, the job *bytes_per_second* further on."""
+        before = remaining_bytes + bytes_per_second * 10
+        self.client.change(ref, status=JobStatus.DOWNLOADING, remaining_bytes=before)
+        self._round()
+        self.now += timedelta(seconds=10)
+        self.client.change(ref, remaining_bytes=remaining_bytes)
         self._round()
 
     def pause(self, ref) -> None:
@@ -994,8 +999,6 @@ def test_a_queued_download_carries_what_the_downloads_page_shows(world):
 
     [item] = engine.queue()
     assert (item.episode_titles, item.added_at) == (("The Lamp Room", "Low Tide"), NOW)
-    if isinstance(driver, LiveWorld):
-        pytest.xfail("the download client reports no speed for each download")
     assert (item.bytes_per_second, item.seconds_left) == (100, 15)
 
 

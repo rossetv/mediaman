@@ -7,7 +7,8 @@ and in shadow there is no grabber, watcher or import worker to reach. A download
 tracking id; what is still searched for has a ref of its own, which no download call takes.
 
 Live progress comes from the watcher's last read of the download client, never from a call of
-its own, so a page view costs the client nothing.
+its own, so a page view costs the client nothing; a download's speed is how far it got
+between the watcher's last two reads.
 """
 
 from __future__ import annotations
@@ -143,7 +144,9 @@ class LiveEngine:
     def queue(self) -> tuple[QueueItem, ...]:
         conn = self._conn()
         jobs = self._jobs()
-        return (*self._downloads(conn, jobs), *self._searching(conn))
+        watcher = self._parts.watcher
+        speeds = watcher.speeds() if jobs and watcher is not None else {}
+        return (*self._downloads(conn, jobs, speeds), *self._searching(conn))
 
     def events(self, after: int = 0) -> tuple[api.Event, ...]:
         kept_since = self._clock() - EVENTS_KEPT
@@ -298,7 +301,10 @@ class LiveEngine:
         return {j.tracking_id: j for j in jobs if j.tracking_id is not None}
 
     def _downloads(
-        self, conn: sqlite3.Connection, jobs: Mapping[str, DownloadJob]
+        self,
+        conn: sqlite3.Connection,
+        jobs: Mapping[str, DownloadJob],
+        speeds: Mapping[str, int],
     ) -> list[QueueItem]:
         grabs = conn.execute(
             f"SELECT * FROM engine_grabs WHERE state IN ({_marks(_ACTIVE)}) ORDER BY id",
@@ -338,6 +344,7 @@ class LiveEngine:
                     quality=g["quality_name"] or "",
                     size_bytes=size,
                     remaining_bytes=_remaining(g, job),
+                    bytes_per_second=speeds.get(g["tracking_id"], 0),
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
                     attention=(g["last_error"] or "") if g["state"] == "held" else "",

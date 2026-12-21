@@ -1075,6 +1075,27 @@ def test_a_leftover_download_with_files_for_a_person_is_kept(conn, lib, client, 
     assert folder.exists() and client.removed == []
 
 
+def test_each_jobs_speed_comes_from_the_last_two_reads_of_the_queue(conn, client, make):
+    _at(conn, _grab(conn), "downloading")
+    w = make()
+    client.queued = [_job(status=JobStatus.DOWNLOADING, remaining_bytes=50)]
+    w.poll()
+    assert w.speeds() == {}
+
+    w.clock[0] += 10
+    client.queued = [
+        _job(status=JobStatus.DOWNLOADING, remaining_bytes=30),
+        _job("trk-2", status=JobStatus.DOWNLOADING, remaining_bytes=10),
+    ]
+    w.poll()
+    assert w.speeds() == {"trk-1": 2}
+
+    w.clock[0] += 10
+    client.queued = [_job(status=JobStatus.PAUSED, remaining_bytes=30)]
+    w.poll()
+    assert w.speeds() == {}
+
+
 def test_last_read_is_the_latest_queue_with_its_time_and_survives_a_failed_read(conn, client, make):
     gid = _grab(conn)
     _at(conn, gid, "downloading")

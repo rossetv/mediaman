@@ -128,6 +128,8 @@ class Watcher:
         # The last queue the client gave and when it was read: the list as read, not a copy.
         # A failed read leaves the last good one in place, so a reader judges it by its age.
         self._last_queue: tuple[list[DownloadJob], float] | None = None
+        # Each job's bytes a second between the last two good reads, by tracking id.
+        self._speeds: dict[str, int] = {}
         # When the client's history was last read.
         self._history_at: float | None = None
         # When a read of it last failed, so the next waits as long as after a good one.
@@ -202,6 +204,12 @@ class Watcher:
         watched, so the age says how stale it is. The list is shared: do not change it."""
         return self._last_queue
 
+    def speeds(self) -> Mapping[str, int]:
+        """Each job's download speed in bytes a second, by tracking id, from how far it got
+        between the last two good reads of the queue; a job seen once, or not moving, has
+        none. Do not change it."""
+        return self._speeds
+
     def wake(self) -> None:
         """Run the next round now rather than when the wait ends: a grab was just sent."""
         self._wake.set()
@@ -265,7 +273,9 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             return None
-        self._last_queue = (jobs, self._clock())
+        at = self._clock()
+        self._speeds = _speeds(self._last_queue, jobs, at)
+        self._last_queue = (jobs, at)
         queue = _by_tracking(jobs)
         if self._history_due(grabs, queue):
             try:
@@ -683,6 +693,20 @@ def _stand_in(tracking_id: str) -> DownloadJob:
         client_id="", tracking_id=tracking_id, name="", status=JobStatus.COMPLETED,
         category="", total_bytes=0, remaining_bytes=0, in_history=True,
     )  # fmt: skip
+
+
+def _speeds(
+    last: tuple[list[DownloadJob], float] | None, jobs: list[DownloadJob], at: float
+) -> dict[str, int]:
+    if last is None or at <= last[1]:
+        return {}
+    before = {j.tracking_id: j.remaining_bytes for j in last[0] if j.tracking_id is not None}
+    elapsed = at - last[1]
+    return {
+        j.tracking_id: int((before[j.tracking_id] - j.remaining_bytes) / elapsed)
+        for j in jobs
+        if j.tracking_id in before and before[j.tracking_id] > j.remaining_bytes
+    }
 
 
 def _by_tracking(jobs: list[DownloadJob]) -> dict[str, DownloadJob]:
