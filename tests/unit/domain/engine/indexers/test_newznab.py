@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -17,6 +18,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabIndexerError,
     NewznabNotNzbError,
     NewznabRateLimitedError,
+    NewznabRedirectRefusedError,
     NewznabUnsupportedSearchError,
     SearchKind,
 )
@@ -505,3 +507,91 @@ def test_a_search_gives_the_http_call_a_total_read_deadline() -> None:
     c, http = _client(_fix("caps.xml"), _fix("results.xml"))
     c.search(SearchKind.TV, ids={"tvdbid": 1}, timeout=3.0)
     assert [call.kwargs["total_timeout"] for call in http.get.call_args_list] == [3.0] * 2
+
+
+_PUBLIC_BASE = "https://api.indexer.example"
+
+
+def _public_client() -> NewznabClient:
+    return NewznabClient(NewznabConfig(_PUBLIC_BASE, KEY, "Public", 8))
+
+
+@pytest.fixture
+def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every name resolves to one public address, so only the redirect rule can refuse."""
+
+    def resolve(host, port, *args, **kwargs):  # type: ignore[no-untyped-def]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        "https://api.indexer.example/files/a.nzb",
+        "https://dl.indexer.example/files/a.nzb",
+        "https://indexer.example/files/a.nzb",
+        "https://cdn.dl.indexer.example/files/a.nzb",
+    ],
+)
+def test_a_redirect_within_the_indexers_domain_is_followed(
+    monkeypatch: pytest.MonkeyPatch, public_dns: None, final: str
+) -> None:
+    link = f"{_PUBLIC_BASE}/getnzb/a.nzb"
+    hit = _lan_transport(monkeypatch, {link: _wire(status=302, location=final), final: _wire(_NZB)})
+    assert _public_client().fetch_nzb(link) == _NZB
+    assert hit == [link, final]
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        "https://elsewhere.example/a.nzb",
+        "https://evil-indexer.example/a.nzb",
+        "https://indexer.example.attacker.example/a.nzb",
+        "https://example/a.nzb",
+        "https://93.184.216.34/a.nzb",
+    ],
+)
+def test_a_redirect_off_the_indexers_domain_is_refused_and_named(
+    monkeypatch: pytest.MonkeyPatch, public_dns: None, final: str
+) -> None:
+    link = f"{_PUBLIC_BASE}/getnzb/a.nzb&r={KEY}"
+    hit = _lan_transport(monkeypatch, {link: _wire(status=302, location=final), final: _wire(_NZB)})
+    with pytest.raises(NewznabRedirectRefusedError) as e:
+        _public_client().fetch_nzb(link)
+    assert hit == [link]
+    assert e.value.host == final.split("/")[2]
+    assert KEY not in _chain(e.value)
+
+
+@pytest.mark.parametrize(
+    ("base", "final"),
+    [
+        # A country's shared second level is not the indexer's own domain.
+        ("https://nzb.co.uk", "https://other.co.uk/a.nzb"),
+        # An address has no parent domain: only the same address may take the redirect.
+        ("https://93.184.216.34", "https://1.184.216.34/a.nzb"),
+    ],
+)
+def test_a_redirect_to_a_neighbour_under_a_public_suffix_or_address_is_refused(
+    monkeypatch: pytest.MonkeyPatch, public_dns: None, base: str, final: str
+) -> None:
+    link = f"{base}/getnzb/a.nzb"
+    _lan_transport(monkeypatch, {link: _wire(status=302, location=final), final: _wire(_NZB)})
+    client = NewznabClient(NewznabConfig(base, KEY, "Public", 8))
+    with pytest.raises(NewznabRedirectRefusedError):
+        client.fetch_nzb(link)
+
+
+def test_a_followed_redirect_logs_its_host_and_never_the_link(
+    monkeypatch: pytest.MonkeyPatch, public_dns: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    link = f"{_PUBLIC_BASE}/getnzb/a.nzb?apikey={KEY}"
+    final = f"https://dl.indexer.example/a.nzb?r={KEY}"
+    _lan_transport(monkeypatch, {link: _wire(status=302, location=final), final: _wire(_NZB)})
+    with caplog.at_level("DEBUG"):
+        _public_client().fetch_nzb(link)
+    assert "dl.indexer.example" in caplog.text
+    assert KEY not in caplog.text

@@ -1,0 +1,133 @@
+"""Fetching a release's NZB: the pace per host, and what each indexer failure means."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime
+
+import pytest
+
+from mediaman.domain.engine.api import EngineUnavailable, ReleaseGone
+from mediaman.domain.engine.decide.types import Candidate
+from mediaman.domain.engine.grab.nzb_fetch import HostPacer, fetch_first
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabIndexerError,
+    NewznabItem,
+    NewznabNotNzbError,
+    NewznabRedirectRefusedError,
+)
+from mediaman.domain.engine.indexers.search import IndexerSlot
+from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
+from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.platform.http.client import SafeHTTPRateLimited
+
+NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+NZB = b"<nzb></nzb>"
+
+
+class _Source:
+    def __init__(self, *answers: bytes | Exception) -> None:
+        self.answers = list(answers)
+        self.links: list[str] = []
+
+    def fetch_nzb(self, url: str) -> bytes:
+        self.links.append(url)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def _candidate(indexer_id: int, host: str = "a.example.invalid") -> Candidate:
+    name = "Example.Film.2014.1080p.BluRay-GRP"
+    item = NewznabItem(
+        title=name,
+        guid=f"guid-{indexer_id}",
+        link=f"https://{host}/getnzb/{indexer_id}?apikey=k",
+        size=1,
+        pubdate=NOW,
+        indexer_id=indexer_id,
+        categories=(),
+        grabs=None,
+        tvdbid=None,
+        imdbid=None,
+        tmdbid=None,
+        tvmazeid=None,
+        attrs={},
+    )
+    return Candidate(item=item, indexer_priority=25, parsed=parse_release(name, "movie"))
+
+
+def _slots(**sources: _Source) -> dict[int, IndexerSlot]:
+    ids = {"a": 1, "b": 2}
+    return {
+        ids[k]: IndexerSlot(id=ids[k], name=k.upper(), client=s)  # type: ignore[arg-type]
+        for k, s in sources.items()
+    }
+
+
+class _Pacer(HostPacer):
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.slept: list[float] = []
+        super().__init__(clock=lambda: self.now, sleep=self.slept.append)
+
+
+def _status() -> IndexerStatusService:
+    return IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
+
+
+def test_one_host_is_fetched_from_once_every_two_seconds_and_other_hosts_are_not_held() -> None:
+    pacer = _Pacer()
+    pacer.wait("a.example.invalid")
+    pacer.wait("b.example.invalid")
+    pacer.now = 0.5
+    pacer.wait("a.example.invalid")
+    pacer.wait("a.example.invalid")
+    assert pacer.slept == [1.5, 3.5]
+
+
+def test_a_fallback_is_fetched_when_the_first_indexer_says_the_release_is_gone() -> None:
+    first, second = _Source(NewznabIndexerError("gone", 410)), _Source(NZB)
+    release = replace(_candidate(1), fallbacks=(_candidate(2),))
+    fetched = fetch_first(release, _slots(a=first, b=second), _status(), _Pacer())
+    assert (fetched.candidate.indexer_id, fetched.nzb) == (2, NZB)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        NewznabRedirectRefusedError("elsewhere.example.invalid"),
+        NewznabIndexerError("HTTP 502 from the indexer", 502),
+        SafeHTTPRateLimited(429, "", "https://a.example.invalid/getnzb", 60.0),
+    ],
+)
+def test_an_indexer_that_cannot_serve_it_now_is_unavailable_not_gone(failure: Exception) -> None:
+    release = replace(_candidate(1), fallbacks=(_candidate(2),))
+    sources = _slots(a=_Source(failure), b=_Source(NewznabIndexerError("no such item", 300)))
+    with pytest.raises(EngineUnavailable):
+        fetch_first(release, sources, _status(), _Pacer())
+
+
+def test_a_refused_redirect_names_the_host_it_went_to() -> None:
+    sources = _slots(a=_Source(NewznabRedirectRefusedError("elsewhere.example.invalid")))
+    with pytest.raises(EngineUnavailable, match="elsewhere.example.invalid"):
+        fetch_first(_candidate(1), sources, _status(), _Pacer())
+
+
+def test_a_rate_limited_indexer_is_held_back_for_what_it_asked() -> None:
+    status = _status()
+    limited = SafeHTTPRateLimited(429, "", "https://a.example.invalid/getnzb", 600.0)
+    with pytest.raises(EngineUnavailable):
+        fetch_first(_candidate(1), _slots(a=_Source(limited)), status, _Pacer())
+    assert status.is_blocked(1)
+
+
+@pytest.mark.parametrize("code", [300, 404, 410])
+def test_every_indexer_saying_gone_is_release_gone(code: int) -> None:
+    release = replace(_candidate(1), fallbacks=(_candidate(2),))
+    sources = _slots(
+        a=_Source(NewznabIndexerError("x", code)), b=_Source(NewznabNotNzbError("not an NZB"))
+    )
+    with pytest.raises(ReleaseGone):
+        fetch_first(release, sources, _status(), _Pacer())

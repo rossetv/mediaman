@@ -14,6 +14,8 @@ Nothing here logs the api key or puts it in an exception message.
 from __future__ import annotations
 
 import contextlib
+import ipaddress
+import logging
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -29,6 +31,8 @@ from defusedxml import ElementTree as SafeET
 
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 from mediaman.platform.http.client import SafeHTTPRateLimited
+
+logger = logging.getLogger(__name__)
 
 #: Largest NZB read; a very large release is still well under this.
 _NZB_MAX_BYTES = 50 * 1024 * 1024
@@ -65,6 +69,14 @@ class NewznabIndexerError(NewznabError):
 
 class NewznabRateLimitedError(NewznabIndexerError):
     """The indexer said its request limit is reached; it wants to be left alone for a while."""
+
+
+class NewznabRedirectRefusedError(NewznabIndexerError):
+    """The indexer redirected to a host outside its own domain; ``host`` names it."""
+
+    def __init__(self, host: str) -> None:
+        super().__init__(f"a redirect to {host or 'no host'} was refused: not the indexer's domain")
+        self.host = host
 
 
 class NewznabNotNzbError(NewznabError):
@@ -150,13 +162,48 @@ def _origin(url: str) -> tuple[str, int | None]:
     return (parts.hostname or "").lower(), port
 
 
+#: Second levels that countries hand out to everyone (``co.uk``, ``com.au``): a domain
+#: directly under one of them is the narrowest that belongs to a single owner.
+_SHARED_SECOND_LEVELS = frozenset(
+    {"ac", "co", "com", "edu", "go", "gov", "ltd", "mil", "ne", "net", "nom", "or", "org", "plc"}
+)
+
+
+def _redirect_domain(host: str) -> str | None:
+    """The domain anywhere under which a redirect from *host* may go: its parent, or the
+    host itself where the parent is shared by strangers. None for an address or a bare
+    name, which only the same host may receive."""
+    try:
+        ipaddress.ip_address(host)
+        return None
+    except ValueError:
+        pass
+    labels = host.split(".")
+    if len(labels) < 2:
+        return None
+    parent = labels[1:]
+    shared = len(parent) == 2 and len(parent[1]) == 2 and parent[0] in _SHARED_SECOND_LEVELS
+    return host if len(parent) < 2 or shared else ".".join(parent)
+
+
+def _may_redirect_to(target: str, own: str) -> bool:
+    target, own = target.rstrip("."), own.rstrip(".")
+    if not target or not own:
+        return False
+    if target == own:
+        return True
+    domain = _redirect_domain(own)
+    return domain is not None and (target == domain or target.endswith("." + domain))
+
+
 class _IndexerHTTPClient(SafeHTTPClient):
     """Strict egress for a request, except to the indexer's own host and port.
 
     A self-hosted indexer sits on the LAN, so a link it serves on its own host must
     work; a link or redirect to any other host stays under strict egress. The exemption
     holds only for a request that started on the indexer's own host: a redirect from
-    another host to it stays strict.
+    another host to it stays strict. A redirect is followed only to the indexer's own
+    host or a host under its parent domain.
     """
 
     def __init__(self, base_url: str) -> None:
@@ -168,12 +215,21 @@ class _IndexerHTTPClient(SafeHTTPClient):
         self._chain.own = (
             bool(self._own[0]) and _origin(self._resolve_url(path_or_url)) == self._own
         )
+        self._chain.hops = 0
         try:
             return super()._request(method, path_or_url, **kwargs)
         finally:
             self._chain.own = False
 
     def _send(self, method: str, url: str, **kwargs: Any) -> requests.Response:
+        hop = getattr(self._chain, "hops", 0)
+        self._chain.hops = hop + 1
+        if hop:
+            host = _origin(url)[0]
+            if not _may_redirect_to(host, self._own[0]):
+                raise NewznabRedirectRefusedError(host)
+            # The link carries the api key: only the host is logged.
+            logger.info("indexer redirects to %s", host)
         if kwargs.get("strict_egress") and self._chain.own and _origin(url) == self._own:
             kwargs["strict_egress"] = False
         return super()._send(method, url, **kwargs)
@@ -415,6 +471,7 @@ __all__ = [
     "NewznabItem",
     "NewznabNotNzbError",
     "NewznabRateLimitedError",
+    "NewznabRedirectRefusedError",
     "NewznabUnsupportedSearchError",
     "SearchKind",
 ]
