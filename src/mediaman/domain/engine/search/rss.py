@@ -384,6 +384,7 @@ class RssLoop:
         # Posts shift down the feed while it is paged, so one can come twice.
         items: dict[str, NewznabItem] = {}
         reached = failed = False
+        offset = 0
         for page in range(MAX_PAGES):
             if not self._status.begin_query(
                 slot.id, query_limit=query_limit, grab_limit=slot.daily_grab_limit
@@ -393,19 +394,19 @@ class RssLoop:
                     return None
                 break
             try:
-                got = cast(_Feed, slot.client).rss(
-                    FEED_CATEGORIES, limit=PAGE_SIZE, offset=page * PAGE_SIZE
-                )
+                got = cast(_Feed, slot.client).rss(FEED_CATEGORIES, limit=PAGE_SIZE, offset=offset)
             except Exception as exc:
                 self._failed(slot, exc)
                 if page == 0:
                     return None
                 failed = True
                 break
+            # Some indexers give fewer posts a page than asked: only an empty page ends the feed.
+            offset += len(got)
             for item in got:
                 if item.guid:
                     items.setdefault(item.guid, item)
-            if cursor is None or len(got) < PAGE_SIZE or any(cursor.covers(i) for i in got):
+            if cursor is None or not got or any(cursor.covers(i) for i in got):
                 reached = True
                 break
         if not failed:
@@ -484,6 +485,11 @@ class RssLoop:
                 ctx = load_context(conn, unit, now)
             except (NoProfile, UnknownTitle, ValueError) as exc:
                 logger.info("RSS: %s %s is skipped: %s", unit.kind, unit.title_id, exc)
+                continue
+            except Exception as exc:
+                logger.warning(
+                    "RSS: %s %s could not be read: %s", unit.kind, unit.title_id, type(exc).__name__
+                )
                 continue
             extra = tuple(dict.fromkeys(a for *_, a in members if a and a not in ctx.aliases))
             ctx = replace(ctx, aliases=ctx.aliases + extra)

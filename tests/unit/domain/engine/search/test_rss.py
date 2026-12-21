@@ -50,16 +50,18 @@ def _item(name, indexer_id, *, guid=None, ago=timedelta(minutes=30), categories=
 class _Indexer:
     """A feed that answers with its items, or fails."""
 
-    def __init__(self, *items: NewznabItem, fails: bool = False) -> None:
+    def __init__(self, *items: NewznabItem, fails: bool = False, most: int | None = None) -> None:
         self.items = list(items)
         self.fails = fails
+        #: The most posts it gives a page, whatever it is asked for.
+        self.most = most
         self.asked: list[tuple[list[int] | None, int, int]] = []
 
     def rss(self, categories=None, *, limit=100, offset=0):
         self.asked.append((categories, limit, offset))
         if self.fails:
             raise NewznabIndexerError("the indexer is down")
-        return self.items[offset : offset + limit]
+        return self.items[offset : offset + min(limit, self.most or limit)]
 
     def fetch_nzb(self, url: str) -> bytes:
         return NZB
@@ -371,6 +373,20 @@ def test_posts_past_the_first_page_are_read_back_to_the_cursor(world, small_page
     assert world.jobs() == []
 
 
+def test_a_feed_that_gives_fewer_posts_a_page_than_asked_is_still_read_back_to_the_cursor(
+    world, small_pages
+):
+    feed = _Indexer(_old_post(), most=3)
+    slots = world.indexers(feed)
+    loop = world.loop(slots)
+    loop.poll()
+    feed.items = [*_filler(feed.id, 3), _item(E01, feed.id, ago=timedelta(hours=3)), *feed.items]
+
+    assert loop.poll() == 1
+
+    assert world.jobs() == []
+
+
 def test_the_first_read_of_a_feed_takes_one_page(world, small_pages):
     feed = _Indexer(*_filler(0, rss.PAGE_SIZE * 2))
     world.loop(world.indexers(feed)).poll()
@@ -444,7 +460,7 @@ def test_the_cursor_is_kept_per_indexer_in_the_engine_meta(world):
     )
 
 
-@pytest.mark.parametrize("breaks", ["matching", "judging", "grabbing"])
+@pytest.mark.parametrize("breaks", ["matching", "loading", "judging", "grabbing"])
 def test_a_post_that_fails_unexpectedly_leaves_the_others_grabbed_and_the_cursor_saved(
     world, monkeypatch, breaks
 ):
@@ -452,9 +468,17 @@ def test_a_post_that_fails_unexpectedly_leaves_the_others_grabbed_and_the_cursor
         if name == FILM:
             raise RuntimeError("unexpected")
 
-    real_parse, real_build = rss.parse_release, rss.build_candidate
+    real_parse, real_build, real_load = rss.parse_release, rss.build_candidate, rss.load_context
     if breaks == "matching":
         monkeypatch.setattr(rss, "parse_release", lambda n, k: boom(n) or real_parse(n, k))
+    if breaks == "loading":
+
+        def load(conn, unit, now):
+            if unit.kind == "movie":
+                raise RuntimeError("unexpected")
+            return real_load(conn, unit, now)
+
+        monkeypatch.setattr(rss, "load_context", load)
     if breaks == "judging":
         monkeypatch.setattr(
             rss, "build_candidate", lambda i, c, **kw: boom(i.title) or real_build(i, c, **kw)
