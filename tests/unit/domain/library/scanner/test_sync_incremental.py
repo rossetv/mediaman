@@ -396,3 +396,21 @@ def test_a_film_plex_did_not_give_when_asked_is_asked_for_again_next_time(synced
     _sync(conn, plex)
 
     assert conn.execute("SELECT title FROM media_items WHERE id = 'm2'").fetchone()[0] == "Recut"
+
+
+def test_an_episode_plex_replaced_without_dating_it_is_stored_after_the_next_sync(
+    tmp_path, freezer
+):
+    freezer.move_to(T0)
+    conn = init_db(str(tmp_path / "db"))
+    plex = _UndatedPlex(*_library_before())
+    _sync(conn, plex)
+    replaced = _season("A", 2, 3)
+    replaced["episodes"][2] = {**replaced["episodes"][2], "key": "A2e3-again"}
+    plex.seasons = [replaced if s["plex_rating_key"] == "A2" else s for s in plex.seasons]
+    freezer.tick(timedelta(minutes=1))
+
+    _sync(conn, plex)
+
+    stored = conn.execute("SELECT episode_keys FROM media_items WHERE id = 'A2'").fetchone()[0]
+    assert "A2e3-again" in stored

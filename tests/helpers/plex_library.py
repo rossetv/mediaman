@@ -58,10 +58,16 @@ class PlexLibraryReads:
             PlexListedSeason(
                 key=season["plex_rating_key"],
                 show_key=_show_key(season),
-                episode_count=season.get("episode_count") or 0,
                 updated_at=season.get("updated_at"),
             )
             for season in self.get_show_seasons(library_id)
+        ]
+
+    def list_episode_keys(self, library_id: str) -> list[tuple[str, str]]:
+        return [
+            (episode["key"], season["plex_rating_key"])
+            for season in self.get_show_seasons(library_id)
+            for episode in season.get("episodes") or ()
         ]
 
     def _titles(self, library_id: str, shows: bool) -> dict[str, list]:

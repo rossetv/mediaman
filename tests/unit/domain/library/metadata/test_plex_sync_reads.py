@@ -41,20 +41,15 @@ def _paged(elements, asked):
 def test_the_seasons_of_a_library_are_listed_page_by_page_without_the_specials(monkeypatch):
     monkeypatch.setattr(plex_module, "_LISTING_PAGE_SIZE", 2)
     seasons = [
-        f'<Directory ratingKey="{key}" parentRatingKey="9" index="{index}" leafCount="{count}" '
-        f'updatedAt="1777636800"/>'
-        for key, index, count in (("11", 0, 4), ("12", 1, 3), ("13", 2, 0), ("14", 3, 7))
+        f'<Directory ratingKey="{key}" parentRatingKey="9" index="{index}" updatedAt="1777636800"/>'
+        for key, index in (("11", 0), ("12", 1), ("13", 2), ("14", 3))
     ]
     server = MagicMock()
     server.query.side_effect = _paged(lambda _key: seasons, asked := [])
 
     listed = list(_client(server).list_seasons("2"))
 
-    assert [(s.key, s.show_key, s.episode_count) for s in listed] == [
-        ("12", "9", 3),
-        ("13", "9", 0),
-        ("14", "9", 7),
-    ]
+    assert [(s.key, s.show_key) for s in listed] == [("12", "9"), ("13", "9"), ("14", "9")]
     assert listed[0].updated_at == SINCE
     assert len(asked) == 2
 
@@ -137,3 +132,18 @@ def test_a_count_plex_does_not_give_is_an_error():
 
     with pytest.raises(ValueError):
         _client(server).count_movies("1")
+
+
+def test_the_episodes_of_a_library_are_listed_page_by_page_each_with_its_season(monkeypatch):
+    monkeypatch.setattr(plex_module, "_LISTING_PAGE_SIZE", 2)
+    episodes = [
+        f'<Video ratingKey="{key}" parentRatingKey="{season}" grandparentRatingKey="9"/>'
+        for key, season in (("101", "12"), ("102", "12"), ("201", "13"))
+    ]
+    server = MagicMock()
+    server.query.side_effect = _paged(lambda _key: episodes, asked := [])
+
+    listed = list(_client(server).list_episode_keys("2"))
+
+    assert listed == [("101", "12"), ("102", "12"), ("201", "13")]
+    assert "type=4" in asked[0]

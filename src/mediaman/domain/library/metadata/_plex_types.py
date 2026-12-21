@@ -33,7 +33,6 @@ class PlexListedSeason(NamedTuple):
 
     key: str
     show_key: str
-    episode_count: int
     updated_at: datetime | None
 
 

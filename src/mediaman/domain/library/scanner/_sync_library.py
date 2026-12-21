@@ -148,7 +148,7 @@ def read_library(
     stored = {
         row["id"]: row
         for row in conn.execute(
-            "SELECT id, unlisted, episode_count FROM media_items WHERE plex_library_id = ?",
+            "SELECT id, unlisted, episode_keys FROM media_items WHERE plex_library_id = ?",
             (int(library_id),),
         )
     }
@@ -173,8 +173,17 @@ def read_library(
                 season.show_key
                 for season in seasons
                 if season.key in new
-                or (stored[season.key]["episode_count"] or 0) != season.episode_count
                 or (season.updated_at is not None and season.updated_at >= since)
+            }
+            # Plex dates no change when an episode goes, nor lists a season's episode count.
+            episodes: dict[str, set[str]] = {}
+            for key, season_key in plex.list_episode_keys(library_id):
+                if season_key in listed:
+                    episodes.setdefault(season_key, set()).add(key)
+            changed |= {
+                show_of[key]
+                for key in listed - new
+                if episodes.get(key, set()) != _stored_episode_keys(stored[key]["episode_keys"])
             }
         everything = list(dict.fromkeys(s.show_key for s in seasons if s.show_key))
     else:
@@ -221,6 +230,16 @@ def read_library(
         changed |= watched
     read.to_read = [key for key in everything if key in changed]
     return read
+
+
+def _stored_episode_keys(stored: str | None) -> set[str]:
+    try:
+        episodes = json.loads(stored or "[]")
+    except ValueError:
+        return set()
+    if not isinstance(episodes, list):
+        return set()
+    return {str(e.get("key")) for e in episodes if isinstance(e, dict) and e.get("key")}
 
 
 def _watches(item: Mapping[str, object], views: Mapping[str, datetime]) -> list[PlexWatchEntry]:

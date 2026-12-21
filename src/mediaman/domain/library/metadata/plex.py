@@ -462,9 +462,15 @@ class PlexClient:
             yield PlexListedSeason(
                 key=key,
                 show_key=element.get("parentRatingKey") or "",
-                episode_count=int(element.get("leafCount") or 0),
                 updated_at=datetime.fromtimestamp(int(updated), tz=UTC) if updated else None,
             )
+
+    def list_episode_keys(self, library_id: str) -> Iterator[tuple[str, str]]:
+        """Yield the key of each episode of a TV library with the key of its season."""
+        for element in self._listing(library_id, {"type": 4}):
+            key, season = element.get("ratingKey"), element.get("parentRatingKey")
+            if key and season:
+                yield key, season
 
     def changed_keys(self, library_id: str, *, shows: bool, since: datetime) -> set[str]:
         """The keys of the films, or of the shows, of a library added or changed after *since*.
