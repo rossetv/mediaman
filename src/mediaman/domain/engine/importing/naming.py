@@ -3,16 +3,16 @@
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 src/NzbDrone.Core/Organizer/FileNameBuilder.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 
-The names follow the arrs' standard formats:
+The names follow the formats the arrs were set up with here:
 
-* episode ``{Series TitleYear}/Season {season}/{Series Title} - S{season:00}E{episode:00} -
+* episode ``{Series Title}/Season {season}/{Series Title} - S{season:00}E{episode:00} -
   {Episode Title} {Quality Full}``, with a multi-episode file as ``S01E01-E03`` and a season 0 folder
-  called ``Specials``;
-* movie ``{Movie Title} ({Release Year})/{Movie Title} ({Release Year}) {Quality Full}``.
+  called ``Specials``; the year is in no episode name;
+* movie ``{Movie Title} ({Release Year})/{Movie Title} {Release Year}``.
 
 Characters a file system or a share refuses are replaced as the arrs do, a colon as ``-`` or
 `` - ``, and every path component is cut to 255 bytes without splitting a UTF-8 character. The
-part that gives way first is the title, so the quality stays in the name.
+part that gives way first is the title, so an episode's quality stays in its name.
 
 A title that already has a folder (one migrated from Sonarr or Radarr) keeps it: the folder, and
 a season folder already used, are taken as given and only checked to stay inside the root.
@@ -86,12 +86,12 @@ def _fit(head: str, flex: str, tail: str, limit: int) -> str:
     return head + cut(flex, budget).rstrip(" .") + tail
 
 
-def _title_year(title: str, year: int | None) -> tuple[str, str]:
-    """The cleaned title and its `` (year)`` suffix, empty when there is no year or it is shown."""
+def _title_year(title: str, year: int | None) -> tuple[str, int | None]:
+    """The cleaned title and the year to add to it, None when there is none or it is shown."""
     name = clean(title) or "_"
     if year is None or _YEAR_SUFFIX.search(name):
-        return name, ""
-    return name, f" ({year})"
+        return name, None
+    return name, year
 
 
 def _kept(path: str, *, single: bool = False) -> str:
@@ -125,10 +125,15 @@ def _quality_full(quality: Quality, revision: Revision) -> str:
     return quality.name
 
 
-def series_folder(title: str, year: int | None = None) -> str:
-    """The folder a new series gets, ``Title (Year)``."""
-    name, suffix = _title_year(title, year)
-    return _fit("", name, suffix, MAX_COMPONENT_BYTES)
+def series_folder(title: str) -> str:
+    """The folder a new series gets, its title."""
+    return _fit("", clean(title) or "_", "", MAX_COMPONENT_BYTES)
+
+
+def movie_folder(title: str, year: int | None) -> str:
+    """The folder a new movie gets, ``Title (Year)``."""
+    name, shown = _title_year(title, year)
+    return _fit("", name, "" if shown is None else f" ({shown})", MAX_COMPONENT_BYTES)
 
 
 def season_folder_name(season: int) -> str:
@@ -166,19 +171,19 @@ def episode_target(
 ) -> Target:
     """Where a file holding ``episodes`` (one season, in order) goes.
 
+    ``year`` is not used: the formats leave the year out of series and episode names.
     ``folder`` is the series' folder when it already has one, and ``season_folder`` the name its
     season's files already sit in; both are kept as they are.
     """
     if not episodes or len({e.season for e in episodes}) != 1:
         raise ValueError("a file holds the episodes of one season, and at least one")
     ext = _extension(extension)
-    series_dir = _kept(folder) if folder else series_folder(series_title, year)
+    series_dir = _kept(folder) if folder else series_folder(series_title)
     season_dir = _kept(season_folder, single=True) if season_folder else None
     season_dir = season_dir or season_folder_name(episodes[0].season)
 
     title, rename_later = _episode_title([e.title for e in episodes])
-    name, suffix = _title_year(series_title, year)
-    head = f"{name}{suffix} - {_episode_code(episodes)} - "
+    head = f"{clean(series_title) or '_'} - {_episode_code(episodes)} - "
     stem = _fit(head, clean(title) or _TBA, f" {_quality_full(quality, revision)}", _stem_room(ext))
     return Target(series_dir, f"{series_dir}/{season_dir}/{stem}{ext}", rename_later)
 
@@ -192,11 +197,14 @@ def movie_target(
     *,
     folder: str | None = None,
 ) -> Target:
-    """Where a movie's file goes; ``folder`` is its folder when it already has one."""
+    """Where a movie's file goes; ``folder`` is its folder when it already has one.
+
+    ``quality`` and ``revision`` are not used: a movie's file name holds only title and year.
+    """
     ext = _extension(extension)
-    movie_dir = _kept(folder) if folder else series_folder(title, year)
-    name, suffix = _title_year(title, year)
-    stem = _fit("", name, f"{suffix} {_quality_full(quality, revision)}", _stem_room(ext))
+    movie_dir = _kept(folder) if folder else movie_folder(title, year)
+    name, shown = _title_year(title, year)
+    stem = _fit("", name, "" if shown is None else f" {shown}", _stem_room(ext))
     return Target(movie_dir, f"{movie_dir}/{stem}{ext}")
 
 

@@ -7,7 +7,8 @@ left for a person to look at, the folder and the client's history entry are remo
 download only marks its grab failed: retrying and blocklisting are decided elsewhere.
 
 Rounds come every few seconds while a grab is on its way and every half minute or so when
-none is. Nothing runs until start() is called.
+none is; wake() brings the next one at once. An import that keeps failing is handed over
+again after a longer wait each time. Nothing runs until start() is called.
 """
 
 from __future__ import annotations
@@ -41,6 +42,9 @@ IDLE_SECONDS = 45.0
 #: How long a grab may sit in 'sending' before the client's word on it is taken: while the
 #: add call is in flight the sender is about to write the next state itself.
 SENDING_GRACE = 120.0
+#: Wait before a failed import is handed over again, doubled by each further failure, up to a cap.
+RETRY_SECONDS = 5.0
+MAX_RETRY_SECONDS = 600.0
 
 # The grabs a round looks at, and the ones among them the client still has work on.
 _WATCHED = ("sending", "queued", "downloading", "completed", "importing")
@@ -73,7 +77,10 @@ class Watcher:
         self._clock = clock
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
+        # How many imports of a grab have raised in a row, and when it may be handed over next.
+        self._failed: dict[str, tuple[int, float]] = {}
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread: threading.Thread | None = None
 
     def poll(self) -> bool:
@@ -89,7 +96,10 @@ class Watcher:
         busy = 0
         if grabs:
             found = self._read_client()
-            if found is not None:
+            if found is None:
+                # The client's word is missing, not the grabs gone: keep asking quickly.
+                busy = sum(grab["state"] in _BUSY for grab in grabs)
+            else:
                 queue, history = found
                 for grab in grabs:
                     if self._due(grab):
@@ -105,20 +115,26 @@ class Watcher:
         self._thread = threading.Thread(target=self._run, name="download-watcher", daemon=True)
         self._thread.start()
 
+    def wake(self) -> None:
+        """Run the next round now rather than when the wait ends: a grab was just sent."""
+        self._wake.set()
+
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         thread, self._thread = self._thread, None
         if thread is not None:
             thread.join()
 
     def _run(self) -> None:
         while not self._stop.is_set():
+            self._wake.clear()
             active = False
             try:
                 active = self.poll()
             except Exception:
                 logger.exception("download watcher round failed")
-            self._stop.wait(ACTIVE_SECONDS if active else IDLE_SECONDS)
+            self._wake.wait(ACTIVE_SECONDS if active else IDLE_SECONDS)
 
     # --- reading the client ---------------------------------------------------
 
@@ -171,9 +187,15 @@ class Watcher:
         if job.status is not JobStatus.COMPLETED:
             return str(grab["state"])
         after = self._move(conn, grab, "completed", client_job_id=job.client_id)
-        if after in ("completed", "importing") and grab["tracking_id"] not in self._pending:
+        if after in ("completed", "importing") and self._may_import(grab["tracking_id"]):
             return self._import(conn, grab, job, after)
         return after
+
+    def _may_import(self, tracking: str) -> bool:
+        if tracking in self._pending:
+            return False
+        failed = self._failed.get(tracking)
+        return failed is None or self._clock() >= failed[1]
 
     def _import(
         self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob, at: str
@@ -229,14 +251,23 @@ class Watcher:
                 continue
             error = future.exception()
             if error is not None:
-                logger.warning("the import of a download failed: %s", error)
+                count = self._failed.get(tracking, (0, 0.0))[0] + 1
+                wait = min(RETRY_SECONDS * 2 ** (count - 1), MAX_RETRY_SECONDS)
+                self._failed[tracking] = (count, self._clock() + wait)
+                logger.warning(
+                    "the import of a download failed (try %d, next in %.0f s): %s",
+                    count,
+                    wait,
+                    error,
+                )
                 continue
+            self._failed.pop(tracking, None)
             if future.result().folder_removable:
                 self._clean(job)
 
     def _clean(self, job: DownloadJob) -> None:
-        """Remove the job's folder, then its history entry: with the folder gone first, a
-        failure leaves the entry that says where the job was."""
+        """Remove the job's folder, then its history entry, and the entry only once the folder
+        is gone: while it is not, the entry is what says where the job was."""
         client = self._client_for()
         if client is None:
             return
@@ -247,12 +278,14 @@ class Watcher:
             return
         if root is None or job.output_path is None:
             logger.warning("the folder of an imported download was not removed: no category folder")
-        else:
-            folder = cleanup.remove_job_folder(
-                job.output_path, category_root=root, mapper=self._mapper
+            return
+        folder = cleanup.remove_job_folder(job.output_path, category_root=root, mapper=self._mapper)
+        if folder.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+            logger.warning(
+                "the folder of an imported download was kept, and so was its history entry: %s",
+                folder.detail,
             )
-            if folder.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
-                logger.warning("the folder of an imported download was kept: %s", folder.detail)
+            return
         done = cleanup.remove_history(client, job, recorded=True)
         if done.outcome is cleanup.Outcome.FAILED:
             logger.warning("the history entry of an imported download was kept: %s", done.detail)

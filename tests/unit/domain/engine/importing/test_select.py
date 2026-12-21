@@ -211,6 +211,42 @@ def test_the_only_file_is_flagged_when_its_name_says_another_episode():
     assert _summary(selection) == ({}, {"Example.Show.S01E05.mkv": Reason.NOT_IN_GRAB}, {})
 
 
+def test_one_episode_with_several_files_takes_the_largest_whatever_its_name_and_flags_the_rest():
+    selection = select_files(
+        [_file("a8f3k2.mkv", 900), _file("b7d1q9.mkv", 300), _file("Example.Show.S01E04.mkv", 100)],
+        _tv("Example.Show.S01E04.1080p-GRP", _eps((1, 4))),
+        read=_reader({}),
+    )
+    assert _summary(selection) == (
+        {"a8f3k2.mkv": (100,)},
+        {"b7d1q9.mkv": Reason.NOT_MAIN, "Example.Show.S01E04.mkv": Reason.NOT_MAIN},
+        {},
+    )
+
+
+def test_the_largest_file_of_a_one_episode_grab_is_flagged_when_its_name_says_another_episode():
+    selection = select_files(
+        [_file("Example.Show.S01E05.mkv", 900), _file("a8f3k2.mkv", 300)],
+        _tv("Example.Show.S01E04.1080p-GRP", _eps((1, 4))),
+        read=_reader({}),
+    )
+    assert selection.chosen == ()
+    assert _summary(selection)[1] == {
+        "Example.Show.S01E05.mkv": Reason.NOT_IN_GRAB,
+        "a8f3k2.mkv": Reason.NOT_MAIN,
+    }
+
+
+def test_a_file_is_not_taken_for_a_sample_when_the_runtime_is_not_known():
+    selection = select_files(
+        [_file("a8f3k2.mkv")],
+        _tv("Example.Show.S01E04-GRP", _eps((1, 4))),
+        runtime_min=None,
+        read=_reader({"a8f3k2.mkv": SHORT}),
+    )
+    assert _summary(selection) == ({"a8f3k2.mkv": (100,)}, {}, {})
+
+
 def test_a_multi_episode_file_is_filed_as_every_episode_its_name_gives():
     selection = select_files(
         [_file("Example.Show.S01E01E02.mkv")],
@@ -298,6 +334,7 @@ def test_a_file_whose_runtime_cannot_be_read_is_flagged_not_imported():
     selection = select_files(
         [_file("a8f3k2.mkv")],
         _tv("Example.Show.S01E04-GRP", _eps((1, 4))),
+        runtime_min=45,
         read=_reader({"a8f3k2.mkv": None}),
     )
     assert _summary(selection) == ({}, {"a8f3k2.mkv": Reason.UNKNOWN_RUNTIME}, {})
@@ -325,7 +362,7 @@ def test_a_movie_takes_its_largest_file_and_leaves_extras_and_other_files():
 def test_a_movie_whose_largest_file_has_no_runtime_takes_no_smaller_one():
     grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
     files = [_file("main.mkv", 9000), _file("other.mkv", 800)]
-    selection = select_files(files, grab, read=_reader({"main.mkv": None}))
+    selection = select_files(files, grab, runtime_min=110, read=_reader({"main.mkv": None}))
     assert selection.chosen == ()
     assert _summary(selection)[1] == {
         "main.mkv": Reason.UNKNOWN_RUNTIME,

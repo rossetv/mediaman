@@ -288,15 +288,28 @@ def _claim(parsed: ParsedSeries, episodes: Sequence[Episode]) -> tuple[int, ...]
     return options.pop()
 
 
-def _one_file(file: VideoFile, grab: GrabMatch, flagged: list[Left]) -> tuple[Chosen, ...]:
-    """The only file of a one-episode grab holds that episode whatever its name, unless the
-    name says other episodes."""
+def _one_episode(
+    files: Sequence[VideoFile], unknown: set[Path], grab: GrabMatch, flagged: list[Left]
+) -> tuple[Chosen, ...]:
+    """The largest file whose name does not name other episodes holds the grab's one episode,
+    whatever else its name says; the rest are flagged. When the largest file of the job names
+    other episodes and none names this one, the job is for another episode and nothing is taken."""
     episode_id = grab.episodes[0].id
-    claim = _claim(parse_series(Path(file.path.name).stem, grab.series_type), grab.episodes)
-    if claim is None or claim == (episode_id,):
-        return (Chosen(file, episode_ids=(episode_id,)),)
-    flagged.append(Left(file, claim if isinstance(claim, Reason) else Reason.NOT_IN_GRAB))
-    return ()
+    claims = {
+        f.path: _claim(parse_series(Path(f.path.name).stem, grab.series_type), grab.episodes)
+        for f in files
+    }
+    fits = [f for f in files if claims[f.path] in (None, (episode_id,))]
+    named = any(claims[f.path] == (episode_id,) for f in files)
+    for file in files:
+        claim = claims[file.path]
+        if file not in fits:
+            flagged.append(Left(file, claim if isinstance(claim, Reason) else Reason.NOT_IN_GRAB))
+    if not named and max(files, key=lambda f: f.size) not in fits:
+        flagged += [Left(f, Reason.NOT_MAIN) for f in fits]
+        return ()
+    main = _largest(fits, unknown, flagged)
+    return () if main is None else (Chosen(main, episode_ids=(episode_id,)),)
 
 
 def _each_file(
@@ -330,10 +343,11 @@ def _each_file(
     return tuple(chosen)
 
 
-def _main_movie(
-    files: Sequence[VideoFile], unknown: set[Path], grab: GrabMatch, flagged: list[Left]
-) -> tuple[Chosen, ...]:
-    """The largest file, unless its runtime could not be read; the rest are flagged."""
+def _largest(
+    files: Sequence[VideoFile], unknown: set[Path], flagged: list[Left]
+) -> VideoFile | None:
+    """The largest file, flagging the rest; None, with it flagged too, when its runtime could
+    not be read."""
     ordered = sorted(files, key=lambda f: f.size, reverse=True)
     main, rest = ordered[0], ordered[1:]
     for file in rest:
@@ -342,25 +356,25 @@ def _main_movie(
         )
     if main.path in unknown:
         flagged.append(Left(main, Reason.UNKNOWN_RUNTIME))
-        return ()
-    return (Chosen(main, movie_id=grab.movie_id),)
+        return None
+    return main
 
 
 def select_files(
     files: Sequence[VideoFile],
     grab: GrabMatch,
     *,
-    runtime_min: int = 0,
+    runtime_min: int | None = None,
     read: RuntimeReader = read_runtime,
 ) -> Selection:
     """Which of a finished job's *files* to import, and the episodes or movie each holds.
 
-    *runtime_min* is how long one episode, or the movie, runs; 0 when not known. Samples are
-    told by runtime and extras by name. Then:
+    *runtime_min* is how long one episode, or the movie, runs; None or 0 when not known, and
+    then no file is taken for a sample. Samples are told by runtime and extras by name. Then:
 
     - a movie takes its largest file, whatever its name;
-    - the one file left of a one-episode grab holds that episode, whatever its name, unless
-      the name says other episodes;
+    - a one-episode grab takes its largest file that does not name other episodes as that
+      episode, whatever its name, and flags the rest;
     - otherwise each file must name its episodes, and is flagged when it does not, when they
       are not the grab's, or when two files name the same one. A file that names several
       episodes holds them all. A multi-episode release whose one file names no episode is
@@ -392,12 +406,10 @@ def select_files(
     elif not (grab.episodes or grab.movie_id is not None):
         flagged += [Left(file, Reason.NOT_IN_GRAB) for file in kept]
     elif grab.kind == "movie":
-        chosen = _main_movie(kept, unknown, grab, flagged)
-    elif len(kept) == 1 and len(grab.episodes) == 1:
-        if kept[0].path in unknown:
-            flagged.append(Left(kept[0], Reason.UNKNOWN_RUNTIME))
-        else:
-            chosen = _one_file(kept[0], grab, flagged)
+        if (main := _largest(kept, unknown, flagged)) is not None:
+            chosen = (Chosen(main, movie_id=grab.movie_id),)
+    elif len(grab.episodes) == 1:
+        chosen = _one_episode(kept, unknown, grab, flagged)
     else:
         chosen = _each_file(kept, unknown, grab, flagged)
 

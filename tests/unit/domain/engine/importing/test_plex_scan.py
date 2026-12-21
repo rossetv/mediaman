@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
@@ -9,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import plex_scan
 from mediaman.domain.engine.importing.plex_scan import PlexScanner, Section, section_for
 
@@ -218,3 +220,52 @@ def test_nothing_runs_before_start(conn, server, clock):
     PlexScanner(lambda: conn, lambda _c: _Plex(server), clock=clock)
     assert set(threading.enumerate()) == before
     assert server.calls == []
+
+
+def test_a_folder_is_scanned_by_the_path_plex_knows_it_by(conn, server, clock):
+    scanner = PlexScanner(
+        lambda: conn,
+        lambda _c: _Plex(server),
+        to_plex=PathMapper([("/library/tv", "/media/tv")]),
+        clock=clock,
+    )
+    assert scanner.request("/library/tv/Show A/Season 1") is not None
+    clock.now += 5
+    assert scanner.send_due() is True
+    assert server.refreshes() == [("1", "/media/tv/Show A/Season 1")]
+    assert conn.execute("SELECT folder FROM engine_plex_scans").fetchone()[0] == (
+        "/media/tv/Show A/Season 1"
+    )
+
+
+def test_a_folder_no_library_holds_is_logged_as_a_warning(scanner, server, caplog):
+    with caplog.at_level(logging.WARNING, logger=plex_scan.logger.name):
+        assert scanner.request("/library/tv/Show A") is None
+    assert any(
+        r.levelno == logging.WARNING and "/library/tv/Show A" in r.message for r in caplog.records
+    )
+
+
+def _scan_row(conn, state, requested_at, sent_at=None):
+    conn.execute(
+        "INSERT INTO engine_plex_scans (section_id, folder, requested_at, sent_at, state)"
+        " VALUES ('1', '/media/tv/x', ?, ?, ?)",
+        (requested_at, sent_at, state),
+    )
+    conn.commit()
+
+
+def test_scans_sent_or_given_up_on_long_ago_are_deleted_and_the_rest_kept(scanner, conn, clock):
+    day = 86400
+    old = plex_scan._iso(clock.now - (plex_scan.KEEP_DAYS + 1) * day)
+    recent = plex_scan._iso(clock.now - day)
+    _scan_row(conn, "sent", old, old)
+    _scan_row(conn, "failed", old)
+    _scan_row(conn, "sent", recent, recent)
+    _scan_row(conn, "failed", recent)
+    scanner.send_due()
+    assert _states(conn) == ["sent", "failed"]
+    assert [r[0] for r in conn.execute("SELECT requested_at FROM engine_plex_scans")] == [
+        recent,
+        recent,
+    ]

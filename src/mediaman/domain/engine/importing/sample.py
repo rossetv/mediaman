@@ -77,21 +77,24 @@ def minimum_runtime_s(expected_min: int) -> int:
 
 def detect_sample(
     path: Path,
-    expected_min: int,
+    expected_min: int | None,
     *,
     special: bool = False,
     read: RuntimeReader = read_runtime,
 ) -> SampleResult:
     """Whether the file at *path* is a sample of a title that runs *expected_min* minutes.
 
-    A special is never taken for one: specials run any length. An *expected_min* of 0 or
-    less means the runtime is not known.
+    A special is never taken for one: specials run any length. An *expected_min* of None, or
+    of 0 or less, means the runtime is not known: nothing is guessed, and no file is one.
     """
-    if special or path.suffix.lower() in _NO_CHECK:
+    if special or path.suffix.lower() in _NO_CHECK or not expected_min or expected_min < 0:
         return SampleResult.NOT_SAMPLE
     runtime = read(path)
     if runtime is None:
         logger.warning("The runtime of %s could not be read", path)
         return SampleResult.INDETERMINATE
-    minimum = minimum_runtime_s(expected_min if expected_min > 0 else DEFAULT_RUNTIME_MIN)
-    return SampleResult.SAMPLE if runtime < minimum else SampleResult.NOT_SAMPLE
+    return (
+        SampleResult.SAMPLE
+        if runtime < minimum_runtime_s(expected_min)
+        else SampleResult.NOT_SAMPLE
+    )

@@ -24,9 +24,6 @@ def _runs(seconds):
         (22, 301, SampleResult.NOT_SAMPLE),
         (45, 599, SampleResult.SAMPLE),
         (2, 20, SampleResult.NOT_SAMPLE),
-        # A title of unknown length is taken to run 45 minutes.
-        (0, 599, SampleResult.SAMPLE),
-        (0, 0, SampleResult.SAMPLE),
     ],
 )
 def test_a_file_shorter_than_the_titles_floor_is_a_sample(expected_min, runtime_s, result):
@@ -35,6 +32,14 @@ def test_a_file_shorter_than_the_titles_floor_is_a_sample(expected_min, runtime_
 
 def test_a_file_whose_runtime_cannot_be_read_is_neither():
     assert detect_sample(FILE, 45, read=_runs(None)) is SampleResult.INDETERMINATE
+
+
+@pytest.mark.parametrize("unknown", [None, 0])
+def test_no_runtime_is_guessed_for_a_title_whose_runtime_is_not_known(unknown):
+    def read(path):
+        raise AssertionError("the file need not be read")
+
+    assert detect_sample(FILE, unknown, read=read) is SampleResult.NOT_SAMPLE
 
 
 def test_a_special_is_never_a_sample_whatever_it_runs():

@@ -7,6 +7,10 @@ refreshing. Plex is only ever asked to scan a folder inside a library, never the
 For a pack, request the first episode's folder as it lands and the pack's folder at the end:
 the second request is a new scan once the first has been sent.
 
+The folder a request names is a path as mediaman sees it; Plex knows the library by its own
+paths, so a mapper turns one into the other before a section is looked for. Scans already sent,
+or given up on, are deleted after a few days.
+
 Nothing runs until start() is called; send_due() does one round by hand.
 """
 
@@ -26,6 +30,7 @@ import requests as http_requests
 from plexapi.exceptions import PlexApiException
 
 from mediaman.domain.engine import state
+from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.platform.http import SSRFRefused
 
 if TYPE_CHECKING:
@@ -38,6 +43,9 @@ MIN_GAP_SECONDS = 10.0
 TICK_SECONDS = 2.0
 # A scan Plex keeps refusing is given up on, so a dead server is not asked for ever.
 MAX_ATTEMPTS = 5
+#: How long a scan that is sent or given up on is kept.
+KEEP_DAYS = 7
+_PRUNE_EVERY_SECONDS = 3600.0
 
 _PLEX_ERRORS = (PlexApiException, http_requests.RequestException, SSRFRefused, OSError)
 
@@ -91,11 +99,16 @@ class PlexScanner:
         connect: Callable[[], sqlite3.Connection],
         plex_for: PlexFor,
         *,
+        to_plex: PathMapper | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        """*connect* gives the calling thread's connection; *plex_for* the Plex client."""
+        """*connect* gives the calling thread's connection; *plex_for* the Plex client;
+        *to_plex* maps a folder as mediaman sees it to the same folder as Plex does, when the
+        two differ (a folder it does not cover is taken to be the same in both)."""
         self._connect = connect
         self._plex_for = plex_for
+        self._to_plex = to_plex or PathMapper([])
+        self._last_pruned: float | None = None
         self._clock = clock
         self._lock = threading.Lock()
         self._last_sent: float | None = None
@@ -106,7 +119,11 @@ class PlexScanner:
     def request(self, folder: str) -> int | None:
         """Ask for a scan of *folder*; the scan's id, or None when no library holds it or
         Plex cannot be asked. Never raises for Plex being down: the import must not fail on it."""
-        folder = posixpath.normpath(folder)
+        try:
+            folder = posixpath.normpath(self._to_plex.map(posixpath.normpath(folder)))
+        except ValueError:
+            logger.warning("plex scan request not planned: the folder is not a usable path")
+            return None
         conn = self._connect()
         try:
             plex = self._plex_for(conn)
@@ -117,7 +134,11 @@ class PlexScanner:
             logger.warning("plex scan request not planned: %s", type(exc).__name__)
             return None
         if section_id is None:
-            logger.info("plex scan request not planned: no library holds the folder")
+            logger.warning(
+                "plex scan request not planned: no Plex library holds %s; check that the"
+                " library folders are mapped to Plex's",
+                folder,
+            )
             return None
         return state.plan_scan(conn, section_id, folder, _iso(self._clock()))
 
@@ -126,6 +147,7 @@ class PlexScanner:
         section is not refreshing. True when one was sent."""
         with self._lock:
             now = self._clock()
+            self._prune(now)
             if self._last_sent is not None and now - self._last_sent < MIN_GAP_SECONDS:
                 return False
             conn = self._connect()
@@ -158,6 +180,19 @@ class PlexScanner:
                 self._last_sent = now
                 return self._send(conn, plex, scan_id, section_id, folder, now)
             return False
+
+    def _prune(self, now: float) -> None:
+        if self._last_pruned is not None and now - self._last_pruned < _PRUNE_EVERY_SECONDS:
+            return
+        self._last_pruned = now
+        cutoff = _iso(now - KEEP_DAYS * 86400)
+        conn = self._connect()
+        with state.own_transaction(conn):
+            conn.execute(
+                "DELETE FROM engine_plex_scans WHERE state IN ('sent', 'failed')"
+                " AND COALESCE(sent_at, requested_at) < ?",
+                (cutoff,),
+            )
 
     def _send(
         self,

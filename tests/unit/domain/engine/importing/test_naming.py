@@ -10,6 +10,7 @@ from mediaman.domain.engine.importing.naming import (
     clean,
     cut,
     episode_target,
+    movie_folder,
     movie_target,
     series_folder,
 )
@@ -31,10 +32,9 @@ class TestEpisodeNames:
         target = _episode("Harbour Lights", 2015, NamedEpisode(1, 2, "The Tide"))
 
         assert target.relative_path == (
-            "Harbour Lights (2015)/Season 1/"
-            "Harbour Lights (2015) - S01E02 - The Tide WEBDL-1080p.mkv"
+            "Harbour Lights/Season 1/Harbour Lights - S01E02 - The Tide WEBDL-1080p.mkv"
         )
-        assert target.folder == "Harbour Lights (2015)"
+        assert target.folder == "Harbour Lights"
         assert not target.rename_later
 
     def test_a_multi_episode_file_names_the_first_and_last_episode(self):
@@ -77,8 +77,14 @@ class TestEpisodeNames:
 
         assert target.relative_path.endswith("The Tide Bluray-1080p Proper.mkv")
 
-    def test_a_year_already_in_the_title_is_not_added_twice(self):
-        assert series_folder("Harbour Lights (2015)", 2015) == "Harbour Lights (2015)"
+    def test_a_series_and_its_episodes_carry_no_year(self):
+        target = _episode("Harbour Lights", 2015, NamedEpisode(1, 2, "The Tide"))
+
+        assert series_folder("Harbour Lights") == "Harbour Lights"
+        assert "2015" not in target.relative_path
+
+    def test_a_year_already_in_a_movie_title_is_not_added_twice(self):
+        assert movie_folder("Quiet Valley (2019)", 2019) == "Quiet Valley (2019)"
 
 
 class TestRenameLater:
@@ -112,14 +118,14 @@ class TestMigratedPaths:
         )
 
         assert target.folder == "Harbour Lights [old]"
-        assert target.relative_path.startswith("Harbour Lights [old]/S1/Harbour Lights (2015) - ")
+        assert target.relative_path.startswith("Harbour Lights [old]/S1/Harbour Lights - ")
 
     def test_an_existing_movie_folder_is_kept_with_its_own_name(self):
         target = movie_target(
             "Quiet Valley", 2019, WEBDL_1080P, PLAIN, ".mkv", folder="Quiet Valley - 2019"
         )
 
-        assert target.relative_path == ("Quiet Valley - 2019/Quiet Valley (2019) WEBDL-1080p.mkv")
+        assert target.relative_path == ("Quiet Valley - 2019/Quiet Valley 2019.mkv")
 
     @pytest.mark.parametrize("bad", ["../outside", "/abs/path", "a/../b", "a//b", ".", "x\x00y"])
     def test_a_kept_folder_that_leaves_the_root_is_refused(self, bad):
@@ -139,15 +145,15 @@ class TestMigratedPaths:
 
 
 class TestMovieNames:
-    def test_a_movie_follows_the_standard_format(self):
+    def test_a_movie_has_its_year_in_brackets_in_its_folder_only(self):
         target = movie_target("Quiet Valley", 2019, BLURAY_1080P, PLAIN, "mkv")
 
-        assert target.relative_path == ("Quiet Valley (2019)/Quiet Valley (2019) Bluray-1080p.mkv")
+        assert target.relative_path == "Quiet Valley (2019)/Quiet Valley 2019.mkv"
 
     def test_a_movie_without_a_year_has_none_in_its_name(self):
         target = movie_target("Quiet Valley", None, WEBDL_1080P, PLAIN, ".mp4")
 
-        assert target.relative_path == "Quiet Valley/Quiet Valley WEBDL-1080p.mp4"
+        assert target.relative_path == "Quiet Valley/Quiet Valley.mp4"
 
 
 class TestCharacters:
@@ -172,7 +178,7 @@ class TestCharacters:
         assert len(_parts(target.relative_path)) == 3
 
     def test_a_title_of_only_illegal_characters_still_gives_a_name(self):
-        assert series_folder("<>|", None) == "_"
+        assert series_folder("<>|") == "_"
 
 
 class TestByteLimit:
@@ -202,12 +208,12 @@ class TestByteLimit:
         assert name.endswith(" WEBDL-1080p.mkv")
         assert name.startswith("Harbour Lights - S01E01 - xxx")
 
-    def test_a_very_long_movie_title_keeps_its_year_quality_and_extension(self):
+    def test_a_very_long_movie_title_keeps_its_year_and_extension(self):
         target = movie_target("é" * 300, 2019, WEBDL_1080P, PLAIN, ".mkv")
 
         folder, name = _parts(target.relative_path)
         assert len(folder.encode()) <= 255 and folder.endswith(" (2019)")
-        assert len(name.encode()) <= 255 and name.endswith(" (2019) WEBDL-1080p.mkv")
+        assert len(name.encode()) <= 255 and name.endswith(" 2019.mkv")
 
     def test_a_title_that_leaves_no_room_is_cut_whole_to_a_valid_name(self):
         target = _episode("界" * 90, 2015, NamedEpisode(1, 1, "x"))

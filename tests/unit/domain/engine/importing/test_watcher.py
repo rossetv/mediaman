@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 from concurrent.futures import Future
 from datetime import UTC, datetime
@@ -303,7 +304,7 @@ def test_an_import_that_raised_removes_nothing_and_does_not_stop_the_round(
     assert folder.exists() and client.removed == []
 
 
-def test_a_folder_outside_the_category_is_kept_but_the_history_entry_still_goes(
+def test_a_folder_outside_the_category_is_kept_and_so_is_the_history_entry(
     conn, lib, client, imports, make
 ):
     _, folder = lib
@@ -311,7 +312,55 @@ def test_a_folder_outside_the_category_is_kept_but_the_history_entry_still_goes(
     w = _handed_over(conn, client, imports, make)
     _imported(imports)
     w.poll()
-    assert folder.exists() and len(client.removed) == 1
+    assert folder.exists() and client.removed == []
+
+
+def test_a_folder_already_gone_still_loses_its_history_entry(conn, lib, client, imports, make):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    shutil.rmtree(folder)
+    _imported(imports)
+    w.poll()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def _fail_import(imports, w):
+    imports.futures[-1].set_exception(RuntimeError("disk gone"))
+    w.poll()  # reaps it
+
+
+def test_an_import_that_keeps_raising_is_handed_over_again_after_longer_and_longer_waits(
+    conn, client, imports, make, monkeypatch
+):
+    monkeypatch.setattr(watcher, "MAX_RETRY_SECONDS", 12.0)
+    w = _handed_over(conn, client, imports, make)
+    for wait in (5.0, 10.0, 12.0, 12.0):  # the third would be 20 s without the cap
+        _fail_import(imports, w)
+        handed = len(imports.calls)
+        w.clock[0] += wait - 0.5
+        w.poll()
+        assert len(imports.calls) == handed
+        w.clock[0] += 0.5
+        w.poll()
+        assert len(imports.calls) == handed + 1
+
+
+def test_an_import_that_works_after_failing_starts_the_waits_again(conn, client, imports, make):
+    w = _handed_over(conn, client, imports, make)
+    _fail_import(imports, w)
+    w.clock[0] += watcher.RETRY_SECONDS
+    w.poll()  # second hand-over
+    _fail_import(imports, w)
+    w.clock[0] += 2 * watcher.RETRY_SECONDS
+    w.poll()  # third hand-over
+    imports.futures[-1].set_result(ImportResult(Result.HELD, 1))
+    w.poll()  # reaped as worked
+    w.poll()  # handed over again with no wait, as the grab is still open
+    _fail_import(imports, w)
+    handed = len(imports.calls)
+    w.clock[0] += watcher.RETRY_SECONDS
+    w.poll()
+    assert len(imports.calls) == handed + 1
 
 
 # --- cadence and the thread -----------------------------------------------------------
@@ -344,14 +393,24 @@ def test_a_client_that_does_not_answer_changes_nothing_and_is_asked_again_later(
     gid = _grab(conn)
     _at(conn, gid, "queued")
     client.down = True
-    assert make().poll() is False
+    assert make().poll() is True  # still asked quickly: the grab may have finished meanwhile
     assert _state(conn, gid) == "queued"
+
+
+def test_a_client_that_does_not_answer_is_not_asked_quickly_for_a_grab_it_is_done_with(
+    conn, client, make
+):
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    state.set_grab_state(conn, gid, "importing", NOW)
+    client.down = True
+    assert make().poll() is False
 
 
 def test_no_client_set_up_changes_nothing(conn, make):
     gid = _grab(conn)
     _at(conn, gid, "queued")
-    assert make(lambda: None).poll() is False
+    make(lambda: None).poll()
     assert _state(conn, gid) == "queued"
 
 
@@ -368,12 +427,15 @@ class _Stop:
     def wait(self, timeout):
         self.waited.append(timeout)
 
+    def clear(self):
+        pass
+
 
 def test_the_loop_waits_a_few_seconds_when_busy_and_much_longer_when_idle(make, monkeypatch):
     w = make()
     answers = iter([True, True, False, RuntimeError("one bad round"), False])
     monkeypatch.setattr(w, "poll", lambda: _next(answers))
-    w._stop = stop = _Stop(5)
+    w._stop = w._wake = stop = _Stop(5)
     w._run()
     assert stop.waited == [
         watcher.ACTIVE_SECONDS, watcher.ACTIVE_SECONDS, watcher.IDLE_SECONDS,
@@ -399,3 +461,16 @@ def test_nothing_runs_until_start_and_stop_ends_the_thread(make, monkeypatch):
     thread = w._thread
     w.stop()
     assert thread is not None and not thread.is_alive()
+
+
+def test_a_wake_brings_the_next_round_at_once_instead_of_after_the_idle_wait(make, monkeypatch):
+    w = make()
+    rounds = threading.Semaphore(0)
+    monkeypatch.setattr(w, "poll", lambda: rounds.release() or False)  # idle: waits 45 s
+    w.start()
+    try:
+        assert rounds.acquire(timeout=5)
+        w.wake()
+        assert rounds.acquire(timeout=5)
+    finally:
+        w.stop()
