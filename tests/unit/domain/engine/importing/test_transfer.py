@@ -1,0 +1,239 @@
+"""Placing a file: a rename on one disk, a checked copy across disks, and nothing lost."""
+
+from __future__ import annotations
+
+import errno
+import os
+
+import pytest
+
+from mediaman.domain.engine.importing import transfer as tr
+from mediaman.domain.engine.importing.transfer import Failed, Failure, Placed, transfer
+
+_real_rename = os.rename
+_real_link = os.link
+_real_write = os.write
+
+
+@pytest.fixture(autouse=True)
+def _small_blocks(monkeypatch):
+    monkeypatch.setattr(tr, "_CHUNK", 1000)
+    monkeypatch.setattr(tr, "_SAMPLE", 512)
+
+
+@pytest.fixture
+def paths(tmp_path):
+    incoming = tmp_path / "incoming"
+    library = tmp_path / "library" / "Some Show (2020)"
+    incoming.mkdir()
+    library.mkdir(parents=True)
+    src = incoming / "Some.Show.S01E01.mkv"
+    src.write_bytes(os.urandom(5000))
+    os.chmod(src, 0o644)
+    return src, library / "Some Show - S01E01.mkv"
+
+
+def _cross_device(*_args, **_kwargs):
+    raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+
+@pytest.fixture
+def other_disk(monkeypatch):
+    monkeypatch.setattr(os, "rename", _cross_device)
+    monkeypatch.setattr(os, "link", _cross_device)
+
+
+class _Room:
+    def __init__(self, free):
+        self.f_bavail, self.f_frsize = free, 1
+
+
+def _free(monkeypatch, free):
+    monkeypatch.setattr(os, "statvfs", lambda _folder: _Room(free))
+
+
+def _leftovers(folder):
+    return [name for name in os.listdir(folder) if name.startswith(tr.TEMP_PREFIX)]
+
+
+def test_on_one_disk_the_file_is_renamed_and_needs_no_room(paths, monkeypatch):
+    src, dest = paths
+    data = src.read_bytes()
+    _free(monkeypatch, 0)
+    assert transfer(str(src), str(dest)) == Placed("renamed")
+    assert dest.read_bytes() == data and not src.exists()
+
+
+def test_a_different_file_at_the_target_is_never_replaced(paths):
+    src, dest = paths
+    dest.write_bytes(b"an older file")
+    data = src.read_bytes()
+    assert transfer(str(src), str(dest)) == Failed(Failure.TARGET_EXISTS, str(dest))
+    assert dest.read_bytes() == b"an older file" and src.read_bytes() == data
+
+
+def test_a_target_already_holding_this_file_counts_as_placed(paths):
+    src, dest = paths
+    dest.write_bytes(src.read_bytes())
+    assert transfer(str(src), str(dest)) == Placed("already")
+    assert src.exists()
+
+
+def test_across_disks_the_file_is_copied_checked_and_the_source_kept(paths, other_disk):
+    src, dest = paths
+    data = src.read_bytes()
+    seen = []
+    assert transfer(str(src), str(dest), progress=lambda d, t: seen.append((d, t))) == Placed(
+        "copied"
+    )
+    assert dest.read_bytes() == data and src.read_bytes() == data
+    assert os.stat(dest).st_mode & 0o777 == 0o644
+    assert seen[0] == (1000, 5000) and seen[-1] == (5000, 5000)
+    assert _leftovers(dest.parent) == []
+
+
+def test_a_copy_without_room_writes_nothing(paths, other_disk, monkeypatch):
+    src, dest = paths
+    _free(monkeypatch, 5000 + tr.ROOM_MARGIN - 1)
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.NO_ROOM
+    assert os.listdir(dest.parent) == [] and src.exists()
+
+
+def test_a_disk_filling_up_mid_copy_is_no_room_and_leaves_no_temp(paths, other_disk, monkeypatch):
+    src, dest = paths
+
+    def full(fd, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "write", full)
+    outcome = transfer(str(src), str(dest))
+    monkeypatch.undo()
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.NO_ROOM
+    assert os.listdir(dest.parent) == [] and src.exists()
+
+
+def test_short_writes_are_carried_on_until_every_byte_is_written(paths, other_disk, monkeypatch):
+    src, dest = paths
+    monkeypatch.setattr(os, "write", lambda fd, data: _real_write(fd, bytes(data[:7])))
+    assert transfer(str(src), str(dest)) == Placed("copied")
+    monkeypatch.undo()
+    assert dest.read_bytes() == src.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(lambda data: data[:-1], id="bytes dropped"),
+        pytest.param(lambda data: data[:-1] + bytes([data[-1] ^ 1]), id="last byte changed"),
+    ],
+)
+def test_a_copy_that_does_not_match_the_source_is_not_placed(
+    paths, other_disk, monkeypatch, damage
+):
+    src, dest = paths
+    data = src.read_bytes()
+
+    written = [0]
+
+    def lying_write(fd, chunk):
+        chunk = bytes(chunk)
+        written[0] += len(chunk)
+        _real_write(fd, damage(chunk) if written[0] == len(data) else chunk)
+        return len(chunk)
+
+    monkeypatch.setattr(os, "write", lying_write)
+    outcome = transfer(str(src), str(dest))
+    monkeypatch.undo()
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.VERIFY_FAILED
+    assert os.listdir(dest.parent) == [] and src.read_bytes() == data
+
+
+def test_a_source_that_changes_during_the_copy_fails_the_check(paths, other_disk):
+    src, dest = paths
+
+    def rewrite_a_later_block(done, total):
+        if done == 1000:
+            with open(src, "r+b") as handle:
+                handle.seek(2500)
+                handle.write(b"changed")
+            os.utime(src, ns=(0, 0))
+
+    outcome = transfer(str(src), str(dest), progress=rewrite_a_later_block)
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.VERIFY_FAILED
+    assert not dest.exists()
+
+
+def test_a_file_appearing_at_the_target_during_the_copy_is_kept(paths, other_disk):
+    src, dest = paths
+
+    def someone_else_writes(done, total):
+        if done == total:
+            dest.write_bytes(b"not ours")
+
+    outcome = transfer(str(src), str(dest), progress=someone_else_writes)
+    assert outcome == Failed(Failure.TARGET_EXISTS, str(dest))
+    assert dest.read_bytes() == b"not ours" and _leftovers(dest.parent) == []
+
+
+def test_keep_source_links_on_one_disk(paths):
+    src, dest = paths
+    assert transfer(str(src), str(dest), keep_source=True) == Placed("linked")
+    assert os.path.samefile(src, dest)
+
+
+@pytest.mark.parametrize("code", [errno.EXDEV, errno.EPERM])
+def test_keep_source_copies_when_a_link_cannot_be_made(paths, monkeypatch, code):
+    src, dest = paths
+
+    def no_link(*_a, **_k):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(os, "link", no_link)
+    assert transfer(str(src), str(dest), keep_source=True) == Placed("copied")
+    assert dest.read_bytes() == src.read_bytes()
+
+
+def test_a_vanished_source_is_named(paths):
+    src, dest = paths
+    src.unlink()
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.SOURCE_VANISHED
+
+
+def test_a_source_removed_just_before_the_rename_is_named(paths, monkeypatch):
+    src, dest = paths
+
+    def gone(a, b):
+        os.unlink(a)
+        return _real_rename(a, b)
+
+    monkeypatch.setattr(os, "rename", gone)
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.SOURCE_VANISHED
+
+
+def test_a_denied_rename_is_permission_denied_and_moves_nothing(paths, monkeypatch):
+    src, dest = paths
+
+    def denied(*_a, **_k):
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(os, "rename", denied)
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.PERMISSION_DENIED
+    assert src.exists() and not dest.exists()
+
+
+def test_a_missing_target_folder_is_not_created(paths):
+    src, dest = paths
+    dest = dest.parent / "Season 01" / dest.name
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.TARGET_FOLDER_MISSING
+    assert not dest.parent.exists() and src.exists()
+
+
+def test_a_folder_given_as_source_is_not_a_file(paths, tmp_path):
+    _src, dest = paths
+    outcome = transfer(str(tmp_path / "incoming"), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.NOT_A_FILE
