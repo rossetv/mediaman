@@ -109,7 +109,7 @@ def _adopt_one(
     if arr_id is None:
         report.unresolved(kind, f"{name}: the {service} record has no id")
         return
-    if id_map.engine_id(conn, service, kind, arr_id) is not None:
+    if _still_adopted(conn, kind, id_map.engine_id(conn, service, kind, arr_id), record):
         report.skipped(kind)
         return
     held = _Held()
@@ -122,6 +122,24 @@ def _adopt_one(
         report.unresolved(kind, f"{name}: refused by the library ({exc})")
     else:
         held.pass_on(report)
+
+
+def _still_adopted(
+    conn: sqlite3.Connection, kind: str, engine_id: int | None, record: Mapping[str, Any]
+) -> bool:
+    """Whether the mapped engine row is still there and still this title: a map row can
+    outlive the engine tables, and their ids then start again."""
+    if engine_id is None:
+        return False
+    table = "engine_series" if kind == "series" else "engine_movies"
+    row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (engine_id,)).fetchone()
+    if row is None:
+        return False
+    if row["tmdb_id"] == _positive(record.get("tmdbId")):
+        return True
+    return (
+        kind == "series" and row["tvdb_id"] is not None and row["tvdb_id"] == record.get("tvdbId")
+    )
 
 
 class _Held:
@@ -259,10 +277,9 @@ def _adopt_series(
         )
         id_map.record(conn, "sonarr", "episodefile", file_id, engine_file)
         report.adopted("episodefile")
-    for file_id in by_file.keys() - listed:
-        report.unresolved(
-            "episodefile", f"{_name(series)}: file {file_id} is named by an episode but not listed"
-        )
+    if missing := sorted(by_file.keys() - listed):
+        # Adopted without it, its episodes would be wanted and fetched again.
+        raise _Unresolved(f"Sonarr did not list the episode files {missing} its episodes name")
 
 
 def _series_tmdb_id(series: Mapping[str, Any], tmdb: TmdbMetadataClient | None) -> int:
@@ -349,6 +366,8 @@ def _adopt_movie(
     for alt in movie.get("alternateTitles") or []:
         _alias(conn, "movie", movie_id, alt.get("title"), None)
     if movie_file is None:
+        if movie.get("hasFile") or _positive(movie.get("movieFileId")):
+            raise _Unresolved("Radarr says it has a file but did not list it")
         return
     fields = _file_fields(report, movie_file, "movie")
     engine_file = store.add_movie_file(

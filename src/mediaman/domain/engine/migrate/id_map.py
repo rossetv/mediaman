@@ -14,13 +14,14 @@ ARR_KINDS = frozenset({"series", "episode", "movie", "episodefile", "moviefile"}
 def record(
     conn: sqlite3.Connection, service: str, arr_kind: str, arr_id: int, engine_id: int
 ) -> None:
-    """Note that the arr record became the engine row; joins the caller's transaction."""
+    """Note that the arr record became the engine row, in place of any row it became
+    before; joins the caller's transaction."""
     if service not in SERVICES:
         raise ValueError(f"unknown service: {service!r}")
     if arr_kind not in ARR_KINDS:
         raise ValueError(f"unknown arr kind: {arr_kind!r}")
     conn.execute(
-        "INSERT INTO arr_id_map (service, arr_kind, arr_id, engine_id) VALUES (?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO arr_id_map (service, arr_kind, arr_id, engine_id) VALUES (?, ?, ?, ?)",
         (service, arr_kind, arr_id, engine_id),
     )
 

@@ -254,6 +254,48 @@ def test_running_twice_adds_nothing_and_counts_the_titles_as_skipped(conn, roots
     assert report.lines == []
 
 
+def test_a_title_whose_engine_row_is_gone_is_adopted_again(conn, roots):
+    data = _data(movies=[_movie()], movie_files=[_movie_file()])
+    adopt_titles(conn, data, FakeReport(), NOW)
+    for table in (
+        "engine_episode_files",
+        "engine_episodes",
+        "engine_seasons",
+        "engine_series",
+        "engine_movie_files",
+        "engine_movies",
+    ):
+        conn.execute(f"DELETE FROM {table}")
+    conn.commit()
+
+    report = FakeReport()
+    adopt_titles(conn, data, report, NOW)
+
+    assert id_map.engine_id(conn, "sonarr", "series", 11) == _only_series(conn)["id"]
+    assert report.counts[("series", "adopted")] == 1 and report.counts[("movie", "adopted")] == 1
+    assert report.lines == []
+
+
+def test_a_series_whose_episode_names_an_unlisted_file_is_left_out(conn, roots):
+    episodes = _episodes()
+    episodes[2]["episodeFileId"] = 777
+    report = FakeReport()
+    adopt_titles(conn, _data(episodes=episodes), report, NOW)
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
+    assert len(report.lines) == 1 and "777" in report.lines[0]
+
+
+def test_a_movie_radarr_says_has_a_file_it_did_not_list_is_left_out(conn, roots):
+    report = FakeReport()
+    adopt_titles(
+        conn, _data(series=[], movies=[_movie(hasFile=True, movieFileId=601)]), report, NOW
+    )
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+    assert len(report.lines) == 1
+
+
 def test_a_series_without_a_tmdb_id_and_no_key_is_reported_not_invented(conn, roots):
     report = FakeReport()
     adopt_titles(conn, _data(series=[_series(tmdbId=0)]), report, NOW)
