@@ -292,6 +292,19 @@ def test_no_running_count_without_a_matching_tvmaze_structure_or_with_a_gap():
     assert set(_absolutes(plan).values()) == {None}
 
 
+def test_an_absolute_number_left_from_an_earlier_source_is_flagged_where_it_repeats(conn):
+    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, series_type="anime")
+    episodes = [*_two_seasons(), _ep(2, 2, air="2021-01-08")]
+    tvmaze = _seasons(*episodes)
+    counted = plan_refresh(_series(*episodes), "tmdb", series_type="anime", tvmaze=tvmaze)
+    store.refresh_episodes(conn, sid, counted.episodes, NOW)
+    xem = [_xem(1, 1, absolute=1), _xem(1, 2, absolute=2), _xem(2, 1, absolute=4)]
+    lagging = plan_refresh(_series(*episodes), "tmdb", series_type="anime", tvmaze=tvmaze, xem=xem)
+    store.refresh_episodes(conn, sid, lagging.episodes, NOW)
+    flagged = {(r["season_number"], r["episode_number"]) for r in store.episodes_for_review(conn)}
+    assert flagged == {(2, 1), (2, 2)}
+
+
 def test_a_standard_series_gets_no_absolute_numbers():
     tvmaze = _seasons(*_two_seasons())
     plan = plan_refresh(_series(*_two_seasons()), "tmdb", tvmaze=tvmaze,
@@ -306,6 +319,28 @@ def _row(id_, season, number, *, tvdb=None, tmdb=None, title=None, air=None, abs
     return {"id": id_, "season_number": season, "episode_number": number,
             "tvdb_episode_id": tvdb, "tmdb_episode_id": tmdb, "title": title,
             "air_date_utc": air, "absolute_number": absolute}  # fmt: skip
+
+
+def test_a_frozen_series_without_fetched_tvdb_ids_adds_no_new_episode(conn):
+    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW,
+                           numbering_source="frozen")  # fmt: skip
+    store.add_episode(conn, sid, 1, 1, tvdb_episode_id=501, title="One", air_date_utc="2020-01-01")
+    store.add_episode(conn, sid, 1, 2, tvdb_episode_id=502, title="Two", air_date_utc="2020-01-08")
+    tmdb = _series(_ep(1, 1, title="Pilot", air="2020-01-01"),
+                   _ep(1, 2, title="Two", air="2020-01-08"),
+                   _ep(1, 3, title="Three", air="2020-01-15"))  # fmt: skip
+    tvmaze = _seasons(_ep(1, 1, air="2020-01-01"), _ep(1, 2, air="2020-01-08"),
+                      _ep(1, 3, air="2020-01-15"))  # fmt: skip
+    plan = plan_refresh(tmdb, "frozen", tvmaze=tvmaze, stored=store.list_episodes(conn, sid))
+    assert not any(i.get("frozen_new") for i in plan.episodes)
+    assert {e.episode_number for e in plan.unmatched} == {1, 3}
+    fetched = {(1, 1): 501, (1, 2): 502, (1, 3): 503}
+    plan = plan_refresh(tmdb, "frozen", tvmaze=tvmaze, stored=store.list_episodes(conn, sid),
+                        tvdb_ids=fetched)  # fmt: skip
+    store.refresh_episodes(conn, sid, plan.episodes, NOW)
+    assert [r["tmdb_episode_id"] for r in store.list_episodes(conn, sid)] == [101, 102, 103]
+    again = plan_refresh(tmdb, "frozen", tvmaze=tvmaze, stored=store.list_episodes(conn, sid))
+    assert again.unmatched == () and len(again.episodes) == 3
 
 
 def test_a_frozen_series_keeps_its_numbers_matching_by_tvdb_id_then_air_date_and_title():
@@ -378,10 +413,10 @@ def _known():
 @pytest.mark.parametrize(
     "new",
     [
-        _ep(1, 3, air="2020-01-15", title="Third"),
-        _ep(1, 3, air="2020-01-08", title="Second, part two"),
-        _ep(2, 1, air="2021-01-01"),
-        _ep(0, 2, air="2020-06-01"),
+        _ep(1, 3, air="2020-01-15", title="Third", tvdb_episode_id=503),
+        _ep(1, 3, air="2020-01-08", title="Second, part two", tvdb_episode_id=503),
+        _ep(2, 1, air="2021-01-01", tvdb_episode_id=601),
+        _ep(0, 2, air="2020-06-01", tvdb_episode_id=802),
     ],
 )
 def test_a_frozen_series_adds_a_new_episode_that_follows_its_stored_ones(new):
@@ -413,13 +448,23 @@ def test_a_frozen_series_never_shifts_new_episodes_after_tmdb_splits_a_double_bi
     three = _ep(1, 4, tvdb_episode_id=503, title="Three", air="2020-01-15")
     for listed, known in ((split, 2), ([*split, three], 3)):
         tvmaze = _tvdb_order(known) if consulted else None
-        plan = plan_refresh(_series(*listed), "frozen", tvmaze=tvmaze,
+        # TMDB holds no TVDB id for the second part of the split.
+        plan = plan_refresh(_series(*listed), "frozen", tvmaze=tvmaze, tvdb_ids={(1, 3): None},
                             stored=store.list_episodes(conn, sid))  # fmt: skip
         store.refresh_episodes(conn, sid, plan.episodes, NOW)
     wanted_titles = {r["title"] for r in wanted.wanted_episodes(conn, lambda f, p: False)}
     assert wanted_titles == {"One", "Two (1)"}
     flagged = {r["title"] for r in store.episodes_for_review(conn, sid)}
     assert flagged == {"Two (2)", "Three"}
+
+
+def test_a_new_frozen_anime_episode_tvmaze_cannot_confirm_still_gets_its_xem_number():
+    stored = [_row(1, 1, 1, tvdb=501, title="One", air="2020-01-01", absolute=1)]
+    new = _ep(1, 2, tvdb_episode_id=502, title="Two", air="2020-01-08")
+    plan = plan_refresh(_series(_ep(1, 1, tvdb_episode_id=501), new), "frozen",
+                        series_type="anime", xem=[_xem(1, 2, absolute=2)], stored=stored)  # fmt: skip
+    item = _by_place(plan)[(1, 2)]
+    assert item["disputed"] and item["absolute_number"] == 2
 
 
 @pytest.mark.parametrize(
@@ -451,13 +496,13 @@ def test_a_new_episode_of_a_frozen_anime_series_gets_an_absolute_number_or_a_fla
     ("known", "new"),
     [
         (_known(), _ep(1, 2, tvdb_episode_id=999, air="2020-01-20")),
-        (_known(), _ep(1, 3, air="2020-01-05")),
-        (_known(), _ep(1, 3)),
-        (_known(), _ep(3, 1, air="2022-01-01")),
+        (_known(), _ep(1, 3, air="2020-01-05", tvdb_episode_id=503)),
+        (_known(), _ep(1, 3, tvdb_episode_id=503)),
+        (_known(), _ep(3, 1, air="2022-01-01", tvdb_episode_id=701)),
         ([_ep(1, 1, tvdb_episode_id=501), _ep(1, 5, tvdb_episode_id=502)],
-         _ep(1, 6, air="2020-01-15")),
+         _ep(1, 6, air="2020-01-15", tvdb_episode_id=506)),
         ([_ep(1, 1, tvdb_episode_id=501), _ep(2, 1, tvdb_episode_id=502)],
-         _ep(2, 2, air="2020-01-15")),
+         _ep(2, 2, air="2020-01-15", tvdb_episode_id=602)),
     ],
 )  # fmt: skip
 def test_a_frozen_series_leaves_out_and_reports_a_new_episode_it_cannot_place(known, new):
@@ -474,7 +519,7 @@ def test_a_new_frozen_episode_is_stored_once_and_stays_matched_when_renamed(conn
                           tvdb_episode_id=row["tvdb_episode_id"], title=row["title"],
                           air_date_utc=row["air_date_utc"])  # fmt: skip
     for title, air in (("TBA", "2026-02-01"), ("The Third", "2026-02-03")):
-        new = _ep(1, 3, title=title, air=air)
+        new = _ep(1, 3, title=title, air=air, tvdb_episode_id=503)
         plan = plan_refresh(
             _series(*_known(), new),
             "frozen",

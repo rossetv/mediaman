@@ -802,6 +802,16 @@ def test_a_kept_gone_episode_is_refused_where_a_listed_one_holds_its_number(conn
         store.accept_source_numbering(conn, gone)
 
 
+def test_a_kept_gone_episode_is_flagged_again_when_a_listed_one_takes_its_number(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(101, 1, 2)], NOW)
+    kept = store.list_episodes(conn, series)[1]["id"]
+    store.add_episode_file(conn, kept, "b.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], LATER)
+    store.accept_source_numbering(conn, kept)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1), _ep(102, 1, 2)], LATER)
+    assert [r["id"] for r in store.episodes_for_review(conn, series)] == [kept]
+
+
 def test_an_episode_a_picked_group_leaves_out_is_kept_flagged_and_unwanted(conn, series):
     store.refresh_episodes(conn, series, [_ep(101, 1, 1), _ep(102, 1, 2)], NOW)
     lagging = store.list_episodes(conn, series)[1]["id"]

@@ -516,6 +516,7 @@ def _number(place: tuple[int, int]) -> str:
 _DISPUTED = "the sources number this episode differently"
 _GONE = "the source no longer lists this episode"
 _LEFT_OUT = "the picked episode group leaves this episode out"
+_TAKEN = "this episode was kept after the source dropped it, and a listed one now holds its number"
 _HELD = "the source lists an episode at this number that the stored numbering cannot place"
 
 
@@ -596,7 +597,10 @@ def refresh_episodes(
             sets: dict[str, Any] = _given(ep, _INFO_FIELDS)
             # renumbered: the row takes the source's number now; kept: it keeps its own.
             renumbered = kept = False
-            if not frozen:
+            if frozen:
+                # Filling in an id it lacks renumbers nothing, and ties it on later refreshes.
+                sets |= {k: v for k, v in _given(ep, _ID_FIELDS).items() if row[k] is None}
+            else:
                 sets |= _given(ep, _ID_FIELDS)
                 if row["file_id"] is None:
                     sets |= _given(ep, _NUMBER_FIELDS)
@@ -709,8 +713,51 @@ def refresh_episodes(
                 )
             if ep.get("disputed"):
                 _flag_by_refresh(conn, ep.get("dispute") or _DISPUTED, "id = ?", episode_id)
+        _flag_kept_numbers_taken(conn, series_id)
+        if series["series_type"] == "anime":
+            _flag_repeated_absolutes(conn, series_id)
         conn.execute(
             "UPDATE engine_series SET last_refreshed_at = ? WHERE id = ?", (now, series_id)
+        )
+
+
+def _flag_kept_numbers_taken(conn: sqlite3.Connection, series_id: int) -> None:
+    """Flag again a gone episode a person kept once an episode the source lists takes its number."""
+    taken = conn.execute(
+        "SELECT DISTINCT k.id FROM engine_episodes k JOIN engine_episodes o"
+        " ON o.series_id = k.series_id AND o.season_number = k.season_number"
+        " AND o.episode_number = k.episode_number AND o.id != k.id"
+        " AND o.gone_from_source_at IS NULL"
+        " WHERE k.series_id = ? AND k.gone_from_source_at IS NOT NULL AND k.numbering_settled = 1",
+        (series_id,),
+    ).fetchall()
+    for (row_id,) in taken:
+        conn.execute("UPDATE engine_episodes SET numbering_settled = 0 WHERE id = ?", (row_id,))
+        _flag_by_refresh(conn, _TAKEN, "id = ?", row_id)
+
+
+def _flag_repeated_absolutes(conn: sqlite3.Connection, series_id: int) -> None:
+    """Flag the regular episodes that share an absolute number, unless a person settled one.
+
+    A source that gives no number leaves the stored one, so a number one source gave can
+    repeat one another source gives later.
+    """
+    live = (
+        "series_id = ? AND season_number > 0 AND absolute_number IS NOT NULL"
+        " AND (gone_from_source_at IS NULL OR numbering_settled = 1)"
+    )
+    repeated = conn.execute(
+        f"SELECT absolute_number FROM engine_episodes WHERE {live}"
+        " GROUP BY absolute_number HAVING COUNT(*) > 1",
+        (series_id,),
+    ).fetchall()
+    for (number,) in repeated:
+        _flag_by_refresh(
+            conn,
+            f"absolute number {number} is held by more than one episode",
+            f"{live} AND absolute_number = ? AND numbering_settled = 0",
+            series_id,
+            number,
         )
 
 

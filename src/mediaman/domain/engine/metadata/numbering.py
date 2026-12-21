@@ -34,7 +34,7 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -80,8 +80,15 @@ def plan_refresh(
     xem: Sequence[EpisodeInfo] = (),
     absolute_group: EpisodeGroup | None = None,
     stored: Iterable[sqlite3.Row | Mapping[str, Any]] = (),
+    tvdb_ids: Mapping[Place, int | None] | None = None,
 ) -> RefreshPlan:
     """Number *tmdb*'s episodes as *numbering_source* says.
+
+    TMDB's series answer leaves every episode's TVDB id unfetched; tvdb_ids holds the
+    ones the caller fetched (TmdbClient.tvdb_episode_ids), keyed by TMDB's season and
+    episode number, None where TMDB has none. A frozen series needs them for each
+    episode whose tmdb id no stored row holds yet: one not fetched is tied to a stored
+    episode by air date and title only, and is never added as a new episode.
 
     group is the episode group a ``tmdb_group:<id>`` source names, and is needed then;
     tvmaze is TVmaze's seasons. absolute_group is TMDB's absolute episode group, if the
@@ -93,13 +100,37 @@ def plan_refresh(
     nor a tvdb id cannot be matched on a later refresh and is left out.
     """
     check_numbering_source(numbering_source)
+    fetched = tvdb_ids or {}
+    unfetched = {
+        _place(e)
+        for e in _episodes(tmdb.seasons)
+        if e.tvdb_episode_id is None and _place(e) not in fetched
+    }
+    tmdb = replace(
+        tmdb,
+        seasons=tuple(
+            replace(
+                s,
+                episodes=tuple(
+                    replace(e, tvdb_episode_id=fetched.get(_place(e), e.tvdb_episode_id))
+                    for e in s.episodes
+                ),
+            )
+            for s in tmdb.seasons
+        ),
+    )
     # A TVmaze with no regular episode has nothing to compare: the series is not listed.
     listing = tvmaze if tvmaze is not None and _episodes(tvmaze, regular=True) else None
     scene = {_place(x): x for x in xem if x.season_number > 0}
     anime = series_type == "anime"
     if numbering_source == "frozen":
         return _plan_frozen(
-            tmdb, stored, listing, scene if anime else None, absolute_group if anime else None
+            tmdb,
+            stored,
+            listing,
+            scene if anime else None,
+            absolute_group if anime else None,
+            unfetched,
         )
     episodes = _episodes(tmdb.seasons)
     unplaced: list[EpisodeInfo] = []
@@ -359,9 +390,11 @@ def _plan_frozen(
     tvmaze: Sequence[SeasonInfo] | None,
     scene: Mapping[Place, EpisodeInfo] | None,
     absolute_group: EpisodeGroup | None,
+    unfetched: set[Place],
 ) -> RefreshPlan:
-    """scene is given for anime only. A new regular episode is disputed when TVmaze does
-    not confirm its number or, for anime, when it can get no absolute number of its own."""
+    """scene is given for anime only; unfetched holds the places of the episodes whose
+    TVDB id was not fetched. A new regular episode is disputed when TVmaze does not
+    confirm its number or, for anime, when it can get no absolute number of its own."""
     rows = list(stored)
     by_id: dict[tuple[str, int | None], list[Any]] = {}
     by_key: dict[tuple[str, str], list[Any]] = {}
@@ -397,6 +430,9 @@ def _plan_frozen(
         if len(candidates) == 1:
             matched.append((_place(ep), candidates))
             items += _frozen_items(ep, candidates, used)
+        elif _place(ep) in unfetched:
+            # It may be a stored episode under another title: only its TVDB id would say.
+            unmatched.append(ep)
         elif _follows(ep, rows, matched) and (ep.tmdb_episode_id or ep.tvdb_episode_id):
             item: dict[str, Any] = {
                 **_ids_and_number(ep),
@@ -406,7 +442,7 @@ def _plan_frozen(
             }
             doubt = _unconfirmed(ep, theirs)
             if scene is not None and absolutes is not None and ep.season_number > 0:
-                mapped = scene.get(_place(ep)) if doubt is None else None
+                mapped = scene.get(_place(ep))
                 number, problem = absolutes.give(ep, mapped, guess=doubt is None)
                 item["absolute_number"] = number
                 doubt = doubt or problem
@@ -459,7 +495,8 @@ class _Absolutes:
         self, ep: EpisodeInfo, mapped: EpisodeInfo | None, *, guess: bool
     ) -> tuple[int | None, str | None]:
         """A new episode's number, from XEM or the absolute group, else the episode before
-        it plus one when *guess* allows; or None and why there is none."""
+        it plus one when *guess* allows (its own number is confirmed); or None and why
+        there is none."""
         place = _place(ep)
         number = mapped.absolute_number if mapped is not None else None
         if number is None and ep.tmdb_episode_id is not None:
@@ -521,7 +558,11 @@ def _follows(
 
 
 def _frozen_items(ep: EpisodeInfo, rows: Sequence[Any], used: set[int]) -> list[dict[str, Any]]:
-    """Items that keep each stored row's own number and ids, so the store pairs them."""
+    """Items that keep each stored row's own number and ids, so the store pairs them.
+
+    A row tied to the episode alone also gets the episode's id it lacks, so a later
+    refresh ties them by that id too.
+    """
     items = []
     for row in rows:
         used.add(row["id"])
@@ -536,6 +577,10 @@ def _frozen_items(ep: EpisodeInfo, rows: Sequence[Any], used: set[int]) -> list[
         # A source episode the stored numbering splits in two gives neither part its title.
         if len(rows) == 1:
             item |= {"title": ep.title, "air_date_utc": ep.air_date_utc}
+            if item["tmdb_episode_id"] is None:
+                item["tmdb_episode_id"] = ep.tmdb_episode_id
+            elif item["tvdb_episode_id"] is None:
+                item["tvdb_episode_id"] = ep.tvdb_episode_id
         items.append(item)
     return items
 
