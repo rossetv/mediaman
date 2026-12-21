@@ -51,12 +51,15 @@ class ImportWorkers:
             return done
         return self._submit(job.tracking_id, lambda: self._importer.import_job(job, local_path))
 
-    def resume_all(self) -> list[Future[ImportResult]]:
-        """Queue the unfinished imports a crash or a restart left, each on its disk."""
-        return [
-            self._submit(tracking_id, functools.partial(self._importer.resume, grab_id))
+    def resume_all(self) -> dict[str, Future[ImportResult]]:
+        """Queue the unfinished imports a crash or a restart left, each on its disk; their
+        futures by tracking id, for the watcher to adopt."""
+        return {
+            tracking_id: self._submit(
+                tracking_id, functools.partial(self._importer.resume, grab_id)
+            )
             for grab_id, tracking_id in self._importer.unfinished()
-        ]
+        }
 
     def start(self) -> None:
         with self._lock:

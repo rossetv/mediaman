@@ -105,7 +105,7 @@ def test_one_disk_imports_one_at_a_time_and_another_disk_is_not_held_up(importer
 def test_unfinished_imports_are_resumed_on_their_disk(importer, workers):
     importer.unfinished_grabs = [(7, "a-seven")]
     workers.start()
-    (resumed,) = workers.resume_all()
+    resumed = workers.resume_all()["a-seven"]
     importer.open("resumed-7")
     assert resumed.result(_WAIT).detail == "resumed-7"
 
@@ -249,7 +249,7 @@ def test_stop_ends_a_running_copy_and_a_restart_finishes_it(connect, library, tm
     again = _real_workers(connect, copier)
     again.start()
     try:
-        (resumed,) = again.resume_all()
+        resumed = again.resume_all()["trk-far"]
         assert resumed.result(_WAIT).result is Result.IMPORTED
         assert _grab_steps(connect, far_grab) == ["done"]
         assert len(_placed(tmp_path)[0]) == 1

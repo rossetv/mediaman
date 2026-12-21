@@ -13,7 +13,8 @@ none is; wake() brings the next one at once. An import that keeps failing is han
 again after a longer wait each time. On the first round and then every hour or so, the
 injected tidy callable sweeps what a crash left behind, and a grab imported or cancelled with
 an import step still open (an old file whose delete waited on an unmounted disk) is handed
-over again to finish it.
+over again to finish it. Imports resumed at startup are adopted, so they are cleaned up after
+like the rest.
 Nothing runs until start() is called.
 """
 
@@ -23,7 +24,7 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from datetime import UTC, datetime
 
@@ -127,6 +128,12 @@ class Watcher:
         self._reap()
         return busy > 0 or bool(self._pending)
 
+    def adopt(self, imports: Mapping[str, Future[ImportResult]]) -> None:
+        """Clean up after imports started elsewhere (those resumed at startup), given by
+        tracking id, as after the ones a round hands over. Call before start()."""
+        for tracking, future in imports.items():
+            self._pending.setdefault(tracking, (_stand_in(tracking), future))
+
     def start(self) -> None:
         if self._thread is not None:
             return
@@ -173,8 +180,12 @@ class Watcher:
             _OPEN_STEPS,
         ).fetchall()
         for (tracking,) in left:
-            # Its job and folder are gone, so it is not followed or cleaned up after.
-            self._hand_over(_stand_in(tracking), "")
+            # It is not followed, as it is no longer watched; its job is found once it is done.
+            if tracking not in self._pending:
+                self._pending[tracking] = (
+                    _stand_in(tracking),
+                    self._hand_over(_stand_in(tracking), ""),
+                )
 
     # --- reading the client ---------------------------------------------------
 
@@ -335,10 +346,40 @@ class Watcher:
                 continue
             self._failed.pop(tracking, None)
             result = future.result()
-            if result.folder_removable:
+            if not job.client_id:
+                self._after_stand_in(tracking, result)
+            elif result.folder_removable:
                 self._remove(job, "an imported download")
             elif result.result is Result.STOPPED:
                 self._remove(job, "a stopped import")
+
+    def _after_stand_in(self, tracking: str, result: ImportResult) -> None:
+        """Clean up after an import handed over without its job, once the client's job is
+        found. An imported one is handed over again with it: the import does not know what
+        of the download it left for a person until it sees the download's folder."""
+        if result.result not in (Result.IMPORTED, Result.STOPPED):
+            return
+        client = self._client_for()
+        if client is None:
+            return
+        try:
+            job = _by_tracking(client.history()).get(tracking)
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+            return
+        if job is None:
+            return
+        if result.result is Result.STOPPED:
+            self._remove(job, "a stopped import")
+            return
+        if job.output_path is None:
+            return
+        try:
+            local = self._mapper.map(job.output_path)
+        except ValueError as exc:
+            logger.warning("the download's folder is unusable: %s", exc)
+            return
+        self._pending[tracking] = (job, self._hand_over(job, local))
 
     def _remove(self, job: DownloadJob, what: str) -> None:
         """Remove the job from the client with its folder, by cleanup.remove_job."""

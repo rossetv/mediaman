@@ -307,16 +307,18 @@ class Importer:
 
         Handing the same job over again resumes its import rather than starting another,
         and so does handing over a grab imported or cancelled with a step still open (an
-        old file whose delete waited): its files are not read again.
+        old file whose delete waited): its files are not read again. A grab imported already
+        only has its folder looked at, for what was left for a person.
         """
         conn = self._connect()
         grab = find_grab(conn, job)
         if grab is None:
             return ImportResult(Result.NOT_OURS)
-        if grab.state in ("imported", "cancelled") and any(
-            s["step"] in _OPEN for s in _steps(conn, grab.grab_id)
-        ):
+        open_steps = any(s["step"] in _OPEN for s in _steps(conn, grab.grab_id))
+        if grab.state in ("imported", "cancelled") and open_steps:
             return self._finish(conn, grab, ())
+        if grab.state == "imported":
+            return self._left_over(conn, grab, local_path)
         if grab.state not in ("completed", "held", "importing"):
             return ImportResult(Result.NOT_READY, grab.grab_id, f"the grab is {grab.state}")
         if grab.state != "importing":
@@ -331,6 +333,26 @@ class Importer:
             state.set_grab_state(conn, grab.grab_id, "failed", self._clock(), error=str(nothing))
             return ImportResult(Result.FAILED, grab.grab_id, str(nothing), nothing.flagged)
         return self._finish(conn, grab, flagged)
+
+    def _left_over(
+        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str
+    ) -> ImportResult:
+        """An imported grab: the files of its download no step took that a person should
+        look at, so its folder is kept for them. Nothing is planned or moved."""
+        taken = {r["source_path"] for r in _steps(conn, grab.grab_id)}
+        try:
+            files = [f for f in video_files(Path(local_path)) if str(f.path) not in taken]
+        except FileNotFoundError:
+            files = []
+        except (JobTooLarge, UnsafeJobPath, OSError) as exc:
+            return ImportResult(
+                Result.NOT_READY, grab.grab_id, f"the download cannot be read: {exc}"
+            )
+        selection = select_files(files, grab, runtime_min=self._runtime_min, read=self._read)
+        skipped = (Reason.SAMPLE, Reason.EXTRA)
+        flagged = [f for f in selection.flagged if f.reason not in skipped]
+        flagged += [Left(c.file, Reason.NOT_MAIN) for c in selection.chosen]
+        return ImportResult(Result.IMPORTED, grab.grab_id, flagged=tuple(flagged))
 
     def resume(self, grab_id: int, copied: Mapping[int, Outcome] | None = None) -> ImportResult:
         """Carry on the unfinished steps of a grab's import, as after a crash. *copied*

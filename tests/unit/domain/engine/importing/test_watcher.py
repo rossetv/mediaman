@@ -575,3 +575,57 @@ def test_a_wake_brings_the_next_round_at_once_instead_of_after_the_idle_wait(mak
         assert rounds.acquire(timeout=5)
     finally:
         w.stop()
+
+
+# --- imports started elsewhere: resumed at startup, or handed over by the tidy ----------
+
+
+def test_an_adopted_import_that_finishes_before_any_round_has_its_job_cleaned_up(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    client.finished = [_done()]
+    resumed: Future[ImportResult] = Future()
+    resumed.set_result(ImportResult(Result.IMPORTED, 1))
+    w = make()
+    w.adopt({"trk-1": resumed})
+    w.poll()
+    # Asked again with the real job, so files the first pass left for a person are seen.
+    assert [(job.output_path, path) for job, path in imports.calls] == [
+        (_done().output_path, str(folder))
+    ]
+    _imported(imports)
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_an_adopted_import_that_stopped_loses_its_folder_and_history_entry(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    client.finished = [_done()]
+    stopped: Future[ImportResult] = Future()
+    stopped.set_result(ImportResult(Result.STOPPED, 1))
+    w = make()
+    w.adopt({"trk-1": stopped})
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_grab_the_tidy_hands_over_has_its_job_cleaned_up_once_its_import_is_done(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    _with_open_step(conn, "imported", 1)
+    client.finished = [_done(tracking="trk-imported")]
+    w = make()
+    w.poll()
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1))
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-imported", "trk-imported"]
+    imports.futures[1].set_result(ImportResult(Result.IMPORTED, 1))
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-imported"]

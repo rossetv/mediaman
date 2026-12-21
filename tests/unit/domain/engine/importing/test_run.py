@@ -992,3 +992,20 @@ def test_a_scan_request_that_fails_on_the_database_leaves_the_import_recorded(co
     result = _importer(conn, request_scan=locked).import_job(_job(), str(job))
     assert result.result is Result.IMPORTED
     assert _steps(conn, gid) == ["done"]
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["nothing-left", "a-file-left"])
+def test_an_imported_grab_handed_over_again_tells_whether_its_folder_may_go(
+    conn, lib, show, left
+):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    if left:
+        _video(job / "Example.Show.S01E07.mkv")
+    again = _importer(conn).import_job(_job(), str(job))
+    assert again.result is Result.IMPORTED
+    assert again.folder_removable is not left
+    assert _steps(conn, gid) == ["done"]
