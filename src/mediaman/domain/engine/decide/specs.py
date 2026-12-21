@@ -1,0 +1,219 @@
+"""Whether the engine would take a release for a title, and every reason it would not.
+
+Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
+DecisionEngine/Specifications/*.cs and the title and id matching of Parser/ParsingService.cs,
+Copyright (c) Team Sonarr and Team Radarr, GPL-3.0. Kept: raw disk, the profile's qualities,
+refused terms, Dolby Vision, language and size, sample, title and episode match, season packs,
+monitored, queue, upgrade, same-group repacks, blocklist and free space. Left out: torrent,
+delay, daily-series and indexer-flag checks. Deliberate differences: an overlap with an active
+grab refuses even an upgrade (one grab per episode at a time), and the checks are pure, so
+the blocklist and the free space come in from the caller.
+
+A release that is not this title's, or names no episode of it, gets that one rejection and no
+other; past that every rule that refuses is listed. Only the comparison with a file already
+there is ``EXISTING_FILE``: everything else stops a grab with ``replace_existing`` too.
+"""
+
+from __future__ import annotations
+
+import re
+
+from mediaman.domain.engine.api import RejectionKind
+from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
+from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_tv import normalize_title
+from mediaman.domain.engine.release.profile import QualityProfile
+from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
+
+_MB = 1024 * 1024
+#: A release named "sample" and smaller than this is a sample, not the episode or film.
+SAMPLE_MAX_BYTES = 70 * _MB
+#: What must stay free on the disk once the release has landed (the arr default).
+MIN_FREE_AFTER_BYTES = 100 * _MB
+_EARLIEST_YEAR = 1800
+
+_PROFILE = RejectionKind.PROFILE
+
+
+def evaluate(
+    candidate: Candidate, ctx: TitleContext, *, blocklisted: bool, free_bytes: int | None
+) -> Verdict:
+    """The verdict on *candidate* for the title of *ctx*.
+
+    *blocklisted* says whether the blocklist holds it, as ``state.is_blocklisted`` answers
+    for its name, guid, indexer and ``published_at``. *free_bytes* is what the title's disk
+    has free less what downloads already on their way there will take; None skips the check.
+    """
+    identity = _identity(candidate, ctx)
+    if identity is not None:
+        return Verdict(candidate, (identity,))
+    found = [
+        *_profile(candidate, ctx),
+        *_sample(candidate),
+        *_packs(candidate, ctx),
+        *_wanted(candidate, ctx),
+        *_upgrade(candidate, ctx),
+    ]
+    if blocklisted:
+        found.append(
+            Refusal(RejectionKind.BLOCKLISTED, "a download of it failed before", Reason.BLOCKLISTED)
+        )
+    if free_bytes is not None and free_bytes - candidate.size_bytes < MIN_FREE_AFTER_BYTES:
+        found.append(Refusal(_PROFILE, "not enough free space to import it", Reason.NO_SPACE))
+    return Verdict(candidate, tuple(found))
+
+
+def _slots(candidate: Candidate, ctx: TitleContext) -> tuple[int, ...]:
+    return candidate.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+
+
+# --- Is it this title's? --------------------------------------------------
+
+
+def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
+    parsed = candidate.parsed
+    if parsed.unparsed:
+        return Refusal(_PROFILE, "its name could not be read", Reason.UNPARSED)
+    if not (_title_matches(candidate, ctx) or _id_matches(candidate, ctx)):
+        return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
+    if ctx.unit.kind == "movie":
+        return None
+    if not candidate.episode_ids:
+        return Refusal(_PROFILE, "it holds no episode of this show", Reason.NO_EPISODE)
+    season = ctx.unit.season
+    seasons = {e.season for e in ctx.episodes if e.id in candidate.episode_ids}
+    if season is not None and season not in seasons:
+        return Refusal(_PROFILE, f"it is not of season {season}", Reason.WRONG_SEASON)
+    return None
+
+
+def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
+    parsed = candidate.parsed
+    if parsed.movie is not None:
+        normalise = normalise_title
+        titles = (parsed.movie.title, *parsed.movie.alternative_titles)
+        year = parsed.movie.year
+    elif parsed.series is not None:
+        normalise = normalize_title
+        titles = (parsed.series.title,)
+        year = parsed.series.year or 0
+    else:
+        return False
+    if year >= _EARLIEST_YEAR and ctx.year and year != ctx.year:
+        return False
+    known = {normalise(n) for n in (*ctx.names, *ctx.aliases)} - {""}
+    offered = {normalise(t) for t in titles} - {""}
+    # A title known with its year in it ("Example Show (2019)") is named that way too.
+    if year >= _EARLIEST_YEAR:
+        offered |= {t + str(year) for t in offered}
+    return bool(known & offered)
+
+
+def _id_matches(candidate: Candidate, ctx: TitleContext) -> bool:
+    """The indexer tags the post with one of the title's own ids."""
+    item = candidate.item
+    if ctx.tmdb_id is not None and item.tmdbid == ctx.tmdb_id:
+        return True
+    if ctx.unit.kind == "tv" and ctx.tvdb_id is not None and item.tvdbid == ctx.tvdb_id:
+        return True
+    ours, theirs = _imdb_number(ctx.imdb_id), _imdb_number(item.imdbid)
+    return ours is not None and ours == theirs
+
+
+def _imdb_number(imdb_id: str | None) -> int | None:
+    digits = re.fullmatch(r"(?:tt)?0*(\d+)", (imdb_id or "").strip(), re.IGNORECASE)
+    return int(digits.group(1)) if digits else None
+
+
+# --- The release itself ---------------------------------------------------
+
+
+def _profile(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    why = _profile_rejection(ctx.merged, candidate, ctx)
+    if why is None:
+        return []
+    # Only the title's overrides refuse it when the library's profile alone would take it.
+    refused_anyway = _profile_rejection(ctx.profile, candidate, ctx) is not None
+    kind = _PROFILE if refused_anyway else RejectionKind.OVERRIDE
+    return [Refusal(kind, why, Reason.PROFILE)]
+
+
+def _profile_rejection(
+    profile: QualityProfile, candidate: Candidate, ctx: TitleContext
+) -> str | None:
+    series = candidate.parsed.series
+    special = series is not None and series.is_special
+    runtime = None
+    if ctx.runtime_minutes and not special:
+        runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
+    return profile.rejection(
+        candidate.parsed.name,
+        candidate.quality,
+        languages=list(candidate.languages),
+        dolby_vision=candidate.dolby_vision,
+        original_language=ctx.original_language,
+        size_mb=candidate.size_bytes / _MB if candidate.size_bytes else None,
+        runtime_minutes=runtime,
+    )
+
+
+def _sample(candidate: Candidate) -> list[Refusal]:
+    if "sample" in candidate.name.lower() and candidate.size_bytes < SAMPLE_MAX_BYTES:
+        return [Refusal(_PROFILE, "it is a sample", Reason.SAMPLE)]
+    return []
+
+
+def _packs(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    series = candidate.parsed.series
+    if series is None:
+        return []
+    if series.is_multi_season:
+        return [Refusal(_PROFILE, "a pack of several seasons is not taken", Reason.MULTI_SEASON)]
+    held = set(candidate.episode_ids)
+    if series.is_full_season and any(not e.aired for e in ctx.episodes if e.id in held):
+        return [Refusal(_PROFILE, "a season pack before the season has aired", Reason.NOT_AIRED)]
+    return []
+
+
+# --- The title's state ----------------------------------------------------
+
+
+def _wanted(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    slots = _slots(candidate, ctx)
+    found = []
+    if any(s in ctx.evicted for s in slots):
+        found.append(Refusal(_PROFILE, "it was removed on purpose", Reason.EVICTED))
+    elif not all(s in ctx.wanted for s in slots):
+        found.append(Refusal(_PROFILE, "not everything it holds is wanted", Reason.NOT_WANTED))
+    if any(s in ctx.active for s in slots):
+        found.append(Refusal(_PROFILE, "a download already covers it", Reason.QUEUED))
+    return found
+
+
+def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """Every file it would replace must be worth replacing (Sonarr's season pack rule "all")."""
+    offered = Standing(
+        quality=candidate.quality,
+        revision=candidate.revision,
+        score=ctx.merged.language_score(list(candidate.languages), ctx.original_language),
+        release_group=candidate.parsed.release_group,
+    )
+    for slot in _slots(candidate, ctx):
+        current = ctx.standings.get(slot)
+        if current is None or is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
+            continue
+        text = "it is no better than the file already there"
+        if (
+            offered.revision.is_repack
+            and offered.quality == current.quality
+            and offered.revision > current.revision
+            and not _same_group(offered, current)
+        ):
+            text = "a repack from another group than the file already there"
+        return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
+    return []
+
+
+def _same_group(a: Standing, b: Standing) -> bool:
+    x, y = a.release_group, b.release_group
+    return x is not None and y is not None and x.lower() == y.lower()
