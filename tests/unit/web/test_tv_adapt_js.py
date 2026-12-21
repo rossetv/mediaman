@@ -119,20 +119,26 @@ def test_hls_estimate_wins_over_the_native_one() -> None:
 
 
 def test_native_estimate_is_downloaded_media_over_wall_time() -> None:
-    # 12 s on the wall, 36 s of media arrived: 3x the 4000 kbps step.
+    # 2 s segments at 3x the 4000 kbps step: the climb carries 12000 kbps
     out = go(
         {"start": adapt("medium")},
         {"restarted": True},
-        {"play": 1, "ahead": 1, "sample": True},
-        {"play": 12, "ahead": 25, "grow": 2, "cap": 25, "sample": True},
-        {"stall": 6, "ahead": 0},
+        {"net": {"secs": 400, "delay": 0, "rate": 3, "seg": 2, "cap": 30}},
     )
-    assert 10000 <= out[0]["kbps"] <= 14000
+    assert what(out) == [("up", "1080p-5000")] and 10000 <= out[0]["kbps"] <= 14000, out
 
 
-def test_native_estimate_ignores_a_window_that_is_too_short() -> None:
-    out = go({"start": adapt("medium")}, {"buffer": 5}, {"play": 2}, {"buffer": 50}, {"stall": 6})
-    assert out[0]["kbps"] is None
+def test_native_estimate_ignores_landings_too_close_together() -> None:
+    # one segment landed 4 s before the second stall: too short a span to measure
+    out = go(
+        {"start": adapt("medium")},
+        {"restarted": True},
+        {"play": 2, "ahead": 3, "grow": 1, "cap": 5, "sample": True},
+        {"stall": 2},
+        {"play": 1, "ahead": 1, "sample": True},
+        {"stall": 2},
+    )
+    assert out[0]["kbps"] is None and out[0]["to"] == "720p-2000"
 
 
 def test_climbs_after_300_clean_seconds_with_enough_speed() -> None:
@@ -346,3 +352,57 @@ def test_a_speed_stall_forgets_the_fast_fill() -> None:
     # a speed stall in between wipes it
     stall = {"stall": 2, "ahead": 0}
     assert go(*start, fast, {"play": 5, "ahead": 20, "sample": True}, stall, slow) == []
+
+
+def _phases(*phases: tuple[float, int], seg: int, skew: float = 0, **start) -> list[dict]:
+    """A native stream that downloads at each (rate x playback) for (secs) in turn."""
+    net = [
+        {"net": {"secs": s, "delay": 0, "rate": r, "seg": seg, "cap": 30, "skew": skew}}
+        for r, s in phases
+    ]
+    return go({"start": adapt(**start)}, {"restarted": True}, *net)
+
+
+def test_native_long_segments_at_link_speed_do_not_climb_to_original() -> None:
+    # 10 s segments arrive one at a time: two of them inside a short window are not 2x the link
+    own = {"step": "best", "file_kbps": 8500, "from": "original"}
+    assert _phases((1.02, 600), seg=10, **own) == []
+    assert _phases((1.05, 600), seg=10, step="medium") == []
+
+
+def test_native_long_segments_well_above_link_speed_climb() -> None:
+    assert what(_phases((2.5, 600), seg=10, step="medium")) == [("up", "1080p-5000")]
+
+
+def test_native_collapse_steps_down_to_a_step_that_fits() -> None:
+    # after a fast start the link falls to 0.3x or 0.7x of the 8000 kbps step
+    for seg in (6, 10):
+        out = _phases((2, 60), (0.3, 200), seg=seg)
+        assert what(out) == [("down", "low")], seg
+        assert 1800 <= out[0]["kbps"] <= 2600, (seg, out)
+    out = _phases((2, 60), (0.7, 300), seg=6)
+    assert what(out) == [("down", "medium")]
+    assert 4800 <= out[0]["kbps"] <= 6000, out
+
+
+def test_native_rate_is_still_known_after_a_stall_that_drained_the_buffer() -> None:
+    # 0.6x of 8000 kbps: each 6 s segment plays out to a dry stall before the next lands
+    out = _phases((0.6, 200), seg=6)
+    assert what(out) == [("down", "720p-2000")] and 4300 <= out[0]["kbps"] <= 5300, out
+
+
+def test_native_media_held_at_a_restart_is_no_download() -> None:
+    # sought inside what was held: 20 s in hand, then nothing more comes before it runs dry
+    out = go(
+        {"start": adapt()},
+        {"restarted": True},
+        {"play": 20, "ahead": 20, "grow": -1, "cap": 20, "sample": True},
+        {"stall": 6, "ahead": 0},
+    )
+    assert out[0]["kbps"] is None and out[0]["to"] == "1080p-5000"
+
+
+def test_native_played_count_slipping_as_the_picture_stops_is_no_landing() -> None:
+    # half a second counted at each dry stall, between real segments 20 s apart
+    out = _phases((2, 60), (0.3, 200), seg=6, skew=0.5)
+    assert what(out) == [("down", "low")] and 1800 <= out[0]["kbps"] <= 2600, out
