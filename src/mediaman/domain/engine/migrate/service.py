@@ -420,6 +420,14 @@ def _remove_stale_copies(directory: Path) -> None:
             _remove_copy(str(directory / base))
 
 
+def remove_stale_dry_run_copies(conn: sqlite3.Connection) -> None:
+    """Remove the stale dry-run copies beside the database *conn* is open on: a copy holds the
+    whole database, sealed settings included, so one a killed run left should not stay."""
+    main = next((row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), "")
+    if main:
+        _remove_stale_copies(Path(main).parent)
+
+
 def _refuse_without_room_for_copy(db_path: Path) -> None:
     size = sum(p.stat().st_size for p in (db_path, Path(f"{db_path}-wal")) if p.exists())
     free = shutil.disk_usage(db_path.parent).free
