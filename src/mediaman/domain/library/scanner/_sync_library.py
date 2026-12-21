@@ -3,7 +3,7 @@
 Kept out of engine so the orchestrator stays small. Like _scan_library, these are
 module-level functions taking the mediaman.domain.library.scanner.engine.ScanEngine.
 
-A library is read whole, a full walk, once a week, when no sync of it has ended well
+A library is read whole, a full walk, once a day, when no sync of it has ended well
 yet, or when Plex holds another library under its id. Otherwise a run reads only the
 titles Plex added, changed or saw watched since the last one that ended well; which
 titles Plex lists now comes from a listing of keys, so one Plex no longer lists still
@@ -44,7 +44,8 @@ logger = logging.getLogger(__name__)
 # Settings key holding, for each library, from when its next sync reads and when it was
 # last walked whole.
 MARKS_KEY = "library_sync_marks"
-FULL_WALK_EVERY = timedelta(days=7)
+# Daily because Plex does not mark a file replaced by an upgrade as changed.
+FULL_WALK_EVERY = timedelta(days=1)
 # Plex may list a change a little after the time it gives it, so each run reads back this far.
 OVERLAP = timedelta(minutes=5)
 MOVIE_PAGE = 100

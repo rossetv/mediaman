@@ -235,9 +235,9 @@ def _read(plex):
     return {key for page in plex.reads for key in page}
 
 
-def test_a_library_is_read_whole_again_a_week_after_it_last_was(synced, freezer):
+def test_a_library_is_read_whole_again_a_day_after_it_last_was(synced, freezer):
     conn, plex = synced
-    freezer.tick(timedelta(days=6, hours=23))
+    freezer.tick(timedelta(hours=23))
     _sync(conn, plex)
     assert _read(plex) == set()
 
