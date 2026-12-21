@@ -1,0 +1,438 @@
+"""Adopt the movies and shows already in Plex into the engine's library.
+
+A fresh install with no Sonarr or Radarr has nothing in ``engine_`` tables yet, so the engine
+would fetch what Plex already holds. This reads each Plex library whose engine settings name a
+root folder and records its titles and files, so the engine owns them and never grabs them
+again. What is wanted of the rest follows the library's ``monitor_new``: a movie is monitored
+only under ``all``, and an episode as ``refresh_episodes`` monitors a new one.
+
+It is safe to run again: a title the engine already tracks, by TMDB id, is left as it is.
+A title is adopted whole or not at all. One that cannot be (no TMDB id, no file under the root
+folder, TMDB unreachable) is reported in the summary, never raised. So is each file Plex holds
+that could not be attached, and the engine episode it would have filled is left unmonitored: it
+is in the library, so the engine must not fetch it again.
+
+Plex numbers a show by TVDB, which can differ from TMDB's order. Where both sides give an air
+date, a file is attached by number only when the dates agree within a day; otherwise to the one
+episode that aired then, or to none.
+"""
+
+from __future__ import annotations
+
+import json
+import posixpath
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from functools import partial
+from typing import TYPE_CHECKING, Any, cast
+
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.config_store import list_library_settings
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.metadata.numbering import plan_refresh
+from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbMetadataClient, TmdbNotFoundError
+from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.platform.db import write_transaction
+
+if TYPE_CHECKING:
+    import sqlite3
+
+    from mediaman.domain.library.metadata._plex_types import PlexSeasonItem
+    from mediaman.domain.library.metadata.plex import PlexClient
+
+
+@dataclass(frozen=True)
+class Adopted:
+    title: str
+    kind: str  # "movie" or "series"
+    files: int
+
+
+@dataclass(frozen=True)
+class Skipped:
+    title: str
+    reason: str
+
+
+@dataclass
+class AdoptSummary:
+    adopted: list[Adopted] = field(default_factory=list)
+    skipped: list[Skipped] = field(default_factory=list)
+
+
+class _Unadoptable(Exception):
+    """Raised inside a title's transaction to undo it, with the reason it is skipped."""
+
+
+class _ListingFailed(Exception):
+    """Plex could not list a library; the message is safe to show (no URL, no token)."""
+
+
+def _listed(listing: Callable[[str], list[Any]], library: str) -> list[Any]:
+    try:
+        return listing(library)
+    except Exception as exc:  # plexapi and requests raise many types; only the name is kept
+        raise _ListingFailed(f"Plex could not list it ({type(exc).__name__})") from None
+
+
+# A file Plex holds: (path as the engine sees it, size in bytes, path relative to the root).
+_Found = tuple[str, int, list[str]]
+
+
+def adopt_from_plex(
+    conn: sqlite3.Connection,
+    plex: PlexClient,
+    tmdb: TmdbMetadataClient | None,
+    *,
+    now: str,
+    from_plex: PathMapper | None = None,
+) -> AdoptSummary:
+    """Adopt the titles of every Plex library whose settings name a root folder.
+
+    *tmdb* is needed for shows (their episodes come from TMDB, and a show Plex knows only by
+    its TVDB id is found there); without it every show is skipped. *from_plex* maps a path as
+    Plex sees it to the same path as mediaman does, when the two differ.
+    """
+    summary = AdoptSummary()
+    mapper = from_plex or PathMapper([])
+    for lib in list_library_settings(conn):
+        library = lib["plex_library_id"]
+        root = conn.execute(
+            "SELECT id, path FROM engine_root_folders WHERE id = ?", (lib["root_folder_id"],)
+        ).fetchone()
+        if root is None:
+            summary.skipped.append(Skipped(f"library {library}", "no root folder is set for it"))
+            continue
+        try:
+            if lib["kind"] == "movie":
+                for item in _listed(plex.get_movie_items, library):
+                    adopt = partial(
+                        _movie, conn, tmdb, lib, root, mapper, now, item, summary.skipped
+                    )
+                    _record(summary, item["title"], adopt)
+            else:
+                for title, seasons in _by_show(_listed(plex.get_show_seasons, library)):
+                    adopt = partial(
+                        _series, conn, tmdb, lib, root, mapper, now, seasons, summary.skipped
+                    )
+                    _record(summary, title, adopt)
+        except _ListingFailed as exc:
+            summary.skipped.append(Skipped(f"library {library}", str(exc)))
+    return summary
+
+
+def _record(summary: AdoptSummary, title: str, adopt: Callable[[], Adopted | str]) -> None:
+    try:
+        outcome = adopt()
+    except TmdbError:
+        outcome = "TMDB could not be read for it"
+    except _Unadoptable as exc:
+        outcome = str(exc)
+    except ValueError as exc:
+        outcome = f"the engine refused it: {exc}"
+    if isinstance(outcome, str):
+        summary.skipped.append(Skipped(title, outcome))
+    else:
+        summary.adopted.append(outcome)
+
+
+def _by_show(seasons: Iterable[PlexSeasonItem]) -> list[tuple[str, list[PlexSeasonItem]]]:
+    """Each show's seasons with its title; two shows sharing a title stay two."""
+    shows: dict[str, list[PlexSeasonItem]] = {}
+    for season in seasons:
+        shows.setdefault(season["show_rating_key"], []).append(season)
+    return [(group[0]["show_title"], group) for group in shows.values()]
+
+
+def _under_root(root: str, mapper: PathMapper, path: str) -> list[str] | None:
+    """The parts of *path* below *root*, or None when it is not below it."""
+    try:
+        mine = posixpath.normpath(mapper.map(posixpath.normpath(path)))
+    except ValueError:
+        return None
+    below = root.rstrip("/") + "/"
+    if not mine.startswith(below):
+        return None
+    return [p for p in mine[len(below) :].split("/") if p]
+
+
+def _file_fields(path: str, size: int, kind: str) -> dict[str, Any]:
+    name = posixpath.splitext(posixpath.basename(path))[0]
+    parsed = parse_release(name, "movie" if kind == "movie" else "tv")
+    quality = parsed.quality
+    return {
+        "size_bytes": size,
+        "quality_source": quality.source.name.lower(),
+        "quality_resolution": quality.resolution,
+        "quality_modifier": quality.modifier.name.lower(),
+        "quality_name": quality.name,
+        "revision_version": parsed.revision.version,
+        "revision_real": int(parsed.revision.real > 0),
+        "dolby_vision": int(parsed.dolby_vision),
+        "hdr": int(parsed.hdr),
+        "languages": json.dumps(list(parsed.languages)),
+        "release_group": parsed.release_group,
+        "release_title": name,
+        "quality_known": int(quality.name != UNKNOWN.name),
+    }
+
+
+@contextmanager
+def _atomic(conn: sqlite3.Connection) -> Iterator[None]:
+    """All of a title or none of it, also when the caller's transaction is already open."""
+    with write_transaction(conn):
+        conn.execute("SAVEPOINT adopt_plex_title")
+        try:
+            yield
+        except BaseException:
+            conn.execute("ROLLBACK TO adopt_plex_title")
+            conn.execute("RELEASE adopt_plex_title")
+            raise
+        conn.execute("RELEASE adopt_plex_title")
+
+
+# A (season, episode, air day) a Plex file holds; either of the last two may be unknown.
+_Place = tuple[int, int | None, date | None]
+_SAME_DAY = timedelta(days=1)
+
+
+def _day(value: Any) -> date | None:
+    """The calendar day of an air date given as a date, a datetime or an ISO string."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _match(
+    ids: dict[tuple[int, int], int],
+    dated: dict[int, date],
+    season: int,
+    number: int | None,
+    aired: date | None,
+) -> tuple[int | None, int | None]:
+    """(the engine episode a Plex place attaches to, the one it must not leave wanted).
+
+    By number when the air dates agree within a day or either is unknown; else the one episode
+    that aired then. A place that settles on none is blocked: the engine episode at its number
+    is neither filed with the wrong file nor fetched again.
+    """
+    by_number = None if number is None else ids.get((season, number))
+    if by_number is not None:
+        theirs = dated.get(by_number)
+        if aired is None or theirs is None or abs(theirs - aired) <= _SAME_DAY:
+            return by_number, None
+    if aired is None:
+        return None, None
+    same = [i for i, d in dated.items() if abs(d - aired) <= _SAME_DAY]
+    return (same[0], None) if len(same) == 1 else (None, by_number)
+
+
+def _tracked(conn: sqlite3.Connection, table: str, tmdb_id: int) -> bool:
+    return (
+        conn.execute(f"SELECT 1 FROM {table} WHERE tmdb_id = ?", (tmdb_id,)).fetchone() is not None
+    )
+
+
+def _movie(
+    conn: sqlite3.Connection,
+    tmdb: TmdbMetadataClient | None,
+    lib: dict[str, Any],
+    root: sqlite3.Row,
+    mapper: PathMapper,
+    now: str,
+    item: Any,
+    skipped: list[Skipped],
+) -> Adopted | str:
+    tmdb_id = item["tmdb_id"]
+    if tmdb_id is None:
+        return "Plex has no TMDB id for it"
+    if _tracked(conn, "engine_movies", tmdb_id):
+        return "already tracked"
+    title = item["title"]
+    found: list[_Found] = []
+    dropped: list[Skipped] = []
+    for tracked in item["tracked_files"]:
+        path, size = tracked["path"], tracked["size"]
+        parts = _under_root(root["path"], mapper, path)
+        if parts is not None and len(parts) >= 2:
+            found.append((path, size, parts))
+        else:
+            where = "is outside the root folder" if parts is None else "is loose in the root folder"
+            dropped.append(Skipped(f"{title}: {path}", f"file {where}"))
+    if not found:
+        return "no file in a folder of its own under the root folder"
+    path, size, parts = max(found, key=lambda f: f[1])
+    dropped.extend(
+        Skipped(f"{title}: {'/'.join(other)}", "file is not the movie's largest")
+        for other_path, _, other in found
+        if other_path != path
+    )
+    info = None
+    if tmdb is not None:
+        try:
+            info = tmdb.movie(tmdb_id)
+        except TmdbNotFoundError:
+            pass  # TMDB has no such movie: the Plex data is all there is, and worth adopting
+        except TmdbError:
+            # adopting without the details would make the next run call it tracked, for good
+            return "TMDB unavailable, try again"
+    with _atomic(conn):
+        movie_id = store.add_movie(
+            conn,
+            tmdb_id=tmdb_id,
+            title=item["title"],
+            now=now,
+            year=item["year"] or (info.year if info else None),
+            imdb_id=info.imdb_id if info else None,
+            original_language=info.original_language if info else None,
+            plex_library_id=lib["plex_library_id"],
+            root_folder_id=root["id"],
+            path=parts[0],
+            monitored=int(lib["monitor_new"] == "all"),
+        )
+        if info is not None:
+            store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
+            for alt in info.alt_titles:
+                store.add_alias(conn, "movie", movie_id, alt.title, "tmdb", alt.season_number)
+        store.add_movie_file(
+            conn, movie_id, "/".join(parts[1:]), now, **_file_fields(path, size, "movie")
+        )
+    skipped.extend(dropped)
+    return Adopted(item["title"], "movie", 1)
+
+
+def _series(
+    conn: sqlite3.Connection,
+    tmdb: TmdbMetadataClient | None,
+    lib: dict[str, Any],
+    root: sqlite3.Row,
+    mapper: PathMapper,
+    now: str,
+    seasons: list[PlexSeasonItem],
+    skipped: list[Skipped],
+) -> Adopted | str:
+    if tmdb is None:
+        return "no TMDB key is set, so its episodes cannot be listed"
+    first = seasons[0]
+    tmdb_id = first["tmdb_id"]
+    if tmdb_id is None and first["tvdb_id"] is not None:
+        tmdb_id = tmdb.find_by_tvdb(first["tvdb_id"]).series_tmdb_id
+    if tmdb_id is None:
+        return "Plex has no TMDB id for it, and TMDB has none for its TVDB id"
+    if _tracked(conn, "engine_series", tmdb_id):
+        return "already tracked"
+    # Each file once, with the (season, episode, air date) it holds and its parts below the root.
+    held: dict[str, tuple[int, list[str], list[_Place]]] = {}
+    # Files Plex holds that cannot be attached at all, with the places they stand for.
+    loose: dict[str, tuple[str, list[_Place]]] = {}
+    for season in seasons:
+        sizes = {f["path"]: f["size"] for f in season["tracked_files"]}
+        for episode in season["episodes"]:
+            path = episode["path"]
+            if not path:  # Plex lists the episode but holds no file for it
+                continue
+            place = (
+                season["season_number"],
+                episode["number"],
+                _day(cast("Mapping[str, Any]", episode).get("air_date")),
+            )
+            parts = _under_root(root["path"], mapper, path)
+            if parts is None or len(parts) < 2 or episode["number"] is None:
+                if parts is None:
+                    why = "is outside the root folder"
+                elif len(parts) < 2:
+                    why = "is loose in the root folder"
+                else:
+                    why = "has no episode number"
+                loose.setdefault(path, (why, []))[1].append(place)
+                continue
+            held.setdefault(path, (sizes.get(path, 0), parts, []))[2].append(place)
+    show = first["show_title"]
+    unattached = [Skipped(f"{show}: {path}", f"file {why}") for path, (why, _) in loose.items()]
+    if not held:
+        skipped.extend(unattached)
+        return "no file in a folder of its own under the root folder"
+    folder = Counter(parts[0] for _, parts, _ in held.values()).most_common(1)[0][0]
+    info = tmdb.series(tmdb_id)
+    series_type = lib["series_type_default"]
+    plan = plan_refresh(info, "tmdb", series_type=series_type)
+    attached = 0
+    with _atomic(conn):
+        series_id = store.add_series(
+            conn,
+            tmdb_id=tmdb_id,
+            title=info.title,
+            now=now,
+            series_type=series_type,
+            monitor_new=lib["monitor_new"],
+            tvdb_id=info.tvdb_id or first["tvdb_id"],
+            imdb_id=info.imdb_id,
+            year=info.year or first["year"],
+            original_language=info.original_language,
+            status=info.status,
+            runtime_minutes=plan.runtime_minutes,
+            plex_library_id=lib["plex_library_id"],
+            root_folder_id=root["id"],
+            path=folder,
+        )
+        for alt in info.alt_titles:
+            store.add_alias(conn, "series", series_id, alt.title, "tmdb", alt.season_number)
+        store.refresh_episodes(conn, series_id, plan.episodes, now)
+        rows = store.list_episodes(conn, series_id)
+        episode_ids = {(e["season_number"], e["episode_number"]): e["id"] for e in rows}
+        dated = {e["id"]: d for e in rows if (d := _day(e["air_date_utc"])) is not None}
+        taken: set[int] = set()
+        aside: set[int] = set()
+        dropped: list[Skipped] = []
+        for _, places in loose.values():
+            for place in places:
+                aside.update(i for i in _match(episode_ids, dated, *place) if i)
+        for path, (size, parts, places) in held.items():
+            matches = [_match(episode_ids, dated, *place) for place in places]
+            matched = list(dict.fromkeys(m for m, _ in matches if m))
+            blocked = {b for _, b in matches if b}
+            ids = [i for i in matched if i not in taken]
+            aside.update(blocked)
+            label = f"{info.title}: {'/'.join(parts)}"
+            if parts[0] != folder or not ids:
+                if not matched and blocked:
+                    why = "has air dates that disagree with the episodes TMDB lists"
+                elif not matched:
+                    why = "matches no episode TMDB lists"
+                elif parts[0] != folder:
+                    why = "is in a second folder of the show"
+                    aside.update(matched)
+                else:
+                    why = "another file already holds its episode"
+                dropped.append(Skipped(label, f"file {why}"))
+                continue
+            if blocked:
+                dropped.append(
+                    Skipped(label, "file holds numbers whose air dates disagree with TMDB's")
+                )
+            taken.update(ids)
+            store.add_episode_file(
+                conn, ids, "/".join(parts[1:]), now, **_file_fields(path, size, "tv")
+            )
+            attached += 1
+        if not attached:
+            skipped.extend(unattached)
+            skipped.extend(dropped)
+            raise _Unadoptable("none of its files matches an episode TMDB lists")
+        # Plex has a file for these; wanting them would fetch what the library already holds.
+        for episode_id in aside - taken:
+            conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (episode_id,))
+    skipped.extend(unattached)
+    skipped.extend(dropped)
+    return Adopted(info.title, "series", attached)
