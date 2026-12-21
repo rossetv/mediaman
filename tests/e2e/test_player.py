@@ -105,6 +105,19 @@ def test_a_film_frozen_as_it_starts_in_the_web_player_is_stepped_on_and_plays(
 # Where amy left the film off: past a second in, so a step from its very start is told apart.
 LEFT_OFF_S = 2.0
 
+# The film's one segment ends a second after its place, and the player then leaves for the film's
+# page: so the video's log, as it first plays past its place, is kept in sessionStorage, which
+# outlives the page, where a poll of the video could find the next page instead.
+PLAYED_ON = """(() => {
+  const keep = (e) => {
+    const v = e.target;
+    if (!(v instanceof HTMLMediaElement) || sessionStorage.playedOn) return;
+    if (v.currentTime > PAST) sessionStorage.playedOn = JSON.stringify(__videoLog);
+  };
+  addEventListener('timeupdate', keep, true);
+  addEventListener('ended', keep, true);
+})()""".replace("PAST", str(LEFT_OFF_S + 0.3))
+
 
 def test_a_film_resumed_in_the_web_player_is_not_stepped_on_before_hls_js_seeks_to_its_place(
     browser, mediaman
@@ -126,20 +139,18 @@ def test_a_film_resumed_in_the_web_player_is_not_stepped_on_before_hls_js_seeks_
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script(VIDEO_LOG)
         page.add_init_script(test_tv._frozen_at_start("late"))
+        page.add_init_script(PLAYED_ON)
         page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}?resume=1")
         page.wait_for_function(PLAYS_OR_WAITS)
         if page.is_visible(".player-start"):
             page.click(".player-start")
         try:
-            page.wait_for_function(
-                f"() => document.querySelector('.player-video').currentTime > {LEFT_OFF_S + 0.3}",
-                timeout=20000,
-            )
+            page.wait_for_function("() => sessionStorage.playedOn", timeout=20000)
         except PlaywrightTimeoutError:
             raise AssertionError(
                 f"the film never played on from its place:\n{page.evaluate(VIDEO_STATE)}"
             ) from None
-        log = page.evaluate("() => __videoLog")
+        log = json.loads(page.evaluate("() => sessionStorage.playedOn"))
         # hls.js may seek over the gap at the film's very start; nothing else may move it from
         # its place. (Chromium names no page script for a seek the page makes from a timer.)
         steps = [
