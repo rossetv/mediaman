@@ -427,7 +427,8 @@ class Importer:
         under SWEEP_DAYS old: copy temp files older than cleanup.MIN_TEMP_AGE, and old files
         moved aside whose import no longer runs. Such an old file goes back to its name while
         it is still current (beside it, under a free name, when the name is taken), and is
-        deleted otherwise."""
+        deleted otherwise. So is an old file a stopped import of a title evicted meanwhile
+        left at its own name, when the stop could not delete it."""
         conn = self._connect()
         clock = datetime.fromisoformat(self._clock())
         now = clock.timestamp()
@@ -452,6 +453,16 @@ class Importer:
         for (aside,) in asides:
             if os.path.lexists(aside):
                 self._settle_aside(conn, aside)
+        stopped = conn.execute(
+            "SELECT s.*, g.tracking_id FROM engine_import_steps s"
+            " JOIN engine_grabs g ON g.id = s.grab_id"
+            " WHERE s.step = ? AND s.old_file_id IS NOT NULL AND s.updated_at >= ?",
+            (state.IMPORT_FAILED, bound[-1]),
+        ).fetchall()
+        for step in stopped:
+            grab = find_grab(conn, _tracking(step["tracking_id"]))
+            if grab is not None:
+                self._drop_evicted_old(conn, grab, step, tuple(e.id for e in grab.episodes))
 
     def _settle_aside(self, conn: sqlite3.Connection, aside: str) -> None:
         steps = conn.execute(
@@ -877,11 +888,58 @@ class Importer:
             ):
                 self._delete_aside(conn, grab, aside)
                 return
+        else:
+            self._drop_evicted_old(conn, grab, step, items.get(src, ()))
         try:
             if aside and os.path.lexists(aside) and not os.path.lexists(target):
                 os.rename(aside, target)
         except OSError as exc:
             logger.warning("could not put the old file %s back at %s: %s", aside, target, exc)
+
+    def _drop_evicted_old(
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        step: sqlite3.Row,
+        episode_ids: tuple[int, ...],
+    ) -> None:
+        """Delete the old file a stopped step named, still at its own name, with its row,
+        when its title was evicted and nothing has it as its current file or still plans to
+        replace it: the eviction no longer tracks it, so left there it would stay for good.
+        Only from inside the title's mounted root folder; one that cannot go now is left to
+        sweep_leftovers."""
+        old_id = step["old_file_id"]
+        if old_id is None or _still_current(conn, grab.kind, old_id):
+            return
+        if not store.is_evicted(conn, episode_ids=episode_ids, movie_id=grab.movie_id):
+            return
+        if _named_by_open_step(conn, grab.kind, old_id):
+            return
+        title = _title(conn, grab)
+        path = _file_path(conn, grab.kind, old_id)
+        if title is None or path is None:
+            return
+        if path == step["target_path"] and not _old_file_at(path, step["temp_path"]):
+            # What is at the old name may be the new file that could not be put back.
+            return
+        if not _mounted(title.root) or unavailable_folder(path, [title.root]) is not None:
+            return
+        try:
+            done = self._delete(
+                [{"path": path, "size": 0}],
+                allowed_roots=read_delete_allowed_roots_setting(conn),
+                protected_paths=_current_paths(conn, grab),
+            )
+        except DeletionRefused as exc:
+            logger.warning("old file %s of an evicted title kept for now: %s", path, exc)
+            return
+        if done.failed:
+            logger.warning("old file %s of an evicted title kept for now: %s", path, done.failed)
+            return
+        try:
+            store.remove_file(conn, "movie" if grab.kind == "movie" else "episode", old_id)
+        except ValueError as exc:
+            logger.info("file row %s kept: %s", old_id, exc)
 
     def _delete_aside(self, conn: sqlite3.Connection, grab: GrabMatch, aside: str) -> None:
         """Delete an evicted title's old file from where it waits; if it cannot go, it stays
@@ -1201,6 +1259,19 @@ def _file_path(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> str | 
     if folder is None:
         return None
     return posixpath.join(folder, store.clean_relative_path(row["relative_path"]))
+
+
+def _named_by_open_step(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> bool:
+    """Whether an import still open plans to replace the file."""
+    marks = ", ".join("?" for _ in _OPEN)
+    return (
+        conn.execute(
+            "SELECT 1 FROM engine_import_steps s JOIN engine_grabs g ON g.id = s.grab_id"
+            f" WHERE s.old_file_id = ? AND g.kind = ? AND s.step IN ({marks}) LIMIT 1",
+            (file_id, grab_kind, *_OPEN),
+        ).fetchone()
+        is not None
+    )
 
 
 def _still_current(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> bool:
