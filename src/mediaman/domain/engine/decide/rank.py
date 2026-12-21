@@ -4,8 +4,9 @@ the most wanted episodes.
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 Order, first difference wins: quality, revision, language (Dolby Vision breaks a tie), episode
-count (a season pack outranks a single episode), lowest episode, indexer priority, age (in
-logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
+count (a season pack outranks any other release, then a standard show prefers fewer episodes and
+an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
+then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
 Deliberate differences: torrent comparisons are gone, and one post that several indexers carry
 is merged first, so it is one candidate with the others as fallbacks.
 """
@@ -52,14 +53,13 @@ def merge_twins(candidates: Iterable[Candidate]) -> list[Candidate]:
 def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     """The candidates to grab for ``ctx``, taken from ``ranked`` (best first).
 
-    A movie takes the best one. For a show, season packs go first, then the rest, each in rank
-    order; a candidate is taken when it holds a wanted episode no taken one holds, and shares
-    no episode at all with one already taken.
+    A movie takes the best one. For a show, ``ranked`` is walked in order (a season pack is
+    ahead of the singles it holds only when the ranking puts it there); a candidate is taken
+    when it holds a wanted episode and shares no episode at all with one already taken.
     """
     ordered = list(ranked)
     if ctx.unit.kind == "movie":
         return ordered[:1]
-    ordered.sort(key=lambda c: not c.season_pack)  # stable: rank order holds within each group
     taken: list[Candidate] = []
     covered: set[int] = set()
     for candidate in ordered:
@@ -105,7 +105,8 @@ def _key(
         -c.revision.real,
         -c.revision.version,
         -score,
-        -count,
+        not c.season_pack,
+        -count if ctx.series_type == "anime" else count,
         lowest,
         c.indexer_priority,
         _age_bucket(c, now),
@@ -114,11 +115,19 @@ def _key(
 
 
 def _age_bucket(c: Candidate, now: datetime) -> float:
+    """Smaller is newer: Sonarr's usenet age buckets, negated."""
     posted = _posted(c)
     if posted is None:
         return float("inf")  # an unknown age is the oldest
-    hours = max((now - posted).total_seconds() / 3600, 1)
-    return round(log10(hours))
+    age = now - posted
+    hours = age.total_seconds() / 3600
+    if hours < 1:
+        return -1000
+    if hours <= 24:
+        return -100
+    if age.days <= 7:
+        return -10
+    return round(log10(age.days))  # whole days, rounded to even like Sonarr's Math.Round
 
 
 def _posted(c: Candidate) -> datetime | None:

@@ -210,6 +210,22 @@ def test_the_indexers_id_for_the_title_stands_in_for_its_name() -> None:
     assert _judge("Exemple.Spectacle.S01E02.1080p.WEB-DL-GRP", tvdbid=5001).accepted
 
 
+def test_a_release_tagged_with_another_titles_id_is_refused_though_its_name_matches() -> None:
+    name = "Example.Show.S01E02.1080p.WEB-DL-GRP"
+    ctx = _tv(imdb_id="tt0123456", tmdb_id=77)
+    assert _reasons(_judge(name, ctx, tvdbid=9999)) == {Reason.WRONG_TITLE}
+    assert _reasons(_judge(name, ctx, imdbid="7654321")) == {Reason.WRONG_TITLE}
+    assert _reasons(_judge(name, ctx, tmdbid=4242)) == {Reason.WRONG_TITLE}
+    movie = "The.Lord.of.Things.2014.1080p.BluRay.x264-GRP"
+    assert _reasons(_judge(movie, _movie(), imdbid="7654321")) == {Reason.WRONG_TITLE}
+
+
+def test_an_id_the_title_has_no_counterpart_for_does_not_refuse_a_release_named_right() -> None:
+    name = "Example.Show.S01E02.1080p.WEB-DL-GRP"
+    assert _judge(name, imdbid="7654321").accepted  # the title has no imdb id to disagree with
+    assert _judge(name, tvdbid=0).accepted  # 0 is an indexer's way of saying none
+
+
 def test_a_show_named_with_its_year_matches_that_year_only() -> None:
     ctx = _tv(names=("Example Show (2019)",), year=2019)
     assert _judge("Example.Show.2019.S01E02.1080p.WEB-DL-GRP", ctx).accepted

@@ -110,6 +110,14 @@ def test_a_season_pack_outranks_a_single_episode_of_the_same_quality() -> None:
     assert _order([single, pack]) == [pack.name, single.name]
 
 
+def test_a_standard_show_prefers_fewer_episodes_and_an_anime_more() -> None:
+    one = _cand("Example.Show.S01E01.1080p.WEB-DL-GRP")
+    two = _cand("Example.Show.S01E01E02.1080p.WEB-DL-GRP", guid="two")
+    assert len(one.episode_ids) == 1 and len(two.episode_ids) == 2
+    assert _order([two, one]) == [one.name, two.name]
+    assert _order([one, two], _ctx(series_type="anime")) == [two.name, one.name]
+
+
 def test_the_earlier_episode_comes_first() -> None:
     later = _cand("Example.Show.S01E03.1080p.WEB-DL-GRP", priority=1)
     earlier = _cand("Example.Show.S01E01.1080p.WEB-DL-GRP", priority=50)
@@ -131,6 +139,21 @@ def test_a_newer_post_wins_by_age_bucket_and_a_small_gap_does_not() -> None:
     a = _cand(guid="a", indexer=1, size=1000 * MB, posted=NOW - timedelta(hours=5))
     b = _cand(guid="b", indexer=2, size=3000 * MB, posted=NOW - timedelta(hours=6))
     assert [c.guid for c in rank([a, b], _ctx(), now=NOW)] == ["b", "a"]
+
+
+def test_age_falls_in_buckets_under_an_hour_a_day_a_week_then_by_log() -> None:
+    def newer_wins(newer: timedelta, older: timedelta) -> bool:
+        # the older one is the larger, so only the age bucket can put the newer one first
+        a = _cand(guid="newer", indexer=1, size=1000 * MB, posted=NOW - newer)
+        b = _cand(guid="older", indexer=2, size=3000 * MB, posted=NOW - older)
+        return [c.guid for c in rank([b, a], _ctx(), now=NOW)] == ["newer", "older"]
+
+    assert newer_wins(timedelta(minutes=30), timedelta(hours=3))
+    assert newer_wins(timedelta(hours=23), timedelta(hours=25))
+    assert newer_wins(timedelta(days=6), timedelta(days=8))
+    assert newer_wins(timedelta(days=8), timedelta(days=40))
+    # eight and twenty days share a log bucket, so the larger one wins on size
+    assert not newer_wins(timedelta(days=8), timedelta(days=20))
 
 
 def test_a_release_with_no_posting_time_ranks_as_the_oldest() -> None:
@@ -197,10 +220,18 @@ def _set(ranked: list[Candidate], ctx: TitleContext | None = None) -> list[str]:
 
 
 def test_the_best_set_takes_the_pack_and_not_the_episodes_it_holds() -> None:
-    pack = _cand("Example.Show.S01.720p.WEB-DL-GRP")
+    pack = _cand("Example.Show.S01.1080p.WEB-DL-GRP")
     single = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP")
-    # the single ranks higher, but a pack goes first and the single overlaps it
-    assert _set([single, pack]) == [pack.name]
+    ranked = rank([single, pack], _ctx(), now=NOW)
+    assert _set(ranked) == [pack.name]
+
+
+def test_a_lower_quality_pack_does_not_displace_the_better_episodes_it_holds() -> None:
+    pack = _cand("Example.Show.S01.480p.WEB-DL-GRP")
+    singles = [_cand(f"Example.Show.S01E0{n}.1080p.WEB-DL-GRP") for n in range(1, 5)]
+    ranked = rank([pack, *singles], _ctx(), now=NOW)
+    assert ranked[-1].name == pack.name
+    assert _set(ranked) == [s.name for s in singles]
 
 
 def test_the_best_set_takes_episodes_that_do_not_overlap() -> None:

@@ -82,7 +82,12 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
     parsed = candidate.parsed
     if parsed.unparsed:
         return Refusal(_PROFILE, "its name could not be read", Reason.UNPARSED)
-    if not (_title_matches(candidate, ctx) or _id_matches(candidate, ctx)):
+    # An id the indexer tags the post with beats its name either way: it stands in for a
+    # name that does not match, and a different one refuses a name that does.
+    ids = _ids_agree(candidate, ctx)
+    if ids is None:
+        ids = _title_matches(candidate, ctx)
+    if not ids:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
     if ctx.unit.kind == "movie":
         return None
@@ -117,15 +122,21 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     return bool(known & offered)
 
 
-def _id_matches(candidate: Candidate, ctx: TitleContext) -> bool:
-    """The indexer tags the post with one of the title's own ids."""
+def _ids_agree(candidate: Candidate, ctx: TitleContext) -> bool | None:
+    """Whether the ids the indexer tags the post with are the title's own: True when one is,
+    False when it carries ids for what the title has ids for and none is, None when no id of a
+    kind both sides have is there to compare."""
     item = candidate.item
-    if ctx.tmdb_id is not None and item.tmdbid == ctx.tmdb_id:
-        return True
-    if ctx.unit.kind == "tv" and ctx.tvdb_id is not None and item.tvdbid == ctx.tvdb_id:
-        return True
-    ours, theirs = _imdb_number(ctx.imdb_id), _imdb_number(item.imdbid)
-    return ours is not None and ours == theirs
+    tv = ctx.unit.kind == "tv"
+    pairs = [
+        (item.tmdbid, ctx.tmdb_id),
+        (item.tvdbid, ctx.tvdb_id) if tv else (None, None),
+        (_imdb_number(item.imdbid), _imdb_number(ctx.imdb_id)),
+    ]
+    compared = [(theirs, ours) for theirs, ours in pairs if theirs and ours]
+    if not compared:
+        return None
+    return any(theirs == ours for theirs, ours in compared)
 
 
 def _imdb_number(imdb_id: str | None) -> int | None:
