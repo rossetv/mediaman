@@ -325,6 +325,7 @@ def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
 ):
     world = World(conn, monkeypatch, tmp_path, "shadow")
     stuck, told = threading.Event(), threading.Event()
+    real_stop = Ticker.stop
     monkeypatch.setattr(Ticker, "stop", lambda self, timeout: stuck.wait(WAIT))
     monkeypatch.setattr(SearchRunner, "stop", lambda self: told.set())
     assert world.runtime.start() is not None
@@ -333,6 +334,7 @@ def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
 
     assert told.is_set()
     stuck.set()
+    assert real_stop(world.runtime.ticker, WAIT)
 
 
 def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start_to_mail(conn):
