@@ -358,6 +358,8 @@ html.has-tv-remote { overflow: hidden; }
 .tv-rem__pill.player-pill { flex: none; padding: 0 16px; }
 /* Quality says what plays, in figures of one width, so the pill keeps its size as it changes. */
 .tv-rem__q > span { font-variant-numeric: tabular-nums; }
+.tv-rem__q-res { color: var(--t2); }
+.tv-po .player-menu-item--stack .player-menu-side.is-now { color: var(--g-accent-text); }
 /* Alone, where the title has no tracks to choose, it takes the row. */
 .tv-rem__tools:has(.player-av-wrap[hidden]) .tv-rem__pill.player-pill { flex: 1; }
 .tv-rem .player-pill .ico { font-size: 16px; color: var(--t2); }

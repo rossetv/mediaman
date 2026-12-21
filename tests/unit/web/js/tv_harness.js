@@ -1306,6 +1306,18 @@ const PLAYER = {
   },
   // Right past the subtitles to the quality, down to Automatic, OK. `how`: 'converted', an
   // original the TV could not take as it is; 'bare', a film with no tracks to choose.
+  // The quality rows of a play that adapts: what each says, and the class of its second line.
+  async adaptRows(how) {
+    const adapt = (from, step) => ({ from, step, run: 'r1', ladder: [], file_kbps: null, original_ok: true, hevc: false });
+    const more = how === 'auto' ? { quality: 'auto', adapt: adapt('auto', '1080p-5000') }
+      : how === 'original' ? { quality: 'original', copied: null, adapt: adapt('original', 'medium') }
+      : how === 'originalFailed' ? { quality: 'original', copied: null, original_why: 'cannot_level', adapt: adapt('original', 'original') }
+      : how === 'picked' ? { quality: 'best', adapt: null }
+      : { quality: 'auto' };
+    const t = await inApp(more);
+    t.press(RIGHT); t.press(RIGHT); t.press(OK);
+    return { rows: t.options().slice(-7), now: t.panel().querySelectorAll('.tk-now').map((n) => n.textContent) };
+  },
   async pickQuality(how) {
     const more = how === 'converted' ? { quality: 'original', copied: null } : how === 'unlevelled' ? { quality: 'original', copied: null, original_why: 'cannot_level' } : how === 'bare' ? { audio_tracks: [], subtitle_tracks: [], quality: 'low' } : { quality: 'original', copied: 'h264' };
     const t = await inApp(more);
@@ -1313,10 +1325,10 @@ const PLAYER = {
     t.press(RIGHT); t.press(RIGHT); t.press(OK);
     t.answers.tracks = { ok: true, id: 7 };
     const wide = t.panel().className;
-    const opened = t.options().slice(-5);
+    const opened = t.options().slice(-7);
     for (let i = 0; i < 3; i += 1) t.press(RIGHT);
     t.press(how === 'bare' ? UP : DOWN);
-    const moved = t.options().slice(-5);
+    const moved = t.options().slice(-7);
     t.press(OK);
     await t.step(600);
     return { offered, wide, opened, moved, sent: t.paths('tracks').map((c) => c.body), gone: t.panel() === null };

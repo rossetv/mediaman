@@ -3695,6 +3695,8 @@ scenarios.qualities = async () => ({
   fellBack: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: undefined, copied: null, original_why: 'start_failed' }) })] }),
   cast: await qualityRows({ tvs: [], cast: { now: aCast({ quality: 'auto' }) } }),
   // The server converted it and says why this TV cannot show the picture as it is.
+  stepped: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'auto', adapt: { from: 'auto', step: '1080p-5000' } }) })] }),
+  steppedOriginal: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'original', copied: null, adapt: { from: 'original', step: 'medium' } }) })] }),
   cannotShow: await qualityRows({ tvs: [aTv({ play: aPlay({ quality: 'best', copied: null, original_why: 'dolby_vision' }) })] }),
 });
 
@@ -3830,6 +3832,15 @@ scenarios.qualityPill = async () => {
   const cast = await page({ tvs: [], cast: { now: aCast({ quality: null }) } });
   await cast.open();
   out.cast = pill(cast)[0];
+  const stepped = async (more) => {
+    const s = await page({ tvs: [aTv({ play: aPlay(more) })] });
+    await s.open();
+    return [...pill(s).slice(1, 2), s.$('[data-quality-name] .tv-rem__q-res') ? s.$('[data-quality-name] .tv-rem__q-res').textContent : null];
+  };
+  out.steppedAuto = await stepped({ quality: 'auto', adapt: { from: 'auto', step: '1080p-5000' } });
+  out.steppedOriginal = await stepped({ quality: 'original', copied: null, adapt: { from: 'original', step: 'medium' } });
+  out.original = await stepped({ quality: 'original', copied: 'h264', adapt: { from: 'original', step: 'original' } });
+  out.picked = await stepped({ quality: 'best', adapt: null });
   return out;
 };
 

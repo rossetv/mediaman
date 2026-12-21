@@ -14,7 +14,9 @@ QUALITIES = [
     # A word joiner after the hyphen: "Wi-Fi" never breaks across two lines.
     "AutomaticConverted, smoother on weak Wi-\u2060Fi",
     "1080p8 Mbps",
+    "1080p5 Mbps",
     "720p4 Mbps",
+    "720p2 Mbps",
     "480p1.5 Mbps",
 ]
 
@@ -48,4 +50,27 @@ def test_a_film_with_no_tracks_to_choose_still_offers_its_quality() -> None:
     assert "Audio & subtitles" in out["offered"]
     # The focus starts on the quality it plays at.
     assert out["opened"][-1] == "tk-o on f 480p1.5 Mbps"
-    assert out["sent"] == [{"play_id": "p1", "quality": "medium"}]
+    assert out["sent"] == [{"play_id": "p1", "quality": "720p-2000"}]
+
+
+@pytest.mark.parametrize(
+    ("how", "now"),
+    [
+        ("auto", ["Playing 1080p \u00b7 5 Mbps now"]),
+        ("original", ["Playing 720p \u00b7 4 Mbps for now: connection too slow"]),
+        # An Original that did not play keeps its reason, and a hand-picked quality or an old server says nothing new.
+        ("originalFailed", []),
+        ("picked", []),
+        ("old", []),
+    ],
+)
+def test_a_stepped_play_says_what_it_plays_now_on_its_own_row_only(how, now) -> None:
+    result = run_node(
+        HARNESS, "player", "adaptRows", how, node_args=("--expose-internals",), timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert out["now"] == now
+    assert len(out["rows"]) == 7
+    if how == "originalFailed":
+        assert "Can\u2019t level its sound" in out["rows"][0]

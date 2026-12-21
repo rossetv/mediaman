@@ -43,9 +43,18 @@
     // A word joiner keeps Wi-Fi from breaking at its hyphen.
     ['auto', 'Automatic', 'Converted, smoother on weak Wi-\u2060Fi'],
     ['best', '1080p', '8 Mbps'],
+    ['1080p-5000', '1080p', '5 Mbps'],
     ['medium', '720p', '4 Mbps'],
+    ['720p-2000', '720p', '2 Mbps'],
     ['low', '480p', '1.5 Mbps'],
   ];
+  /* The row's ladder label for the step a play is on, or null for the original or an unknown one. */
+  function stepLabel(id) {
+    for (var i = 0; i < QUALITIES.length; i++) {
+      if (QUALITIES[i][0] === id && id !== 'original' && id !== 'auto') return QUALITIES[i][1] + ' \u00b7 ' + QUALITIES[i][2];
+    }
+    return null;
+  }
   /* Why Original plays converted, where the person can change it. */
   var NOT_ORIGINAL = {
     too_big_to_level: 'Too big to level: turn off Reduce loud sounds',
@@ -146,7 +155,7 @@
         button.setAttribute('type', 'button');
         button.appendChild(element('i', 'tk-tick'));
         var label = button.appendChild(element('span', 'tk-n', words[0]));
-        if (words[1]) label.appendChild(element('small', '', words[1]));
+        if (words[1]) label.appendChild(element('small', words[2] ? 'tk-now' : '', words[1]));
         var item = { node: button, kind: kind, id: choices[i].id, on: choices[i].on, col: columns.length, row: c.items.length };
         if (item.on) c.row = item.row;
         button.onclick = clicked(item);
@@ -182,12 +191,20 @@
     }
     choices = [];
     for (i = 0; i < QUALITIES.length; i++) {
-      var q = QUALITIES[i], on = (play.quality || 'original') === q[0], side = q[2];
+      var q = QUALITIES[i], on = (play.quality || 'original') === q[0], side = q[2], now = false;
+      var adapt = play.adapt, plays = adapt ? stepLabel(adapt.step) : null;
       // Null once the stream has started without its video as it is.
       if (on && q[0] === 'original' && play.copied === null) {
         side = NOT_ORIGINAL[play.original_why] || 'Plays as Automatic on this TV';
       }
-      choices.push({ id: q[0], words: [q[1], side], on: on });
+      if (on && plays && q[0] === 'auto' && adapt.from === 'auto') {
+        side = 'Playing ' + plays + ' now';
+        now = true;
+      } else if (on && plays && q[0] === 'original' && adapt.from === 'original') {
+        side = 'Playing ' + plays + ' for now: connection too slow';
+        now = true;
+      }
+      choices.push({ id: q[0], words: [q[1], side, now], on: on });
     }
     column('Quality', 'quality', choices);
     // Three columns take a wider panel, so that each is as wide as two are.
