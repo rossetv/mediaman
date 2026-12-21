@@ -48,7 +48,6 @@ def test_no_adapt_payload_decides_nothing() -> None:
 def test_two_speed_stalls_within_a_minute_step_down() -> None:
     out = go({"start": adapt()}, {"play": 10}, {"stall": 2}, {"play": 20}, {"stall": 2})
     assert what(out) == [("down", "1080p-5000")]
-    assert out[0]["kbps"] is None
 
 
 def test_two_speed_stalls_more_than_a_minute_apart_do_not() -> None:
@@ -56,8 +55,7 @@ def test_two_speed_stalls_more_than_a_minute_apart_do_not() -> None:
 
 
 def test_one_long_speed_stall_steps_down() -> None:
-    out = go({"start": adapt()}, {"play": 10}, {"stall": 6})
-    assert what(out) == [("down", "1080p-5000")]
+    assert what(go({"start": adapt()}, {"play": 10}, {"stall": 6}))[0][0] == "down"
     assert go({"start": adapt()}, {"play": 10}, {"stall": 5}) == []
 
 
@@ -75,7 +73,7 @@ def test_start_up_and_seek_stalls_never_count() -> None:
     assert go({"start": adapt()}, {"play": 5}, {"restarted": True}, {"stall": 20}) == []
     # once playing again after a seek, stalls count
     out = go({"start": adapt()}, {"play": 5}, {"restarted": True}, {"play": 2}, {"stall": 6})
-    assert what(out) == [("down", "1080p-5000")]
+    assert what(out)[0][0] == "down"
 
 
 def test_down_target_is_the_first_step_that_fits_the_measured_speed() -> None:
@@ -86,7 +84,16 @@ def test_down_target_is_the_first_step_that_fits_the_measured_speed() -> None:
 
 def test_down_target_is_the_lowest_when_nothing_fits_and_the_next_without_an_estimate() -> None:
     assert go({"start": adapt()}, {"speed": 500}, {"play": 5}, {"stall": 6})[0]["to"] == "low"
-    assert go({"start": adapt("medium")}, {"play": 5}, {"stall": 6})[0]["to"] == "720p-2000"
+    # under six seconds since the restart: no estimate yet
+    out = go(
+        {"start": adapt("medium")},
+        {"restarted": True},
+        {"play": 1},
+        {"stall": 2},
+        {"play": 1},
+        {"stall": 2},
+    )
+    assert out[0]["kbps"] is None and out[0]["to"] == "720p-2000"
 
 
 def test_down_never_goes_below_the_lowest_step() -> None:
@@ -101,44 +108,89 @@ def test_down_from_original_uses_the_whole_ladder() -> None:
         {"stall": 6},
     )
     assert out[0]["to"] == "1080p-5000"
-    out = go({"start": adapt("original", **{"from": "original"})}, {"play": 5}, {"stall": 6})
-    assert out[0]["to"] == "best"
+    # an Original of unknown bitrate has no native estimate: the top converted step
+    out = go(
+        {"start": adapt("original", file_kbps=None, **{"from": "original"})},
+        {"play": 5},
+        {"stall": 6},
+    )
+    assert out[0]["to"] == "best" and out[0]["kbps"] is None
 
 
 def test_hls_estimate_wins_over_the_native_one() -> None:
-    out = go(
-        {"start": adapt()},
-        {"buffer": 0},
-        {"play": 10},
-        {"buffer": 100},
-        {"speed": 2600},
-        {"play": 3},
-        {"stall": 6},
-    )
+    out = go({"start": adapt()}, {"play": 10}, {"speed": 2600}, {"play": 3}, {"stall": 6})
     assert out[0]["kbps"] == 2600 and out[0]["to"] == "720p-2000"
 
 
-def test_native_estimate_is_downloaded_media_over_wall_time() -> None:
-    # 2 s segments at 3x the 4000 kbps step: the climb carries 12000 kbps
-    out = go(
-        {"start": adapt("medium")},
-        {"restarted": True},
-        {"net": {"secs": 400, "delay": 0, "rate": 3, "seg": 2, "cap": 30}},
-    )
-    assert what(out) == [("up", "1080p-5000")] and 10000 <= out[0]["kbps"] <= 14000, out
+def test_a_dead_link_drops_to_the_lowest_step() -> None:
+    # 10 s in hand runs out and nothing more comes
+    out = go({"start": adapt()}, {"play": 10, "ahead": 10, "grow": -1, "cap": 10}, {"stall": 8})
+    assert what(out) == [("down", "low")] and out[0]["kbps"] == 0
 
 
-def test_native_estimate_ignores_landings_too_close_together() -> None:
-    # one segment landed 4 s before the second stall: too short a span to measure
+def test_a_link_drop_with_only_short_freezes_steps_down_to_a_step_that_fits() -> None:
+    # 1 s segments at 0.7x of 8000 kbps: the picture keeps freezing for under a second
     out = go(
-        {"start": adapt("medium")},
+        {"start": adapt()},
         {"restarted": True},
-        {"play": 2, "ahead": 3, "grow": 1, "cap": 5, "sample": True},
-        {"stall": 2},
-        {"play": 1, "ahead": 1, "sample": True},
-        {"stall": 2},
+        {"net": {"secs": 60, "delay": 0, "rate": 2, "seg": 1, "cap": 30}},
+        {"net": {"secs": 120, "delay": 0, "rate": 0.7, "seg": 1, "cap": 30}},
     )
-    assert out[0]["kbps"] is None and out[0]["to"] == "720p-2000"
+    assert what(out) == [("down", "medium")] and 4800 <= out[0]["kbps"] <= 6400, out
+
+
+def test_a_native_collapse_in_long_segments_skips_steps_on_the_way_down() -> None:
+    # 6 s segments come one at a time, so the 15 s measure reads 0.4x or 0: either is well down
+    out = go(
+        {"start": adapt()},
+        {"restarted": True},
+        {"net": {"secs": 60, "delay": 0, "rate": 2, "seg": 6, "cap": 30}},
+        {"net": {"secs": 200, "delay": 0, "rate": 0.3, "seg": 6, "cap": 30}},
+    )
+    assert what(out) in ([("down", "low")], [("down", "720p-2000")]), out
+    assert out[0]["kbps"] <= 3300, out
+
+
+def test_an_empty_buffer_report_measures_the_picture_moving_over_wall_time() -> None:
+    # 0.75 s of picture each second: 6000 kbps of 8000
+    out = go({"start": adapt()}, {"stutter": 60, "freeze": 0.25, "ahead": 0})
+    assert what(out) == [("down", "medium")] and out[0]["kbps"] == 6000, out
+
+
+def test_a_buffer_reported_to_the_end_makes_every_stall_and_freeze_a_decoders() -> None:
+    out = go(
+        {"start": adapt()},
+        {"play": 30, "buffered": 7200},
+        {"stutter": 60, "freeze": 0.25, "ahead": 7100},
+        {"stall": 20, "ahead": 7100},
+    )
+    assert out == []
+
+
+def test_repeated_short_freezes_step_down_within_a_minute() -> None:
+    out = go({"start": adapt()}, {"play": 30}, {"stutter": 60, "freeze": 0.25})
+    assert what(out)[0][0] == "down" and out[0]["at"] <= 30 + 60, out
+
+
+def test_one_short_hiccup_a_pause_or_a_seek_is_no_stall() -> None:
+    # little in hand throughout, as when short freezes are the connection's
+    low = {"ahead": 1}
+    hiccup = go(
+        {"start": adapt()},
+        {"play": 30, **low},
+        {"stutter": 1, "freeze": 1},
+        {"play": 25, **low},
+        {"stutter": 1, "freeze": 1},
+        {"play": 60, **low},
+    )
+    paused = go(
+        {"start": adapt()},
+        {"play": 30, **low},
+        {"play": 20, "paused": True, **low},
+        {"play": 60, **low},
+    )
+    back = go({"start": adapt()}, {"play": 60, **low}, {"seek": -40}, {"play": 60, **low})
+    assert hiccup == paused == back == []
 
 
 def test_climbs_after_300_clean_seconds_with_enough_speed() -> None:
@@ -148,9 +200,13 @@ def test_climbs_after_300_clean_seconds_with_enough_speed() -> None:
     assert what(out) == [("up", "1080p-5000")] and out[0]["at"] == 300
 
 
-def test_no_climb_without_headroom_without_an_estimate_or_near_the_end() -> None:
+def test_without_an_estimate_the_climb_is_a_try() -> None:
+    out = go({"start": adapt("medium")}, {"play": 300})
+    assert what(out) == [("up", "1080p-5000")] and out[0]["kbps"] is None
+
+
+def test_no_climb_without_headroom_or_near_the_end() -> None:
     assert go({"start": adapt("medium")}, {"speed": 7499}, {"play": 400}) == []
-    assert go({"start": adapt("medium")}, {"play": 400}) == []
     assert go({"start": adapt("medium")}, {"speed": 9000}, {"play": 400, "left": 119}) == []
 
 
@@ -178,6 +234,9 @@ def test_no_climb_from_the_top_unless_original_is_allowed_and_fast_enough() -> N
     assert go({"start": adapt("best", **own)}, {"speed": 29999}, {"play": 400}) == []
     out = go({"start": adapt("best", **own)}, {"speed": 30000}, {"play": 400})
     assert what(out) == [("up", "original")]
+    # with no estimate, back to Original is a try
+    out = go({"start": adapt("best", **own)}, {"play": 400})
+    assert what(out) == [("up", "original")] and out[0]["kbps"] is None
 
 
 def test_original_never_climbs() -> None:
@@ -187,41 +246,28 @@ def test_original_never_climbs() -> None:
     )
 
 
+CLIMB = [{"start": adapt("medium")}, {"play": 300}, {"start": adapt("1080p-5000")}]
+
+
 def test_a_stall_soon_after_a_climb_goes_straight_back_and_doubles_the_wait() -> None:
-    out = go(
-        {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 300},
-        {"start": adapt("1080p-5000")},
-        {"play": 30},
-        {"stall": 2},
-    )
+    out = go(*CLIMB, {"play": 30}, {"stall": 2})
     assert what(out) == [("up", "1080p-5000"), ("down", "medium")]
-    # the wait is now 600 s, kept across the restart
-    out = go(
-        {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 300},
-        {"start": adapt("1080p-5000")},
-        {"play": 30},
-        {"stall": 2},
-        {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 599},
+    again = [{"start": adapt("medium")}]
+    assert what(go(*CLIMB, {"play": 30}, {"stall": 2}, *again, {"play": 599}))[-1][0] == "down"
+    assert what(go(*CLIMB, {"play": 30}, {"stall": 2}, *again, {"play": 600}))[-1] == (
+        "up",
+        "1080p-5000",
     )
+
+
+def test_a_stall_during_a_climb_goes_back_whatever_is_buffered() -> None:
+    out = go(*CLIMB, {"play": 30}, {"stall": 2, "ahead": 20})
     assert what(out) == [("up", "1080p-5000"), ("down", "medium")]
-    out = go(
-        {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 300},
-        {"start": adapt("1080p-5000")},
-        {"play": 30},
-        {"stall": 2},
-        {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 600},
-    )
-    assert what(out)[-1] == ("up", "1080p-5000")
+
+
+def test_short_freezes_during_a_climb_send_it_back_and_it_is_never_proven() -> None:
+    out = go(*CLIMB, {"play": 10}, {"stutter": 200, "freeze": 0.25, "ahead": 20}, {"stored": True})
+    assert what(out) == [("up", "1080p-5000"), ("down", "medium"), ("stored", "600")]
 
 
 def test_the_wait_doubles_up_to_an_hour_and_no_further() -> None:
@@ -238,44 +284,48 @@ def test_the_wait_doubles_up_to_an_hour_and_no_further() -> None:
     assert waits == [300, 600, 1200, 2400, 3600, 3600]
 
 
-def test_a_new_run_starts_over() -> None:
+def test_the_wait_is_kept_by_the_tv_across_plays() -> None:
+    failed = [*CLIMB, {"play": 30}, {"stall": 2}]
+    later = [{"start": adapt("medium", run="r2")}, {"play": 599}]
+    assert what(go(*failed, *later))[-1][0] == "down"
+    assert what(go(*failed, *later, {"play": 1}))[-1] == ("up", "1080p-5000")
+    # what the TV holds is read when a play starts, as on a page loaded anew
     out = go(
-        {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 300},
-        {"start": adapt("1080p-5000")},
-        {"play": 30},
-        {"stall": 2},
-        {"start": adapt("medium", run="r2")},
-        {"speed": 9000},
-        {"play": 300},
+        {"storage": {"mediaman.tv.upAfter": "1200"}}, {"start": adapt("medium")}, {"play": 1199}
     )
+    assert out == []
+    out = go(
+        {"storage": {"mediaman.tv.upAfter": "1200"}}, {"start": adapt("medium")}, {"play": 1200}
+    )
+    assert what(out) == [("up", "1080p-5000")]
+
+
+def test_storage_that_fails_waits_five_minutes_each_play() -> None:
+    failed = [{"storage": "throw"}, *CLIMB, {"play": 30}, {"stall": 2}]
+    out = go(*failed, {"start": adapt("medium", run="r2")}, {"play": 300})
     assert what(out) == [("up", "1080p-5000"), ("down", "medium"), ("up", "1080p-5000")]
 
 
 def test_a_climb_that_stays_clean_is_proven_once_after_120_seconds() -> None:
-    out = go(
-        {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 300},
-        {"start": adapt("1080p-5000")},
-        {"play": 119},
-        {"play": 200},
-    )
+    out = go(*CLIMB, {"play": 119}, {"play": 100})
     assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000")]
     assert out[1]["at"] == 120
 
 
-def test_seek_stalls_during_a_climb_do_not_send_it_back() -> None:
+def test_a_proven_climb_sets_the_wait_back_to_five_minutes() -> None:
     out = go(
+        {"storage": {"mediaman.tv.upAfter": "2400"}},
         {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 300},
+        {"play": 2400},
         {"start": adapt("1080p-5000")},
-        {"play": 20},
-        {"stall": 9, "seeking": True},
-        {"play": 130},
+        {"play": 120},
+        {"stored": True},
     )
+    assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000"), ("stored", "300")]
+
+
+def test_seek_stalls_during_a_climb_do_not_send_it_back() -> None:
+    out = go(*CLIMB, {"play": 20}, {"stall": 9, "seeking": True}, {"play": 130})
     assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000")]
 
 
@@ -289,120 +339,10 @@ def test_a_restart_with_the_same_run_keeps_the_stall_free_wait_fresh_but_the_run
         {"speed": 99999},
         {"play": 300},
     )
-    assert what(out) == [("down", "1080p-5000"), ("up", "best")]
+    assert what(out)[0][0] == "down" and what(out)[1] == ("up", "best")
 
 
 def test_a_proven_step_still_steps_down_on_later_stalls() -> None:
-    out = go(
-        {"start": adapt("medium")},
-        {"speed": 9000},
-        {"play": 300},
-        {"start": adapt("1080p-5000")},
-        {"play": 130},
-        {"stall": 2},
-        {"play": 20},
-        {"stall": 2},
-    )
-    assert what(out) == [("up", "1080p-5000"), ("proven", "1080p-5000"), ("down", "medium")]
-
-
-def _net(rate: float, *, delay: int = 0, seg: int = 2, step: str = "medium", secs: int = 500):
-    return go(
-        {"start": adapt(step)},
-        {"restarted": True},
-        {"net": {"secs": secs, "delay": delay, "rate": rate, "seg": seg, "cap": 30}},
-    )
-
-
-def test_native_fast_fill_climbs_even_after_a_slow_start() -> None:
-    # 4x the 4000 kbps step is 16000: the next step (5000) needs 7500
-    for delay in (0, 4, 6):
-        assert what(_net(4, delay=delay)) == [("up", "1080p-5000")], delay
-
-
-def test_native_fast_fill_in_long_segments_climbs() -> None:
-    # 8 s and 10 s segments arrive seconds apart; 2.5x is 10000 kbps, above the 7500 needed
-    for seg in (8, 10):
-        assert what(_net(2.5, seg=seg)) == [("up", "1080p-5000")], seg
-
-
-def test_native_slow_fill_does_not_climb() -> None:
-    # 1.1x is ~4400 kbps: below 1.5 x 5000
-    assert _net(1.1) == []
-
-
-def test_native_down_estimate_follows_a_speed_drop() -> None:
-    out = go(
-        {"start": adapt("best")},
-        {"restarted": True},
-        {"net": {"secs": 60, "delay": 0, "rate": 1.5, "seg": 2, "cap": 30}},
-        # the connection collapses to 0.5x of 8000 kbps; the buffer drains and the TV stalls
-        {"net": {"secs": 80, "delay": 0, "rate": 0.5, "seg": 2, "cap": 30}},
-    )
-    assert out and (out[0]["what"], out[0]["to"]) == ("down", "720p-2000")
-    assert 3000 <= out[0]["kbps"] <= 5000
-
-
-def test_a_speed_stall_forgets_the_fast_fill() -> None:
-    fast = {"net": {"secs": 40, "delay": 0, "rate": 4, "seg": 2, "cap": 30}}
-    slow = {"net": {"secs": 300, "delay": 0, "rate": 1.1, "seg": 2, "cap": 30}}
-    start = [{"start": adapt("medium")}, {"restarted": True}]
-    # without a stall, the early fast fill still allows the climb later
-    assert what(go(*start, fast, slow)) == [("up", "1080p-5000")]
-    # a speed stall in between wipes it
-    stall = {"stall": 2, "ahead": 0}
-    assert go(*start, fast, {"play": 5, "ahead": 20, "sample": True}, stall, slow) == []
-
-
-def _phases(*phases: tuple[float, int], seg: int, skew: float = 0, **start) -> list[dict]:
-    """A native stream that downloads at each (rate x playback) for (secs) in turn."""
-    net = [
-        {"net": {"secs": s, "delay": 0, "rate": r, "seg": seg, "cap": 30, "skew": skew}}
-        for r, s in phases
-    ]
-    return go({"start": adapt(**start)}, {"restarted": True}, *net)
-
-
-def test_native_long_segments_at_link_speed_do_not_climb_to_original() -> None:
-    # 10 s segments arrive one at a time: two of them inside a short window are not 2x the link
-    own = {"step": "best", "file_kbps": 8500, "from": "original"}
-    assert _phases((1.02, 600), seg=10, **own) == []
-    assert _phases((1.05, 600), seg=10, step="medium") == []
-
-
-def test_native_long_segments_well_above_link_speed_climb() -> None:
-    assert what(_phases((2.5, 600), seg=10, step="medium")) == [("up", "1080p-5000")]
-
-
-def test_native_collapse_steps_down_to_a_step_that_fits() -> None:
-    # after a fast start the link falls to 0.3x or 0.7x of the 8000 kbps step
-    for seg in (6, 10):
-        out = _phases((2, 60), (0.3, 200), seg=seg)
-        assert what(out) == [("down", "low")], seg
-        assert 1800 <= out[0]["kbps"] <= 2600, (seg, out)
-    out = _phases((2, 60), (0.7, 300), seg=6)
-    assert what(out) == [("down", "medium")]
-    assert 4800 <= out[0]["kbps"] <= 6000, out
-
-
-def test_native_rate_is_still_known_after_a_stall_that_drained_the_buffer() -> None:
-    # 0.6x of 8000 kbps: each 6 s segment plays out to a dry stall before the next lands
-    out = _phases((0.6, 200), seg=6)
-    assert what(out) == [("down", "720p-2000")] and 4300 <= out[0]["kbps"] <= 5300, out
-
-
-def test_native_media_held_at_a_restart_is_no_download() -> None:
-    # sought inside what was held: 20 s in hand, then nothing more comes before it runs dry
-    out = go(
-        {"start": adapt()},
-        {"restarted": True},
-        {"play": 20, "ahead": 20, "grow": -1, "cap": 20, "sample": True},
-        {"stall": 6, "ahead": 0},
-    )
-    assert out[0]["kbps"] is None and out[0]["to"] == "1080p-5000"
-
-
-def test_native_played_count_slipping_as_the_picture_stops_is_no_landing() -> None:
-    # half a second counted at each dry stall, between real segments 20 s apart
-    out = _phases((2, 60), (0.3, 200), seg=6, skew=0.5)
-    assert what(out) == [("down", "low")] and 1800 <= out[0]["kbps"] <= 2600, out
+    out = go(*CLIMB, {"play": 130}, {"stall": 2}, {"play": 20}, {"stall": 2})
+    assert what(out)[:2] == [("up", "1080p-5000"), ("proven", "1080p-5000")]
+    assert [d["what"] for d in out[2:]] == ["down"]

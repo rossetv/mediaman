@@ -1842,12 +1842,12 @@
     if (jumped && !adaptJumped) a.restarted(at);
     adaptJumped = jumped;
     if (hls) { var bw = hls.bandwidthEstimate; a.speed(bw > 0 ? bw / 1000 : 0); }
-    else a.buffer(aheadS(), at);
     if (asked === play.play_id) return;
     var d = a.tick({
-      now: at, played_s: counted - adaptBase, ahead_s: aheadS(),
+      now: at, played_s: counted - adaptBase, media_s: time, ahead_s: aheadS(),
       stalled_ms: ready && stalled ? at - movedAt : 0,
       seeking: !ready || video.seeking || jumped,
+      paused: !wanted || video.paused,
       left_s: (video.duration || play.duration_s || 0) - time,
     });
     if (d) stepTo(d.what, d.to, d.kbps);

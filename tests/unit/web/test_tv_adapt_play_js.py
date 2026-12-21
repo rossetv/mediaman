@@ -27,6 +27,11 @@ def test_a_stalled_automatic_play_asks_for_the_next_step_down_within_six_seconds
     assert out["steps"][0]["play_id"] == "p1"
 
 
+def test_repeated_short_freezes_of_an_automatic_play_step_it_down() -> None:
+    assert [s["what"] for s in _run("stutter", "auto")["steps"]] == ["down"]
+    assert _run("stutter", "null")["steps"] == []
+
+
 def test_a_hand_picked_play_never_steps() -> None:
     assert _run("stall", "null")["steps"] == []
 

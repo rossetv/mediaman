@@ -7113,6 +7113,18 @@ const ADAPTING = {
     }
     return { steps: steps(t), asks: asks(t).map((a) => a.what) };
   },
+  // The picture freezes for a second in every three, never long enough to be called a stall.
+  async stutter(adapt) {
+    const t = await playing({ adapt: adapt === 'null' ? null : ADAPT }, 3000);
+    t.answers.step = { ok: true };
+    for (let i = 0; i < 20; i += 1) {
+      t.video.stuck = true;
+      await t.step(1000);
+      t.video.stuck = false;
+      await t.step(2000);
+    }
+    return { steps: steps(t) };
+  },
   // The stream that stalls for want of speed is also errored: it is the mending's, not the connection's.
   async stallErrored() {
     const t = await playing({ adapt: ADAPT }, 3000);
