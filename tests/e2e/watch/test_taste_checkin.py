@@ -1186,14 +1186,28 @@ def test_a_taste_a_scan_moved_puts_a_dot_on_the_avatar_and_never_opens_by_itself
         _watch(page, watch_state)
         dot = page.locator(".profile-btn .taste-dot")
         expect(dot).to_be_visible()
+        expect(page.locator(".profile-btn")).to_have_accessible_description(
+            "What you like changed since you last looked"
+        )
         expect(page.locator(_DIALOG)).to_have_count(0)
 
-        page.evaluate("() => window.MMTaste.openCheckin({ from: 'invite' })")
+        page.locator(".profile-btn").click()
+        row = page.locator("#account-row-taste")
+        expect(row).to_be_in_viewport(timeout=8000)
+        assert _row_dot(row) == "8px"
+
+        row.click()
         expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
         page.keyboard.press("Escape")
         expect(dot).to_have_count(0)
+        assert _row_dot(row) == "auto"
     finally:
         capture.close(page)
+
+
+def _row_dot(row: Any) -> str:
+    """The width of the dot after the What you like row: "auto" when there is none."""
+    return str(row.evaluate("el => getComputedStyle(el, '::after').width"))
 
 
 def _unknown_without_picks(app: WatchApp) -> None:

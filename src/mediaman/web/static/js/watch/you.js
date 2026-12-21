@@ -873,18 +873,42 @@
     try { return (node && JSON.parse(node.textContent).taste_invite) || null; } catch (e) { return null; }
   }
 
+  /* The dot on the avatar leads to the same dot on the pane's What you like row (_you.css), so it
+     says where to look; the button's aria-label (nav.js) hides its contents, so it is described. */
+  var TASTE_SAID = 'What you like changed since you last looked';
   function tasteDot(on) {
-    var ava = document.querySelector('.profile-btn .profile-ava');
+    document.documentElement.classList.toggle('taste-moved', on);
+    var btn = document.querySelector('.profile-btn');
+    var ava = btn && btn.querySelector('.profile-ava');
     var dot = ava && ava.querySelector('[data-taste-dot]');
     if (on && ava && !dot) {
       dot = document.createElement('span');
       dot.className = 'taste-dot';
+      dot.id = 'taste-dot';
       dot.setAttribute('data-taste-dot', '');
-      dot.innerHTML = '<span class="sr-only">, your taste moved</span>';
+      dot.innerHTML = '<span class="sr-only">' + TASTE_SAID + '</span>';
       ava.appendChild(dot);
+      ava.title = TASTE_SAID;
+      btn.setAttribute('aria-describedby', 'taste-dot');
     } else if (!on && dot) {
       dot.remove();
+      ava.removeAttribute('title');
+      btn.removeAttribute('aria-describedby');
     }
+  }
+
+  /* The row the dot leads to sits low in the hub, past the fold on most screens: the first time the
+     hub opens it is brought into view, once account.js has shown its section. */
+  function bringTasteRow(e) {
+    if (!e.detail || e.detail.view !== 'profile') return;
+    document.removeEventListener('mm:you-shown', bringTasteRow);
+    var until = Date.now() + 3000;
+    (function look() {
+      var row = document.getElementById('account-row-taste');
+      if (!openNow || path !== 'profile') return;
+      if (row && row.offsetParent) row.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
+      else if (Date.now() < until) requestAnimationFrame(look);
+    })();
   }
 
   /* Nothing else is on show or under way: Watch as it opens, with no title, panel or dialog over it. */
@@ -907,8 +931,14 @@
   (function invite() {
     var taste = inviteOf();
     if (!taste) return;
-    if (taste.state === 'moved') tasteDot(true);
-    document.addEventListener('mm:taste-seen', function () { tasteDot(false); });
+    if (taste.state === 'moved') {
+      tasteDot(true);
+      document.addEventListener('mm:you-shown', bringTasteRow);
+    }
+    document.addEventListener('mm:taste-seen', function () {
+      tasteDot(false);
+      document.removeEventListener('mm:you-shown', bringTasteRow);
+    });
     if (!taste.auto_open) return;
     function look() {
       if (checkedIn) return;

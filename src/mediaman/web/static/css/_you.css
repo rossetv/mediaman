@@ -344,3 +344,12 @@
   background: color-mix(in srgb, var(--purple) 80%, var(--pink)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--scrim) 70%, transparent);
 }
 .profile-ava > .ai-dot ~ .taste-dot { display: none; }
+html.taste-moved #account-row-taste::after {
+  content: ""; content: "" / "Changed since you last looked";
+  flex: none; width: 8px; height: 8px; border-radius: 50%;
+  background: color-mix(in srgb, var(--purple) 80%, var(--pink));
+}
+html.taste-moved #account-row-taste .yo-row__chev { order: 1; }
+@media (forced-colors: active) {
+  .profile-ava > .taste-dot, html.taste-moved #account-row-taste::after { background: Mark; forced-color-adjust: none; }
+}
