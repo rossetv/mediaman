@@ -278,6 +278,10 @@ class NzbgetClient:
             found.append(ClientCategory(name, dest))
         return found
 
+    def inter_dir(self) -> str:
+        config = self._config()
+        return config.get("InterDir", "").replace("${MainDir}", config.get("MainDir", "")).strip()
+
     def keep_history_days(self) -> int:
         return self._keep_history_days(self._config())
 

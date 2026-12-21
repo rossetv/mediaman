@@ -55,6 +55,7 @@ class _Client:
         self.down = False
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
         self.keep_days = 7
+        self.inter = "/downloads/intermediate"
 
     def queue(self):
         self.reads += 1
@@ -73,6 +74,9 @@ class _Client:
 
     def keep_history_days(self):
         return self.keep_days
+
+    def inter_dir(self):
+        return self.inter
 
     def remove(self, job):
         self.removed.append(job)
@@ -340,10 +344,12 @@ def test_a_grab_held_for_a_missing_job_goes_on_when_the_client_lists_it_again(co
     assert _state(conn, gid) == "downloading"
 
 
-def _movie_folder(lib):
+def _movie_folder(lib, client):
+    """The grab's folder in its category, and a client that lists some other job."""
     folder = lib[0] / ".mediaman-incoming" / "mm-movies" / "Example.Movie"
     folder.mkdir(parents=True)
     (folder / "Example.Movie.mkv").write_bytes(b"video")
+    client.queued = [_job(tracking="someone-elses")]
     return folder
 
 
@@ -351,7 +357,7 @@ def _movie_folder(lib):
 def test_a_job_gone_from_the_client_with_its_folder_on_disk_is_imported_from_there(
     conn, lib, client, imports, make, at
 ):
-    folder = _movie_folder(lib)
+    folder = _movie_folder(lib, client)
     gid = _grab(conn)
     _at(conn, gid, at)
     w = make()
@@ -368,7 +374,7 @@ def test_a_job_gone_from_the_client_with_its_folder_on_disk_is_imported_from_the
 def test_a_folder_found_on_disk_is_imported_again_after_an_import_that_raised(
     conn, lib, client, imports, make
 ):
-    _movie_folder(lib)
+    _movie_folder(lib, client)
     gid = _grab(conn)
     _at(conn, gid, "downloading")
     w = make()
@@ -383,9 +389,49 @@ def test_a_folder_found_on_disk_is_imported_again_after_an_import_that_raised(
     assert len(imports.calls) == 2 and _state(conn, gid) == "completed"
 
 
+@pytest.mark.parametrize(
+    "client_says",
+    ["downloads straight into the category folder", "lists no job at all"],
+)
+def test_a_folder_that_may_be_a_download_still_being_written_is_not_imported(
+    conn, lib, client, imports, make, client_says
+):
+    folder = _movie_folder(lib, client)
+    if client_says == "lists no job at all":
+        client.queued = []
+    else:
+        client.inter = ""
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "held" and imports.calls == [] and folder.exists()
+
+
+def test_a_folder_is_not_imported_when_the_clients_settings_cannot_be_read(
+    conn, lib, client, imports, make, monkeypatch
+):
+    _movie_folder(lib, client)
+
+    def down():
+        raise DownloadClientError("no answer")
+
+    monkeypatch.setattr(client, "inter_dir", down)
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "held" and imports.calls == []
+
+
 def test_a_missing_job_is_left_alone_while_the_client_categories_cannot_be_read(
     conn, client, make, monkeypatch
 ):
+    client.queued = [_job(tracking="someone-elses")]
     gid = _grab(conn)
     _at(conn, gid, "downloading")
     w = make()
@@ -533,7 +579,7 @@ def test_a_send_that_lands_after_the_title_was_evicted_is_removed_not_imported(
 def test_an_evicted_titles_send_the_client_never_shows_is_failed_not_imported(
     conn, lib, client, imports, make
 ):
-    _movie_folder(lib)
+    _movie_folder(lib, client)
     gid = _grab(conn, at=EARLIER)
     _evict(conn, gid)
     client.queued = [_job(tracking="someone-elses")]

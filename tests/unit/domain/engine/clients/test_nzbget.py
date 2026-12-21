@@ -362,6 +362,15 @@ class TestConfigAndTest:
         assert client.keep_history_days() == 30
         assert client.version() == "21.1"
 
+    def test_inter_dir_is_read_from_the_config_and_blank_when_unset(self, client, rpc):
+        rpc.results["config"] = [
+            {"Name": "InterDir", "Value": "${MainDir}/inter"},
+            {"Name": "MainDir", "Value": "/dl"},
+        ]
+        assert client.inter_dir() == "/dl/inter"
+        rpc.results["config"] = [{"Name": "InterDir", "Value": "  "}]
+        assert client.inter_dir() == ""
+
     def test_test_rejects_a_client_older_than_16(self, client, rpc):
         rpc.results["version"] = "15.0"
         with pytest.raises(DownloadClientError):

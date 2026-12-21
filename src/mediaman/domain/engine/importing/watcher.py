@@ -9,7 +9,7 @@ history entry are removed. A job the client reports as deleted by hand cancels a
 downloaded. A job the client merely lacks on every read for ``VANISHED_SECONDS`` is no proof
 of that (its history may have expired while the engine was off, or the client restarted
 empty): its folder is looked for under the client's category folders, and imported when
-found; otherwise the grab is held for the admin, and taken up again if the job comes back.
+found, if the client keeps downloads still on their way elsewhere; otherwise the grab is held for the admin, and taken up again if the job comes back.
 The job of a title evicted
 meanwhile, a send that landed after the eviction among them, is removed with its folder and
 its grab cancelled, and so is the job of an import an eviction stopped.
@@ -287,7 +287,7 @@ class Watcher:
     ) -> str:
         """The client has no job for *grab*. That is no proof the job was deleted by hand:
         once it has lacked it for ``VANISHED_SECONDS``, its folder is looked for, and
-        imported when found. Otherwise the grab is held, but a send an earlier process left
+        imported when found, where only a finished download can be there (_finished_apart). Otherwise the grab is held, but a send an earlier process left
         that the client could not have dropped is failed as ours (_lost). One being sent
         here, or being imported, is left to its sender or importer. The send of an *evicted*
         title is failed as ours once the wait is over: nothing is wanted from it."""
@@ -305,7 +305,7 @@ class Watcher:
             restart.lost_send(conn, grab["id"], now=_iso(now))
             return self._state_of(conn, grab)
         try:
-            found = self._on_disk(grab)
+            found = self._on_disk(grab) if self._finished_apart(queue, history) else None
         except DownloadClientError as exc:
             # Unknown, not absent: ask again next round.
             logger.warning("download categories not read: %s", exc)
@@ -344,6 +344,23 @@ class Watcher:
             return False
         return now - since.timestamp() < days * 86400
 
+    def _finished_apart(
+        self, queue: dict[str, DownloadJob], history: dict[str, DownloadJob]
+    ) -> bool:
+        """Whether a folder in a category folder can only be a finished download. NZBGet
+        writes a download into its InterDir (under a name ending in ".#<id>") and moves it
+        into the category folder once it has finished; with no InterDir it writes straight
+        into the category folder. A client that lists no job at all may have just
+        restarted, with its downloads still on their way."""
+        client = self._client_for()
+        if client is None or (not queue and not history):
+            return False
+        try:
+            return bool(client.inter_dir())
+        except DownloadClientError as exc:
+            logger.warning("the download client's settings not read: %s", exc)
+            return False
+
     def _on_disk(self, grab: sqlite3.Row) -> DownloadJob | None:
         """A job for *grab* built from its finished folder, found under one of its category
         folders by the name the release was sent with; None when there is none. Raises
@@ -358,8 +375,7 @@ class Watcher:
         for category in client.categories():
             if category.name not in wanted or not category.dest_dir.strip():
                 continue
-            # NZBGet names a finished job's folder after the NZB; one still downloading has a
-            # ".#<id>" ending, so an exact name is a finished download.
+            # NZBGet names a finished job's folder after the NZB.
             path = f"{category.dest_dir.rstrip('/')}/{name}"
             try:
                 local = Path(self._mapper.map(path))
