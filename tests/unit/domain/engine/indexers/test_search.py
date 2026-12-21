@@ -38,13 +38,9 @@ def _item(title: str, indexer_id: int) -> NewznabItem:
     )  # fmt: skip
 
 
-@pytest.fixture(autouse=True)
-def _own_pool(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """A pool of the test's own, so a call a test left sleeping holds no thread of the next."""
-    monkeypatch.setattr(search, "_pool", None)
-    yield
-    if search._pool is not None:
-        search._pool.shutdown(wait=False, cancel_futures=True)
+def _one_call_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A limit of the test's own, so a call another test left sleeping holds none of it."""
+    monkeypatch.setattr(search, "_calls", threading.BoundedSemaphore(1))
 
 
 class Fake:
@@ -166,18 +162,10 @@ def test_a_timed_out_indexer_is_recorded_as_a_failure() -> None:
     assert status.is_blocked(1)
 
 
-def test_queries_one_after_another_reuse_the_same_thread() -> None:
-    fake = Fake([_item("a", 1)])
-    for _ in range(3):
-        assert search_all([_slot(1, fake)], REQ).outcomes[0].status == "ok"
-    assert fake.threads[0] is not threading.current_thread()
-    assert fake.threads[1] is fake.threads[0] and fake.threads[2] is fake.threads[0]
-
-
-def test_a_call_still_waiting_for_a_thread_at_the_deadline_is_not_sent_nor_blamed(
+def test_a_call_still_waiting_for_its_turn_at_the_deadline_is_not_sent_nor_blamed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(search, "SEARCH_WORKERS", 1)
+    _one_call_at_a_time(monkeypatch)
     status = _status()
     slow, waiting = Fake(delay=0.5), Fake([_item("w", 2)])
     res = search_all(
@@ -310,3 +298,35 @@ def test_a_failing_status_store_does_not_lose_the_hits() -> None:
     res = search_all(slots, REQ, status=status, deadline_s=0.3, per_indexer_s=0.3)
     assert [h.item.title for h in res.hits] == ["a"]
     assert [o.status for o in res.outcomes] == ["ok", "error", "timeout"]
+
+
+def test_a_call_that_waited_for_its_turn_gets_its_full_time_once_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _one_call_at_a_time(monkeypatch)
+    first, second = Fake([_item("a", 1)], delay=0.15), Fake([_item("b", 2)], delay=0.15)
+    res = search_all([_slot(1, first), _slot(2, second)], REQ, deadline_s=1.0, per_indexer_s=0.25)
+    assert [o.status for o in res.outcomes] == ["ok", "ok"]
+
+
+def test_a_call_sent_late_and_cut_off_by_the_deadline_is_not_blamed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _one_call_at_a_time(monkeypatch)
+    status = _status()
+    first, late = Fake([_item("a", 1)], delay=0.2), Fake(delay=1.0)
+    res = search_all(
+        [_slot(1, first), _slot(2, late)], REQ, status=status, deadline_s=0.3, per_indexer_s=0.3
+    )
+    assert [o.status for o in res.outcomes] == ["ok", "skipped"]
+    assert late.calls == 1
+    assert status.get(2).failure_count == 0
+
+
+def test_the_threads_of_a_search_end_once_its_calls_are_done() -> None:
+    fakes = [Fake([_item("a", i)], delay=0.05) for i in range(3)]
+    search_all([_slot(i, f) for i, f in enumerate(fakes)], REQ)
+    threads = [t for f in fakes for t in f.threads]
+    for t in threads:
+        t.join(timeout=2)
+    assert not any(t.is_alive() for t in threads)

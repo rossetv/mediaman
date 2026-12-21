@@ -1,16 +1,17 @@
 """The fast path: a search runs as soon as it is asked for, on the runner's own threads.
 
 A press writes its search job and returns; a job thread claims it, asks every indexer every
-query at once and waits for them all, each indexer for at most ``PER_INDEXER_S`` and the whole
-search for at most ``DEADLINE_S``; whatever has not answered by then is dropped. It then judges
-what came back, ranks what it would take, keeps every release it saw for ``CANDIDATES_KEPT``
-and grabs the set that covers the most wanted episodes. The threads are built by ``start``.
+query at once and waits for them all, each call for at most ``PER_INDEXER_S`` from when it is
+sent and the whole search for at most ``DEADLINE_S``; whatever has not answered by then is
+dropped. It then judges what came back, ranks what it would take, keeps every release it saw
+for ``CANDIDATES_KEPT`` and grabs the set that covers the most wanted episodes. The threads are
+built by ``start``.
 
 A press is meant to reach the download client within about 30 s: ``DEADLINE_S`` searching, then
 no new grab starts once ``GRAB_BUDGET_S`` has gone on grabbing, and each fetch has its own
-budget (``FETCH_BUDGET_S``). What a press leaves ungrabbed is queued as a retry search. A query
-counts against an indexer's daily budget only once it is sent; one that never started by the
-deadline is logged and not counted.
+budget (``FETCH_BUDGET_S``). What a press leaves ungrabbed is queued as a retry search. A call
+counts against an indexer's daily budget only once it is sent; one not sent by the deadline is
+logged and not counted.
 
 An indexer's health is settled once per search from all its answers, so one slow indexer is
 counted as failing once, not once per query. Searches nobody pressed for leave
@@ -29,10 +30,9 @@ import json
 import logging
 import sqlite3
 import threading
-import time
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -65,12 +65,12 @@ from mediaman.domain.engine.decide.types import (
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.indexers.search import (
+    UNSENT,
     IndexerOutcome,
     IndexerSlot,
     SearchHit,
     SearchRequest,
-    SearchResult,
-    search_all,
+    search_many,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.search.context import (
@@ -99,13 +99,10 @@ CANDIDATES_KEPT = timedelta(hours=6)
 AUTOMATIC_SHARE = 0.8
 #: A press starts no new grab once it has been grabbing this long; see ``FETCH_BUDGET_S``.
 GRAB_BUDGET_S = 4.0
-#: Searches run side by side, up to this many; the queries come most useful first, and those
-#: past ``MAX_QUERIES`` are left out and logged.
+#: Pressed searches run side by side, up to this many; the queries come most useful first, and
+#: those past ``MAX_QUERIES`` are left out and logged.
 JOB_WORKERS = 2
 MAX_QUERIES = 32
-#: Queries in flight at once, across all searches; each fans out to the indexers on the
-#: shared indexer pool. Queries not yet sent at the deadline are dropped.
-QUERY_WORKERS = 8
 #: The most titles whose search results are kept in memory for ``retry_next``.
 KEPT_TITLES = 256
 #: Rejections that say a release is not for this title, season or episode at all.
@@ -147,8 +144,8 @@ class SearchRunner:
         self._clock = clock
         self._per_indexer_s = per_indexer_s
         self._deadline_s = deadline_s
-        # One pool for searches and their queries; it makes threads only as work arrives.
-        # Searches wait on queries, so at most JOB_WORKERS of them hold a thread at a time.
+        # The pressed searches' threads, made as presses come; each search's indexer calls get
+        # threads of their own for as long as they run.
         self._pool: ThreadPoolExecutor | None = None
         self._pending: deque[int] = deque()
         self._running = 0
@@ -164,9 +161,7 @@ class SearchRunner:
         already built."""
         if self._pool is not None:
             return
-        self._pool = ThreadPoolExecutor(
-            JOB_WORKERS + QUERY_WORKERS, thread_name_prefix="engine-search"
-        )
+        self._pool = ThreadPoolExecutor(JOB_WORKERS, thread_name_prefix="engine-search")
 
     def stop(self) -> None:
         pool, self._pool = self._pool, None
@@ -514,53 +509,33 @@ class SearchRunner:
     def _search(self, requests: list[SearchRequest], *, pressed: bool) -> _Found:
         """Every query on every indexer that may be asked, all at once; what answered by the
         deadline."""
-        pool = self._pool
-        if pool is None:
+        if self._pool is None:
             raise EngineUnavailable("the search runner is not started")
         if len(requests) > MAX_QUERIES:
             logger.warning("%d queries left out of a search", len(requests) - MAX_QUERIES)
             requests = requests[:MAX_QUERIES]
-        ends = time.monotonic() + self._deadline_s
-        futures = [pool.submit(self._ask, r, ends, pressed=pressed) for r in requests]
-        done, late = wait(futures, timeout=self._deadline_s)
-        unasked = sum(future.cancel() for future in late)
-        results: list[SearchResult] = []
-        for future in done:
-            try:
-                result = future.result()
-            except Exception:
-                logger.exception("an indexer search failed")
-                continue
-            if result is None:
-                unasked += 1
-            else:
-                results.append(result)
-        if unasked:
-            logger.warning("%d of %d queries were not sent by the deadline", unasked, len(requests))
-        outcomes = [o for r in results for o in r.outcomes]
-        self._settle(outcomes)
-        return _Found(
-            hits=[h for r in results for h in r.hits],
-            answered=any(o.status == "ok" for o in outcomes),
+        result = search_many(
+            self._indexers,
+            requests,
+            may_send=lambda slot: self._may_ask(slot, pressed=pressed),
+            deadline_s=self._deadline_s,
+            per_indexer_s=self._per_indexer_s,
         )
-
-    def _ask(self, request: SearchRequest, ends: float, *, pressed: bool) -> SearchResult | None:
-        """One query on every indexer that may be asked, counted as it is sent, in what is left
-        of the search's time; None when none is left."""
-        left = ends - time.monotonic()
-        if left <= 0:
-            return None
-        slots = [s for s in self._indexers if self._may_ask(s, pressed=pressed)]
-        if not slots:
-            return SearchResult()
-        return search_all(
-            slots, request, deadline_s=left, per_indexer_s=min(self._per_indexer_s, left)
+        unsent = sum(o.error == UNSENT for o in result.outcomes)
+        if unsent:
+            logger.warning(
+                "%d of %d indexer calls were not sent by the deadline",
+                unsent,
+                len(result.outcomes),
+            )
+        self._settle(result.outcomes)
+        return _Found(
+            hits=result.hits,
+            answered=any(o.status == "ok" for o in result.outcomes),
         )
 
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
         """Whether the indexer may be asked one more query, counting it if so."""
-        if not (slot.enabled and slot.search_enabled):
-            return False
         limit = slot.daily_query_limit
         if limit is not None and not pressed:
             limit = int(limit * AUTOMATIC_SHARE)

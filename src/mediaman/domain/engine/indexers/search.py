@@ -1,8 +1,10 @@
 """Search every indexer at once and return what came back by the deadline.
 
-The calls of every search share one pool of threads. A call that has not answered by the
-deadline is left to finish on its thread and its late answer is dropped; the search never
-waits for it. One still waiting for a thread then is not sent at all.
+Each search gives every call a thread of its own, made as the call is sent and gone once it
+ends, and at most ``MAX_CALLS`` calls of all searches run at once. A call's own time starts
+when it is sent. A call still running when the search ends is left to finish on its thread and
+its late answer is dropped; the search never waits for it. One still waiting for its turn then
+is not sent at all.
 """
 
 from __future__ import annotations
@@ -27,20 +29,14 @@ from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
 
 logger = logging.getLogger(__name__)
 
-#: Threads the calls of all searches share. Searches run side by side, each sending its
-#: queries all at once to every indexer, so this is more than one query's calls need.
-SEARCH_WORKERS = 16
+#: Indexer calls running at once, across every search; past it a call waits for its turn.
+#: Enough for a search of a dozen queries on five indexers to send all of its calls at once.
+MAX_CALLS = 64
 
-_pool: ThreadPoolExecutor | None = None
-_pool_lock = threading.Lock()
+_calls = threading.BoundedSemaphore(MAX_CALLS)
 
-
-def _shared_pool() -> ThreadPoolExecutor:
-    global _pool
-    with _pool_lock:
-        if _pool is None:
-            _pool = ThreadPoolExecutor(SEARCH_WORKERS, thread_name_prefix="indexer-search")
-        return _pool
+#: The reason of a call skipped because it was not sent by the deadline.
+UNSENT = "not sent before the deadline"
 
 
 class Searchable(Protocol):
@@ -122,21 +118,11 @@ def _guarded[T](fn: Callable[..., T], default: T, *args: object, **kwargs: objec
         return default
 
 
-def _skip_reason(slot: IndexerSlot, status: IndexerStatusService | None) -> str | None:
-    """Why the slot is not searched, counting the search against its daily limit if it is."""
+def _skip_reason(slot: IndexerSlot) -> str | None:
     if not slot.enabled:
         return "disabled"
     if not slot.search_enabled:
         return "search disabled"
-    # With the store unreadable, search rather than skip every indexer.
-    if status is not None and not _guarded(
-        status.begin_query,
-        True,
-        slot.id,
-        query_limit=slot.daily_query_limit,
-        grab_limit=slot.daily_grab_limit,
-    ):
-        return "backing off or over a daily limit"
     return None
 
 
@@ -163,54 +149,106 @@ def search_all(
     deadline_s: float = 10.0,
     per_indexer_s: float = 8.0,
 ) -> SearchResult:
-    """Run the search on every usable indexer at once.
+    """Run the search on every usable indexer at once; see ``search_many``.
 
-    All calls start together, so the shorter of ``deadline_s`` and
-    ``per_indexer_s`` is the longest this waits. With ``status`` given, blocked
-    indexers are skipped and each outcome is recorded against it.
-    ``per_indexer_s`` is also given to each call as its HTTP timeout, which limits each wait
-    for bytes, not the whole call: a server that keeps dripping can still hold its thread.
-    A failing status store is logged and the search carries on.
+    With ``status`` given, an indexer backing off or over its daily limit is skipped, each
+    call sent is counted against that limit, and each outcome is recorded against it. A
+    failing status store is logged and the search carries on.
     """
-    outcomes: dict[int, IndexerOutcome] = {}
-    runnable: list[IndexerSlot] = []
-    for slot in indexers:
-        reason = _skip_reason(slot, status)
-        if reason is None:
-            runnable.append(slot)
-        else:
-            outcomes[slot.id] = IndexerOutcome(slot.id, slot.name, "skipped", error=reason)
 
+    def may_send(slot: IndexerSlot) -> bool:
+        # With the store unreadable, search rather than skip every indexer.
+        return status is None or _guarded(
+            status.begin_query,
+            True,
+            slot.id,
+            query_limit=slot.daily_query_limit,
+            grab_limit=slot.daily_grab_limit,
+        )
+
+    return search_many(
+        indexers,
+        [request],
+        may_send=may_send,
+        status=status,
+        deadline_s=deadline_s,
+        per_indexer_s=per_indexer_s,
+    )
+
+
+def search_many(
+    indexers: list[IndexerSlot],
+    requests: list[SearchRequest],
+    *,
+    may_send: Callable[[IndexerSlot], bool],
+    status: IndexerStatusService | None = None,
+    deadline_s: float,
+    per_indexer_s: float,
+) -> SearchResult:
+    """Run every request on every enabled indexer, all sent at once while ``MAX_CALLS``
+    allows, the earlier requests first.
+
+    ``may_send`` is asked just before each call is sent; a call it refuses is skipped. Each
+    call has ``per_indexer_s`` from when it is sent, also given to it as its HTTP timeout,
+    which limits each wait for bytes, not the whole call: a server that keeps dripping can
+    still hold its thread. The search returns once every call has answered or had its time,
+    and by ``deadline_s`` at the latest; a call not sent by then is skipped. With ``status``
+    given, each outcome is recorded against it. Outcomes come request by request, each in
+    the order of ``indexers``.
+    """
+    started = time.monotonic()
+    ends = started + deadline_s
+    calls = [(request, slot) for request in requests for slot in indexers]
+    outcomes: dict[int, IndexerOutcome] = {}
     hits: dict[int, list[SearchHit]] = {}
-    if runnable:
-        started = time.monotonic()
-        pool = _shared_pool()
-        futures: dict[Future[tuple[list[NewznabItem], float]], IndexerSlot] = {}
-        try:
-            for slot in runnable:
-                futures[pool.submit(_timed, slot, request, per_indexer_s)] = slot
-            done, _ = wait(futures, timeout=min(deadline_s, per_indexer_s))
-        finally:
-            for fut in futures:
-                fut.cancel()
-        for fut, slot in futures.items():
-            if fut in done:
-                outcomes[slot.id] = _settle(slot, fut, hits, status)
+    futures: dict[Future[tuple[list[NewznabItem], float]], tuple[int, float, bool]] = {}
+    calls_cap = _calls
+    # A thread per call, so a call submitted is a call sent.
+    pool = ThreadPoolExecutor(min(len(calls), MAX_CALLS) or 1, thread_name_prefix="indexer-search")
+    try:
+        for n, (request, slot) in enumerate(calls):
+            reason = _skip_reason(slot)
+            if reason is not None:
+                outcomes[n] = IndexerOutcome(slot.id, slot.name, "skipped", error=reason)
                 continue
-            waited = time.monotonic() - started
-            if fut.cancelled():
+            queued = not calls_cap.acquire(blocking=False)
+            if queued and not calls_cap.acquire(timeout=max(0.0, ends - time.monotonic())):
                 # Never sent, so neither an answer nor a failure of the indexer's.
-                outcomes[slot.id] = IndexerOutcome(
-                    slot.id, slot.name, "skipped", error="not sent before the deadline"
+                outcomes[n] = IndexerOutcome(slot.id, slot.name, "skipped", error=UNSENT)
+                continue
+            if not may_send(slot):
+                calls_cap.release()
+                outcomes[n] = IndexerOutcome(
+                    slot.id, slot.name, "skipped", error="backing off or over a daily limit"
                 )
                 continue
-            outcomes[slot.id] = IndexerOutcome(slot.id, slot.name, "timeout", elapsed_s=waited)
+            sent = time.monotonic()
+            future = pool.submit(_timed, slot, request, per_indexer_s)
+            future.add_done_callback(lambda _future: calls_cap.release())
+            futures[future] = (n, sent, queued)
+        last_sent = max((sent for _, sent, _ in futures.values()), default=started)
+        cut = min(ends, last_sent + per_indexer_s)
+        done, _ = wait(futures, timeout=max(0.0, cut - time.monotonic()))
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    stopped = time.monotonic()
+    for future, (n, sent, queued) in futures.items():
+        slot = calls[n][1]
+        if future in done:
+            outcomes[n] = _settle(slot, future, hits, n, status)
+        elif queued and cut - sent < per_indexer_s:
+            # Sent late, after waiting its turn, and cut off before its own time was up.
+            outcomes[n] = IndexerOutcome(
+                slot.id, slot.name, "skipped", error="cut off by the search's deadline"
+            )
+        else:
+            outcomes[n] = IndexerOutcome(slot.id, slot.name, "timeout", elapsed_s=stopped - sent)
             if status is not None:
                 _guarded(status.record_failure, None, slot.id, "timeout")
 
     return SearchResult(
-        hits=[h for slot in runnable for h in hits.get(slot.id, [])],
-        outcomes=[outcomes[s.id] for s in indexers],
+        hits=[h for n in range(len(calls)) for h in hits.get(n, [])],
+        outcomes=[outcomes[n] for n in range(len(calls))],
     )
 
 
@@ -226,6 +264,7 @@ def _settle(
     slot: IndexerSlot,
     fut: Future[tuple[list[NewznabItem], float]],
     hits: dict[int, list[SearchHit]],
+    call: int,
     status: IndexerStatusService | None,
 ) -> IndexerOutcome:
     try:
@@ -256,5 +295,5 @@ def _settle(
         return IndexerOutcome(slot.id, slot.name, "error", error=reason)
     if status is not None:
         _guarded(status.record_success, None, slot.id)
-    hits[slot.id] = [SearchHit(item, slot.id, slot.priority) for item in items]
+    hits[call] = [SearchHit(item, slot.id, slot.priority) for item in items]
     return IndexerOutcome(slot.id, slot.name, "ok", elapsed_s=elapsed, count=len(items))
