@@ -11,6 +11,7 @@ from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLookup
 from mediaman.domain.engine.metadata.refresh import (
     RETRY_AFTER,
     RefreshSources,
+    _recent_episodes,
     refresh_title,
     run_due_refreshes,
 )
@@ -109,8 +110,8 @@ class FakeXem:
 
 
 class FakeAnime:
-    def __init__(self, tmdb=None):
-        self._lookup = AnimeLookup({}, tmdb or {})
+    def __init__(self, tmdb=None, tvdb=None):
+        self._lookup = AnimeLookup(tvdb or {}, tmdb or {})
 
     def lookup(self):
         return self._lookup
@@ -188,12 +189,21 @@ def test_the_tvmaze_id_found_is_kept_for_the_next_refresh(conn):
 
 def test_the_anime_list_that_marks_an_anime_series_absolute_numbers_its_episodes(conn):
     series = _series(conn, series_type="anime")
-    anime = FakeAnime({1: (AnimeEntry(1, None, 0),)})
+    anime = FakeAnime({1: (AnimeEntry(1, None, 0, absolute=True),)})
     refresh_title(conn, "series", series, NOW, _sources(conn, anime=anime))
     assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [1, 2, 3]
     other = _series(conn, tmdb_id=2, series_type="anime")
     refresh_title(conn, "series", other, NOW, _sources(conn, anime=FakeAnime()))
     assert [r["absolute_number"] for r in store.list_episodes(conn, other)] == [None] * 3
+
+
+def test_the_anime_list_numbers_by_a_shared_tvdb_series_are_not_used_for_the_sequel(conn):
+    # The sequel's episodes are 13 to 24 in the TVDB series it shares with its first part, so
+    # the entry's offset matters and the sequel's own season 1 numbers would be wrong.
+    series = _series(conn, series_type="anime", tvdb_id=9)
+    anime = FakeAnime(tvdb={9: (AnimeEntry(1, None, 12, absolute=True),)})
+    refresh_title(conn, "series", series, NOW, _sources(conn, anime=anime))
+    assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [None] * 3
 
 
 def test_a_frozen_series_reads_tvdb_ids_only_for_episodes_no_stored_row_holds(conn):
@@ -393,3 +403,27 @@ def test_a_stored_old_release_date_lets_a_movie_rest_after_a_restart(conn):
     )
     conn.commit()
     assert run_due_refreshes(conn, NOW, 5, _sources(conn, tmdb=FakeTmdb(conn))) == 0
+
+
+def test_recent_episodes_start_at_the_first_day_of_the_window_whatever_the_time_of_day(conn):
+    series = _series(conn)
+    for number, stamp in enumerate(
+        ("2026-01-28T23:59:59+00:00", "2026-01-29", "2026-01-29T00:00:00+00:00", "2026-02-20"),
+        start=1,
+    ):
+        store.add_episode(conn, series, 1, number, air_date_utc=stamp)
+
+    found = _recent_episodes(conn, NOW)
+
+    assert [e["air_date_utc"][:10] for e in found[series]] == ["2026-01-29"] * 2 + ["2026-02-20"]
+
+
+def test_recent_episodes_are_read_through_the_air_date_index(conn):
+    seen: list[str] = []
+    conn.set_trace_callback(seen.append)
+    _recent_episodes(conn, NOW)
+    conn.set_trace_callback(None)
+
+    query = next(s for s in seen if "FROM engine_episodes" in s)
+    plan = " ".join(str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + query))
+    assert "idx_engine_episodes_air_date" in plan

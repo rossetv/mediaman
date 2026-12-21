@@ -506,3 +506,42 @@ def test_wanting_an_evicted_movie_changes_nothing(conn):
     assert store.get_movie(conn, movie)["monitored"] == 0
     with pytest.raises(LookupError):
         wanted.want(conn, "movie", movie + 1)
+
+
+@pytest.mark.parametrize("policy", ["future", "all"])
+def test_wanting_a_show_keeps_a_policy_that_already_follows_new_seasons(conn, series, policy):
+    conn.execute("UPDATE engine_series SET monitor_new = ? WHERE id = ?", (policy, series))
+    conn.commit()
+
+    wanted.want(conn, "series", series, {1}, follow=True)
+
+    assert store.get_series(conn, series)["monitor_new"] == policy
+
+
+def test_wanting_the_whole_show_back_keeps_a_policy_that_follows_only_future_seasons(conn, series):
+    wanted.evict_series(conn, series, LATER)
+    conn.execute("UPDATE engine_series SET monitor_new = 'future' WHERE id = ?", (series,))
+    conn.commit()
+
+    wanted.redownload_series(conn, series, None, LATER)
+
+    assert store.get_series(conn, series)["monitor_new"] == "future"
+    assert not store.show_evicted(conn, series)
+
+
+def test_evicting_one_season_and_then_not_wanting_the_show_is_not_a_whole_eviction(conn, series):
+    wanted.mark_evicted(conn, "series", series, 1, NOW)
+    wanted.unmonitor(conn, "series", series, None, LATER)
+
+    assert store.get_series(conn, series)["monitor_new"] == "none"
+    assert not store.show_evicted(conn, series)
+    store.add_season(conn, series, 3, now=LATER)
+    assert _season(conn, series, 3)["evicted_at"] is None
+
+
+def test_a_season_the_source_adds_to_a_wholly_evicted_show_is_evicted_as_it_appears(conn, series):
+    wanted.evict_series(conn, series, NOW)
+
+    store.add_season(conn, series, 3, now=LATER)
+
+    assert _season(conn, series, 3)["evicted_at"] == LATER

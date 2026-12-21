@@ -9,8 +9,11 @@ turn; a ticker calls it. On a first run every title is due, so the cap is what k
 A source that fails is logged and the title is left as it was, with its refresh time untouched,
 and tried again an hour later; a stored value is never cleared by a failed read. TMDB is the one
 source a refresh cannot go without. TVmaze is optional: a refresh made without it cross-checks
-nothing and leaves every flag as it is. XEM is required for an anime series, as the absolute
-numbers a refresh without it would settle on could differ from XEM's.
+nothing and leaves every flag as it is. XEM is read for an anime series when a client is set and
+the series has a TVDB id; a failed read is a failed source like the others, since absolute numbers
+settled on without it could differ from XEM's. With no XEM client, no TVDB id or no XEM mapping,
+the refresh goes on and takes absolute numbers from TMDB's absolute group, the anime list or a
+running count.
 
 A series is always refreshed whole: ``refresh_episodes`` drops the episodes a list leaves out, so
 a partial list (the current season only) would delete the rest.
@@ -242,7 +245,7 @@ def _recent_episodes(conn: sqlite3.Connection, at: datetime) -> dict[int, list[d
     found: dict[int, list[dict[str, Any]]] = {}
     for ep in conn.execute(
         "SELECT series_id, season_number, air_date_utc, title FROM engine_episodes"
-        " WHERE substr(air_date_utc, 1, 10) >= ?",
+        " WHERE air_date_utc >= ?",
         (since,),
     ):
         found.setdefault(ep["series_id"], []).append(dict(ep))
@@ -291,7 +294,7 @@ def _read_series(conn: sqlite3.Connection, row: sqlite3.Row, sources: RefreshSou
         absolute_group=absolute_group,
         stored=stored,
         tvdb_ids=tvdb_ids,
-        anime_entries=_anime_entries(sources, row["tmdb_id"], tvdb_id) if anime else (),
+        anime_entries=_anime_entries(sources, row["tmdb_id"]) if anime else (),
     )
     return _Series(info, plan, tvmaze_id)
 
@@ -335,14 +338,11 @@ def _read_tvdb_ids(
     return tmdb.tvdb_episode_ids(tmdb_id, wanted[:_TVDB_LOOKUPS])
 
 
-def _anime_entries(
-    sources: RefreshSources, tmdb_id: int, tvdb_id: int | None
-) -> tuple[AnimeEntry, ...]:
-    if sources.anime is None:
-        return ()
-    lookup = sources.anime.lookup()
-    found = lookup.for_tmdb(tmdb_id)
-    return found or (lookup.for_tvdb(tvdb_id) if tvdb_id is not None else ())
+def _anime_entries(sources: RefreshSources, tmdb_id: int) -> tuple[AnimeEntry, ...]:
+    """The list's entries for the series by its TMDB id. A TVDB id is not used: one TVDB series
+    can hold a sequel TMDB lists on its own, and the entry's offset puts that sequel's episodes
+    past the first part's, which this refresh does not apply."""
+    return () if sources.anime is None else sources.anime.lookup().for_tmdb(tmdb_id)
 
 
 # --- Writing ---------------------------------------------------------------------------

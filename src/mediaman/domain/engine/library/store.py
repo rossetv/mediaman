@@ -268,16 +268,9 @@ def get_series(conn: sqlite3.Connection, series_id: int) -> sqlite3.Row | None:
 
 
 def show_evicted(conn: sqlite3.Connection, series_id: int) -> bool:
-    """Whether the show was evicted as a whole and not wanted whole again: it follows no new
-    seasons (``monitor_new`` is none) and a season of it is still evicted."""
+    """Whether the show was evicted as a whole and not wanted whole again."""
     return (
-        _one(
-            conn,
-            "SELECT 1 FROM engine_series s WHERE s.id = ? AND s.monitor_new = 'none'"
-            " AND EXISTS (SELECT 1 FROM engine_seasons n WHERE n.series_id = s.id"
-            " AND n.evicted_at IS NOT NULL)",
-            series_id,
-        )
+        _one(conn, "SELECT 1 FROM engine_series WHERE id = ? AND evicted_whole = 1", series_id)
         is not None
     )
 

@@ -22,6 +22,10 @@ BelowCutoff = Callable[[sqlite3.Row, Mapping[str, Any] | None], bool]
 
 _FIXED_PROFILE_FIELDS = frozenset({"id", "name", "kind"})
 
+# Wanting a show follows its new seasons, but never narrows 'future' (only seasons yet to air)
+# to 'all': an owner's choice of 'future' stands.
+_FOLLOW_NEW = "monitor_new = CASE WHEN monitor_new = 'none' THEN 'all' ELSE monitor_new END"
+
 
 class _Profiles:
     """Every profile, read once, resolved per title on demand."""
@@ -245,7 +249,10 @@ def evict_series(
         seasons = _seasons_of(conn, series_id)
         for season in seasons:
             _evict_season(conn, series_id, season, now, audit_id)
-        conn.execute("UPDATE engine_series SET monitor_new = 'none' WHERE id = ?", (series_id,))
+        conn.execute(
+            "UPDATE engine_series SET monitor_new = 'none', evicted_whole = 1 WHERE id = ?",
+            (series_id,),
+        )
         return _season_grabs(conn, series_id, seasons)
 
 
@@ -335,7 +342,10 @@ def redownload_series(
             else:
                 _redownload_season(conn, series_id, season, now)
         if seasons is None:
-            conn.execute("UPDATE engine_series SET monitor_new = 'all' WHERE id = ?", (series_id,))
+            conn.execute(
+                f"UPDATE engine_series SET evicted_whole = 0, {_FOLLOW_NEW} WHERE id = ?",
+                (series_id,),
+            )
 
 
 def unmonitor(
@@ -423,4 +433,4 @@ def want(
                 )
         conn.execute("UPDATE engine_series SET monitored = 1 WHERE id = ?", (title_id,))
         if follow and not show_evicted(conn, title_id):
-            conn.execute("UPDATE engine_series SET monitor_new = 'all' WHERE id = ?", (title_id,))
+            conn.execute(f"UPDATE engine_series SET {_FOLLOW_NEW} WHERE id = ?", (title_id,))

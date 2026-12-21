@@ -4,6 +4,7 @@ of ours is held and never counted; a job deleted by hand is cancelled; the cap g
 from __future__ import annotations
 
 import logging
+import sqlite3
 
 import pytest
 
@@ -297,3 +298,22 @@ def test_a_job_deleted_by_hand_is_a_cancelled_event_with_the_reason(conn, show):
     gid = _grab(conn, series, [eps[(1, 1)]])
     failures.job_deleted(conn, gid, now=NOW)
     assert _events(conn) == [("cancelled", "trk-0-g-own", 0, failures.DELETED_BY_HAND)]
+
+
+def test_a_locked_database_while_flagging_retrying_still_reports_what_gave_up(
+    conn, show, monkeypatch, caplog
+):
+    series, eps = show
+    for n in range(state.FAILURE_CAP - 1):
+        failures.release_failed(conn, _grab(conn, series, [eps[(1, 1)]], n=n), "par", now=NOW)
+    last = _grab(conn, series, [eps[(1, 1)]], n=99)
+
+    def locked(conn, grab_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state, "mark_retrying", locked)
+    with caplog.at_level(logging.WARNING):
+        gave_up = failures.release_failed(conn, last, "par failure", now=NOW)
+
+    assert gave_up == [1]
+    assert "database is locked" in caplog.text

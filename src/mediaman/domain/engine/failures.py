@@ -74,7 +74,13 @@ def release_failed(
             continue  # searched weekly only, by the planner
         unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
         _next(conn, unit, now, next_release)
-    state.mark_retrying(conn, grab_id)
+    try:
+        state.mark_retrying(conn, grab_id)
+    except sqlite3.Error:
+        # Only a display flag: losing it must not lose the gave-up result.
+        logger.exception(
+            "flagging the failed download of %s as retrying failed", grab["release_title"]
+        )
     return gave_up
 
 

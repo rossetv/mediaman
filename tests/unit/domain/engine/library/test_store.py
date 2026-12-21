@@ -1160,7 +1160,7 @@ def _evicted_show(conn, series):
 
 def test_a_season_the_source_adds_to_a_wholly_evicted_show_is_evicted_too(conn, series):
     _evicted_show(conn, series)
-    conn.execute("UPDATE engine_series SET monitor_new = 'none'")
+    conn.execute("UPDATE engine_series SET monitor_new = 'none', evicted_whole = 1")
     assert store.show_evicted(conn, series)
 
     store.refresh_episodes(conn, series, [_ep(10, 1, 1), _ep(20, 2, 1), _ep(30, 3, 1)], LATER)
@@ -1174,6 +1174,7 @@ def test_a_season_added_to_a_show_that_merely_follows_nothing_is_not_evicted(con
     # an evicted season alone, with new seasons still followed, is not a whole-show eviction
     assert not store.show_evicted(conn, series)
     conn.execute("UPDATE engine_series SET monitor_new = 'none'")
+    assert not store.show_evicted(conn, series)
     conn.execute("UPDATE engine_seasons SET evicted_at = NULL")
     assert not store.show_evicted(conn, series)
 

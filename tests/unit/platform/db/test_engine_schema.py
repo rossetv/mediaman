@@ -582,6 +582,7 @@ def _undo_version_6(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE engine_events")
     conn.execute("DROP INDEX idx_engine_episodes_air_date")
     conn.execute("ALTER TABLE engine_movies DROP COLUMN release_date")
+    conn.execute("ALTER TABLE engine_series DROP COLUMN evicted_whole")
 
 
 def _as_version_4(conn: sqlite3.Connection) -> None:
@@ -675,6 +676,29 @@ def test_a_configured_version_5_database_is_migrated_and_keeps_its_data(db_path)
         conn.close()
 
 
+def test_a_version_5_show_evicted_as_a_whole_is_marked_so_by_the_migration(db_path):
+    conn = init_db(str(db_path))
+    for tmdb_id, policy, evicted in ((1, "none", NOW), (2, "none", None), (3, "all", NOW)):
+        series = conn.execute(
+            "INSERT INTO engine_series (tmdb_id, title, monitor_new, added_at)"
+            " VALUES (?, 'Show', ?, ?)",
+            (tmdb_id, policy, NOW),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO engine_seasons (series_id, season_number, evicted_at) VALUES (?, 1, ?)",
+            (series, evicted),
+        )
+    _as_version_5(conn)
+    conn.close()
+
+    conn = init_db(str(db_path))
+    try:
+        rows = conn.execute("SELECT tmdb_id, evicted_whole FROM engine_series ORDER BY 1")
+        assert [tuple(r) for r in rows] == [(1, 1), (2, 0), (3, 0)]
+    finally:
+        conn.close()
+
+
 def test_the_migrated_tables_are_the_ones_a_new_database_gets(db_path, tmp_path):
     migrated = init_db(str(db_path))
     _as_version_5(migrated)
@@ -686,7 +710,7 @@ def test_the_migrated_tables_are_the_ones_a_new_database_gets(db_path, tmp_path)
         def shape(c, table):
             return [tuple(r) for r in c.execute(f"PRAGMA table_info({table})")]
 
-        for table in ("engine_events", "engine_movies"):
+        for table in ("engine_events", "engine_movies", "engine_series"):
             assert shape(migrated, table) == shape(fresh, table)
     finally:
         migrated.close()

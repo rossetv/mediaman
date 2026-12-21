@@ -12,7 +12,7 @@ import posixpath
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from mediaman.domain.engine.api import (
     CalendarEntry,
@@ -314,6 +314,10 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
     """Wanted episodes airing, and wanted movies released, from *start* to *end* inclusive,
     by date. A movie is wanted while it is monitored and has no file."""
     lo, hi = start.isoformat(), end.isoformat()
+    # air_date_utc is a bare date or a timestamp, and either sorts inside its own day, so a range
+    # from the first day up to the day after the last takes every time of both and can use the
+    # air-date index.
+    after = (end + timedelta(days=1)).isoformat()
     episodes = conn.execute(
         "SELECT t.tmdb_id, t.title AS show, e.season_number, e.episode_number, "
         "substr(e.air_date_utc, 1, 10) AS day "
@@ -321,8 +325,8 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
         "JOIN engine_seasons s ON s.series_id = e.series_id AND s.season_number = e.season_number "
         "WHERE t.monitored = 1 AND s.monitored = 1 AND e.monitored = 1 "
         "AND e.gone_from_source_at IS NULL "
-        "AND substr(e.air_date_utc, 1, 10) BETWEEN ? AND ?",
-        (lo, hi),
+        "AND e.air_date_utc >= ? AND e.air_date_utc < ?",
+        (lo, after),
     ).fetchall()
     movies = conn.execute(
         "SELECT tmdb_id, title, substr(release_date, 1, 10) AS day FROM engine_movies "

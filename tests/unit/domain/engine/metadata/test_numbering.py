@@ -282,13 +282,19 @@ def _long_runner(entries, **kwargs):
 
 
 def test_an_anime_list_that_marks_the_series_absolute_numbers_its_single_season_by_episode():
-    plan = _long_runner([AnimeEntry(1, None, 0)])
+    plan = _long_runner([AnimeEntry(1, None, 0, absolute=True)])
     assert _absolutes(plan) == {(1, 1): 1, (1, 2): 2, (1, 4): 4}
+
+
+def test_an_entry_with_no_season_that_is_not_marked_absolute_gives_no_absolute_number():
+    assert set(_absolutes(_long_runner([AnimeEntry(1, None, 0)])).values()) == {None}
 
 
 def test_the_anime_list_gives_no_absolute_number_when_an_entry_names_a_season_or_none_is_listed():
     assert set(
-        _absolutes(_long_runner([AnimeEntry(1, None, 0), AnimeEntry(2, 1, 0)])).values()
+        _absolutes(
+            _long_runner([AnimeEntry(1, None, 0, absolute=True), AnimeEntry(2, 1, 0)])
+        ).values()
     ) == {None}
     assert set(_absolutes(_long_runner([])).values()) == {None}
 
@@ -298,14 +304,14 @@ def test_the_anime_list_gives_no_absolute_number_to_a_series_with_two_regular_se
         _series(*_two_seasons()),
         "tmdb",
         series_type="anime",
-        anime_entries=[AnimeEntry(1, None, 0)],
+        anime_entries=[AnimeEntry(1, None, 0, absolute=True)],
     )
     assert set(_absolutes(plan).values()) == {None}
 
 
 def test_xem_absolute_numbers_win_over_the_anime_list():
     plan = _long_runner(
-        [AnimeEntry(1, None, 0)],
+        [AnimeEntry(1, None, 0, absolute=True)],
         xem=[_xem(1, 1, absolute=7)],
         tvmaze=_seasons(*_one_season(1, 2, 4).seasons[0].episodes),
     )
@@ -316,7 +322,7 @@ def test_the_anime_list_leaves_a_disputed_episode_without_an_absolute_number():
     tvmaze = _seasons(
         _ep(1, 1, air="2020-01-01"), _ep(1, 2, air="2020-03-03"), _ep(1, 4, air="2020-01-04")
     )
-    plan = _long_runner([AnimeEntry(1, None, 0)], tvmaze=tvmaze)
+    plan = _long_runner([AnimeEntry(1, None, 0, absolute=True)], tvmaze=tvmaze)
     assert _absolutes(plan) == {(1, 1): 1, (1, 2): None, (1, 4): 4}
 
 

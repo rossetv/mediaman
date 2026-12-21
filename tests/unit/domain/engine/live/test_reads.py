@@ -185,3 +185,34 @@ def test_the_calendar_lists_wanted_films_by_release_date_among_episodes(conn, sh
         (TitleKey("movie", 22), date(2026, 3, 9), None),
         (TitleKey("tv", 11), date(2026, 3, 20), EpisodeRef(1, 3)),
     ]
+
+
+def test_the_calendar_keeps_every_time_of_the_first_and_last_day_and_nothing_beyond(conn, show):
+    for number, stamp in enumerate(
+        (
+            "2026-03-31T23:59:59+00:00",  # the day before
+            "2026-04-01",
+            "2026-04-01T00:00:00+00:00",
+            "2026-04-03T23:59:59+00:00",
+            "2026-04-03",
+            "2026-04-04",  # the day after
+            "2026-04-04T00:00:00+00:00",
+        ),
+        start=10,
+    ):
+        store.add_episode(conn, show, 2, number, air_date_utc=stamp)
+
+    got = reads.calendar(conn, date(2026, 4, 1), date(2026, 4, 3))
+
+    assert [e.episode.number for e in got] == [11, 12, 13, 14]
+
+
+def test_the_calendar_reads_episodes_through_the_air_date_index(conn, show):
+    seen: list[str] = []
+    conn.set_trace_callback(seen.append)
+    reads.calendar(conn, date(2026, 3, 5), date(2026, 3, 20))
+    conn.set_trace_callback(None)
+
+    query = next(s for s in seen if "FROM engine_episodes" in s)
+    plan = " ".join(str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + query))
+    assert "idx_engine_episodes_air_date" in plan

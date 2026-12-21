@@ -394,14 +394,16 @@ def _listed_absolute(
 ) -> dict[Place, int]:
     """Absolute numbers from the anime list, for the one case it settles.
 
-    When every entry the list holds for the series is marked absolute-numbered (no season)
-    and TMDB keeps all the regular episodes in one season, that season's numbers are the
-    absolute ones. An entry's offset turns AniDB's own numbers into these, so it is not
-    needed here. Any entry that names a season, or a season split, says nothing about
-    absolute numbers, and a disputed episode gets none.
+    When every entry the list holds for the series, keyed by its TMDB id, is marked
+    absolute-numbered and TMDB keeps all the regular episodes in one season, that season's
+    numbers are the absolute ones. An entry's offset turns AniDB's own numbers into these, so
+    it is not needed here. Any entry that names a season or none, or a season split, says
+    nothing about absolute numbers, and a disputed episode gets none. Entries keyed by a TVDB
+    id are never passed: a TVDB series can be shared by a sequel TMDB lists on its own, whose
+    numbers the entry's offset would shift.
     """
     regular = [e for e in episodes if e.season_number > 0]
-    if not entries or any(e.season is not None for e in entries):
+    if not entries or not all(e.absolute for e in entries):
         return {}
     if len({e.season_number for e in regular}) != 1:
         return {}
