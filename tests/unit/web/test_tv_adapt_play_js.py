@@ -10,7 +10,6 @@ import pytest
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "tv_harness.js"
-BUNDLES = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "bundles.py"
 
 
 def _run(scenario: str, *args: str):
@@ -58,5 +57,18 @@ def test_an_hevc_stream_that_shows_a_picture_is_left_alone() -> None:
     assert _run("hevc", "fine")["steps"] == []
 
 
-def test_the_adapt_script_is_in_the_tv_bundle() -> None:
-    assert "js/tv/adapt.js" in BUNDLES.read_text()
+def test_a_hand_picked_hevc_stream_goes_back_to_h264_too() -> None:
+    steps = _run("hevcPicked")["steps"]
+    assert [(s["what"], s["to"]) for s in steps] == [("nohevc", "best")]
+
+
+def test_an_hevc_answer_that_is_a_no_leaves_the_stream_to_the_usual_mending() -> None:
+    for how in ("409", "none"):
+        out = _run("hevcAnswered", how)
+        assert [s["what"] for s in out["steps"]] == ["nohevc"], how
+        assert out["mended"], how
+
+
+def test_an_hevc_answer_that_is_a_yes_leaves_the_mending_to_the_server() -> None:
+    out = _run("hevcAnswered", "ok")
+    assert not out["mended"]

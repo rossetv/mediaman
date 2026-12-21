@@ -7121,6 +7121,26 @@ const ADAPTING = {
     await t.step(12000);
     return { steps: steps(t) };
   },
+  // An HEVC stream the TV cannot show, and mediaman's answer to being told: where the ordinary mending
+  // of a broken stream then goes.
+  async hevcAnswered(how) {
+    const t = await playing({ adapt: { ...ADAPT, hevc: true } }, 1000);
+    if (how !== 'none') t.answers.step = how === 'ok' ? { ok: true } : [Number(how), { ok: false }];
+    t.answers.ask = { ok: true };
+    t.video.error = { code: 3 };
+    t.video.fire('error');
+    await t.step(how === 'none' ? 96000 : 12000);
+    return { steps: steps(t), asks: asks(t).map((a) => a.what), mended: t.video.calls.includes('pause') };
+  },
+  // A hand-picked quality's HEVC stream is sent back too.
+  async hevcPicked() {
+    const t = await playing({ quality: 'best', adapt: null, hevc: true }, 1000);
+    t.answers.step = { ok: true };
+    t.video.error = { code: 4 };
+    t.video.fire('error');
+    await t.step(12000);
+    return { steps: steps(t) };
+  },
 };
 scenarios.adapting = (name, arg) => ADAPTING[name](arg);
 

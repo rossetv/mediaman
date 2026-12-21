@@ -1411,7 +1411,7 @@
       // A 4xx, but for a timeout or too many asked at once, is mediaman's own no: asked again, it says no again.
       var code = data.response && data.response.code;
       refusedOf = !media && code >= 400 && code < 500 && code !== 408 && code !== 429 ? id : null;
-      if (media && (hevcFailed() || copyFailed())) return;
+      if (media && (hevcFailed(function () { if (!copyFailed()) broke(true); }) || copyFailed())) return;
       broke(media);
     });
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
@@ -1787,7 +1787,7 @@
     else finish();
   });
   video.addEventListener('error', function () {
-    if (!hls && video.getAttribute('src') && !hevcFailed() && !(undecodable() && copyFailed())) broke(undecodable());
+    if (!hls && video.getAttribute('src') && !hevcFailed(function () { if (!(undecodable() && copyFailed())) broke(undecodable()); }) && !(undecodable() && copyFailed())) broke(undecodable());
   });
 
   function keepPlace(time) {
@@ -1807,20 +1807,32 @@
     if (adaptOf !== play.play_id) { adaptOf = play.play_id; adaptBase = counted; a.start(play.adapt || null, now()); }
     else a.restarted(now());
   }
-  function stepTo(what, to, kbps) {
+  function stepTo(what, to, kbps, refused) {
     var id = play.play_id;
     if (what !== 'proven') asked = id;
-    send('step', token, { play_id: id, what: what, to: to, kbps: kbps }, ASK_MS, function () {
-      // Refused or unanswered, the stream goes on, and the usual ways of mending a stall are left to it.
+    send('step', token, { play_id: id, what: what, to: to, kbps: kbps }, ASK_MS, function (status) {
+      // Answered or not, the wait is over; a no leaves the usual ways of mending a stall to take over.
       if (what !== 'proven' && asked === id) asked = null;
+      if (status !== 200 && refused && play && play.play_id === id) refused();
     });
   }
   /* An HEVC stream this TV cannot show goes back to H.264, once for the play. */
-  function hevcFailed() {
-    if (!play || !play.adapt || !play.adapt.hevc || hevcTold === play.play_id) return false;
+  function hevcFailed(refused) {
+    if (!play || !(play.hevc || (play.adapt && play.adapt.hevc)) || hevcTold === play.play_id) return false;
     hevcTold = play.play_id;
-    stepTo('nohevc', play.adapt.step, null);
+    stepTo('nohevc', play.adapt ? play.adapt.step : play.quality, null, refused);
     return true;
+  }
+  /* An HEVC play, hand-picked or not, that shows no picture: true once it has been sent back. */
+  function hevcTick(at, moving) {
+    if (!(play.hevc || (play.adapt && play.adapt.hevc)) || hevcFrom < 0) return false;
+    if (video.error) return hevcFailed();
+    if (!hevcFrom && ready && wanted && !video.paused && !video.seeking && moving) hevcFrom = at;
+    else if (hevcFrom && at - hevcFrom >= HEVC_PICTURE_MS) {
+      if (!video.videoWidth || !frames()) return hevcFailed();
+      hevcFrom = -1;
+    }
+    return false;
   }
   function adaptTick(at, time, moving) {
     var a = adapter();
@@ -1829,14 +1841,6 @@
     adaptJumped = jumped;
     if (hls) { var bw = hls.bandwidthEstimate; a.speed(bw > 0 ? bw / 1000 : 0); }
     else a.buffer(aheadS(), at);
-    if (play.adapt.hevc && hevcFrom >= 0) {
-      if (video.error) { hevcFailed(); return; }
-      if (!hevcFrom && ready && wanted && !video.paused && !video.seeking && moving) hevcFrom = at;
-      else if (hevcFrom && at - hevcFrom >= HEVC_PICTURE_MS) {
-        if (!video.videoWidth || !frames()) { hevcFailed(); return; }
-        hevcFrom = -1;
-      }
-    }
     if (asked === play.play_id) return;
     var d = a.tick({
       now: at, played_s: counted - adaptBase, ahead_s: aheadS(),
@@ -1920,7 +1924,7 @@
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       // A restart that plays a moment and fails again is the same wait for Plex.
       if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = cutTries = 0; show(); }
-      adaptTick(at, time, moving);
+      if (!hevcTick(at, moving)) adaptTick(at, time, moving);
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
     }

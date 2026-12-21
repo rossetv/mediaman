@@ -45,4 +45,3 @@ def test_an_older_table_gains_both_columns(conn):
     _add_missing_columns(conn)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(tvs)")}
     assert {"adapt_quality", "hevc_off_ua"} <= cols
-
