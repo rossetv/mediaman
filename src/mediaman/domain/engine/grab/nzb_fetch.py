@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Protocol, cast, runtime_checkable
 from urllib.parse import urlsplit
 
@@ -32,7 +33,10 @@ logger = logging.getLogger(__name__)
 #: Seconds between two fetches from one host.
 FETCH_INTERVAL_S = 2.0
 #: No other copy of a release is tried once this long has gone on fetching it.
-FETCH_BUDGET_S = 6.0
+FETCH_BUDGET_S = 4.0
+#: An indexer whose link redirects off its own domain is held back this long: its other links
+#: most likely do the same, and a shorter hold is cleared by its next good search.
+REDIRECT_HOLD = timedelta(hours=1)
 #: Answers that say the indexer no longer has the release; 300 is Newznab's "no such item".
 _GONE_CODES = frozenset({300, 404, 410})
 
@@ -148,8 +152,7 @@ def _failure(
     """Whether the failure says the release is gone, and why, in words that hold no link."""
     if isinstance(exc, NewznabRedirectRefusedError):
         why = f"redirected to {exc.host or 'no host'}, outside its own domain"
-        # Counted, so the indexer is held back instead of being asked again on every search.
-        status.record_failure(slot.id, f"NZB fetch {why}")
+        status.record_failure(slot.id, f"NZB fetch {why}", minimum_backoff=REDIRECT_HOLD)
         return False, why
     if isinstance(exc, SafeHTTPRateLimited):
         status.record_rate_limited(slot.id, exc.retry_after)

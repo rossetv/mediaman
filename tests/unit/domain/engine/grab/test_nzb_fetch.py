@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -133,11 +133,13 @@ def test_every_indexer_saying_gone_is_release_gone(code: int) -> None:
         fetch_first(release, sources, _status(), _Pacer())
 
 
-def test_a_refused_redirect_counts_as_a_failure_of_that_indexer() -> None:
-    status = _status()
+def test_a_refused_redirect_holds_that_indexer_back_past_the_next_few_searches() -> None:
+    now = [NOW]
+    status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: now[0])
     sources = _slots(a=_Source(NewznabRedirectRefusedError("elsewhere.example.invalid")))
     with pytest.raises(EngineUnavailable):
         fetch_first(_candidate(1), sources, status, _Pacer())
+    now[0] += timedelta(minutes=30)
     assert status.get(1).failure_count == 1
     assert status.is_blocked(1)
 

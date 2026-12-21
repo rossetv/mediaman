@@ -8,7 +8,7 @@ and grabs the set that covers the most wanted episodes. The threads are built by
 
 A press is meant to reach the download client within about 30 s: ``DEADLINE_S`` searching, then
 no new grab starts once ``GRAB_BUDGET_S`` has gone on grabbing, and each fetch has its own
-budget (``FETCH_BUDGET_S``). What a press leaves ungrabbed is found by a later search. A query
+budget (``FETCH_BUDGET_S``). What a press leaves ungrabbed is queued as a retry search. A query
 counts against an indexer's daily budget only once it is sent; one that never started by the
 deadline is logged and not counted.
 
@@ -85,7 +85,7 @@ CANDIDATES_KEPT = timedelta(hours=6)
 #: The share of an indexer's daily query limit searches nobody pressed for may use.
 AUTOMATIC_SHARE = 0.8
 #: A press starts no new grab once it has been grabbing this long; see ``FETCH_BUDGET_S``.
-GRAB_BUDGET_S = 6.0
+GRAB_BUDGET_S = 4.0
 #: Searches run side by side, and the queries of one search all at once, up to this many; the
 #: queries come most useful first, and those past it are left out and logged.
 JOB_WORKERS = 2
@@ -234,7 +234,10 @@ class SearchRunner:
             left = [c for c in left if not any(c is p for p in picks)]
             for pick in picks:
                 if ends is not None and self._clock() >= ends:
-                    logger.info("the press ran out of time; a later search takes %s", pick.name)
+                    logger.info("the press ran out of time before %s; queued a retry", pick.name)
+                    search_state.enqueue(
+                        self._connect(), ctx.unit, "retry", self._clock().isoformat()
+                    )
                     return "grabbed" if grabbed else "out_of_time"
                 slots = _slots(pick, ctx)
                 try:

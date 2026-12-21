@@ -3,7 +3,7 @@
 A movie is searched by its ids. Each season of a show is searched by its ids too: one query
 for the season when two or more of its episodes are searched for, so season packs come back,
 and one query for each of those episodes while there are at most ``EPISODE_QUERY_CAP`` of them;
-past that the season query alone answers for them, as Sonarr's season search does. An anime is
+past that the season query alone answers for them. An anime is
 also searched by its name, and by each episode's absolute number, since anime posts are often
 named only that way. Indexers number
 episodes as the scene does, so the scene's numbers are asked for where they are known. The

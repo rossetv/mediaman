@@ -39,10 +39,10 @@ _NZB_MAX_BYTES = 50 * 1024 * 1024
 _NZB_SNIFF_BYTES = 4096
 #: The longest a connect is given; the client's own default.
 _CONNECT_TIMEOUT_S = 5.0
-#: An NZB download waits this long for each answer, and this long for its whole body, so a host
-#: that hangs or drips cannot hold a grab for long.
-NZB_READ_TIMEOUT_S = 4.0
-NZB_TIMEOUT_S = 8.0
+#: An NZB download waits this long to connect and for each answer, and this long for its whole
+#: body, so a host that hangs or drips cannot hold a grab for long. Each redirect hop has its own.
+NZB_READ_TIMEOUT_S = 3.0
+NZB_TIMEOUT_S = 6.0
 
 _NS_NEWZNAB = "{http://www.newznab.com/DTD/2010/feeds/attributes/}"
 

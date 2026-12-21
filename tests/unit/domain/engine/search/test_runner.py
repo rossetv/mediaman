@@ -19,7 +19,12 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
-from mediaman.domain.engine.indexers.newznab import NZB_TIMEOUT_S, NewznabIndexerError, NewznabItem
+from mediaman.domain.engine.indexers.newznab import (
+    NZB_READ_TIMEOUT_S,
+    NZB_TIMEOUT_S,
+    NewznabIndexerError,
+    NewznabItem,
+)
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store, wanted
@@ -205,9 +210,11 @@ def test_a_press_reaches_the_append_while_an_indexer_never_answers(world):
 
 def test_a_press_searches_and_grabs_inside_thirty_seconds():
     assert (runner_module.PER_INDEXER_S, runner_module.DEADLINE_S) == (8.0, 10.0)
-    # The search, then grabs started within their budget, the last with its own fetch budget
-    # and one copy's fetch.
-    worst = runner_module.DEADLINE_S + runner_module.GRAB_BUDGET_S + FETCH_BUDGET_S + NZB_TIMEOUT_S
+    # One NZB download with no redirect: a connect, the wait for an answer, then the body.
+    download = min(NZB_READ_TIMEOUT_S, 5.0) + NZB_READ_TIMEOUT_S + NZB_TIMEOUT_S
+    # The search, then grabs started within their budget, the last trying copies within its
+    # fetch budget and the last copy downloading.
+    worst = runner_module.DEADLINE_S + runner_module.GRAB_BUDGET_S + FETCH_BUDGET_S + download
     assert worst <= 30
 
 
@@ -298,6 +305,47 @@ def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world):
     world.queue("press")
     assert runner.run_next() == "grabbed"
     assert [c.name for c, _, _ in grabber.calls] == [E01]
+
+
+def test_a_press_out_of_time_with_nothing_grabbed_queues_a_retry_for_the_rest(world):
+    now = [NOW]
+
+    def spend() -> None:
+        now[0] += timedelta(seconds=runner_module.GRAB_BUDGET_S)
+
+    grabber = _Grabber(E01, each=spend)
+    runner = SearchRunner(
+        world.slots(_Indexer(E01, E02)), world.status, grabber, clock=lambda: now[0], **FAST
+    )
+    runner.start()
+    world.runners.append(runner)
+
+    world.queue("press")
+    assert runner.run_next() == "out_of_time"
+    assert [c.name for c, _, _ in grabber.calls] == [E01]
+    assert search_state.claim_next(world.conn, now[0].isoformat())["reason"] == "retry"
+
+
+def test_a_search_with_more_queries_than_it_may_send_keeps_the_first(world, monkeypatch):
+    monkeypatch.setattr(runner_module, "MAX_QUERIES", 2)
+    indexer = _Indexer(PACK)
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+    world.queue()
+
+    runner.run_next()
+
+    assert sorted(indexer.asked, key=str) == [(1, 1, True), (1, None, True)]
+
+
+def test_a_season_whose_only_episode_airs_later_today_cannot_be_downloaded_again(world):
+    store.add_episode(
+        world.conn, world.series, 2, 1, air_date_utc=(NOW + timedelta(hours=12)).isoformat()
+    )
+    indexer = _Indexer(PACK)
+    runner = world.runner(world.slots(indexer), _Grabber(), **FAST)
+
+    assert runner.can_redownload(TitleKey("tv", 901), 2) is False
+    assert indexer.asked == []
 
 
 def test_an_episode_not_yet_aired_is_neither_asked_for_nor_grabbed(world):
