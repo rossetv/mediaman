@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 import threading
@@ -15,6 +16,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
@@ -724,16 +726,17 @@ def test_apply_without_a_recent_password_is_refused_and_the_dry_run_keeps_waitin
     assert applied == []
 
 
-def test_starts_past_thirty_an_hour_are_refused_on_every_start_route(client_for, conn):
+def test_starts_past_thirty_an_hour_are_refused_on_every_start_route(client_for, conn, monkeypatch):
+    monkeypatch.setattr(service, "dry_run", lambda *a: {"series": 1})
     client = client_for()
     for _ in range(30):
-        assert client.post("/api/setup/import/arr/dry-run", json={}).status_code == 400
+        _until(_job(_start_arr(client)), "ready")
 
     over = client.post("/api/setup/import/arr/dry-run", json=BODY)
     empty = client.post("/api/setup/import/empty")
 
     assert (over.status_code, empty.status_code) == (429, 429)
-    _nothing_written(conn)
+    assert _setting(conn, "setup_source") is None
 
 
 def _finish_setup(conn: sqlite3.Connection) -> None:
@@ -810,3 +813,108 @@ def test_the_validated_import_body_never_shows_its_keys():
 
     for shown in (repr(body), str(body), str(body.model_dump())):
         assert SONARR_KEY not in shown and RADARR_KEY not in shown
+
+
+def test_two_scans_asked_at_once_by_one_session_are_one_job(
+    app, client_for, plex_set_up, monkeypatch
+):
+    release = threading.Event()
+    monkeypatch.setattr(adopt_run, "ensure_scanned", lambda *a: release.wait(10))
+    # Both asks look for a running scan before either has kept one.
+    both_looked = threading.Barrier(2, timeout=2)
+    find = setup_import._find
+
+    def find_then_wait(*args):
+        found = find(*args)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_looked.wait()
+        return found
+
+    monkeypatch.setattr(setup_import, "_find", find_then_wait)
+    first = client_for()
+    second = TestClient(app, follow_redirects=False)
+    second.cookies.set(HOST_SESSION_COOKIE, first.cookies.get(HOST_SESSION_COOKIE))
+    answers: list = [None, None]
+
+    def ask(n, client):
+        answers[n] = client.post("/api/setup/import/plex/scan")
+
+    asks = [threading.Thread(target=ask, args=(n, c)) for n, c in enumerate((first, second))]
+    for t in asks:
+        t.start()
+    for t in asks:
+        t.join(10)
+    release.set()
+
+    assert [a.status_code for a in answers] == [202, 202]
+    assert answers[0].json()["id"] == answers[1].json()["id"]
+    assert len(setup_import._jobs) == 1
+
+
+def test_asking_again_for_a_running_scan_is_not_counted_as_a_start(
+    client_for, plex_set_up, monkeypatch
+):
+    release = threading.Event()
+    monkeypatch.setattr(adopt_run, "ensure_scanned", lambda *a: release.wait(10))
+    monkeypatch.setattr(
+        setup_import,
+        "_START_LIMITER",
+        RateLimiter(max_attempts=1, window_seconds=3600, key="actor"),
+    )
+    client = client_for()
+
+    asks = [client.post("/api/setup/import/plex/scan") for _ in range(3)]
+    release.set()
+
+    assert [a.status_code for a in asks] == [202, 202, 202]
+    assert len({a.json()["id"] for a in asks}) == 1
+
+
+def test_a_start_refused_as_busy_is_not_counted(client_for, monkeypatch):
+    started, release = _held_dry_run(monkeypatch)
+    monkeypatch.setattr(
+        setup_import,
+        "_START_LIMITER",
+        RateLimiter(max_attempts=2, window_seconds=3600, key="actor"),
+    )
+    first = client_for()
+    job = _job(_start_arr(first))
+    assert started.wait(5)
+    other = client_for("bea")
+
+    busy = [other.post("/api/setup/import/arr/dry-run", json=BODY) for _ in range(3)]
+    release.set()
+    _until(job, "ready")
+
+    assert [b.json()["error"] for b in busy] == ["busy"] * 3
+    assert first.post("/api/setup/import/empty").status_code == 204
+
+
+def test_starting_empty_while_another_session_s_import_runs_is_refused(
+    client_for, conn, monkeypatch
+):
+    started, release = _held_dry_run(monkeypatch)
+    job = _job(_start_arr(client_for()))
+    assert started.wait(5)
+
+    empty = client_for("bea").post("/api/setup/import/empty")
+    release.set()
+
+    assert (empty.status_code, empty.json()["error"]) == (409, "busy")
+    assert _setting(conn, "setup_source") is None
+    _until(job, "ready")
+
+
+def test_cancel_is_not_held_back_by_the_polling_limit(client_for, monkeypatch):
+    started, release = _held_dry_run(monkeypatch)
+    client = client_for()
+    job_id = _start_arr(client)
+    assert started.wait(5)
+    while setup_import._POLL_LIMITER.check("amy"):
+        pass
+
+    cancelled = client.post(f"/api/setup/import/{job_id}/cancel")
+    release.set()
+
+    assert cancelled.status_code == 204
+    assert _until(_job(job_id), "failed").error["code"] == "cancelled"

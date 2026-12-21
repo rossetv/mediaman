@@ -136,25 +136,30 @@ def _busy_now() -> bool:
     return any(job.state in ("running", "applying") for job in _jobs.values())
 
 
-def _keep(session: str, job: _Job) -> str | None:
-    """Hold *job* for *session* in place of any before it; the refusal's code, or None."""
+def _keep_locked(session: str, job: _Job) -> str | None:
+    """Hold *job* for *session* in place of any before it, counted as a start; the refusal's
+    code, or None. Hold ``_jobs_lock``."""
     now = time.monotonic()
-    with _jobs_lock:
-        for key in [
-            k
-            for k, j in _jobs.items()
-            if j.ended_at is not None and now - j.ended_at >= _KEEP_SECONDS
-        ]:
-            del _jobs[key]
-        if _busy_now():
-            return "busy"
-        if session not in _jobs and len(_jobs) >= _MAX_JOBS:
-            return "too_many_requests"
-        before = _jobs.get(session)
-        if before is not None:
-            before.ask_to_stop()
-        _jobs[session] = job
+    for key in [
+        k for k, j in _jobs.items() if j.ended_at is not None and now - j.ended_at >= _KEEP_SECONDS
+    ]:
+        del _jobs[key]
+    if _busy_now():
+        return "busy"
+    if session not in _jobs and len(_jobs) >= _MAX_JOBS:
+        return "too_many_requests"
+    if not _START_LIMITER.check(job.username):
+        return "too_many_requests"
+    before = _jobs.get(session)
+    if before is not None:
+        before.ask_to_stop()
+    _jobs[session] = job
     return None
+
+
+def _keep(session: str, job: _Job) -> str | None:
+    with _jobs_lock:
+        return _keep_locked(session, job)
 
 
 def _find(session: str, username: str, job_id: str | None = None) -> _Job | None:
@@ -385,16 +390,21 @@ def _session(session_token: str | None) -> str:
 
 
 def _refused_start(admin: str, session_token: str | None) -> Response | None:
-    """Why *admin* may not start, apply or choose now, or None: these need a recent password,
-    an unfinished setup, and to be under the hourly limit."""
+    """Why *admin* may not start, apply or choose now, or None: these need a recent password
+    and an unfinished setup. Only what really starts is counted against the hourly limit."""
     conn = get_db()
     if not has_recent_reauth(conn, session_token, admin):
         return _reauth_required()
     if read_progress(conn)["finished"]:
         return respond_err("setup_done", status=409, message=_SETUP_DONE)
-    if not _START_LIMITER.check(admin):
-        return respond_err("too_many_requests", status=429)
     return None
+
+
+def _over_limit(admin: str) -> Response | None:
+    """The refusal once *admin* is past the hourly limit, else None, counting this start."""
+    if _START_LIMITER.check(admin):
+        return None
+    return respond_err("too_many_requests", status=429)
 
 
 def _refusal(code: str) -> Response:
@@ -519,11 +529,17 @@ def start_plex_scan(
     if build_plex_from_db(get_db(), secret_key) is None:
         return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
     session = _session(session_token)
-    running = _find(session, admin)
-    if running is not None and running.kind == "scan" and running.state == "running":
-        return respond_ok({"id": running.id}, status=202)
     job = _Job(username=admin, kind="scan")
-    code = _keep(session, job)
+    with _jobs_lock:
+        running = _jobs.get(session)
+        if (
+            running is not None
+            and running.username == admin
+            and running.kind == "scan"
+            and running.state == "running"
+        ):
+            return respond_ok({"id": running.id}, status=202)
+        code = _keep_locked(session, job)
     if code is not None:
         return _refusal(code)
     _start(_run_scan, job, request.app.state.db_path, secret_key)
@@ -566,22 +582,28 @@ def start_empty(
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
-    job = _find(_session(session_token), admin)
-    if job is not None:
-        if job.state in ("running", "applying"):
+    # Held while the choice is written, so no import, this session's or another's, starts
+    # or ends meanwhile and writes its own.
+    with _jobs_lock:
+        if _busy_now():
             return _refusal("busy")
-        job.ask_to_stop()
-    _mark(
-        get_db(),
-        request.app.state.config.secret_key,
-        "empty",
-        {
-            "event": "settings.write",
-            "actor": admin,
-            "ip": get_client_ip(request),
-            "detail": {"keys": [SOURCE_KEY], "via": "setup_import"},
-        },
-    )
+        over = _over_limit(admin)
+        if over is not None:
+            return over
+        job = _jobs.get(_session(session_token))
+        if job is not None and job.username == admin:
+            job.ask_to_stop()
+        _mark(
+            get_db(),
+            request.app.state.config.secret_key,
+            "empty",
+            {
+                "event": "settings.write",
+                "actor": admin,
+                "ip": get_client_ip(request),
+                "detail": {"keys": [SOURCE_KEY], "via": "setup_import"},
+            },
+        )
     return Response(status_code=204)
 
 
@@ -617,6 +639,9 @@ def apply_import(
         with job.lock:
             if job.state != "ready" or job.stop:
                 return _expired()
+            over = _over_limit(admin)
+            if over is not None:
+                return over
             job.state, job.phase, job.done, job.total = "applying", "", 0, 0
             job.go.set()
     return respond_ok({"id": job.id}, status=202)
@@ -629,9 +654,8 @@ def cancel_import(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Ask the import to stop: a waiting one lets go of its keys now, a running one at its next
-    step (a Plex adoption at its next title or library), keeping what it committed."""
-    if not _POLL_LIMITER.check(admin):
-        return respond_err("too_many_requests", status=429)
+    step (a Plex adoption at its next title or library), keeping what it committed. It is not
+    rate-limited: it only ever stops this session's own job."""
     job = _find(_session(session_token), admin, job_id[:64])
     if job is None:
         return _expired()
