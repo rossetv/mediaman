@@ -257,6 +257,32 @@ def test_a_dry_run_sums_up_what_it_would_bring_in_and_changes_nothing(tmp_path, 
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".migrate-dry-run-")] == []
 
 
+def test_the_missing_tmdb_token_is_noted_only_when_a_series_was_skipped_for_it(
+    tmp_path, monkeypatch
+):
+    tv, _ = _roots(tmp_path, "tv")
+    tvdb_only = [
+        {"id": 90 + n, "title": f"Example Show {n}", "tvdbId": 9000 + n, "seasons": [],
+         "path": f"{tv}/Example Show {n}", "qualityProfileId": 1}
+        for n in (1, 2)
+    ]  # fmt: skip
+    _apps(monkeypatch, FakeSonarr(tv, 1, extra=tvdb_only), None)
+    summary = service.dry_run(_database(tmp_path), SECRET_KEY, SONARR, None, _no_progress)
+
+    assert [n for n in summary["notes"] if "TMDB Read Token" in n] == [
+        "2 series in Sonarr have no TMDB id, and no TMDB Read Token is set to look them up,"
+        " so they were skipped."
+    ]
+
+
+def test_no_tmdb_note_when_every_series_has_its_tmdb_id(tmp_path, monkeypatch):
+    tv, _ = _roots(tmp_path, "tv")
+    _apps(monkeypatch, FakeSonarr(tv, 2), None)
+    summary = service.dry_run(_database(tmp_path), SECRET_KEY, SONARR, None, _no_progress)
+
+    assert not any("Read Token" in n for n in summary["notes"])
+
+
 def test_a_dry_run_in_the_app_leaves_its_connections_on_the_real_database(tmp_path, monkeypatch):
     tv, _ = _roots(tmp_path, "tv")
     _apps(monkeypatch, FakeSonarr(tv, 1))
@@ -445,7 +471,8 @@ def test_a_move_that_fails_part_way_leaves_an_audit_row_with_what_it_did_and_no_
 
 def test_the_summary_counts_all_notes_beside_the_ones_it_lists(tmp_path, monkeypatch):
     tv, movies = _roots(tmp_path, "tv")
-    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 1, with_files=0))
+    tvdb_only = {"id": 90, "title": "Example Show", "tvdbId": 9001, "seasons": [], "path": str(tv)}
+    _apps(monkeypatch, FakeSonarr(tv, 1, extra=[tvdb_only]), FakeRadarr(movies, 1, with_files=0))
     monkeypatch.setattr(service, "SUMMARY_LIMIT", 1)
     db = _database(tmp_path)
 

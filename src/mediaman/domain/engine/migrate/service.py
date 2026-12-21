@@ -375,8 +375,18 @@ def run_adopters(
     except BaseException:
         conn.rollback()
         raise
-    if tmdb is None and data.get("sonarr_series"):
-        report.note("Series Sonarr has no TMDB id for were skipped: no TMDB Read Token is set.")
+    if tmdb is None:
+        lookups = sum(
+            1 for s in data.get("sonarr_series") or [] if not s.get("tmdbId") and s.get("tvdbId")
+        )
+        if lookups:
+            has, them, were = (
+                ("has", "it", "it was") if lookups == 1 else ("have", "them", "they were")
+            )
+            report.note(
+                f"{lookups} series in Sonarr {has} no TMDB id, and no TMDB Read Token is set to"
+                f" look {them} up, so {were} skipped."
+            )
     return profiles
 
 
