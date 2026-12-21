@@ -6,6 +6,7 @@ database, so nothing is held here past the page.
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -70,7 +71,7 @@ class EngineView(ArrView):
             return
         try:
             found = self.engine.states(wanted)
-        except EngineError:
+        except (EngineError, sqlite3.Error):
             self._unread.append(True)
             found = {}
         for key in wanted:
@@ -88,7 +89,7 @@ class EngineView(ArrView):
         if not self._queue:
             try:
                 self._queue.append(self.engine.queue())
-            except EngineError:
+            except (EngineError, sqlite3.Error):
                 self._unread.append(True)
                 self._queue.append(())
         return self._queue[0]
@@ -125,21 +126,21 @@ class EngineView(ArrView):
     def year(self, tmdb_id: int) -> int | None:
         try:
             title = self.engine.title_for("movie", tmdb_id=tmdb_id)
-        except EngineError:
+        except (EngineError, sqlite3.Error):
             return None
         return title.year if title is not None else None
 
     def tvdb_id(self, tmdb_id: int) -> int | None:
         try:
             title = self.engine.title_for("tv", tmdb_id=tmdb_id)
-        except EngineError:
+        except (EngineError, sqlite3.Error):
             return None
         return title.tvdb_id if title is not None else None
 
     def tmdb_id_for_tvdb(self, tvdb_id: int) -> int | None:
         try:
             title = self.engine.title_for("tv", tvdb_id=tvdb_id)
-        except EngineError:
+        except (EngineError, sqlite3.Error):
             return None
         return title.key.tmdb_id if title is not None else None
 
@@ -150,9 +151,10 @@ class EngineView(ArrView):
     def show_seasons(
         self, tmdb_id: int | None, tvdb_id: int | None, air_dates: Mapping[int, str | None]
     ) -> ShowSeasons | None:
-        if not tmdb_id and tvdb_id:
-            tmdb_id = self.tmdb_id_for_tvdb(tvdb_id)
         found = self.title_state("tv", tmdb_id) if tmdb_id else None
+        if found is None and tvdb_id:
+            tmdb_id = self.tmdb_id_for_tvdb(tvdb_id)
+            found = self.title_state("tv", tmdb_id) if tmdb_id else None
         if found is None or tmdb_id is None:
             return None
         in_queue = self._season_queue(tmdb_id)

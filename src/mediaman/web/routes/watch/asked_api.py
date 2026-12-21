@@ -213,6 +213,8 @@ class _Row:
             watched = self.held.is_watched(ref, request.season)
             return None if over or watched else self._ready(ref, request)
         if request.kind and not request.tmdb_id and isinstance(self.arr, catalog.EngineView):
+            if over:
+                return None
             return {**self._requested_card(request, request.kind), "held_ref": title}
         if request.kind is None or not request.tmdb_id:
             return None

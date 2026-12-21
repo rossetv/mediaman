@@ -11,6 +11,8 @@ from mediaman.domain.acquisition import build as arr_build
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
+from mediaman.web.repository import watch_library as lib
+from mediaman.web.routes.watch import all_titles, title_seasons
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -99,9 +101,7 @@ def test_off_and_shadow_keep_the_arr_view_and_never_ask_the_engine(monkeypatch, 
     assert view.state("movie", FILM.tmdb_id) == (None, None)
 
 
-def test_while_the_engine_starts_titles_show_no_state_and_no_arr_is_asked(
-    monkeypatch, no_arr
-):
+def test_while_the_engine_starts_titles_show_no_state_and_no_arr_is_asked(monkeypatch, no_arr):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     view = catalog.arr_view(None, "key")  # type: ignore[arg-type]
     assert view.state("movie", FILM.tmdb_id) == (None, None)
@@ -176,3 +176,36 @@ def test_an_engine_that_cannot_be_read_answers_for_nothing(fake, monkeypatch):
     view = catalog.held_arr_view()
     assert view.state("movie", FILM.tmdb_id) == (None, None)
     assert not view.answers_for("movie")
+
+
+def test_a_title_page_while_the_engine_starts_builds_no_arr_client(monkeypatch, no_arr):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    view = title_seasons.begin_arr_view(None, "key")()  # type: ignore[arg-type]
+    assert not view.answers_for("tv")
+    assert no_arr == []
+
+
+def _evicted(season_number: int | None, tmdb_id: int) -> lib.Evicted:
+    return lib.Evicted(
+        audit_id=1,
+        media_key="k",
+        kind="movie" if season_number is None else "tv",
+        title="Salt Road",
+        season_number=season_number,
+        tmdb_id=tmdb_id,
+        tvdb_id=None,
+        evicted_at="2026-03-01",
+        size_bytes=None,
+        detail="for:Paper Lanterns",
+        asked=True,
+    )
+
+
+def test_an_evicted_season_coming_back_shows_the_engine_percent_and_a_film_its_year(fake):
+    fake.add_title(SHOW, frozenset({2}))
+    fake.progress(_grab(fake, _season(2, "s2")), 500)
+    view = catalog.held_arr_view()
+    _step, pct = all_titles._step_of(_evicted(2, SHOW.tmdb_id), view)
+    assert pct == 75
+    fake.add_title(FILM)
+    assert all_titles._told_year(FILM.tmdb_id, view) == 2024

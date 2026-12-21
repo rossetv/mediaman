@@ -14,6 +14,7 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
 from mediaman.web.routes.download import confirm, reset_download_caches, reset_used_tokens
 from mediaman.web.routes.download import status as status_routes
+from mediaman.web.routes.download.confirm import router as confirm_router
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
 from tests.unit.web.download.test_status_api import _authed_client
@@ -180,6 +181,15 @@ def test_the_page_reads_a_film_on_its_way_from_the_engine(conn, secret_key, fake
     )
     assert state == "queued"
     assert held is not None and held.get("title") == "Paper Lanterns"
+
+
+def test_the_page_of_a_link_for_a_film_on_its_way_says_so(
+    app_factory, conn, secret_key, templates_stub, fake, no_arr
+):
+    fake.add_title(FILM)
+    app = app_factory(confirm_router, conn=conn, state_extras={"templates": templates_stub})
+    ctx = TestClient(app).get(f"/download/{_token(secret_key)}").json()
+    assert ctx["item"]["download_state"] == "queued"
 
 
 def test_the_page_reads_a_show_with_nothing_wanted_as_tracked(conn, secret_key, fake):

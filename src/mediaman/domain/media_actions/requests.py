@@ -38,6 +38,7 @@ from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
 from mediaman.domain.engine.api import (
+    Added,
     AddOutcome,
     Engine,
     EngineUnavailable,
@@ -560,13 +561,36 @@ def _submit_tv(
     return _added(title)
 
 
-def _engine_unavailable(role: str, exc: EngineUnavailable) -> AddResult:
-    """The answer while the engine cannot be asked: it is starting, or nothing answers it. An
-    admin is told what it said."""
+def engine_refusal(role: str | None, exc: EngineUnavailable) -> str:
+    """What a person is told while the engine cannot be asked: that it is starting, or, as it
+    said, to an admin; to anyone else that downloads are not answering."""
     said = str(exc)
-    if said != arr_or_engine.STARTING and role != "admin":
-        said = "Downloads aren’t answering right now."
-    return _no("refused", "unanswered", said, 503)
+    if said == arr_or_engine.STARTING or role == "admin":
+        return said
+    return "Downloads aren’t answering right now."
+
+
+def _engine_unavailable(role: str, exc: EngineUnavailable) -> AddResult:
+    return _no("refused", "unanswered", engine_refusal(role, exc), 503)
+
+
+def add_show_to_engine(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    engine: Engine,
+    key: TitleKey,
+    seasons: frozenset[int] | None,
+) -> Added:
+    """Have the engine add the show, to the anime library where TMDB has it as anime. Where that
+    add is refused as not possible (no anime library is set up, say), the show is added as any
+    other show is."""
+    if not is_anime_show(conn, secret_key, key.tmdb_id):
+        return engine.add_title(key, seasons)
+    try:
+        return engine.add_title(key, seasons, anime=True)
+    except EngineUnavailable:
+        logger.warning("Show %s could not go to the anime library", key, exc_info=True)
+        return engine.add_title(key, seasons)
 
 
 def is_anime_show(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> bool:
@@ -677,21 +701,23 @@ def _engine_show(
     if seasons is not None and not seasons:
         return _from_seasons(no_season(), None, conn, title)
     wanted = None if seasons is None else frozenset(seasons)
-    anime = is_anime_show(conn, secret_key, tmdb_id)
     try:
-        added = engine.add_title(key, wanted, anime=anime)
+        added = add_show_to_engine(conn, secret_key, engine, key, wanted)
     except ValueError:
         return _no("refused", "seasons", "Some of those seasons can’t be asked for yet.", 400)
-    except EngineUnavailable:
-        if not anime:
-            raise
-        # With no anime library set up, the show goes where any other show does.
-        added = engine.add_title(key, wanted)
     if added.outcome is AddOutcome.ALREADY_TRACKED:
         return _already_there(conn, title, mark)
     tvdb_id = added.title.tvdb_id
     _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
     return _added(title)
+
+
+def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
+    """The audit line of an add, as an add to Radarr or Sonarr is written: who asked for what
+    is read back from it."""
+    if kind == "movie":
+        return f"Added '{title}' to Radarr by {actor}{_via_note(via)} [tmdb:{tmdb_id}]"
+    return f"Added '{title}' to Sonarr by {actor}{_via_note(via)}"
 
 
 def _record_engine_add(
@@ -724,7 +750,7 @@ def _record_engine_add(
                 conn,
                 title,
                 "downloaded",
-                f"Asked for '{title}' by {actor}{_via_note(via)} [tmdb:{tmdb_id}]",
+                _added_detail(title, kind, actor, via, tmdb_id),
                 actor=actor,
             )
     except sqlite3.Error:
@@ -1063,7 +1089,9 @@ def _engine_redownload(
     *,
     title: str,
     username: str,
+    role: str,
     via: str,
+    secret_key: str,
 ) -> Result:
     """``redownload`` by the engine: a title it tracks is wanted again, one it does not is
     added."""
@@ -1073,10 +1101,10 @@ def _engine_redownload(
             return _engine_redownload_movie(conn, engine, title, tmdb_id, username, via)
         if tvdb_id is not None and tmdb_id is None and season_number is not None:
             return _engine_redownload_season(
-                conn, engine, title, tvdb_id, season_number, username, via
+                conn, engine, secret_key, title, tvdb_id, season_number, username, via
             )
     except EngineUnavailable as exc:
-        return Result(False, str(exc), 503, "engine_unavailable")
+        return Result(False, engine_refusal(role, exc), 503, "engine_unavailable")
     except UnknownTitle:
         text = f"The download service doesn’t know '{title}'."
         return Result(False, text, 404, "not_found")
@@ -1128,6 +1156,7 @@ def _show_tmdb_id(conn: sqlite3.Connection, tvdb_id: int) -> int | None:
 def _engine_redownload_season(
     conn: sqlite3.Connection,
     engine: Engine,
+    secret_key: str,
     title: str,
     tvdb_id: int,
     season_number: int,
@@ -1156,7 +1185,7 @@ def _engine_redownload_season(
         if tmdb_id is None:
             raise UnknownTitle(f"no TMDB id is known for the show tvdb:{tvdb_id}")
         key = TitleKey("tv", tmdb_id)
-        engine.add_title(key, seasons)
+        add_show_to_engine(conn, secret_key, engine, key, seasons)
         message = f"Asked for {what}"
     record_redownload(
         conn,
@@ -1202,9 +1231,18 @@ def redownload(
     try:
         engine = arr_or_engine.engine_or_none()
     except EngineUnavailable as exc:
-        return Result(False, str(exc), 503, "engine_unavailable")
+        return Result(False, engine_refusal(role, exc), 503, "engine_unavailable")
     if engine is not None:
-        return _engine_redownload(conn, engine, item_ref, title=title, username=user, via=via)
+        return _engine_redownload(
+            conn,
+            engine,
+            item_ref,
+            title=title,
+            username=user,
+            role=role,
+            via=via,
+            secret_key=secret_key,
+        )
 
     if tmdb_id is not None and tvdb_id is None:
         radarr = build_radarr_from_db(conn, secret_key)

@@ -9,12 +9,19 @@ import pytest
 
 from mediaman.domain import arr_or_engine
 from mediaman.domain.auth.password_hash import create_user
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey, TitleStatus
+from mediaman.domain.engine.api import (
+    EngineUnavailable,
+    EpisodeRef,
+    Release,
+    TitleKey,
+    TitleStatus,
+)
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.media_actions import requests as svc
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
+from mediaman.web.repository import asked
 from tests.helpers.factories import insert_audit_log
 
 _KEY = "a" * 64
@@ -126,6 +133,28 @@ def test_a_film_asked_for_is_wanted_by_the_engine_and_noted_for_the_person(
     assert tuple(row) == ("radarr", FILM.tmdb_id)
     asked = "SELECT COUNT(*) FROM user_download_requests WHERE tmdb_id=?"
     assert conn.execute(asked, (FILM.tmdb_id,)).fetchone()[0] == 1
+
+
+def test_who_asked_for_what_reads_back_from_an_engine_add(conn, users, fake):
+    _add(conn)
+    _show(conn)
+    found = {(r.kind, r.tmdb_id) for r in asked.requests_of(conn, "boss")}
+    assert found == {("movie", FILM.tmdb_id), ("tv", SHOW.tmdb_id)}
+
+
+@pytest.mark.parametrize(
+    ("user", "said"), [("guest", "Downloads aren’t answering"), ("boss", "an indexer")]
+)
+def test_what_the_engine_said_when_it_cannot_answer_is_told_to_admins_alone(
+    conn, users, fake, monkeypatch, user, said
+):
+    def down(*_a, **_k):
+        raise EngineUnavailable("an indexer is not answering")
+
+    monkeypatch.setattr(fake, "add_title", down)
+    result = _add(conn, user=user)
+    assert result.status == 503
+    assert result.message.startswith(said)
 
 
 def test_a_film_the_engine_already_wants_is_already_there(conn, users, fake):
@@ -281,6 +310,16 @@ def test_a_fresh_copy_of_a_season_the_engine_holds_whole_is_refused(conn, users,
     fake.finish(fake.grab(release))
     result = _again(conn, tvdb_id=9701, season_number=1)
     assert (result.ok, result.status) == (False, 409)
+
+
+def test_a_fresh_copy_in_shadow_asks_radarr_and_never_the_engine(conn, users, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    radarr = MagicMock()
+    radarr.get_movie_by_tmdb.return_value = {"id": 5, "monitored": False}
+    with patch(_RADARR, return_value=radarr):
+        assert _again(conn, tmdb_id=FILM.tmdb_id).ok
+    radarr.remonitor_movie.assert_called_once_with(5)
 
 
 def test_a_fresh_copy_while_the_engine_starts_says_so(conn, users, monkeypatch, no_arr):
