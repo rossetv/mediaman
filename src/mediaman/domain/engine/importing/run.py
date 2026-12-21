@@ -919,7 +919,8 @@ class Importer:
         path = _file_path(conn, grab.kind, old_id)
         if title is None or path is None:
             return
-        if path == step["target_path"] and not _old_file_at(path, step["temp_path"]):
+        target = step["target_path"]
+        if target and _is_at(path, target) and not _old_file_at(target, step["temp_path"]):
             # What is at the old name may be the new file that could not be put back.
             return
         if not _mounted(title.root) or unavailable_folder(path, [title.root]) is not None:
