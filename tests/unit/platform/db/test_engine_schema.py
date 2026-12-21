@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 import pytest
@@ -578,11 +579,43 @@ def test_every_set_null_foreign_key_column_has_an_index(conn):
     assert missing == []
 
 
+def _drop_series_evicted_whole(conn: sqlite3.Connection) -> None:
+    # SQLite up to at least 3.50 drops a last column by cutting back to the nearest comma
+    # in the raw text, here one inside the comment above it, so the table is rebuilt.
+    # Foreign keys go off first, or dropping the old table would cascade to the seasons.
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'engine_series'").fetchone()[0]
+    indexes = [
+        r[0]
+        for r in conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index'"
+            " AND tbl_name = 'engine_series' AND sql IS NOT NULL"
+        )
+    ]
+    sql = re.sub(r"--[^\n]*", "", sql)
+    sql = sql[: sql.index(",", sql.rindex("last_refreshed_at"))] + "\n)"
+    columns = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(engine_series)"))
+    columns = columns.replace(", evicted_whole", "")
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with conn:
+            conn.execute(sql.replace("engine_series", "engine_series_v5", 1))
+            conn.execute(
+                f"INSERT INTO engine_series_v5 ({columns}) SELECT {columns} FROM engine_series"
+            )
+            conn.execute("DROP TABLE engine_series")
+            conn.execute("ALTER TABLE engine_series_v5 RENAME TO engine_series")
+            for index in indexes:
+                conn.execute(index)
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def _undo_version_6(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE engine_events")
     conn.execute("DROP INDEX idx_engine_episodes_air_date")
     conn.execute("ALTER TABLE engine_movies DROP COLUMN release_date")
-    conn.execute("ALTER TABLE engine_series DROP COLUMN evicted_whole")
+    _drop_series_evicted_whole(conn)
 
 
 def _as_version_4(conn: sqlite3.Connection) -> None:
