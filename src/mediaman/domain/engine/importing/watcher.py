@@ -1,7 +1,11 @@
 """The server-side watcher: follow the download client and import what finishes, with no page open.
 
-Each round reads the client's queue and history, matches a job to its grab by the tracking
-id it was added with, and moves the grab forward: queued, downloading, completed. A finished
+Each round reads the client's queue and matches a job to its grab by the tracking id it was
+added with, and moves the grab forward: queued, downloading, completed. The client's history,
+which can run to megabytes, is read only when a grab needs it: on the first round, when the
+job of a grab on its way is not in the queue (it may have just finished), when a finished
+grab is due to be handed over, and otherwise every ``HISTORY_SECONDS``. A grab whose job is
+not in the queue is judged only on a round that read the history. A finished
 job goes to the injected import callable, and once its import is recorded and nothing was
 left for a person to look at, the folder and the client's history entry are removed. A failed
 download blocklists its release and grabs the next one (engine.failures), and its folder and
@@ -61,6 +65,8 @@ logger = logging.getLogger(__name__)
 ACTIVE_SECONDS = 2.5
 #: Seconds between rounds when no grab is.
 IDLE_SECONDS = 45.0
+#: Longest wait between two reads of the client's history while grabs are watched.
+HISTORY_SECONDS = 45.0
 #: How long a grab may sit in 'sending' before the client's word on it is taken: while the
 #: add call is in flight the sender is about to write the next state itself.
 SENDING_GRACE = 120.0
@@ -119,6 +125,8 @@ class Watcher:
         self._clock = clock
         self._began = clock()
         self._recovered = False
+        # When the client's history was last read.
+        self._history_at: float | None = None
         # When the client was first seen lacking a grab's job, by tracking id.
         self._missing: dict[str, float] = {}
         # The imports handed over and not yet cleaned up after, by tracking id.
@@ -142,18 +150,23 @@ class Watcher:
         ).fetchall()
         busy = 0
         if grabs or not self._recovered:
-            found = self._read_client()
+            found = self._read_client(grabs)
             if found is None:
                 # The client's word is missing, not the grabs gone: keep asking quickly.
                 busy = sum(grab["state"] in _BUSY for grab in grabs)
             else:
-                queue, history = found
-                if not self._recovered:
+                queue, read = found
+                if not self._recovered and read is not None:
                     self._recovered = True
-                    for job in restart.uncleaned(conn, history):
+                    for job in restart.uncleaned(conn, read):
                         self._clean_up_after(job)
+                history = read or {}
                 for grab in grabs:
                     if not self._due(grab):
+                        continue
+                    if read is None and grab["tracking_id"] not in queue:
+                        # Only the history can say where its job went.
+                        busy += grab["state"] in _BUSY
                         continue
                     if grab["state"] in _BUSY and self._evicted(conn, grab):
                         after = self._drop(conn, grab, queue, history)
@@ -226,18 +239,45 @@ class Watcher:
 
     # --- reading the client ---------------------------------------------------
 
-    def _read_client(self) -> tuple[dict[str, DownloadJob], dict[str, DownloadJob]] | None:
+    def _read_client(
+        self, grabs: list[sqlite3.Row]
+    ) -> tuple[dict[str, DownloadJob], dict[str, DownloadJob] | None] | None:
+        """The client's queue, and its history when it is due (None otherwise), by tracking
+        id; None when the client is not read."""
         client = self._client_for()
         if client is None:
             return None
+        history = None
         try:
             # The queue first: a job that finishes between the two reads is then in the history.
-            queue = client.queue()
-            history = client.history()
+            queue = _by_tracking(client.queue())
+            if self._history_due(grabs, queue):
+                history = _by_tracking(client.history())
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             return None
-        return _by_tracking(queue), _by_tracking(history)
+        if history is not None:
+            self._history_at = self._clock()
+        return queue, history
+
+    def _history_due(self, grabs: list[sqlite3.Row], queue: dict[str, DownloadJob]) -> bool:
+        """Whether this round reads the client's history: a grab on its way whose job is not
+        in the queue may have just finished, and a finished grab due to be handed over
+        needs its job from there. One being imported, or held for a missing job, waits for
+        the next read every ``HISTORY_SECONDS``."""
+        if not self._recovered or self._history_at is None:
+            return True
+        if self._clock() - self._history_at >= HISTORY_SECONDS:
+            return True
+        for grab in grabs:
+            tracking, current = grab["tracking_id"], grab["state"]
+            if tracking in queue or not self._due(grab):
+                continue
+            if current in ("sending", "queued", "downloading"):
+                return True
+            if current in ("completed", "importing") and self._may_import(tracking):
+                return True
+        return False
 
     def _due(self, grab: sqlite3.Row) -> bool:
         if grab["state"] != "sending":

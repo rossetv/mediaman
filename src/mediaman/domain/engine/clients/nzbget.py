@@ -14,6 +14,8 @@ dropped, and only NZBGet 16 and newer is supported.
 from __future__ import annotations
 
 import base64
+import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import requests
@@ -31,8 +33,31 @@ from .base import (
     JobStatus,
 )
 
-#: Largest reply read; a long history is far bigger than a status reply.
+#: Largest reply read.
 _MAX_BYTES = 16 * 1024 * 1024
+#: Largest history reply read: NZBGet cannot page its history, so a long one comes whole.
+_MAX_HISTORY_BYTES = 64 * 1024 * 1024
+
+#: The fields of a history entry that are read; the rest are dropped as the reply is parsed.
+_HISTORY_FIELDS = frozenset(
+    {
+        "NZBID",
+        "ID",
+        "Name",
+        "Category",
+        "FileSizeLo",
+        "FileSizeHi",
+        "DestDir",
+        "FinalDir",
+        "Parameters",
+        "ParStatus",
+        "UnpackStatus",
+        "MoveStatus",
+        "ScriptStatus",
+        "DeleteStatus",
+        "MarkStatus",
+    }
+)
 
 #: The oldest NZBGet whose ``append`` takes the post-processing parameters.
 _MIN_MAJOR_VERSION = 16
@@ -77,6 +102,14 @@ def _int64(high: object, low: object) -> int:
     return (hi << 32) | lo
 
 
+def _slim_history_entry(obj: dict[str, object]) -> dict[str, object]:
+    """Keep only the read fields of a history entry, so its server stats and script
+    statuses are let go as soon as they are parsed. Any other object is kept whole."""
+    if "NZBID" in obj and "ParStatus" in obj:
+        return {k: v for k, v in obj.items() if k in _HISTORY_FIELDS}
+    return obj
+
+
 def _tracking_id(item: dict[str, object]) -> str | None:
     params = item.get("Parameters")
     if isinstance(params, list):
@@ -91,14 +124,34 @@ class NzbgetClient:
         self._http = SafeHTTPClient(config.url.rstrip("/"))
         self._auth = (config.username, config.password)
 
-    def _call(self, method: str, params: list[object] | None = None) -> object:
+    def _call(
+        self,
+        method: str,
+        params: list[object] | None = None,
+        *,
+        body: bytes | None = None,
+        max_bytes: int = _MAX_BYTES,
+        object_hook: Callable[[dict[str, object]], object] | None = None,
+    ) -> object:
+        """Call *method*, sending *body* as the request when given (already JSON) and
+        otherwise *method* with *params*; *object_hook* is given each object of the reply
+        as it is parsed."""
         try:
-            resp = self._http.post(
-                "/jsonrpc",
-                json={"method": method, "params": params or []},
-                auth=self._auth,
-                max_bytes=_MAX_BYTES,
-            )
+            if body is None:
+                resp = self._http.post(
+                    "/jsonrpc",
+                    json={"method": method, "params": params or []},
+                    auth=self._auth,
+                    max_bytes=max_bytes,
+                )
+            else:
+                resp = self._http.post(
+                    "/jsonrpc",
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                    auth=self._auth,
+                    max_bytes=max_bytes,
+                )
         except SafeHTTPError as exc:
             if _nothing_sent(exc):
                 raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
@@ -107,7 +160,10 @@ class NzbgetClient:
             ) from exc
         # The request has gone out: a reply we cannot read says nothing of what NZBGet did.
         try:
-            data = resp.json()
+            if object_hook is None:
+                data = resp.json()
+            else:
+                data = json.loads(resp.content, object_hook=object_hook)
         except ValueError as exc:
             raise DownloadNoAnswerError(
                 f"NZBGet reply for '{method}' is not JSON, so the call may have completed"
@@ -120,8 +176,14 @@ class NzbgetClient:
             raise DownloadClientError(f"NZBGet error for '{method}': {data['error']}")
         return data.get("result")
 
-    def _call_list(self, method: str) -> list[dict[str, object]]:
-        result = self._call(method)
+    def _call_list(
+        self,
+        method: str,
+        *,
+        max_bytes: int = _MAX_BYTES,
+        object_hook: Callable[[dict[str, object]], object] | None = None,
+    ) -> list[dict[str, object]]:
+        result = self._call(method, max_bytes=max_bytes, object_hook=object_hook)
         if not isinstance(result, list) or not all(isinstance(r, dict) for r in result):
             raise DownloadClientError(f"NZBGet reply for '{method}' is not a list of objects")
         return result
@@ -132,21 +194,32 @@ class NzbgetClient:
         """Append the NZB. Never retry this blindly: DownloadNoAnswerError means it may have
         been added, so look for *tracking_id* in the queue and history first."""
         filename = name if name.lower().endswith(".nzb") else f"{name}.nzb"
-        result = self._call(
-            "append",
-            [
-                filename,
-                base64.b64encode(content).decode("ascii"),
-                category,
-                priority,
-                False,  # AddToTop
-                False,  # AddPaused
-                "",  # DupeKey
-                0,  # DupeScore
-                "all",  # DupeMode
-                [["drone", tracking_id]],
-            ],
+        rest = [
+            category,
+            priority,
+            False,  # AddToTop
+            False,  # AddPaused
+            "",  # DupeKey
+            0,  # DupeScore
+            "all",  # DupeMode
+            [["drone", tracking_id]],
+        ]
+        # The body is laid out as json.dumps would lay out {"method": "append", "params":
+        # [filename, <base64>, *rest]}, with the base64 bytes joined in as they are rather
+        # than copied through a str: an NZB can run to tens of megabytes. Base64 needs no
+        # escaping in a JSON string.
+        body = b"".join(
+            (
+                b'{"method": "append", "params": [',
+                json.dumps(filename).encode(),
+                b', "',
+                base64.b64encode(content),
+                b'", ',
+                json.dumps(rest)[1:].encode(),
+                b"}",
+            )
         )
+        result = self._call("append", body=body)
         if not isinstance(result, int) or isinstance(result, bool) or result <= 0:
             raise DownloadRefusedError("NZBGet refused the NZB")
         return str(result)
@@ -181,7 +254,9 @@ class NzbgetClient:
 
     def history(self) -> list[DownloadJob]:
         jobs = []
-        for h in self._call_list("history"):
+        for h in self._call_list(
+            "history", max_bytes=_MAX_HISTORY_BYTES, object_hook=_slim_history_entry
+        ):
             delete_status = str(h.get("DeleteStatus") or "")
             if delete_status == "MANUAL" and h.get("MarkStatus") != "BAD":
                 status, message, our_fault = JobStatus.DELETED, "deleted by hand", False

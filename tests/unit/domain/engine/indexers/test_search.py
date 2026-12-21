@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabIndexerError,
@@ -37,12 +38,23 @@ def _item(title: str, indexer_id: int) -> NewznabItem:
     )  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def _own_pool(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A pool of the test's own, so a call a test left sleeping holds no thread of the next."""
+    monkeypatch.setattr(search, "_pool", None)
+    yield
+    if search._pool is not None:
+        search._pool.shutdown(wait=False, cancel_futures=True)
+
+
 class Fake:
     def __init__(self, result: Any = (), delay: float = 0.0) -> None:
         self.result, self.delay, self.calls = result, delay, 0
+        self.threads: list[threading.Thread] = []
 
     def search(self, kind: SearchKind, **kwargs: Any) -> list[NewznabItem]:
         self.calls += 1
+        self.threads.append(threading.current_thread())
         self.kwargs = kwargs
         if self.delay:
             time.sleep(self.delay)
@@ -152,6 +164,28 @@ def test_a_timed_out_indexer_is_recorded_as_a_failure() -> None:
     status = _status()
     search_all([_slot(1, Fake(delay=1.0))], REQ, status=status, deadline_s=0.1, per_indexer_s=0.1)
     assert status.is_blocked(1)
+
+
+def test_queries_one_after_another_reuse_the_same_thread() -> None:
+    fake = Fake([_item("a", 1)])
+    for _ in range(3):
+        assert search_all([_slot(1, fake)], REQ).outcomes[0].status == "ok"
+    assert fake.threads[0] is not threading.current_thread()
+    assert fake.threads[1] is fake.threads[0] and fake.threads[2] is fake.threads[0]
+
+
+def test_a_call_still_waiting_for_a_thread_at_the_deadline_is_not_sent_nor_blamed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(search, "SEARCH_WORKERS", 1)
+    status = _status()
+    slow, waiting = Fake(delay=0.5), Fake([_item("w", 2)])
+    res = search_all(
+        [_slot(1, slow), _slot(2, waiting)], REQ, status=status, deadline_s=0.1, per_indexer_s=0.1
+    )
+    assert [o.status for o in res.outcomes] == ["timeout", "timeout"]
+    assert waiting.calls == 0
+    assert status.is_blocked(1) and not status.is_blocked(2)
 
 
 def test_no_indexers_returns_at_once() -> None:

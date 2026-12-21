@@ -1,12 +1,14 @@
 """Search every indexer at once and return what came back by the deadline.
 
-A call that has not answered by then is left to finish on its own thread and its
-late answer is dropped; the search never waits for it.
+The calls of every search share one pool of threads. A call that has not answered by the
+deadline is left to finish on its thread and its late answer is dropped; the search never
+waits for it. One still waiting for a thread then is not sent at all.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -24,6 +26,21 @@ from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
 
 logger = logging.getLogger(__name__)
+
+#: Threads the calls of all searches share. Searches run side by side, each sending its
+#: queries all at once to every indexer, so this is more than one query's calls need.
+SEARCH_WORKERS = 16
+
+_pool: ThreadPoolExecutor | None = None
+_pool_lock = threading.Lock()
+
+
+def _shared_pool() -> ThreadPoolExecutor:
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = ThreadPoolExecutor(SEARCH_WORKERS, thread_name_prefix="indexer-search")
+        return _pool
 
 
 class Searchable(Protocol):
@@ -167,24 +184,29 @@ def search_all(
     hits: dict[int, list[SearchHit]] = {}
     if runnable:
         started = time.monotonic()
-        pool = ThreadPoolExecutor(max_workers=len(runnable), thread_name_prefix="indexer-search")
+        pool = _shared_pool()
+        futures: dict[Future[tuple[list[NewznabItem], float]], IndexerSlot] = {}
         try:
-            futures: dict[Future[tuple[list[NewznabItem], float]], IndexerSlot] = {}
             for slot in runnable:
                 futures[pool.submit(_timed, slot, request, per_indexer_s)] = slot
             done, _ = wait(futures, timeout=min(deadline_s, per_indexer_s))
-            for fut, slot in futures.items():
-                if fut in done:
-                    outcomes[slot.id] = _settle(slot, fut, hits, status)
-                else:
-                    waited = time.monotonic() - started
-                    outcomes[slot.id] = IndexerOutcome(
-                        slot.id, slot.name, "timeout", elapsed_s=waited
-                    )
-                    if status is not None:
-                        _guarded(status.record_failure, None, slot.id, "timeout")
         finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+            for fut in futures:
+                fut.cancel()
+        for fut, slot in futures.items():
+            if fut in done:
+                outcomes[slot.id] = _settle(slot, fut, hits, status)
+                continue
+            waited = time.monotonic() - started
+            if fut.cancelled():
+                # Never sent: no fault of the indexer's.
+                outcomes[slot.id] = IndexerOutcome(
+                    slot.id, slot.name, "timeout", elapsed_s=waited, error="not sent in time"
+                )
+                continue
+            outcomes[slot.id] = IndexerOutcome(slot.id, slot.name, "timeout", elapsed_s=waited)
+            if status is not None:
+                _guarded(status.record_failure, None, slot.id, "timeout")
 
     return SearchResult(
         hits=[h for slot in runnable for h in hits.get(slot.id, [])],
