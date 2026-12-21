@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from tests.e2e.conftest import VIEWPORT
@@ -96,6 +97,8 @@ class _Adapting:
         self.page = self.context.new_page()
         self.errors: list[str] = []
         self.page.on("pageerror", lambda e: self.errors.append(str(e)))
+        self.console: list[str] = []
+        self.page.on("console", lambda m: self.console.append(f"{m.type}: {m.text}"))
         self.steps: list = []
         self.page.on(
             "request", lambda r: r.url.endswith("/api/tv/device/step") and self.steps.append(r)
@@ -139,8 +142,27 @@ class _Adapting:
             and (p["report"].get("state") == "playing")
             for p in self.polls[-3:]
         ):
-            assert time.monotonic() < deadline, "the TV did not start the new play"
+            assert time.monotonic() < deadline, "the TV did not start the new play\n" + self.story()
             self.page.wait_for_timeout(300)
+
+    def story(self) -> str:
+        """What the TV last said and showed, and what the server logged: why a wait ran out."""
+        reports = [p.get("report") for p in self.polls[-8:]]
+        video = self.page.evaluate(
+            """() => { const v = document.getElementById('v');
+              return v && {t: v.currentTime, paused: v.paused, ready: v.readyState,
+                           net: v.networkState, error: v.error && v.error.code, src: v.currentSrc}; }"""
+        )
+        log = (self.mediaman.data / "server.log").read_text().splitlines()
+        said = [line for line in log if re.search(r"tv\.|ERROR|WARNING|Traceback", line)]
+        return "\n".join(
+            [
+                f"reports: {reports}",
+                f"video: {video}",
+                f"console: {self.console[-15:]}",
+                *said[-30:],
+            ]
+        )
 
     def shot(self, page, name: str) -> None:
         if SHOTS:
@@ -281,6 +303,8 @@ def test_the_tv_quality_panel_says_which_step_automatic_plays_now(adapting):
 
 @pytest.fixture
 def phone(browser, film, adapting):
+    tv = adapting()
+    _stepped_to_1080p_5000(tv)
     width, height = VIEWPORTS["390"]
     context = browser.new_context(
         viewport={"width": width, "height": height},
@@ -288,8 +312,6 @@ def phone(browser, film, adapting):
         is_mobile=True,
         has_touch=True,
     )
-    tv = adapting()
-    _stepped_to_1080p_5000(tv)
     token = tv.amy["Cookie"].split("=", 1)[1]
     context.add_cookies(
         [
@@ -303,8 +325,14 @@ def phone(browser, film, adapting):
         ]
     )
     page = context.new_page()
+    said: list[str] = []
+    page.on("console", lambda m: said.append(f"{m.type}: {m.text}"))
     page.goto(film.url + "/")
-    page.wait_for_selector("#tv-mini:not([hidden])")
+    try:
+        page.wait_for_selector("#tv-mini:not([hidden])")
+    except PlaywrightTimeoutError:
+        told = page.evaluate("() => fetch('/api/tvs').then((r) => r.text())")
+        pytest.fail(f"the phone shows no TV\nit is told: {told}\nits console: {said}\n{tv.story()}")
     page.locator("#tv-mini [data-open]").click()
     page.wait_for_selector("#tv-remote:not([hidden])")
     yield tv, page
