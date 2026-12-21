@@ -637,3 +637,50 @@ def test_moving_an_old_subtitle_never_overwrites_one_at_the_new_name(conn, lib, 
     _importer(conn, request_scan=a_subtitle_arrives).import_job(_job(), str(job))
     stem = Path(_current(conn, eps[0])["relative_path"]).stem
     assert (folder / f"{stem}.en.srt").read_bytes() == b"new english"
+
+
+def _same_name_upgrade(conn, job, eps):
+    """A first import of the episode, then a better copy of it waiting in the download."""
+    _video(job / f"{RELEASE}.mkv", b"old video")
+    _grab(conn, [eps[0]], tracking="trk-0")
+    _importer(conn).import_job(_job("trk-0"), str(job))
+    _video(job / f"{RELEASE}.mkv", b"better video")
+    return _grab(conn, [eps[0]], tracking="trk-1")
+
+
+def test_an_eviction_before_a_failed_transfer_deletes_the_old_file_aside(conn, lib, show):
+    root, job = lib
+    series, eps = show
+    _same_name_upgrade(conn, job, eps)
+
+    def evict_then_fail(*_a, **_k):
+        wanted.mark_evicted(conn, "series", series, 1, NOW)
+        return Failed(Failure.NO_ROOM, "full")
+
+    _importer(conn, move=evict_then_fail).import_job(_job("trk-1"), str(job))
+    assert list((root / "Example Show" / "Season 1").iterdir()) == []
+    assert (job / f"{RELEASE}.mkv").read_bytes() == b"better video"
+
+
+def test_a_cancelled_upgrade_puts_the_old_file_of_the_same_name_back(conn, lib, show, monkeypatch):
+    root, job = lib
+    _, eps = show
+    gid = _same_name_upgrade(conn, job, eps)
+    placed = root / "Example Show" / _current(conn, eps[0])["relative_path"]
+    advance = state.advance_import_step
+
+    def crash_at_transferring(conn_, step_id, step, now, **kw):
+        advance(conn_, step_id, step, now, **kw)
+        if step == "transferring":
+            raise _Crash
+
+    monkeypatch.setattr(state, "advance_import_step", crash_at_transferring)
+    with pytest.raises(_Crash):
+        _importer(conn).import_job(_job("trk-1"), str(job))
+    monkeypatch.setattr(state, "advance_import_step", advance)
+    state.set_grab_state(conn, gid, "held", NOW)
+    state.set_grab_state(conn, gid, "cancelled", NOW)
+    assert _importer(conn).resume(gid).result is Result.STOPPED
+    assert [(p.name, p.read_bytes()) for p in placed.parent.iterdir()] == [
+        (placed.name, b"old video")
+    ]

@@ -389,10 +389,10 @@ class Importer:
                 stopped = str(stop)
             except _Hold as hold:
                 if hold.fail:
-                    self._fail_and_put_back(conn, step, str(hold))
+                    self._fail_and_put_back(conn, step, str(hold), grab=grab, items=items)
                 held = held or str(hold)
             except OSError as exc:
-                self._fail_and_put_back(conn, step, str(exc))
+                self._fail_and_put_back(conn, step, str(exc), grab=grab, items=items)
                 held = held or str(exc)
         for step in (s for s in steps if s["target_path"] is None):
             parent = _parent(conn, step)
@@ -576,13 +576,13 @@ class Importer:
         step: sqlite3.Row,
         error: str,
         *,
-        grab: GrabMatch | None = None,
-        items: dict[str, tuple[int, ...]] | None = None,
+        grab: GrabMatch,
+        items: dict[str, tuple[int, ...]],
     ) -> None:
         """Fail a step that stopped before it was recorded, and undo what it placed: the new
-        file back to the download, the old file back to its name. With *grab* (an import
-        stopped), an old file of a title evicted meanwhile is deleted instead: the eviction
-        no longer tracks it, so put back it would stay in the library for good."""
+        file back to the download, the old file back to its name. An old file of a title
+        evicted meanwhile is deleted instead: the eviction no longer tracks it,
+        so put back it would stay in the library for good."""
         reached = _step_now(conn, step["id"])
         if reached in _RECORDED:
             return
@@ -598,8 +598,8 @@ class Importer:
                     os.unlink(target)
         except OSError as exc:
             logger.warning("could not put back %s: %s", target, exc)
-        if aside and grab is not None and os.path.lexists(aside):
-            episode_ids = (items or {}).get(src, ())
+        if aside and os.path.lexists(aside):
+            episode_ids = items.get(src, ())
             old_id = step["old_file_id"]
             if store.is_evicted(conn, episode_ids=episode_ids, movie_id=grab.movie_id) and (
                 old_id is None or not _still_current(conn, grab.kind, old_id)
