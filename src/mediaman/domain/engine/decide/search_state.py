@@ -24,6 +24,10 @@ EVICTED = "evicted"
 NOT_WANTED = "not_wanted"
 #: Outcome of a search its process stopped part-way through.
 INTERRUPTED = "interrupted"
+#: Outcome of a search closed after its process stopped part-way through it too many times.
+FAILED = "failed"
+#: How many times a search may stop its process before it is closed instead of queued again.
+MAX_INTERRUPTIONS = 3
 
 
 @dataclass(frozen=True)
@@ -151,7 +155,10 @@ def requeue_interrupted(conn: sqlite3.Connection, now: str) -> int:
     running one looks the same.
 
     The closed job keeps what it found, so a second run never doubles its candidates. When a
-    search already waits for the unit, that one takes the higher priority instead.
+    search already waits for the unit, that one takes the higher priority instead. A search
+    stopped ``MAX_INTERRUPTIONS`` times (each queued copy keeps the first one's creation time,
+    which links them) is closed as failed and not queued again, so one that kills the process
+    does not do so on every restart; the planner asks for it again later.
     """
     with own_transaction(conn):
         orphans = conn.execute(
@@ -163,6 +170,22 @@ def requeue_interrupted(conn: sqlite3.Connection, now: str) -> int:
                 "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
                 (now, INTERRUPTED, job["id"]),
             )
+            stopped = conn.execute(
+                "SELECT COUNT(*) FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+                " AND season_number IS ? AND created_at = ? AND outcome = ?",
+                (
+                    job["kind"],
+                    job["title_id"],
+                    job["season_number"],
+                    job["created_at"],
+                    INTERRUPTED,
+                ),
+            ).fetchone()[0]
+            if stopped >= MAX_INTERRUPTIONS:
+                conn.execute(
+                    "UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (FAILED, job["id"])
+                )
+                continue
             waiting = conn.execute(
                 "SELECT id, priority FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
                 " AND season_number IS ? AND started_at IS NULL AND finished_at IS NULL"
