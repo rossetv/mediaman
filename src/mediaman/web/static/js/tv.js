@@ -40,6 +40,8 @@
   var CUT_OVER_S = 5;         // played this long since the stream was loaded anew, Plex is sending it again
   var CUT_MS = 180000;       // a film Plex stopped sending is tried again by itself this long, as Plex out of reach is
   var STARVED_MS = 9000;     // a native player that froze with nothing in hand never asks again for a segment that failed
+  var SPEED_AHEAD_S = 2;     // less held than this as it stalls: the connection, not the picture
+  var HEVC_PICTURE_MS = 8000; // an HEVC stream that has played this long with no picture is one this TV cannot show
   var ASK_MS = 95000;        // past mediaman's own deadline for a play, inside the 100 s of the proxy in front of it
   var STALLS_TO_CONVERT = 3; // an original that stalls this often within STALL_WINDOW_S of play plays converted
   var STALL_WINDOW_S = 60;   // seconds played between one stall and the next for them to count together
@@ -1328,6 +1330,13 @@
     for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) > at + 2) return true;
     return false;
   }
+  /* Seconds the browser holds past where it stands. */
+  function aheadS() {
+    var held = video.buffered, at = video.currentTime, most = 0;
+    if (!held || typeof held.length !== 'number') return 0;
+    for (var i = 0; i < held.length; i++) if (held.start(i) <= at + 1 && held.end(i) - at > most) most = held.end(i) - at;
+    return most;
+  }
   /* Whether WebKit has frozen what hls.js plays: a seek made as a film starts (hls.js makes one over
      a gap at its start, and to where it starts) can leave the playhead still, though the video holds
      plenty past it and says it can play, or is seeking there still (video-dev/hls.js#8177). */
@@ -1369,6 +1378,7 @@
     begunThere = false;
     movedAt = loadedAt = now();
     countedAtLoad = counted;
+    adaptLoaded();
     if (byHls === null) byHls = !native() && sources();
     if (byHls) loadHls(play.play_id, play.url);
     else {
@@ -1401,7 +1411,7 @@
       // A 4xx, but for a timeout or too many asked at once, is mediaman's own no: asked again, it says no again.
       var code = data.response && data.response.code;
       refusedOf = !media && code >= 400 && code < 500 && code !== 408 && code !== 429 ? id : null;
-      if (media && copyFailed()) return;
+      if (media && (hevcFailed() || copyFailed())) return;
       broke(media);
     });
     h.on(window.Hls.Events.MANIFEST_PARSED, function () { if (h === hls) start(); });
@@ -1777,12 +1787,64 @@
     else finish();
   });
   video.addEventListener('error', function () {
-    if (!hls && video.getAttribute('src') && !(undecodable() && copyFailed())) broke(undecodable());
+    if (!hls && video.getAttribute('src') && !hevcFailed() && !(undecodable() && copyFailed())) broke(undecodable());
   });
 
   function keepPlace(time) {
     keptAt = now();
     remember(KEPT_PLACE, play.play_id + ' ' + Math.floor(time));
+  }
+
+  /* An automatic stream's quality follows the connection: tv/adapt.js decides from what tick() sees,
+     and mediaman restarts the stream at the step it is told. A hand-picked quality has no `adapt`
+     and none of this runs. */
+  var adaptOf = null, adaptBase = 0, adaptJumped = false, hevcFrom = 0, hevcTold = null;
+  function adapter() { return play && play.adapt && window.TV && window.TV.adapt ? window.TV.adapt : null; }
+  function adaptLoaded() {
+    var a = window.TV && window.TV.adapt;
+    hevcFrom = 0;
+    if (!a) return;
+    if (adaptOf !== play.play_id) { adaptOf = play.play_id; adaptBase = counted; a.start(play.adapt || null, now()); }
+    else a.restarted(now());
+  }
+  function stepTo(what, to, kbps) {
+    var id = play.play_id;
+    if (what !== 'proven') asked = id;
+    send('step', token, { play_id: id, what: what, to: to, kbps: kbps }, ASK_MS, function () {
+      // Refused or unanswered, the stream goes on, and the usual ways of mending a stall are left to it.
+      if (what !== 'proven' && asked === id) asked = null;
+    });
+  }
+  /* An HEVC stream this TV cannot show goes back to H.264, once for the play. */
+  function hevcFailed() {
+    if (!play || !play.adapt || !play.adapt.hevc || hevcTold === play.play_id) return false;
+    hevcTold = play.play_id;
+    stepTo('nohevc', play.adapt.step, null);
+    return true;
+  }
+  function adaptTick(at, time, moving) {
+    var a = adapter();
+    if (!a || play.play_id !== adaptOf) return;
+    if (jumped && !adaptJumped) a.restarted(at);
+    adaptJumped = jumped;
+    if (hls) { var bw = hls.bandwidthEstimate; a.speed(bw > 0 ? bw / 1000 : 0); }
+    else a.buffer(aheadS(), at);
+    if (play.adapt.hevc && hevcFrom >= 0) {
+      if (video.error) { hevcFailed(); return; }
+      if (!hevcFrom && ready && wanted && !video.paused && !video.seeking && moving) hevcFrom = at;
+      else if (hevcFrom && at - hevcFrom >= HEVC_PICTURE_MS) {
+        if (!video.videoWidth || !frames()) { hevcFailed(); return; }
+        hevcFrom = -1;
+      }
+    }
+    if (asked === play.play_id) return;
+    var d = a.tick({
+      now: at, played_s: counted - adaptBase, ahead_s: aheadS(),
+      stalled_ms: ready && stalled ? at - movedAt : 0,
+      seeking: !ready || video.seeking || jumped,
+      left_s: (video.duration || play.duration_s || 0) - time,
+    });
+    if (d) stepTo(d.what, d.to, d.kbps);
   }
 
   function tick() {
@@ -1825,7 +1887,8 @@
       } else if (ready && at - movedAt > STALL_MS && !stalled) {
         stalled = true;
         falteredAt = at;
-        if (play.copied && !jumped) {
+        // With the controller on, a stall with nothing in hand is the connection's, not the copy's.
+        if (play.copied && !jumped && !(play.adapt && aheadS() < SPEED_AHEAD_S)) {
           if (stallsOf !== play.play_id || counted - stallsAt > STALL_WINDOW_S) { stallsOf = play.play_id; stallsCount = 0; }
           stallsAt = counted;
           if (++stallsCount >= STALLS_TO_CONVERT) copyFailed('stalls');
@@ -1857,6 +1920,7 @@
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       // A restart that plays a moment and fails again is the same wait for Plex.
       if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = cutTries = 0; show(); }
+      adaptTick(at, time, moving);
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
     }

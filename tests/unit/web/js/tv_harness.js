@@ -240,6 +240,7 @@ function tv({ kept = null, plays = true, full = false, version, base = 'https://
     run({ late = false } = {}) {
       const context = vm.createContext(ctx);
       vm.runInContext(SOURCE, context);
+      if (!app) vm.runInContext(fs.readFileSync(path.join(WEB, 'js/tv/adapt.js'), 'utf8'), context, { filename: 'js/tv/adapt.js' });
       if (app) {
         APP_FILES.filter((f) => f !== app.omit).forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), context, { filename: f }));
         if (app.script) vm.runInContext(app.script, context);
@@ -7080,6 +7081,47 @@ const PLAYBACK = {
   },
 };
 scenarios.playback = (name, arg, more) => PLAYBACK[name](arg, more);
+
+/* ── an automatic stream's quality following the connection (static/js/tv/adapt.js) ── */
+const LADDER = [['best', 8000], ['1080p-5000', 5000], ['medium', 4000], ['720p-2000', 2000], ['low', 1500]].map(([id, kbps]) => ({ id, label: id, height: 1080, kbps }));
+const ADAPT = { from: 'auto', step: 'best', run: 'r1', ladder: LADDER, file_kbps: 20000, original_ok: false, hevc: false };
+const steps = (t) => t.paths('step').map((c) => c.body);
+const ADAPTING = {
+  // A stream that stops with nothing held is the connection's: `adapt` null is a hand-picked quality.
+  async stall(adapt) {
+    const t = await playing({ adapt: adapt === 'null' ? null : ADAPT }, 3000);
+    t.answers.step = { ok: true };
+    t.video.stuck = true;
+    await t.step(9000);
+    return { steps: steps(t), asks: asks(t) };
+  },
+  // `how`: 'seek' (the place jumped), 'held' (the TV holds seconds ahead, so it is a decode stall), 'speed'.
+  async copyStalls(how) {
+    const t = await copied({ adapt: { ...ADAPT, step: 'original', from: 'original' } });
+    t.answers.step = { ok: true };
+    t.video.videoWidth = 1920;
+    t.video.fire('playing');
+    await t.step(3000);
+    if (how === 'held') t.video.buffered = { length: 1, start: () => 0, end: () => 9999 };
+    for (let i = 0; i < 3; i += 1) {
+      if (how === 'seek') t.video.time += 30;
+      t.video.stuck = true;
+      await t.step(2500);
+      t.video.stuck = false;
+      await t.step(1500);
+    }
+    return { steps: steps(t), asks: asks(t).map((a) => a.what) };
+  },
+  async hevc(how) {
+    const t = await playing({ adapt: { ...ADAPT, hevc: true } }, 1000);
+    t.answers.step = { ok: true };
+    if (how === 'blank') t.video.videoWidth = 0;
+    if (how === 'error') { t.video.error = { code: 4 }; t.video.fire('error'); }
+    await t.step(12000);
+    return { steps: steps(t) };
+  },
+};
+scenarios.adapting = (name, arg) => ADAPTING[name](arg);
 
 Object.assign(PLAYER, {
   // Back held down in the player: one Back, its repeats ignored, whether the browser marks them
