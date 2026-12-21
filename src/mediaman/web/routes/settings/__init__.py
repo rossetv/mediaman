@@ -39,6 +39,8 @@ from mediaman.web.routes.settings.ai_budget import router as ai_budget_router
 from mediaman.web.routes.settings.engine_media import router as engine_media_router
 from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
+from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
+from mediaman.web.routes.settings.engine_indexers import router as engine_indexers_router
 from mediaman.web.routes.settings.secrets import ALL_KEYS, mask_encrypted_keys
 from mediaman.web.routes.watch.pages import settings_section_valid, watch_shell
 
@@ -165,4 +167,6 @@ def settings_page(request: Request) -> Response:
 
 router.include_router(api_router)
 router.include_router(ai_budget_router)
+router.include_router(engine_indexers_router)
+router.include_router(engine_clients_router)
 router.include_router(engine_media_router)
