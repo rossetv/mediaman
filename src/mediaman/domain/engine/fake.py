@@ -229,7 +229,8 @@ class FakeEngine:
         key = grab.release.key
         self._blocklist.add((key, grab.release.indexer_id, grab.release.guid))
         gave_up = False
-        for unit in {_unit(s) for s in grab.slots}:
+        counted = set() if grab.replace_existing else {_unit(s) for s in grab.slots}
+        for unit in counted:
             count = self._failures.get((key, unit), 0) + 1
             self._failures[(key, unit)] = count
             gave_up = gave_up or count == FAILURE_CAP

@@ -20,6 +20,11 @@ Rules every implementation keeps, and every caller may rely on:
   ``grab(..., replace_existing=True)`` the old file stays where it is while the new copy
   downloads and imports; it is removed only after the new file's import step is recorded. A
   download that fails or is cancelled leaves the old file untouched.
+- A failed replacement (``grab(..., replace_existing=True)``) does not count toward the
+  failure cap: a title that has its files never gives up, and never sends the "not found"
+  mail, because swaps failed.
+- Each download ends in exactly one imported, failed or cancelled event; stopping an active
+  download, by ``cancel``, ``set_wanted(False)`` or ``forget_files``, ends it with cancelled.
 - Per-title overrides (``set_overrides``) apply to every later search, grab and automatic
   pick for that title.
 """
@@ -430,6 +435,9 @@ class Engine(Protocol):
     def grab(self, release: Release, *, replace_existing: bool = False) -> str:
         """Fetch *release* and return the download's ref.
 
+        Pass ``replace_existing=True`` when the title or season already has files, an upgrade
+        release with no rejection included: without it the download lands nothing.
+
         Without ``replace_existing`` the download fills only episodes, or a movie, with no
         file, and a release with any rejection is refused; with it, its file takes the place
         of the one there (see the rules above), and a release whose rejections are all
@@ -440,7 +448,7 @@ class Engine(Protocol):
 
     def cancel(self, ref: str) -> None:
         """Stop this download. What it was for stays wanted, and its release may be fetched
-        again by a later search. Raises ``UnknownDownload`` and ``AlreadyImporting``."""
+        again by a later search. To stop for good, use ``set_wanted(False)``. Raises ``UnknownDownload`` and ``AlreadyImporting``."""
         ...
 
     def retry(self, ref: str) -> str | None:
@@ -453,6 +461,8 @@ class Engine(Protocol):
 
     def resume(self, ref: str) -> bool:
         """Go on with a download paused in the download client; False when it was not paused.
+        When the whole client is paused, items keep their own status (not ``PAUSED``) and
+        ``health`` names the client pause, so this never reports success while nothing moves.
         Raises ``UnknownDownload`` and ``EngineUnavailable``."""
         ...
 

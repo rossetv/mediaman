@@ -733,3 +733,43 @@ def test_events_older_than_the_kept_window_are_dropped_and_seq_keeps_rising(worl
 
     [event] = engine.events()
     assert event.kind is EventKind.GRABBED and event.seq > last_seq
+
+
+def _kinds_of(engine: Engine, ref: str) -> list[EventKind]:
+    return [e.kind for e in engine.events() if e.ref == ref]
+
+
+def test_a_title_no_longer_wanted_ends_its_active_download_with_one_cancelled_event(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    ref = _grabbed(engine, driver, _film())
+
+    engine.set_wanted(FILM, False)
+
+    assert _kinds_of(engine, ref) == [EventKind.GRABBED, EventKind.CANCELLED]
+
+
+def test_an_eviction_ends_its_active_download_with_one_cancelled_event(world):
+    engine, driver = world
+    _film_in_library(engine, driver)
+    ref = engine.grab(_offered(driver, _film("up")), replace_existing=True)
+
+    engine.forget_files(FILM)
+
+    assert _kinds_of(engine, ref) == [EventKind.GRABBED, EventKind.CANCELLED]
+
+
+def _offered(driver: Driver, release: Release) -> Release:
+    driver.offer(release)
+    return release
+
+
+def test_failed_replacements_do_not_count_toward_the_failure_cap(world):
+    engine, driver = world
+    _film_in_library(engine, driver)
+
+    for n in range(FAILURE_CAP):
+        ref = engine.grab(_offered(driver, _film(f"swap{n}")), replace_existing=True)
+        driver.fail(ref, "unpack failed")
+
+    assert EventKind.GAVE_UP not in [e.kind for e in engine.events()]
