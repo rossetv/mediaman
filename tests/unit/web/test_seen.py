@@ -637,6 +637,7 @@ _READERS = {
     "platform/db/schema_definition.py",
     "domain/ai/picks/plays.py",
     "domain/ai/picks/taste.py",
+    "domain/library/personal.py",
     "web/repository/search_assist.py",
     "web/repository/seen_titles.py",
 }

@@ -19,6 +19,7 @@ from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.catalog import _arr, _discover, _library, _season
 from mediaman.domain.library.metadata.plex_watch import PlexUnavailable
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.media_actions import requests as media_requests
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
@@ -231,7 +232,7 @@ def no_tmdb(monkeypatch):
 @pytest.fixture
 def arr(monkeypatch):
     fake = FakeArr()
-    for module in (_arr.arr_build, search_download, recommended_api):
+    for module in (_arr.arr_build, media_requests):
         monkeypatch.setattr(module, "build_radarr_from_db", lambda *_a: fake)
         monkeypatch.setattr(module, "build_sonarr_from_db", lambda *_a: fake)
     return fake
@@ -2435,7 +2436,7 @@ class TestDownloadForgetsHeldArrState:
         search_download._download_dedup.clear()
         assert self._state(library, admin, "tmdb-tv-77") is None
         arr.series = [{"tmdbId": 77, "tvdbId": 7700, "seasons": []}]
-        arr.lookup_series_by_tmdb = lambda _id: {"tvdbId": 7700}
+        arr.lookup_by_tmdb_id = lambda _id, **_k: [{"tmdbId": 77, "tvdbId": 7700}]
         self._arr_built(library, admin)
 
         resp = admin.post(

@@ -160,7 +160,7 @@ def _build_cte_sql(where_sql: str, sort: str) -> tuple[str, str]:
             id, title, 'movie' AS display_type,
             plex_rating_key, added_at, file_size_bytes, last_watched_at,
             show_rating_key, show_title, NULL AS season_count,
-            0 AS has_rating_key, id AS item_ids,
+            year, 0 AS has_rating_key, id AS item_ids,
             {_ITEM_KEPT_SQL} AS is_kept,
             {_ITEM_DELETION_SQL} AS deletion_at
         FROM filtered WHERE media_type = 'movie'
@@ -178,6 +178,7 @@ def _build_cte_sql(where_sql: str, sort: str) -> tuple[str, str]:
             COALESCE(show_rating_key, show_title) AS show_rating_key,
             COALESCE(show_title, title) AS show_title,
             COUNT(*) AS season_count,
+            MIN(year) AS year,
             MAX(COALESCE(show_rating_key, '') != '') AS has_rating_key,
             GROUP_CONCAT(id, char(31)) AS item_ids,
             (MAX({_SHOW_KEPT_SQL}) OR MAX({_ITEM_KEPT_SQL})) AS is_kept,
@@ -195,13 +196,14 @@ def _execute_paged_query(
     cte_sql: str,
     order: str,
     params: list[object],
-    kept_filter: bool,
+    after_group: tuple[str, list[object]],
     page: int,
     per_page: int,
 ) -> tuple[list[sqlite3.Row], int]:
-    # rationale: kept_where is a closed literal ternary (" WHERE is_kept = 1" or ""); order is
-    # resolved from _CTE_SORT via .get() with a hardcoded default — no user value enters the SQL text
-    kept_where = " WHERE is_kept = 1" if kept_filter else ""
+    # rationale: kept_where is built from closed literals (see _after_group); order is resolved
+    # from _CTE_SORT via .get() with a hardcoded default — no user value enters the SQL text
+    kept_where, after_params = after_group
+    params = [*params, *after_params]
 
     count_row = conn.execute(
         cte_sql + f"SELECT COUNT(*) AS n FROM display_items{kept_where}",
@@ -216,6 +218,34 @@ def _execute_paged_query(
         [*params, per_page, offset],
     ).fetchall()
     return rows, total
+
+
+def _after_group(
+    kept_filter: bool,
+    *,
+    year_from: int | None,
+    year_to: int | None,
+    min_bytes: int | None,
+    max_bytes: int | None,
+    added_after: str | None,
+    added_before: str | None,
+) -> tuple[str, list[object]]:
+    """The WHERE over display_items: the Kept filter, and the year, size and age bounds, which
+    a show meets as a whole (its first year, its seasons' total size, its newest season)."""
+    clauses = ["is_kept = 1"] if kept_filter else []
+    params: list[object] = []
+    for column, op, bound in (
+        ("year", ">=", year_from),
+        ("year", "<=", year_to),
+        ("file_size_bytes", ">=", min_bytes),
+        ("file_size_bytes", "<=", max_bytes),
+        ("added_at", ">=", added_after),
+        ("added_at", "<=", added_before),
+    ):
+        if bound is not None:
+            clauses.append(f"{column} {op} ?")
+            params.append(bound)
+    return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
 
 
 def _fetch_protection_maps(
@@ -314,12 +344,30 @@ def fetch_library(
     sort: str = "added_desc",
     page: int = 1,
     per_page: int = 20,
+    *,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    min_bytes: int | None = None,
+    max_bytes: int | None = None,
+    added_after: str | None = None,
+    added_before: str | None = None,
 ) -> tuple[list[dict[str, object]], int]:
+    """A page of the library, shaped for display. The year, size and age bounds are inclusive and
+    apply to a show as a whole; a movie or show with no year meets none that is given."""
     now = now_iso()
     where_sql, params, kept_filter = _build_where_clause(conn, q, media_type)
     cte_sql, order = _build_cte_sql(where_sql, sort)
+    after_group = _after_group(
+        kept_filter,
+        year_from=year_from,
+        year_to=year_to,
+        min_bytes=min_bytes,
+        max_bytes=max_bytes,
+        added_after=added_after,
+        added_before=added_before,
+    )
     rows, total = _execute_paged_query(
-        conn, cte_sql, order, [now, *params], kept_filter, page, per_page
+        conn, cte_sql, order, [now, *params], after_group, page, per_page
     )
     sa_map, ks_map = _fetch_protection_maps(conn, rows, now)
     items = _shape_rows(rows, sa_map, ks_map)

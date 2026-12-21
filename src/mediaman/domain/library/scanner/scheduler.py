@@ -327,6 +327,7 @@ def _register_maintenance_jobs(
     from mediaman.domain.acquisition.search_trigger import trigger_pending_searches
     from mediaman.domain.acquisition.self_care import look_after_arrs
     from mediaman.domain.acquisition.swap import look_again
+    from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
     from mediaman.domain.library.activity import sample_and_store
     from mediaman.domain.library.activity.history import STEP as ACTIVITY_STEP
     from mediaman.domain.library.catalog import fill_title_meta
@@ -359,6 +360,15 @@ def _register_maintenance_jobs(
         ),
         IntervalTrigger(minutes=1),
         id="fill_title_meta",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+    )
+    scheduler.add_job(
+        lambda: sweep_oauth(_open_db_for_job()),
+        IntervalTrigger(minutes=10),
+        id="sweep_oauth",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

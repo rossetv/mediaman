@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{# Signed out as the sign-in page is: the remote and Play on belong to the app. #}
+{% set signed_out_page = true %}
+
+{% block title %}Allow Claude · mediaman{% endblock %}
+
+{% block content %}
+<div class="login-page login-page--oauth">
+  <div class="login-card">
+    <div class="login-head">
+      <h1 class="sr-only">Allow Claude to use your library</h1>
+      <div class="login-brand"><svg class="ico wordmark" viewBox="0 -735 4210 970" style="height:34px;width:auto" aria-hidden="true" focusable="false">{% include "_wordmark.html" %}</svg></div>
+      <div class="login-sub"><span class="sub-main">Allow Claude to use your library?</span></div>
+    </div>
+    <div class="login-body">
+      <div class="oauth-who">Signed in as <b>{{ username }}</b> · {{ "Admin" if role == "admin" else "Viewer" }}</div>
+      <ul class="oauth-ask">
+        <li><span><b>Find and request</b> movies and shows</span></li>
+        <li><span><b>Browse</b> your library, history and taste</span></li>
+        <li><span><b>Play</b> to the TVs you have paired</span></li>
+        {% if role == "admin" %}<li><span><b>Delete or cancel</b> only after you confirm in the chat</span></li>
+        {% else %}<li class="no"><span>Can't delete or cancel — Viewers never can</span></li>{% endif %}
+        <li class="no"><span>Never sees your password, Plex or any stream link</span></li>
+      </ul>
+      <form method="post" action="/oauth/consent" class="oauth-actions" data-submit-guard>
+        <input type="hidden" name="req" value="{{ req }}">
+        <button class="login-btn" type="submit" name="decision" value="allow"><span class="btn-label">Allow</span></button>
+        <button class="btn btn--ghost" type="submit" name="decision" value="deny">Deny</button>
+      </form>
+      <p class="oauth-fine">Claude can do what your account can, no more. You can disconnect it any time in Profile → Connected apps.</p>
+    </div>
+  </div>
+</div>
+<script src="/static/js/submit-guard.js?v={{ static_v }}" defer></script>
+{% endblock %}

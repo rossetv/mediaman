@@ -14,8 +14,8 @@ from mediaman.domain.library.metadata.plex_watch import (
     PlexWatch,
     SubtitleFound,
 )
+from mediaman.domain.media_actions import requests as download
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.web.routes.search import download
 from mediaman.web.routes.watch import languages_api, tracks_api
 
 PLEX_URL = "http://plex-lan.example.test:32400"
@@ -122,7 +122,7 @@ def app(app_factory, conn, monkeypatch, sonarr, manager):
     for limiter in ("_LIMITER", "_COPY_SEARCH_LIMITER"):
         monkeypatch.setattr(languages_api, limiter, RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(tracks_api, "_LIMITER", RateLimiter(60, 60, key="actor"))
-    monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", RateLimiter(60, 60, key="actor"))
+    monkeypatch.setattr(download, "DOWNLOAD_ADMIN_LIMITER", RateLimiter(60, 60, key="actor"))
     monkeypatch.setattr(PlexWatch, "get_item", lambda self, key, marks=False: _item(key))
     monkeypatch.setattr(
         PlexWatch,
@@ -327,7 +327,7 @@ def test_a_copy_on_its_way_says_how_long_it_has_left(alice, sonarr):
         ),
         ("_COPY_SEARCH_LIMITER", languages_api, lambda c: _search(c)),
         (
-            "_DOWNLOAD_ADMIN_LIMITER",
+            "DOWNLOAD_ADMIN_LIMITER",
             download,
             lambda c: c.post(
                 "/api/watch/languages/201/audio",

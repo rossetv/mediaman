@@ -1,0 +1,38 @@
+"""History rows for what Claude does, under the user's name and marked as done through Claude."""
+
+from __future__ import annotations
+
+import sqlite3
+
+from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
+from mediaman.shared.audit import security_event
+from mediaman.web.mcp.caller import McpCaller
+
+_VIA_NAME_MAX = 60
+
+
+def via_claude(caller: McpCaller) -> str:
+    """How *caller*'s client is named in history lines and logs, as ``via Claude (<name>)``.
+
+    The name is the client's own choice, so it is flattened to one line, cut short and kept free
+    of the brackets that tag a history line (``[rk:…]``), so it cannot forge or change one.
+    """
+    words = [_sanitise_log_field(word, _VIA_NAME_MAX) for word in caller.client_name.split()]
+    name = " ".join(words)[:_VIA_NAME_MAX].translate({ord("["): None, ord("]"): None})
+    return f"via Claude ({name or 'unnamed client'})"
+
+
+def mcp_play_event(
+    conn: sqlite3.Connection,
+    caller: McpCaller,
+    *,
+    title: str,
+    device: str,
+    episode: str | None = None,
+) -> None:
+    """Record that *caller* started *title* (and its *episode*, as ``S1E2``) on a TV; History
+    shows it as ``mcp.play``."""
+    detail: dict[str, object] = {"via": via_claude(caller), "title": title, "device": device}
+    if episode:
+        detail["episode"] = episode
+    security_event(conn, event="mcp.play", actor=caller.username, detail=detail)

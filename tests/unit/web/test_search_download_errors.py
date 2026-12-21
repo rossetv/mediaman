@@ -7,14 +7,14 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.responses import JSONResponse
 
 from mediaman.domain.acquisition import ArrError
 from mediaman.domain.acquisition.base import SearchUnanswered
 from mediaman.domain.auth.password_hash import set_user_email
+from mediaman.domain.media_actions.requests import AddResult
 from mediaman.platform.http import SafeHTTPError
 from mediaman.web.routes.download import confirm
-from mediaman.web.routes.search import download as dl
+from tests.unit.web.test_search_download_audit import _submit_tv
 from tests.unit.web.test_search_download_rate_limit import (  # noqa: F401
     _setup_limiters,
     _valid_body,
@@ -22,7 +22,7 @@ from tests.unit.web.test_search_download_rate_limit import (  # noqa: F401
     authed_client,
 )
 
-_MODULE = "mediaman.web.routes.search.download"
+_MODULE = "mediaman.domain.media_actions.requests"
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +58,7 @@ def test_raising_submit_releases_the_dedup_key(authed_client):
         patch(f"{_MODULE}.build_radarr_from_db", return_value=radarr),
         patch(
             f"{_MODULE}._submit_movie",
-            side_effect=[RuntimeError("boom"), JSONResponse({"ok": True})],
+            side_effect=[RuntimeError("boom"), AddResult("added", "ok", ok=True)],
         ),
     ):
         with pytest.raises(RuntimeError):
@@ -72,7 +72,7 @@ def test_failing_admin_email_lookup_releases_the_dedup_key(authed_client):
     radarr.get_movie_by_tmdb.return_value = None
     with (
         patch(f"{_MODULE}.build_radarr_from_db", return_value=radarr),
-        patch(f"{_MODULE}._resolve_admin_email", side_effect=[RuntimeError("db"), None]),
+        patch(f"{_MODULE}.get_user_email", side_effect=[RuntimeError("db"), None]),
     ):
         with pytest.raises(RuntimeError):
             authed_client.post("/api/search/download", json=_valid_body(tmdb_id=10))
@@ -82,35 +82,35 @@ def test_failing_admin_email_lookup_releases_the_dedup_key(authed_client):
 
 def test_arr_error_in_tvdb_lookup_is_a_plain_502(conn):
     sonarr = MagicMock()
-    sonarr.lookup_series_by_tmdb.side_effect = ArrError("secret internal detail")
+    sonarr.lookup_by_tmdb_id.side_effect = ArrError("secret internal detail")
     body = MagicMock(tmdb_id=5, title="Show")
     with patch(f"{_MODULE}.build_sonarr_from_db", return_value=sonarr):
-        resp = dl._submit_tv(conn, "k", body, None, "admin")
-    assert resp.status_code == 502
-    assert b"secret internal detail" not in resp.body
+        resp = _submit_tv(conn, "k", body, None, "admin")
+    assert resp.status == 502
+    assert "secret internal detail" not in resp.message
 
 
 def test_a_show_with_no_tvdb_id_is_refused_in_a_full_sentence(conn):
     sonarr = MagicMock()
-    sonarr.lookup_series_by_tmdb.return_value = {"title": "Show"}
+    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 5, "title": "Show"}]
     body = MagicMock(tmdb_id=5, title="Show")
     with patch(f"{_MODULE}.build_sonarr_from_db", return_value=sonarr):
-        resp = dl._submit_tv(conn, "k", body, None, "admin")
-    assert resp.status_code == 422
-    assert b"There\xe2\x80\x99s no TVDB id for this show." in resp.body
+        resp = _submit_tv(conn, "k", body, None, "admin")
+    assert resp.status == 422
+    assert "There’s no TVDB id for this show." in resp.message
 
 
 def test_arr_error_in_tracked_check_is_a_plain_503(conn):
     sonarr = MagicMock()
-    sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 10}
+    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 5, "tvdbId": 10}]
     body = MagicMock(tmdb_id=5, title="Show")
     with (
         patch(f"{_MODULE}.build_sonarr_from_db", return_value=sonarr),
         patch(f"{_MODULE}.is_series_already_tracked", side_effect=ArrError("secret")),
     ):
-        resp = dl._submit_tv(conn, "k", body, None, "admin")
-    assert resp.status_code == 503
-    assert b"secret" not in resp.body
+        resp = _submit_tv(conn, "k", body, None, "admin")
+    assert resp.status == 503
+    assert "secret" not in resp.message
 
 
 def test_radarr_not_configured_sends_its_sentence_as_message(authed_client):
@@ -156,7 +156,7 @@ def test_a_movie_add_with_no_answer_is_a_success_only_when_radarr_has_the_movie(
 @pytest.mark.parametrize("seasons", [None, [1]])
 def test_a_series_add_with_no_answer_that_landed_is_a_success(authed_client, app, seasons):
     sonarr = MagicMock()
-    sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999}
+    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 13, "tvdbId": 999}]
     sonarr.get_series_by_tvdb.side_effect = [None, {"tvdbId": 999, "monitored": True}]
     sonarr.add_series.side_effect = sonarr.add_series_with_seasons.side_effect = _NO_ANSWER
 
@@ -214,7 +214,7 @@ def test_a_tracked_show_sonarr_cannot_be_read_for_is_a_502_that_can_be_retried_a
     authed_client,
 ):
     sonarr = MagicMock()
-    sonarr.lookup_series_by_tmdb.return_value = {"tvdbId": 999}
+    sonarr.lookup_by_tmdb_id.return_value = [{"tmdbId": 17, "tvdbId": 999}]
     held = {"tvdbId": 999}
     sonarr.get_series_by_tvdb.side_effect = [held, _NO_ANSWER, held, _NO_ANSWER]
     body = {**_valid_body("tv", 17), "search_seasons": [2]}

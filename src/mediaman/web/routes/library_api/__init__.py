@@ -11,7 +11,6 @@ re-exported here so tests can patch them at this path.
 from __future__ import annotations
 
 import logging
-import secrets
 
 from fastapi import APIRouter, Depends, Form, Query
 from fastapi.responses import JSONResponse
@@ -19,12 +18,10 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.scheduled_actions import resolve_keep_decision
+from mediaman.domain.media_actions.keep import KeepRefused, keep_item
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
-from mediaman.web.models import VALID_KEEP_DURATIONS
 from mediaman.web.repository.delete_intents import (
     _complete_delete_intent as _complete_delete_intent,
 )
@@ -38,11 +35,6 @@ from mediaman.web.repository.delete_intents import (
     reconcile_pending_delete_intents,
 )
 from mediaman.web.repository.kept import KeepRow
-from mediaman.web.repository.library_api import (
-    KeepChanged,
-    NotFound,
-    apply_keep_in_tx,
-)
 from mediaman.web.repository.library_query import (
     VALID_SORTS,
     VALID_TYPES,
@@ -137,54 +129,33 @@ def api_media_keep(
             "too_many_requests", status=429, message=refusal(_KEEP_LIMITER, username)
         )
 
-    conn = get_db()
-
-    if duration not in VALID_KEEP_DURATIONS:
-        return respond_err("invalid_duration", status=400)
-
-    now = now_utc()
-    decision = resolve_keep_decision(duration, days=VALID_KEEP_DURATIONS[duration], now=now)
-    snooze_label = "forever" if duration == "forever" else duration
-
-    # rationale: the helper takes the media-existence check, scheduled_actions
-    # UPSERT, and audit row inside one ``BEGIN IMMEDIATE`` block so the SELECT
-    # cannot race with a concurrent delete.
     try:
-        deletion_running = apply_keep_in_tx(
-            conn,
-            media_id=media_id,
-            action=decision.action,
-            execute_at=decision.execute_at,
-            now_iso=now.isoformat(),
-            snooze_label=snooze_label,
-            new_token=secrets.token_urlsafe(32),
-            audit_detail=f"Kept for {snooze_label} by admin ({username})",
-            actor=username,
+        result = keep_item(
+            get_db(),
+            media_id,
+            duration,
+            user=username,
+            # get_current_admin has already refused anyone who is not an admin.
+            role="admin",
             guarded=bool(read_action),
             read=None
             if read_action in ("", "none")
             else KeepRow(read_action, read_execute_at or None, read_kept_at or None),
         )
-    except NotFound:
-        return respond_err("not_found", status=404)
-    except KeepChanged:
-        return keep_changed()
-
-    logger.info(
-        "Media item %s protected for %s by %s",
-        media_id,
-        snooze_label,
-        _sanitise_log_field(username),
-    )
+    except KeepRefused as refused:
+        if refused.error == "keep_changed":
+            return keep_changed()
+        return respond_err(refused.error, status=refused.status)
+    deletion_running = result.deletion_running
 
     body: dict[str, object] = {
         "id": media_id,
-        "duration": snooze_label,
+        "duration": result.duration,
         "deletion_running": deletion_running,
         "keep": {
-            "action": decision.action,
-            "execute_at": decision.execute_at,
-            "kept_at": now.isoformat(),
+            "action": result.action,
+            "execute_at": result.execute_at,
+            "kept_at": result.kept_at,
         },
     }
     if deletion_running:

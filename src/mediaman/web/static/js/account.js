@@ -469,6 +469,79 @@
 
   var el = window.MM.dom.el;
 
+  /* The Claude connections the person approved, each with a Revoke button. Hidden until they load. */
+  function initConnections() {
+    var section = document.getElementById('account-apps');
+    var list = document.getElementById('account-apps-list');
+    if (!section || !list) return { load: function () {} };
+    var asked = 0;
+
+    function since(iso) {
+      var days = Math.round((new Date(Date.now()).setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 864e5);
+      if (days <= 0) return 'today';
+      if (days === 1) return 'yesterday';
+      return days < 60 ? days + ' days ago' : MM.dom.day(iso);
+    }
+
+    function note(c) {
+      var words = 'Connected ' + MM.dom.day(c.created_at);
+      return words + ' · ' + (c.last_used_at ? 'Last used ' + since(c.last_used_at) : 'Never used');
+    }
+
+    function empty() {
+      list.textContent = '';
+      list.appendChild(el('div', 'yo-apps__empty', 'Nothing connected. Add mediaman in Claude to see it here.'));
+    }
+
+    function fill(c) {
+      var row = el('div', 'yo-row');
+      row.appendChild(el('span', 'yo-row__label', [c.display_name, el('span', 'yo-row__sub', note(c))]));
+      var button = el('button', 'btn btn--sm btn--danger', 'Revoke');
+      button.type = 'button';
+      button.setAttribute('aria-label', 'Revoke: ' + c.display_name);
+      button.addEventListener('click', function () { revoke(c, row, button); });
+      row.appendChild(button);
+      return row;
+    }
+
+    function revoke(c, row, button) {
+      if (isBusy(button)) return;
+      setBusy(button, 'Revoking…', true);
+      confirmed('disconnect ' + c.display_name, function () {
+        return MM.api.delete('/api/account/connections/' + encodeURIComponent(c.public_id));
+      }).then(function () {
+        done('Disconnected ' + c.display_name + '.');
+        row.inert = true;
+        MM.settings.rows.leave(row, {
+          focusSelector: '.btn',
+          fallback: list,
+          done: function () { if (!list.children.length) empty(); },
+        });
+      }, function (err) {
+        setBusy(button, '');
+        if (err && err.error === 'reauth_cancelled') return;
+        // Already gone elsewhere: the list is simply stale.
+        if (err && err.error === 'not_found') { load(); return; }
+        UIFeedback.error(MM.api.messageOf(err, 'Couldn’t disconnect that app. Try again.'));
+      });
+    }
+
+    function load() {
+      var mine = (asked += 1);
+      return MM.api.get('/api/account/connections').then(function (data) {
+        if (mine !== asked) return;
+        var apps = (data && data.connections) || [];
+        list.textContent = '';
+        if (!apps.length) empty();
+        apps.forEach(function (c) { list.appendChild(fill(c)); });
+        section.hidden = false;
+      }).catch(function () { /* The section stays as it was. */ });
+    }
+
+    load();
+    return { load: load };
+  }
+
   /* `told` runs as the list changes. Returns the function that loads it afresh, with the labels of the
      other devices on it (null where it did not load) and the icon of this one. */
   function initSessions(told) {
@@ -1090,6 +1163,7 @@
     }
     var sessions = initSessions(told);
     var tvs = initTvs(told);
+    var apps = initConnections();
     password = initPassword({
       others: sessions.others, here: sessions.here, tvs: tvs.count,
       reload: function () {
@@ -1108,8 +1182,10 @@
       if (!e.detail || e.detail.group !== 'profile') return;
       var justRead = fresh;
       fresh = false;
-      if (e.detail.view === 'profile') tiles();
-      else if (e.detail.view === 'profile/password') password.opened();
+      if (e.detail.view === 'profile') {
+        tiles();
+        if (!justRead) apps.load();
+      } else if (e.detail.view === 'profile/password') password.opened();
       else if (e.detail.view === 'profile/devices' && !justRead) {
         // A device signed in or a TV paired since is in the lists.
         sessions.load();

@@ -1198,3 +1198,43 @@ class TestGoogleCastScripts:
             return {"cast": request.state.google_cast}
 
         assert TestClient(app).get("/watch/told").json() == {"cast": told}
+
+
+class TestExtraFormAction:
+    """A page that posts to another origin names it, and no other page's policy changes."""
+
+    def _app(self, origin: str | None) -> FastAPI:
+        app = _build_app()
+
+        @app.get("/posts-out")
+        def _out(request: Request) -> dict:
+            request.state.extra_form_action = origin
+            return {}
+
+        return app
+
+    def test_the_origin_is_added_to_form_action_alone(self):
+        csp = (
+            TestClient(self._app("https://claude.ai"))
+            .get("/posts-out")
+            .headers["Content-Security-Policy"]
+        )
+        assert csp.endswith("form-action 'self' https://claude.ai")
+        assert "frame-ancestors 'none'" in csp
+
+    def test_a_loopback_origin_with_a_port_and_an_ipv6_one_are_allowed(self):
+        for origin in ("http://127.0.0.1:5123", "http://[::1]:5123", "http://localhost:80"):
+            assert _build_csp("n", extra_form_action=origin).endswith(
+                f"form-action 'self' {origin}"
+            )
+
+    @pytest.mark.parametrize(
+        "origin",
+        ["https://a.test; script-src *", "https://a.test/path", "javascript:x", "*", "", "a b"],
+    )
+    def test_anything_but_a_plain_origin_is_left_out(self, origin):
+        assert _build_csp("n", extra_form_action=origin) == _build_csp("n")
+
+    def test_a_page_that_names_none_keeps_the_usual_policy(self):
+        csp = TestClient(self._app(None)).get("/posts-out").headers["Content-Security-Policy"]
+        assert csp.endswith("form-action 'self'")

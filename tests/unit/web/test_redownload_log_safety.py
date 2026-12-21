@@ -12,8 +12,8 @@ from mediaman.web.routes.library import router as library_router
 from mediaman.web.routes.library_api import router as library_api_router
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER
 
-RADARR = "mediaman.web.routes.library_api.build_radarr_from_db"
-SONARR = "mediaman.web.routes.library_api.build_sonarr_from_db"
+RADARR = "mediaman.domain.media_actions.requests.build_radarr_from_db"
+SONARR = "mediaman.domain.media_actions.requests.build_sonarr_from_db"
 EVIL = "Dune\r\nFORGED line"
 
 
@@ -25,7 +25,7 @@ def _reset_limiter():
 def _post(app_factory, authed_client, conn, payload, caplog):
     app = app_factory(library_router, library_api_router, conn=conn)
     client = authed_client(app, conn)
-    with caplog.at_level(logging.INFO, logger="mediaman.web.routes.library_api"):
+    with caplog.at_level(logging.INFO, logger="mediaman.domain.media_actions.requests"):
         client.post("/api/media/redownload", json=payload)
 
 

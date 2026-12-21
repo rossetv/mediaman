@@ -22,13 +22,14 @@ from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.auth import tv_viewer
 from mediaman.domain.downloads import strip
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
+from mediaman.domain.media_actions import requests as media_requests
+from mediaman.domain.media_actions import seasons as _seasons
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.watch_progress import save_progress
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes import downloads_strip, poster, tv_app
 from mediaman.web.routes import tv as tv_routes
-from mediaman.web.routes.search import _seasons, download
 from mediaman.web.routes.users.sessions import router as sessions_router
 from mediaman.web.routes.watch import stream_api
 from tests.helpers.factories import insert_media_item, insert_scheduled_action
@@ -747,12 +748,14 @@ def test_an_app_write_refuses_a_field_it_does_not_know(tv, home):
 @pytest.fixture(autouse=True)
 def fresh_requests(monkeypatch):
     """No request of another test is taken for this one's second click."""
-    monkeypatch.setattr(download, "_download_dedup", {})
+    monkeypatch.setattr(media_requests, "_download_dedup", {})
 
 
 def _arr_answers(monkeypatch, outcome):
-    monkeypatch.setattr(download, "build_radarr_from_db", lambda conn, key: object())
-    monkeypatch.setattr(download, "add_or_remonitor_movie", lambda radarr, tmdb_id, title: outcome)
+    monkeypatch.setattr(media_requests, "build_radarr_from_db", lambda conn, key: object())
+    monkeypatch.setattr(
+        media_requests, "add_or_remonitor_movie", lambda radarr, tmdb_id, title: outcome
+    )
 
 
 _DUNE = {"media_type": "movie", "tmdb_id": 438631, "title": "Dune"}
@@ -814,9 +817,11 @@ def test_a_show_request_tells_what_became_of_its_seasons(
     tv, home, conn, monkeypatch, results, status, outcome
 ):
     monkeypatch.setattr(
-        download,
+        media_requests,
         "_submit_tv",
-        lambda conn, key, body, email, actor: _seasons._answer("Severed", results, []),
+        lambda conn, key, **_: media_requests._from_seasons(
+            _seasons._answer("Severed", results, []), None, conn, "Severed"
+        ),
     )
     show = {"media_type": "tv", "tmdb_id": 55, "title": "Severed", "search_seasons": [3, 4]}
     resp = tv.post("app/request", show)
@@ -830,7 +835,7 @@ def test_a_show_request_tells_what_became_of_its_seasons(
 def test_the_persons_own_request_limit_applies_on_the_tv(tv, home, monkeypatch):
     _arr_answers(monkeypatch, "added")
     limiter = RateLimiter(max_attempts=1, window_seconds=60, key="actor")
-    monkeypatch.setattr(download, "_DOWNLOAD_ADMIN_LIMITER", limiter)
+    monkeypatch.setattr(media_requests, "DOWNLOAD_ADMIN_LIMITER", limiter)
     limiter.check("amy")
     resp = tv.post("app/request", _DUNE)
     assert (resp.status_code, resp.json()["outcome"]) == (429, "over_quota")

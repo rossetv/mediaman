@@ -110,6 +110,11 @@ class RateLimiter:
         self._calls_since_prune = 0
         _LIMITER_REGISTRY.add(self)
 
+    @property
+    def max_attempts(self) -> int:
+        """How many tries one key may make in a window."""
+        return self._max_attempts
+
     def _bucket(self, key: str) -> str:
         return _bucket_key(key) if self._by_network else key
 
@@ -154,6 +159,20 @@ class RateLimiter:
             for log in (self._attempts.get(bucket), self._daily.get(bucket)):
                 if log and reserved_at in log:
                     log.remove(reserved_at)
+
+    def remaining(self, key: str) -> int:
+        """How many more tries *key* may make now; counts them and changes nothing."""
+        bucket = self._bucket(key)
+        now = time.monotonic()
+        with self._lock:
+            left = self._max_attempts - sum(
+                1 for t in self._attempts.get(bucket, []) if now - t < self._window
+            )
+            if self._max_per_day > 0:
+                cutoff = now - _ONE_DAY_SECONDS
+                spent = sum(1 for t in self._daily.get(bucket, ()) if t >= cutoff)
+                left = min(left, self._max_per_day - spent)
+            return max(0, left)
 
     def retry_after(self, key: str) -> int:
         """Whole seconds until *key* may try again, at least 1."""

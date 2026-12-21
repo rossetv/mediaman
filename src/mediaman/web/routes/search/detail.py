@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import sqlite3
 from typing import TYPE_CHECKING, Annotated, Any, TypedDict
-from typing import cast as _cast
 
 if TYPE_CHECKING:
     from mediaman.domain.acquisition.base import ArrClient
@@ -23,21 +22,16 @@ from mediaman.domain.acquisition.state import (
     download_state,
 )
 from mediaman.domain.auth.middleware import get_current_user
-from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library import browse
 from mediaman.domain.library.catalog import tmdb_image_url
 from mediaman.domain.library.metadata.omdb import fetch_ratings
-from mediaman.domain.library.metadata.tmdb import TmdbClient, vote_of, year_of
+from mediaman.domain.library.metadata.tmdb import vote_of, year_of
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
-from mediaman.web.middleware.rate_limit import refusal
-from mediaman.web.responses import respond_err
 from mediaman.web.routes._ids import TMDB_ID_MAX
 
-from ._enrichment import (
-    _QUERY_LIMITER,
-    _TMDB_TIMEOUT_S,
-    _poster_url,
-)
+from ._enrichment import _poster_url
+from .page import respond_browse_error
 
 logger = logging.getLogger(__name__)
 
@@ -207,51 +201,15 @@ def _build_seasons_block(
     return sonarr_info["tracked"], seasons
 
 
-@router.get("/api/search/detail/{media_type}/{tmdb_id}")
-def api_detail(
+def build_card(
+    conn: sqlite3.Connection,
+    secret_key: str,
     media_type: str,
-    tmdb_id: Annotated[int, Path(ge=1, le=TMDB_ID_MAX)],
-    request: Request,
-    username: str = Depends(get_current_user),
-) -> JSONResponse:
-    """Return the expanded detail card for one TMDB movie or TV series; 400 for any media_type
-    other than "movie" or "tv".
-    """
-    if media_type not in ("movie", "tv"):
-        raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'tv'")
-    if not _QUERY_LIMITER.check(username):
-        return respond_err(
-            "too_many_requests", status=429, message=refusal(_QUERY_LIMITER, username)
-        )
-
-    conn = get_db()
-    secret_key = request.app.state.config.secret_key
-    client = TmdbClient.from_db(conn, secret_key, timeout=_TMDB_TIMEOUT_S, retry=False)
-    if client is None:
-        return respond_err("tmdb_not_configured", status=502)
-
-    try:
-        with watch_catalog.gate.asking(client.token):
-            raw_data = client.details(media_type, tmdb_id)
-    except watch_catalog.TmdbBusy:
-        return respond_err(
-            "too_many_requests", status=429, message="TMDB is busy. Try again in a minute."
-        )
-    except watch_catalog.TmdbUnavailable:
-        raw_data = None
-    if raw_data is None:
-        return respond_err("tmdb_request_failed", status=502)
-    # rationale: ``TmdbClient.details`` returns ``dict[str, object]`` to
-    # describe the TMDB payload generically; the handler and its payload
-    # helpers read dozens of well-known TMDB fields (title, release_date,
-    # runtime, credits, videos, seasons, ...).  A TypedDict for the full
-    # TMDB detail response would mirror the dozens of fields TMDB ships
-    # across movies and TV — far more than the ones mediaman reads.  Each
-    # access is guarded by ``.get()`` and isinstance/type checks before use.
-    data = _cast(dict[str, Any], raw_data)
-
-    if data.get("adult"):
-        return respond_err("not_found", status=404)
+    tmdb_id: int,
+    data: dict[str, Any],
+) -> dict[str, object]:
+    """The detail card for TMDB's answer *data*, with its OMDb ratings and download state
+    and, for a series, its seasons."""
     year = year_of(data.get("release_date") or data.get("first_air_date"))
     title = data.get("title") or data.get("name") or ""
     ratings = fetch_ratings(title, year, media_type, conn=conn, secret_key=secret_key)
@@ -265,5 +223,25 @@ def api_detail(
     if media_type == "tv":
         sonarr_info = _fetch_sonarr_series_detail(tmdb_id, sonarr_cache, sonarr_client)
         out["sonarr_tracked"], out["seasons"] = _build_seasons_block(data, sonarr_info)
+    return out
 
-    return JSONResponse(out)
+
+@router.get("/api/search/detail/{media_type}/{tmdb_id}")
+def api_detail(
+    media_type: str,
+    tmdb_id: Annotated[int, Path(ge=1, le=TMDB_ID_MAX)],
+    request: Request,
+    username: str = Depends(get_current_user),
+) -> JSONResponse:
+    """Return the expanded detail card for one TMDB movie or TV series; 400 for any media_type
+    other than "movie" or "tv".
+    """
+    try:
+        card = browse.title_detail(
+            get_db(), request.app.state.config, media_type, tmdb_id, user=username
+        )
+    except browse.BrowseError as exc:
+        if exc.code == "bad_kind":
+            raise HTTPException(status_code=400, detail=exc.message) from None
+        return respond_browse_error(exc)
+    return JSONResponse(card)

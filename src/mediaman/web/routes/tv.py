@@ -51,6 +51,7 @@ from mediaman.domain.library.metadata.plex_watch import (
     PlexWatch,
     is_in_libraries,
 )
+from mediaman.domain.tv import control
 from mediaman.domain.tv.cast.tickets import TICKET_SECONDS
 from mediaman.domain.tv.codes import CODE_SECONDS, get_codes
 from mediaman.domain.tv.players import (
@@ -1888,17 +1889,10 @@ def pair_tv(request: Request, body: _PairBody, username: _Username) -> Response:
 def own_tvs(username: _Username, near: bool = False) -> Response:
     """The person's TVs; *near* says Play on is open, as the bar on every page, which reads this
     too, is not."""
-    limited = _limited(_READ_LIMITER, username)
-    if limited is not None:
-        return limited
-    players = get_players()
-    conn = get_db()
-    theirs = [_as(held, username) for held in repo.owned(conn, username)]
-    if near:
-        for held in theirs:
-            players.phone_seen(held.token_hash or "")
-    shown = [_shown(held) for held in theirs]
-    _carry_out(players)
+    try:
+        shown = control.list_tvs(get_db(), username, near=near)
+    except control.TvError as exc:
+        return _answer(exc)
     return respond_ok({"tvs": shown})
 
 
@@ -2054,43 +2048,35 @@ def _unpair(request: Request, held: repo.Tv, *, actor: str) -> None:
 @router.post("/api/tvs/{tv_id}/play")
 def play_on_tv(request: Request, tv_id: _TvId, body: _PlayBody, username: _Username) -> Response:
     session_hash = _session(request, username)
-    limited = _limited(_COMMAND_LIMITER, username)
-    if limited is not None:
-        return limited
-    held = _own(username, tv_id)
-    if isinstance(held, Response):
-        return held
-    get_players().phone_seen(held.token_hash or "")
-    theirs = _others_play(held, username)
-    if theirs is not None and not body.confirm:
-        return respond_err("in_use", status=409, playing=True, **theirs)
-    quality = body.quality or _kept_quality(held, username)
-    choice = Choice(quality=quality, subtitle=body.subtitle, autoplay=body.autoplay)
-    done = _start_on(
-        request,
-        held,
-        body.rating_key,
-        choice,
-        start_s=_not_behind_saved(held, username, body.rating_key, body.position_s),
-        asked_s=body.asked_s,
-        over=body.over,
-        after=body.after,
-        asked_by=session_hash,
-        asker=username,
-        # An Undo puts back what was on: nobody is asked again whom they watch it with.
-        asks=body.over is None and body.after is None,
-    )
-    if isinstance(done, Response):
-        return done
-    if theirs is not None:
-        security_event(
+    try:
+        shown = control.play(
             get_db(),
-            event="tv.play_replaced",
-            actor=username,
-            ip=get_client_ip(request),
-            detail={"device": held.name, "user": theirs["by"]},
+            request.app.state.config,
+            username,
+            tv_id,
+            body.rating_key,
+            confirm=body.confirm,
+            client_ip=get_client_ip(request),
+            origin=None,
+            quality=body.quality,
+            subtitle=body.subtitle,
+            autoplay=body.autoplay,
+            position_s=body.position_s,
+            asked_s=body.asked_s,
+            over=body.over,
+            after=body.after,
+            asked_by=session_hash,
         )
-    return respond_ok({"tv": _shown(held)})
+    except control.TvError as exc:
+        return _answer(exc)
+    return respond_ok({"tv": shown})
+
+
+def _answer(exc: control.TvError) -> Response:
+    """The answer a refusal to steer a TV is."""
+    answer = respond_err(exc.code, status=exc.status, **exc.extra)
+    answer.headers.update(exc.headers)
+    return answer
 
 
 def _not_behind_saved(
@@ -2148,17 +2134,32 @@ def _others_play(held: repo.Tv, username: str) -> dict[str, Any] | None:
 @router.post("/api/tvs/{tv_id}/commands")
 def command_tv(request: Request, tv_id: _TvId, body: _CommandBody, username: _Username) -> Response:
     session_hash = _session(request, username)
-    limited = _limited(_COMMAND_LIMITER, username)
-    if limited is not None:
-        return limited
-    held = _own(username, tv_id)
-    if isinstance(held, Response):
-        return held
-    get_players().phone_seen(held.token_hash or "")
-    done = _run(request, held, body, session_hash, username)
-    if isinstance(done, Response):
-        return done
-    return respond_ok({"id": done, "tv": _shown(held)})
+    # An explicit null clears the TV's own subtitle choice; leaving it out is refused.
+    absent = body.kind == "subtitles" and "subtitle" not in body.model_fields_set
+    values = {
+        "seek": body.position_s,
+        "volume": body.level,
+        "mute": body.muted,
+        "quality": body.quality,
+        "subtitles": control.UNSET if absent else body.subtitle,
+        "loud": body.reduce_loud,
+    }
+    try:
+        sent = control.command(
+            get_db(),
+            request.app.state.config,
+            username,
+            tv_id,
+            body.kind,
+            value=values.get(body.kind),
+            client_ip=get_client_ip(request),
+            play_id=body.play_id,
+            audio=body.audio,
+            asked_by=session_hash,
+        )
+    except control.TvError as exc:
+        return _answer(exc)
+    return respond_ok({"id": sent.id, "tv": sent.tv})
 
 
 def _watched_with(held: repo.Tv, play_id: str, person: str) -> tuple[Play, int] | Response:
@@ -2266,7 +2267,7 @@ def _change_quality(
 
 
 def _change_loud(
-    request: Request, held: repo.Tv, play_id: str, on: bool, asker: str, asked_by: str
+    request: Request, held: repo.Tv, play_id: str, on: bool, asker: str, asked_by: str | None
 ) -> int | Response:
     """Turn Reduce loud sounds *on* or off for whoever plays *play_id* on the TV, and start it again
     where it is: anyone who steers the TV may, for the person of what plays on it and nobody else.
@@ -2314,7 +2315,7 @@ def _change_loud(
 
 
 def _run(
-    request: Request, held: repo.Tv, body: _Command, asked_by: str, asker: str
+    request: Request, held: repo.Tv, body: _Command, asked_by: str | None, asker: str
 ) -> int | Response:
     missing = respond_err("invalid", status=422)
     if body.kind == "quality":

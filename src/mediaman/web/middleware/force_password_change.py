@@ -12,10 +12,12 @@ allowed paths.
 from __future__ import annotations
 
 import json
+from urllib.parse import urlencode
 
 from starlette.requests import Request
 from starlette.responses import Response
 
+from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.web.cookies import read_session_token
 from mediaman.web.middleware._asgi import AnswerFirstMiddleware
 from mediaman.web.middleware.viewer_guard import is_ticket_route, run_session_check
@@ -53,6 +55,20 @@ def _must_change_password(request: Request, token: str) -> bool:
     if username is None:
         return False
     return user_must_change_password(conn, username)
+
+
+_CONSENT_PATH = "/oauth/consent"
+
+
+def _funnel_target(request: Request) -> str:
+    """The password-change page, which sends a person who was on their way to approve Claude
+    back to that approval once the password is changed."""
+    if request.url.path == _CONSENT_PATH:
+        query = request.scope.get("query_string", b"").decode("latin-1")
+        target = safe_return_path(f"{_CONSENT_PATH}?{query}" if query else _CONSENT_PATH)
+        if target is not None:
+            return "/force-password-change?" + urlencode({"next": target})
+    return "/force-password-change"
 
 
 class ForcePasswordChangeMiddleware(AnswerFirstMiddleware):
@@ -115,7 +131,7 @@ class ForcePasswordChangeMiddleware(AnswerFirstMiddleware):
         if request.method == "GET":
             return Response(
                 status_code=302,
-                headers={"Location": "/force-password-change"},
+                headers={"Location": _funnel_target(request)},
             )
         body = json.dumps(
             {
