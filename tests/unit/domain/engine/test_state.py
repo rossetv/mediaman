@@ -243,6 +243,23 @@ def test_a_reset_with_no_failures_recorded_is_kept(conn):
     assert (row["failures"], row["reset_at"]) == (0, LATER)
 
 
+def test_an_import_resets_the_failures_of_each_season_it_was_for_and_no_other(conn, eps):
+    series = store.get_episode(conn, eps[0])["series_id"]
+    for season in (1, 2):
+        for _ in range(state.FAILURE_CAP):
+            state.record_failure(conn, "tv", series, NOW, season_number=season)
+    gid = state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=series, release_title="Example.Show.S01E01",
+        origin="press", now=NOW, episode_ids=[eps[0]],
+    )  # fmt: skip
+    for step in ("queued", "completed", "importing", "imported"):
+        state.set_grab_state(conn, gid, step, LATER)
+    rows = conn.execute(
+        "SELECT season_number, failures, gave_up_at FROM engine_wanted_attempts ORDER BY 1"
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [(1, 0, None), (2, state.FAILURE_CAP, NOW)]
+
+
 def test_a_movie_failure_counts_under_season_minus_one(conn):
     state.record_failure(conn, "movie", 5, NOW)
     assert conn.execute("SELECT season_number FROM engine_wanted_attempts").fetchone()[0] == -1
@@ -305,6 +322,8 @@ _WRITES = {
         c, 1, guid="g", indexer_id=1, release_title="r", now=NOW
     ),
     "fail_sending_grab": lambda c: state.fail_sending_grab(c, 1, NOW, error="x", our_fault=True),
+    "fail_release": lambda c: state.fail_release(c, 1, NOW, error="x"),
+    "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
@@ -317,7 +336,7 @@ _WRITES = {
 
 
 def test_every_write_of_the_state_store_is_guarded():
-    readers = {"get_grab", "is_blocklisted", "own_transaction"}
+    readers = {"get_grab", "grab_units", "is_blocklisted", "own_transaction"}
     public = {
         name
         for name, value in vars(state).items()

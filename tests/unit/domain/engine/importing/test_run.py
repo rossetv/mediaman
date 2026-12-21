@@ -333,6 +333,37 @@ def test_a_download_with_no_video_fails_its_grab(conn, lib, show):
     assert state.get_grab(conn, gid)["state"] == "failed"
 
 
+def test_a_download_with_nothing_to_import_blocklists_counts_and_asks_for_the_next(conn, lib, show):
+    _, job = lib
+    series, eps = show
+    (job / "readme.txt").write_text("nothing here")
+    gid = _grab(conn, [eps[0]], guid="g-1")
+    asked = []
+    _importer(conn, next_release=asked.append).import_job(_job(), str(job))
+    assert [r["guid"] for r in conn.execute("SELECT guid FROM engine_blocklist")] == ["g-1"]
+    assert conn.execute("SELECT failures FROM engine_wanted_attempts").fetchone()[0] == 1
+    assert [(u.title_id, u.season) for u in asked] == [(series, 1)]
+    assert state.get_grab(conn, gid)["our_fault"] == 0
+
+
+def test_the_runtime_of_the_grabs_title_is_asked_for_each_import(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    asked = []
+
+    def runtime_for(_conn, grab):
+        asked.append(grab.grab_id)
+        return 45
+
+    result = _importer(conn, read=lambda _p: None, runtime_for=runtime_for).import_job(
+        _job(), str(job)
+    )
+    assert result.result is Result.HELD
+    assert asked == [gid]
+
+
 def test_unreadable_runtimes_hold_the_grab_as_our_fault(conn, lib, show):
     _, job = lib
     _, eps = show

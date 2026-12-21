@@ -1,0 +1,225 @@
+"""A failed download: a bad release is blocklisted with its twins, counted and replaced; a fault
+of ours is held and never counted; a job deleted by hand is cancelled; the cap gives up once."""
+
+from __future__ import annotations
+
+import logging
+
+import pytest
+
+from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.domain.engine import failures, state
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import store
+
+NOW = "2026-01-01T12:00:00+00:00"
+POSTED = "2025-12-31T08:00:00+00:00"
+RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
+SIZE = 2_000_000_000
+
+
+@pytest.fixture
+def show(conn):
+    series = store.add_series(conn, tmdb_id=901, title="Example Show", now=NOW, tvdb_id=4242)
+    eps = {(s, n): store.add_episode(conn, series, s, n) for s in (1, 2) for n in (1, 2)}
+    return series, eps
+
+
+@pytest.fixture
+def indexers(conn):
+    ids = [
+        int(
+            conn.execute(
+                "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+                " VALUES (?, ?, 'x', ?)",
+                (f"indexer-{n}", f"https://indexer-{n}.example.invalid", NOW),
+            ).lastrowid
+        )
+        for n in range(2)
+    ]
+    conn.commit()
+    return ids
+
+
+def _grab(conn, series, episodes, *, indexer=None, guid="g-own", origin="press", n=0):
+    gid = state.begin_grab(
+        conn, tracking_id=f"trk-{n}-{guid}", kind="tv", title_id=series, release_title=RELEASE,
+        origin=origin, now=NOW, episode_ids=episodes, guid=guid, indexer_id=indexer,
+        size_bytes=SIZE,
+    )  # fmt: skip
+    state.set_grab_state(conn, gid, "queued", NOW)
+    state.set_grab_state(conn, gid, "downloading", NOW)
+    return gid
+
+
+def _found(conn, series, *rows):
+    job = state.open_search_job(conn, "tv", series, "press", NOW, season_number=1)
+    state.record_candidates(
+        conn,
+        job,
+        [
+            {
+                "guid": g,
+                "indexer_id": i,
+                "release_title": RELEASE,
+                "size_bytes": SIZE,
+                "published_at": p,
+            }
+            for g, i, p in rows
+        ],
+        NOW,
+    )
+
+
+def _failures(conn, season=1):
+    row = conn.execute(
+        "SELECT failures, gave_up_at FROM engine_wanted_attempts WHERE season_number = ?",
+        (season,),
+    ).fetchone()
+    return (0, None) if row is None else (row["failures"], row["gave_up_at"])
+
+
+def _blocklisted_guids(conn):
+    return {r["guid"] for r in conn.execute("SELECT guid FROM engine_blocklist")}
+
+
+def _retry_searches(conn):
+    return [
+        (r["title_id"], r["season_number"])
+        for r in conn.execute("SELECT * FROM engine_search_jobs WHERE reason = 'retry'")
+    ]
+
+
+def test_a_bad_release_is_blocklisted_with_its_twin_counted_once_and_replaced(conn, show, indexers):
+    series, eps = show
+    a, b = indexers
+    _found(
+        conn,
+        series,
+        ("g-own", a, POSTED),
+        ("g-twin", b, "2025-12-31T08:00:40+00:00"),
+        ("g-repost", b, "2026-01-01T08:00:00+00:00"),
+    )
+    gid = _grab(conn, series, [eps[(1, 1)]], indexer=a)
+    asked = []
+
+    gave_up = failures.release_failed(conn, gid, "par failure", now=NOW, next_release=asked.append)
+
+    assert gave_up == []
+    assert state.get_grab(conn, gid)["state"] == "failed"
+    assert _blocklisted_guids(conn) == {"g-own", "g-twin"}
+    assert state.is_blocklisted(conn, "tv", RELEASE, indexer_id=a, published_at=POSTED)
+    assert _failures(conn) == (1, None)
+    assert asked == [Unit("tv", series, 1)]
+    assert _retry_searches(conn) == []
+
+
+def test_a_failure_reported_twice_is_counted_and_blocklisted_once(conn, show, indexers):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]], indexer=indexers[0])
+    asked = []
+    failures.release_failed(conn, gid, "par failure", now=NOW, next_release=asked.append)
+
+    again = failures.release_failed(conn, gid, "par failure", now=NOW, next_release=asked.append)
+
+    assert again is None
+    assert _failures(conn) == (1, None)
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 1
+    assert len(asked) == 1
+
+
+def test_a_failed_replacement_is_blocklisted_and_replaced_but_never_counted(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]], origin="upgrade")
+    asked = []
+
+    failures.release_failed(conn, gid, "unpack failure", now=NOW, next_release=asked.append)
+
+    assert _blocklisted_guids(conn) == {"g-own"}
+    assert _failures(conn) == (0, None)
+    assert asked == [Unit("tv", series, 1)]
+
+
+def test_a_pack_over_two_seasons_counts_once_for_each(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)], eps[(1, 2)], eps[(2, 1)]])
+
+    failures.release_failed(conn, gid, "health check", now=NOW)
+
+    assert (_failures(conn, 1), _failures(conn, 2)) == ((1, None), (1, None))
+    assert sorted(_retry_searches(conn)) == [(series, 1), (series, 2)]
+
+
+def test_with_no_next_release_or_one_that_raises_a_retry_search_is_queued(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]])
+
+    def broken(_unit):
+        raise RuntimeError("indexer down")
+
+    failures.release_failed(conn, gid, "par failure", now=NOW, next_release=broken)
+
+    assert _retry_searches(conn) == [(series, 1)]
+
+
+def test_the_eighth_failure_gives_up_once_mails_and_grabs_nothing_in_its_place(conn, show):
+    series, eps = show
+    record_download_notification(
+        conn, email="viewer@example.invalid", title="Example Show", media_type="tv",
+        service="sonarr", tvdb_id=4242, season_number=1,
+    )  # fmt: skip
+    conn.commit()
+    asked = []
+    for n in range(state.FAILURE_CAP - 1):
+        gid = _grab(conn, series, [eps[(1, 1)]], n=n)
+        failures.release_failed(conn, gid, "par failure", now=NOW, next_release=asked.append)
+    owed = "SELECT gave_up_at FROM download_notifications"
+    assert conn.execute(owed).fetchone()[0] is None
+
+    last = _grab(conn, series, [eps[(1, 1)]], n=99)
+    gave_up = failures.release_failed(conn, last, "par failure", now=NOW, next_release=asked.append)
+
+    assert gave_up == [1]
+    assert _failures(conn) == (state.FAILURE_CAP, NOW)
+    assert len(asked) == state.FAILURE_CAP - 1
+    assert _retry_searches(conn) == []
+    assert conn.execute(owed).fetchone()[0] is not None
+
+
+def test_a_fault_of_ours_holds_without_blocklist_or_count_and_tells_once(conn, show, caplog):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]])
+    state.set_grab_state(conn, gid, "completed", NOW)
+    caplog.set_level(logging.WARNING, logger=failures.__name__)
+
+    for _ in range(2):
+        state.set_grab_state(conn, gid, "importing", NOW)
+        assert failures.hold(conn, gid, "the disk is full", now=NOW)
+
+    row = state.get_grab(conn, gid)
+    assert (row["state"], row["our_fault"], row["last_error"]) == ("held", 1, "the disk is full")
+    assert _blocklisted_guids(conn) == set()
+    assert _failures(conn) == (0, None)
+    assert len([r for r in caplog.records if "held" in r.getMessage()]) == 1
+    assert failures.held_problems(conn) == (f"{RELEASE} is held: the disk is full",)
+
+
+def test_a_job_deleted_by_hand_is_cancelled_with_no_blocklist_or_count(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]])
+
+    assert failures.job_deleted(conn, gid, now=NOW)
+
+    assert state.get_grab(conn, gid)["state"] == "cancelled"
+    assert _blocklisted_guids(conn) == set()
+    assert _failures(conn) == (0, None)
+    _grab(conn, series, [eps[(1, 1)]], n=1)  # its episode is free again
+
+
+def test_a_job_deleted_after_it_finished_is_left_as_it_is(conn, show):
+    series, eps = show
+    gid = _grab(conn, series, [eps[(1, 1)]])
+    state.set_grab_state(conn, gid, "completed", NOW)
+
+    assert not failures.job_deleted(conn, gid, now=NOW)
+    assert state.get_grab(conn, gid)["state"] == "completed"

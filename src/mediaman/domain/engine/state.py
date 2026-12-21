@@ -240,7 +240,8 @@ def set_grab_state(
     our_fault: bool | None = None,
     client_job_id: str | None = None,
 ) -> None:
-    """Move a grab along an allowed transition; leaving the active states frees its items."""
+    """Move a grab along an allowed transition; leaving the active states frees its items.
+    Reaching ``imported`` forgets the failures of each season or movie it was for."""
     _check(new_state, GRAB_STATES, "grab state")
     with own_transaction(conn):
         row = _one(conn, "SELECT state FROM engine_grabs WHERE id = ?", grab_id)
@@ -264,6 +265,9 @@ def set_grab_state(
         )
         if new_state in _FINISHED:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        if new_state == "imported":
+            for kind, title_id, season in grab_units(conn, grab_id):
+                conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season, now))
 
 
 def set_grab_source(
@@ -299,6 +303,93 @@ def fail_sending_grab(
         if moved:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
     return bool(moved)
+
+
+def fail_release(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    now: str,
+    *,
+    error: str,
+    blocklist: Iterable[Mapping[str, Any]] = (),
+) -> list[int] | None:
+    """Fail the grab for its release's fault, blocklist *blocklist* and count one failure for
+    each season (-1 for a movie) the grab was for, all in one transaction.
+
+    Each entry of *blocklist* holds ``release_title`` and may hold ``guid``, ``indexer_id``,
+    ``published_at`` and ``size_bytes``; one whose guid is listed already is skipped. A
+    replacement (origin ``upgrade``) is not counted. Returns the seasons whose count reached
+    the cap on this call; None, with nothing written, when the grab cannot fail from where it
+    is (it finished, or waits to be imported), so a second report is never counted twice.
+    """
+    with own_transaction(conn):
+        row = _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
+        if row is None or "failed" not in GRAB_TRANSITIONS[row["state"]]:
+            return None
+        conn.execute(
+            "UPDATE engine_grabs SET state = 'failed', state_since = ?, updated_at = ?,"
+            " last_error = ?, our_fault = 0 WHERE id = ?",
+            (now, now, error, grab_id),
+        )
+        units = grab_units(conn, grab_id)
+        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        for entry in blocklist:
+            guid = entry.get("guid")
+            if guid is not None and _one(
+                conn,
+                "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? LIMIT 1",
+                row["kind"],
+                guid,
+            ):
+                continue
+            conn.execute(
+                "INSERT INTO engine_blocklist (kind, title_id, release_title, guid, indexer_id,"
+                " published_at, size_bytes, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    row["kind"],
+                    row["title_id"],
+                    entry["release_title"],
+                    guid,
+                    entry.get("indexer_id"),
+                    entry.get("published_at"),
+                    entry.get("size_bytes"),
+                    error,
+                    now,
+                ),
+            )
+        if row["origin"] == "upgrade":
+            return []
+        return [
+            season
+            for kind, title_id, season in units
+            if _count_failure(conn, kind, title_id, season, now, None)
+        ]
+
+
+def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+    """Cancel a grab not yet downloaded (``sending``, ``queued`` or ``downloading``) and free its
+    items, with no blocklist entry and no failure counted; False, with nothing written, from
+    any other state."""
+    with own_transaction(conn):
+        moved = conn.execute(
+            "UPDATE engine_grabs SET state = 'cancelled', state_since = ?, updated_at = ?,"
+            " last_error = ? WHERE id = ? AND state IN ('sending', 'queued', 'downloading')",
+            (now, now, error, grab_id),
+        ).rowcount
+        if moved:
+            conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+    return bool(moved)
+
+
+def grab_units(conn: sqlite3.Connection, grab_id: int) -> list[tuple[str, int, int]]:
+    """The movie (season -1) or each season of a show a grab is for, as failures count them."""
+    rows = conn.execute(
+        "SELECT DISTINCT g.kind, g.title_id, COALESCE(e.season_number, -1) AS season"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id WHERE g.id = ? ORDER BY season",
+        (grab_id,),
+    ).fetchall()
+    return [(r["kind"], r["title_id"], r["season"]) for r in rows]
 
 
 # === Imports ===
@@ -431,20 +522,31 @@ def record_failure(
     """Count a failed search; True only on the call that reaches the cap and gives up."""
     _check(kind, _KINDS, "kind")
     with own_transaction(conn):
-        conn.execute(
-            "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
-            " last_search_at, next_search_at) VALUES (?, ?, ?, 1, ?, ?)"
-            " ON CONFLICT (kind, title_id, season_number) DO UPDATE SET"
-            " failures = failures + 1, last_search_at = excluded.last_search_at,"
-            " next_search_at = excluded.next_search_at",
-            (kind, title_id, season_number, now, next_search_at),
-        )
-        cur = conn.execute(
-            "UPDATE engine_wanted_attempts SET gave_up_at = ?"
-            " WHERE kind = ? AND title_id = ? AND season_number = ?"
-            " AND failures >= ? AND gave_up_at IS NULL",
-            (now, kind, title_id, season_number, FAILURE_CAP),
-        )
+        return _count_failure(conn, kind, title_id, season_number, now, next_search_at)
+
+
+def _count_failure(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    season_number: int,
+    now: str,
+    next_search_at: str | None,
+) -> bool:
+    conn.execute(
+        "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
+        " last_search_at, next_search_at) VALUES (?, ?, ?, 1, ?, ?)"
+        " ON CONFLICT (kind, title_id, season_number) DO UPDATE SET"
+        " failures = failures + 1, last_search_at = excluded.last_search_at,"
+        " next_search_at = excluded.next_search_at",
+        (kind, title_id, season_number, now, next_search_at),
+    )
+    cur = conn.execute(
+        "UPDATE engine_wanted_attempts SET gave_up_at = ?"
+        " WHERE kind = ? AND title_id = ? AND season_number = ?"
+        " AND failures >= ? AND gave_up_at IS NULL",
+        (now, kind, title_id, season_number, FAILURE_CAP),
+    )
     return cur.rowcount == 1
 
 
