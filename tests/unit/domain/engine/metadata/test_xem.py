@@ -111,6 +111,7 @@ NAMES = {
         "7001": ["Harbour Lights", {"The Harbour Lights": 2}, {"HL": -1}, "Harbour Lights"],
         "9": ["Other Show", {"Other Show Again": 0}],
         "junk": ["Not A Series"],
+        "\u00b2": ["Not A Number"],
     },
 }
 

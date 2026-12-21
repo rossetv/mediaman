@@ -6,9 +6,9 @@ here carries it. A failure raises a ``TmdbError`` subclass; nothing is swallowed
 empty answer, since an empty answer would read as "the series has no episodes".
 
 TMDB allows 20 appended requests on one call. A series is read as one call for the show,
-then its seasons in batches of 20 (``season/N`` appended). TMDB ignores an append on a season
-call (``episode/N/external_ids`` comes back absent), so an episode's TVDB id costs a call of
-its own: ``series`` never carries them, and ``tvdb_episode_ids`` reads them for the episodes
+then its seasons in batches of 20 (``season/N`` appended). TMDB ignores an
+``episode/N/external_ids`` append on a season call (the key comes back absent), so an
+episode's TVDB id costs a call of its own: ``series`` never carries them, and ``tvdb_episode_ids`` reads them for the episodes
 a caller names.
 """
 

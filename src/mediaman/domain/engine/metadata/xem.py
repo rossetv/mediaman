@@ -141,7 +141,9 @@ class XemClient:
             raise XemResponseError("XEM's names were not a map")
         found: dict[int, tuple[AltTitle, ...]] = {}
         for key, entries in data.items():
-            tvdb_id = _positive(int(key)) if isinstance(key, str) and key.isdigit() else None
+            # str.isdigit alone passes digits int() rejects, such as "²".
+            numeric = isinstance(key, str) and key.isascii() and key.isdigit()
+            tvdb_id = _positive(int(key)) if numeric else None
             if tvdb_id is not None and isinstance(entries, list):
                 found[tvdb_id] = _names(entries)
         return found
