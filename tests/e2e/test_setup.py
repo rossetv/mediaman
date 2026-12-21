@@ -375,6 +375,37 @@ def test_adopting_from_plex_lists_the_library_then_brings_its_titles(fresh) -> N
     _at(page, "apps")
 
 
+def test_adopting_from_a_folder_holding_none_of_the_titles_says_nothing_came_across(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    _plex_choice(page)
+    empty = app.data / states.PLEX_FILMS  # Plex's folder, with none of its files in it
+    empty.mkdir(parents=True)
+    page.fill("#plib-f-0", str(empty))
+    page.wait_for_selector("#src-plex-run:not([disabled])")
+    page.click("#src-plex-run")
+    page.wait_for_selector("#src-result .login-msg.is-wait", timeout=60000)
+
+    # Not a success: no green tick, the skipped list is open, and Continue is still there.
+    assert page.locator("#src-result .su-ok").count() == 0
+    assert page.locator("#src-result .su-res-h").inner_text() == "Nothing came across"
+    assert page.locator("#src-result details.su-skipped").get_attribute("open") is not None
+    assert str(len(library.MOVIES)) + " titles" in page.locator("#src-result summary").inner_text()
+    assert page.locator(f"{STEP} button.su-next").is_enabled()
+
+    # Back returns to the folder to put right, and a folder that holds the films then works.
+    page.click("#src-back")
+    assert page.locator("#src-result").is_hidden()
+    assert page.input_value("#plib-f-0") == str(empty)
+    for film in library.MOVIES:
+        named = empty / f"{film.title} ({film.year})" / f"{film.title}.mkv"
+        named.parent.mkdir(parents=True, exist_ok=True)
+        named.write_bytes(b"")
+    page.click("#src-plex-run")
+    page.wait_for_selector("#src-result .su-ok", timeout=60000)
+    assert _stats(page)["Films"] == str(len(library.MOVIES))
+
+
 def test_a_folder_that_is_refused_shows_the_servers_words(fresh) -> None:
     app, page = fresh
     _through_libraries(page, app)

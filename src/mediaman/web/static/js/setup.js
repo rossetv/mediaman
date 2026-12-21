@@ -1064,7 +1064,14 @@
     var missing = arr ? missingRoots(sum) : [];
     var found = (Number(sum.series) || 0) + (Number(sum.movies) || 0);
     var skipped = sum.skipped || [], skippedN = sum.skipped_total || skipped.length;
-    var html = '<h3 class="su-res-h">' + (done ? '<span class="su-ok">' + TICK + '<span>Brought in</span></span>' : 'Here’s what would come across') + '</h3>';
+    /* Finished with nothing in: not a success, so no tick; what was left out, and a way back, are offered. */
+    var none = done && found === 0;
+    var html = '<h3 class="su-res-h">' + (none ? 'Nothing came across' : done ? '<span class="su-ok">' + TICK + '<span>Brought in</span></span>' : 'Here’s what would come across') + '</h3>';
+    if (none) {
+      html += '<div class="login-msg is-wait" role="status">' + BANG + '<span>' + (skippedN
+        ? 'None of your titles could be brought in. The list below says why for each one. Go back to choose another folder, or continue and start empty.'
+        : 'There was nothing in the folders you chose to bring in. Go back to choose another folder, or continue and start empty.') + '</span></div>';
+    }
     html += '<dl class="su-stats">' + srcStat('Shows', sum.series) + srcStat('Films', sum.movies) +
       (arr ? srcStat('Episodes with files', sum.episodes_with_files) : '') + srcStat('Still wanted', sum.wanted) + '</dl>';
     if (!done) html += '<p class="su-fine">Still wanted: marked in your apps, but with no file yet.</p>';
@@ -1078,13 +1085,14 @@
     }
     if (missing.length && !done) html += '<div class="login-msg is-wait">' + CLOCK + '<span>' + esc(importWords('missing_roots', missing, true)) + '</span></div>';
     if (skippedN) {
-      html += '<details class="su-skipped"><summary>' + skippedN.toLocaleString('en-GB') + (skippedN === 1 ? ' title' : ' titles') + ' can’t come across</summary><ul>' +
+      html += '<details class="su-skipped"' + (none ? ' open' : '') + '><summary>' + skippedN.toLocaleString('en-GB') + (skippedN === 1 ? ' title' : ' titles') + ' can’t come across</summary><ul>' +
         skipped.map(function (s) { return '<li><b>' + esc(s.title) + '</b><span>' + esc(s.reason) + '</span></li>'; }).join('') +
         (skippedN > skipped.length ? '<li class="su-more">and ' + (skippedN - skipped.length).toLocaleString('en-GB') + ' more</li>' : '') + '</ul></details>';
     }
     var notes = sum.notes || [], notesMore = (sum.notes_total || notes.length) - notes.length;
     notes.forEach(function (n) { html += '<p class="su-fine">' + esc(n) + '</p>'; });
     if (notesMore > 0) html += '<p class="su-fine">and ' + notesMore.toLocaleString('en-GB') + ' more ' + (notesMore === 1 ? 'note' : 'notes') + '</p>';
+    if (none) html += '<div class="su-res-acts"><button type="button" class="su-link" id="src-back">' + (src.flow === 'plex' ? 'Back to choose another folder' : 'Back') + '</button></div>';
     if (!done) {
       var stuck = missing.length > 0 || found === 0;
       html += '<div class="su-res-acts"><button type="button" class="login-btn su-go" id="src-apply"' + (stuck ? ' disabled' : '') + '>Import</button>' +
@@ -1126,7 +1134,7 @@
         S.done.source = true;
         ['src-sonarr-key', 'src-radarr-key'].forEach(function (id) { $('#' + id).value = ''; });
         head('source');
-        srcSay('Brought in');
+        srcSay((Number(src.summary.series) || 0) + (Number(src.summary.movies) || 0) ? 'Brought in' : 'Nothing came across');
       } else srcSay('Here is what would come across');
       srcRender();
       if (cur === stepEl('source')) $('#src-result').focus({ preventScroll: true });
@@ -1310,6 +1318,16 @@
   function srcRedo() {
     if ($('#src-redo').hasAttribute('data-again')) srcCancel(srcCheck);
     else srcCancel(function () { $('#src-check').focus(); });
+  }
+
+  /* From a result that brought nothing: the form is back, as it was left, to try another folder. */
+  function srcBack() {
+    src.done = false;
+    srcForget();
+    srcFailClear();
+    srcRender();
+    var first = $(src.flow === 'plex' ? '#plib-f-0' : '#src-sonarr-url');
+    if (first) first.focus({ preventScroll: true });
   }
 
   function srcRetry() {
@@ -1748,6 +1766,7 @@
       else if (t.id === 'src-plex-run') srcPlexRun();
       else if (t.id === 'src-apply') srcApply();
       else if (t.id === 'src-redo') srcRedo();
+      else if (t.id === 'src-back') srcBack();
       else if (t.id === 'src-cancel') srcCancel();
       else if (t.id === 'src-retry') srcRetry();
       else if (t.matches('.su-check-btn')) check(t.closest('.su-check').getAttribute('data-svc'));
