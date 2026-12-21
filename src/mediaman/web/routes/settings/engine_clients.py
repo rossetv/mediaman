@@ -100,6 +100,47 @@ def _bad(message: str) -> JSONResponse:
     return respond_err("invalid", status=422, message=message)
 
 
+def _history_refusal(url: str, username: str | None, password: str | None) -> JSONResponse | None:
+    """A refusal when NZBGet at *url* keeps no history; None when it keeps some, or cannot
+    be asked (the client test says why)."""
+    from mediaman.domain.engine.clients.base import DownloadClientError
+    from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+
+    try:
+        days = NzbgetClient(NzbgetConfig(url, username or "", password or "")).keep_history_days()
+    except DownloadClientError:
+        return None
+    if days == 0:
+        return _bad(
+            "NZBGet keeps no history (KeepHistory is 0), so the engine could not see finished"
+            " downloads. Set KeepHistory above 0 in NZBGet, or save this client disabled."
+        )
+    return None
+
+
+def _history_refusal_for(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    client_id: int,
+    changes: dict[str, Any],
+    password: str | None,
+) -> JSONResponse | None:
+    """``_history_refusal`` for a stored client with *changes* applied."""
+    from mediaman.domain.engine import config_store
+
+    try:
+        row = config_store.get_client(conn, secret_key, client_id, with_secret=True)
+    except KEY_UNREADABLE:
+        row = None
+    if row is None:
+        return None
+    return _history_refusal(
+        changes.get("url", row["url"]),
+        changes.get("username", row["username"]),
+        password if password is not None else row["password"],
+    )
+
+
 def _without_nulls(fields: dict[str, Any]) -> str | None:
     """The first field sent as null; a client has no field that can be cleared that way."""
     return next((k for k, v in fields.items() if v is None), None)
@@ -136,6 +177,10 @@ def add_client(
     if (null := _without_nulls(fields)) is not None:
         return _bad(f"{null} cannot be empty")
     secret_key = request.app.state.config.secret_key
+    if fields.get("enabled", True):
+        refused = _history_refusal(fields["url"], fields.get("username"), password)
+        if refused is not None:
+            return refused
     client_id = config_store.add_client(
         conn,
         secret_key,
@@ -176,6 +221,11 @@ def update_client(
         refused = reauth_refusal(conn, session_token, admin)
     if refused is not None:
         return refused
+    touched = bool({"enabled", "url", "username"} & fields.keys()) or password is not None
+    if touched and fields.get("enabled", current["enabled"]):
+        refused = _history_refusal_for(conn, secret_key, client_id, fields, password)
+        if refused is not None:
+            return refused
     try:
         config_store.update_client(conn, secret_key, client_id, password=password, **fields)
     except KeyError:

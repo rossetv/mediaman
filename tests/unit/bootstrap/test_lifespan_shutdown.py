@@ -1,4 +1,4 @@
-"""The lifespan stops the Watch stream reaper before it closes the database."""
+"""The lifespan stops the Watch stream reaper, then the engine, before it closes the database."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import os
 import signal
 import sqlite3
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +17,7 @@ from mediaman import app as app_factory
 from mediaman.web.routes import tv
 
 
-def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch):
+def test_the_engine_stops_after_the_stream_reaper_and_before_the_database_is_closed(monkeypatch):
     order: list[str] = []
     config = SimpleNamespace(port=8282, secret_key="k")
     monkeypatch.setattr(app_factory, "load_config", lambda: config)
@@ -32,6 +33,11 @@ def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch)
         app_factory, "_start_watch_streams", lambda key: lambda: order.append("reaper stopped")
     )
     monkeypatch.setattr(app_factory, "_shutdown", lambda app, started: order.append("db closed"))
+    monkeypatch.setattr(
+        app_factory,
+        "start_engine",
+        lambda app, cfg: order.append("engine started") or (lambda: order.append("engine stopped")),
+    )
 
     async def run() -> None:
         async with app_factory.lifespan(FastAPI()):
@@ -39,7 +45,7 @@ def test_the_stream_reaper_is_stopped_before_the_database_is_closed(monkeypatch)
 
     asyncio.run(run())
 
-    assert order == ["serving", "reaper stopped", "db closed"]
+    assert order == ["engine started", "serving", "reaper stopped", "engine stopped", "db closed"]
 
 
 def test_startup_caps_the_threads_sync_routes_may_use_at_once(monkeypatch):
@@ -299,7 +305,7 @@ def test_an_mcp_stop_that_hangs_does_not_hold_the_shutdown(monkeypatch):
             await asyncio.sleep(3600)
 
     _boot(monkeypatch, order, Stack())
-    monkeypatch.setattr(app_factory, "_MCP_STOP_SECONDS", 0.05)
+    monkeypatch.setattr(app_factory, "_PARTS_STOP_SECONDS", 0.05)
 
     async def run() -> None:
         async with app_factory.lifespan(FastAPI()):
@@ -308,3 +314,121 @@ def test_an_mcp_stop_that_hangs_does_not_hold_the_shutdown(monkeypatch):
     asyncio.run(run())
 
     assert order == ["reaper stopped", "db closed"]
+
+
+def test_a_startup_step_that_fails_after_the_engine_started_still_stops_the_engine(monkeypatch):
+    order: list[str] = []
+    _boot(monkeypatch, order, None)
+    monkeypatch.setattr(
+        app_factory,
+        "start_engine",
+        lambda app, cfg: lambda: order.append("engine stopped"),
+    )
+
+    async def no_mcp(app):
+        raise RuntimeError("mcp cannot start")
+
+    monkeypatch.setattr(app_factory, "start_mcp", no_mcp)
+
+    async def run() -> None:
+        async with app_factory.lifespan(FastAPI()):
+            pass
+
+    with pytest.raises(RuntimeError, match="mcp cannot start"):
+        asyncio.run(run())
+
+    assert order == ["reaper stopped", "engine stopped", "db closed"]
+
+
+def _slow_shutdown(monkeypatch, *, engine_s: float, mcp_s: float, deadline: float):
+    """A lifespan whose engine stop and MCP close each take as long as given (a hang is
+    longer than the deadline); returns how long its shutdown took and what ran in what order."""
+    order: list[str] = []
+    _boot(monkeypatch, order, None)
+    release = threading.Event()
+
+    def stop_engine() -> None:
+        order.append("engine stopping")
+        release.wait(engine_s)
+        order.append("engine stopped")
+
+    class Stack:
+        async def aclose(self):
+            order.append("mcp closing")
+            await asyncio.sleep(mcp_s)
+            order.append("mcp closed")
+
+    async def start(app):
+        return Stack()
+
+    monkeypatch.setattr(app_factory, "start_engine", lambda app, cfg: stop_engine)
+    monkeypatch.setattr(app_factory, "start_mcp", start)
+    monkeypatch.setattr(app_factory, "_PARTS_STOP_SECONDS", deadline)
+    took: list[float] = []
+
+    async def run() -> None:
+        async with app_factory.lifespan(FastAPI()):
+            began = time.monotonic()
+        took.append(time.monotonic() - began)
+
+    try:
+        asyncio.run(run())
+    finally:
+        release.set()
+    return took[0], order
+
+
+def test_the_engine_and_mcp_stop_together_so_two_slow_stops_cost_the_time_of_one(monkeypatch):
+    took, order = _slow_shutdown(monkeypatch, engine_s=0.3, mcp_s=0.3, deadline=2.0)
+
+    assert took < 0.55  # one after the other would take 0.6
+    assert order[0] == "reaper stopped" and order[-1] == "db closed"
+    assert {"engine stopped", "mcp closed"} <= set(order)
+
+
+def test_stops_that_hang_are_given_up_at_one_shared_deadline_and_the_database_is_still_closed(
+    monkeypatch,
+):
+    took, order = _slow_shutdown(monkeypatch, engine_s=30, mcp_s=3600, deadline=0.3)
+
+    assert took < 0.55  # not the deadline once for each
+    assert order[0] == "reaper stopped" and order[-1] == "db closed"
+    assert "engine stopped" not in order and "mcp closed" not in order
+
+
+def test_an_engine_stop_that_fails_does_not_skip_the_mcp_close_or_the_database(monkeypatch):
+    order: list[str] = []
+    _boot(monkeypatch, order, None)
+
+    def stop_engine() -> None:
+        raise RuntimeError("engine failed to stop")
+
+    class Stack:
+        async def aclose(self):
+            order.append("mcp closed")
+
+    async def start(app):
+        return Stack()
+
+    monkeypatch.setattr(app_factory, "start_engine", lambda app, cfg: stop_engine)
+    monkeypatch.setattr(app_factory, "start_mcp", start)
+
+    async def run() -> None:
+        async with app_factory.lifespan(FastAPI()):
+            pass
+
+    asyncio.run(run())
+
+    assert order == ["reaper stopped", "mcp closed", "db closed"]
+
+
+def test_the_waits_of_a_shutdown_add_up_to_well_inside_the_ten_seconds_docker_allows():
+    from mediaman import main
+
+    waits = (
+        main._GRACEFUL_SHUTDOWN_SECONDS  # uvicorn lets open responses finish
+        + app_factory._REAPER_STOP_SECONDS
+        + app_factory._PARTS_STOP_SECONDS  # the engine and MCP stops share this
+    )
+
+    assert waits <= 8

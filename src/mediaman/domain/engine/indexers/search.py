@@ -13,10 +13,11 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
     NewznabItem,
@@ -205,8 +206,9 @@ def search_many(
     calls_cap = _calls
     # Once one call has waited its turn, every call after it is sent late.
     late = False
-    # A thread per call, so a call submitted is a call sent.
-    pool = ThreadPoolExecutor(min(len(calls), MAX_CALLS) or 1, thread_name_prefix="indexer-search")
+    # A thread per call, so a call submitted is a call sent; daemons, so a call still waiting
+    # on an indexer never holds the process at exit.
+    pool = DaemonPool(min(len(calls), MAX_CALLS) or 1, "indexer-search")
     try:
         for n, (request, slot) in enumerate(calls):
             reason = _skip_reason(slot)

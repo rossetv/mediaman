@@ -483,8 +483,7 @@ def _series(
                 )
             )
         # Plex has a file for these; wanting them would fetch what the library already holds.
-        for episode_id in aside - taken:
-            conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (episode_id,))
+        store.set_episodes_monitored(conn, aside - taken, False)
     if unattached or dropped:
         partial.append(_left_out(info.title, unattached + dropped))
     return Adopted(info.title, "series", attached)

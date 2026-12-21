@@ -13,6 +13,7 @@ The bootstrap helpers themselves live under mediaman.bootstrap:
 - mediaman.platform.crypto.canary — AES canary + legacy-ciphertext sweep.
 - mediaman.bootstrap.scan_jobs — scheduler start/stop.
 - mediaman.bootstrap.data_dir — data-dir writability probe.
+- mediaman.bootstrap.engine — the download engine, when its gate is not off.
 - mediaman.bootstrap.tls — the OpenSSL version outbound TLS runs on.
 """
 
@@ -29,7 +30,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from types import FrameType
 from typing import Any, NamedTuple
@@ -49,6 +50,7 @@ from starlette.types import Scope
 
 from mediaman.bootstrap.data_dir import DataDirNotWritableError
 from mediaman.bootstrap.db import bootstrap_db
+from mediaman.bootstrap.engine import STOP_SECONDS, start_engine
 from mediaman.bootstrap.scan_jobs import bootstrap_scheduling, shutdown_scheduling
 from mediaman.bootstrap.tls import log_openssl_version
 from mediaman.config import ConfigError, load_config
@@ -70,7 +72,10 @@ logger = logging.getLogger(__name__)
 # How often idle Watch streams are looked for; a stream is stopped after three idle minutes.
 _STREAM_REAP_INTERVAL_SECONDS = 30.0
 _CAST_SAVE_BUDGET_SECONDS = 2.0
-_MCP_STOP_SECONDS = 5.0
+_REAPER_STOP_SECONDS = 2.0
+# One deadline for the engine and MCP stops together. With uvicorn's drain and the reaper's
+# stop before it, the whole shutdown stays inside 8 s of the 10 s Docker allows.
+_PARTS_STOP_SECONDS = STOP_SECONDS
 SYNC_REQUEST_THREADS = 40
 
 _STATIC_DIR = Path(__file__).parent / "web" / "static"
@@ -508,9 +513,42 @@ def _start_stream_reaper(reap: Callable[[], int], interval: float) -> Callable[[
     def shutdown() -> None:
         stop.set()
         # A round may be waiting on Plex; the thread is a daemon, so do not wait long.
-        thread.join(timeout=5)
+        thread.join(timeout=_REAPER_STOP_SECONDS)
 
     return shutdown
+
+
+def _no_stop() -> None:
+    return None
+
+
+async def _stop_parts(stop_engine: Callable[[], None], mcp_stack: AsyncExitStack | None) -> None:
+    """Stop the engine and close MCP at the same time, both within one deadline.
+
+    The engine stop blocks, so it runs on a daemon thread of its own; a stop still running at
+    the deadline is left to end with the process.
+    """
+    done = threading.Event()
+
+    def stop() -> None:
+        try:
+            stop_engine()
+        # rationale: a failing engine stop must not skip the rest of the shutdown.
+        except Exception:
+            logger.exception("the engine failed to stop")
+        finally:
+            done.set()
+
+    ends = time.monotonic() + _PARTS_STOP_SECONDS
+    threading.Thread(target=stop, name="engine-shutdown", daemon=True).start()
+    if mcp_stack is not None:
+        try:
+            with anyio.move_on_after(_PARTS_STOP_SECONDS):
+                await mcp_stack.aclose()
+        except Exception:  # rationale: a failing MCP stop must not skip the rest of the shutdown
+            logger.exception("MCP session manager failed to stop")
+    # A thread of its own for the wait too, so the loop stays free to run MCP's last tasks.
+    await anyio.to_thread.run_sync(done.wait, max(0.0, ends - time.monotonic()))
 
 
 def _shutdown(app: FastAPI, scheduler_started: bool) -> None:
@@ -546,9 +584,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
        the web UI down.
     5. Startup reconciliation — best-effort sweeps of crash-stranded
        state, after the scheduler is up.
-    6. Watch streams — the stream manager and its reaper. At shutdown the
+    6. Engine — started on its own thread only when ``MEDIAMAN_ENGINE`` is
+       shadow or on; at shutdown it is stopped after the reaper, within a few seconds.
+    7. Watch streams — the stream manager and its reaper. At shutdown the
        places of what plays on TVs are saved first, then the reaper is stopped.
-    7. MCP — its session manager runs last and stops after the reaper has saved TV
+    8. MCP — its session manager runs last and stops after the reaper has saved TV
        places, within a few seconds; if it cannot start, only ``/mcp`` is off.
 
     Fatal startup errors are converted into a single clean log line
@@ -597,22 +637,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     _run_startup_reconciliation(app)
 
-    stop_stream_reaper = _start_watch_streams(config.secret_key)
+    stop_engine = start_engine(app, config)
 
-    mcp_stack = await start_mcp(app)
-
-    logger.info("Mediaman started on port %s", config.port)
-    yield
-
-    # The reaper saves TV places, so it stops first; the MCP stop is bounded so it cannot hold
-    # the rest of the shutdown.
-    stop_stream_reaper()
+    stop_stream_reaper: Callable[[], None] = _no_stop
+    mcp_stack = None
     try:
-        with anyio.move_on_after(_MCP_STOP_SECONDS):
-            await mcp_stack.aclose()
-    except Exception:  # rationale: a failing MCP stop must not skip the rest of the shutdown
-        logger.exception("MCP session manager failed to stop")
-    _shutdown(app, scheduler_started)
+        stop_stream_reaper = _start_watch_streams(config.secret_key)
+
+        mcp_stack = await start_mcp(app)
+
+        logger.info("Mediaman started on port %s", config.port)
+        yield
+    finally:
+        # The reaper saves TV places, so it stops first; the engine and MCP then stop together
+        # within one deadline, so neither can hold the rest of the shutdown. A startup step that failed ends here too,
+        # so the engine it started never runs on.
+        try:
+            stop_stream_reaper()
+        # rationale: a failing reaper stop must not skip the engine's or the database's.
+        except Exception:
+            logger.exception("the Watch stream reaper failed to stop")
+        await _stop_parts(stop_engine, mcp_stack)
+        _shutdown(app, scheduler_started)
 
 
 def _register_routers(app: FastAPI) -> None:

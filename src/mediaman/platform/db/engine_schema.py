@@ -22,7 +22,7 @@ import sqlite3
 
 # Raise whenever ENGINE_SCHEMA changes, record the new hash in ENGINE_SCHEMA_HASHES, and
 # write a migration step if an engine may already be switched on or configured.
-ENGINE_SCHEMA_VERSION = 5
+ENGINE_SCHEMA_VERSION = 6
 # The ENGINE_SCHEMA hash (see engine_schema_hash) each version was released with.
 ENGINE_SCHEMA_HASHES = {
     1: "bc396bebb1cfbf885b00af6aa91c41502aae5eb35423578ec10c3170d4325901",
@@ -30,6 +30,7 @@ ENGINE_SCHEMA_HASHES = {
     3: "1f0249470b3d16a6236c8aca80a7ff5ea2482550f6b5ce9766edd68b0058ca1d",
     4: "0eb3b5d337bd918757184c266716b835f85208ca44d53e4d04974f2766132f0b",
     5: "e094ff63fff260e4ae28885f14b6fb1d494edf1574c21e6d8c64c69cebc252bd",
+    6: "1035d04b88ece0934dba30f92d862f61036b6b7146e51942c6940bd6e9e42d3b",
 }
 # Every table the owner fills through settings, as opposed to engine state (titles,
 # grabs, jobs, scans, blocklist, files). A row in any of them is owner data that a
@@ -143,7 +144,10 @@ CREATE TABLE IF NOT EXISTS engine_series (
     monitor_new TEXT NOT NULL DEFAULT 'all' CHECK (monitor_new IN ('all', 'future', 'none')),
     added_at TEXT NOT NULL,
     added_by INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
-    last_refreshed_at TEXT
+    last_refreshed_at TEXT,
+    -- Set when the owner evicted the whole show, so the seasons the source adds later are
+    -- evicted as they appear; cleared when the whole show is wanted again.
+    evicted_whole INTEGER NOT NULL DEFAULT 0 CHECK (evicted_whole IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_engine_series_tvdb_id ON engine_series(tvdb_id);
 CREATE INDEX IF NOT EXISTS idx_engine_series_profile_id ON engine_series(profile_id);
@@ -242,6 +246,7 @@ CREATE INDEX IF NOT EXISTS idx_engine_episodes_tmdb_episode_id
 CREATE INDEX IF NOT EXISTS idx_engine_episodes_tvdb_episode_id
     ON engine_episodes(tvdb_episode_id);
 CREATE INDEX IF NOT EXISTS idx_engine_episodes_file_id ON engine_episodes(file_id);
+CREATE INDEX IF NOT EXISTS idx_engine_episodes_air_date ON engine_episodes(air_date_utc);
 
 -- A movie the engine tracks; file_id is its current file.
 CREATE TABLE IF NOT EXISTS engine_movies (
@@ -265,7 +270,10 @@ CREATE TABLE IF NOT EXISTS engine_movies (
     file_id INTEGER REFERENCES engine_movie_files(id) ON DELETE SET NULL,
     added_at TEXT NOT NULL,
     added_by INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
-    last_refreshed_at TEXT
+    last_refreshed_at TEXT,
+    -- The film's home or digital release date as the source gives it (an ISO date); NULL
+    -- when unknown.
+    release_date TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_movies_file_id ON engine_movies(file_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movies_profile_id ON engine_movies(profile_id);
@@ -577,6 +585,32 @@ CREATE TABLE IF NOT EXISTS engine_shadow_decisions (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_shadow_decisions_decided_at
     ON engine_shadow_decisions(decided_at);
+
+-- What happened to each download, one row per change worth showing, written in the
+-- transaction of the change. id is the sequence number readers resume from: AUTOINCREMENT
+-- never reuses one, even after old rows are pruned. A row stands alone (no foreign keys):
+-- the title's outside id and name are copied in, so it outlives the title and the grab.
+CREATE TABLE IF NOT EXISTS engine_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    -- The grab's tracking id; for a title that gave up with no grab, a name of the search.
+    ref TEXT NOT NULL,
+    grab_id INTEGER,
+    title_kind TEXT NOT NULL CHECK (title_kind IN ('movie', 'tv')),
+    tmdb_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    -- A JSON list of [season, episode] pairs; empty for a movie.
+    episodes TEXT NOT NULL DEFAULT '[]',
+    release_name TEXT NOT NULL DEFAULT '',
+    quality TEXT NOT NULL DEFAULT '',
+    replaced INTEGER NOT NULL DEFAULT 0 CHECK (replaced IN (0, 1)),
+    retrying INTEGER NOT NULL DEFAULT 0 CHECK (retrying IN (0, 1)),
+    reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_engine_events_at ON engine_events(at);
+CREATE INDEX IF NOT EXISTS idx_engine_events_title ON engine_events(title_kind, tmdb_id, id);
+CREATE INDEX IF NOT EXISTS idx_engine_events_grab_id ON engine_events(grab_id);
 """
 
 
@@ -610,6 +644,40 @@ _MIGRATIONS: dict[int, tuple[str, ...]] = {
         )""",
         "CREATE INDEX IF NOT EXISTS idx_engine_shadow_decisions_decided_at"
         " ON engine_shadow_decisions(decided_at)",
+    ),
+    # 5 -> 6: the events table, which is new and so holds nothing to carry over; a movie's
+    # release date, empty until a refresh fills it; an index for calendar reads; and the
+    # whole-show eviction flag, worked out for the shows already evicted.
+    5: (
+        """CREATE TABLE IF NOT EXISTS engine_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            ref TEXT NOT NULL,
+            grab_id INTEGER,
+            title_kind TEXT NOT NULL CHECK (title_kind IN ('movie', 'tv')),
+            tmdb_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            episodes TEXT NOT NULL DEFAULT '[]',
+            release_name TEXT NOT NULL DEFAULT '',
+            quality TEXT NOT NULL DEFAULT '',
+            replaced INTEGER NOT NULL DEFAULT 0 CHECK (replaced IN (0, 1)),
+            retrying INTEGER NOT NULL DEFAULT 0 CHECK (retrying IN (0, 1)),
+            reason TEXT NOT NULL DEFAULT ''
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_engine_events_at ON engine_events(at)",
+        "CREATE INDEX IF NOT EXISTS idx_engine_events_title"
+        " ON engine_events(title_kind, tmdb_id, id)",
+        "CREATE INDEX IF NOT EXISTS idx_engine_events_grab_id ON engine_events(grab_id)",
+        "ALTER TABLE engine_movies ADD COLUMN release_date TEXT",
+        "ALTER TABLE engine_series ADD COLUMN evicted_whole INTEGER NOT NULL DEFAULT 0"
+        " CHECK (evicted_whole IN (0, 1))",
+        # What the old inference counted as a whole-show eviction: no new seasons followed
+        # and a season still evicted.
+        "UPDATE engine_series SET evicted_whole = 1 WHERE monitor_new = 'none' AND EXISTS ("
+        "SELECT 1 FROM engine_seasons n WHERE n.series_id = engine_series.id"
+        " AND n.evicted_at IS NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_engine_episodes_air_date ON engine_episodes(air_date_utc)",
     ),
 }
 

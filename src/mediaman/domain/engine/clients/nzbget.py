@@ -232,7 +232,7 @@ class NzbgetClient:
             total = _int64(g.get("FileSizeHi"), g.get("FileSizeLo"))
             remaining = _int64(g.get("RemainingSizeHi"), g.get("RemainingSizeLo"))
             paused = _int64(g.get("PausedSizeHi"), g.get("PausedSizeLo"))
-            if globally_paused or (remaining == paused and remaining != 0):
+            if remaining == paused and remaining != 0:
                 job_status = JobStatus.PAUSED
             else:
                 remaining -= paused
@@ -248,6 +248,7 @@ class NzbgetClient:
                     total_bytes=total,
                     remaining_bytes=remaining,
                     in_history=False,
+                    client_paused=globally_paused,
                 )
             )
         return jobs
@@ -319,6 +320,15 @@ class NzbgetClient:
         files and a group's file cleanup follows its own setting, so files on disk are the
         caller's to remove."""
         command = "HistoryFinalDelete" if job.in_history else "GroupFinalDelete"
+        if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
+            raise DownloadNoMatchError(f"NZBGet did not run {command}")
+
+    def resume(self, job: DownloadJob) -> None:
+        self._edit_group(job, "GroupResume")
+
+    def _edit_group(self, job: DownloadJob, command: str) -> None:
+        if job.in_history:
+            raise DownloadClientError(f"NZBGet cannot {command} a job already in its history")
         if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")
 

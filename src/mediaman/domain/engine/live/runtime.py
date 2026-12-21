@@ -1,0 +1,403 @@
+"""The running engine: its parts built from the saved settings, started in order, stopped in time.
+
+What is built depends on the mode. In ``shadow`` the engine searches, reads RSS, refreshes
+metadata and records what it would take, and nothing else: no grabber, download watcher,
+importer or Plex scanner is built, the searches get a grabber that refuses every grab, no
+given-up mail is closed and no root folder is marked. In ``on`` everything is built, with one
+watcher made before anything can be sent, and a client whose ``KeepHistory`` reads 0 stops the
+start (finished downloads would vanish before they could be imported).
+
+``Runtime.start`` reaches the network (the client's ``KeepHistory``), so it runs on a thread of
+its own. ``Runtime.stop`` tells every part to stop at once and waits for them all against one
+deadline; some parts wait on their threads without a limit, so each stop runs on a daemon
+thread of its own. A stop asked for while the start is still going leaves the start to start
+nothing more. Every engine thread is a daemon, so a part still busy at the deadline ends with
+the process, and what it left half done is taken up again at the next start.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import cast
+
+from mediaman.domain.engine import given_up_mail
+from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.engine.clients.base import DownloadClient, DownloadClientError
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.daemon_pool import DaemonPool
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.gate import EngineMode, engine_mode
+from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.importing.plex_scan import PlexScanner
+from mediaman.domain.engine.importing.run import Importer, mark_root
+from mediaman.domain.engine.importing.select import GrabMatch
+from mediaman.domain.engine.importing.watcher import Watcher
+from mediaman.domain.engine.importing.workers import ImportWorkers
+from mediaman.domain.engine.indexers.search import IndexerSlot
+from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import events, ticker
+from mediaman.domain.engine.live.config import DbStatusStore, build_download_setup, build_slots
+from mediaman.domain.engine.metadata.anime_lists import AnimeLists
+from mediaman.domain.engine.metadata.refresh import RefreshSources, run_due_refreshes
+from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
+from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
+from mediaman.domain.engine.metadata.xem import XemClient
+from mediaman.domain.engine.restart import reconcile
+from mediaman.domain.engine.search.rss import RssLoop
+from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.domain.library.metadata.build import build_plex_from_db
+from mediaman.platform.db import get_db
+from mediaman.shared.settings_reader import get_string_setting
+from mediaman.shared.time import now_utc
+
+logger = logging.getLogger(__name__)
+
+#: Titles one metadata pass refreshes at most; on a first run every title is due.
+REFRESHES_PER_TICK = 10
+SEARCH_EVERY_S = 60.0
+QUEUE_EVERY_S = 300.0
+REFRESH_EVERY_S = 300.0
+SETTINGS_EVERY_S = 300.0
+PRUNE_EVERY_S = 3600.0
+#: The anime list fetches itself only when a week old, so a daily ask is enough.
+ANIME_LIST_EVERY_S = 86400.0
+
+
+@dataclass(frozen=True)
+class RuntimeParts:
+    """What a running engine is made of, for the facade that serves it.
+
+    In ``shadow`` *grabber*, *watcher* and *workers* are None, *client_for* gives None (the
+    download client is never touched) and *mapper* maps nothing. *slots* is the dict the
+    settings reload brings up to date in place.
+    """
+
+    mode: EngineMode
+    connect: Callable[[], sqlite3.Connection]
+    runner: SearchRunner
+    grabber: Grabber | None
+    watcher: Watcher | None
+    workers: ImportWorkers | None
+    client_for: Callable[[], DownloadClient | None]
+    mapper: PathMapper
+    slots: dict[int, IndexerSlot]
+
+
+class _Stopped(Exception):
+    """A stop came while the start was still going."""
+
+
+class _NoGrabs:
+    """Stands in for the grabber where nothing may be sent: every grab is refused as the
+    engine being unavailable, which blames no indexer and no release."""
+
+    def __init__(self, why: str) -> None:
+        self._why = why
+
+    def grab(self, *_args: object, **_kwargs: object) -> str:
+        raise EngineUnavailable(self._why)
+
+
+def _history_kept(client: DownloadClient) -> bool:
+    """False only when the client says it keeps no history; a client that cannot be read now
+    is let through, since the watcher reads the setting again where it matters."""
+    try:
+        return client.keep_history_days() != 0
+    except DownloadClientError as exc:
+        logger.warning("the download client's KeepHistory could not be read at start: %s", exc)
+        return True
+
+
+class Runtime:
+    """One engine run: ``start`` once, ``stop`` once."""
+
+    def __init__(
+        self,
+        secret_key: str,
+        data_dir: str,
+        *,
+        connect: Callable[[], sqlite3.Connection] = get_db,
+        clock: Callable[[], datetime] = now_utc,
+    ) -> None:
+        self._secret_key = secret_key
+        self._data_dir = data_dir
+        self._connect = connect
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._stopping = False
+        #: How to stop each part started so far.
+        self._stops: list[Callable[[], object]] = []
+        self._retries: DaemonPool | None = None
+        self.runner: SearchRunner | None = None
+        self.rss: RssLoop | None = None
+        self.ticker = ticker.Ticker()
+        self.parts: RuntimeParts | None = None
+        #: The metadata clients, one set for the run: the refresh job and the facade share it.
+        self.sources = RefreshSources(
+            tmdb=None, tvmaze=TvmazeClient(), xem=XemClient(), anime=AnimeLists(data_dir)
+        )
+
+    @property
+    def stopping(self) -> bool:
+        return self._stopping
+
+    # --- start ---------------------------------------------------------------
+
+    def start(self) -> RuntimeParts | None:
+        """Build and start the engine for the gate's mode; its parts, or None when it did
+        not start (the reason is logged and mediaman runs on without it)."""
+        try:
+            parts = self._start(engine_mode())
+        except _Stopped:
+            parts = None
+        except Exception:
+            logger.exception("the engine could not start; mediaman runs on without it")
+            parts = None
+        with self._lock:
+            if parts is not None and not self._stopping:
+                self.parts = parts
+                return parts
+            stops, self._stops = self._stops, []
+        _stop_all(stops, None)
+        return None
+
+    def _start(self, mode: EngineMode) -> RuntimeParts | None:
+        if mode == "off":
+            return None
+        conn = self._connect()
+        reconcile(conn, now=self._clock().isoformat())
+        self.sources.tmdb = self._tmdb(conn)
+        slots = build_slots(conn, self._secret_key)
+        status = IndexerStatusService(DbStatusStore(self._connect), clock=self._clock)
+        setup = build_download_setup(conn, self._secret_key) if mode == "on" else None
+        if setup is not None and not _history_kept(setup.client):
+            logger.error(
+                "the engine is not started: the download client keeps no history"
+                " (NZBGet KeepHistory is 0), so finished downloads would vanish before"
+                " they could be imported. Set KeepHistory above 0 and restart mediaman."
+            )
+            return None
+        self._check_stop()
+
+        grabber: Grabber | None = None
+        watcher: Watcher | None = None
+        workers: ImportWorkers | None = None
+        mapper = PathMapper([])
+        if setup is not None:
+            client, mapper = setup.client, setup.mapper
+
+            def client_for() -> DownloadClient | None:
+                return client
+
+            scanner = PlexScanner(self._connect, lambda c: build_plex_from_db(c, self._secret_key))
+            importer = Importer(
+                self._connect,
+                request_scan=scanner.request,
+                runtime_for=_runtime_for,
+                next_release=self._retry_soon,
+            )
+            workers = ImportWorkers(importer)
+            watcher = Watcher(
+                self._connect,
+                client_for,
+                mapper,
+                workers.hand_over,
+                tidy=importer.sweep_leftovers,
+                next_release=self._retry_soon,
+            )
+            grabber = Grabber(
+                client,
+                slots,
+                status,
+                connect=self._connect,
+                clock=self._clock,
+                client_id=setup.client_id,
+                on_sent=watcher.wake,
+            )
+            resumed = workers.resume_all()
+            watcher.adopt(resumed)
+            self._launch(workers.start, workers.stop)
+            self._launch(watcher.start, watcher.stop)
+            self._launch(scanner.start, scanner.stop)
+            self._launch(grabber.start, lambda: grabber.stop(timeout=2))
+            given_up_mail.send_owed(conn)
+            for root in store.list_root_folders(conn):
+                mark_root(root["path"])
+        else:
+            if mode == "on":
+                logger.warning(
+                    "no download client is turned on: the engine searches but grabs nothing"
+                )
+
+            def client_for() -> DownloadClient | None:
+                return None
+
+        why = "the engine sends nothing in shadow" if mode == "shadow" else "no download client"
+        sender = grabber if grabber is not None else cast(Grabber, _NoGrabs(why))
+        runner = self.runner = SearchRunner(
+            list(slots.values()), status, sender, connect=self._connect, clock=self._clock
+        )
+        self._launch(runner.start, runner.stop)
+        self._launch(lambda: None, self._stop_retries)
+        rss = self.rss = RssLoop(slots, status, sender, connect=self._connect, clock=self._clock)
+        self._launch(rss.start, lambda: rss.stop(timeout=2))
+        self._register_jobs(runner, slots)
+        self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
+        return RuntimeParts(
+            mode=mode,
+            connect=self._connect,
+            runner=runner,
+            grabber=grabber,
+            watcher=watcher,
+            workers=workers,
+            client_for=client_for,
+            mapper=mapper,
+            slots=slots,
+        )
+
+    def _check_stop(self) -> None:
+        with self._lock:
+            if self._stopping:
+                raise _Stopped
+
+    def _launch(self, start: Callable[[], object], stop: Callable[[], object]) -> None:
+        """Start one part, unless a stop came, and keep how to stop it."""
+        self._check_stop()
+        start()
+        with self._lock:
+            self._stops.append(stop)
+
+    # --- periodic work -------------------------------------------------------
+
+    def _register_jobs(self, runner: SearchRunner, slots: dict[int, IndexerSlot]) -> None:
+        tk = self.ticker
+        sources = self.sources
+
+        def keep_going() -> bool:
+            return not tk.stopping
+
+        def queue() -> None:
+            ticker.queue_due(self._connect(), self._clock())
+
+        def search() -> None:
+            ticker.search_tick(self._connect(), runner, self._clock(), keep_going=keep_going)
+
+        def refresh() -> None:
+            conn = self._connect()
+            if sources.tmdb is None:
+                sources.tmdb = self._tmdb(conn)
+            run_due_refreshes(
+                conn, self._clock(), REFRESHES_PER_TICK, sources, should_stop=lambda: tk.stopping
+            )
+
+        def anime_list() -> None:
+            if sources.anime is not None and _has_anime(self._connect()):
+                sources.anime.refresh()
+
+        def prune() -> None:
+            events.prune(self._connect(), self._clock())
+
+        def settings() -> None:
+            build_slots(self._connect(), self._secret_key, slots)
+            runner.set_indexers(list(slots.values()))
+
+        # Queueing runs before the search tick: jobs run in the order they are registered.
+        tk.register("queue-searches", QUEUE_EVERY_S, queue)
+        tk.register("search", SEARCH_EVERY_S, search)
+        tk.register("refresh", REFRESH_EVERY_S, refresh)
+        tk.register("anime-list", ANIME_LIST_EVERY_S, anime_list)
+        tk.register("prune-events", PRUNE_EVERY_S, prune)
+        tk.register("settings", SETTINGS_EVERY_S, settings)
+
+    def _tmdb(self, conn: sqlite3.Connection) -> TmdbMetadataClient | None:
+        token = get_string_setting(
+            conn, "tmdb_read_token", secret_key=self._secret_key, default=""
+        ).strip()
+        return TmdbMetadataClient(token) if token else None
+
+    def _retry_soon(self, unit: Unit) -> None:
+        """Grab the next release for a failed download on a thread of its own, since the
+        grab fetches an NZB and the watcher or an import worker is asking."""
+        with self._lock:
+            if self._stopping:
+                return
+            if self._retries is None:
+                self._retries = DaemonPool(1, "engine-retry")
+            pool = self._retries
+        pool.submit(self._retry, unit)
+
+    def _retry(self, unit: Unit) -> None:
+        runner = self.runner
+        try:
+            if runner is None:
+                raise RuntimeError("the search runner is not built")
+            runner.retry_next(unit)
+        except Exception:
+            logger.exception("the next release could not be grabbed; a retry search is queued")
+            search_state.enqueue(self._connect(), unit, "retry", self._clock().isoformat())
+
+    def _stop_retries(self) -> None:
+        with self._lock:
+            pool, self._retries = self._retries, None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    # --- stop ----------------------------------------------------------------
+
+    def stop(self, timeout: float) -> bool:
+        """Tell every part to stop and wait for them all within *timeout* seconds; True when
+        all stopped in time. A part still busy at the deadline ends with the process."""
+        with self._lock:
+            self._stopping = True
+            stops, self._stops = self._stops, []
+        if _stop_all(stops, timeout):
+            return True
+        logger.warning(
+            "the engine did not stop within %.0f s; leaving it to end with the process", timeout
+        )
+        return False
+
+
+def _stop_all(stops: list[Callable[[], object]], timeout: float | None) -> bool:
+    """Run every stop at once, each on a daemon thread; True when all returned within
+    *timeout* seconds (None waits for them all) and none of them said it had not stopped."""
+    unstopped: list[bool] = []
+    threads = [
+        threading.Thread(target=_stop_one, args=(stop, unstopped), name="engine-stop", daemon=True)
+        for stop in stops
+    ]
+    for thread in threads:
+        thread.start()
+    ends = None if timeout is None else time.monotonic() + timeout
+    for thread in threads:
+        thread.join(None if ends is None else max(0.0, ends - time.monotonic()))
+    return not unstopped and not any(thread.is_alive() for thread in threads)
+
+
+def _stop_one(stop: Callable[[], object], unstopped: list[bool]) -> None:
+    try:
+        # A part's stop says False when its thread was still running at the part's own deadline.
+        if stop() is False:
+            unstopped.append(True)
+    except Exception:
+        logger.exception("an engine part failed to stop")
+
+
+def _runtime_for(conn: sqlite3.Connection, grab: GrabMatch) -> int | None:
+    episode_id = grab.episodes[0].id if grab.episodes else None
+    return store.runtime_minutes(conn, grab.kind, grab.title_id, episode_id)
+
+
+def _has_anime(conn: sqlite3.Connection) -> bool:
+    return (
+        conn.execute("SELECT 1 FROM engine_series WHERE series_type = 'anime' LIMIT 1").fetchone()
+        is not None
+    )

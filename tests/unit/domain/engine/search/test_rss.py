@@ -290,6 +290,20 @@ def test_a_refused_grab_does_not_stop_the_others(world):
     assert [a[0] for a in world.client.adds] == [E02]
 
 
+def test_an_indexer_removed_by_a_settings_reload_during_a_poll_does_not_break_it(world):
+    slots = world.indexers(_Indexer(_item(E01, 0)), _Indexer())
+    first, second = slots
+
+    class _ReloadedMidWalk(IndexerSlot):
+        def __getattribute__(self, name):
+            if name == "rss_enabled":
+                slots.pop(second, None)
+            return super().__getattribute__(name)
+
+    slots[first] = _ReloadedMidWalk(**vars(slots[first]))
+    assert world.loop(slots).poll() == 1
+
+
 def test_in_shadow_mode_it_decides_and_grabs_nothing(world, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
     assert world.loop(world.indexers(_Indexer(_item(E01, 0)))).poll() == 0

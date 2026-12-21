@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.build import build_plex_from_db
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
@@ -224,6 +225,10 @@ def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONRes
         root_id = store.add_root_folder(conn, body.kind, body.path, now_iso())
     except ValueError as exc:
         return respond_err("invalid_root", message=str(exc))
+    if engine_mode() == "on":
+        from mediaman.domain.engine.importing.run import mark_root
+
+        mark_root(body.path)
     root = next(r for r in store.list_root_folders(conn) if r["id"] == root_id)
     return respond_ok({"root": _root_out(root)}, status=201)
 

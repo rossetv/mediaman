@@ -110,7 +110,7 @@ def test_a_stop_waits_only_so_long_for_open_responses(data_dir, uvicorn_run, mon
 
     (call,) = uvicorn_run
     assert call["proxy_headers"] is bool(proxies)
-    assert call["timeout_graceful_shutdown"] == 5
+    assert call["timeout_graceful_shutdown"] == main._GRACEFUL_SHUTDOWN_SECONDS
 
 
 @pytest.mark.parametrize("proxies", ["", "10.0.0.1"])

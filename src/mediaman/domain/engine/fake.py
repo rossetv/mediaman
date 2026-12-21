@@ -17,7 +17,9 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 from mediaman.domain.engine.api import (
+    CLIENT_PAUSED,
     EVENTS_KEPT,
+    INDEXER_DOWN,
     Added,
     AddOutcome,
     AlreadyImporting,
@@ -133,6 +135,7 @@ class FakeEngine:
         self._pending: list[TitleKey] = []
         self._failures: dict[tuple[TitleKey, Unit], int] = {}
         self._trouble: str | None = None
+        self._client_paused = False
         self._disk: set[str] = set()
         self._next_ref = itertools.count(1)
 
@@ -208,6 +211,10 @@ class FakeEngine:
         """The download client pauses this download by itself."""
         grab = self._download(ref)
         grab.status, grab.speed = QueueStatus.PAUSED, 0
+
+    def pause_client(self) -> None:
+        """The whole download client is paused: each download keeps its own status."""
+        self._client_paused = True
 
     def downloaded(self, ref: str) -> None:
         """The download finished and its import began."""
@@ -482,6 +489,8 @@ class FakeEngine:
     def resume(self, ref: str) -> bool:
         self._answering()
         grab = self._download(ref)
+        if self._client_paused:
+            raise EngineUnavailable("the whole download client is paused")
         if grab.status is not QueueStatus.PAUSED:
             return False
         started = grab.remaining < grab.release.size_bytes
@@ -519,7 +528,13 @@ class FakeEngine:
         tracked.title = replace(tracked.title, overrides=overrides)
 
     def health(self) -> Health:
-        return Health((self._trouble,) if self._trouble else ())
+        names = (
+            (sorted({r.indexer for r in self._offers}) or ["Every indexer"])
+            if self._trouble
+            else []
+        )
+        problems = tuple(INDEXER_DOWN.format(name=n, why=self._trouble) for n in names)
+        return Health(problems + ((CLIENT_PAUSED,) if self._client_paused else ()))
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         self._answering()
@@ -605,8 +620,7 @@ class FakeEngine:
         episodes = {e: d for e, d in self._catalog[key].episodes.items() if e.season == number}
         aired = [e for e in episodes if self._aired(key, e)]
         wanted = number in tracked.wanted
-        today = self._now.date()
-        upcoming = [d for d in episodes.values() if d is not None and d > today]
+        upcoming = [d for e, d in episodes.items() if d is not None and not self._aired(key, e)]
         return SeasonState(
             number=number,
             wanted=wanted,
@@ -630,7 +644,8 @@ class FakeEngine:
         if slot is None:
             return True
         day = self._catalog[key].episodes.get(slot)
-        return day is not None and day <= self._now.date()
+        # A bare date gives no hour, so the episode counts as aired once that day is over.
+        return day is not None and day < self._now.date()
 
     def _missing(self, key: TitleKey) -> list[Slot]:
         """Wanted, aired and without a file."""

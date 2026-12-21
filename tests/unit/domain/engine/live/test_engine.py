@@ -1,0 +1,351 @@
+"""The live engine: in shadow it reads and refuses every change a person asks for, and it\nshows only what the download client said lately."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.engine import state
+from mediaman.domain.engine.api import (
+    EngineUnavailable,
+    EpisodeRef,
+    Overrides,
+    QueueStatus,
+    TitleKey,
+)
+from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+FILM = TitleKey("movie", 501)
+
+
+class _Runner:
+    """Records searches and grabs asked for; a shadow engine must ask for none."""
+
+    def __init__(self) -> None:
+        self.pressed: list[object] = []
+
+    def press(self, unit, *, requested_by=None) -> int:
+        self.pressed.append(unit)
+        return 1
+
+    def retry_next(self, unit, replace_existing=False) -> str:
+        self.pressed.append(unit)
+        return "grabbed"
+
+
+@pytest.fixture
+def shadow(conn):
+    store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="The Glass Orchard", now=NOW.isoformat())
+    runner = _Runner()
+    parts = RuntimeParts(
+        mode="shadow", connect=lambda: conn, runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    return LiveEngine(parts, clock=lambda: NOW), runner
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda e: e.add_title(TitleKey("movie", 502)),
+        lambda e: e.set_wanted(FILM, True),
+        lambda e: e.set_wanted(FILM, False),
+        lambda e: e.search_now(FILM),
+        lambda e: e.cancel("ref-1"),
+        lambda e: e.retry("ref-1"),
+        lambda e: e.resume("ref-1"),
+        lambda e: e.forget_files(FILM),
+        lambda e: e.set_overrides(FILM, Overrides(refused_terms=("cam",))),
+    ],
+    ids=[
+        "add_title",
+        "want",
+        "unwant",
+        "search_now",
+        "cancel",
+        "retry",
+        "resume",
+        "forget_files",
+        "set_overrides",
+    ],
+)
+def test_a_shadow_engine_refuses_each_change_and_changes_nothing(shadow, conn, change):
+    engine, runner = shadow
+    before = engine.states([FILM])
+
+    with pytest.raises(EngineUnavailable):
+        change(engine)
+
+    assert engine.states([FILM]) == before
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
+    assert runner.pressed == []
+
+
+def test_a_shadow_engine_refuses_a_grab_before_it_looks_the_release_up(shadow):
+    from mediaman.domain.engine.api import Release
+
+    engine, _ = shadow
+    release = Release(FILM, "g1", 1, "Indexer A", "The.Glass.Orchard.2024.1080p.WEB-DL",
+                      "WEBDL-1080p", 4_000, 2)  # fmt: skip
+
+    with pytest.raises(EngineUnavailable):
+        engine.grab(release)
+
+
+class _Watcher:
+    def __init__(self, read) -> None:
+        self.read = read
+
+    def last_read(self):
+        return self.read
+
+    def speeds(self):
+        return {}
+
+
+@pytest.mark.parametrize(("age", "progress"), [(10, 75), (600, 0)])
+def test_progress_comes_only_from_a_recent_read_of_the_download_client(conn, age, progress):
+    movie = store.add_movie(
+        conn, tmdb_id=FILM.tmdb_id, title="The Glass Orchard", now=NOW.isoformat()
+    )
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=NOW.isoformat(), movie_id=movie, size_bytes=4_000,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "downloading", NOW.isoformat())
+    job = DownloadJob("1", "ref-1", "x", JobStatus.DOWNLOADING, "mm-movies", 4_000, 1_000, False)
+    watcher = _Watcher(([job], NOW.timestamp() - age))
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=watcher, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},  # type: ignore[arg-type]
+    )  # fmt: skip
+    engine = LiveEngine(parts, clock=lambda: NOW)
+
+    assert engine.states([FILM])[FILM].progress == progress
+    assert engine.queue()[0].progress == progress
+
+
+def _at(hours_ago: float) -> str:
+    return (NOW - timedelta(hours=hours_ago)).isoformat()
+
+
+def _searched(conn, unit, created, started=None, finished=None) -> None:
+    job = search_state.enqueue(conn, unit, "backlog", created)
+    conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ? WHERE id = ?",
+        (started, finished, job),
+    )
+    conn.commit()
+
+
+def _on_engine(conn) -> LiveEngine:
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    return LiveEngine(parts, clock=lambda: NOW)
+
+
+def _missing_titles(conn, films: int, *, unaired: int | None = None) -> tuple[list[int], int]:
+    """*films* missing films and a show missing two seasons, with season *unaired* not out
+    yet when given; their ids."""
+    movies = [
+        store.add_movie(conn, tmdb_id=600 + n, title=f"Example Film {n}", now=_at(100))
+        for n in range(films)
+    ]
+    show = store.add_series(conn, tmdb_id=700, title="Example Show", now=_at(100))
+    aired = [(70 + n, s, n, _at(90)) for s, n in ((1, 1), (1, 2), (2, 1))]
+    later = [] if unaired is None else [(80, unaired, 1, (NOW + timedelta(days=7)).isoformat())]
+    store.refresh_episodes(
+        conn,
+        show,
+        [
+            {"tmdb_episode_id": i, "season_number": s, "episode_number": n, "air_date_utc": at}
+            for i, s, n, at in aired + later
+        ],
+        _at(100),
+    )
+    return movies, show
+
+
+def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_it(conn):
+    (film, reset_film), show = _missing_titles(conn, 2)
+    _searched(conn, Unit("movie", film), _at(50), started=_at(49), finished=_at(48))
+    _searched(conn, Unit("movie", film), _at(10))
+    _searched(conn, Unit("movie", film), _at(9), finished=_at(8))  # closed unstarted
+    _searched(conn, Unit("movie", reset_film), _at(40), started=_at(40), finished=_at(39))
+    state.reset_attempts(conn, "movie", reset_film, _at(30))
+    _searched(conn, Unit("movie", reset_film), _at(20), started=_at(20), finished=_at(19))
+    _searched(conn, Unit("tv", show, 1), _at(60), started=_at(60), finished=_at(59))
+    _searched(conn, Unit("tv", show, None), _at(30), started=_at(30), finished=_at(29))
+    grab = state.begin_grab(
+        conn, tracking_id="ref-9", kind="tv", title_id=show, release_title="x",
+        origin="backlog", now=_at(45), episode_ids=[
+            r[0] for r in conn.execute(
+                "SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = 2",
+                (show,),
+            )
+        ],
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "failed", _at(44))
+    _searched(conn, Unit("tv", show, 2), _at(70), started=_at(70), finished=_at(69))
+
+    items = _on_engine(conn).queue()
+
+    units = {(i.key.kind, i.key.tmdb_id, i.episodes[0].season if i.episodes else None): i
+             for i in items}  # fmt: skip
+    assert len(units) == 4
+    for (kind, tmdb_id, season), item in units.items():
+        table = "engine_movies" if kind == "movie" else "engine_series"
+        title_id = conn.execute(f"SELECT id FROM {table} WHERE tmdb_id = ?", (tmdb_id,))
+        unit = Unit(kind, title_id.fetchone()[0], season)
+        expected = search_state.search_progress(conn, unit)
+        assert (item.searching_since, item.searches, item.last_searched_at) == (
+            expected.searching_since, expected.searches, expected.last_searched_at,
+        ), unit  # fmt: skip
+    assert sorted(i.searches for i in items) == [1, 1, 1, 2]
+
+
+def test_the_queue_reads_the_searches_in_as_many_statements_however_many_are_missing(tmp_path):
+    from mediaman.platform.db import init_db
+
+    counts = []
+    for films in (1, 6):
+        conn = init_db(str(tmp_path / f"m{films}.db"))
+        movies, show = _missing_titles(conn, films)
+        for movie in movies:
+            _searched(conn, Unit("movie", movie), _at(5), started=_at(5), finished=_at(4))
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        _on_engine(conn).queue()
+        conn.set_trace_callback(None)
+        counts.append(len(statements))
+        conn.close()
+    assert counts[0] == counts[1]
+
+
+def test_search_now_presses_each_missing_season_of_the_title_and_no_other(conn):
+    _, show = _missing_titles(conn, 1, unaired=3)
+    state.begin_grab(
+        conn, tracking_id="ref-2", kind="tv", title_id=show, release_title="x",
+        origin="backlog", now=_at(1), episode_ids=[
+            r[0] for r in conn.execute(
+                "SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = 2",
+                (show,),
+            )
+        ],
+    )  # fmt: skip
+    engine = _on_engine(conn)
+    runner = engine._parts.runner
+
+    assert engine.search_now(TitleKey("tv", 700)) is True
+    assert engine.search_now(TitleKey("tv", 700), frozenset({2, 3})) is False
+    assert engine.search_now(TitleKey("movie", 600)) is True
+
+    assert runner.pressed == [Unit("tv", show, 1), Unit("movie", runner.pressed[-1].title_id)]
+
+
+def test_no_longer_wanting_the_last_seasons_closes_the_shows_own_waiting_search(conn):
+    _, show = _missing_titles(conn, 0)
+    _searched(conn, Unit("tv", show, None), _at(2))
+    engine = _on_engine(conn)
+
+    def waiting() -> bool:
+        return (
+            conn.execute(
+                "SELECT 1 FROM engine_search_jobs WHERE title_id = ? AND season_number IS NULL"
+                " AND finished_at IS NULL",
+                (show,),
+            ).fetchone()
+            is not None
+        )
+
+    engine.set_wanted(TitleKey("tv", 700), False, frozenset({1}))
+    assert waiting()
+    engine.set_wanted(TitleKey("tv", 700), False, frozenset({2}))
+    assert not waiting()
+
+
+def _steps(conn, call) -> int:
+    """How many SQLite steps *call* takes."""
+    steps = [0]
+
+    def count() -> int:
+        steps[0] += 1
+        return 0
+
+    conn.set_progress_handler(count, 1)
+    try:
+        call()
+    finally:
+        conn.set_progress_handler(None, 0)
+    return steps[0]
+
+
+def test_the_queue_costs_no_more_for_a_bigger_library_with_nothing_more_missing(tmp_path):
+    from mediaman.platform.db import init_db
+
+    steps = []
+    for filed in (2, 300):
+        conn = init_db(str(tmp_path / f"l{filed}.db"))
+        _missing_titles(conn, 1)
+        whole = store.add_series(conn, tmdb_id=800, title="Example Whole Show", now=_at(100))
+        for n in range(1, filed + 1):
+            episode = store.add_episode(conn, whole, 1, n, air_date_utc=_at(90))
+            store.add_episode_file(conn, episode, f"e{n}.mkv", _at(80))
+        engine = _on_engine(conn)
+        steps.append(_steps(conn, engine.queue))
+        assert len(engine.queue()) == 3
+        conn.close()
+    assert steps[1] < steps[0] * 1.2
+
+
+def test_the_queue_lists_more_missing_titles_than_one_statement_may_bind(tmp_path):
+    import sqlite3
+
+    from mediaman.platform.db import init_db
+
+    conn = init_db(str(tmp_path / "many.db"))
+    _missing_titles(conn, 600)
+    conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 1100)
+
+    assert len(_on_engine(conn).queue()) == 602
+
+
+def test_the_queue_searches_what_the_planner_counts_missing(conn):
+    from mediaman.domain.engine.decide import planner
+
+    _, show = _missing_titles(conn, 2, unaired=3)
+    whole = store.add_series(conn, tmdb_id=800, title="Example Whole Show", now=_at(100))
+    store.add_episode_file(
+        conn, store.add_episode(conn, whole, 1, 1, air_date_utc=_at(90)), "e1.mkv", _at(80)
+    )
+    state.begin_grab(
+        conn, tracking_id="ref-3", kind="tv", title_id=show, release_title="x", origin="backlog",
+        now=_at(1), episode_ids=[store.list_episodes(conn, show)[0]["id"]],
+    )  # fmt: skip
+    missing = planner.wanted_lists(conn, NOW).missing
+
+    items = [i for i in _on_engine(conn).queue() if i.status is QueueStatus.SEARCHING]
+
+    def place(i) -> tuple:
+        return (i.key.kind, i.key.tmdb_id, tuple(i.episodes))
+
+    expected = []
+    for w in missing:
+        table = "engine_movies" if w.unit.kind == "movie" else "engine_series"
+        tmdb = conn.execute(f"SELECT tmdb_id FROM {table} WHERE id = ?", (w.unit.title_id,))
+        refs = ()
+        if w.unit.kind == "tv":
+            rows = [store.get_episode(conn, slot) for slot in w.slots]
+            refs = tuple(sorted(EpisodeRef(r["season_number"], r["episode_number"]) for r in rows))
+        expected.append((w.unit.kind, tmdb.fetchone()[0], refs))
+    assert sorted(map(place, items)) == sorted(expected) and len(items) == 4

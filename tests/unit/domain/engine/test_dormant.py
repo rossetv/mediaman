@@ -12,6 +12,9 @@ import mediaman.domain.engine as engine_pkg
 
 _ENGINE = "mediaman.domain.engine"
 _GATE = _ENGINE + ".gate"
+#: What code outside the engine may import at module level: the gate, and the facade's values,
+#: errors and protocol.
+_ALLOWED = {_GATE, _ENGINE + ".api"}
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +54,9 @@ def test_importing_every_engine_module_starts_no_thread_and_no_connection(monkey
 
 
 def _engine_extras():
-    return sorted(name for name in sys.modules if name.startswith(_ENGINE + ".") and name != _GATE)
+    return sorted(
+        name for name in sys.modules if name.startswith(_ENGINE + ".") and name not in _ALLOWED
+    )
 
 
 def _functions_under_engine(functions):
@@ -95,3 +100,19 @@ def test_a_started_app_with_the_gate_unset_loads_and_wires_no_engine_code(db_pat
     endpoints = [getattr(route, "endpoint", None) for route in app.routes]
     assert _functions_under_engine(e for e in endpoints if e is not None) == []
     assert _functions_under_engine(job.func for job in jobs) == []
+
+
+def test_starting_the_app_s_engine_with_the_gate_unset_loads_and_starts_nothing():
+    from types import SimpleNamespace
+
+    from mediaman.bootstrap.engine import start_engine
+
+    app = SimpleNamespace(state=SimpleNamespace(canary_ok=True))
+    before = set(threading.enumerate())
+
+    stop = start_engine(app, SimpleNamespace(secret_key="0123456789abcdef" * 4, data_dir="/data"))
+    stop()
+
+    assert app.state.engine is None
+    assert set(threading.enumerate()) <= before
+    assert _engine_extras() == []

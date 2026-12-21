@@ -40,6 +40,7 @@ _MOVIE_FIELDS = frozenset(
     {
         "imdb_id", "sort_title", "year", "original_language", "plex_library_id", "root_folder_id",
         "path", "profile_id", "profile_overrides", "monitored", "added_by", "runtime_minutes",
+        "release_date",
     }
 )  # fmt: skip
 _EPISODE_FIELDS = frozenset(
@@ -266,14 +267,30 @@ def get_series(conn: sqlite3.Connection, series_id: int) -> sqlite3.Row | None:
     return _one(conn, "SELECT * FROM engine_series WHERE id = ?", series_id)
 
 
+def show_evicted(conn: sqlite3.Connection, series_id: int) -> bool:
+    """Whether the show was evicted as a whole and not wanted whole again."""
+    return (
+        _one(conn, "SELECT 1 FROM engine_series WHERE id = ? AND evicted_whole = 1", series_id)
+        is not None
+    )
+
+
 def add_season(
-    conn: sqlite3.Connection, series_id: int, season_number: int, monitored: bool = True
+    conn: sqlite3.Connection,
+    series_id: int,
+    season_number: int,
+    monitored: bool = True,
+    *,
+    now: str | None = None,
 ) -> None:
+    """Add a season. Given *now*, a season the source adds to a show evicted as a whole is
+    evicted at *now* too, so nothing of it is wanted until a person wants the whole show."""
     with write_transaction(conn):
+        evicted_at = now if now is not None and show_evicted(conn, series_id) else None
         conn.execute(
-            "INSERT OR IGNORE INTO engine_seasons (series_id, season_number, monitored)"
-            " VALUES (?, ?, ?)",
-            (series_id, season_number, int(monitored)),
+            "INSERT OR IGNORE INTO engine_seasons (series_id, season_number, monitored, evicted_at)"
+            " VALUES (?, ?, ?, ?)",
+            (series_id, season_number, int(monitored and evicted_at is None), evicted_at),
         )
 
 
@@ -345,6 +362,55 @@ def set_title_runtime(
             conn.execute(
                 f"UPDATE {table} SET runtime_minutes = ? WHERE id = ?", (minutes, title_id)
             )
+
+
+def set_title_profile(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    profile_id: int | None,
+    overrides: str | None,
+) -> None:
+    """Replace a title's own profile (None for its library's) and its profile overrides.
+
+    ValueError for an unknown profile or overrides that are not valid; LookupError when the
+    title is not there.
+    """
+    table = _table(kind)
+    check_profile_overrides(conn, overrides)
+    with write_transaction(conn):
+        if (
+            profile_id is not None
+            and _one(conn, "SELECT 1 FROM engine_quality_profiles WHERE id = ?", profile_id) is None
+        ):
+            raise ValueError(f"no quality profile {profile_id}")
+        cur = conn.execute(
+            f"UPDATE {table} SET profile_id = ?, profile_overrides = ? WHERE id = ?",
+            (profile_id, overrides or None, title_id),
+        )
+        if cur.rowcount == 0:
+            raise LookupError(f"no {kind} {title_id}")
+
+
+def set_episodes_monitored(
+    conn: sqlite3.Connection, episode_ids: Iterable[int], monitored: bool
+) -> None:
+    """Want, or stop wanting, each of these episodes; the seasons and the series keep their own flags."""
+    with write_transaction(conn):
+        conn.executemany(
+            "UPDATE engine_episodes SET monitored = ? WHERE id = ?",
+            [(int(monitored), episode_id) for episode_id in episode_ids],
+        )
+
+
+def delete_title(conn: sqlite3.Connection, kind: str, title_id: int) -> None:
+    """Remove a title with its seasons, episodes and files, as when adding it did not finish."""
+    table = _table(kind)
+    with write_transaction(conn):
+        conn.execute(f"DELETE FROM {table} WHERE id = ?", (title_id,))
+        conn.execute(
+            "DELETE FROM engine_title_aliases WHERE kind = ? AND title_id = ?", (kind, title_id)
+        )
 
 
 def runtime_minutes(
@@ -826,7 +892,7 @@ def refresh_episodes(
                 if row["file_id"] is None:
                     sets |= _given(ep, _NUMBER_FIELDS)
                     sets |= {"season_number": season, "episode_number": number}
-                    add_season(conn, series_id, season, series["monitor_new"] != "none")
+                    add_season(conn, series_id, season, series["monitor_new"] != "none", now=now)
                     renumbered = moved
                 else:
                     kept = moved
@@ -918,7 +984,7 @@ def refresh_episodes(
                 and season not in evicted
                 and not _was_reissued(_reissue_key(ep.get("title"), air), reissued)
             )
-            add_season(conn, series_id, season, policy != "none")
+            add_season(conn, series_id, season, policy != "none", now=now)
             episode_id = add_episode(
                 conn,
                 series_id,

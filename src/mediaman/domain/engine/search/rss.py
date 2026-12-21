@@ -400,7 +400,8 @@ class RssLoop:
         return grabs
 
     def _slots(self) -> list[IndexerSlot]:
-        return [s for s in self._indexers.values() if s.enabled and s.rss_enabled]
+        # A settings reload changes the dict in place, so walk a copy taken in one step.
+        return [s for s in tuple(self._indexers.values()) if s.enabled and s.rss_enabled]
 
     def _fetch(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> _Fetched | None:
         """The feed read page by page back to the cursor; a feed with no cursor yet is read one

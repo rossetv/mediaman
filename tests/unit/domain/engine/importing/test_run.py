@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -423,6 +424,110 @@ def test_a_movie_takes_its_librarys_root_folder_and_gets_its_folder(conn, tmp_pa
     assert (Path(folder) / row["relative_path"]).read_bytes() == b"film"
 
 
+def _listed(conn, key, library, tmdb, show_key=None):
+    """A title the library sync holds: a season of show *show_key*, or a film."""
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+        " show_rating_key, added_at, file_path, file_size_bytes, tmdb_id)"
+        " VALUES (?, 'x', 'tv', ?, ?, ?, ?, '/p', 1, ?)",
+        (key, library, key, show_key, NOW, tmdb),
+    )
+    conn.commit()
+
+
+def _marked(conn):
+    row = conn.execute("SELECT value FROM settings WHERE key = 'library_sync_reread'").fetchone()
+    return {lib: sorted(keys) for lib, keys in json.loads(row[0]).items()} if row else {}
+
+
+def test_an_imported_episode_has_the_library_sync_read_its_show_again(conn, lib, show):
+    _, job = lib
+    series, eps = show
+    _listed(conn, "S1", 3, 1, show_key="S")
+    _listed(conn, "T1", 3, 2, show_key="T")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _marked(conn) == {"3": ["S"]}
+
+
+def test_an_imported_film_has_the_library_sync_read_it_again_in_its_own_library_only(
+    conn, tmp_path
+):
+    root = tmp_path / "movies"
+    job = root / ".mediaman-incoming" / "mm-movies" / "job"
+    (root / "Other Film (2001)").mkdir(parents=True)
+    release = "Example.Film.2020.2160p.BluRay.x265-GRP"
+    _video(job / f"{release}.mkv", b"film")
+    root_id = store.add_root_folder(conn, "movie", str(root), NOW)
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", year=2020, now=NOW,
+                            root_folder_id=root_id, plex_library_id="7")  # fmt: skip
+    _listed(conn, "F7", 7, 9)
+    _listed(conn, "F8", 8, 9)
+    _grab(conn, movie=movie, release=release)
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _marked(conn) == {"7": ["F7"]}
+
+
+def test_a_film_in_a_library_whose_id_is_not_a_number_is_imported_and_scanned(conn, tmp_path):
+    root = tmp_path / "movies"
+    job = root / ".mediaman-incoming" / "mm-movies" / "job"
+    (root / "Other Film (2001)").mkdir(parents=True)
+    release = "Example.Film.2020.2160p.BluRay.x265-GRP"
+    _video(job / f"{release}.mkv", b"film")
+    root_id = store.add_root_folder(conn, "movie", str(root), NOW)
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", year=2020, now=NOW,
+                            root_folder_id=root_id, plex_library_id="abc")  # fmt: skip
+    _listed(conn, "F7", 7, 9)
+    _grab(conn, movie=movie, release=release)
+    scans: list[str] = []
+    result = _importer(conn, request_scan=scans.append).import_job(_job(), str(job))
+    assert (result.result, len(scans)) == (Result.IMPORTED, 1)
+
+
+def test_an_import_cut_short_once_recorded_still_asks_plex_and_the_library_sync_once(
+    conn, lib, show, monkeypatch
+):
+    root, job = lib
+    _, eps = show
+    _listed(conn, "S1", 3, 1, show_key="S")
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    advance = state.advance_import_step
+
+    def stop_once_recorded(conn_, step_id, step, now, **kw):
+        advance(conn_, step_id, step, now, **kw)
+        if step == "recorded":
+            raise _Crash
+
+    monkeypatch.setattr(state, "advance_import_step", stop_once_recorded)
+    with pytest.raises(_Crash):
+        _importer(conn).import_job(_job(), str(job))
+    monkeypatch.setattr(state, "advance_import_step", advance)
+    assert _marked(conn) == {}
+
+    def waits(files, **_kw):
+        return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
+
+    scans: list[str] = []
+    importer = _importer(conn, request_scan=scans.append, delete=waits)
+    importer.resume(gid)
+    importer.resume(gid)
+
+    assert _steps(conn, gid) == ["recorded"]
+    assert (len(scans), _marked(conn)) == (1, {"3": ["S"]})
+
+
+def test_a_title_the_library_sync_does_not_hold_is_marked_for_nothing(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _marked(conn) == {}
+
+
 class _Client:
     def __init__(self, queued=(), finished=(), down=False):
         self.queued, self.finished, self.down = list(queued), list(finished), down
@@ -478,7 +583,7 @@ def test_stopping_for_an_eviction_removes_the_jobs_and_folders_of_the_grabs_it_c
     assert not job.exists()
 
 
-def test_stopping_for_an_eviction_leaves_the_grabs_being_sent_or_imported_and_their_files(
+def test_stopping_for_an_eviction_leaves_a_grab_being_imported_and_cancels_one_being_sent(
     conn, lib, show
 ):
     root, job = lib
@@ -495,10 +600,10 @@ def test_stopping_for_an_eviction_leaves_the_grabs_being_sent_or_imported_and_th
         finished=[_client_job("a", True, f"/downloads/.mediaman-incoming/mm-tv/{job.name}")],
     )
     left = stop_for_eviction(conn, [importing, sending], NOW, client=client, mapper=_mapper(root))
-    assert left == [importing, sending]
+    assert left == [importing]
     assert state.get_grab(conn, importing)["state"] == "importing"
-    assert state.get_grab(conn, sending)["state"] == "sending"
-    assert client.removed == [] and (job / f"{RELEASE}.mkv").exists()
+    assert state.get_grab(conn, sending)["state"] == "cancelled"
+    assert client.removed == ["b"] and (job / f"{RELEASE}.mkv").exists()
 
 
 def test_stopping_for_an_eviction_keeps_the_folder_of_a_grab_whose_import_is_open(conn, lib, show):

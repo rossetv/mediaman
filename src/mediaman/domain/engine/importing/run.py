@@ -73,6 +73,7 @@ from mediaman.domain.engine.importing.transfer import (
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.storage import (
     DeletionRefused,
@@ -250,15 +251,15 @@ def stop_for_eviction(
     and job folders from the download client, so nothing more of the evicted title is
     downloaded or left on disk. *client* is None when none is set up.
 
-    A grab being sent or imported cannot be cancelled from outside, and its files are not
-    touched: an import stops at its next eviction check, and the watcher removes the job of
-    a grab being sent once its send lands. Returns those grabs' ids."""
+    A grab still being sent is cancelled too, and its sender takes back out a send that
+    lands. A grab being imported cannot be cancelled from outside, and its files are not
+    touched: an import stops at its next eviction check. Returns those grabs' ids."""
     left: list[int] = []
     cancelled: list[str] = []
     for grab_id in grab_ids:
         row = state.get_grab(conn, grab_id)
         if row is None or "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
-            if row is not None and row["state"] in ("sending", "importing"):
+            if row is not None and row["state"] == "importing":
                 left.append(grab_id)
             continue
         try:
@@ -312,6 +313,9 @@ class Importer:
         self._read = read
         self._move = move
         self._delete = delete
+        # The steps resumed at recorded whose file was announced again in this process: one
+        # whose old file's delete keeps waiting is resumed again and again.
+        self._announced: set[int] = set()
 
     # --- entry points -------------------------------------------------------
 
@@ -678,13 +682,39 @@ class Importer:
                 raise _Stop("the grab was cancelled")
             self._record(conn, grab, title, step, episode_ids)
             current = self._advance(conn, step_id, "recorded")
-            if self._request_scan is not None:
-                try:
-                    self._request_scan(posixpath.dirname(target))
-                except sqlite3.Error as exc:
-                    # The file is recorded already; Plex finds it at its next scan.
-                    logger.warning("plex scan of %s not planned: %s", target, exc)
+            self._announce(conn, title, target)
+        elif current == "recorded" and step_id not in self._announced:
+            # A stop may have come between the record and telling Plex and the library sync.
+            self._announced.add(step_id)
+            self._announce(conn, title, target)
         return self._remove_old(conn, grab, title, step, current, aside or None)
+
+    def _announce(self, conn: sqlite3.Connection, title: _Title, target: str) -> None:
+        """Have the library sync read the title again and Plex scan the new file's folder."""
+        self._mark_for_reread(conn, title)
+        if self._request_scan is not None:
+            try:
+                self._request_scan(posixpath.dirname(target))
+            except sqlite3.Error as exc:
+                # The file is recorded already; Plex finds it at its next scan.
+                logger.warning("plex scan of %s not planned: %s", target, exc)
+
+    def _mark_for_reread(self, conn: sqlite3.Connection, title: _Title) -> None:
+        """Have mediaman's own library sync read the title again: Plex dates no change when a
+        file is replaced, so an incremental sync would not see it until the next full walk."""
+        row = title.row
+        try:
+            with state.own_transaction(conn):
+                mark_replaced(
+                    conn,
+                    show=title.kind == "series",
+                    tmdb_id=row["tmdb_id"],
+                    tvdb_id=row["tvdb_id"] if title.kind == "series" else None,
+                    library_id=row["plex_library_id"],
+                )
+        except (sqlite3.Error, ValueError) as exc:
+            # The file is recorded already; the daily full walk reads it.
+            logger.warning("library re-read of %s not marked: %s", row["title"], exc)
 
     def _run_delete_only(
         self, conn: sqlite3.Connection, grab: GrabMatch, title: _Title, step: sqlite3.Row
