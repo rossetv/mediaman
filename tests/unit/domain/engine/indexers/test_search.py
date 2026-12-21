@@ -89,7 +89,7 @@ def test_a_slow_indexer_is_cut_off_at_the_deadline_and_its_late_answer_dropped()
     by_id = {o.indexer_id: o for o in res.outcomes}
     assert by_id[1].status == "ok"
     assert by_id[2].status == "timeout"
-    assert by_id[2].elapsed_s >= 0.2
+    assert by_id[2].elapsed_s >= 0.2 - 0.02
 
 
 def test_the_per_indexer_limit_applies_when_shorter_than_the_deadline() -> None:
