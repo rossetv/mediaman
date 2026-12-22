@@ -4,7 +4,6 @@ Covers:
 - api_keep_show is rate-limited (returns 429 when limit exceeded)
 - upsert_kept_show + set_protected_state + log_audit roll back atomically
 - keep_submit and keep_forever handle token replay atomically
-- _add_rec_to_sonarr rejects Sonarr results whose tmdbId does not match
 - fetch_suggestion_by_id returns a typed SuggestionDetail dataclass
 - unsubscribe_confirm writes a subscriber.opted_out security event
 """
@@ -266,64 +265,6 @@ class TestKeepLinksConsumeNothing:
         assert not conn.execute(
             "SELECT 1 FROM keep_tokens_used WHERE token_hash = ?", (token_hash(token),)
         ).fetchone()
-
-
-class TestSonarrTmdbIdFiltering:
-    """A show is added only for the entry whose tmdbId was asked for, and only with a usable
-    tvdbId."""
-
-    @staticmethod
-    def _add(conn, lookup):
-        from mediaman.domain.media_actions import requests as media_requests
-
-        mock_client = MagicMock()
-        mock_client.lookup_by_tmdb_id.return_value = lookup
-        mock_client.get_series_by_tvdb.return_value = None
-        with patch(
-            "mediaman.domain.media_actions.requests.build_sonarr_from_db",
-            return_value=mock_client,
-        ):
-            result = media_requests.add_title(
-                conn,
-                kind="tv",
-                tmdb_id=99999,
-                seasons=None,
-                user="admin",
-                via="web",
-                title="Test Show",
-                secret_key=_SECRET,
-                limited=False,
-            )
-        return result, mock_client
-
-    def test_sonarr_lookup_returns_wrong_tmdb_id_is_rejected(self, conn):
-        result, client = self._add(conn, [{"tmdbId": 11111, "tvdbId": 54321}])
-
-        assert result.ok is False
-        client.add_series.assert_not_called()
-
-    def test_the_entry_with_the_asked_tmdb_id_is_used_when_another_show_is_listed_first(self, conn):
-        result, client = self._add(
-            conn,
-            [{"tmdbId": 11111, "tvdbId": 10001}, {"tmdbId": 99999, "tvdbId": 77777}],
-        )
-
-        assert result.ok is True
-        client.add_series.assert_called_once_with(77777, "Test Show")
-
-    def test_string_tvdb_id_is_coerced_to_int_for_add_series(self, conn):
-        """Sonarr may return ``tvdbId`` as a string; it must be coerced to an int before
-        reaching ``add_series``."""
-        result, client = self._add(conn, [{"tmdbId": 99999, "tvdbId": "77777"}])
-
-        assert result.ok is True
-        client.add_series.assert_called_once_with(77777, "Test Show")
-
-    def test_non_integer_tvdb_id_is_rejected_without_500(self, conn):
-        result, client = self._add(conn, [{"tmdbId": 99999, "tvdbId": "not-a-number"}])
-
-        assert result.ok is False
-        client.add_series.assert_not_called()
 
 
 class TestFetchSuggestionByIdReturnsDataclass:

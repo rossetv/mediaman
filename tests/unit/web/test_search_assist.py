@@ -20,7 +20,7 @@ from mediaman.domain.ai.picks.taste import read_taste
 from mediaman.domain.ai.search import answers, phrases, tonight
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.library import catalog as catalog
-from mediaman.domain.library.catalog import _arr, _discover, _library, _title_meta
+from mediaman.domain.library.catalog import _discover, _library, _title_meta
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
@@ -199,8 +199,6 @@ def _world(monkeypatch):
     monkeypatch.setattr(_library, "sync", True)
     monkeypatch.setattr(tonight, "_facts", {})
     monkeypatch.setattr(assist, "_asked", {})
-    monkeypatch.setattr(_arr.arr_build, "build_radarr_from_db", lambda *_a, **_k: None)
-    monkeypatch.setattr(_arr.arr_build, "build_sonarr_from_db", lambda *_a, **_k: None)
     monkeypatch.setattr(assist.threading, "Thread", InlineThread)
     # Poster lookups run on a pool whose workers would be InlineThreads: they never start.
     monkeypatch.setattr(catalog, "hold_posters", lambda *_a, **_k: None)

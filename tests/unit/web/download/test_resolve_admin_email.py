@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +12,8 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.auth.password_hash import get_user_email as _resolve_admin_email
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -77,44 +80,25 @@ def _authed_client(application, db_conn, username: str = "admin") -> TestClient:
 _MOVIE_BODY = {"media_type": "movie", "tmdb_id": 12345, "title": "Inception"}
 
 
-def test_submit_movie_records_an_addressless_notification_when_admin_has_no_email(_app_with_db):
-    """With no email set, the notification row names the admin and holds no address."""
+@pytest.fixture
+def _engine_on(monkeypatch):
+    engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    engine.know_movie(12345, "Inception", year=2010)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+
+
+@pytest.mark.parametrize("email", ["", "admin@example.com"])
+def test_a_submitted_film_is_noted_for_the_admin_with_the_address_they_have(
+    _app_with_db, _engine_on, email
+):
     application, db_conn = _app_with_db
     create_user(db_conn, "admin", "password1234", enforce_policy=False)
-    # Deliberately do NOT call set_user_email — admin email is NULL.
+    if email:
+        set_user_email(db_conn, "admin", email)
 
-    mock_radarr = MagicMock()
-    mock_radarr.get_movie_by_tmdb.return_value = None
-    mock_radarr.add_movie.return_value = None
+    resp = _authed_client(application, db_conn).post("/api/search/download", json=_MOVIE_BODY)
 
-    with patch(
-        "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-    ):
-        resp = _authed_client(application, db_conn).post("/api/search/download", json=_MOVIE_BODY)
-
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is True
+    assert (resp.status_code, resp.json()["ok"]) == (200, True)
     rows = db_conn.execute("SELECT email, username FROM download_notifications").fetchall()
-    assert [tuple(r) for r in rows] == [("", "admin")]
-
-
-def test_submit_movie_records_notification_when_admin_has_email(_app_with_db):
-    """When the admin has a real email set, submitting a movie inserts a notification row."""
-    application, db_conn = _app_with_db
-    create_user(db_conn, "admin", "password1234", enforce_policy=False)
-    set_user_email(db_conn, "admin", "admin@example.com")
-
-    mock_radarr = MagicMock()
-    mock_radarr.get_movie_by_tmdb.return_value = None
-    mock_radarr.add_movie.return_value = None
-
-    with patch(
-        "mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=mock_radarr
-    ):
-        resp = _authed_client(application, db_conn).post("/api/search/download", json=_MOVIE_BODY)
-
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is True
-    row = db_conn.execute("SELECT email FROM download_notifications WHERE tmdb_id=12345").fetchone()
-    assert row is not None
-    assert row[0] == "admin@example.com"
+    assert [tuple(r) for r in rows] == [(email, "admin")]

@@ -21,7 +21,6 @@ from mediaman.web.routes import download as download_routes
 from mediaman.web.routes.download.confirm import (
     _DOWNLOAD_LIMITER_GET,
     _build_item_from_payload,
-    _reset_arr_cache_for_tests,
     validate_youtube_id,
 )
 from mediaman.web.routes.download.confirm import (
@@ -75,28 +74,10 @@ class TestValidateYoutubeId:
         assert validate_youtube_id("abc_def-ghi") == "abc_def-ghi"
 
 
-_CONFIRM_MODULE = "mediaman.web.routes.download.confirm"
-
-
 class TestDownloadPageConfirm:
     @pytest.fixture(autouse=True)
-    def _arr_stubs(self):
-        """Patch Arr infrastructure boundaries and reset per-process caches.
-
-        Every test in this class exercises the confirm page at the HTTP layer;
-        none of them care about Radarr/Sonarr state.  Patching the two
-        TTL-cached helpers (rather than their four internal callees) keeps
-        each test body free of infrastructure mocks.
-        """
-        _reset_arr_cache_for_tests()
+    def _fresh_limiter(self):
         _DOWNLOAD_LIMITER_GET.reset()
-        with (
-            patch(f"{_CONFIRM_MODULE}._get_radarr_cache_cached", return_value={}),
-            patch(f"{_CONFIRM_MODULE}._get_sonarr_cache_cached", return_value={}),
-            patch(f"{_CONFIRM_MODULE}.compute_download_state", return_value=None),
-        ):
-            yield
-        _reset_arr_cache_for_tests()
 
     def test_valid_token_returns_confirm_state(self, app_factory, conn, secret_key, templates_stub):
         """GET with a valid token renders the confirm state."""

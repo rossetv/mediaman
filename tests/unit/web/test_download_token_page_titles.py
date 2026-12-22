@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.templating import Jinja2Templates
@@ -20,7 +19,6 @@ from mediaman.web.routes.download import router as download_router
 def client(app_factory, conn):
     _download_tokens._USED_TOKENS.clear()
     _download_confirm._DOWNLOAD_LIMITER_GET.reset()
-    _download_confirm._reset_arr_cache_for_tests()
     app = app_factory(
         download_router,
         conn=conn,
@@ -46,10 +44,7 @@ def test_a_good_link_is_titled_by_its_film(client, secret_key) -> None:
         recommendation_id=None,
         secret_key=secret_key,
     )
-    radarr = MagicMock()
-    radarr.get_movie_by_tmdb.return_value = None
-    with patch("mediaman.web.routes.download.confirm.build_radarr_from_db", return_value=radarr):
-        resp = client.get(f"/download/{token}")
+    resp = client.get(f"/download/{token}")
 
     assert resp.status_code == 200
     assert _title(resp.text) == "Download · Dune · mediaman"

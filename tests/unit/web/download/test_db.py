@@ -1,19 +1,12 @@
-"""Tests for the recent_downloads database table and cleanup logic.
-
-Covers:
-- Migration v9: table exists with expected columns and UNIQUE constraint
-- cleanup_recent_downloads: purges rows older than 7 days
-"""
+"""The recent_downloads table."""
 
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from mediaman.platform.db import init_db
-from tests.helpers.factories import insert_recent_download
 
 
 class TestRecentDownloadsTable:
@@ -48,29 +41,3 @@ class TestRecentDownloadsTable:
                 "INSERT INTO recent_downloads (dl_id, title, media_type) VALUES (?, ?, ?)",
                 ("radarr:Dune", "Dune", "movie"),
             )
-
-
-class TestRecentDownloadsCleanup:
-    def test_cleanup_removes_old_rows(self, db_path):
-        """Rows older than 7 days are purged."""
-        conn = init_db(str(db_path))
-        ten_days_ago = (datetime.now(UTC) - timedelta(days=10)).isoformat()
-        # Insert a row dated 10 days ago
-        insert_recent_download(
-            conn,
-            dl_id="radarr:Old",
-            title="Old Movie",
-            media_type="movie",
-            completed_at=ten_days_ago,
-        )
-        # Insert a row from today
-        insert_recent_download(conn, dl_id="radarr:New", title="New Movie", media_type="movie")
-
-        from mediaman.domain.acquisition.completion import cleanup_recent_downloads
-
-        cleanup_recent_downloads(conn)
-
-        rows = conn.execute("SELECT dl_id FROM recent_downloads").fetchall()
-        dl_ids = [r["dl_id"] for r in rows]
-        assert "radarr:Old" not in dl_ids
-        assert "radarr:New" in dl_ids

@@ -13,9 +13,6 @@ Also covers completion detection (mediaman.domain.acquisition.completion).
 
 from __future__ import annotations
 
-import pytest
-
-from mediaman.domain.acquisition.completion import detect_completed
 from mediaman.domain.downloads.format import (
     build_item,
     classify_movie_upcoming,
@@ -24,7 +21,6 @@ from mediaman.domain.downloads.format import (
     map_state,
     select_hero,
 )
-from mediaman.domain.downloads.queue import _reset_previous_queue
 
 
 class TestStateMapping:
@@ -221,43 +217,6 @@ class TestHeroSelection:
         hero, rest = select_hero([])
         assert hero is None
         assert rest == []
-
-
-class TestCompletionDetection:
-    @pytest.fixture(autouse=True)
-    def _reset_queue(self):
-        """Reset state between tests."""
-        _reset_previous_queue()
-
-    def test_item_disappearing_is_completed(self):
-        """An item present previously but absent now is detected as completed."""
-        previous = {
-            "radarr:Dune": {"id": "radarr:Dune", "title": "Dune", "kind": "movie", "poster_url": ""}
-        }
-        current = {}
-        completed = detect_completed(previous, current)
-        assert len(completed) == 1
-        assert completed[0]["dl_id"] == "radarr:Dune"
-
-    def test_no_change_means_no_completions(self):
-        """Same items in both snapshots → nothing completed."""
-        snapshot = {
-            "radarr:Dune": {"id": "radarr:Dune", "title": "Dune", "kind": "movie", "poster_url": ""}
-        }
-        completed = detect_completed(snapshot, snapshot)
-        assert completed == []
-
-    def test_new_item_is_not_completed(self):
-        """An item appearing for the first time is not a completion."""
-        previous = {}
-        current = {
-            "radarr:Dune": {"id": "radarr:Dune", "title": "Dune", "kind": "movie", "poster_url": ""}
-        }
-        completed = detect_completed(previous, current)
-        assert completed == []
-
-    def test_reset_clears_previous(self):
-        _reset_previous_queue()  # Should not raise
 
 
 class TestLooksLikeSeriesNzb:
