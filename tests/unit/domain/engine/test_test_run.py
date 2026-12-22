@@ -11,6 +11,7 @@ import pytest
 from mediaman.domain.engine import test_run
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing import sample
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot, SearchHit
 from mediaman.domain.engine.test_run import SIZE_CAP, Setup, TestRun, pick_release
@@ -85,6 +86,12 @@ class _Nzbget:
 
     def remove(self, job):
         self.removed.append(job)
+
+
+@pytest.fixture(autouse=True)
+def _no_ffmpeg(monkeypatch):
+    # The download's video is a stand-in that ffmpeg would rightly refuse, so none is asked.
+    monkeypatch.setattr(sample, "find_ffmpeg", lambda: None)
 
 
 @pytest.fixture
