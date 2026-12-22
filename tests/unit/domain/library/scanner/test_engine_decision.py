@@ -87,13 +87,14 @@ class TestExecute:
         assert log is not None
         assert log["action"] == "dry_run_skip"
 
-    def test_execute_deletes_past_due_items(self, conn, monkeypatch, freezer):
+    def test_execute_deletes_past_due_items(self, conn, monkeypatch, tmp_path, freezer):
         """Items whose execute_at has passed are deleted and the action row removed."""
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
 
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
-        self._insert_item(conn, "800", "Deletable Movie", file_size=2_000_000)
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+        path = str(tmp_path / "fake")
+        self._insert_item(conn, "800", "Deletable Movie", file_path=path, file_size=2_000_000)
         self._insert_scheduled_deletion(conn, "800", past)
 
         with patch(
@@ -104,8 +105,8 @@ class TestExecute:
             result = executor.execute()
 
         mock_delete.assert_called_once_with(
-            [{"path": "/tmp/fake", "size": 2_000_000}],
-            allowed_roots=["/tmp"],
+            [{"path": path, "size": 2_000_000}],
+            allowed_roots=[str(tmp_path)],
             protected_paths=set(),
             sweep_sidecars_of=set(),
         )
@@ -170,6 +171,7 @@ class TestExecute:
         self,
         conn,
         monkeypatch,
+        tmp_path,
         freezer,
     ):
         """If the allowlist is set but a single item's path is outside it,
@@ -177,8 +179,8 @@ class TestExecute:
         now = datetime.now(UTC)
         past = (now - timedelta(seconds=1)).isoformat()
 
-        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", "/tmp")
-        self._insert_item(conn, "881", "Good Root", file_path="/tmp/fake")
+        monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+        self._insert_item(conn, "881", "Good Root", file_path=str(tmp_path / "fake"))
         self._insert_scheduled_deletion(conn, "881", past)
         self._insert_item(conn, "882", "Bad Root", file_path="/etc/passwd")
         self._insert_scheduled_deletion(conn, "882", past)
