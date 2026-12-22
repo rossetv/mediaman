@@ -28,9 +28,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     import sqlite3
@@ -375,14 +375,30 @@ def _finalise_delete(
     logger.info("Deleted %s (%s) by %s", media_id, title, _sanitise_log_field(username))
 
 
+class Shown(NamedTuple):
+    """What a person was shown of an item: its season number, None for a film, and its size."""
+
+    season: int | None
+    size_bytes: int
+
+
 @dataclass(frozen=True)
 class DeletePlan:
     """What a preview showed, to hand back to `delete_confirm`."""
 
     ids: tuple[str, ...]
-    #: The preview's digest; None when nothing was shown first, as on the web, which then has
-    #: no earlier state to compare with.
+    #: The preview's digest; None when there was no preview, as on the web.
     digest: str | None
+    #: By id, what the web page showed of each item; None when it did not say.
+    shown: Mapping[str, Shown] | None = None
+
+    def is_still(self, found: list[tuple[str, MediaDeleteSnapshot]]) -> bool:
+        """Whether every item *found* is as the person was shown it, where that is known."""
+        if self.digest is not None and _digest(found) != self.digest:
+            return False
+        return self.shown is None or self.shown == {
+            each: Shown(snap.season_number, snap.file_size_bytes or 0) for each, snap in found
+        }
 
 
 @dataclass(frozen=True)
@@ -771,9 +787,10 @@ def _delete_all(
         taken.append(at)
 
     found = _snapshots(conn, list(plan.ids), batch)
-    if plan.digest is not None and _digest(found) != plan.digest:
+    if not plan.is_still(found):
         raise DeleteRefused(
-            "This changed since it was shown; look at it again before deleting.",
+            "This changed since it was shown; look at it again before deleting. "
+            "Nothing was deleted",
             error="plan_changed",
         )
     if not even_if_playing and (why := _playing(conn, secret_key, found)) is not None:

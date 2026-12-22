@@ -8,6 +8,8 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.auth._token_hashing import hash_token
+from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion as delete_route
@@ -18,6 +20,7 @@ from tests.unit.web.test_library_mutations import (
     _app,
     _insert_movie,
     _insert_tv_season,
+    _paths,
     _row_exists,
     library,  # noqa: F401
 )
@@ -161,6 +164,57 @@ class TestWholeShow:
         assert resp.status_code == 409
         assert sorted(resp.json()["deleted"]) == ["s1", "s2"]
         assert _row_exists(conn, "s3")
+
+
+class TestWhatWasShown:
+    """What the page showed of each item is held against what it is when the delete comes in."""
+
+    _SHOWN = {n: {"season": n, "bytes": 2_000_000} for n in (1, 2)}
+
+    def _delete(self, client, shown):
+        return client.post(
+            "/api/media/s1/delete",
+            json={"seasons": ["s2"], "shown": {f"s{n}": was for n, was in shown.items()}},
+        )
+
+    def test_seasons_that_still_are_what_was_shown_go(self, app_factory, authed_client, conn):
+        _show(conn, 2)
+        client = authed_client(_app(app_factory, conn), conn)
+
+        assert self._delete(client, self._SHOWN).status_code == 200
+        assert not (_row_exists(conn, "s1") or _row_exists(conn, "s2"))
+
+    @pytest.mark.parametrize(
+        "change", ["season_number = 7", "file_size_bytes = 9_000_000"], ids=["season", "size"]
+    )
+    def test_one_that_changed_while_the_password_was_typed_stops_them_all(
+        self, app_factory, authed_client, conn, change
+    ):
+        _show(conn, 2)
+        files = [path for n in (1, 2) for path in _paths(conn, f"s{n}")]
+        client = authed_client(_app(app_factory, conn), conn)
+        token = client.cookies.get(HOST_SESSION_COOKIE)
+        for _ in range(3):
+            assert delete_route._DELETES_WITHOUT_PASSWORD.check(hash_token(token))
+        assert self._delete(client, self._SHOWN).json()["error"] == "reauth_required"
+
+        conn.execute(f"UPDATE media_items SET {change} WHERE id = 's2'")
+        grant_recent_reauth(conn, token, "admin")
+        conn.commit()
+        resp = self._delete(client, self._SHOWN)
+
+        assert (resp.status_code, resp.json()["error"]) == (409, "plan_changed")
+        assert _row_exists(conn, "s1") and _row_exists(conn, "s2")
+        assert files and all(path.exists() for path in files)
+
+    def test_one_that_was_not_shown_stops_them_all(self, app_factory, authed_client, conn):
+        _show(conn, 2)
+        client = authed_client(_app(app_factory, conn), conn)
+
+        resp = self._delete(client, {1: self._SHOWN[1]})
+
+        assert resp.status_code == 409
+        assert _row_exists(conn, "s1") and _row_exists(conn, "s2")
 
 
 class TestPasswordAgain:
