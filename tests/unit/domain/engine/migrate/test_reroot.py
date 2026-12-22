@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate.reroot import RootMapRefused, apply_root_map, parse_root_map
+
+# Root can write a folder whatever its mode, so a read-only folder is no test there.
+_READ_ONLY = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes read-only folders"
+)
 
 NOW = "2026-03-01T12:00:00+00:00"
 
@@ -73,11 +80,11 @@ def test_the_arr_data_is_renamed_with_the_longest_prefix_winning(conn, media):
     ("pairs", "roots"),
     [
         (lambda media: [f"/srv/tv={media}/missing"], ["/srv/tv"]),
-        (lambda media: [f"/srv/tv={media}/locked"], ["/srv/tv"]),
+        pytest.param(lambda media: [f"/srv/tv={media}/locked"], ["/srv/tv"], marks=_READ_ONLY),
         (lambda media: [f"/srv/films={media}/tv"], ["/srv/tv"]),
         (lambda media: [f"/srv/tv={media}/tv"], ["/srv/tv", "MEDIA/tv"]),
         (lambda media: [f"/srv/tv={media}"], ["/srv/tv/a"]),
-        (lambda media: [f"/srv/tv={media}"], ["/srv/tv/locked"]),
+        pytest.param(lambda media: [f"/srv/tv={media}"], ["/srv/tv/locked"], marks=_READ_ONLY),
     ],
     ids=[
         "target-not-a-folder",

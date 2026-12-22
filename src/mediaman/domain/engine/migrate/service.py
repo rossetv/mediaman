@@ -48,7 +48,12 @@ from mediaman.domain.engine.migrate.arr_read import (
 from mediaman.domain.engine.migrate.config import adopt_blocklist, adopt_config
 from mediaman.domain.engine.migrate.numbering_check import compare_numbering
 from mediaman.domain.engine.migrate.report import MigrationReport
-from mediaman.domain.engine.migrate.reroot import RootMap, apply_root_map
+from mediaman.domain.engine.migrate.reroot import (
+    RootMap,
+    RootMapRefused,
+    apply_root_map,
+    keep_root_map,
+)
 from mediaman.platform.db import init_db, open_thread_connection, write_transaction
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
 from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY, EngineSchemaChangedError
@@ -325,13 +330,15 @@ def run_adopters(
     folder gets a note, for a caller that lists the root folders itself.
 
     *root_map* renames the apps' folders, and the engine's root folders already adopted, in
-    the configuration's transaction (``reroot``). With *refresh*, the titles already adopted
+    the configuration's transaction (``reroot``), and is remembered: a later run must give
+    the same. With *refresh*, the titles already adopted
     are made what the apps hold now, each whole, rather than skipped.
 
     Raises:
         MissingRootsError: *refuse_missing_roots* is set and a root folder titles would go
             in is missing; nothing was written.
-        RootMapRefused: *root_map* cannot be used; nothing was written.
+        RootMapRefused: *root_map* cannot be used, or is not the one used before; nothing
+            was written.
         RefreshRefused: *refresh* is set and the engine has been switched on; nothing was
             written.
         ArrReadError: an app could not be read for a title's episodes or files.
@@ -342,6 +349,7 @@ def run_adopters(
         conn.execute("BEGIN IMMEDIATE")
         if refresh and engine_switched_on(conn):
             raise RefreshRefused()
+        keep_root_map(conn, root_map or [])
         for old, new in apply_root_map(conn, root_map or [], data):
             report.note(f"Root folder {old} is now {new}.")
         profiles = adopt_config(conn, data, report, now)
@@ -708,6 +716,7 @@ def dry_run(
     sonarr: ArrTarget | None,
     radarr: ArrTarget | None,
     progress: Progress,
+    root_map: RootMap | None = None,
 ) -> dict[str, Any]:
     """What ``apply`` would do, tried on a temporary copy of the database at *db_path*.
 
@@ -715,7 +724,7 @@ def dry_run(
     as long as reading the apps; the summary's notes say so.
 
     Raises:
-        ArrUnreachable, NoRoomForCopy, SchemaTooOld: nothing was changed.
+        ArrUnreachable, NoRoomForCopy, SchemaTooOld, RootMapRefused: nothing was changed.
     """
     report = _SummaryReport()
     progress = resent = _Resent(progress)
@@ -730,6 +739,7 @@ def dry_run(
                 tmdb_client(conn, secret_key),
                 progress=_following_titles(progress, report, data),
                 roots_fix="",  # the page lists the root folders itself
+                root_map=root_map,
             )
         except ArrReadError as exc:
             raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
@@ -762,6 +772,7 @@ def apply(
     progress: Progress,
     *,
     actor: str = "setup",
+    root_map: RootMap | None = None,
 ) -> dict[str, Any]:
     """Copy the apps' library into the engine on *conn*, a connection of this thread's own,
     and write an audit entry for it as *actor*.
@@ -769,9 +780,11 @@ def apply(
     It may run with the engine on: each title is committed whole, with its blocklist entries,
     so the engine never sees half a title, nor one whose refused releases are not yet blocked.
 
+    *root_map* is as ``run_adopters`` takes it.
+
     Raises:
         ArrUnreachable: an app could not be read; the text says what was kept.
-        MissingRootsError: nothing was changed.
+        MissingRootsError, RootMapRefused: nothing was changed.
     """
     report = _SummaryReport()
     progress = resent = _Resent(progress)
@@ -786,9 +799,11 @@ def apply(
             pause=time.sleep,
             progress=_following_titles(progress, report, data),
             roots_fix="",
+            root_map=root_map,
         )
     except Exception as exc:
-        if not isinstance(exc, MissingRootsError):  # that one refuses before it writes anything
+        # These refuse before anything is written.
+        if not isinstance(exc, (MissingRootsError, RootMapRefused)):
             _audit_failed_move(conn, actor, report)
         if isinstance(exc, ArrReadError):
             raise ArrUnreachable(f"{exc}. {KEPT}") from exc

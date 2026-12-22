@@ -18,10 +18,12 @@ under other folders than mediaman does: their folders are renamed as they are ad
 the engine's root folders already adopted are renamed too, which is all it does when no
 app is given. ``--refresh`` makes each title already adopted what the apps hold now (its
 files, episodes and what is wanted), until the engine is first switched on.
+The map is remembered, and a later run that reads the apps must give the same.
 ``--undo-rekey`` turns the rows the engine carried over to its own ids at its first start
 switched on back to Sonarr's and Radarr's, for a rollback to the apps without restoring the
-database; the engine must not be switched on meanwhile. Each is a dry run without
-``--apply``.
+database, and lets ``--refresh`` run again before the next switch; ``--apply`` needs the
+engine not switched on. Each is a dry run without ``--apply``. A title that could not be
+adopted or refreshed makes an applied run exit 1.
 """
 
 from __future__ import annotations
@@ -38,14 +40,16 @@ from pathlib import Path
 from typing import NoReturn
 
 from mediaman.config import ConfigError, load_config
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError
-from mediaman.domain.engine.migrate.rekey import RekeyRefused, undo_rekey
+from mediaman.domain.engine.migrate.rekey import ENGINE_ON, RekeyRefused, undo_rekey
 from mediaman.domain.engine.migrate.report import MigrationReport
 from mediaman.domain.engine.migrate.reroot import (
     RootMap,
     RootMapRefused,
     apply_root_map,
     parse_root_map,
+    rename_kept_root_map,
 )
 from mediaman.domain.engine.migrate.service import (
     KEPT,
@@ -66,6 +70,7 @@ from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 from mediaman.shared.audit import security_event_or_raise
 
 _KEY_ENV = {"Sonarr": "MEDIAMAN_MIGRATE_SONARR_KEY", "Radarr": "MEDIAMAN_MIGRATE_RADARR_KEY"}
+_TITLE_KINDS = ("series", "movie", "series refreshed", "movie refreshed")
 
 
 def _fail(message: str) -> NoReturn:
@@ -139,6 +144,7 @@ def _reroot_only(db_path: Path, pairs: RootMap, *, apply: bool) -> None:
         try:
             with write_transaction(conn):
                 moved = apply_root_map(conn, pairs)
+                rename_kept_root_map(conn, pairs)
                 if apply:
                     security_event_or_raise(
                         conn, event="migrate.roots_mapped", actor="cli", detail=dict(moved)
@@ -155,29 +161,42 @@ def _reroot_only(db_path: Path, pairs: RootMap, *, apply: bool) -> None:
 def _undo_rekey(db_path: Path, *, apply: bool) -> None:
     with _open(db_path, apply=apply) as conn:
         try:
-            done = undo_rekey(conn)
+            done = undo_rekey(conn, refuse_on=apply)
         except RekeyRefused as exc:
             _fail(f"{exc}. Nothing was changed.")
         except sqlite3.Error as exc:
             _fail(f"the rows could not be turned back ({exc}). Nothing was changed.")
-        if apply and not done.not_rekeyed:
+        if apply and (done.rows or done.switch_cleared):
             try:
                 with write_transaction(conn):
                     security_event_or_raise(
-                        conn, event="migrate.rekey_undone", actor="cli", detail={**done.rows}
+                        conn,
+                        event="migrate.rekey_undone",
+                        actor="cli",
+                        detail={**done.rows, "switch_cleared": done.switch_cleared},
                     )
             except sqlite3.Error as exc:
                 _fail(
                     f"the rows were turned back, but the audit entry could not be written ({exc})."
                 )
     if done.not_rekeyed:
-        print("The rows were never carried over to the engine's ids. Nothing was changed.")
-        return
+        print("The rows were never carried over to the engine's ids.")
     for table, count in done.rows.items():
         print(f"{table}: {count} rows keyed by Sonarr and Radarr ids again")
     for line in done.unmatched:
         print(f"No Sonarr or Radarr id for {line}; kept, naming nothing.")
-    print("Applied." if apply else "Dry run: nothing was changed. Run again with --apply.")
+    if done.switch_cleared:
+        print(
+            "The engine no longer counts as switched on: --refresh may run before the next switch."
+        )
+    if not done.rows and not done.switch_cleared:
+        print("Nothing was changed.")
+    elif apply:
+        print("Applied.")
+    else:
+        if engine_mode() == "on":
+            print(f"--apply is refused while {ENGINE_ON}.")
+        print("Dry run: nothing was changed. Run again with --apply.")
 
 
 def migrate_arr_cli() -> None:
@@ -297,4 +316,14 @@ def migrate_arr_cli() -> None:
 
     print(report.render())
     _write_report(report, report_path)
-    print("Applied." if args.apply else "Dry run: nothing was changed. Run again with --apply.")
+    if not args.apply:
+        print("Dry run: nothing was changed. Run again with --apply.")
+        return
+    failed = sum(report.count(kind, "unresolved") for kind in _TITLE_KINDS)
+    if failed:
+        titles = "1 title" if failed == 1 else f"{failed} titles"
+        _fail(
+            f"applied, but {titles} could not be adopted or refreshed; each is listed above"
+            " with why. The rest is in. Fix them and run it again."
+        )
+    print("Applied.")

@@ -7,10 +7,14 @@ already adopted are renamed in place. A prefix matches whole path segments only,
 ``/tv`` names ``/tv`` and ``/tv/anime`` but never ``/tvshows``; where two prefixes match,
 the longer wins. Titles and files are stored relative to their root folder, so renaming
 the root folders moves them all.
+
+The map a run that reads the apps used is remembered: a later such run must give the same,
+else the apps' folders would come in as new root folders beside the renamed ones.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import sqlite3
@@ -20,6 +24,9 @@ from typing import Any
 from mediaman.platform.db import write_transaction
 
 RootMap = list[tuple[str, str]]
+
+#: The ``engine_meta`` key holding the root map last used, as JSON ``[[arr, ours], ...]``.
+ROOT_MAP_KEY = "migrate_root_map"
 
 
 class RootMapRefused(ValueError):
@@ -152,3 +159,41 @@ def _refuse_overlaps(paths: list[str]) -> None:
                     f"Root folders {path} and {other} would be the same folder or one inside"
                     " the other. Remove the one not used in Media management first."
                 )
+
+
+def remembered_root_map(conn: sqlite3.Connection) -> RootMap:
+    """The root map a run that read the apps last used; empty when none was."""
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (ROOT_MAP_KEY,)).fetchone()
+    return [] if row is None else [(arr, ours) for arr, ours in json.loads(row[0])]
+
+
+def _remember(conn: sqlite3.Connection, pairs: RootMap) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+        (ROOT_MAP_KEY, json.dumps([list(pair) for pair in pairs])),
+    )
+
+
+def keep_root_map(conn: sqlite3.Connection, pairs: RootMap) -> None:
+    """Remember *pairs* for a run that reads the apps; joins the caller's transaction.
+
+    Raises:
+        RootMapRefused, writing nothing: another map was used before, *pairs* empty included.
+    """
+    before = remembered_root_map(conn)
+    if before and set(before) != set(pairs):
+        given = " ".join(f"{arr}={ours}" for arr, ours in before)
+        raise RootMapRefused(
+            f"Sonarr's and Radarr's folders were mapped to mediaman's before, as {given}."
+            " Give that same folder map again (--root-map), or their folders would come in"
+            " as new root folders."
+        )
+    if pairs and not before:
+        _remember(conn, pairs)
+
+
+def rename_kept_root_map(conn: sqlite3.Connection, pairs: RootMap) -> None:
+    """After *pairs* renamed the root folders alone: the remembered map's folders renamed
+    by them too, or *pairs* remembered where none was; joins the caller's transaction."""
+    before = remembered_root_map(conn)
+    _remember(conn, [(arr, map_path(ours, pairs)) for arr, ours in before] if before else pairs)

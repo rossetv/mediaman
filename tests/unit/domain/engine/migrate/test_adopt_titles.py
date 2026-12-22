@@ -755,3 +755,88 @@ def test_episodes_sonarr_renumbered_keep_their_engine_rows(conn, roots):
     assert len(after) == 3
     assert after[1, 2]["id"] == first == id_map.engine_id(conn, "sonarr", "episode", 101)
     assert after[1, 2]["title"] == "Arrival"
+
+
+def test_an_episode_sonarr_made_again_under_a_new_id_is_mapped_by_that_id_alone(conn, roots):
+    _adopt(conn, _data(), FakeReport(), NOW)
+    row = id_map.engine_id(conn, "sonarr", "episode", 102)
+    episodes = _episodes()
+    episodes[1]["id"] = 152
+
+    _adopt(conn, _data(episodes=episodes), FakeReport(), NOW, refresh=True)
+
+    assert id_map.engine_id(conn, "sonarr", "episode", 152) == row
+    assert id_map.engine_id(conn, "sonarr", "episode", 102) is None
+
+
+def test_a_refresh_follows_a_title_folder_renamed_or_moved_to_another_root(conn, roots):
+    other_root = store.add_root_folder(conn, "anime", "/media/anime2", NOW)
+    _adopt(conn, _data(), FakeReport(), NOW)
+    _link_library(conn, "9", other_root)
+
+    renamed = _series(path="/media/anime/Harbour Lights (2019) [x]")
+    _adopt(conn, _data(series=[renamed]), FakeReport(), NOW, refresh=True)
+    assert _only_series(conn)["path"] == "Harbour Lights (2019) [x]"
+
+    moved = _series(path="/media/anime2/Harbour Lights (2019)")
+    _adopt(conn, _data(series=[moved]), FakeReport(), NOW, refresh=True)
+    series = _only_series(conn)
+    assert (series["root_folder_id"], series["path"]) == (other_root, "Harbour Lights (2019)")
+    assert series["plex_library_id"] == "9"
+
+
+def test_a_refresh_follows_a_movie_folder_renamed_in_radarr(conn, roots):
+    data = _data(series=[], movies=[_movie()], movie_files=[_movie_file()])
+    _adopt(conn, data, FakeReport(), NOW)
+
+    renamed = _movie(path="/media/movies/Quiet Orchard (2018) {tmdb-60001}")
+    _adopt(conn, _data(series=[], movies=[renamed], movie_files=[_movie_file()]), FakeReport(),
+           NOW, refresh=True)  # fmt: skip
+
+    path = conn.execute("SELECT path FROM engine_movies").fetchone()[0]
+    assert path == "Quiet Orchard (2018) {tmdb-60001}"
+
+
+@pytest.mark.parametrize("refresh", [True, False], ids=["refresh", "plain-run"])
+def test_a_movie_radarr_added_again_under_a_new_id_keeps_its_engine_title(conn, roots, refresh):
+    _adopt(conn, _data(series=[], movies=[_movie()], movie_files=[_movie_file()]), FakeReport(),
+           NOW)  # fmt: skip
+    title = id_map.engine_id(conn, "radarr", "movie", 21)
+    again = _movie(id=33)
+
+    report = FakeReport()
+    _adopt(conn, _data(series=[], movies=[again], movie_files=[_movie_file(movieId=33)]), report,
+           NOW, refresh=refresh)  # fmt: skip
+
+    assert _besides_profiles(report) == []
+    assert id_map.engine_id(conn, "radarr", "movie", 33) == title
+    assert id_map.engine_id(conn, "radarr", "movie", 21) is None
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 1
+
+
+def test_a_series_sonarr_added_again_under_a_new_id_keeps_its_engine_title(conn, roots):
+    _adopt(conn, _data(), FakeReport(), NOW)
+    title = id_map.engine_id(conn, "sonarr", "series", 11)
+    data = _data(series=[_series(id=12)])
+    data["sonarr_episodes"] = {12: _episodes()}
+    data["sonarr_episodefiles"] = {12: [_episode_file()]}
+
+    report = FakeReport()
+    _adopt(conn, data, report, NOW, refresh=True)
+
+    assert _besides_profiles(report) == []
+    assert id_map.engine_id(conn, "sonarr", "series", 12) == title
+
+
+def test_a_title_still_listed_under_its_old_id_is_not_taken_by_a_second_record(conn, roots):
+    _adopt(conn, _data(series=[], movies=[_movie()], movie_files=[_movie_file()]), FakeReport(),
+           NOW)  # fmt: skip
+    twin = _movie(id=33)
+
+    report = FakeReport()
+    _adopt(conn, _data(series=[], movies=[_movie(), twin], movie_files=[_movie_file()]), report,
+           NOW)  # fmt: skip
+
+    assert any("already another movie" in line for line in report.lines)
+    assert id_map.engine_id(conn, "radarr", "movie", 21) is not None
+    assert id_map.engine_id(conn, "radarr", "movie", 33) is None

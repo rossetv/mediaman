@@ -558,7 +558,7 @@ def test_apply_goes_ahead_when_the_only_root_not_on_disk_holds_no_title(
 ):
     (tmp_path / "tv").mkdir()
     (tmp_path / "movies").mkdir()
-    data = _arr_library(tmp_path)
+    data = _every_title_adoptable(_arr_library(tmp_path))
     data["radarr_rootfolders"].append({"path": str(tmp_path / "old-movies")})
     _real_run(monkeypatch, data_dir, data, "--apply")
 
@@ -678,11 +678,17 @@ def _audit_actions(data_dir) -> list[str]:
         conn.close()
 
 
+def _every_title_adoptable(data: dict) -> dict:
+    """*data* without its show that has no TMDB id, which no token here can look up."""
+    data["sonarr_series"] = [s for s in data["sonarr_series"] if s.get("tmdbId")]
+    return data
+
+
 def _adopted_library(data_dir, monkeypatch, tmp_path) -> dict:
     """The invented library adopted, its folders then also mounted under media/."""
     for name in ("tv", "movies", "media/tv", "media/movies"):
         (tmp_path / name).mkdir(parents=True)
-    data = _arr_library(tmp_path)
+    data = _every_title_adoptable(_arr_library(tmp_path))
     _real_run(monkeypatch, data_dir, data, "--apply")
     migrate_arr.migrate_arr_cli()
     return data
@@ -779,3 +785,105 @@ def test_undo_rekey_turns_the_rows_back_to_arr_ids(data_dir, monkeypatch, capsys
     assert conn.execute("SELECT arr_id FROM language_copies").fetchone()[0] == 21
     conn.close()
     assert "sec:migrate.rekey_undone" in _audit_actions(data_dir)
+
+
+def _digest(data_dir) -> list:
+    conn = sqlite3.connect(str(data_dir / "mediaman.db"))
+    try:
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'"
+                                             " AND name NOT LIKE 'sqlite_%'")]  # fmt: skip
+        return [(t, sorted(map(repr, conn.execute(f'SELECT * FROM "{t}"')))) for t in tables]
+    finally:
+        conn.close()
+
+
+def _map_args(tmp_path, media_tv) -> tuple[str, ...]:
+    return (
+        "--root-map", f"{tmp_path / 'tv'}={media_tv}",
+        "--root-map", f"{tmp_path / 'movies'}={tmp_path / 'media' / 'movies'}",
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("again", ["none", "other"])
+def test_a_refresh_without_the_root_map_used_before_is_refused_and_changes_nothing(
+    data_dir, monkeypatch, tmp_path, capsys, again
+):
+    data = _adopted_library(data_dir, monkeypatch, tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    _real_run(monkeypatch, data_dir, data, "--refresh", "--apply",
+              *_map_args(tmp_path, tmp_path / "media" / "tv"))  # fmt: skip
+    migrate_arr.migrate_arr_cli()
+    capsys.readouterr()
+    before = _digest(data_dir)
+    extra = () if again == "none" else _map_args(tmp_path, tmp_path / "elsewhere")
+    _real_run(monkeypatch, data_dir, data, "--refresh", "--apply", *extra)
+
+    with pytest.raises(SystemExit) as stopped:
+        migrate_arr.migrate_arr_cli()
+
+    assert stopped.value.code == 1
+    assert _digest(data_dir) == before
+    assert "--root-map" in capsys.readouterr().err
+
+
+def test_a_root_map_alone_is_remembered_for_the_next_refresh(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    data = _adopted_library(data_dir, monkeypatch, tmp_path)
+    _env(monkeypatch, data_dir, *_map_args(tmp_path, tmp_path / "media" / "tv"), "--apply")
+    migrate_arr.migrate_arr_cli()
+
+    _real_run(monkeypatch, data_dir, data, "--refresh", "--apply")
+    with pytest.raises(SystemExit):
+        migrate_arr.migrate_arr_cli()
+    _real_run(monkeypatch, data_dir, data, "--refresh", "--apply",
+              *_map_args(tmp_path, tmp_path / "media" / "tv"))  # fmt: skip
+    migrate_arr.migrate_arr_cli()
+
+    assert capsys.readouterr().out.rstrip().endswith("Applied.")
+    assert _engine_roots(data_dir) == [str(tmp_path / "media" / "movies"),
+                                       str(tmp_path / "media" / "tv")]  # fmt: skip
+
+
+def test_an_applied_run_with_a_title_not_adopted_exits_1_saying_so(
+    data_dir, monkeypatch, tmp_path, capsys
+):
+    for name in ("tv", "movies"):
+        (tmp_path / name).mkdir()
+    # Its show with no TMDB id cannot be looked up without a token.
+    _real_run(monkeypatch, data_dir, _arr_library(tmp_path), "--apply")
+
+    with pytest.raises(SystemExit) as stopped:
+        migrate_arr.migrate_arr_cli()
+
+    said = capsys.readouterr()
+    assert stopped.value.code == 1
+    assert "Applied." not in said.out
+    assert "1 title could not be adopted" in said.err
+    assert _counts(data_dir, "engine_series", "engine_movies") == {
+        "engine_series": 1,
+        "engine_movies": 1,
+    }
+
+
+def test_undo_rekey_may_be_tried_while_the_engine_is_on_and_changes_nothing(
+    data_dir, monkeypatch, capsys
+):
+    conn = init_db(str(data_dir / "mediaman.db"))
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('arr_rekeyed_at', 'x')")
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', 'x')")
+    conn.commit()
+    conn.close()
+    before = _digest(data_dir)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    _env(monkeypatch, data_dir, "--undo-rekey")
+
+    migrate_arr.migrate_arr_cli()
+
+    out = capsys.readouterr().out
+    assert "--apply is refused" in out and "Dry run" in out
+    assert _digest(data_dir) == before
+    _env(monkeypatch, data_dir, "--undo-rekey", "--apply")
+    with pytest.raises(SystemExit):
+        migrate_arr.migrate_arr_cli()
+    assert _digest(data_dir) == before

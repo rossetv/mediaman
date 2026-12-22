@@ -616,8 +616,9 @@ def rekey_at_switch_on(
     if not done.already_done:
         logger.warning(
             "moved the rows kept by Sonarr and Radarr ids to the engine: %s; %d titles"
-            " evicted for deletions the arrs were never told of; %d ids not found."
-            " A rollback to the arrs from here needs the database from before this start",
+            " evicted for deletions the arrs were never told of; %d ids not found. To roll"
+            " back to the arrs, set MEDIAMAN_ENGINE to off, restart and run"
+            " mediaman-migrate-arr --undo-rekey --apply",
             ", ".join(f"{n} {table}" for table, n in done.rows.items()) or "no rows",
             done.evicted,
             len(done.unmatched),
