@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +12,7 @@ from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail import indexer_expiry
 from mediaman.platform.db import get_db
 from mediaman.web.routes.settings import engine_clients, engine_indexers
@@ -204,6 +205,12 @@ def test_an_indexer_can_be_removed_once(client, conn, secret_key):
     assert config_store.list_indexers(conn, secret_key) == []
     assert client.delete(url).status_code == 404
     assert client.put(url, json={"priority": 3}).status_code == 404
+
+
+def test_an_indexer_is_saved_while_the_stand_in_engine_runs(app_factory, authed_client, conn):
+    stand_in = FakeEngine(now=datetime(2026, 1, 1, tzinfo=UTC))
+    app = app_factory(engine_indexers.router, conn=conn, state_extras={"engine": stand_in})
+    assert _new_indexer(authed_client(app, conn, with_reauth=True)).status_code == 201
 
 
 # --- download clients ---

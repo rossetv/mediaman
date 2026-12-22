@@ -639,6 +639,10 @@ class Engine(Protocol):
 
     def health(self) -> Health: ...
 
+    def indexers_changed(self) -> None:
+        """Take up the saved indexers now."""
+        ...
+
     def indexer_answered(
         self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
     ) -> None:

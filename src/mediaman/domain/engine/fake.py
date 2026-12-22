@@ -548,6 +548,9 @@ class FakeEngine:
     ) -> None:
         """The fake keeps no status of an indexer."""
 
+    def indexers_changed(self) -> None:
+        """The fake reads no saved indexer."""
+
     def client_resumed(self) -> None:
         self._client_paused = False
 
