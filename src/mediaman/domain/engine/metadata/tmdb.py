@@ -34,6 +34,8 @@ from mediaman.platform.http.client import SafeHTTPRateLimited
 
 _BASE = "https://api.themoviedb.org/3"
 _SOURCE = "tmdb"
+#: The types of series whose episodes are posted by the day they aired.
+_BY_DATE = ("Talk Show", "News")
 #: Most appended requests TMDB accepts on one call.
 _APPEND_LIMIT = 20
 #: A series with hundreds of episodes answers a season batch with several MiB.
@@ -243,6 +245,7 @@ class TmdbMetadataClient:
                 runtime_minutes=_series_runtime(show, seasons),
                 seasons=seasons,
                 alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results")),
+                by_date=show.get("type") in _BY_DATE,
             )
         except (ValueError, TypeError) as exc:
             raise TmdbResponseError(f"TMDB's series {tmdb_id} was unusable: {exc}") from None

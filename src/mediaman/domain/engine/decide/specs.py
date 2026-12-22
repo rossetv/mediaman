@@ -6,7 +6,7 @@ Copyright (c) Team Sonarr and Team Radarr, GPL-3.0. Kept: raw disk, the profile'
 hardcoded subtitles, 3D, extras,
 refused terms, Dolby Vision, language and size, sample, title and episode match, season packs,
 monitored, queue, upgrade, same-group repacks, blocklist and free space. Left out: torrent,
-delay, daily-series and indexer-flag checks. Deliberate differences: an overlap with an active
+delay and indexer-flag checks. Deliberate differences: an overlap with an active
 grab refuses even an upgrade (one grab per episode at a time), and the checks are pure, so
 the blocklist and the free space come in from the caller.
 
@@ -171,7 +171,7 @@ def _raw_disc(candidate: Candidate) -> list[Refusal]:
     series = candidate.parsed.series
     # A disc holds several episodes, so one that is named alone is a file, however it is tagged.
     several = series is not None and not (
-        series.episodes or series.absolute_episodes or series.part
+        series.episodes or series.absolute_episodes or series.part or series.air_date
     )
     if any(rx.search(candidate.name) for rx in _RAW_DISC) or (
         several and is_show_disc(candidate.name)

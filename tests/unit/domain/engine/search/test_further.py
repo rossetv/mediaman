@@ -195,6 +195,38 @@ def test_a_season_with_more_posts_than_any_search_reads_is_found_whole_in_time(w
     assert world.missing() == 5
 
 
+class _ByDate(_Indexer):
+    """Knows its posts by the year and the day in their names alone."""
+
+    def search(self, kind, *, season=None, episode=None, **asked):
+        page = super().search(kind, episode=None, **asked)
+        self.asked[-1] = (*self.asked[-1][:2], episode)
+        day = f".{season}." + (str(episode).replace("/", ".") + "." if episode else "")
+        return [item for item in page if day in item.title]
+
+
+def test_a_nightly_show_posted_by_date_is_found_for_one_query_more(world):
+    unit = world.season(1)
+    nights = [START - timedelta(days=n) for n in range(10, 0, -1)]
+    for n, night in enumerate(nights, 2):
+        store.add_episode(
+            world.conn, unit.title_id, 1, n, air_date_utc=night.date().isoformat(), monitored=0
+        )
+    last = nights[-1]
+    world.conn.execute(
+        "UPDATE engine_episodes SET monitored = episode_number = 11 WHERE series_id = ?",
+        (unit.title_id,),
+    )
+    names = [f"Example.Show.{night:%Y.%m.%d}.Some.Guest.1080p.WEB-DL.x264-GRP" for night in nights]
+    indexer = _ByDate(*names)
+    world.start(indexer)
+
+    world.press(unit)
+
+    assert world.grabber.names == [names[-1]]
+    assert sorted(str(asked) for _, _, asked in indexer.asked) == [f"{last:%m/%d}", "11"]
+
+
 def test_a_good_copy_behind_a_page_of_bad_ones_is_found(world):
     [film] = world.films(1)
     good = FILM.format(n=0, g=1)

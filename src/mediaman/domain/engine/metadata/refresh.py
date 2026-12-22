@@ -96,6 +96,7 @@ _XEM_NUMBERS = ("absolute_number", "scene_season", "scene_episode", "scene_absol
 _HOME_DATE_KNOWN = "home_release:"  # movie id
 _TMDB_NAME = "tmdb_name:"  # frozen series id
 _TVDB_IDS = "tvdb_ids:"  # series' TMDB id
+_BY_DATE = "posted_by_date:"  # series id: news or a talk show
 _XEM_UNMAPPED = "xem_unmapped:"  # series id: XEM last had no mapping for it
 _XEM_AWAITED = "xem_awaited:"  # series id: its numbers wait for XEM to answer
 #: TMDB's code for an absolute-order episode group.
@@ -267,6 +268,11 @@ def _due(
 def awaits_xem(conn: sqlite3.Connection, series_id: int) -> bool:
     """Whether the series' numbers wait for XEM to answer."""
     return _recall(conn, f"{_XEM_AWAITED}{series_id}") is not None
+
+
+def airs_by_date(conn: sqlite3.Connection, series_id: int) -> bool:
+    """Whether the series is news or a talk show, whose posts are named by the day they aired."""
+    return _recall(conn, f"{_BY_DATE}{series_id}") is not None
 
 
 def _keys(conn: sqlite3.Connection, prefix: str) -> set[str]:
@@ -570,6 +576,7 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
         namesakes.learn(conn, series_id, read.namesakes, stamp)
     if read.tvdb_reads is not None:
         _remember(conn, f"{_TVDB_IDS}{info.tmdb_id}", json.dumps(read.tvdb_reads))
+    _remember(conn, f"{_BY_DATE}{series_id}", "1" if info.by_date else None)
     if read.xem_mapped is not None:
         _remember(conn, f"{_XEM_UNMAPPED}{series_id}", None if read.xem_mapped else "1")
     _remember(conn, f"{_XEM_AWAITED}{series_id}", "1" if read.awaits_xem else None)

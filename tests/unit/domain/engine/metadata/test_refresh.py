@@ -15,6 +15,7 @@ from mediaman.domain.engine.metadata.refresh import (
     RETRY_AFTER,
     RefreshSources,
     _recent_episodes,
+    airs_by_date,
     refresh_title,
     run_due_refreshes,
 )
@@ -764,3 +765,24 @@ def _raises(error):
         raise error
 
     return ask
+
+
+def test_a_late_show_is_known_by_the_night_it_aired_and_as_one_posted_by_date(conn):
+    """TVmaze gives the time in UTC, which is past midnight, and TMDB the night."""
+    series = _series(conn)
+    tmdb, night = FakeTmdb(conn), "2026-02-24"
+    ours = EpisodeInfo(1, 1, tmdb_episode_id=11, air_date_utc=night)
+    theirs = EpisodeInfo(1, 1, air_date_utc="2026-02-25T04:35:00+00:00", aired_on=night)
+    tmdb.infos[1] = SeriesInfo(1, "Example Show", seasons=(SeasonInfo(1, (ours,)),), by_date=True)
+    tvmaze = FakeTvmaze(seasons=(SeasonInfo(1, (theirs,)),))
+    conn.execute("UPDATE engine_series SET tvmaze_id = 77 WHERE id = ?", (series,))
+    conn.commit()
+
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb, tvmaze=tvmaze))
+
+    [row] = store.list_episodes(conn, series)
+    assert (row["air_date_utc"], row["aired_on"]) == ("2026-02-25T04:35:00+00:00", night)
+    assert airs_by_date(conn, series)
+    tmdb.infos[1] = SeriesInfo(1, "Example Show", seasons=(SeasonInfo(1, (ours,)),))
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb, tvmaze=tvmaze))
+    assert not airs_by_date(conn, series)

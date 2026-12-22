@@ -194,6 +194,7 @@ def plan_refresh(
             "tvdb_episode_id": ep.tvdb_episode_id,
             "title": ep.title,
             "air_date_utc": ep.air_date_utc,
+            "aired_on": ep.aired_on,
             "runtime_minutes": ep.runtime_minutes,
             "absolute_number": absolute.get(place),
             "disputed": True if dispute else (False if listing is not None else None),
@@ -346,6 +347,7 @@ def _in_group_order(
                     episode_number=special if only_specials else n,
                     title=known.title if known else None,
                     air_date_utc=known.air_date_utc if known else None,
+                    aired_on=known.aired_on if known else None,
                     tmdb_episode_id=tmdb_id,
                     tvdb_episode_id=known.tvdb_episode_id if known else None,
                 )
@@ -509,6 +511,7 @@ def _plan_frozen(
                 confirmed = _with_tvmaze(ep, theirs.get(_place(ep)))
                 item |= {
                     "air_date_utc": confirmed.air_date_utc,
+                    "aired_on": confirmed.aired_on,
                     "runtime_minutes": confirmed.runtime_minutes,
                 }
             if scene is not None and absolutes is not None and ep.season_number > 0:
@@ -676,6 +679,7 @@ def _frozen_items(
             item |= {
                 "title": ep.title,
                 "air_date_utc": known.air_date_utc,
+                "aired_on": known.aired_on,
                 "runtime_minutes": known.runtime_minutes,
             }
             if item["tmdb_episode_id"] is None:
@@ -721,7 +725,7 @@ def _with_tvmaze(ep: EpisodeInfo, other: EpisodeInfo | None) -> EpisodeInfo:
         and len(theirs) > len("YYYY-MM-DD")
         and (given is None or (len(given) == len("YYYY-MM-DD") and _within_a_day(given, theirs)))
     ):
-        changes["air_date_utc"] = theirs
+        changes |= {"air_date_utc": theirs, "aired_on": given or other.aired_on}
     return replace(ep, **changes) if changes else ep
 
 

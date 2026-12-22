@@ -732,6 +732,7 @@ def _episode_fields(ep: Mapping[str, Any]) -> dict[str, Any]:
         "tvdb_episode_id": _positive(ep.get("tvdbId")),
         "title": _text(ep.get("title")),
         "air_date_utc": _time(ep.get("airDateUtc")) or _text(ep.get("airDate")),
+        "aired_on": _text(ep.get("airDate")),
         "runtime_minutes": _positive(ep.get("runtime")),
     }
 

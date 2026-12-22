@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
+from mediaman.domain.engine.decide.whose import Told
 from mediaman.domain.engine.importing import select
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import (
@@ -592,3 +594,56 @@ def test_a_grab_carries_every_name_of_its_title_and_how_long_each_part_of_it_run
     # A special runs any length, so the show's own says nothing of one.
     assert [(e.title, e.minutes) for e in tv.episodes] == [(None, None), ("Pilot", 90), (None, 45)]
     assert tv.titles == ("Example Show",)
+
+
+# === Files named by the day they aired ===
+
+DATED = "Made.Up.Tonight.2026.12.01{}.1080p.WEB-DL-GRP"
+#: Two aired on the first, and one on the second.
+NIGHTS = {
+    (1, 1): Told("Ada Example", "2026-12-01"),
+    (1, 2): Told("Bob Someone", "2026-12-01"),
+    (1, 3): Told("Cleo Other", "2026-12-02"),
+}
+
+
+@pytest.mark.parametrize(
+    ("release", "places", "file", "chosen", "reason"),
+    [
+        (DATED.format(".Bob.Someone"), [2], DATED.format(".Bob.Someone"), {101}, None),
+        # The release said which of that day's two it is, and the file says no other.
+        (DATED.format(".Bob.Someone"), [2], DATED.format(""), {101}, None),
+        (DATED.format(".Bob.Someone"), [2], DATED.format(".Ada.Example"), None, Reason.NOT_IN_GRAB),
+        (DATED.format(".Bob.Someone"), [2], "Made.Up.Tonight.2026.12.09", None, Reason.NOT_IN_GRAB),
+        (DATED.format(".Bob.Someone"), [2], "abc123", {101}, None),
+        ("Made.Up.Tonight.S01.1080p-GRP", [1, 2, 3], "Made.Up.Tonight.2026.12.02", {102}, None),
+        ("Made.Up.Tonight.S01.1080p-GRP", [1, 2, 3], DATED.format(""), None, Reason.AMBIGUOUS),
+        # Of a pack only one episode is wanted: the file may be the other one of that day.
+        ("Made.Up.Tonight.S01.1080p-GRP", [2], DATED.format(""), None, Reason.AMBIGUOUS),
+        ("Made.Up.Tonight.S01.1080p-GRP", [2], "Made.Up.Tonight.2026.12.02", None,
+         Reason.NOT_IN_GRAB),
+        # A numbered release whose file holds the day it was made, when nothing aired.
+        ("Made.Up.Tonight.S01E03.1080p-GRP", [3], "Made.Up.Tonight.2027.03.05", {102}, None),
+    ],
+)  # fmt: skip
+def test_a_file_named_by_its_day_is_that_days_episode_or_held(
+    release, places, file, chosen, reason
+):
+    grab = replace(_tv(release, tuple(Episode(99 + n, 1, n) for n in places)), told=NIGHTS)
+    taken, flagged, _ = _summary(select_files([_file(f"{file}.mkv")], grab, read=_reader({})))
+    assert {i for ids in taken.values() for i in ids} == (chosen or set())
+    assert list(flagged.values()) == ([reason] if reason else [])
+
+
+def test_a_grab_carries_what_aired_when_in_its_show(conn):
+    series = store.add_series(conn, tmdb_id=1, title="Made Up Tonight", now=NOW)
+    late = store.add_episode(
+        conn, series, 1, 1, air_date_utc="2026-12-02T04:35:00+00:00", aired_on="2026-12-01"
+    )
+    store.add_episode(conn, series, 1, 2, air_date_utc="2026-12-02")
+    state.begin_grab(
+        conn, tracking_id="aaa", release_title=DATED.format(""), episode_ids=[late],
+        kind="tv", title_id=series, origin="press", now=NOW,
+    )  # fmt: skip
+    told = select.find_grab(conn, _job("aaa")).told
+    assert {p: t.aired for p, t in told.items()} == {(1, 1): "2026-12-01", (1, 2): "2026-12-02"}

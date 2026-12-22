@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from enum import StrEnum
 
 from mediaman.domain.engine.api import Kind, Rejection
@@ -43,6 +44,8 @@ class Episode:
     scene_absolute: int | None = None
     #: Aired, or airs within a day: a season pack is taken only once all of it has.
     aired: bool = True
+    #: The day it aired, where the show's releases are named by it, to be searched for by.
+    asked_day: date | None = None
 
 
 @dataclass(frozen=True)

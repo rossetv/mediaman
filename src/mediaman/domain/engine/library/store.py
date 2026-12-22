@@ -46,7 +46,7 @@ _MOVIE_FIELDS = frozenset(
 _EPISODE_FIELDS = frozenset(
     {
         "absolute_number", "scene_season", "scene_episode", "scene_absolute", "tmdb_episode_id",
-        "tvdb_episode_id", "title", "air_date_utc", "runtime_minutes", "monitored",
+        "tvdb_episode_id", "title", "air_date_utc", "aired_on", "runtime_minutes", "monitored",
     }
 )  # fmt: skip
 
@@ -705,7 +705,7 @@ _NUMBER_FIELDS = (
     "scene_episode",
     "scene_absolute",
 )
-_INFO_FIELDS = ("title", "air_date_utc", "runtime_minutes")
+_INFO_FIELDS = ("title", "air_date_utc", "aired_on", "runtime_minutes")
 _ID_FIELDS = ("tvdb_episode_id", "tmdb_episode_id")
 _ID_COLUMNS = ("tmdb_episode_id", "tvdb_episode_id")
 
@@ -968,7 +968,10 @@ def refresh_episodes(
             moved = _place(row) != (season, number)
             sets: dict[str, Any] = _given(ep, _INFO_FIELDS)
             if _keeps_air_time(row["air_date_utc"], sets.get("air_date_utc")):
-                del sets["air_date_utc"]
+                # The day it aired where it was shown, which the time in UTC may not fall on.
+                sets["aired_on"] = sets.pop("air_date_utc").strip()
+            elif "air_date_utc" in sets:
+                sets.setdefault("aired_on", None)
             # renumbered: the row takes the source's number now; kept: it keeps its own.
             renumbered = kept = False
             if frozen:

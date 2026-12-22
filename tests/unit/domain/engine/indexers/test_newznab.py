@@ -154,6 +154,19 @@ def test_tv_search_uses_only_supported_ids_and_strips_tt() -> None:
     assert len(items) == 2
 
 
+@pytest.mark.parametrize(
+    ("caps", "sent"),
+    [
+        ("caps.xml", {"t": "tvsearch", "tvdbid": "1", "season": "2026", "ep": "12/01"}),
+        ("caps_minimal.xml", {"t": "search", "q": "Show 2026 12 01"}),
+    ],
+)
+def test_an_episode_is_asked_for_by_its_year_and_day(caps, sent) -> None:
+    c, http = _client(_fix(caps), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, query="Show", season=2026, episode="12/01")
+    assert sent.items() <= _params(http).items()
+
+
 def test_imdb_only_is_sent_without_tt_prefix() -> None:
     c, http = _client(_fix("caps.xml"), _fix("results.xml"))
     c.search(SearchKind.MOVIE, ids={"imdbid": "tt0137523", "tmdbid": 550})

@@ -102,7 +102,8 @@ def show_of(series: sqlite3.Row, episodes: Iterable[sqlite3.Row]) -> Show:
         place = (e["season_number"], e["episode_number"])
         # A number the source dropped and gave again: the episode it lists now wins.
         if place not in told or e["gone_from_source_at"] is None:
-            told[place] = Told(e["title"], e["air_date_utc"], e["runtime_minutes"])
+            aired = e["aired_on"] or e["air_date_utc"]
+            told[place] = Told(e["title"], aired, e["runtime_minutes"])
     return Show(
         title=series["title"],
         year=series["year"],

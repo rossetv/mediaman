@@ -5,7 +5,8 @@ Copyright (c) Team Sonarr, GPL-3.0: each number in a release name is looked up b
 numbering first and by the title's own numbering only when no episode has that scene number,
 a season pack holds the episodes the scene places in its season, and an anime release that
 gives absolute numbers is read by them. A season beside such a number ("S2 - 05") may count
-within the season or through the whole show: it is read within the season when that has it.
+within the season or through the whole show: it is read within the season when that has it. One
+named by the day it aired is read by ``dated``.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 
 from mediaman.domain.engine.api import Kind
+from mediaman.domain.engine.decide.dated import aired_then
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext
 from mediaman.domain.engine.decide.whose import Says, Whose, plain_name, whose_name
 from mediaman.domain.engine.indexers.newznab import NewznabItem
@@ -36,7 +38,11 @@ def build_candidate(
     episode_ids: tuple[int, ...] = ()
     anime = ctx.series_type == "anime"
     if series is not None and not series.unparsed and not _unsure(series, ctx, anime=anime):
-        episode_ids = _episode_ids(series, ctx.episodes, anime=anime)
+        episode_ids = (
+            _aired_id(series, ctx)
+            if series.air_date
+            else _episode_ids(series, ctx.episodes, anime=anime)
+        )
         if series.seasons or series.part:
             episode_ids = tuple(i for i in episode_ids if i not in ctx.awaiting_xem)
     posted = iso_utc(item.pubdate)
@@ -143,6 +149,14 @@ def _episode_ids(
         found = []
     unique = {e.id: e for e in found}
     return tuple(e.id for e in sorted(unique.values(), key=lambda e: (e.season, e.number)))
+
+
+def _aired_id(series: ParsedSeries, ctx: TitleContext) -> tuple[int, ...]:
+    """The episode a name gives by the day it aired; none where that leaves it open."""
+    ids = {(e.season, e.number): e.id for e in ctx.episodes}
+    told = ctx.show.episodes if ctx.show else {}
+    found = aired_then(series, {place: t for place, t in told.items() if place in ids})
+    return (ids[found[0]],) if len(found) == 1 else ()
 
 
 def _part(number: int, count: int | None, episodes: tuple[Episode, ...]) -> list[Episode]:
