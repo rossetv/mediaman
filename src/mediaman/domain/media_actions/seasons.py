@@ -14,12 +14,14 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.engine.api import (
     Engine,
     EngineUnavailable,
+    EpisodeRef,
     SeasonState,
     Title,
     TitleKey,
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.season_requests import (
     ShowIds,
     library_seasons,
@@ -87,7 +89,8 @@ def add_to_engine_show(
     """Add the seasons *numbers* to a show the engine tracks, and answer for each of them.
 
     Only adds: a season held, or wanted already, is left as it is and not searched again, so the
-    same request can be sent twice. A season evicted is wanted again. Each season is recorded as
+    same request can be sent twice. A season evicted is wanted again, and so are the aired
+    episodes of a wanted one that somebody stopped. Each season is recorded as
     it is added. Raises ``UnknownTitle`` for a show the engine does not track, and
     ``EngineUnavailable`` when it cannot be asked at all."""
     key = tracked.key
@@ -103,10 +106,12 @@ def add_to_engine_show(
         if not recording:
             results[number] = "failed"
             continue
-        result = _judge_engine_season(conn, show, seasons.get(number), number, is_admin)
+        season = seasons.get(number)
+        stopped = _stopped_episodes(engine, key, season) if season else frozenset()
+        result = _judge_engine_season(conn, show, season, number, is_admin, bool(stopped))
         was_removed = season_refusals(conn, show, {number}).get(number) == "removed"
         if result is None and answering:
-            result, answering = _want_season(engine, key, seasons[number])
+            result, answering = _want_season(engine, key, seasons[number], stopped)
         result = result or "failed"
         if result in ("asked", "already_asked"):
             try:
@@ -124,11 +129,25 @@ def add_to_engine_show(
                 logger.exception("Season %s of %s could not be recorded", number, show)
                 result, refusal, recording = "unrecorded", None, False
             if refusal is not None:
-                if result == "asked":
+                if result == "asked" and stopped:
+                    engine.set_episodes_wanted(key, stopped, False)
+                elif result == "asked":
                     engine.set_wanted(key, False, frozenset({number}))
                 result = refusal
         results[number] = result
     return _answer(title, results)
+
+
+def _stopped_episodes(engine: Engine, key: TitleKey, season: SeasonState) -> frozenset[EpisodeRef]:
+    """The aired episodes of a wanted season with no file that are not wanted."""
+    if not season.wanted:
+        return frozenset()
+    today = now_utc().date()
+    return frozenset(
+        e.episode
+        for e in engine.episodes(key, season.number)
+        if not (e.wanted or e.has_file) and e.air_date is not None and e.air_date <= today
+    )
 
 
 def _judge_engine_season(
@@ -137,11 +156,13 @@ def _judge_engine_season(
     season: SeasonState | None,
     number: int,
     is_admin: bool,
+    stopped: bool,
 ) -> Result | None:
-    """What a season of the show is without being added; None for one to want."""
+    """What a season of the show is without being added; None for one to want. *stopped* says
+    that some of it was stopped."""
     if season is None:
         return "not_listed"
-    if watch_catalog.season_held(season):
+    if watch_catalog.season_held(season) and not stopped:
         return "held"
     refused, evicted = season_standing(conn, show, {number})
     refusal = refused.get(number)
@@ -154,19 +175,23 @@ def _judge_engine_season(
     elif number in evicted:
         # Evicted for room, and anyone may bring it back.
         pass
-    elif season.wanted:
+    elif season.wanted and not stopped:
         return "already_asked"
     elif not season.with_file and number in library_seasons(conn, show):
         return "held"
     return None
 
 
-def _want_season(engine: Engine, key: TitleKey, season: SeasonState) -> tuple[Result, bool]:
+def _want_season(
+    engine: Engine, key: TitleKey, season: SeasonState, stopped: frozenset[EpisodeRef]
+) -> tuple[Result, bool]:
     """Want the season, and say whether the engine is worth asking for more."""
     seasons = frozenset({season.number})
     try:
         if season.evicted:
             engine.set_wanted(key, True, seasons)
+        elif stopped:
+            engine.set_episodes_wanted(key, stopped, True)
         else:
             engine.add_title(key, seasons)
     except EngineUnavailable:

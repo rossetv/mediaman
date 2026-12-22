@@ -259,3 +259,15 @@ def test_a_season_deleted_under_plexs_name_is_not_offered_on_a_page_under_anothe
     found = _fill(people, _page(2), view)
 
     assert found[2][2:] == (False, "removed")
+
+
+@pytest.mark.parametrize(("files", "status"), [(0, "not_asked"), (1, "partly_held")])
+def test_a_season_somebody_stopped_part_of_can_be_asked_for_again(people, files, status):
+    view = _view(_sonarr_season(1, files=files, total=2, monitored=True))
+    view.engine.set_episodes_wanted(
+        SHOW, frozenset(EpisodeRef(1, n) for n in (1 + files, 2)), False
+    )
+
+    found = _fill(people, _page(1), view)
+
+    assert found[1] == (status, False, True, None)

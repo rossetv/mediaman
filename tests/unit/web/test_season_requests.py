@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
 from mediaman.domain.library.scanner.repository.audit import AuditRow
+from mediaman.domain.media_actions import requests as media_requests
 from mediaman.domain.media_actions import seasons as _seasons
 from mediaman.platform.db import get_db
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -28,6 +30,7 @@ from tests.helpers.factories import (
     insert_settings,
     insert_user_pick,
 )
+from tests.unit.domain.engine.live.test_engine import _on_engine
 from tests.unit.web.test_search_download_rate_limit import (  # noqa: F401
     _setup_limiters,
     app,
@@ -393,3 +396,57 @@ def test_a_namesake_stands_against_the_show_only_where_the_years_cannot_tell_the
     insert_scheduled_action(db, media_item_id="502", action="scheduled_deletion")
 
     assert _results(ask(authed_client, [2])) == {2: result}
+
+
+@pytest.mark.parametrize("files", [0, 1])
+@pytest.mark.parametrize("door", ["ask", "history"])
+def test_episodes_somebody_stopped_are_fetched_again_when_their_season_is_asked_for(
+    conn, monkeypatch, door, files
+):
+    show = store.add_series(
+        conn, tmdb_id=700, tvdb_id=7000, title="Example Show", now=NOW.isoformat()
+    )
+    aired, to_air = (NOW - timedelta(days=90)).isoformat(), "2099-01-01T00:00:00+00:00"
+    store.refresh_episodes(
+        conn,
+        show,
+        [
+            {"tmdb_episode_id": n, "season_number": 1, "episode_number": n, "air_date_utc": at}
+            for n, at in enumerate((aired, aired, aired, to_air), start=1)
+        ],
+        NOW.isoformat(),
+    )
+    if files:
+        (first,) = conn.execute(
+            "SELECT id FROM engine_episodes WHERE series_id = ? AND episode_number = 1", (show,)
+        ).fetchone()
+        store.add_episode_file(conn, first, "Season 01/e1.mkv", NOW.isoformat())
+    engine = _on_engine(conn)
+    monkeypatch.setattr(current, "_published", [engine])
+    key = TitleKey("tv", 700)
+    # What Stop does to a download held for room: its episodes are unwanted, the season is not.
+    engine.set_episodes_wanted(key, frozenset(EpisodeRef(1, n) for n in range(1 + files, 5)), False)
+
+    if door == "ask":
+        tracked = engine.title_for("tv", tmdb_id=700)
+        answer = _seasons.add_to_engine_show(
+            conn,
+            engine,
+            tracked=tracked,
+            title="Example Show",
+            numbers=[1],
+            actor="boss",
+            email=None,
+        )
+        assert answer.extra["seasons"] == [{"number": 1, "result": "asked"}]
+    else:
+        item = media_requests.ItemRef(title="Example Show", tvdb_id=7000, season_number=1)
+        result = media_requests.redownload(
+            conn, item, user="boss", role="admin", via="web", secret_key="0123456789abcdef" * 4
+        )
+        assert result.ok, result.message
+
+    wanted = {e.episode.number for e in engine.episodes(key, 1) if e.wanted}
+    # Fetching the whole season again, as History does, wants what is still to air as well.
+    assert wanted == ({1, 2, 3} if door == "ask" else {1, 2, 3, 4})
+    assert engine._parts.runner.pressed

@@ -22,7 +22,7 @@ from ._discover import (
     similar,
     tmdb_card,
 )
-from ._engine_view import EngineView, season_held, still_to_air
+from ._engine_view import EngineView, season_held, season_stopped, still_to_air
 from ._explore import (
     KNOWN_FOR_LIMIT,
     SORTS,
@@ -109,6 +109,7 @@ __all__ = [
     "search",
     "season",
     "season_held",
+    "season_stopped",
     "similar",
     "still_to_air",
     "tmdb_card",

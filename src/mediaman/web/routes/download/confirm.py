@@ -246,6 +246,9 @@ def read_download_state(
         season = next((s for s in found.seasons if s.number == season_number), None)
         if season is None:
             return None, title
+        # Some of it stopped: the link fetches that again.
+        if watch_catalog.season_stopped(season):
+            return None, title
         if watch_catalog.season_held(season):
             return ACTION_IN_LIBRARY, title
         return (ACTION_QUEUED if season.wanted else None), title

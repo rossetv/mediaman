@@ -152,3 +152,22 @@ def test_a_reopened_link_still_promises_the_season_s_email(client, conn, secret_
     item = client.get(link).json()["item"]
 
     assert (item["download_state"], item["notify_by_email"]) == ("queued", True)
+
+
+@pytest.mark.parametrize("files", [0, 1])
+def test_the_link_brings_back_episodes_somebody_stopped(client, conn, secret_key, engine, files):
+    engine.know_show(SHOW.tmdb_id, "Fargo", tvdb_id=_TVDB, seasons={2: [PAST, PAST]})
+    engine.add_title(SHOW, frozenset({2}))
+    if files:
+        release = Release(
+            SHOW, "s2e1", 1, "Indexer A", "Fargo.S02E01.1080p.WEB-DL", "WEBDL-1080p", 1_000, 2,
+            episodes=(EpisodeRef(2, 1),),
+        )  # fmt: skip
+        engine.offer(release)
+        engine.finish(engine.grab(release))
+    engine.set_episodes_wanted(SHOW, frozenset(EpisodeRef(2, n) for n in (1 + files, 2)), False)
+    link = _link(secret_key, _delete_season(conn, 2))
+
+    assert client.get(link).json()["item"]["download_state"] is None
+    assert client.post(link).status_code == 200
+    assert all(e.wanted for e in engine.episodes(SHOW, 2))
