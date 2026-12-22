@@ -88,6 +88,10 @@ class DailyLimitUsed(EngineUnavailable):
         super().__init__("Every indexer has used up its daily limit. Try again after midnight UTC.")
 
 
+class TooManyGone(EngineUnavailable):
+    """A release was not asked for: so many of the title's were just gone from its indexers."""
+
+
 class ReleaseGone(EngineError):
     """The release is not, or no longer, offered by any indexer: search again."""
 

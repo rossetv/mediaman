@@ -353,6 +353,7 @@ def test_the_walk_asks_an_indexer_for_a_few_gone_copies_and_is_taken_up_again(
 
     assert len(source.links) == 5
     assert stopped.step == "retry" and "tries again" in stopped.reason
+    assert "couldn’t be fetched" in stopped.reason
 
 
 def test_a_row_that_names_another_engine_title_is_closed_and_nothing_is_grabbed(
