@@ -365,7 +365,7 @@ def _render_queued_page(
     current.engine().add_title(FILM)
     resp = TestClient(app).get(f"/download/{token}")
     assert resp.status_code == 200
-    assert "share-steps" in resp.text
+    assert "share-pill" in resp.text
     return resp.text
 
 
@@ -438,6 +438,7 @@ class TestDownloadPageBackdrop:
             "service",
             "tmdb_id",
             "download_state",
+            "watch_href",
             "notify_by_email",
         }
 
@@ -478,13 +479,10 @@ class TestDownloadPageTrailer:
         }
 
     @pytest.mark.parametrize("state", [None, "in_library", "tracked", "queued"])
-    def test_every_state_but_on_its_way_has_the_trailer_and_its_script(self, state):
+    def test_every_state_has_the_trailer_and_its_script(self, state):
         page = _template_page(download_state=state, trailer_key="dQw4w9WgXcQ")
 
-        offered = state != "queued"
-        shown = re.sub(r"<template.*?</template>", "", page, flags=re.S)
-        assert ("data-trailer" in shown) is offered
-        assert ("/static/js/share.js" in page) is offered
+        assert "data-trailer" in page and "/static/js/share.js" in page
 
     @pytest.mark.parametrize("state", [None, "in_library", "tracked", "queued"])
     def test_without_scripts_a_download_button_says_it_does_nothing(self, state):
@@ -629,7 +627,7 @@ class TestWatchLink:
     def test_the_page_links_to_it(self):
         page = _template_page(download_state="in_library", watch_href="/movie/dune-tmdb42")
 
-        assert '<a class="btn btn--lg watch-btn--play" href="/movie/dune-tmdb42">' in page
+        assert '<a class="share-pill is-ready" href="/movie/dune-tmdb42">' in page
 
 
 class TestDownloadPageCast:

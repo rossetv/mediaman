@@ -749,9 +749,26 @@ def test_a_season_ask_cut_short_by_a_restart_is_carried_out_as_asked(conn, users
     _sync(conn)
     assert _wanted(fake) == {2}
     assert _to_be_mailed(conn) == [("guest", 2)]
+    # Taken back, it stops what it brought and no more.
+    noted = conn.execute(
+        "SELECT started, started_seasons, asked_seasons FROM user_download_requests"
+    )
+    assert [tuple(r) for r in noted] == [(1, "[2]", "[2]")]
     fake.set_wanted(SHOW, False)
     _sync(conn)
     assert _wanted(fake) == set()  # carried out once
+
+
+def test_a_whole_show_ask_a_restart_cut_short_mid_read_is_still_what_made_it_wanted(
+    conn, users, fake, cut_short
+):
+    cut_short("tv", SHOW.tmdb_id, "Salt Road", None)
+    fake.add_title(SHOW)  # the read had tracked it, wanted whole
+    _sync(conn)
+    noted = conn.execute(
+        "SELECT started, started_seasons, asked_seasons FROM user_download_requests"
+    )
+    assert [tuple(r) for r in noted] == [(1, None, "[-1]")]
 
 
 def test_a_press_after_a_restart_cut_an_ask_short_leaves_one_note(conn, users, fake, cut_short):

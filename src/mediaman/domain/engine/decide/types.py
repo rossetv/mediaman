@@ -107,6 +107,8 @@ class TitleContext:
     standings: Mapping[int, Standing] = field(default_factory=dict)
     #: Slots an active grab already covers.
     active: frozenset[int] = frozenset()
+    #: Slots whose file a person stopped a copy of: nothing takes its place by itself.
+    stopped: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)

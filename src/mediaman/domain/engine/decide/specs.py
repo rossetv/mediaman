@@ -50,7 +50,7 @@ _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
     re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
     re.compile(r"\d?x?M?DVD-?[R59](?![a-z\d])", re.I),
-    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BDISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
+    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BD[-_. ]?ISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
 )
 
 _PROFILE = RejectionKind.PROFILE
@@ -317,11 +317,14 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "whether the file there is this show's is a person's to say"
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
+        stopped = slot in ctx.stopped
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
-        if better and not own and not _cannot_tell(candidate, ctx):
+        if better and not stopped and not own and not _cannot_tell(candidate, ctx):
             continue
         text = "it is no better than the file already there"
-        if own:
+        if stopped:
+            text = "a person stopped another copy of the file already there"
+        elif own:
             text = "it is the release the file already there came from"
         elif better:
             text = "it may be of another show of that name, which nothing in it would tell"

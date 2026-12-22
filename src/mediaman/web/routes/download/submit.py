@@ -8,7 +8,7 @@ import logging
 import math
 import sqlite3
 from datetime import timedelta
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 import requests
 from fastapi import APIRouter, Request
@@ -22,6 +22,7 @@ from mediaman.domain.downloads.notifications import (
     record_download_notification,
     remember_tvdb_id,
 )
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     AddOutcome,
@@ -101,6 +102,10 @@ class DownloadPayload(TypedDict):
     actor: str | None
     secret_key: str
     season: DeletedMedia | None
+    #: Set once the engine took it: this press is what made the title wanted, of a show the
+    #: seasons in ``started_seasons``, None for the whole title.
+    started: NotRequired[bool]
+    started_seasons: NotRequired[frozenset[int] | None]
 
 
 def _record_and_respond(
@@ -220,7 +225,12 @@ def _ask_for_mail(
         (service == "radarr", tmdb_id, tvdb_id, season_number, season_number),
     ).fetchone()[0]
     began = (now_utc() - _SAME_WAIT, parse_iso_utc(deleted))
-    waiting_since = max(when for when in began if when)
+    # What was closed because they took the request back was never sent to them.
+    asker = payload["username"] or requested.owner_of(conn, email)
+    took_back = asker and requested.took_back(
+        conn, asker, "movie" if service == "radarr" else "tv", tmdb_id
+    )
+    waiting_since = max(when for when in (*began, took_back) if when)
     mailed_at = parse_iso_utc(mailed)
     if not (mailed_at and mailed_at >= waiting_since):
         record_download_notification(
@@ -308,6 +318,8 @@ def _submit_to_engine(
     tracked = engine.title_for("movie" if movie else "tv", tmdb_id=tmdb_id)
     tvdb_id = (season.tvdb_id if season else None) or (tracked.tvdb_id if tracked else None)
     service = "radarr" if movie else "sonarr"
+    # What this press switches on: the whole title, or these seasons.
+    started = None if season_number is None else frozenset({season_number})
     audit_id, kept_out = None, ""
 
     def already_there(fetched: bool) -> _AlreadyThere:
@@ -333,6 +345,8 @@ def _submit_to_engine(
             raise already_there(True)
         if season_number is None and not movie:
             whole = want_whole_show(conn, engine, tracked, actor=asker or "")
+            payload["started"] = bool(whole.started)
+            payload["started_seasons"] = whole.started
             if not whole.added:
                 if whole.kept_out and not on_its_way(engine, key):
                     _unmark_token_used(payload["token"])
@@ -340,7 +354,7 @@ def _submit_to_engine(
                 there = already_there(True)
                 there.kept_out = whole.kept_out
                 raise there
-            kept_out = whole.kept_out
+            kept_out, started = whole.kept_out, whole.started
             if whole.restored and tvdb_id:
                 audit_id = f"tvdb:{tvdb_id}"
         elif season_number is not None:
@@ -351,6 +365,8 @@ def _submit_to_engine(
             )
             if held is not None and watch_catalog.season_held(held):
                 raise already_there(True)
+            if held is not None and held.wanted and not held.evicted:
+                started = frozenset()
             engine.set_wanted(key, True, frozenset({season_number}))
         elif engine.add_title(key).outcome is AddOutcome.EVICTED:
             # A film left unwanted is wanted again by this press.
@@ -373,6 +389,8 @@ def _submit_to_engine(
             else:
                 added = add_show_to_engine(conn, payload["secret_key"], engine, key, seasons)
         tvdb_id = tvdb_id or added.title.tvdb_id
+    payload["started"] = started != frozenset()
+    payload["started_seasons"] = started
     logger.info(
         "Download token: asked the engine for '%s' (tmdb:%s season:%s) for %s",
         payload["title"],
@@ -559,7 +577,19 @@ def _note_asker(
     tmdb_id = dl_payload["tmdb_id"]
     if asker and tmdb_id:
         kind = "movie" if media_type == "movie" else "tv"
-        requested.record_ask(conn, asker, kind, tmdb_id, now_utc())
+        season = dl_payload["season"]
+        number = season.season_number if season else None
+        requested.record_ask(
+            conn,
+            asker,
+            kind,
+            tmdb_id,
+            now_utc(),
+            started=dl_payload.get("started", False),
+            seasons=dl_payload.get("started_seasons"),
+            asked_for=None if number is None else frozenset({number}),
+        )
+    forget_built()
 
 
 @router.post("/download/{token}")

@@ -9,6 +9,7 @@ alike. Plex failures become the page's ``watch_error`` ("not_set_up" or
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import sqlite3
@@ -30,6 +31,7 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import strip
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
+from mediaman.domain.library.following import NOT_KNOWN, NotKnown, missing_after
 from mediaman.domain.library.metadata.plex_quality import quality_rows
 from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
@@ -97,7 +99,7 @@ _LIBRARY_GRIDS = ("library", "movies", "tv", "anime")
 
 # The rows that load after the page, so do their grids.
 _RECOMMENDED_ROW = ("recommended", "Recommended for you")
-_ASKED_ROW = ("asked", "You asked for these")
+_ASKED_ROW = ("asked", "You asked for")
 # The Continue watching row stops filling at this many cards, and a page load spends at most
 # this many Plex HTTP calls on it however long the person's history is.
 _CONTINUE_LIMIT = 20
@@ -1741,32 +1743,55 @@ def _is_on_a_tv(conn: sqlite3.Connection, username: str, rating_key: str) -> boo
 
 
 def _following(
-    plex: PlexWatch, episode: PlexItem, origin: str | None
-) -> tuple[dict[str, str] | None, str]:
-    """The player's next episode, and whether one follows: ``next``, ``end`` or ``unknown``."""
+    conn: sqlite3.Connection, plex: PlexWatch, episode: PlexItem, origin: str | None
+) -> tuple[dict[str, str] | None, str, str | NotKnown | None]:
+    """The player's next episode, whether one follows (``next``, ``end`` or ``unknown``), and
+    the words for one missing before it, or that this cannot be told just now."""
     try:
         following = plex.next_episode(episode.rating_key, episode)
     except PlexError:
-        return None, "unknown"
+        return None, "unknown", None
+    show_key = episode.grandparent_rating_key or ""
+    missing = missing_after(
+        conn,
+        show_key,
+        episode.parent_index,
+        episode.index,
+        None if following is None else (following.season_index, following.index),
+    )
     if following is None:
-        return None, "end"
+        return None, "end", missing
     label = episode_label(following.season_index, following.index)
-    return {
+    shown = {
         "href": play_href(following.rating_key, origin=_origin_for(origin, following)),
         "label": f"{label} · {following.title}" if following.title else label,
-        "show_key": episode.grandparent_rating_key or "",
-    }, "next"
+        "show_key": show_key,
+    }
+    if isinstance(missing, str):
+        shown["missing"] = missing
+    return shown, "next", missing
 
 
 def held_show_tmdb_id(conn: sqlite3.Connection, listed: lib.LibraryShow) -> int | None:
     """As ``_show_tmdb_id``, from what is held: TMDB is not asked."""
-    row = conn.execute(
-        "SELECT MAX(tmdb_id) AS tmdb_id FROM media_items WHERE show_rating_key = ?", (listed.key,)
-    ).fetchone()
-    own = row["tmdb_id"] if row else None
-    if own or not listed.tvdb_id:
-        return own
-    return catalog.held_tmdb_id_for_tvdb(listed.tvdb_id)
+    return held_show_tmdb_ids(conn, [listed])[listed.key]
+
+
+def held_show_tmdb_ids(
+    conn: sqlite3.Connection, shows: Sequence[lib.LibraryShow]
+) -> dict[str, int | None]:
+    """``held_show_tmdb_id`` of each show, by its key, read at once."""
+    rows = conn.execute(
+        "SELECT show_rating_key, MAX(tmdb_id) AS tmdb_id FROM media_items"
+        " WHERE show_rating_key IN (SELECT value FROM json_each(?)) GROUP BY show_rating_key",
+        (json.dumps([show.key for show in shows]),),
+    )
+    own = {row["show_rating_key"]: row["tmdb_id"] for row in rows}
+    return {
+        show.key: own.get(show.key)
+        or (catalog.held_tmdb_id_for_tvdb(show.tvdb_id) if show.tvdb_id else None)
+        for show in shows
+    }
 
 
 def _kept_place(
@@ -1823,6 +1848,8 @@ def play_page(
     origin = safe_origin(origin)
     next_episode: dict[str, str] | None = None
     next_state = "end"
+    missing: str | None = None
+    unsure = False
     show_href: str | None = None
     show_key: str | None = None
     film_tmdb_id: int | None = None
@@ -1847,12 +1874,20 @@ def play_page(
         ):
             next_state = "pending"
         else:
-            next_episode, next_state = _following(plex, item, origin)
+            next_episode, next_state, found = _following(conn, plex, item, origin)
+            unsure = found is NOT_KNOWN
+            missing = found if isinstance(found, str) else None
         if next_part == "only":
             return _render(
                 request,
                 "_watch_player_next.html",
-                {"next": next_episode, "next_state": next_state, "show_href": show_href},
+                {
+                    "next": next_episode,
+                    "next_state": next_state,
+                    "missing": missing,
+                    "unsure": unsure,
+                    "show_href": show_href,
+                },
             )
 
     back_href = origin or back_href
@@ -1886,6 +1921,8 @@ def play_page(
             "back_href": back_href,
             "next": next_episode,
             "next_state": next_state,
+            "missing": missing,
+            "unsure": unsure,
             "show_href": show_href,
         },
     )

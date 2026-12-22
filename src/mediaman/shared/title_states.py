@@ -30,6 +30,8 @@ TELLING_ORDER: Final = (
     "searching",
     "asked",
     "stuck",
+    "given_up",
+    "coming",
     "ready",
 )
 

@@ -1,0 +1,618 @@
+"""The one list of downloads: a row a title, its one state and time, who is told what, and what
+one read of it costs."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import (
+    NO_ROOM,
+    EpisodeRef,
+    Event,
+    EventKind,
+    QueueItem,
+    QueueStatus,
+    Release,
+    TitleKey,
+)
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library.catalog import clear_library_index
+from mediaman.shared.title_states import TELLING_ORDER
+from tests.helpers.factories import insert_media_item, insert_settings
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+FILM = TitleKey("movie", 601)
+SHOW = TitleKey("tv", 701)
+KEY = "0123456789abcdef" * 4
+AIRED = date(2024, 1, 1)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    engine = FakeEngine(now=NOW - timedelta(minutes=5))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    clear_library_index()
+    engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2024)
+    engine.know_show(SHOW.tmdb_id, "Small Hours", tvdb_id=71, seasons={1: [AIRED] * 4, 2: [AIRED]})
+    yield engine
+    clear_library_index()
+
+
+@pytest.fixture
+def people(conn):
+    for name, role in (("alex", "admin"), ("mia", "viewer"), ("jo", "viewer")):
+        conn.execute(
+            "INSERT INTO admin_users (username, password_hash, role, created_at)"
+            " VALUES (?, 'x', ?, ?)",
+            (name, role, NOW.isoformat()),
+        )
+    conn.commit()
+
+
+def _ask(conn, name: str, key: TitleKey, *, ago: int = 60, done: bool = False) -> None:
+    conn.execute(
+        "INSERT INTO user_download_requests (user_id, media_type, tmdb_id, requested_at,"
+        " done_at) SELECT id, ?, ?, ?, ? FROM admin_users WHERE username = ?",
+        (
+            key.kind,
+            key.tmdb_id,
+            (NOW - timedelta(minutes=ago)).isoformat(),
+            NOW.isoformat() if done else None,
+            name,
+        ),
+    )
+    conn.commit()
+
+
+def _listed(conn, user: str = "alex", *, admin: bool = True) -> list[dict]:
+    return titles.answer(conn, KEY, user, admin=admin)["items"]
+
+
+def _one(conn, user: str = "alex", *, admin: bool = True) -> dict:
+    (item,) = _listed(conn, user, admin=admin)
+    return item
+
+
+def _release(key: TitleKey, name: str, size: int = 4000, episodes=()) -> Release:
+    return Release(
+        key=key, guid=name, indexer_id=1, indexer="Indexer A", name=name, quality="1080p",
+        size_bytes=size, age_days=1, episodes=tuple(episodes),
+    )  # fmt: skip
+
+
+def _download(fake: FakeEngine, key: TitleKey = FILM, **release) -> str:
+    fake.add_title(key, frozenset({1}) if key.kind == "tv" else None)
+    fake.offer(_release(key, f"Release.{key.tmdb_id}", **release))
+    fake.run_searches()
+    (ref,) = [q.ref for q in fake.queue() if q.status is not QueueStatus.SEARCHING]
+    return ref
+
+
+def _searched(times: int):
+    def set_up(fake: FakeEngine) -> None:
+        fake.add_title(FILM)
+        outcome = "none_found" if times else ""
+        fake.searched(FILM, times=times, looking=not times, outcome=outcome)
+
+    return set_up
+
+
+def _moved(to):
+    def set_up(fake: FakeEngine) -> None:
+        to(fake, _download(fake))
+
+    return set_up
+
+
+def _coming(fake: FakeEngine) -> None:
+    fake.know_movie(
+        FILM.tmdb_id, "Ember Coast", year=2027, release_date=NOW.date() + timedelta(days=30)
+    )
+    fake.add_title(FILM)
+
+
+def _kept(fake: FakeEngine) -> None:
+    ref = _download(fake)
+    fake.fail_unplaced(ref)
+
+
+STATES = {
+    "queued": (_moved(lambda f, r: None), "way", ["stop"]),
+    "downloading": (
+        _moved(lambda f, r: f.progress(r, 1000, bytes_per_second=1)),
+        "way",
+        ["stop"],
+    ),
+    "almost_ready": (_moved(lambda f, r: f.downloaded(r)), "way", []),
+    "paused": (_moved(lambda f, r: f.pause(r)), "needs", ["resume", "stop"]),
+    "needs_attention": (
+        _moved(lambda f, r: f.hold(r, "The download is password protected")),
+        "needs",
+        ["another", "stop"],
+    ),
+    "searching": (_searched(1), "looking", ["look", "stop"]),
+    "stuck": (_searched(STUCK_AFTER_SEARCHES), "looking", ["look", "stop"]),
+    "coming": (_coming, "coming", ["stop"]),
+    "kept": (_kept, "back", ["remove"]),
+}
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_a_title_stands_where_its_one_state_puts_it_with_the_presses_that_work(
+    conn, people, fake, state
+):
+    set_up, group, can = STATES[state]
+    set_up(fake)
+
+    # A download kept aside leaves its title searched for too.
+    (item,) = [i for i in _listed(conn) if i["state"] == state]
+
+    assert (item["group"], item["can"]) == (group, can)
+
+
+def test_what_is_still_being_unpacked_reads_almost_ready_and_can_be_stopped(conn, people, fake):
+    fake.unpacking(_download(fake))
+
+    item = _one(conn)
+
+    assert (item["state"], item["can"]) == ("almost_ready", ["stop"])
+
+
+def test_a_held_title_says_how_much_of_it_came(conn, people, fake):
+    ref = _download(fake)
+    fake.progress(ref, 1000)
+    fake.hold(ref, "The download is password protected")
+
+    item = _one(conn)
+
+    assert (item["percent"], item["size"]) == (75, {"done": 3000, "total": 4000})
+
+
+def test_a_better_copy_that_needs_a_person_is_counted_by_the_chip(conn, people, fake):
+    fake.finish(_download(fake))
+    better = _release(FILM, "Better")
+    fake.offer(better)
+    fake.hold(fake._start(better, replace_existing=True), "The download is password protected")
+
+    assert titles.glance(conn, KEY, "alex", admin=True)["chip"]["needs"] == 1
+
+
+def test_a_viewer_s_chip_asks_nothing_of_them_for_what_only_an_admin_can_fix(conn, people, fake):
+    STATES["needs_attention"][0](fake)
+    _ask(conn, "mia", FILM)
+
+    assert titles.glance(conn, KEY, "mia", admin=False)["chip"]["needs"] == 0
+
+
+def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck(
+    conn, people, fake
+):
+    fake.add_title(SHOW, frozenset({1}))
+    releases = [_release(SHOW, f"E{n}", episodes=[EpisodeRef(1, n)]) for n in (1, 2)]
+    for release in releases:
+        fake.offer(release)
+    moving, stuck = (fake.grab(release) for release in releases)
+    fake.progress(moving, 1000, bytes_per_second=1)
+    fake.hold(stuck, "The download is password protected")
+
+    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+
+    assert chip == {"next": {"state": "downloading", "percent": 75, "minutes": 16}, "needs": 1}
+
+
+def test_what_a_person_played_is_looked_up_by_the_titles_listed(conn, people):
+    seen: list[str] = []
+    conn.set_trace_callback(seen.append)
+    titles._watched(conn, "alex", ["8101", "8102"])
+    conn.set_trace_callback(None)
+    (plays,) = [sql for sql in seen if "plex_plays" in sql]
+
+    plan = " ".join(str(row[-1]) for row in conn.execute(f"EXPLAIN QUERY PLAN {plays}"))
+
+    assert "rating_key=?" in plan
+
+
+def test_a_title_not_yet_searched_for_stands_among_what_is_on_its_way(conn, people, fake):
+    _searched(0)(fake)
+
+    item = _one(conn)
+
+    assert (item["state"], item["group"], item["looking"]) == ("searching", "way", True)
+
+
+def _queued(state: str, season: int, number: int = 1, **more) -> QueueItem:
+    """One part of SHOW in *state*, as the engine's queue lists it."""
+    status = {
+        "downloading": QueueStatus.DOWNLOADING,
+        "almost_ready": QueueStatus.IMPORTING,
+        "needs_attention": QueueStatus.NEEDS_ATTENTION,
+        "paused": QueueStatus.PAUSED,
+        "queued": QueueStatus.QUEUED,
+    }.get(state, QueueStatus.SEARCHING)
+    return QueueItem(
+        ref=f"{state}-{season}-{number}",
+        key=SHOW,
+        title="Small Hours",
+        status=status,
+        episodes=(EpisodeRef(season, number),),
+        **{
+            "searches": STUCK_AFTER_SEARCHES if state == "stuck" else 1,
+            "gave_up": state == "given_up",
+        }
+        | more,
+    )
+
+
+def _gathered(*queued: QueueItem, **more) -> list[titles.Row]:
+    cards = [{"title": q.title, "q": (q,)} for q in queued]
+    response = {"hero": None, "queue": cards, "upcoming": []}
+    return titles.gather(response, (), more.pop("tried", ()), **more)  # type: ignore[arg-type]
+
+
+PARTS = [
+    "downloading",
+    "almost_ready",
+    "needs_attention",
+    "paused",
+    "queued",
+    "searching",
+    "stuck",
+    "given_up",
+]
+
+
+@pytest.mark.parametrize("first", PARTS)
+def test_a_show_tells_the_most_telling_state_of_its_parts(first):
+    for second in PARTS:
+        (row,) = _gathered(_queued(first, 1), _queued(second, 2))
+        expected = min(first, second, key=TELLING_ORDER.index)
+        assert row.item["state"] == expected, second
+
+
+def test_the_download_that_lands_first_gives_the_percent_and_the_time():
+    (row,) = _gathered(
+        _queued("downloading", 1, 1, size_bytes=1000, remaining_bytes=900, bytes_per_second=1),
+        _queued("downloading", 1, 2, size_bytes=5000, remaining_bytes=120, bytes_per_second=1),
+    )
+
+    item = row.item
+    assert (item["percent"], item["minutes"], item["size"]) == (
+        97,
+        2,
+        {"done": 4880, "total": 5000},
+    )
+
+
+def test_a_stuck_part_beside_one_that_moves_leaves_the_state_and_names_the_part():
+    (row,) = _gathered(
+        _queued("downloading", 1, 1, size_bytes=10, remaining_bytes=5),
+        _queued("needs_attention", 1, 2, attention="The copy is locked"),
+    )
+
+    item = row.item
+    assert (item["state"], item["group"], item["part"], item["why"]) == (
+        "downloading",
+        "needs",
+        "Episode 2",
+        "The copy is locked",
+    )
+
+
+@pytest.mark.parametrize(
+    ("episodes", "season", "episode", "seasons"),
+    [
+        ([(1, 2)], 1, 2, None),
+        ([(1, 1), (1, 2)], 1, None, None),
+        ([(0, 1)], 0, 1, None),
+        ([(1, 1), (2, 1), (2, 2)], None, None, [{"n": 1, "missing": 1}, {"n": 2, "missing": 2}]),
+    ],
+)
+def test_a_row_says_the_one_season_and_episode_or_how_many_of_each(
+    episodes, season, episode, seasons
+):
+    (row,) = _gathered(*(_queued("queued", s, n) for s, n in episodes))
+
+    item = row.item
+    assert (item["season"], item["episode"], item.get("seasons")) == (season, episode, seasons)
+
+
+@pytest.mark.parametrize(
+    ("asked", "keys"),
+    [
+        (False, ["tv-701", "tv-701:better"]),
+        (True, ["tv-701"]),
+    ],
+)
+def test_a_better_copy_nobody_asked_for_has_a_row_of_its_own(asked, keys):
+    rows = _gathered(
+        _queued("searching", 2),
+        _queued("downloading", 1, replaces_existing=True, asked=asked),
+    )
+
+    assert [r.item["key"] for r in rows] == keys
+    assert rows[-1].item["copy"] == ("another" if asked else "better")
+
+
+@pytest.mark.parametrize(
+    ("waiting", "state", "group", "can"),
+    [
+        (False, "needs_attention", "needs", ["room", "look", "stop"]),
+        (True, "waiting_for_space", "way", ["stop"]),
+    ],
+)
+def test_a_copy_found_that_has_no_room_needs_somebody_unless_room_is_on_its_way(
+    waiting, state, group, can
+):
+    q = _queued("searching", 1, attention=NO_ROOM)
+    need = {"disk": "Films", "need": 5}
+
+    (row,) = _gathered(q, room={q.ref: (waiting, need)}, makes_room=True)
+
+    item = row.item
+    assert (item["state"], item["group"], item["can"], item["room"]) == (state, group, can, need)
+
+
+def test_the_list_is_ordered_by_where_each_title_stands():
+    def film(number: int, status: QueueStatus, **more) -> QueueItem:
+        key = TitleKey("movie", number)
+        return QueueItem(ref=str(number), key=key, title=f"Film {number}", status=status, **more)
+
+    queued = [
+        film(1, QueueStatus.SEARCHING, searches=1, gave_up=True),
+        film(2, QueueStatus.SEARCHING, searches=1),
+        film(3, QueueStatus.QUEUED, added_at=NOW),
+        film(4, QueueStatus.DOWNLOADING, size_bytes=100, remaining_bytes=90),
+        film(5, QueueStatus.DOWNLOADING, size_bytes=100, remaining_bytes=60, bytes_per_second=1),
+        film(6, QueueStatus.IMPORTING),
+        film(7, QueueStatus.NEEDS_ATTENTION, added_at=NOW, attention="Broken"),
+        film(8, QueueStatus.NEEDS_ATTENTION, added_at=NOW - timedelta(days=1), attention="Old"),
+        film(9, QueueStatus.QUEUED, added_at=NOW - timedelta(hours=1)),
+    ]
+    arrived = [
+        Event(n, NOW - timedelta(hours=h), EventKind.IMPORTED, str(n), TitleKey("movie", n), "F")
+        for n, h in ((10, 5), (11, 1))
+    ]
+
+    rows = _gathered(*queued, arrived=arrived)
+
+    assert [int(r.item["key"].removeprefix("movie-")) for r in rows] == [
+        8, 7, 11, 10, 6, 5, 4, 9, 3, 2, 1,
+    ]  # fmt: skip
+
+
+VIEWER_KEYS = {
+    "key", "group", "state", "kind", "title", "href", "poster_url", "percent", "minutes",
+    "season", "episode", "ready", "of", "play", "mine", "can",
+}  # fmt: skip
+#: What a viewer's row may say besides.
+VIEWER_MAY = {"stuck", "told", "looking", "since", "day", "arriving", "at", "copy", "episodes"}
+
+
+@pytest.mark.parametrize("state", [s for s in STATES if s != "kept"])
+def test_a_viewer_is_told_nothing_an_admin_alone_uses(conn, people, fake, state):
+    STATES[state][0](fake)
+    _ask(conn, "mia", FILM)
+
+    item = _one(conn, "mia", admin=False)
+
+    assert VIEWER_KEYS <= set(item) <= VIEWER_KEYS | VIEWER_MAY
+    assert item["group"] not in ("needs", "back")
+    assert item["can"] == ([] if state == "almost_ready" else ["forget"])
+
+
+def test_a_viewer_is_told_of_their_own_titles_alone_and_an_admin_who_asked(conn, people, fake):
+    _download(fake)
+    fake.add_title(SHOW, frozenset({2}))
+    _ask(conn, "mia", FILM)
+    _ask(conn, "jo", FILM)
+    _ask(conn, "jo", SHOW)
+
+    mias = _listed(conn, "mia", admin=False)
+    admins = {i["key"]: (i["mine"], i.get("who")) for i in _listed(conn)}
+
+    assert [i["key"] for i in mias] == ["movie-601"]
+    assert admins == {"movie-601": (False, ["mia", "jo"]), "tv-701": (False, ["jo"])}
+    glance = titles.glance(conn, KEY, "mia", admin=False)
+    assert [o["key"] for o in glance["own"]] == ["movie-601"]
+
+
+def test_a_viewers_stuck_title_stands_on_its_way_and_names_no_reason(conn, people, fake):
+    STATES["needs_attention"][0](fake)
+    _ask(conn, "mia", FILM)
+
+    item = _one(conn, "mia", admin=False)
+
+    assert (item["group"], item["state"], item["stuck"]) == ("way", "needs_attention", "admin")
+    assert "password" not in json.dumps(item)
+
+
+def _in_plex(conn, key: str, **fields) -> None:
+    insert_settings(conn, plex_libraries=json.dumps(["1"]))
+    insert_media_item(conn, id=key, plex_rating_key=key, plex_library_id=1, **fields)
+    clear_library_index()
+
+
+def _arrived(conn, fake: FakeEngine) -> None:
+    fake.finish(_download(fake))
+    conn.execute("DELETE FROM user_download_requests")
+    _ask(conn, "mia", FILM, done=True)
+
+
+def _film_in_plex(conn) -> None:
+    _in_plex(conn, "9001", title="Ember Coast", media_type="movie")
+    conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = '9001'", (FILM.tmdb_id,))
+    conn.commit()
+    clear_library_index()
+
+
+def test_what_arrived_is_ready_to_play_until_its_asker_begins_it(conn, people, fake):
+    _arrived(conn, fake)
+    _film_in_plex(conn)
+
+    item = _one(conn, "mia", admin=False)
+    assert (item["state"], item["group"], item["play"]) == (
+        "ready",
+        "ready",
+        "/watch/play/9001?resume=1",
+    )
+    assert [i["state"] for i in _listed(conn)] == ["ready"]
+
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, position_s, updated_at)"
+        " VALUES ('mia', '9001', 90, ?)",
+        (NOW.isoformat(),),
+    )
+    conn.commit()
+
+    assert _listed(conn, "mia", admin=False) == []
+
+
+def test_what_arrived_that_plex_does_not_list_yet_is_almost_ready(conn, people, fake):
+    _arrived(conn, fake)
+
+    item = _one(conn, "mia", admin=False)
+
+    assert (item["state"], item["group"], item["arriving"], item["play"], item["can"]) == (
+        "almost_ready",
+        "way",
+        True,
+        None,
+        [],
+    )
+
+
+def test_what_arrived_that_nobody_asked_for_is_not_listed(conn, people, fake):
+    _arrived(conn, fake)
+    conn.execute("DELETE FROM user_download_requests")
+    conn.commit()
+    _film_in_plex(conn)
+
+    assert _listed(conn) == []
+
+
+def test_a_show_coming_in_tells_each_episode_and_plays_the_first_not_watched(conn, people, fake):
+    episodes = [EpisodeRef(1, n) for n in range(1, 5)]
+    fake.add_title(SHOW, frozenset({1}))
+    for number in (1, 2):
+        fake.offer(_release(SHOW, f"E0{number}", episodes=[episodes[number - 1]]))
+    fake.offer(_release(SHOW, "E03", episodes=[episodes[2]]))
+    fake.run_searches()
+    refs = {q.episodes[0].number: q.ref for q in fake.queue() if q.release_name}
+    fake.finish(refs[1])
+    fake.finish(refs[2])
+    fake.progress(refs[3], 1000, bytes_per_second=10)
+    _in_plex(
+        conn,
+        "8100",
+        title="Small Hours",
+        media_type="season",
+        show_title="Small Hours",
+        season_number=1,
+        show_rating_key="8000",
+    )
+    listed = [{"key": f"810{n}", "number": n} for n in (1, 2)]
+    conn.execute(
+        "UPDATE media_items SET episode_keys = ?, tmdb_id = ? WHERE id = '8100'",
+        (json.dumps(listed), SHOW.tmdb_id),
+    )
+    conn.execute(
+        "INSERT INTO watch_progress (username, rating_key, watched, updated_at)"
+        " VALUES ('alex', '8101', 1, ?)",
+        (NOW.isoformat(),),
+    )
+    conn.commit()
+    clear_library_index()
+
+    item = _one(conn)
+
+    assert (item["ready"], item["of"], item["play"]) == (2, 4, "/watch/play/8102?resume=1")
+    assert [e["state"] for e in item["episodes"]] == ["ready", "ready", "moving", "waits"]
+    own = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+    assert own["next"] == {"state": "downloading", "percent": 75, "minutes": 1}
+
+
+@pytest.mark.parametrize(
+    ("admin", "outage"),
+    [(True, "off"), (False, "unavailable")],
+)
+def test_with_downloads_off_the_list_is_empty_and_says_so(
+    conn, people, fake, monkeypatch, admin, outage
+):
+    _download(fake)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    body = titles.answer(conn, KEY, "alex", admin=admin)
+
+    assert (body["outage"], body["items"]) == (outage, [])
+
+
+def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):
+    monkeypatch.setattr(titles, "HOLD_S", 60.0)
+    _download(fake)
+    assert len(_listed(conn)) == 1
+    fake.add_title(SHOW, frozenset({2}))
+
+    assert len(_listed(conn)) == 1
+    titles.forget_built()
+    assert len(_listed(conn)) == 2
+
+
+def test_a_long_list_costs_no_more_statements_than_a_short_one(conn, people, fake):
+    def statements(count: int) -> int:
+        for n in range(1000, 1000 + count):
+            fake.know_movie(n, f"Film {n}", year=2024)
+            fake.add_title(TitleKey("movie", n))
+            _ask(conn, "mia", TitleKey("movie", n))
+        _listed(conn)
+        # The build is what costs: one held would be read without it.
+        titles.forget_built()
+        seen: list[str] = []
+        conn.set_trace_callback(seen.append)
+        assert len(_listed(conn)) >= count
+        conn.set_trace_callback(None)
+        return len(seen)
+
+    assert statements(20) >= statements(180)
+
+
+def test_a_show_the_library_holds_under_another_name_has_the_library_s_poster(conn, people, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    _in_plex(
+        conn,
+        "8100",
+        title="Season 1",
+        media_type="tv_season",
+        show_title="The Small Hours Chronicles",
+        season_number=1,
+        show_rating_key="77",
+    )
+    conn.execute("UPDATE media_items SET tvdb_id = 71 WHERE id = '8100'")
+    conn.commit()
+    clear_library_index()
+
+    assert _one(conn)["poster_url"].startswith("/api/poster/77?")
+
+
+def test_what_was_deleted_since_it_arrived_is_not_listed(conn, people, fake):
+    _arrived(conn, fake)
+    fake.forget_files(FILM)
+
+    assert _listed(conn) == []
+
+
+def test_two_films_of_one_name_are_told_apart_by_their_years_the_kept_one_too(conn, people, fake):
+    other = TitleKey("movie", 602)
+    fake.know_movie(other.tmdb_id, "Ember Coast", year=1998)
+    _kept(fake)
+    fake.add_title(other)
+
+    named = {(i["state"], i["title"]) for i in _listed(conn)}
+
+    assert named >= {("kept", "Ember Coast (2024)"), ("searching", "Ember Coast (1998)")}

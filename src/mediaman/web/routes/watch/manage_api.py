@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Engine,
@@ -28,6 +29,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.library.following import show_title
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.format import format_bytes
@@ -59,28 +61,17 @@ def _title(conn: sqlite3.Connection, engine: Engine, ref: str) -> Title | None:
     if kind == "tmdb":
         which, _, tmdb = rest.partition("-")
         return engine.title_for("movie" if which == "movie" else "tv", tmdb_id=int(tmdb))
-    if kind == "movie":
-        row = conn.execute(
-            "SELECT tmdb_id, NULL AS tvdb_id, file_path FROM media_items"
-            " WHERE id = ? AND media_type = 'movie'",
-            (rest,),
-        ).fetchone()
-    elif kind == "show":
-        row = conn.execute(
-            "SELECT tmdb_id, tvdb_id, file_path FROM media_items WHERE show_rating_key = ?"
-            " ORDER BY season_number LIMIT 1",
-            (rest,),
-        ).fetchone()
-    else:
+    if kind == "show":
+        return show_title(conn, engine, rest)
+    if kind != "movie":
         return None
+    row = conn.execute(
+        "SELECT tmdb_id, file_path FROM media_items WHERE id = ? AND media_type = 'movie'",
+        (rest,),
+    ).fetchone()
     if row is None:
         return None
-    return engine.title_for(
-        "movie" if kind == "movie" else "tv",
-        tmdb_id=row["tmdb_id"],
-        tvdb_id=row["tvdb_id"],
-        path=row["file_path"] or None,
-    )
+    return engine.title_for("movie", tmdb_id=row["tmdb_id"], path=row["file_path"] or None)
 
 
 def _state(conn: sqlite3.Connection, engine: Engine, title: Title) -> dict[str, Any]:
@@ -260,6 +251,9 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
         return not_found()
     except EngineUnavailable as exc:
         return respond_err("engine_unavailable", status=503, message=str(exc))
+    if body.wanted:
+        named = None if body.season is None else frozenset({body.season})
+        requested.disclaim(conn, title.key.kind, title.key.tmdb_id, named)
     return _answer(conn, engine, title)
 
 

@@ -9,6 +9,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "watch_space_harness.js"
@@ -231,7 +233,7 @@ def test_every_line_joined_by_dots_keeps_each_dot_and_each_size_on_one_line():
 def test_making_room_moves_its_progress_rows_leave_and_the_evicted_count_rises():
     out = _run("line")
     assert out["mid"]["line"] == ["Dockside · Season 1"]
-    assert "Evicted 1 title · 11 GB freed · 41 GB needed" in out["mid"]["notice"][0]
+    assert "Evicted 1 title · 11 GB freed · 41 GB still short" in out["mid"]["notice"][0]
     assert out["mid"]["count"] == "1"
     assert out["rows"][0] == "Dockside · Season 2"
     assert out["countAfter"] == ""
@@ -239,8 +241,7 @@ def test_making_room_moves_its_progress_rows_leave_and_the_evicted_count_rises()
 
 def test_making_room_that_ended_says_what_it_did_in_its_place():
     assert _run("line")["done"] == [
-        "Evicted 1 title, 11 GB, for Brightwater · Season 2. It is importing now."
-        "Nothing else was touched."
+        "Evicted 1 title, 11 GB, for Brightwater · Season 2.Nothing else was touched."
     ]
 
 
@@ -562,9 +563,9 @@ def test_the_figure_line_agrees_with_the_reclaimable_chip_and_never_prints_a_bad
             assert c["chip"].replace("\u00a0", " ") in line, c
 
 
-def test_the_meter_keeps_loading_and_asks_again_until_its_first_figures_come() -> None:
+def test_the_meter_says_the_figures_did_not_come_and_asks_again_until_they_do() -> None:
     out = _run("meterMissed")
-    loading = ["space-meter", "true"]
+    loading = ["space-meter space-meter--off", None]
     # each pause longer than the last, up to a minute, with the panel closed all along
     assert out["missed"] == [
         [*loading, 1, [5000]],
@@ -576,3 +577,141 @@ def test_the_meter_keeps_loading_and_asks_again_until_its_first_figures_come() -
     assert out["hidden"] == [*loading, 4, []]
     assert out["came"] == ["space-meter", None, 5, []]
     assert out["words"] == "1.17 TB available"
+
+
+_MAKING = (
+    "Making room for Brightwater · Season 2. The longest untouched titles on TV are evicted "
+    "until it fits, with 100 GB still kept free."
+)
+
+
+@pytest.mark.parametrize(
+    ("case", "words"),
+    [
+        ("aboveKeepFree", _MAKING + "30 GB short · nothing evicted yet"),
+        ("underKeepFree", _MAKING + "93 GB short · nothing evicted yet"),
+        ("underWay", _MAKING + "Evicted 2 titles · 20 GB freed · 10 GB still short"),
+        (
+            "noDownload",
+            "Making room on TV. TV has less free than the 100 GB it keeps, so the longest "
+            "untouched titles are evicted.10 GB short · nothing evicted yet",
+        ),
+        ("keepsNothing", _MAKING.partition(", with")[0] + ".30 GB short · nothing evicted yet"),
+    ],
+)
+def test_making_room_says_only_what_is_still_short(case: str, words: str) -> None:
+    assert _plain("makingRoomWords")[case] == words
+
+
+@pytest.mark.parametrize(
+    ("case", "words"),
+    [
+        (
+            "farAbove",
+            "Brightwater · Season 2 is waiting for space. It needs 30 GB more on TV. 300 GB is "
+            "free there, the disk keeps 100 GB free, and evicting what can go there would not be "
+            "enough.",
+        ),
+        (
+            "plentyThere",
+            "Brightwater · Season 2 is waiting for space. It needs 30 GB more on TV. 20 GB is "
+            "free there, the disk keeps 20 GB free, and nothing there could be evicted for it now.",
+        ),
+        (
+            "nothingThere",
+            "Brightwater · Season 2 is waiting for space. It needs 30 GB more on TV. 20 GB is "
+            "free there, the disk keeps 20 GB free, and nothing there is reclaimable.",
+        ),
+        (
+            "held",
+            "Brightwater · Season 2 is waiting for space. It needs 30 GB more on TV. 20 GB is "
+            "free there, the disk keeps 20 GB free, and nothing there can be evicted for it now.",
+        ),
+        (
+            "noDownload",
+            "TV is short of space. It needs 5 GB more free to keep 20 GB free. 15 GB is free "
+            "there, and nothing there is reclaimable.",
+        ),
+        ("noDownloadList", "TV is waiting for 5 GB more free space."),
+    ],
+)
+def test_a_wait_s_figures_hold_however_much_is_free(case: str, words: str) -> None:
+    assert _plain("waitingWords")[case].startswith(words)
+
+
+def test_room_that_was_made_is_told_from_what_went_and_only_when_it_ended_well() -> None:
+    out = _plain("roomMadeWords")
+    end = "Nothing else was touched."
+    assert out["counted"] == ["Evicted 2 titles, 23 GB, for Brightwater · Season 2." + end]
+    assert out["unseen"] == []
+    assert out["noDownload"] == ["Evicted 1 title, 11 GB, on TV." + end]
+    assert len(out["endedWaiting"]) == 1 and "is waiting for space" in out["endedWaiting"][0]
+    assert len(out["again"]) == 1 and out["again"][0].startswith("Making room for")
+
+
+def test_a_disk_that_cannot_be_read_or_holds_nothing_says_which() -> None:
+    out = _plain("disksWithNothingToShow")
+    unread = out["unread"]
+    assert unread["line"] == unread["dline"] == "can’t be read"
+    assert unread["stays"] == "0"
+    assert unread["note"] == "This disk can’t be read, so nothing on it is evicted."
+    assert out["empty"]["note"] == "Nothing of your library is on this disk yet."
+    assert out["allKept"]["note"].startswith("Nothing here is reclaimable: what is left is kept")
+
+
+def test_the_link_to_all_titles_counts_one_fewer_after_a_delete() -> None:
+    assert _run("seeAllAfterADelete") == {
+        "many": ["See all 230 by size", "See all 229 by size"],
+        "eight": ["See all 9 by size", None],
+    }
+
+
+def test_with_no_library_folder_nothing_is_said_of_titles_or_of_what_is_reclaimable() -> None:
+    assert _plain("noFolders") == {"movies": "No folder set", "room": "Reclaimable—not checked"}
+
+
+def test_with_eviction_off_nothing_in_the_list_is_next_to_go() -> None:
+    out = _plain("listWithEvictionOff")
+    assert out["head"].endswith("the longest untouched would be evicted first")
+    assert out["next"] == 0
+
+
+def test_an_age_keeps_its_number_with_its_unit() -> None:
+    assert _run("neverWatched").endswith("added 19\u00a0months ago")
+
+
+def test_disks_held_in_different_ways_are_not_all_called_stopped() -> None:
+    out = _plain("heldTwoWays")
+    assert out["line"].endswith("do not count while eviction is stopped or held there.")
+    assert out["room"].endswith(" stopped or held")
+
+
+def test_a_notice_s_button_leaves_the_focus_on_what_it_turned_into() -> None:
+    out = _run("noticeFocus")
+    for case, key in (("allow", "limit:/media/tv"), ("check", "stopped:/media/tv")):
+        assert out[case]["where"] == key and out[case]["connected"], (case, out[case])
+    assert out["seen"]["where"] == "space-tab-storage"
+
+
+def test_an_undo_after_the_figures_came_again_gives_the_focus_back_to_the_title() -> None:
+    out = _run("undoLater")
+    assert out["atOnce"] == out["after"] == ["1", True], out
+    assert out["line"][0] == "Brass Sparrow"
+
+
+def test_a_disk_held_or_stopped_again_after_the_answer_asks_again() -> None:
+    out = _plain("askedAgain")
+    for case, said, head in (
+        ("limit", "Allowed 250 GB more today", "is held by today’s limit"),
+        ("stopped", "is fine again", "Eviction has stopped"),
+    ):
+        got = out[case]
+        assert len(got["answered"]) == 1 and said in got["answered"][0], got
+        assert len(got["later"]) == 1 and head in got["later"][0] and got["button"], got
+
+
+def test_a_figure_that_moves_leaves_the_notice_and_its_focused_control_where_they_are() -> None:
+    out = _plain("figuresMove")
+    for case, figure in (("button", "needs 55 GB"), ("link", "needs 790 GB")):
+        got = out[case]
+        assert got["samePlace"] and got["sameControl"] and figure in got["words"], (case, got)

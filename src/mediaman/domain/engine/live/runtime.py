@@ -26,11 +26,11 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import cast
 
 from mediaman.domain.engine import given_up_mail, test_run
-from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.engine.api import EngineUnavailable, EventKind
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.daemon_pool import DaemonPool
@@ -63,6 +63,7 @@ from mediaman.domain.engine.restart import mark_switched_on, reconcile
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.library.metadata.build import build_plex_from_db
+from mediaman.domain.library.scanner.scheduler import bring_library_sync_forward
 from mediaman.platform.db import get_db
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc
@@ -82,6 +83,29 @@ ANIME_LIST_EVERY_S = 86400.0
 
 def _nothing() -> None:
     return None
+
+
+def show_what_was_asked_for(conn: sqlite3.Connection, now: datetime) -> None:
+    """Bring mediaman's library sync forward once Plex has had a minute to list an import
+    somebody asked for: the sync's own turn may be half an hour away."""
+    done = events.read_events(conn, since=now - timedelta(minutes=3), kinds={EventKind.IMPORTED})
+    for event in done:
+        if event.at > now - timedelta(minutes=1):
+            continue
+        asked = conn.execute(
+            "SELECT 1 FROM engine_grabs WHERE tracking_id = ? AND asked = 1 UNION ALL"
+            " SELECT 1 FROM user_download_requests WHERE media_type = ? AND tmdb_id = ?"
+            " AND (done_at IS NULL OR done_at >= ?)",
+            (
+                event.ref,
+                event.key.kind,
+                event.key.tmdb_id,
+                (now - timedelta(hours=1)).isoformat(),
+            ),
+        ).fetchone()
+        if asked is not None:
+            bring_library_sync_forward()
+            return
 
 
 @dataclass(frozen=True)
@@ -355,12 +379,16 @@ class Runtime:
             events.prune(conn, self._clock())
             namesakes.look_over(conn, should_stop=lambda: tk.stopping)
 
+        def show_asked() -> None:
+            show_what_was_asked_for(self._connect(), self._clock())
+
         # Queueing runs before the search tick: jobs run in the order they are registered.
         tk.register("queue-searches", QUEUE_EVERY_S, queue)
         tk.register("search", SEARCH_EVERY_S, search)
         tk.register("refresh", REFRESH_EVERY_S, refresh)
         tk.register("anime-list", ANIME_LIST_EVERY_S, anime_list)
         tk.register("prune-events", PRUNE_EVERY_S, prune)
+        tk.register("show-asked", SEARCH_EVERY_S, show_asked)
         tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
 
     def _read_tmdb(self, conn: sqlite3.Connection) -> None:

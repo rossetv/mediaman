@@ -210,7 +210,7 @@ class SearchRunner:
         #: Those that are the rest of a press, which follow no failed download.
         self._rest_jobs: set[int] = set()
         self._kept_first: set[int] = set()
-        self._first: dict[int, Callable[[sqlite3.Connection], None]] = {}
+        self._first: dict[int, Callable[[sqlite3.Connection], object]] = {}
         self._replacing_jobs: dict[int, frozenset[int]] = {}
         #: Of each search running, the indexers that answered and those a daily limit kept out.
         self._turns: dict[int, tuple[frozenset[int], frozenset[int]]] = {}
@@ -645,7 +645,7 @@ class SearchRunner:
         unit: Unit,
         replacing: frozenset[int] = frozenset(),
         *,
-        first: Callable[[sqlite3.Connection], None] | None = None,
+        first: Callable[[sqlite3.Connection], object] | None = None,
     ) -> None:
         """A person wants another copy of *unit*: queue a search that tries what earlier
         searches kept before it asks the indexers, and start it at once. The caller waits
@@ -665,7 +665,7 @@ class SearchRunner:
         asked: bool,
         kept_first: bool = False,
         rest: bool = False,
-        first: Callable[[sqlite3.Connection], None] | None = None,
+        first: Callable[[sqlite3.Connection], object] | None = None,
     ) -> int:
         conn = self._connect()
         # Held over the queueing too, so whoever claims the job finds what goes with it.

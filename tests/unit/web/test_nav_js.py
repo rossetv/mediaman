@@ -28,7 +28,7 @@ def test_the_avatar_opens_the_menu_on_its_first_item_and_closes_it_again() -> No
         "open": True,
         "expanded": "true",
         "focused": "account",
-        "inert": ["dl-pop", "already-inert"],
+        "inert": ["already-inert"],
     }
     assert out["closed"] == {"open": False, "expanded": "false", "focused": "button"}
 
@@ -89,13 +89,13 @@ def test_a_press_outside_focus_leaving_back_and_a_followed_link_close_the_menu()
 def test_the_phone_sheet_holds_the_page_still_and_out_of_reach_until_it_closes() -> None:
     out = _run("sheet")
     assert out["held"] == {
-        "inert": ["top", "dl-pop", "main", "already-inert"],
+        "inert": ["top", "main", "already-inert"],
         "scrolls": False,
         "focused": "account",
     }
     assert out["freed"] == {
         "open": False,
-        "inert": ["profile-menu", "dl-pop", "already-inert"],
+        "inert": ["profile-menu", "already-inert"],
         "scrolls": True,
         "focused": "button",
     }
@@ -105,16 +105,16 @@ def test_a_dialog_over_the_phone_sheet_keeps_the_page_out_of_reach_as_the_sheet_
     assert _run("dialogOverSheet") == {
         "over": {
             "open": False,
-            "inert": ["top", "profile-menu", "dl-pop", "main", "already-inert"],
+            "inert": ["top", "profile-menu", "main", "already-inert"],
         },
-        "freed": ["dl-pop", "already-inert"],
+        "freed": ["already-inert"],
     }
 
 
 def test_the_phone_sheet_has_a_button_that_closes_it() -> None:
     assert _run("closeButton") == {
         "open": False,
-        "inert": ["profile-menu", "dl-pop", "already-inert"],
+        "inert": ["profile-menu", "already-inert"],
         "scrolls": True,
         "focused": "button",
     }
@@ -129,7 +129,7 @@ def test_giving_the_focus_back_to_a_button_in_the_bar_never_scrolls_the_page() -
 def test_outgrowing_the_phone_layout_closes_the_sheet_and_gives_the_avatar_the_focus() -> None:
     assert _run("resize") == {
         "open": False,
-        "inert": ["profile-menu", "dl-pop", "already-inert"],
+        "inert": ["profile-menu", "already-inert"],
         "scrolls": True,
         "focused": "button",
     }
@@ -265,123 +265,47 @@ def test_the_page_is_marked_while_the_focus_is_in_the_bar_and_only_then() -> Non
     assert _run("barFocus") == [True, True, False, False, False, True]
 
 
-def test_the_chip_shows_only_while_one_of_the_person_s_own_is_on_its_way() -> None:
+def test_the_chip_s_ring_and_word_are_of_the_next_title_to_arrive() -> None:
     out = _run("chip")
-    # somebody else's download, or an answer that marks nothing as anybody's, shows no chip
-    for off in ("theirsOnly", "readyOnly", "oldAnswer"):
-        assert (out[off]["on"], out[off]["tab"]) == (False, -1)
-    one = out["one"]
-    assert (one["on"], one["kind"], one["tab"], one["fill"]) == (True, "dl", 0, "40")
-    # it opens to the chip's own width, so the bar eases aside
-    assert one["width"] == "20px"
-    assert out["two"]["fill"] == "50"
-    assert out["looking"]["kind"] == "look"
-    # downloading wins over searching when both are on their way
-    assert out["both"]["kind"] == "dl"
-    # a queued one is not drawn as begun
-    assert (out["queued"]["kind"], out["queued"]["fill"]) == ("dl", "0")
+    assert (out["next"]["going"], out["next"]["fill"], out["next"]["say"]) == (True, "63", "12 min")
+    assert out["long"]["say"] == "1 h 15 min"
+    assert (out["there"]["fill"], out["there"]["say"]) == ("100", "Nearly there")
+    # no time is told where none is known
+    assert (out["noTime"]["going"], out["noTime"]["say"]) == (True, "")
+    assert (out["none"]["going"], out["none"]["say"], out["none"]["mark"]) == (False, "", "")
+    # one only waited or searched for is not arriving: no ring
+    assert (out["waiting"]["going"], out["waiting"]["label"]) == (False, "Downloads")
 
 
-def test_the_chip_s_icon_has_its_words_in_its_label_and_tooltip() -> None:
+def test_the_chip_s_mark_says_what_wants_a_look_and_its_label_says_it_in_words() -> None:
     out = _run("chip")
-    assert out["one"]["title"] == "Downloading Ta, 40%"
-    assert out["one"]["label"] == "Downloading Ta, 40%. Your downloads"
-    assert out["two"]["title"] == "Downloading 2 of yours, 50%"
-    assert out["importing"]["label"] == "Importing Ta. Your downloads"
-    assert out["importingTwo"]["title"] == "Importing 2 of yours"
-    # Each part is said apart, a share only of what downloads.
-    assert out["halfIn"]["title"] == "Downloading Tb, 40%; Ta is importing"
-    assert out["inAndQueued"]["title"] == "Importing Ta; Tb is waiting to download"
-    assert out["inAndQueuedTwo"]["title"] == "Importing Ta; 2 of yours are waiting to download"
-    assert out["queued"]["title"] == "Waiting to download Ta"
-    # One that will not import is said apart, and counts toward neither importing nor the share.
-    assert out["inAndStuck"]["title"] == "Importing Ta; Tb needs attention"
-    assert out["downAndStuck"]["title"] == "Downloading Ta, 40%; Tb needs attention"
-    assert out["downAndStuck"]["fill"] == "40"
-    assert out["stuck"]["title"] == "Tb needs attention"
-    assert out["stuckTwo"]["title"] == "2 of yours need attention"
-    assert out["looking"]["title"] == "Searching for Tc, no copy found yet"
-    # What still searches is named like every other part: its title, or how many.
-    assert out["both"]["title"] == "Downloading Ta, 40%; still searching for Tc"
-    assert out["bothMany"]["title"].endswith("; still searching for 2 of yours")
-    assert out["theirsOnly"]["label"] is None
+    assert out["none"]["label"] == "Downloads"
+    assert out["next"]["label"] == "Downloads, next one in 12 min"
+    assert out["there"]["label"] == "Downloads, next one nearly there"
+    assert (out["needs"]["mark"], out["needs"]["say"]) == ("needs", "Needs you")
+    assert out["needs"]["label"] == "Downloads, 2 need you"
+    assert out["long"]["label"] == "Downloads, next one in 1 h 15 min, 1 needs you"
+    assert (out["ready"]["mark"], out["ready"]["say"]) == ("ready", "Ready")
+    assert out["ready"]["label"] == "Downloads, 1 ready to watch, next one in 12 min"
+    # Out of order or out of reach, nothing is promised.
+    for off in ("off", "lost"):
+        assert (out[off]["mark"], out[off]["going"], out[off]["say"]) == ("off", False, ""), off
+        assert out[off]["label"] == "Downloads, not available", off
 
 
-def test_the_pill_opens_the_panel_on_its_list_with_the_focus_in_it() -> None:
-    out = _run("pop")
-    assert out["opened"] == {
-        "open": True,
-        "inert": False,
-        "expanded": "true",
-        "focused": "pop-panel",
-    }
-    # a viewer's panel: only their own
-    assert out["panel"] == [["pop-list", False]]
+def test_a_press_opens_the_panel_another_shuts_it_and_opening_is_seeing_what_is_ready() -> None:
+    out = _run("press")
+    assert out["prefetched"] == 2
+    assert out["opened"] == [["chip", False, "chip"]]
+    assert (out["before"], out["after"]) == ("1 ready to watch", True)
+    assert out["closed"] == [True]
+    assert out["admin"] == [["chip", True, "chip"]]
 
 
-def test_the_panel_closes_on_escape_a_press_outside_and_once_nothing_of_theirs_is_left() -> None:
-    out = _run("pop")
-    closed = {"open": False, "inert": True, "expanded": "false"}
-    assert out["escaped"] == {**closed, "focused": "chip", "panelClosed": 1}
-    assert {k: out["outside"][k] for k in closed} == closed
-    assert {k: out["nothingMine"][k] for k in closed} == closed
-
-
-def test_the_pill_says_how_far_along_and_how_long_until_the_last_is_done() -> None:
-    out = _run("pillSay")
-    # as the summary says it of every download, by its size, not as the listed few average
-    assert out["overall"]["text"] == "82% · 40 min"
-    assert out["overall"]["label"].startswith("Downloading 2 of yours, 82%")
-    # the share bold, the time after it lighter
-    assert out["overall"]["parts"] == [["b", "82%"], ["span", " · 40 min"]]
-    assert out["one"] == "64% · 12 min"
-    assert out["two"] == "50% · 1 h 5 min"
-    assert out["soon"] == "98% · <1m"
-    # a time not known for one of them is no time at all
-    assert out["unknown"] == "50%"
-    # nothing downloading: the icon alone
-    assert out["importing"] == out["looking"] == ""
-
-
-def test_in_forced_colours_the_importing_bar_is_drawn_as_the_others_are() -> None:
-    forced = NAV_CSS.read_text().split("@media (forced-colors: active) {")[1].split("\n}")[0]
-    drawn = [
-        [h.strip() for h in head.split(",")]
-        for head, body in re.findall(r"([^{}]+)\{([^}]*)\}", forced)
-        if "background: Highlight" in body
-    ]
-    # as specific as the rule that draws its running light, so it wins
-    assert any(".dl-pop__bar.is-importing > i" in heads for heads in drawn)
-
-
-def test_an_admin_s_pill_is_always_there_for_everybody_s_downloads() -> None:
-    out = _run("admin")
-    assert out["nothing"] == {
-        "on": True,
-        "tab": 0,
-        "kind": None,
-        "label": "Nothing downloading. Downloads",
-        "say": "",
-    }
-    assert (out["theirs"]["kind"], out["theirs"]["say"]) == ("dl", "70% · 5 min")
-    assert out["theirs"]["label"] == "Downloading Theirs, 70%. Downloads"
-    assert out["two"]["label"].startswith("Downloading 2 titles, 70%")
-    assert out["panel"] == [["pop-list", True]]
-
-
-def test_the_red_dot_shows_one_needs_attention_and_a_viewer_s_only_of_their_own() -> None:
-    assert _run("dot") == {
-        "viewerOwn": True,
-        "viewerTheirs": False,
-        "adminTheirs": True,
-        "none": False,
-    }
-
-
-def test_every_link_to_downloads_opens_the_panel_and_escape_gives_the_link_its_focus_back() -> None:
+def test_every_link_to_downloads_opens_the_panel_which_gives_the_link_its_focus_back() -> None:
     out = _run("dlOpen")
-    assert (out["prevented"], out["open"], out["panel"]) == (True, True, 1)
-    assert out["back"] == "dl-link"
+    assert out["prevented"] is True
+    assert out["opened"] == [["chip", False, "dl-link"]]
     # a link opened in a new tab is the browser's own
     assert out["newTab"] is False
 
@@ -401,12 +325,6 @@ def test_the_pane_s_downloads_row_shuts_the_pane_and_opens_the_panel_once_it_is_
     assert out["panels"] == 1
 
 
-def test_a_link_out_to_a_new_tab_leaves_the_downloads_panel_open() -> None:
-    out = _run("dlLinks")
-    assert out["afterOut"] is True
-    assert out["afterHere"] is False
-
-
 def test_the_address_downloads_opens_the_panel_and_leaves_the_address_as_the_page_s_own() -> None:
     out = _run("dlPath")
     assert out["open"] is True
@@ -416,42 +334,31 @@ def test_the_address_downloads_opens_the_panel_and_leaves_the_address_as_the_pag
 
 def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offering_play() -> None:
     out = _run("readyMoment")
-    # nothing is told of what was ready already, or of somebody else's
-    assert out["firstReady"] == {"kind": None, "toasts": 0}
+    # ready already, the tick alone: nothing is announced
+    assert out["firstReady"] == {"mark": "ready", "toasts": 0}
     assert out["theirs"] == 0
     assert out["moment"] == {
-        "kind": "ready",
-        "name": "Dune",
-        "label": "Dune is ready to watch. Your downloads",
+        "mark": "ready",
+        "say": "Ready",
+        "label": "Downloads, 1 ready to watch",
         "toast": [["Dune is ready", "Play"]],
     }
-    # the chip's Play and the toast's open the title, not the list
-    assert out["played"] == ["/#title=tmdb-movie-1"]
-    assert out["popAfterPlay"] is False
-    assert out["toastPlayed"] == ["/#title=tmdb-movie-1"] * 2
-    # after a while the chip goes, with nothing else of theirs on its way
-    assert out["after"] == {"kind": None, "on": False}
+    assert out["toastPlayed"] == ["/watch/play/9?resume=1"]
 
 
 def test_a_ready_link_or_poster_with_control_characters_is_refused() -> None:
-    assert _run("unsafeReady") == {"poster": None, "went": ["/?dl=1", "/?dl=1"]}
+    # and with nothing it can play, the button does not say Play
+    assert _run("unsafeReady") == {"poster": None, "label": "Open title", "went": ["/?dl=1"]}
 
 
-def test_the_chip_stays_while_the_panel_is_open_when_the_ready_moment_runs_out() -> None:
-    out = _run("readyPanelOpen")
-    assert out["opened"] == {"open": True, "on": True}
-    assert out["timeUp"] == {"open": True, "on": True}
-    assert out["closed"] == {"open": False, "on": False}
+def test_the_old_address_over_a_sheet_opens_the_panel_once_the_sheet_is_up() -> None:
+    assert _run("dlOverSheet") == {"early": False, "open": True, "address": ["/history"]}
 
 
-def test_an_admin_s_pill_says_ready_only_of_the_admin_s_own_downloads() -> None:
+def test_an_admin_s_chip_says_ready_only_of_the_admin_s_own_downloads() -> None:
     out = _run("adminReady")
-    assert out["theirs"] == {"kind": None, "toasts": 0}
-    assert out["own"] == {"kind": "ready", "toasts": ["Ta is ready"]}
-
-
-def test_a_dialog_over_the_panel_keeps_it_open_and_has_its_escape_to_itself() -> None:
-    assert _run("popCovered") == {"covered": True, "escapeLeftToTheDialog": True, "after": False}
+    assert out["theirs"] == {"mark": "", "toasts": 0}
+    assert out["own"] == {"mark": "ready", "toasts": ["Ta is ready"]}
 
 
 def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
@@ -460,7 +367,7 @@ def test_the_ready_toast_shows_the_poster_when_they_asked_and_closes() -> None:
         "poster": "/api/watch/img/tmdb/w342/p.jpg",
         "asked": "You asked for it on Wednesday",
         "close": "Close",
-        # Play as the chip's, its icon before the word
+        # its icon before the word
         "play": ["svg", "Play"],
     }
     assert out["closed"] is True
@@ -472,17 +379,6 @@ def test_the_ready_toast_has_no_coloured_edge_of_its_own() -> None:
     assert "border-left: 1px solid var(--g-edge)" in rule and "background-image: none" in rule
 
 
-def test_on_a_phone_the_ready_chip_is_its_tick_and_the_meter_keeps_its_figure() -> None:
-    css = NAV_CSS.read_text()
-    phone = css[css.index("/* Ready, on a phone:") :]
-    phone = phone[: phone.index("\n}\n")]
-    assert ".dl-chip__said," in phone
-    shown = re.search(r"\.space-meter > \.space-meter__free \{([^}]*)\}", phone).group(1)  # type: ignore[union-attr]
-    assert "display: inline" in shown
-    hidden = re.search(r"([^{}]*)\{ display: none; \}\s*$", phone).group(1)  # type: ignore[union-attr]
-    assert ".space-meter__bar" in hidden and ".space-meter__free" not in hidden
-
-
 def test_the_ready_toast_says_by_the_day_when_they_asked() -> None:
     # just after midnight: ten minutes before was yesterday; within the week its day's name
     assert _run("askedDays") == [
@@ -492,25 +388,6 @@ def test_the_ready_toast_says_by_the_day_when_they_asked() -> None:
         "You asked for it on 13 November",
         None,
     ]
-
-
-def test_a_chip_that_goes_with_its_phone_sheet_open_hands_the_focus_to_the_profile_button() -> None:
-    assert _run("chipGoesFromTheSheet") == {
-        "opened": {"open": True, "inert": True},
-        "open": False,
-        "pageInert": False,
-        "focused": "button",
-    }
-
-
-def test_a_chip_that_goes_while_focused_hands_the_focus_to_the_profile_button() -> None:
-    assert _run("chipGoesWithFocus") == {
-        "fromChip": "button",
-        "listOpen": True,
-        "fromList": "button",
-        # focus elsewhere on the page stays where it is
-        "elsewhere": "elsewhere",
-    }
 
 
 def test_the_menu_counts_only_the_person_s_own_ready_titles_not_yet_seen() -> None:
@@ -542,19 +419,6 @@ def test_a_browser_that_refuses_its_storage_still_counts_and_forgets_what_was_se
 
 def test_the_menu_line_of_what_is_ready_is_reached_only_while_it_shows() -> None:
     assert _run("readyKeys") == {"hidden": "account", "shown": "profile-ready", "href": "/?dl=1"}
-
-
-def test_the_chip_eases_in_on_its_width_and_with_reduced_motion_only_fades() -> None:
-    css = NAV_CSS.read_text()
-    rest = re.search(r"\n\.dl-chip-slot\s*\{([^}]*)\}", css).group(1)  # type: ignore[union-attr]
-    assert "width: 0" in rest and "opacity: 0" in rest
-    assert "width var(--dur) var(--ease-out)" in rest
-    calm = css[css.index("@media (prefers-reduced-motion: reduce)") :]
-    calm = calm[: calm.index("\n}\n")]
-    rule = re.search(r"\n  \.dl-chip-slot\s*\{([^}]*)\}", calm).group(1)  # type: ignore[union-attr]
-    assert "width" not in rule and "opacity var(--dur)" in rule
-    # the searching arc stands still
-    assert re.search(r"\.dl-chip\.is-look \.dl-chip__fill,[^{]*\{\s*animation: none", calm)
 
 
 def test_a_long_name_on_the_profile_button_is_cut_short() -> None:
@@ -638,14 +502,6 @@ def test_a_page_with_no_menu_back_from_the_history_after_log_out_is_whole_again(
     assert out["restored"] == []
 
 
-def test_the_chip_s_ring_is_the_share_of_what_still_downloads_and_empty_without_it() -> None:
-    out = _run("chip")
-    assert out["halfIn"]["fill"] == "40"
-    assert out["downAndStuck"]["fill"] == "40"
-    for nothing_downloads in ("importing", "importingTwo", "inAndQueued", "inAndStuck", "stuck"):
-        assert out[nothing_downloads]["fill"] == "0", nothing_downloads
-
-
 def test_a_page_put_back_scrolled_has_its_glass_at_once_and_fades_it_only_once_moved() -> None:
     out = _run("restoredScroll")
     # Where the browser put the page back, the glass is there with no fade, either way.
@@ -670,9 +526,9 @@ def test_a_scroll_no_input_began_once_the_page_is_put_back_still_fades_the_glass
     assert out["pressed"] == [0, 0, 0, 0]
 
 
-def test_a_phone_s_downloads_and_profile_sheets_mark_the_page_while_open() -> None:
+def test_the_phone_s_profile_sheet_marks_the_page_while_open() -> None:
     out = _run("sheetMarks")
-    assert out == {"before": False, "pop": True, "popShut": False, "menu": True, "menuShut": False}
+    assert out == {"before": False, "menu": True, "menuShut": False}
 
 
 def test_the_bar_s_menus_on_a_wider_screen_leave_the_page_unmarked() -> None:
@@ -716,13 +572,12 @@ def test_the_keyboard_s_focus_swells_the_island_and_a_press_s_focus_does_not() -
     assert out["keyed"]["swelled"] and out["keyed"]["tall"] > 20
 
 
-def test_a_hovered_chip_whose_slot_closes_or_that_leaves_the_page_gives_the_swell_up() -> None:
-    for how in ("closed", "gone"):
-        out = _run("swellGone", how=how)
-        assert abs(out["onChip"]["mid"] - 10) < 0.5
-        # The panel open from the profile button (40-60 px) takes the swell, round its middle.
-        assert out["after"]["swelled"]
-        assert abs(out["after"]["mid"] - 50) < 0.5, how
+def test_a_hovered_chip_that_leaves_the_page_gives_the_swell_up() -> None:
+    out = _run("swellGone")
+    assert abs(out["onChip"]["mid"] - 10) < 0.5
+    # The panel open from the profile button (40-60 px) takes the swell, round its middle.
+    assert out["after"]["swelled"]
+    assert abs(out["after"]["mid"] - 50) < 0.5
 
 
 def test_the_first_frame_after_the_swell_has_rested_a_while_steps_as_one_frame_does() -> None:

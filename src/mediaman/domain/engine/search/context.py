@@ -211,12 +211,15 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
     slot = movie["id"]
     evicted = movie["evicted_at"] is not None
     standings: dict[int, Standing] = {}
+    stopped: set[int] = set()
     if movie["file_id"] is not None:
         file = conn.execute(
             "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
         ).fetchone()
         if file is not None:
             standings[slot] = file_standing(file, base.merged, base.original_language)
+            if file["upgrades_stopped"]:
+                stopped.add(slot)
     active = conn.execute(
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
     ).fetchone()
@@ -232,6 +235,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
         evicted=frozenset({slot}) if evicted else frozenset(),
         standings=standings,
         active=frozenset({slot}) if active else frozenset(),
+        stopped=frozenset(stopped),
     )
 
 
@@ -267,6 +271,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
     wanted: set[int] = set()
     evicted: set[int] = set()
     standings: dict[int, Standing] = {}
+    stopped: set[int] = set()
     listed = {
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
@@ -318,6 +323,8 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
                 file_standing(file, base.merged, base.original_language),
                 left_alone=file["other_show_state"] is not None,
             )
+            if file["upgrades_stopped"]:
+                stopped.add(row["id"])
     return replace(
         base,
         tvdb_id=series["tvdb_id"],
@@ -334,4 +341,5 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         evicted=frozenset(evicted),
         standings=standings,
         active=frozenset(active),
+        stopped=frozenset(stopped),
     )
