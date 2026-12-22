@@ -274,8 +274,9 @@ def test_a_copy_a_person_stopped_is_closed_and_no_other_is_looked_for(
 
     after = run(conn)
 
+    # Told as with no swap under way, so that the pages offer one again.
     assert swap.state(after) == {
-        "step": "retry",
+        "step": None,
         "reason": "The download was stopped.",
         "tried": True,
     }

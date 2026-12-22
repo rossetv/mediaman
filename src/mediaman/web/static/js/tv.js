@@ -2264,7 +2264,7 @@
     limit: ['Swapped as often as allowed', 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.'],
     not_in_arr: ['This can’t be swapped', 'mediaman has nowhere to get another copy of this title from. Nothing changed.', '', 'says'],
   };
-  /* {play, key, data, error, asked, lost, timer, heard, old, presses, posting}: the swap of the play's
+  /* {play, key, data, error, asked, lost, timer, heard, old, tried, presses, posting}: the swap of the play's
      title as the server has it: data is its last answer, null while none was asked for. The server
      keeps a swap as done for ever, so a done that is the first answer is the copy that did not play
      (old), offered again. */
@@ -2281,7 +2281,7 @@
   function copyNow() {
     if (copy && copy.play !== play.play_id) copyStop();
     if (!copy) {
-      copy = { play: play.play_id, key: play.rating_key, answered: false, data: null, error: null, asked: false, lost: false, timer: null, polling: false, heard: false, old: false, oldAtPress: false, presses: 0, posting: false };
+      copy = { play: play.play_id, key: play.rating_key, answered: false, data: null, error: null, asked: false, lost: false, timer: null, polling: false, heard: false, old: false, tried: false, oldAtPress: false, presses: 0, posting: false };
       copyPoll(copy);
     }
     return copy;
@@ -2298,6 +2298,8 @@
     // The copy that did not play is the last the title may have where the server says so.
     if (data.step === 'done' && (c.old || quiet && c.oldAtPress)) data = data.spent ? { step: 'limit' } : { step: null };
     if (data.step === null || data.step === undefined) {
+      // One asked for before, as with a download a person stopped, is tried again.
+      c.tried = Boolean(data.tried);
       // Nothing under way, though a press went unanswered: it never arrived.
       if (c.lost) { c.lost = false; c.asked = false; c.data = null; c.error = COPY_FAILED; }
       // Nothing under way after all: the offer is the way on, not a step left standing.
@@ -2392,7 +2394,7 @@
     if (!c.answered && !c.asked) return page(middle('One moment', 'Checking this title.', [['Back', 's']], SPIN));
     var why = c.old ? COPY_NOT_EITHER : play.error === 'tv' ? COPY_NOT_PLAYED : play.error === 'unplayable_dolby_vision_5' ? 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.' : 'Plex can’t play this file.';
     return page(middle('This file can&rsquo;t play here', why + '<div class="cn">' + (play.error === 'unplayable_dolby_vision_5' ? COPY_OFFER_DOLBY : COPY_OFFER) + (c.error ? '<br>' + c.error : '') + '</div>',
-      [['Get another copy', 'g'], ['Back', 's']]));
+      [[c.tried ? 'Try again' : 'Get another copy', 'g'], ['Back', 's']]));
   }
   var ICONS = {
     play: 'M7 4l13 8-13 8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z', back: 'M11 5v14l-9-7zM22 5v14l-9-7z',

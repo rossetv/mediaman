@@ -241,11 +241,10 @@ def _retry(conn: sqlite3.Connection, swap: Swap, said: str, **changes: Any) -> S
 
 def state(swap: Swap) -> dict[str, object]:
     """What a person is told of the swap."""
-    step: str = swap.step
-    # One a person stopped is told as a copy that didn't finish, with no promise to try again.
-    if step == "not_in_arr" and (swap.reason or "").startswith(_STOPPED):
-        step = "retry"
-    return {"step": step, "reason": swap.reason, "tried": True}
+    # One a person stopped is told as none under way: nothing tries it again by itself, so a
+    # press is offered.
+    stopped = swap.step == "not_in_arr" and (swap.reason or "").startswith(_STOPPED)
+    return {"step": None if stopped else swap.step, "reason": swap.reason, "tried": True}
 
 
 def stopped_by_a_person(conn: sqlite3.Connection, download_id: str) -> None:

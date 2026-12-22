@@ -165,3 +165,7 @@ def test_the_tv_says_the_swap_in_the_words_of_the_card_on_a_phone() -> None:
     said += re.findall(r"'([^']+)'", card.split("var STEPS = [")[1].split("]")[0])
     assert len(said) >= 10
     assert [words for words in said if words not in tv] == []
+
+
+def test_a_swap_whose_download_a_person_stopped_is_offered_again() -> None:
+    assert _run("anotherCopyStopped")["buttons"] == ["Try again", "Back"]

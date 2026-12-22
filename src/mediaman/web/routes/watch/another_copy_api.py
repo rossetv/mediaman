@@ -109,8 +109,9 @@ def another_copy_state(
     request: Request, rating_key: str, username: str = Depends(get_current_user)
 ) -> Response:
     """Where the swap of the title is: ``step`` is looking, downloading, replacing, done,
-    waiting, retry, limit or not_in_arr, or null where none was asked for and one may be; a swap
-    that is done of a title that has had the most replacements also has ``spent``;
+    waiting, retry, limit or not_in_arr, or null where one may be asked for: none was, or a
+    person stopped its download; a swap that is done of a title that has had the most
+    replacements also has ``spent``;
     ``reason`` says it in a person's words; ``tried`` whether a swap was asked for. A press that
     waits behind a swap of the same file is told that swap's state. Plex is asked only of a
     title with no swap, as a swap is made only for a title Plex let a person see."""

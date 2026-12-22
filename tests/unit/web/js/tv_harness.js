@@ -1486,6 +1486,13 @@ const PLAYER = {
     await t.step(10000);
     return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons(), asked: gets() - before, posts: t.paths('app/another-copy/101').filter((c) => c.method === 'POST').length };
   },
+  // A person stopped the copy's download: the swap is offered again, as one tried before.
+  async anotherCopyStopped() {
+    const t = await inApp({}, { id: 1, name: 'maren' });
+    t.answers['app/another-copy/101'] = { ok: true, step: null, reason: 'The download was stopped.', tried: true };
+    await cannotPlay(t, 'unplayable');
+    return { buttons: t.buttons() };
+  },
   // A film whose swap is done and has had the most replacements, and still cannot play: it opens on the limit.
   async anotherCopyAtLimit() {
     const t = await inApp({}, { id: 1, name: 'maren' });
