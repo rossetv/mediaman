@@ -21,6 +21,7 @@ looked for by its tracking id in the client, and failed as ours when the client 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 import threading
@@ -65,7 +66,7 @@ NEW_EPISODE_PRIORITY = 50
 #: For a retry of a failed download: ahead of the backlog, behind what is new.
 RETRY_PRIORITY = 0
 #: For upgrades and the backlog.
-LOW_PRIORITY = allowance.UNASKED_UPGRADE_PRIORITY
+LOW_PRIORITY = -50
 
 RESEND_INTERVAL_S = 30.0
 #: The most grabs that wait for the client at once; one more is refused instead.
@@ -153,7 +154,7 @@ class Grabber:
         #: Waiting grabs the client is known to hold, which only their state write is owed.
         self._in_client: set[int] = set()
         self._lock = threading.Lock()
-        #: Held from the look at what may be sent until the grab is written.
+        #: Held from the look at whether an upgrade may be sent until its grab is written.
         self._record_lock = threading.Lock()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
@@ -237,9 +238,12 @@ class Grabber:
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
-            with self._record_lock:
+            # Only these take turns: a person's grab never waits on a disk that hangs.
+            with self._record_lock if limited else contextlib.nullcontext():
                 if limited:
-                    why = allowance.held_back(conn, unit, candidate.size_bytes, self._clock())
+                    why = allowance.held_back(
+                        conn, unit, slots, candidate.size_bytes, self._clock()
+                    )
                     if why:
                         raise GrabRefused(f"{candidate.name}: {why}")
                 grab_id = state.begin_grab(
@@ -263,6 +267,7 @@ class Grabber:
                     revision_real=min(revision.real, 1),
                     priority=priority,
                     requested_by=requested_by,
+                    asked=int(asked),
                     client_id=target.client_id,
                 )
         except state.GrabRefused as exc:
@@ -479,7 +484,7 @@ def _priority(origin: str, *, replace_existing: bool, asked: bool) -> int:
     if origin == "press":
         return PRESS_PRIORITY
     if replace_existing and not asked:
-        return LOW_PRIORITY  # by which the allowance counts it
+        return LOW_PRIORITY  # a retry of it too: it waits as any other upgrade does
     if origin == "retry":
         return RETRY_PRIORITY
     if origin == "rss" and not replace_existing:

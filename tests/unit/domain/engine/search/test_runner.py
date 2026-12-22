@@ -460,16 +460,39 @@ def test_a_press_out_of_time_with_nothing_grabbed_queues_a_retry_for_the_rest(wo
     assert grabber.asked[-1] is True
 
 
+def _failed_download(world, track: str, *, asked: bool, at: datetime) -> None:
+    grab = state.begin_grab(
+        world.conn, tracking_id=track, kind="tv", title_id=world.series, release_title=E01,
+        origin="upgrade", now=at.isoformat(), episode_ids=[world.episodes[0]], asked=int(asked),
+    )  # fmt: skip
+    state.set_grab_state(world.conn, grab, "failed", at.isoformat())
+
+
 @pytest.mark.parametrize("asked", [True, False])
-def test_a_retry_says_whether_a_person_asked_for_it(world, asked):
+def test_a_retry_is_a_persons_only_when_the_download_that_failed_was(world, asked):
     grabber = _Grabber()
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     world.queue()
     runner.run_next()
+    # An older download of the season went the other way.
+    _failed_download(world, "older", asked=not asked, at=NOW - timedelta(days=4))
+    _failed_download(world, "latest", asked=asked, at=NOW)
 
-    runner.retry_next(Unit("tv", world.series, 1), asked=asked)
+    runner.retry_next(Unit("tv", world.series, 1), asked=False)
 
     assert grabber.asked == [False, asked]
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_a_retry_left_waiting_over_a_restart_is_still_whose_the_download_was(world, asked):
+    _failed_download(world, "latest", asked=asked, at=NOW)
+    world.queue("retry")
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
+
+    runner.run_next()
+
+    assert grabber.asked == [asked]
 
 
 def test_a_search_with_more_queries_than_it_may_send_keeps_the_first(world, monkeypatch):
@@ -597,7 +620,11 @@ def test_the_same_post_on_two_indexers_reaches_the_grabber_once_with_the_other_a
     assert [f.indexer_id for f in candidate.fallbacks] == [second.id]
 
 
-def test_an_upgrade_of_files_already_there_is_grabbed_as_a_replacement(world):
+def test_an_upgrade_of_files_already_there_is_grabbed_as_a_replacement(world, tmp_path):
+    # The sweep leaves a title be whose disk it cannot read.
+    root = store.add_root_folder(world.conn, "tv", str(tmp_path), ISO)
+    world.conn.execute("UPDATE engine_series SET root_folder_id = ?, path = 'show'", (root,))
+    world.conn.commit()
     for n, episode in enumerate(world.episodes):
         store.add_episode_file(world.conn, episode, f"e{n}.mkv", ISO, quality_name="HDTV-720p")
     grabber = _Grabber()
@@ -898,6 +925,7 @@ def test_a_failed_press_with_nothing_kept_is_searched_again_at_once_and_once(wor
     unit = Unit("tv", world.series, 1)
     assert world.finished(runner.press(unit))
     clock[0] = NOW + timedelta(hours=6)
+    _failed_download(world, "pressed", asked=True, at=clock[0])
 
     assert runner.retry_next(unit, asked=False) == "none_kept"
 

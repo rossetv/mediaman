@@ -1,5 +1,5 @@
-"""How much may be downloaded to replace files nobody asked to have replaced, whether the
-sweep, the feed or a retry of a failed download found the release.
+"""Whether an upgrade nobody asked for may be sent, whether the sweep, the feed or a retry of a
+failed download found the release.
 
 What a person asks for, and what brings a missing episode or movie, is never held back.
 """
@@ -8,72 +8,123 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.live.reads import landing_by_disk
-from mediaman.domain.engine.search.space import free_bytes_for, has_room
+from mediaman.domain.engine.search.space import free_bytes_for
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
 
 GB = 1024**3
-#: With no bound, one day's upgrades were enough to fill a library disk within a week.
-UPGRADE_BYTES_A_DAY = 100 * GB
-#: The download client's priority for an upgrade nobody asked for; it also marks the grab,
-#: so that what was sent can be counted.
-UNASKED_UPGRADE_PRIORITY = -50
+#: After this many copies of a movie or season have failed, its upgrades wait: one film's
+#: were fetched a dozen times over.
+FAILED_COPIES = 3
+TRY_AGAIN_AFTER = timedelta(days=3)
 
 
-def _sent(conn: sqlite3.Connection, now: datetime) -> tuple[int, int]:
-    """The number and bytes of the upgrades nobody asked for that were sent in the last 24
-    hours, leaving out those that failed or were cancelled."""
-    count, size = conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM engine_grabs"
-        " WHERE origin = 'upgrade' AND priority = ? AND state NOT IN ('failed', 'cancelled')"
-        " AND created_at > ?",
-        (UNASKED_UPGRADE_PRIORITY, (now - timedelta(hours=24)).isoformat()),
-    ).fetchone()
-    return int(count), int(size)
-
-
-def used_up(conn: sqlite3.Connection, now: datetime) -> bool:
-    return _sent(conn, now)[1] >= UPGRADE_BYTES_A_DAY
-
-
-def held_back(conn: sqlite3.Connection, unit: Unit, size: int, now: datetime) -> str | None:
-    """Why an upgrade of *size* bytes for *unit* is not to be sent now, or None when it may."""
-    count, sent = _sent(conn, now)
-    # The first of a day goes whatever its size, or a very large movie would never be upgraded.
-    if count and sent + size > UPGRADE_BYTES_A_DAY:
-        return "the day's amount for upgrades does not cover it"
-    if not _leaves_free_space(conn, unit, size):
-        return "it would leave the disk too little free space"
+def held_back(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    slots: tuple[int, ...],
+    size: int,
+    now: datetime,
+) -> str | None:
+    """Why an upgrade of *size* bytes for *slots* of *unit* is not to be sent now, or None
+    when it may."""
+    seasons: set[int | None] = {None}
+    if unit.kind == "tv":
+        marks = ", ".join("?" * len(slots))
+        seasons = {
+            row[0]
+            for row in conn.execute(
+                f"SELECT season_number FROM engine_episodes WHERE id IN ({marks})", slots
+            )
+        }
+    if seasons & _failing_seasons(conn, unit, now):
+        return "too many of its copies have failed lately"
+    if not size:
+        return "its size is not known"
+    spare = _spare_space(conn)(unit)
+    if spare is None:
+        return "the free space on its disk cannot be read"
+    if size > spare:
+        return "it would leave its disk too little free space"
     return None
 
 
-def _leaves_free_space(conn: sqlite3.Connection, unit: Unit, size: int) -> bool:
-    """Whether *size* more bytes, with all downloads under way, leave the title's disk what
-    eviction keeps free, so that an upgrade never has a title evicted for it."""
+def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:
+    """Tells whether the sweep is to leave a unit be, since no upgrade would be sent for it now:
+    its disk has no space to spare, or too many of its copies have failed lately."""
+    spare_space = _spare_space(conn)
+
+    def passes_over(unit: Unit) -> bool:
+        if unit.season in _failing_seasons(conn, unit, now):
+            return True
+        spare = spare_space(unit)
+        return spare is None or spare <= 0
+
+    return passes_over
+
+
+def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set[int | None]:
+    """The seasons of the unit's title (None for a movie) whose upgrades wait: enough copies
+    that reached the download client have failed for their own fault since the last import,
+    the latest of them lately."""
+    rows = conn.execute(
+        "SELECT e.season_number FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.state = 'failed' AND g.origin = 'upgrade'"
+        " AND g.asked = 0 AND g.our_fault = 0 AND g.client_job_id IS NOT NULL"
+        " AND g.state_since > COALESCE((SELECT a.reset_at FROM engine_wanted_attempts a"
+        "  WHERE a.kind = g.kind AND a.title_id = g.title_id"
+        "  AND a.season_number = COALESCE(e.season_number, -1)), '')"
+        " GROUP BY e.season_number"
+        " HAVING COUNT(DISTINCT g.id) >= ? AND MAX(g.state_since) > ?",
+        (unit.kind, unit.title_id, FAILED_COPIES, (now - TRY_AGAIN_AFTER).isoformat()),
+    )
+    return {row[0] for row in rows}
+
+
+def _spare_space(conn: sqlite3.Connection) -> Callable[[Unit], int | None]:
+    """Tells how many bytes an upgrade for a unit may still take: what its disk has free, less
+    the downloads under way to it and what must stay free there (what eviction keeps, so that
+    an upgrade never has a title evicted for it); None when that cannot be read. Each disk is
+    read once, however many units are asked about."""
     cfg = read_eviction_config(conn)
-    if cfg.mode != "on":
-        return has_room(free_bytes_for(conn, unit), size)
-    table = "engine_movies" if unit.kind == "movie" else "engine_series"
-    row = conn.execute(
-        f"SELECT r.path, t.path FROM {table} t JOIN engine_root_folders r"
-        " ON r.id = t.root_folder_id WHERE t.id = ?",
-        (unit.title_id,),
-    ).fetchone()
-    disks = library_disks(conn)
-    disk = None if row is None else _by_path(os.path.join(row[0], row[1]), disks)
-    if disk is None or not disk.trusted:
-        free = free_bytes_for(conn, unit)
-    else:
-        # Movies and shows can share a disk, so what heads to any of its folders counts.
-        free = disk.free_bytes - sum(
-            landing.bytes
-            for landings in landing_by_disk(conn).values()
-            for landing in landings
-            if _by_path(landing.folder, disks) == disk
-        )
-    return free is None or free - size >= cfg.keep_free_gb * GB
+    evicts = cfg.mode == "on"
+    keep = cfg.keep_free_gb * GB if evicts else MIN_FREE_AFTER_BYTES
+    disks = library_disks(conn) if evicts else []
+    # Movies and shows can share a disk, so what heads to any of its folders counts.
+    heading = [
+        (_by_path(landing.folder, disks), landing.bytes)
+        for landings in (landing_by_disk(conn).values() if disks else ())
+        for landing in landings
+    ]
+    by_root: dict[int, int | None] = {}
+
+    def spare(unit: Unit) -> int | None:
+        table = "engine_movies" if unit.kind == "movie" else "engine_series"
+        row = conn.execute(
+            f"SELECT r.id, r.path, t.path FROM {table} t JOIN engine_root_folders r"
+            " ON r.id = t.root_folder_id WHERE t.id = ?",
+            (unit.title_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        disk = _by_path(os.path.join(row[1], row[2] or ""), disks) if disks else None
+        if disk is None:
+            if row[0] not in by_root:
+                by_root[row[0]] = free_bytes_for(conn, unit)
+            free = by_root[row[0]]
+        elif disk.trusted:
+            free = disk.free_bytes - sum(size for other, size in heading if other == disk)
+        else:
+            free = None
+        return None if free is None else free - keep
+
+    return spare

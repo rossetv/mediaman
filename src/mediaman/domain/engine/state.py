@@ -69,7 +69,7 @@ _GRAB_COLUMNS = frozenset(
     {
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
-        "revision_real", "priority", "requested_by",
+        "revision_real", "priority", "requested_by", "asked",
     }
 )  # fmt: skip
 
@@ -237,6 +237,22 @@ def begin_grab(
 
 def get_grab(conn: sqlite3.Connection, grab_id: int) -> sqlite3.Row | None:
     return _one(conn, "SELECT * FROM engine_grabs WHERE id = ?", grab_id)
+
+
+def failed_was_asked(
+    conn: sqlite3.Connection, kind: str, title_id: int, season: int | None
+) -> bool:
+    """Whether a person asked for the download of the movie, the season or (with no season) the
+    show that failed last; False when none has failed."""
+    row = conn.execute(
+        "SELECT g.asked FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.state = 'failed'"
+        " AND (? IS NULL OR e.season_number = ?)"
+        " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
+        (kind, title_id, season, season),
+    ).fetchone()
+    return row is not None and bool(row[0])
 
 
 def set_grab_state(

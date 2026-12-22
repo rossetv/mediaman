@@ -615,3 +615,21 @@ def test_an_older_database_gains_the_indexers_expiry_date_and_keeps_its_indexers
     row = conn.execute("SELECT name, expires_on, expiry_notice FROM engine_indexers").fetchone()
     assert tuple(row) == ("Example", None, None)
     conn.close()
+
+
+def test_a_download_of_an_older_database_reads_as_not_asked_for(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = init_db(path)
+    conn.execute("ALTER TABLE engine_grabs DROP COLUMN asked")
+    conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin,"
+        " state_since, created_at, updated_at)"
+        " VALUES ('t', 'movie', 1, 'Example', 'press', '2026', '2026', '2026')"
+    )
+    conn.commit()
+    conn.close()
+
+    conn = init_db(path)
+
+    assert conn.execute("SELECT asked FROM engine_grabs").fetchone()[0] == 0
+    conn.close()

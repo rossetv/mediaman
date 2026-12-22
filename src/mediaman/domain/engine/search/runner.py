@@ -159,8 +159,6 @@ class SearchRunner:
         self._pending: deque[int] = deque()
         self._running = 0
         self._pending_lock = threading.Lock()
-        #: The units whose download a person asked for, for when it fails.
-        self._asked: set[Unit] = set()
         #: Queued retry searches a person waits for, those to try what searches kept before
         #: asking the indexers, and what each may replace the files of; the job rows have no
         #: place for any of it.
@@ -278,6 +276,9 @@ class SearchRunner:
             self._asked_jobs.discard(job["id"])
             self._kept_first.discard(job["id"])
             first = self._first.pop(job["id"], None)
+        if job["reason"] == "retry":
+            # A restart forgets what went with a queued job; the download that failed does not.
+            asked = asked or state.failed_was_asked(conn, unit.kind, unit.title_id, unit.season)
         if first is not None:
             try:
                 first(conn)
@@ -397,8 +398,6 @@ class SearchRunner:
                     unavailable = True
                     continue
                 grabbed += 1
-                with self._asked_lock:
-                    (self._asked.add if asked else self._asked.discard)(ctx.unit)
                 covered.update(slots)
                 if free is not None:
                     free -= pick.size_bytes
@@ -415,11 +414,11 @@ class SearchRunner:
 
         *replacing* holds the episode ids (or the movie id) of a download that was replacing
         files, and so does the next: for those a release no better than the file is taken too,
-        unless its quality is lower. *asked* says a person asked for another copy; without it the download failed by itself, and the search
-        starts at once only when a person had asked for that download."""
-        with self._asked_lock:
-            asked = asked or bool({unit, Unit(unit.kind, unit.title_id, None)} & self._asked)
+        unless its quality is lower. *asked* says a person asked for another copy; without it the
+        download failed by itself, and counts as a person's, its search starting at once, only
+        when they had asked for that download."""
         conn = self._connect()
+        asked = asked or state.failed_was_asked(conn, unit.kind, unit.title_id, unit.season)
         now = self._clock()
         hits = self._kept_hits(unit, now)
         outcome = "none_kept"
@@ -634,8 +633,6 @@ class SearchRunner:
                 raise ReleaseGone(f"{release.name} is no longer offered")
         # A person's pick may be for what is not wanted; eviction and downloads under way
         # still count.
-        with self._asked_lock:
-            self._asked.add(unit)
         slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
         picked = replace(ctx, wanted=frozenset(slots))
         candidate = build_candidate(hit.item, picked, indexer_priority=hit.priority)
