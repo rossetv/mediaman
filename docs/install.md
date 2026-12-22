@@ -407,7 +407,8 @@ docker compose pull && docker compose up -d
 
 Upgrading from a version that worked through Sonarr and Radarr:
 
-- **Move your library in first** ([how](#moving-from-sonarr-or-radarr)). While their addresses are saved and nothing was brought in, mediaman deletes and evicts nothing. If you no longer use them, remove the addresses under Settings → Overview.
+- **Let "another copy" swaps finish before you upgrade.** One still under way through Sonarr or Radarr blocks new ones until the previous version finishes it, or you remove the apps' settings.
+- **Move your library in first** ([how](#moving-from-sonarr-or-radarr)). Until each app whose address is saved is brought in, mediaman deletes and evicts nothing. Then stop both. If you no longer use them, remove their settings under Settings → Overview.
 - **NZBGet categories.** Add `mm-movies`, `mm-tv` and `mm-anime`, each with its folder ([Downloading](#downloading)).
 - **Eviction** stays on if it was running; otherwise it is off until you turn it on under Cleanup.
 
