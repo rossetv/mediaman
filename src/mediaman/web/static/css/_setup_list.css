@@ -15,12 +15,23 @@ html { scrollbar-gutter: auto; }
 .fs-card .login-brand { margin-bottom: 22px; font-size: 27px; }
 .fs-card .fs-h { font-size: 24px; }
 .fs-card .fs-lead:last-of-type { margin-bottom: 4px; }
-.fs-card .pwd-in { margin-top: 20px; }
+/* The account, with the product's password box and rules (_password.css), set as the card's own
+   fields: room for a reason only where one is said. */
+.fs-card .pwd-in { margin-top: 18px; }
+.fs-card .pwd-lbl { margin-bottom: 6px; font-size: 13px; }
+.fs-card .setg-pg .pwd-box > .inp, .fs-card .pwd-box > .inp { min-height: 44px; }
+.fs-card .pwd-why { min-height: 16px; padding: 0; line-height: 1.25; }
+.fs-card .pwd-fld--new .pwd-why { min-height: 12px; padding: 4px 0 0; }
+.fs-card .pwd-aside { min-height: 0; margin: 0; }
+.fs-card .pwd-aside::before { content: none; }
+.fs-card .pwd-aside.is-wrong { margin-top: 12px; }
+.fs-card .pwd-btns { margin-top: 18px; }
 .fs-card .pwd-btns > [type="submit"] { min-height: 48px; }
+@media (max-width: 699.98px), (pointer: coarse) { .fs-card .pwd-box > .inp { min-height: 46px; font-size: 16px; } }
 .fs-card.err-card .login-brand { justify-content: center; }
 .fs-card .err-title { font-size: 22px; outline: 0; }
 .fs-card .err-msg { margin-bottom: 24px; color: var(--t2); }
-.fs-card .fs-copy { margin-bottom: 24px; text-align: left; }
+.fs-card.err-card .fs-copy { margin-bottom: 24px; text-align: left; }
 .fs-card .err-actions .btn { width: 100%; }
 
 /* ---- The code: one field under eight boxes ---- */
@@ -51,9 +62,6 @@ html { scrollbar-gutter: auto; }
 .fs-end { opacity: 0; visibility: hidden; transition: opacity var(--dur-slow) var(--ease-out), visibility 0s linear var(--dur-slow); }
 .fs-end.is-on { opacity: 1; visibility: visible; transition: opacity var(--dur-slow) var(--ease-out), visibility 0s; }
 .is-quick .fs-end { transition: none; }
-/* The row of downloads switched off is not pressed. */
-.fs-need div.fs-item__hd .fs-item__s { overflow-wrap: anywhere; }
-
 @media (min-width: 1000px) {
   .fs-setup__in { display: grid; grid-template-columns: 392px minmax(0, 600px); grid-template-rows: auto auto 1fr; align-items: start; justify-content: space-between; gap: 26px 48px; }
   .fs-top { grid-area: 1 / 1; }

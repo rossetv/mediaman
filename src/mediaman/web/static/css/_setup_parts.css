@@ -15,7 +15,6 @@
 .fs-h2 { font-size: 19px; font-weight: 600; line-height: 1.25; text-wrap: balance; }
 .fs-h2 + .fs-lead { margin-top: 6px; }
 .fs-lead { color: var(--t2); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
-.fs-body .fs-lead { font-size: 14px; }
 .fs-sub { margin: 20px 0 8px; font: 600 13px/1.35 var(--font-text); letter-spacing: 0; color: var(--t3); }
 .fs-note { margin-top: 16px; font-size: 13px; line-height: 1.45; color: var(--t3); }
 .fs-bad { margin-top: 8px; font-size: 13px; line-height: 1.4; color: var(--danger-text); }
