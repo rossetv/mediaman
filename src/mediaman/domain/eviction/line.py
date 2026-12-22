@@ -235,17 +235,28 @@ def _engine_downloads(
     return whole, seasons
 
 
-def _engine_tracked(engine: Engine, rows: Sequence[sqlite3.Row]) -> set[str]:
-    """The ids of *rows* whose title the engine tracks."""
+def _engine_keys(engine: Engine, rows: Sequence[sqlite3.Row]) -> dict[str, TitleKey | None]:
+    """The engine's key of each of *rows*: from its TMDB id, else the title the engine finds
+    by its other id or its folder; None when the engine holds no title for it."""
     keys = {r["id"]: _key(r) for r in rows}
-    states = engine.states({k for k in keys.values() if k is not None})
-    tracked = {media_id for media_id, key in keys.items() if key is not None and key in states}
     for r in rows:
-        if keys[r["id"]] is None and engine.title_for(
-            _kind(r), tvdb_id=_int(r["tvdb_id"]), path=r["file_path"]
-        ):
-            tracked.add(r["id"])
-    return tracked
+        if keys[r["id"]] is None:
+            found = engine.title_for(_kind(r), tvdb_id=_int(r["tvdb_id"]), path=r["file_path"])
+            keys[r["id"]] = None if found is None else found.key
+    return keys
+
+
+def _engine_tracked(
+    engine: Engine, rows: Sequence[sqlite3.Row], keys: Mapping[str, TitleKey | None]
+) -> set[str]:
+    """The ids of *rows* whose title the engine tracks."""
+    with_tmdb = {r["id"] for r in rows if _key(r) is not None}
+    states = engine.states({key for i in with_tmdb if (key := keys[i]) is not None})
+    return {
+        r["id"]
+        for r in rows
+        if (key := keys[r["id"]]) is not None and (r["id"] not in with_tmdb or key in states)
+    }
 
 
 def _replacing(conn: sqlite3.Connection) -> set[str]:
@@ -428,12 +439,17 @@ def line_for(
     whole, parts = _engine_downloads(engine_items)
     on = arr_or_engine.engine_on()
     tracked: set[str] | None = None
-    if on and cfg.evict_only_recoverable:
+    keys: Mapping[str, TitleKey | None] = {r["id"]: _key(r) for r in rows}
+    if on and (cfg.evict_only_recoverable or whole or parts):
         try:
             engine = arr_or_engine.engine_or_none()
-            tracked = _engine_tracked(engine, rows) if engine is not None else None
+            if engine is not None:
+                keys = _engine_keys(engine, rows)
+                if cfg.evict_only_recoverable:
+                    tracked = _engine_tracked(engine, rows, keys)
         except EngineUnavailable:
-            queue = None
+            if cfg.evict_only_recoverable:
+                queue = None
     replacing = _replacing(conn)
     roots = read_delete_allowed_roots_setting(conn, quiet=True)
     # An untrusted disk's files are not read: its titles can go nowhere.
@@ -457,7 +473,7 @@ def line_for(
             return "playing", None
         if queue is None:
             return "downloading", "queue_unreadable"
-        key = _key(r)
+        key = keys.get(r["id"])
         if (
             r["id"] in replacing
             or (key is not None and (key in whole or (key, r["season_number"]) in parts))

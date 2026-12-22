@@ -32,16 +32,24 @@ class _Boom:
         raise AssertionError(f"the engine was asked for {name}")
 
 
-class _KeepsOne(FakeEngine):
-    """An engine that keeps one file, as one still held by an episode of another season."""
+class _Shared(FakeEngine):
+    """An engine with one more file of the show, holding episode 3 of season 1 and the first of
+    season 2, kept as the live engine keeps it while either season still holds it."""
 
-    kept = ""
+    shared = ""
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
-        return tuple(f for f in super().forget_files(key, season) if f.path != self.kept)
+    def _file(self, seasons):
+        eps = tuple(e for e in (EpisodeRef(1, 3), EpisodeRef(2, 1)) if e.season in seasons)
+        return MediaFile(self.shared, 100, "1080p", NOW, eps)
+
+    def files_of(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+        mine = super().files_of(key, season)
+        if key != SHOW or not self.shared:
+            return mine
+        return (*mine, self._file({1, 2} if season is None else {season}))
 
     def imported_at(self):
-        return {**super().imported_at(), self.kept: NOW}
+        return {**super().imported_at(), **({self.shared: NOW} if self.shared else {})}
 
 
 class _Strict(FakeEngine):
@@ -229,13 +237,10 @@ def test_a_file_outside_the_delete_folders_stops_the_removal_before_anything_is_
     engine = _engine(root, movies=tmp_path / "elsewhere")
     outside = _film(engine)
     _switch_on(monkeypatch, engine)
-    plex = root / "Glass Harbour.mkv"
-    plex.write_bytes(b"x" * 100)
-    action_id = _row(conn, "film", [str(plex)])
+    action_id = _row(conn, "film", outside)
 
     assert _run(conn, action_id)["deleted"] == 0
 
-    assert plex.exists()
     assert all(os.path.exists(p) for p in outside)
     assert [f.path for f in engine.files_of(FILM)] == outside
     assert any("not inside a delete folder" in d for d in _audits(conn, "delete_refused"))
@@ -259,19 +264,124 @@ def test_a_symlink_is_never_removed_nor_its_title_forgotten(conn, root, monkeypa
     assert any("symlink" in d for d in _audits(conn, "delete_refused"))
 
 
-def test_a_file_the_engine_keeps_stays_on_disk_however_often_the_pass_runs(conn, root, monkeypatch):
-    engine = _engine(root, _KeepsOne)
+def test_a_file_holding_an_episode_of_another_season_stays_and_the_season_is_still_deleted(
+    conn, root, monkeypatch
+):
+    engine = _engine(root, _Shared)
     first, second = _season(engine)
-    engine.kept = second
+    shared = os.path.join(os.path.dirname(first), "Salt.Road.S01E03-S02E01.mkv")
+    with open(shared, "wb") as fh:
+        fh.write(b"x" * 100)
+    engine.shared = shared
     _switch_on(monkeypatch, engine)
-    action_id = _row(conn, "s1", [first, second], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+    action_id = _row(
+        conn, "s1", [first, second, shared], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701
+    )
 
-    _run(conn, action_id)
-    _run(conn, action_id)
+    assert _run(conn, action_id) == {"deleted": 1, "reclaimed_bytes": 200}
 
     assert not os.path.exists(first)
-    assert os.path.exists(second)
-    assert _evicted(conn) == []
+    assert not os.path.exists(second)
+    assert os.path.exists(shared)
+    assert _evicted(conn) == ["s1"]
+
+
+def test_a_failed_unlink_leaves_the_title_to_the_engine_and_a_later_pass_finishes_it(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    first, second = _season(engine)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "s1", [first], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+    folder = os.path.dirname(first)
+    # The check before the removal passes; the unlink itself is then refused.
+    monkeypatch.setattr(os, "access", lambda *a, **k: True)
+    os.chmod(folder, 0o555)
+    try:
+        assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
+        assert os.path.exists(first)
+        assert not engine.states([SHOW])[SHOW].evicted
+        assert {f.path for f in engine.files_of(SHOW)} == {first, second}
+    finally:
+        os.chmod(folder, 0o755)
+
+    assert _run(conn, action_id)["deleted"] == 1
+
+    assert not os.path.exists(first)
+    assert not os.path.exists(second)
+    assert engine.states([SHOW])[SHOW].evicted
+
+
+class _Crash(Exception):
+    pass
+
+
+class _DiesOnce(FakeEngine):
+    """An engine whose first forget never returns, as when the process dies just before it."""
+
+    died = False
+
+    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+        if not self.died:
+            self.died = True
+            raise _Crash
+        return super().forget_files(key, season)
+
+
+def test_a_removal_cut_short_before_the_engine_forgot_has_it_forgotten_when_recovered(
+    conn, root, monkeypatch
+):
+    engine = _engine(root, _DiesOnce)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "film", paths)
+    with pytest.raises(_Crash):
+        _run(conn, action_id)
+    assert not any(os.path.exists(p) for p in paths)
+    assert not engine.states([FILM])[FILM].evicted
+
+    _run(conn, action_id)
+
+    assert engine.states([FILM])[FILM].evicted
+    assert conn.execute("SELECT COUNT(*) FROM scheduled_actions").fetchone()[0] == 0
+
+
+def test_a_file_in_a_folder_mediaman_cannot_write_is_refused_before_anything_is_forgotten(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    action_id = _row(conn, "film", paths)
+    folder = os.path.dirname(paths[0])
+    os.chmod(folder, 0o555)
+    try:
+        assert _run(conn, action_id)["deleted"] == 0
+    finally:
+        os.chmod(folder, 0o755)
+
+    assert all(os.path.exists(p) for p in paths)
+    assert not engine.states([FILM])[FILM].evicted
+    assert any("cannot remove files" in d for d in _audits(conn, "delete_refused"))
+
+
+def test_another_folders_copy_found_by_its_id_alone_is_neither_removed_nor_forgotten(
+    conn, root, monkeypatch
+):
+    engine = _engine(root)
+    theirs = _film(engine)
+    _switch_on(monkeypatch, engine)
+    plex = root / "Other Copies" / "Glass Harbour.mkv"
+    plex.parent.mkdir()
+    plex.write_bytes(b"x" * 100)
+    action_id = _row(conn, "film", [str(plex)])
+
+    assert _run(conn, action_id) == {"deleted": 1, "reclaimed_bytes": 100}
+
+    assert not plex.exists()
+    assert all(os.path.exists(p) for p in theirs)
+    assert [f.path for f in engine.files_of(FILM)] == theirs
+    assert not engine.states([FILM])[FILM].evicted
 
 
 def test_a_file_another_item_tracks_is_not_removed_with_the_files_given_back(
@@ -285,14 +395,10 @@ def test_a_file_another_item_tracks_is_not_removed_with_the_files_given_back(
         "UPDATE media_items SET tracked_files = ? WHERE id = 'other'",
         (json.dumps([{"path": second, "size": 100}]),),
     )
-    plex = root / "elsewhere" / "Salt Road S01E01.mkv"
-    plex.parent.mkdir()
-    plex.write_bytes(b"x" * 100)
-    action_id = _row(conn, "s1", [str(plex)], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
+    action_id = _row(conn, "s1", [first], season=1, tmdb_id=SHOW.tmdb_id, tvdb_id=9701)
 
     _run(conn, action_id)
 
-    assert not plex.exists()
     assert not os.path.exists(first)
     assert os.path.exists(second)
 

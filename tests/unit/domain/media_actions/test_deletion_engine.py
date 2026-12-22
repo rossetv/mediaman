@@ -28,16 +28,22 @@ class _Boom:
         raise AssertionError(f"the engine was asked for {name}")
 
 
-class _KeepsOne(FakeEngine):
-    """An engine that keeps one file, as one still held by an episode of another season."""
+class _Shared(FakeEngine):
+    """An engine with one more file of the show, holding episode 3 of season 1 and the first of
+    season 2, kept as the live engine keeps it while either season still holds it."""
 
-    kept = ""
+    shared = ""
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
-        return tuple(f for f in super().forget_files(key, season) if f.path != self.kept)
+    def files_of(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+        mine = super().files_of(key, season)
+        if key != SHOW or not self.shared:
+            return mine
+        seasons = {1, 2} if season is None else {season}
+        eps = tuple(e for e in (EpisodeRef(1, 3), EpisodeRef(2, 1)) if e.season in seasons)
+        return (*mine, MediaFile(self.shared, 100, "1080p", NOW, eps))
 
     def imported_at(self):
-        return {**super().imported_at(), self.kept: NOW}
+        return {**super().imported_at(), **({self.shared: NOW} if self.shared else {})}
 
 
 class _Strict(FakeEngine):
@@ -296,35 +302,104 @@ def test_a_file_outside_the_delete_folders_refuses_before_anything_is_forgotten(
     engine = _engine(root, movies=tmp_path / "elsewhere")
     outside = _film(engine)
     _switch_on(monkeypatch, engine)
-    plex = root / "Glass Harbour.mkv"
-    plex.write_bytes(b"x" * 100)
-    _item(conn, "m1", [str(plex)])
+    _item(conn, "m1", outside)
 
     with pytest.raises(DeleteRefused) as refused:
         _delete(conn, "m1")
 
     assert "not inside a delete folder" in (refused.value.message or "")
-    assert plex.exists()
     assert all(os.path.exists(p) for p in outside)
     assert not engine.states([FILM])[FILM].evicted
 
 
-def test_a_file_the_engine_keeps_stays_and_the_delete_is_not_booked_however_often_pressed(
+def test_a_file_holding_an_episode_of_another_season_stays_and_the_season_is_deleted(
     conn, root, monkeypatch, no_arr
 ):
-    engine = _engine(root, _KeepsOne)
+    engine = _engine(root, _Shared)
     first, second = _season(engine)
-    engine.kept = second
+    shared = os.path.join(os.path.dirname(first), "Salt.Road.S01E03-S02E01.mkv")
+    with open(shared, "wb") as fh:
+        fh.write(b"x" * 100)
+    engine.shared = shared
     _switch_on(monkeypatch, engine)
-    _item(conn, "s1", [first, second], season=1)
+    _item(conn, "s1", [first, second, shared], season=1)
 
-    for _ in range(2):
+    result = _delete(conn, "s1")
+
+    assert result.ids == ["s1"]
+    assert "another season" in result.message
+    assert not os.path.exists(first)
+    assert not os.path.exists(second)
+    assert os.path.exists(shared)
+    assert not _exists(conn, "s1")
+
+
+def test_a_failed_unlink_leaves_the_title_to_the_engine_and_a_second_press_finishes_it(
+    conn, root, monkeypatch, no_arr
+):
+    engine = _engine(root)
+    first, second = _season(engine)
+    _switch_on(monkeypatch, engine)
+    _item(conn, "s1", [first], season=1)
+    folder = os.path.dirname(first)
+    # The check before the removal passes; the unlink itself is then refused.
+    monkeypatch.setattr(os, "access", lambda *a, **k: True)
+    os.chmod(folder, 0o555)
+    try:
         with pytest.raises(DeleteRefused):
             _delete(conn, "s1")
+        assert os.path.exists(first)
+        assert not engine.states([SHOW])[SHOW].evicted
+        assert {f.path for f in engine.files_of(SHOW)} == {first, second}
+    finally:
+        os.chmod(folder, 0o755)
 
-    assert os.path.exists(second)
-    assert _exists(conn, "s1")
-    assert _intent(conn)[2] is not None
+    _delete(conn, "s1")
+
+    assert not os.path.exists(first)
+    assert not os.path.exists(second)
+    assert engine.states([SHOW])[SHOW].evicted
+    assert not _exists(conn, "s1")
+
+
+def test_a_file_in_a_folder_mediaman_cannot_write_is_refused_before_anything_is_forgotten(
+    conn, root, monkeypatch, no_arr
+):
+    engine = _engine(root)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    _item(conn, "m1", paths)
+    folder = os.path.dirname(paths[0])
+    os.chmod(folder, 0o555)
+    try:
+        with pytest.raises(DeleteRefused) as refused:
+            _delete(conn, "m1")
+    finally:
+        os.chmod(folder, 0o755)
+
+    assert "cannot remove files" in (refused.value.message or "")
+    assert all(os.path.exists(p) for p in paths)
+    assert not engine.states([FILM])[FILM].evicted
+    assert _intent(conn) is None
+
+
+def test_another_folders_copy_found_by_its_id_alone_is_neither_removed_nor_forgotten(
+    conn, root, monkeypatch, no_arr
+):
+    engine = _engine(root)
+    theirs = _film(engine)
+    _switch_on(monkeypatch, engine)
+    plex = root / "Other Copies" / "Glass Harbour.mkv"
+    plex.parent.mkdir()
+    plex.write_bytes(b"x" * 100)
+    _item(conn, "m1", [str(plex)])
+
+    _delete(conn, "m1")
+
+    assert not plex.exists()
+    assert all(os.path.exists(p) for p in theirs)
+    assert not engine.states([FILM])[FILM].evicted
+    assert not _exists(conn, "m1")
 
 
 def test_a_symlink_is_never_removed_nor_its_title_forgotten(conn, root, monkeypatch, no_arr):

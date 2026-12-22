@@ -220,6 +220,19 @@ def test_a_title_the_engine_downloads_is_held_but_one_it_only_searches_for_is_no
     assert status["searching"][0] != "downloading"
 
 
+@pytest.mark.parametrize("cfg", [CHECKED, EvictionConfig("on", 20, 250, True, False)])
+def test_a_title_with_no_tmdb_id_the_engine_downloads_is_found_by_its_folder_and_held(
+    conn, root, fake, cfg
+):
+    _fetch(fake, _release(FILM), finish=False)
+    folder = fake.title_for("movie", tmdb_id=FILM.tmdb_id).folder
+    _movie(conn, "downloading", f"{folder}/Glass Harbour.mkv", tmdb_id=None)
+
+    status = _status(conn, root, queue=fake.queue(), cfg=cfg)
+
+    assert status["downloading"] == ("downloading", None)
+
+
 def test_only_the_season_the_engine_downloads_is_held(conn, root, fake):
     _fetch(fake, _release(SHOW, episodes=(EpisodeRef(1, 1),)), finish=False)
     for number in (1, 2):

@@ -46,9 +46,13 @@ from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr
 from mediaman.domain.acquisition.match import verify_movie, verify_season
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, MediaFile
 from mediaman.domain.eviction.playing import playing_now
-from mediaman.domain.library.scanner.deletions import why_not_deletable
+from mediaman.domain.library.scanner.deletions import (
+    EngineItem,
+    read_engine_removal,
+    why_not_deletable,
+)
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_tracked_paths_in_folders,
@@ -565,13 +569,15 @@ def _run_engine_delete_branch(
     username: str,
     sent: list[str],
 ) -> tuple[int, str | DeleteRefused]:
-    """Have the engine forget the movie's or season's files, then remove them from the delete
-    folders: the files Plex lists, and those the engine gave back that Plex does not.
+    """Remove the movie's or season's files from the delete folders: the files Plex lists, and
+    those the engine holds of it that Plex does not. Then have the engine forget it.
 
-    Every path is checked before the engine forgets anything, so a refusal changes nothing.
-    A file the engine still tracks (another season's episode holds it), or another item tracks,
-    stays. A title the engine does not track has only Plex's files removed. *media_id* joins
-    *sent* once its delete intent is written.
+    Every path is checked before anything is removed, so a refusal changes nothing. A file
+    that fails to go keeps the title in the engine, so the next press removes it and forgets
+    the title then. A file that also holds an episode of another season stays, and the season
+    is deleted without it. A file another item tracks stays. A title the engine does not hold,
+    or holds in another folder, has only Plex's files removed. *media_id* joins *sent* once its
+    delete intent is written.
 
     Returns (intent_id, success message) or (intent_id, error response).
 
@@ -598,19 +604,9 @@ def _run_engine_delete_branch(
         )
     if other_item_uses_paths(conn, media_id, files=tracked):
         raise DeleteRefused(f"Another library item uses files of this {what}; nothing was deleted")
+    item = EngineItem(movie, snapshot.tmdb_id, snapshot.tvdb_id, season, tracked)
     try:
-        found = engine.title_for(
-            "movie" if movie else "tv",
-            tmdb_id=snapshot.tmdb_id,
-            tvdb_id=snapshot.tvdb_id,
-            path=snapshot.file_path,
-        )
-        key = found.key if found is not None else None
-        try:
-            before = engine.files_of(key, season) if key is not None else ()
-        except ValueError:
-            # A season the engine does not have: there is nothing of it to forget.
-            key, before = None, ()
+        found = read_engine_removal(engine, [item])
     except EngineUnavailable as exc:
         raise DeleteRefused(arr_or_engine.STARTING, status=503, error="engine_starting") from exc
     except EngineError as exc:
@@ -619,7 +615,20 @@ def _run_engine_delete_branch(
             status=502,
             error="upstream_check_failed",
         ) from exc
-    for path in dict.fromkeys([*tracked, *(f.path for f in before)]):
+    norm = os.path.normpath
+    plex = {norm(path) for path in tracked}
+    extra = {
+        norm(f.path): f
+        for target in found.targets
+        for f in target.files
+        if norm(f.path) not in plex
+    }
+    beside = fetch_tracked_paths_in_folders(
+        conn, {os.path.dirname(path) for path in [*tracked, *extra]}, [media_id]
+    )
+    protected = found.kept | beside
+    staying = {norm(path) for path in protected}
+    for path in sorted((plex | set(extra)) - staying):
         if (refusal := why_not_deletable(path, roots)) is not None:
             raise DeleteRefused(f"{refusal}; nothing was deleted")
     for path in tracked:
@@ -629,55 +638,59 @@ def _run_engine_delete_branch(
                 "nothing was deleted"
             )
     _recheck(conn, media_id)
-    on_disk_before = _on_disk(tracked)
+    on_disk_before = _on_disk([path for path in tracked if norm(path) not in found.shared])
     target = f"{'movie' if movie else 'tv'}:{snapshot.tmdb_id or ''}:"
     target += "" if season is None else str(season)
     intent_id = _record_delete_intent(conn, media_id, "engine", target)
     sent.append(media_id)
     failed_detail = f"The {what} '{title}' was not deleted for {username}"
-    try:
-        given = engine.forget_files(key, season) if key is not None else ()
-        still = {os.path.normpath(path) for path in engine.imported_at()}
-    # rationale: whatever went wrong, the delete is not confirmed; the intent is closed so the
-    # reconcile cannot book the item deleted.
-    except Exception as exc:
-        _fail_delete_intent(conn, intent_id, media_id, failed_detail, str(exc), actor=username)
-        if isinstance(exc, EngineUnavailable):
-            return intent_id, DeleteRefused(
-                arr_or_engine.STARTING, status=503, error="engine_starting"
-            )
-        if isinstance(exc, EngineError):
-            return intent_id, DeleteRefused(
-                f"The download engine did not forget this {what}, so nothing was removed. "
-                "Press Delete again.",
-                status=502,
-                error="upstream_delete_failed",
-            )
-        raise
-    norm = os.path.normpath
-    plex = {norm(path) for path in tracked}
-    extra = [f for f in given if norm(f.path) not in plex]
-    kept = {f.path for f in before} - {f.path for f in given}
-    kept |= {path for path in [*tracked, *(f.path for f in extra)] if norm(path) in still}
-    beside = fetch_tracked_paths_in_folders(
-        conn, {os.path.dirname(path) for path in [*tracked, *(f.path for f in given)]}, [media_id]
-    )
     entries = [
         *(snapshot.tracked_files or []),
-        *({"path": f.path, "size": f.size_bytes} for f in extra),
+        *({"path": f.path, "size": f.size_bytes} for f in extra.values()),
     ]
     try:
-        result = delete_tracked_files(entries, allowed_roots=roots, protected_paths=kept | beside)
+        result = delete_tracked_files(entries, allowed_roots=roots, protected_paths=protected)
     except (DeletionRefused, OSError) as exc:
         _fail_delete_intent(conn, intent_id, media_id, failed_detail, str(exc), actor=username)
         logger.warning("media.delete_engine_refused id=%s — %s", media_id, exc)
         return intent_id, _unconfirmed(f"Not deleted: {exc}. Press Delete again.")
     _remove_bare_folders(result.removed, roots)
-    left = (
-        result.failed
-        or plex & {norm(path) for path in result.skipped_protected}
-        or _still_on_disk(on_disk_before)
-    )
+    failed = {norm(path) for path, _ in result.failed}
+    tried = {norm(str(entry["path"])) for entry in entries}
+    late: list[MediaFile] = []
+    # The engine writes on this thread's connection, so nothing may be left open here.
+    conn.commit()
+    for each in found.targets:
+        if {norm(f.path) for f in each.files} & failed:
+            continue
+        try:
+            given = engine.forget_files(each.key, each.season)
+        # rationale: whatever went wrong, the delete is not confirmed; the intent is closed so
+        # the reconcile cannot book the item deleted while the engine still holds it.
+        except Exception as exc:
+            _fail_delete_intent(conn, intent_id, media_id, failed_detail, str(exc), actor=username)
+            if isinstance(exc, EngineError):
+                return intent_id, DeleteRefused(
+                    f"The files were removed, but the download engine did not forget this {what}. "
+                    "Press Delete again.",
+                    status=502,
+                    error="upstream_delete_failed",
+                )
+            raise
+        late += [f for f in given if norm(f.path) not in tried | staying]
+    if late:
+        # Imported between the read and the forget: given back, so mediaman's to remove.
+        try:
+            more = delete_tracked_files(
+                [{"path": f.path, "size": f.size_bytes} for f in late],
+                allowed_roots=roots,
+                protected_paths=protected,
+            )
+            _remove_bare_folders(more.removed, roots)
+        except (DeletionRefused, OSError) as exc:
+            logger.warning("media.delete_engine_late_files_left id=%s — %s", media_id, exc)
+    kept_back = {norm(path) for path in result.skipped_protected} - found.shared
+    left = failed or plex & kept_back or _still_on_disk(on_disk_before)
     if left:
         _fail_delete_intent(
             conn,
@@ -691,7 +704,15 @@ def _run_engine_delete_branch(
     logger.info("Deleted '%s' through the download engine", title)
     if movie:
         return intent_id, f"Deleted '{title}'; its files were removed"
-    return intent_id, f"Season {season} of {title} deleted; its files were removed"
+    done = f"Season {season} of {title} deleted"
+    if shared := len(plex & found.shared):
+        stays = (
+            "One file stays: it also holds"
+            if shared == 1
+            else f"{shared} files stay: they also hold"
+        )
+        return intent_id, f"{done}. {stays} episodes of another season"
+    return intent_id, f"{done}; its files were removed"
 
 
 def _mark_for_arrs(conn: sqlite3.Connection, snapshot: MediaDeleteSnapshot, media_id: str) -> None:
