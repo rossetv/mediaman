@@ -670,6 +670,7 @@ class Stuck:
 
 class Imports:
     import_job = block
+    def is_look_over(self, _tracking): return False
     def root_for(self, _tracking): return None
     def unfinished(self): return []
 
