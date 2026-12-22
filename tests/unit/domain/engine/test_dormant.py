@@ -1,13 +1,17 @@
 """With the engine off it does nothing: no thread, no network, no job, no route."""
 
 import importlib
+import json
 import pkgutil
 import socket
+import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
+import mediaman
 import mediaman.domain.engine as engine_pkg
 
 _ENGINE = "mediaman.domain.engine"
@@ -59,47 +63,51 @@ def _engine_extras():
     )
 
 
-def _functions_under_engine(functions):
-    found = []
-    for fn in functions:
-        while hasattr(fn, "func"):  # functools.partial
-            fn = fn.func
-        if getattr(fn, "__module__", "").startswith(_ENGINE):
-            found.append(fn)
-    return found
+# Start the app with its jobs, then print what of the engine it loaded or wired.
+_START_THE_APP = """
+import json, sys
+from types import SimpleNamespace
+
+from mediaman.bootstrap.scan_jobs import bootstrap_scheduling
+from mediaman.domain.library.scanner import scheduler as sched
+from mediaman.main import create_app
+from mediaman.platform.db import init_db
+
+stub = SimpleNamespace(state=SimpleNamespace(db=init_db(sys.argv[1]), canary_ok=True))
+app = create_app()
+assert bootstrap_scheduling(stub, SimpleNamespace(secret_key="0123456789abcdef" * 4)) is True
+try:
+    jobs = sched._scheduler.get_jobs()
+finally:
+    sched.stop_scheduler()
+
+wired = [getattr(route, "endpoint", None) for route in app.routes] + [job.func for job in jobs]
+under_engine = []
+for fn in wired:
+    while hasattr(fn, "func"):  # functools.partial
+        fn = fn.func
+    if getattr(fn, "__module__", "").startswith(sys.argv[2]):
+        under_engine.append(repr(fn))
+loaded = sorted(n for n in sys.modules if n.startswith(sys.argv[2] + ".") and n not in sys.argv[3:])
+print(json.dumps({"jobs": len(jobs), "loaded": loaded, "wired": under_engine}))
+"""
 
 
 def test_a_started_app_with_the_engine_off_loads_and_wires_no_engine_code(db_path):
-    from mediaman.bootstrap.scan_jobs import bootstrap_scheduling
-    from mediaman.domain.library.scanner import scheduler as sched
-    from mediaman.main import create_app
-    from mediaman.platform.db import init_db
+    # A fresh interpreter: here, a module an earlier test imported does not run its imports again.
+    child = subprocess.run(
+        [sys.executable, "-c", _START_THE_APP, str(db_path), _ENGINE, *_ALLOWED],
+        cwd=Path(mediaman.__file__).parent.parent,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert child.returncode == 0, child.stderr
+    started = json.loads(child.stdout.splitlines()[-1])
 
-    class _State:
-        pass
-
-    class _App:
-        state = _State()
-
-    class _Config:
-        secret_key = "0123456789abcdef" * 4
-
-    stub = _App()
-    stub.state.db = init_db(str(db_path))
-    stub.state.canary_ok = True
-
-    app = create_app()
-    try:
-        assert bootstrap_scheduling(stub, _Config()) is True
-        jobs = sched._scheduler.get_jobs()
-    finally:
-        sched.stop_scheduler()
-
-    assert jobs
-    assert _engine_extras() == []
-    endpoints = [getattr(route, "endpoint", None) for route in app.routes]
-    assert _functions_under_engine(e for e in endpoints if e is not None) == []
-    assert _functions_under_engine(job.func for job in jobs) == []
+    assert started["jobs"]
+    assert started["loaded"] == []
+    assert started["wired"] == []
 
 
 def test_starting_the_app_s_engine_while_it_is_off_loads_and_starts_nothing():
