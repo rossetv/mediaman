@@ -190,6 +190,7 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "js/tv/search.js",
         "js/tv/keyboard.js",
         "js/tv/tracks.js",
+        "js/tv/adapt.js",
         "js/tv/people.js",
         "js/tv/settings.js",
     ),

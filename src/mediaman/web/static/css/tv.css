@@ -366,6 +366,8 @@ body:after { content: ''; position: absolute; left: 0; top: 0; width: 100%; heig
 .tk-n { -webkit-flex: 1; flex: 1; min-width: 0; line-height: 36px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tk-n small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 24px; line-height: 30px; font-weight: 400; color: #c4c4c6; }
 .tk-o.f small { color: #4a4a4e; }
+.tk-n small.tk-now { color: #64b4ff; }
+.tk-o.f small.tk-now { color: #0a62c9; }
 .tk-k { position: absolute; left: 54px; right: 54px; bottom: 44px; padding-top: 22px; border-top: 1px solid rgba(255, 255, 255, .14); font-size: 24px; line-height: 32px; color: #c4c4c6; }
 @media (forced-colors: active) {
   .b.f, .bar .p { forced-color-adjust: none; background: Highlight; }

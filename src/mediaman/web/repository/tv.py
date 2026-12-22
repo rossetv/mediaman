@@ -168,6 +168,39 @@ def set_hdr_surround(conn: sqlite3.Connection, tv_id: int, on: bool) -> None:
         conn.execute("UPDATE tvs SET hdr_surround = ? WHERE id = ?", (int(on), tv_id))
 
 
+def adapt_quality(conn: sqlite3.Connection, tv_id: int) -> str | None:
+    """The quality that last played smoothly on the TV on Automatic: "original" or a ladder id."""
+    row = conn.execute("SELECT adapt_quality FROM tvs WHERE id = ?", (tv_id,)).fetchone()
+    return row[0] if row is not None else None
+
+
+def set_adapt_quality(conn: sqlite3.Connection, tv_id: int, step: str | None) -> None:
+    with conn:
+        conn.execute("UPDATE tvs SET adapt_quality = ? WHERE id = ?", (step, tv_id))
+
+
+def mark_hevc_off(conn: sqlite3.Connection, tv_id: int, user_agent: str) -> None:
+    """Remember that HEVC failed on the TV as *user_agent* names it. A TV that names none keeps
+    the mark it has, and one without a mark is not given a blank one that would match nothing."""
+    if not user_agent:
+        return
+    with conn:
+        conn.execute("UPDATE tvs SET hevc_off_ua = ? WHERE id = ?", (user_agent, tv_id))
+
+
+def hevc_allowed(conn: sqlite3.Connection, tv_id: int, user_agent: str) -> bool:
+    """Whether HEVC may be offered to the TV running as *user_agent*; a changed one forgets the
+    failure, the TV having been updated."""
+    row = conn.execute("SELECT hevc_off_ua FROM tvs WHERE id = ?", (tv_id,)).fetchone()
+    if row is None or row[0] is None:
+        return True
+    if row[0] == user_agent or not user_agent:
+        return False
+    with conn:
+        conn.execute("UPDATE tvs SET hevc_off_ua = NULL WHERE id = ?", (tv_id,))
+    return True
+
+
 def set_viewer(conn: sqlite3.Connection, tv: Tv, user_id: int) -> bool:
     """Choose *user_id* on *tv*; False where they are not one of its people, or it is no longer the
     TV it was."""

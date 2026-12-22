@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
@@ -34,6 +35,7 @@ from mediaman.domain.auth.session_store import (
 )
 from mediaman.domain.auth.session_store._writes import _cleanup_expired_with_commit
 from mediaman.domain.library.metadata import plex_stream, subtitle_files
+from mediaman.domain.library.metadata.plex_quality import Decodes as plex_stream_decodes
 from mediaman.domain.library.metadata.plex_stream import (
     IDLE_TIMEOUT_SECONDS,
     TV_IDLE_TIMEOUT_SECONDS,
@@ -49,6 +51,7 @@ from mediaman.domain.library.metadata.plex_watch import (
 from mediaman.domain.tv.cast import tickets
 from mediaman.domain.tv.cast.tickets import TICKET_SECONDS, TicketStore
 from mediaman.domain.tv.cast.tracks import Pick
+from mediaman.domain.tv.players import Choice as plex_players_choice
 from mediaman.main import create_app
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import limiters
@@ -2264,3 +2267,175 @@ def test_a_cast_whose_subtitle_inside_the_video_is_a_track_reads_it_after_a_rest
 
     assert playlist.status_code == 200
     assert tv.get(started["url"].replace("index.m3u8", "subtitles/31.vtt")).status_code == 200
+
+
+# --- a TV on Automatic or Original: the step it starts at, and HEVC ---
+
+HEVC_PLAYLIST = (
+    '#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXT-X-MAP:URI="header"\n#EXTINF:8.0,\n00000.ts\n'
+    "#EXT-X-ENDLIST\n"
+)
+
+
+_PLAIN = plex_stream_decodes()
+
+
+@pytest.fixture
+def tv_id(conn) -> int:
+    row = conn.execute(
+        "INSERT INTO tvs (kind, name, address, created_at)"
+        " VALUES ('older', 'Den', '192.0.2.7', '2026-01-01')"
+    )
+    conn.commit()
+    return row.lastrowid
+
+
+def _tv_play(app, conn, tv_id, quality="auto", *, decodes=_PLAIN, choice=None, ua="agent-1"):
+    request = Request({"type": "http", "app": app, "headers": [], "method": "GET", "path": "/"})
+    manager = plex_stream.get_stream_manager()
+    answer = cast._start(
+        request,
+        cast._CastRequest(rating_key="101", quality=quality),
+        "alice",
+        "tv-token-hash",
+        manager,
+        manager.now(),
+        decodes=decodes,
+        choice=choice,
+        tv_id=tv_id,
+        agent=ua,
+    )
+    assert answer.status_code == 200, answer.body
+    return json.loads(bytes(answer.body))
+
+
+def _remember(conn, tv_id, step):
+    conn.execute("UPDATE tvs SET adapt_quality = ? WHERE id = ?", (step, tv_id))
+    conn.commit()
+
+
+def test_a_tv_on_automatic_starts_at_the_step_remembered_for_it(app, conn, tv_id, plex):
+    _remember(conn, tv_id, "medium")
+    started = _tv_play(app, conn, tv_id)
+    assert started["played_quality"] == "medium"
+    adapt = started["adapt"]
+    assert (adapt["from"], adapt["step"], adapt["original_ok"]) == ("auto", "medium", False)
+    assert [rung["id"] for rung in adapt["ladder"]][:2] == ["best", "1080p-5000"]
+    assert adapt["run"]
+
+
+def test_a_tv_on_automatic_with_nothing_remembered_or_original_starts_at_best(
+    app, conn, tv_id, plex
+):
+    assert _tv_play(app, conn, tv_id)["played_quality"] == "best"
+    _remember(conn, tv_id, "original")
+    assert _tv_play(app, conn, tv_id)["adapt"]["step"] == "best"
+
+
+def test_an_original_remembered_as_a_step_is_converted_at_it_without_a_reason_given(
+    app, conn, tv_id, plex
+):
+    _remember(conn, tv_id, "low")
+    started = _tv_play(app, conn, tv_id, "original")
+    assert started["played_quality"] == "low"
+    assert started["adapt"]["from"] == "original"
+    assert started["original_why"] is None
+
+
+def test_a_step_restart_plays_its_step_and_keeps_its_run(app, conn, tv_id, plex):
+    _remember(conn, tv_id, "best")
+    choice = plex_players_choice(step="720p-2000", adapt_run="run-1")
+    started = _tv_play(app, conn, tv_id, choice=choice)
+    assert started["played_quality"] == "720p-2000"
+    assert started["adapt"]["run"] == "run-1"
+
+
+def test_a_quality_picked_by_hand_is_not_adapted(app, conn, tv_id, plex):
+    _remember(conn, tv_id, "medium")
+    started = _tv_play(app, conn, tv_id, "low")
+    assert (started["played_quality"], started["adapt"]) == ("low", None)
+
+
+def test_a_start_that_is_not_a_tvs_is_as_it_was(app, conn, tv_id, plex):
+    _remember(conn, tv_id, "medium")
+    started = _tv_play(app, conn, tv_id, decodes=None)
+    assert (started["played_quality"], started["adapt"]) == ("best", None)
+    assert "hevc" not in plex.decision().get("X-Plex-Client-Profile-Extra", "")
+
+
+def test_a_tv_that_decodes_hevc_gets_it_where_plex_converts(
+    app, conn, tv_id, plex, tv, monkeypatch
+):
+    monkeypatch.setattr(cast, "_may_still_watch", lambda conn, ticket: True)
+    plex.video_decision = "transcode"
+    plex.playlist = HEVC_PLAYLIST
+    started = _tv_play(app, conn, tv_id, decodes=plex_stream_decodes(hevc_mp4=True))
+    assert started["adapt"]["hevc"] is True
+    # A fragment is MP4 whatever it is named, and the HEAD says so as the GET does.
+    segment = _segment_url(started["url"])
+    assert tv.head(segment).headers["content-type"] == "video/mp4"
+    assert tv.get(segment).headers["content-type"] == "video/mp4"
+
+
+def test_a_hand_picked_quality_says_in_the_payload_that_it_is_hevc(app, conn, tv_id, plex):
+    plex.video_decision = "transcode"
+    plex.playlist = HEVC_PLAYLIST
+    started = _tv_play(app, conn, tv_id, "medium", decodes=plex_stream_decodes(hevc_mp4=True))
+    assert (started["adapt"], started["hevc"]) == (None, True)
+    assert _tv_play(app, conn, tv_id, "medium")["hevc"] is False
+
+
+def test_a_tv_whose_plex_will_not_convert_to_hevc_gets_h264_and_is_marked(
+    app, conn, tv_id, plex, tv, monkeypatch
+):
+    monkeypatch.setattr(cast, "_may_still_watch", lambda conn, ticket: True)
+    decodes = plex_stream_decodes(hevc_mp4=True)
+    started = _tv_play(app, conn, tv_id, decodes=decodes)
+    assert started["adapt"]["hevc"] is False
+    assert tv.head(_segment_url(started["url"])).headers["content-type"] == "video/mp2t"
+    marked = conn.execute("SELECT hevc_off_ua FROM tvs WHERE id = ?", (tv_id,)).fetchone()[0]
+    assert marked == "agent-1"
+    asked = len(plex.calls)
+    _tv_play(app, conn, tv_id, decodes=decodes)
+    assert "hevc" not in str(plex.calls[asked:])
+
+
+def test_a_tv_whose_hevc_output_cannot_be_served_gets_h264_and_is_marked(
+    app, conn, tv_id, plex, tv, monkeypatch
+):
+    monkeypatch.setattr(cast, "_may_still_watch", lambda conn, ticket: True)
+    plex.video_decision = "transcode"
+    plex.playlist = HEVC_PLAYLIST.replace('URI="header"', 'URI="/etc/header"')
+    started = _tv_play(app, conn, tv_id, decodes=plex_stream_decodes(hevc_mp4=True))
+    assert started["adapt"]["hevc"] is False
+    marked = conn.execute("SELECT hevc_off_ua FROM tvs WHERE id = ?", (tv_id,)).fetchone()[0]
+    assert marked == "agent-1"
+
+
+def test_a_play_told_h264_only_is_not_offered_hevc(app, conn, tv_id, plex):
+    plex.video_decision = "transcode"
+    plex.playlist = HEVC_PLAYLIST
+    started = _tv_play(
+        app,
+        conn,
+        tv_id,
+        decodes=plex_stream_decodes(hevc_mp4=True),
+        choice=plex_players_choice(h264_only=True),
+    )
+    assert started["adapt"]["hevc"] is False
+
+
+def test_cues_of_an_hevc_conversion_are_timed_as_those_of_any_conversion(app, conn, tv_id, plex):
+    plex.video_decision = "transcode"
+    plex.playlist = HEVC_PLAYLIST
+    started = _tv_play(app, conn, tv_id, decodes=plex_stream_decodes(hevc_mp4=True))
+    answer = Response(b"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n")
+    held = SimpleNamespace(stream_id=started["stream_id"], user="alice")
+    cast._time_cues_as_segments_do(answer, held)
+    assert b"X-TIMESTAMP-MAP" in bytes(answer.body)
+
+
+@pytest.mark.parametrize("quality", ["1080p-5000", "720p-2000"])
+def test_a_cast_refuses_the_steps_only_a_tv_has(alice, plex, quality):
+    assert _start(alice, quality=quality).status_code == 422
+    assert _starts(plex) == 0

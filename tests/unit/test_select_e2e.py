@@ -16,7 +16,7 @@ _spec.loader.exec_module(select_e2e)
 W = "src/mediaman/web/"
 AUTH = "src/mediaman/domain/auth/"
 E2E = "tests/e2e/"
-TV = [f"{E2E}test_tv.py", f"{E2E}test_tv_long_row.py"]
+TV = [f"{E2E}test_tv.py", f"{E2E}test_tv_adapt.py", f"{E2E}test_tv_long_row.py"]
 SETUP = f"{E2E}test_setup.py"
 SETTINGS = [
     SETUP,
@@ -194,7 +194,7 @@ def test_the_shards_suit_the_number_of_files(selection, shards):
 
 def test_the_output_names_the_files_and_their_slices():
     out = select_e2e.outputs([f"{W}static/js/tv.js"])
-    assert out == f"tests={' '.join(TV)}\nshards=[1]\n"
+    assert out == f"tests={' '.join(TV)}\nshards=[1, 2]\n"
 
 
 def test_the_output_says_none_and_all():
