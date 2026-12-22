@@ -1,0 +1,166 @@
+/**
+ * settings/downloading/core.js — Downloading: the read, what is sent and the open view's draft, on
+ * the frame of views, bar and parts in settings/views.js. All of it is MM.settings.downloading (D).
+ *
+ * A view registers under a name, and its address picks it (v.arg is the id):
+ *   home `settings/downloading`, indexer `…/indexer-<id>` (or `indexer-new`), nzbget,
+ *   library `…/library-<kind>`.
+ *
+ *   D.register(name, {title(v), draw(v), exists(v), redraw(v, why), shown(v), gone(v)})
+ *
+ * The last four are optional. Draw only from D.data (the body of GET /api/engine/downloading),
+ * read afresh each time, and start with D.head(v, sub). D.open(path) opens a view, as a button
+ * with data-you-go="settings/downloading/…" does; D.up() goes back. D.reload() reads again.
+ *
+ * D.act(request, {title, descText}) runs a request, asking for the password where the server
+ * wants it, and draws what came of it. It resolves with the answer, and rejects as MM.api does or
+ * with error 'reauth_cancelled'.
+ *
+ * D.edit(v, {read, save}): call once a draw has filled v's fields; it gives the function to call
+ * after every edit. read() returns what the fields hold. save(values) is the bar's Save: it returns
+ * false where it sent nothing and showed why, else a Promise, such as D.act's. A step elsewhere
+ * that follows a save is a function that Promise resolves with: taken sooner, it would be asked
+ * about. A view with a draft has a redraw that leaves its fields alone while D.isDirty(), and else
+ * draws them afresh and calls D.edit again. D.drop() forgets the draft, as before a removal.
+ */
+(function () {
+  'use strict';
+
+  window.MM = window.MM || {};
+  MM.settings = MM.settings || {};
+
+  var API = '/api/engine/downloading';
+  var NO_ANSWER = 'mediaman didn’t answer. Your changes are still here.';
+
+  var frame = MM.settings.views({
+    base: 'settings/downloading',
+    name: 'downloading',
+    attr: 'data-downloading',
+    ids: ['indexer', 'library'],
+    load: load
+  });
+  var D = MM.settings.downloading = frame.page;
+  var bar = frame.bar;
+
+  var reads = 0; // what was asked or answered last is what shows
+  var draft = null; // the open view's: {v, read, save, was, saving}
+
+  /* ── Reading and sending ── */
+
+  function paint(data) {
+    reads += 1;
+    D.data = data;
+    frame.lost = false;
+    frame.renderAll('data');
+  }
+
+  function load() {
+    var mine = ++reads;
+    frame.lost = false;
+    if (!D.data) frame.renderAll();
+    return MM.api.get(API).then(function (data) {
+      if (mine === reads) paint(data);
+    }, function () {
+      if (mine !== reads) return;
+      frame.lost = true;
+      // What was read before stays on show.
+      if (!D.data) frame.renderAll();
+    });
+  }
+
+  function act(request, words) {
+    return MM.reauth.run(request, words).then(function (answer) {
+      // Overview's setup list reads again what is set up.
+      document.dispatchEvent(new CustomEvent('mm:records-changed'));
+      // Most routes answer with their own record, not with the whole page.
+      if (!answer || !answer.problems) return load().then(function () { return answer; });
+      paint(answer);
+      return answer;
+    });
+  }
+
+  /* ── The draft and its bar ── */
+
+  function isDirty() { return !!draft && JSON.stringify(draft.read()) !== draft.was; }
+
+  function changed() {
+    if (!draft || draft.saving) return;
+    if (isDirty()) bar.unsaved('Unsaved changes', '', 'Save');
+    else bar.clear();
+  }
+
+  function edit(v, how) {
+    draft = { v: v, read: how.read, save: how.save, was: JSON.stringify(how.read()), saving: false };
+    changed();
+    return changed;
+  }
+
+  function drop() {
+    draft = null;
+    bar.clear();
+  }
+
+  function why(err) {
+    if (err && err.error === 'reauth_cancelled') return 'Confirm it’s you to save.';
+    if (err && err.status === 429) return 'Too many changes at once. Wait a minute, then try again.';
+    if (!err || !err.status || err.status >= 500) return NO_ANSWER;
+    return MM.api.messageOf(err, NO_ANSWER);
+  }
+
+  function save(fromKeyboard) {
+    var mine = draft;
+    if (!mine || mine.saving) return;
+    var sent = mine.save(mine.read());
+    if (sent === false) return;
+    mine.saving = true;
+    bar.saving('Unsaved changes');
+    sent.then(function (next) {
+      if (draft !== mine) return;
+      draft = null;
+      bar.stored();
+      frame.renderAll('saved');
+      bar.saved('Saved', '', fromKeyboard);
+      if (typeof next === 'function') next();
+    }, function (err) {
+      mine.saving = false;
+      if (draft === mine) bar.failed(why(err));
+      else window.UIFeedback.error('Your changes on Downloading weren’t saved.');
+    });
+  }
+
+  /* Puts the open view's fields back to what was read. */
+  function discard() {
+    if (!draft) return;
+    draft = null;
+    frame.renderAll('discard');
+    bar.clear();
+  }
+
+  /* ── The pane ── */
+
+  function init() {
+    if (!frame.init()) return;
+    bar.wire(save, function () {
+      discard();
+      var heading = frame.top().body.querySelector('h2');
+      if (heading) heading.focus({ preventScroll: true });
+    });
+    // After the frame's own listener: a view that was stepped from takes its draft with it.
+    document.addEventListener('mm:you-shown', function (e) {
+      var d = e.detail || {};
+      if (draft && d.group === 'settings' && d.view !== draft.v.path) drop();
+    });
+  }
+
+  Object.assign(D, {
+    init: init,
+    reload: load,
+    act: act,
+    edit: edit,
+    drop: drop,
+    discard: discard,
+    isDirty: isDirty,
+    /* Whether a step to the path *to* would lose the open view's edits. */
+    loses: function (to) { return isDirty() && to !== draft.v.path; }
+  });
+})();

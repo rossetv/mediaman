@@ -28,6 +28,7 @@
     if (MM.settings.sections)     MM.settings.sections.init();
     // After the sections, which place what these views are drawn in.
     if (MM.settings.files)        MM.settings.files.init();
+    if (MM.settings.downloading)  MM.settings.downloading.init();
     if (MM.you && MM.you.guard) {
       MM.you.guard('settings', {
         // A step to another section keeps the edits; only leaving Settings would lose them.
