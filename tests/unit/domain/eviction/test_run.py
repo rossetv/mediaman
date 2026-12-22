@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -18,7 +19,7 @@ from mediaman.domain.eviction import run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
-from mediaman.domain.eviction.incoming import DiskIncoming, IncomingReport, Landing
+from mediaman.domain.eviction.incoming import IncomingReport, Landing
 from mediaman.domain.eviction.line import GB
 from mediaman.domain.library.activity.sources import PlexSession
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -70,7 +71,7 @@ def disk(conn, media, monkeypatch):
     monkeypatch.setattr(current, "_published", [fake.engine])
     monkeypatch.setattr(run, "library_disks", lambda conn: [fake.library()])
     monkeypatch.setattr(run, "_free_now", fake.free)
-    _incoming(monkeypatch)
+    _incoming(monkeypatch, fake.engine)
     insert_settings(
         conn,
         plex_libraries='["1"]',
@@ -91,12 +92,15 @@ def _mode(conn, mode: str) -> None:
     conn.commit()
 
 
-def _incoming(monkeypatch, disk_key=None, *landings: Landing, cannot=()):
-    by_disk = {
-        disk_key: DiskIncoming(disk_key, sum(landing.bytes for landing in landings), landings)
-    }
-    report = IncomingReport(by_disk if landings else {}, tuple(cannot))
-    monkeypatch.setattr(run, "foresee_engine", lambda by_root, disks: report)
+def _incoming(monkeypatch, engine, disk_key=None, *landings: Landing, cannot=()):
+    named = tuple(
+        replace(landing, download_id=landing.download_id or f"dl{n}")
+        for n, landing in enumerate(landings)
+    )
+    report = IncomingReport({disk_key: named} if named else {}, tuple(cannot))
+    monkeypatch.setattr(run, "foresee_engine", lambda by_root, disks, left: report)
+    left = {landing.download_id: landing.bytes for landing in named}
+    monkeypatch.setattr(engine, "still_to_write", lambda: left)
 
 
 def _movie(
@@ -434,7 +438,9 @@ def test_nothing_is_evicted_while_the_disk_has_what_it_needs(conn, disk):
 
 def test_room_is_made_for_a_download_and_booked_as_for_it(conn, disk, monkeypatch):
     disk.base = 20 * GB
-    _incoming(monkeypatch, str(disk.root), Landing("Brightwater \u00b7 Season 2", 15 * GB))
+    _incoming(
+        monkeypatch, disk.engine, str(disk.root), Landing("Brightwater \u00b7 Season 2", 15 * GB)
+    )
     first = _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
     third = _movie(conn, disk, "third", days_untouched=100)
@@ -666,7 +672,7 @@ def test_a_disk_that_misses_its_read_before_an_eviction_raises_no_alarm(conn, di
 def test_a_download_over_todays_limit_waits_until_more_is_allowed(conn, disk, monkeypatch):
     insert_settings(conn, daily_limit_gb="10")
     disk.base = 20 * GB
-    _incoming(monkeypatch, str(disk.root), Landing("The Hollow Archive", 15 * GB))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("The Hollow Archive", 15 * GB))
     first = _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
 
@@ -755,7 +761,7 @@ def test_a_waiting_season_is_named_with_its_show_in_the_notice_and_the_detail(
     conn, disk, monkeypatch
 ):
     named = "Dockside \u00b7 Season 2"
-    _incoming(monkeypatch, str(disk.root), Landing(named, 100 * GB))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing(named, 100 * GB))
     _movie(conn, disk, "first", days_untouched=300)
 
     _pass(conn)
@@ -767,7 +773,7 @@ def test_a_waiting_season_is_named_with_its_show_in_the_notice_and_the_detail(
 def test_a_download_reclaimable_space_cannot_cover_waits_and_keep_free_is_still_kept(
     conn, disk, monkeypatch
 ):
-    _incoming(monkeypatch, str(disk.root), Landing("Too Big", 100 * GB))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Too Big", 100 * GB))
     first = _movie(conn, disk, "first", days_untouched=300)
     second = _movie(conn, disk, "second", days_untouched=200)
 
@@ -849,7 +855,7 @@ def test_a_title_with_no_copy_to_be_found_stays_and_the_next_goes(conn, disk, mo
 def test_downloads_whose_disk_cannot_be_told_are_noticed(conn, disk, monkeypatch):
     from mediaman.domain.eviction.incoming import CannotTell
 
-    _incoming(monkeypatch, cannot=[CannotTell("Pooled", "two disks look alike")])
+    _incoming(monkeypatch, disk.engine, cannot=[CannotTell("Pooled", "two disks look alike")])
     disk.base = 25 * GB
 
     _pass(conn)
@@ -1068,7 +1074,7 @@ def test_each_eviction_records_the_disk_the_need_and_free_space_before_and_after
     conn, disk, monkeypatch
 ):
     disk.base = 20 * GB
-    _incoming(monkeypatch, str(disk.root), Landing("Brightwater", 15 * GB))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Brightwater", 15 * GB))
     _movie(conn, disk, "first", days_untouched=300)
     _movie(conn, disk, "second", days_untouched=200, size_gb=11)
 
@@ -1101,7 +1107,7 @@ def test_a_title_whose_eviction_freed_nothing_records_no_free_space_after(conn, 
 
 
 def test_a_download_that_waits_records_how_much_it_needs(conn, disk, monkeypatch):
-    _incoming(monkeypatch, str(disk.root), Landing("Too Big", 100 * GB))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Too Big", 100 * GB))
     _movie(conn, disk, "first", days_untouched=300)
     _movie(conn, disk, "second", days_untouched=200)
 
@@ -1143,7 +1149,9 @@ def test_a_disk_that_has_not_stopped_is_not_checked_again(conn, disk):
 def _stopped_with_download_waiting(conn, disk, monkeypatch):
     disk.base = 0
     disk.rises = False
-    _incoming(monkeypatch, str(disk.root), Landing("Brightwater \u00b7 Season 2", 15 * GB))
+    _incoming(
+        monkeypatch, disk.engine, str(disk.root), Landing("Brightwater \u00b7 Season 2", 15 * GB)
+    )
     _movie(
         conn,
         disk,
@@ -1251,7 +1259,7 @@ def test_nothing_is_evicted_for_a_download_the_titles_that_can_come_back_cannot_
 ):
     asked = _checked(monkeypatch, missing={"c", "d"})
     disk.base = 20 * GB
-    _incoming(monkeypatch, str(disk.root), Landing("Big One", 30 * GB))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Big One", 30 * GB))
     films = [_movie(conn, disk, key, days_untouched=300 - n) for n, key in enumerate("abcd")]
 
     _pass(conn)
@@ -1267,7 +1275,7 @@ def test_a_download_the_rest_of_the_line_can_no_longer_cover_costs_no_more_title
     conn, disk, monkeypatch
 ):
     disk.base = 20 * GB
-    _incoming(monkeypatch, str(disk.root), Landing("Big One", 25 * GB))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Big One", 25 * GB))
     a = _movie(conn, disk, "a", days_untouched=300)
     b = _movie(conn, disk, "b", days_untouched=200)
     c = _movie(conn, disk, "c", days_untouched=100)
@@ -1328,6 +1336,7 @@ def test_two_downloads_waiting_on_one_disk_are_both_in_its_notice(conn, disk, mo
     disk.base = 20 * GB
     _incoming(
         monkeypatch,
+        disk.engine,
         str(disk.root),
         Landing("Big", 100 * GB, key="movie:1"),
         Landing("Big", 200 * GB, key="movie:2"),
@@ -1376,34 +1385,6 @@ def test_a_title_an_old_search_found_no_copy_of_is_checked_ahead_again(conn, dis
     _pass(conn)
 
     assert lines == [["missed"]]
-
-
-def test_room_made_for_a_download_is_noted_so_it_is_not_asked_for_again(conn, disk, monkeypatch):
-    noted: list[list[Landing]] = []
-    monkeypatch.setattr(
-        run, "room_made_for", lambda key, free, landings: noted.append(list(landings))
-    )
-    disk.base = 20 * GB
-    landing = Landing("Brightwater", 5 * GB, "dl-1")
-    _incoming(monkeypatch, str(disk.root), landing)
-    _movie(conn, disk, "film", days_untouched=300)
-
-    _pass(conn)
-
-    assert noted == [[landing]]
-
-
-def test_a_download_that_waits_is_not_noted_as_having_room(conn, disk, monkeypatch):
-    noted: list[list[Landing]] = []
-    monkeypatch.setattr(
-        run, "room_made_for", lambda key, free, landings: noted.append(list(landings))
-    )
-    _incoming(monkeypatch, str(disk.root), Landing("Too Big", 100 * GB, "dl-2"))
-    _movie(conn, disk, "film", days_untouched=300)
-
-    _pass(conn)
-
-    assert all(not landings for landings in noted)
 
 
 class _Landing:
@@ -1455,18 +1436,6 @@ def test_a_download_landing_during_an_eviction_does_not_read_as_no_rise(
     assert (notice is not None and notice["kind"] == "stopped") is stops
 
 
-def test_a_second_download_is_planned_with_the_first_ones_unwritten_bytes_reserved():
-    cfg = EvictionConfig("on", 20, 250, True, True)
-    lib = LibraryDisk("/m", ("1",), ("/m",), 1000 * GB, 61 * GB, True)
-    landing = Landing("Beta", 41 * GB, "b")
-    incoming = DiskIncoming("/m", 41 * GB, (landing,), reserved=41 * GB)
-
-    plan = run._plan(lib, 61 * GB, cfg, incoming, 500 * GB, None)
-
-    assert plan.landings == [landing]
-    assert plan.need - 61 * GB == 41 * GB
-
-
 def test_a_stopped_notice_survives_its_disk_missing_from_a_pass(conn, disk, monkeypatch):
     run._set_notice(conn, "/gone", "stopped", "no_rise", for_title="X")
     run._set_notice(conn, "/gone2", "waiting", "keep_free:/gone2")
@@ -1482,7 +1451,7 @@ def test_titles_counted_to_cover_a_download_are_asked_afresh_before_any_goes_for
 ):
     asked = _checked(monkeypatch, missing=("c", "d"))
     disk.base = 5 * GB
-    _incoming(monkeypatch, str(disk.root), Landing("Big One", 25 * GB, "dl"))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Big One", 25 * GB, "dl"))
     for n, key in enumerate("abcd"):
         _movie(conn, disk, key, days_untouched=400 - n)
         conn.execute(
@@ -1521,7 +1490,6 @@ def test_an_unplugged_library_on_a_disk_with_another_library_loses_nothing_and_i
     tv.mkdir()
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [FakeEngine(now=NOW)])
-    _incoming(monkeypatch)
     insert_settings(conn, plex_libraries='["1", "2"]', keep_free_gb="0", eviction_mode="on")
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('disk_thresholds', ?, 'x')",
@@ -1608,17 +1576,29 @@ def test_a_disk_under_its_keep_free_space_is_read_in_full(conn, disk, monkeypatc
     assert read == ["sessions"] and lines == ["line"]
 
 
-def test_a_download_about_to_land_keeps_the_pass_in_full_though_the_disk_has_room(
-    conn, disk, monkeypatch
+@pytest.mark.parametrize(("size_gb", "in_full"), [(40, True), (30, False)])
+def test_a_download_keeps_the_pass_in_full_only_while_the_disk_lacks_room_for_it(
+    conn, disk, monkeypatch, size_gb, in_full
 ):
     _just_passed(monkeypatch)
     disk.base = 50 * GB
-    _incoming(monkeypatch, str(disk.root), Landing("Dune", 40 * GB, "d"))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Dune", size_gb * GB, "d"))
     read, sessions = _sessions_read()
 
     _pass(conn, sessions=sessions, now=LATER)
 
-    assert read == ["sessions"]
+    assert (read == ["sessions"]) is in_full
+
+
+@pytest.mark.parametrize(("short_mb", "goes"), [(100, False), (400, True)])
+def test_a_download_a_little_short_of_room_costs_no_title(conn, disk, monkeypatch, short_mb, goes):
+    disk.base = 25 * GB - short_mb * 10**6
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Dune", 5 * GB, "d"))
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    _pass(conn)
+
+    assert os.path.exists(film) is not goes
 
 
 def test_a_notice_is_cleared_by_the_first_pass_that_finds_room_on_the_disk(conn, disk, monkeypatch):
@@ -1646,7 +1626,7 @@ def test_a_download_behind_a_title_bigger_than_the_daily_limit_is_not_told_as_wa
     conn, disk, monkeypatch
 ):
     insert_settings(conn, daily_limit_gb="10")
-    _incoming(monkeypatch, str(disk.root), Landing("Big", GB, key="movie:9"))
+    _incoming(monkeypatch, disk.engine, str(disk.root), Landing("Big", GB, key="movie:9"))
     first = _movie(conn, disk, "first", days_untouched=300, size_gb=20)
 
     _pass(conn)

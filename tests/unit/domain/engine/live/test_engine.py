@@ -526,3 +526,35 @@ def test_carry_over_asks_plex_to_scan_only_the_folder_of_a_file_put_back(
 
     assert original.read_bytes() == b"only copy"
     assert scanned == [("3", str(original.parent))]
+
+
+def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once_when_it_is_down(
+    conn,
+):
+    from mediaman.domain.engine.clients.base import DownloadClientError
+
+    asked, now = [], [NOW]
+
+    class Client(_Client):
+        def categories(self):
+            asked.append(now[0])
+            if self.down:
+                raise DownloadClientError("connection refused")
+            return []
+
+    root = store.add_root_folder(conn, "movie", "/media/movies", NOW.isoformat())
+    film = store.add_movie(conn, tmdb_id=1, title="Glass Harbour", now=NOW.isoformat())
+    store.set_title_path(conn, "movie", film, root, "Glass Harbour")
+    state.begin_grab(
+        conn, tracking_id="ref", kind="movie", title_id=film, movie_id=film, release_title="r",
+        origin="press", now=NOW.isoformat(), size_bytes=5,
+    )  # fmt: skip
+    client = Client(down=True)
+    engine = _on(conn, client, clock=lambda: now[0])
+
+    for seconds in (0, 30, 90, 200, 600):
+        client.down = seconds < 60
+        now[0] = NOW + timedelta(seconds=seconds)
+        assert engine.still_to_write() == {"ref": None}
+
+    assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]

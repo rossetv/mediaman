@@ -470,6 +470,34 @@ class Importer:
         )
         return [(int(r[0]), str(r[1])) for r in rows]
 
+    def _recent(self) -> tuple[str, tuple[str, ...]]:
+        """The SQL condition, and what is bound to it, of the steps open or lately moved."""
+        since = datetime.fromisoformat(self._clock()) - timedelta(days=SWEEP_DAYS)
+        marks = ", ".join("?" for _ in _OPEN)
+        return f"(step IN ({marks}) OR updated_at >= ?)", (*_OPEN, since.isoformat())
+
+    def sweep_copies(self, older_than: float | None = None) -> None:
+        """Remove the copy temp files a crash left, those *older_than* so many seconds or, before
+        any copy can run, all of them: until then they take the room their copy needs again."""
+        now = datetime.fromisoformat(self._clock()).timestamp()
+        recent, bound = self._recent()
+        targets = (
+            self._connect()
+            .execute(
+                "SELECT DISTINCT target_path FROM engine_import_steps"
+                f" WHERE target_path IS NOT NULL AND {recent}",
+                bound,
+            )
+            .fetchall()
+        )
+        for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
+            try:
+                cleanup.sweep_temp(folder, now, older_than)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.warning("temp files in %s not swept: %s", folder, exc)
+
     def sweep_leftovers(self) -> None:
         """Tidy what a crash left in the folders of imports still open or whose last step is
         under SWEEP_DAYS old: copy temp files older than cleanup.MIN_TEMP_AGE, and old files
@@ -478,22 +506,8 @@ class Importer:
         deleted otherwise. So is an old file a stopped import of a title evicted meanwhile
         left at its own name, when the stop could not delete it."""
         conn = self._connect()
-        clock = datetime.fromisoformat(self._clock())
-        now = clock.timestamp()
-        recent = "(step IN ({}) OR updated_at >= ?)".format(", ".join("?" for _ in _OPEN))
-        bound = (*_OPEN, (clock - timedelta(days=SWEEP_DAYS)).isoformat())
-        targets = conn.execute(
-            "SELECT DISTINCT target_path FROM engine_import_steps"
-            f" WHERE target_path IS NOT NULL AND {recent}",
-            bound,
-        ).fetchall()
-        for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
-            try:
-                cleanup.sweep_temp(folder, now, cleanup.MIN_TEMP_AGE)
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                logger.warning("temp files in %s not swept: %s", folder, exc)
+        self.sweep_copies(cleanup.MIN_TEMP_AGE)
+        recent, bound = self._recent()
         asides = conn.execute(
             f"SELECT DISTINCT temp_path FROM engine_import_steps WHERE temp_path IS NOT NULL AND {recent}",
             bound,

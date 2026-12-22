@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, given_up_mail
+from mediaman.domain.engine import config_store, given_up_mail, state
 from mediaman.domain.engine.api import EngineUnavailable, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
@@ -280,6 +280,36 @@ def test_a_client_saved_after_the_start_gets_the_next_grab_without_a_restart(
     world.wait_for(lambda: "add_nzb" in later.calls)
     world.wait_for(lambda: ("queued", saved) in [g[:2] for g in _grabs(conn)])
     assert "add_nzb" not in world.client.calls
+
+
+def test_what_a_killed_copy_left_is_gone_before_anything_is_copied(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    part = world.root / "Existing Film (2010)" / ".mediaman-part-abcd1234"
+    part.write_bytes(b"x")
+    film = conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 902").fetchone()[0]
+    grab = state.begin_grab(
+        conn, tracking_id="t", kind="movie", title_id=film, movie_id=film, release_title="r",
+        origin="press", now=ISO,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = 'cancelled' WHERE id = ?", (grab,))
+    conn.execute(
+        "INSERT INTO engine_import_steps (grab_id, source_path, target_path, step, updated_at)"
+        " VALUES (?, '/gone/film.mkv', ?, 'failed', ?)",
+        (grab, str(part.with_name("film.mkv")), "2999-01-01T00:00:00+00:00"),
+    )
+    conn.commit()
+    there = []
+    start = runtime.ImportWorkers.start
+    monkeypatch.setattr(
+        runtime.ImportWorkers, "start", lambda self: (there.append(part.exists()), start(self))
+    )
+
+    assert world.runtime.start() is not None
+
+    assert there == [False]
 
 
 def test_a_download_on_its_way_is_followed_to_the_clients_new_address(

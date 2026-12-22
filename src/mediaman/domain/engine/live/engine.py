@@ -31,7 +31,12 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownDownload,
 )
-from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadClientError,
+    DownloadJob,
+    JobStatus,
+)
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library.wanted import (
@@ -40,7 +45,7 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_FROM,
     _MOVIES_WHERE,
 )
-from mediaman.domain.engine.live import actions, events, reads
+from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.search.context import unit_for
@@ -60,6 +65,9 @@ FRESH_S = 120.0
 ANSWERED_S = 5.0
 #: How long the health check keeps the client's own answer on whether it is paused.
 PAUSE_KEPT_S = 5.0
+#: How long the client's folders are kept, and how long it is not asked again after no answer.
+FOLDERS_KEPT_S = 300.0
+NO_FOLDERS_KEPT_S = 60.0
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 #: A grab's state as the queue shows it, before the client's word on it.
@@ -96,6 +104,8 @@ class LiveEngine:
         self._resumed_lock = threading.Lock()
         # A client's last answer on whether it is paused, and when (the clock's seconds).
         self._paused_kept: tuple[float, DownloadClient, bool] | None = None
+        # A client's folders, None when it did not answer, and until when they are kept.
+        self._folders_kept: tuple[float, DownloadClient, list[ClientCategory] | None] | None = None
 
     # --- Settings -------------------------------------------------------------
 
@@ -214,6 +224,11 @@ class LiveEngine:
 
     def landing_by_disk(self) -> Mapping[str, tuple[api.Landing, ...]]:
         return reads.landing_by_disk(self._conn())
+
+    def still_to_write(self) -> Mapping[str, int | None]:
+        return unwritten.still_to_write(
+            self._conn(), self._jobs(), self._folders, self._parts.mapper
+        )
 
     def health(self) -> api.Health:
         from mediaman.domain.engine.health_check import engine_problems
@@ -410,6 +425,24 @@ class LiveEngine:
 
     def _client(self) -> DownloadClient | None:
         return self._parts.client_for()
+
+    def _folders(self) -> list[ClientCategory] | None:
+        """The client's folder of each category, kept a while; None when it does not answer."""
+        client = self._client()
+        if client is None:
+            return None
+        now = self._clock().timestamp()
+        kept = self._folders_kept
+        if kept is not None and kept[1] is client and now < kept[0]:
+            return kept[2]
+        found = None
+        try:
+            found = client.categories()
+        except DownloadClientError as exc:
+            logger.warning("download client folders not read: %s", exc)
+        until = now + (NO_FOLDERS_KEPT_S if found is None else FOLDERS_KEPT_S)
+        self._folders_kept = (until, client, found)
+        return found
 
     def _read(self) -> tuple[list[DownloadJob], float] | None:
         """The watcher's last read of the client's queue, and when; None when there is none

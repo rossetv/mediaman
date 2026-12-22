@@ -250,6 +250,7 @@ class Runtime:
             )
             resumed = workers.resume_all()
             watcher.adopt(resumed)
+            importer.sweep_copies()
             self._launch(workers.start, workers.stop)
             self._launch(watcher.start, watcher.stop)
             self._launch(scanner.start, scanner.stop)

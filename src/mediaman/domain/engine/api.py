@@ -495,8 +495,15 @@ class Engine(Protocol):
         ...
 
     def landing_by_disk(self) -> Mapping[str, tuple[Landing, ...]]:
-        """By root folder, the downloads that will land there once imported. Each needs its
-        whole size free on that folder's disk, with any file it replaces still there."""
+        """By root folder, the downloads that will land there once imported, each with its
+        whole size: ``still_to_write`` says how much of it is to come."""
+        ...
+
+    def still_to_write(self) -> Mapping[str, int | None]:
+        """By ref, the bytes each download has still to write on its root folder's disk,
+        measured now from its files; None where that cannot be told. One not in it has nothing
+        to write, or is changing just now. What is written meanwhile may already be taken off,
+        so read the disk's free space before this, never after."""
         ...
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:
