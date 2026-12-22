@@ -16,20 +16,12 @@ Object.defineProperty(Node.prototype, 'hidden', {
 });
 Node.prototype.replaceChildren = function (...cs) { this.textContent = ''; this.append(...cs); };
 Node.prototype.removeChild = function (c) { c.remove(); return c; };
-Object.defineProperty(Node.prototype, 'content', { get() { return this; } });
-// The busy button's spinner and word are narrower.
-Object.defineProperty(Node.prototype, 'offsetWidth', { get() { return this.getAttribute('aria-disabled') === 'true' ? 92 : 132; } });
 
 function page() {
   const doc = makeDocument();
   const bar = doc.body.appendChild(doc.createElement('header'));
   bar.className = 'share-bar';
   SPEC.forEach((s) => doc.body.appendChild(build(doc, s)));
-  const inTemplate = (n) => !!n.parentNode && !!n.parentNode.closest('template');
-  // A template's parts are not in the page until they are cloned.
-  const all = doc.documentElement.querySelectorAll.bind(doc.documentElement);
-  doc.querySelectorAll = (s) => all(s).filter((n) => !inTemplate(n));
-  doc.querySelector = (s) => doc.querySelectorAll(s)[0] || null;
   doc.getElementById = (id) => doc.querySelector('#' + id);
   const p = {
     doc, payload: {}, posted: 0, asked: [], timers: [],
@@ -64,7 +56,7 @@ function page() {
   const asked = [];
   p.went = () => { asked.splice(0).forEach(go); return !!p.left; };
   p.now = 1e6;
-  ctx.Date = { now: () => p.now };
+  ctx.Date = class extends Date { static now() { return p.now; } };
   let at = 0;
   const go = (by) => { if (at + by < 0) p.left = true; else if (entries[at + by] !== undefined) { at += by; p.hear('popstate', { state: entries[at] }); } };
   ctx.history = { get state() { return entries[at]; }, back: () => { asked.push(-1); },
@@ -90,7 +82,7 @@ function page() {
   p.refuse = (status, data) => { p.answer = () => Promise.reject(new APIError(status, data)); };
   p.error = (status) => new APIError(status);
   vm.createContext(ctx);
-  ['core/dom.js', 'downloads/build_dom.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
+  ['core/dom.js', 'downloads/say.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   p.start = () => vm.runInContext(fs.readFileSync(path.join(JS, 'download.js'), 'utf8'), ctx);
   p.trailer = () => vm.runInContext(fs.readFileSync(path.join(JS, 'share.js'), 'utf8'), ctx);
   p.one = (s) => doc.querySelector(s);
@@ -106,7 +98,7 @@ async function press(p) {
   p.doc.activeElement = p.doc.body;
   click(p.doc, button);
   const during = { label: button.textContent, busy: button.getAttribute('aria-disabled'),
-    focused: p.doc.activeElement === button, spinner: !!button.querySelector('.btn-spinner'), minWidth: button.style.minWidth };
+    focused: p.doc.activeElement === button, spinner: !!button.querySelector('.btn-spinner') };
   click(p.doc, button);
   await settle();
   return during;
@@ -117,25 +109,25 @@ const words = (el) => (el.nodeType === 3 ? el.textContent : shown(el) ? el.child
 
 function seen(p) {
   const act = p.act();
-  const steps = act.querySelector('.share-steps');
-  const buttons = act.querySelectorAll('.btn');
+  const pill = act.querySelector('.share-pill');
+  const fill = pill && pill.querySelector('.share-pill__fill');
+  const buttons = act.querySelectorAll('.share-pill, .btn').filter((b) => b.tagName !== 'DIV');
   return {
     words: words(act), title: p.one('.watch-banner__title').textContent,
-    step: steps && words(steps.querySelector('.is-now') || steps.children[3]),
+    pill: pill && words(pill), kind: pill && (pill.className.match(/is-(?!new|live)([a-z_]+)/) || [])[1],
+    line: words(act.querySelector('[data-say]')),
     alert: !!act.querySelector('[role="alert"]'),
     buttons: buttons.map((b) => words(b)), links: buttons.filter((b) => b.tagName === 'A').map((b) => b.getAttribute('href')),
     busy: buttons.length ? buttons[0].getAttribute('aria-disabled') : null,
     focus: p.doc.activeElement === p.doc.body ? null : words(p.doc.activeElement) || p.doc.activeElement.tagName,
     said: p.one('[data-said]').textContent, posted: p.posted,
-    bar: !!steps && !act.querySelector('[data-fold]').classList.contains('is-shut'),
-    figures: steps && words(act.querySelector('.dl-progress__line')),
+    fill: fill && fill.style.transform,
     colour: p.styles['--sat'],
   };
 }
 
-const RUNNING = { state: 'downloading', state_label: 'Downloading', progress: 34, eta: '5 min',
-  episodes: [{ label: 'S01E01', title: 'One', state: 'queued', progress: 0 }] };
-const READY = { state: 'ready', state_label: 'Ready', progress: 100 };
+const RUNNING = { state: 'downloading', kind: 'film', progress: 34, minutes_left: 5 };
+const READY = { state: 'ready', kind: 'film', progress: 100 };
 
 const SCENARIOS = {
   async answers() {
@@ -209,53 +201,48 @@ const SCENARIOS = {
   async run() {
     const p = page();
     p.start();
-    p.payload = { state: 'searching' };
+    p.payload = { state: 'searching', looking: true };
     await press(p);
     const out = { searching: seen(p) };
-    await p.poll({ state: 'queued', progress: 0, eta: '' });
+    await p.poll({ state: 'queued', progress: 0 });
     out.queued = seen(p);
-    await p.poll({ state: 'searching' });
-    out.searchedAgain = seen(p);
+    await p.poll({ state: 'searching', looking: false });
+    out.notFound = seen(p);
     await p.poll(RUNNING);
     out.downloading = seen(p);
-    await p.poll({ ...RUNNING, progress: 80, eta: '' });
+    await p.poll({ ...RUNNING, progress: 80, minutes_left: null });
     out.later = seen(p);
     await p.poll({ state: 'unknown', progress: 0 });
     out.unanswered = seen(p);
     await p.poll({ state: 'almost_ready', progress: 100 });
     out.almost = seen(p);
-    await p.poll({ state: 'almost_ready', state_label: 'Added, on its way', progress: 100 });
-    out.waiting = seen(p);
+    await p.poll({ state: 'almost_ready', progress: 100, arriving: true });
+    out.arriving = seen(p);
     await p.poll(READY);
-    out.last = seen(p);
-    p.later();
-    out.ready = seen(p);
+    out.ready = { ...seen(p), polling: !!p.tick };
     return out;
   },
-  async partly() {
-    const p = page();
-    p.start();
-    p.payload = { state: 'searching' };
-    await press(p);
-    await p.poll({ ...READY, ready_note: '9 of 10 episodes are ready' });
-    p.later();
-    return seen(p);
-  },
-  async attention() {
-    const p = page();
-    p.start();
-    await settle();
-    await press(p);
-    await p.poll({ state: 'needs_attention', progress: 100, eta: '' });
-    return { ...seen(p), held: p.act().querySelector('.share-steps').classList.contains('is-held') };
-  },
-  async eta() {
-    const p = page();
-    p.start();
-    await settle();
-    const step = async (polled) => { await p.poll({ ...RUNNING, ...polled }); return seen(p).figures; };
-    return { start: seen(p).figures, noEtaYet: await step({ eta: '' }), arrives: await step({ eta: '5 min' }),
-      changes: await step({ eta: '4 min' }), clears: await step({ eta: '' }) };
+  // How a title stands where the download cannot simply carry on, or has some of it here.
+  async states() {
+    const out = {};
+    const STATES = {
+      held: { state: 'needs_attention', progress: 100, stuck: 'admin' },
+      noRoom: { state: 'needs_attention', progress: 0, stuck: 'room' },
+      room: { state: 'waiting_for_space', progress: 0 },
+      gaveUp: { state: 'given_up', progress: 0 },
+      coming: { state: 'coming', progress: 0, day: '2027-01-12' },
+      setup: { state: 'searching', progress: 0, setup: 'An admin has to finish setting up downloads.' },
+      partly: { ...READY, ready_note: '9 of 10 episodes are ready' },
+    };
+    for (const name of Object.keys(STATES)) {
+      const p = page();
+      p.start();
+      p.payload = { state: 'searching' };
+      await press(p);
+      await p.poll(STATES[name]);
+      out[name] = seen(p);
+    }
+    return out;
   },
   async pictures() {
     const p = page();
@@ -269,39 +256,18 @@ const SCENARIOS = {
     const p = page();
     p.start();
     await settle();
-    const box = p.one('.share-eps');
-    const ep = (label, state) => ({ label, title: label, state, progress: 0 });
-    const state = () => ({ shown: !box.hidden, open: box.hasAttribute('open'), summary: words(box.querySelector('summary')),
-      rows: box.querySelectorAll('.dl-ep-status-pill').map((e) => e.textContent) });
-    const out = { none: box.hidden };
-    await p.poll({ ...RUNNING, episodes: [ep('S01E01', 'queued'), ep('S01E02', 'searching')] });
-    out.first = state();
-    box.setAttribute('open', '');
-    await p.poll({ ...RUNNING, episodes: [ep('S01E01', 'ready'), ep('S01E02', 'searching'), ep('S01E03', 'queued')] });
-    out.after = state();
-    const hero = p.one('.share-hero');
-    const summary = box.querySelector('summary');
-    const list = box.querySelector('[data-v="ep-list"]');
-    const eased = [];
-    list.animate = (frames) => { eased.push(frames); return (p.easing = {}); };
-    const press = () => { click(p.doc, summary); return { open: box.hasAttribute('open'), held: hero.style.alignItems || '' }; };
-    p.still = false;
-    press();
-    p.easing.onfinish();
-    press();
-    p.easing.onfinish();
-    p.still = true;
-    out.eased = eased;
-    out.shut = press();
-    out.opened = press();
-    p.resized();
-    out.narrowed = hero.style.alignItems || '';
-    p.doc.activeElement = summary;
-    await p.poll({ state: 'searching' });
-    out.letGo = hero.style.alignItems || '';
-    out.gone = { shown: !box.hidden, focus: p.doc.activeElement.tagName };
-    await p.poll(RUNNING);
-    out.back = state();
+    const ep = (n, state) => ({ n, name: 'Part ' + n, state });
+    const state = () => ({
+      numbers: p.act().querySelectorAll('.share-ep').map((e) => e.textContent.replace(/^.*(ready|downloading|waiting)/, '') + ' ' + e.className.split('is-')[1]),
+      pressable: p.act().querySelectorAll('[data-eps] a, [data-eps] button').length,
+      pill: seen(p).pill, links: seen(p).links, line: seen(p).line,
+    });
+    const show = { ...RUNNING, kind: 'show' };
+    const out = { none: p.act().querySelectorAll('.share-ep').length };
+    await p.poll({ ...show, episodes: [ep(1, 'moving'), ep(2, 'waits')] });
+    out.coming = state();
+    await p.poll({ ...show, episodes: [ep(1, 'ready'), ep(2, 'moving'), ep(3, 'waits')] });
+    out.oneThere = state();
     return out;
   },
   // Answers that come after a newer one, or once the title is ready.
@@ -325,9 +291,7 @@ const SCENARIOS = {
     third.resolve(RUNNING);
     fourth.reject(p.error(401));
     await settle();
-    out.ready = { ...seen(p), timers: p.timers.length };
-    p.later();
-    out.after = seen(p);
+    out.ready = seen(p);
 
     p = await start();
     first = p.ask(); second = p.ask(); third = p.ask();

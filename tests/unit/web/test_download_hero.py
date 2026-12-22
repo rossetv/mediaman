@@ -133,14 +133,10 @@ def test_the_button_comes_before_the_summary_and_the_cast() -> None:
     assert html.index('id="btn-download"') < html.index("Salt.") < html.index("Ada Vale")
 
 
-def test_a_failure_stands_after_its_button_and_is_read_out() -> None:
+def test_what_happens_to_the_download_is_said_after_its_button_and_read_out() -> None:
     html = _page()
 
-    for part in ("try-again", "refused"):
-        answer = re.search(rf'<template data-part="{part}">(.*?)</template>', html, re.S)[1]
-        button = re.search(r'<(?:button|a) [^>]*aria-describedby="dl-failed"', answer)
-        message = answer.index('id="dl-failed" role="alert"')
-        assert button and button.start() < message
+    assert html.index("data-flow") < html.index("data-say")
     assert re.search(r'<span class="sr-only" role="status" data-said>', html)
 
 

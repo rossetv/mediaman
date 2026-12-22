@@ -97,7 +97,7 @@ _LIBRARY_GRIDS = ("library", "movies", "tv", "anime")
 
 # The rows that load after the page, so do their grids.
 _RECOMMENDED_ROW = ("recommended", "Recommended for you")
-_ASKED_ROW = ("asked", "You asked for these")
+_ASKED_ROW = ("asked", "You asked for")
 # The Continue watching row stops filling at this many cards, and a page load spends at most
 # this many Plex HTTP calls on it however long the person's history is.
 _CONTINUE_LIMIT = 20
