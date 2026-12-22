@@ -368,10 +368,17 @@ def redownload_series(
             else:
                 _redownload_season(conn, series_id, season, now)
         if seasons is None:
-            conn.execute(
-                f"UPDATE engine_series SET evicted_whole = 0, {_FOLLOW_NEW} WHERE id = ?",
-                (series_id,),
-            )
+            follow_later(conn, series_id)
+
+
+def follow_later(conn: sqlite3.Connection, series_id: int) -> None:
+    """Want the seasons the source adds later, of a show evicted as a whole too: a person
+    asked for all of it."""
+    with own_transaction(conn):
+        conn.execute(
+            f"UPDATE engine_series SET evicted_whole = 0, {_FOLLOW_NEW} WHERE id = ?",
+            (series_id,),
+        )
 
 
 def unmonitor(

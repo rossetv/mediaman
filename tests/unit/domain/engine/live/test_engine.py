@@ -242,6 +242,52 @@ def test_the_queue_reads_the_searches_in_as_many_statements_however_many_are_mis
     assert counts[0] == counts[1]
 
 
+def test_adding_a_tracked_show_again_presses_nothing_on_its_way_or_not_out_yet(conn):
+    _, show = _missing_titles(conn, 0, unaired=3)
+    state.begin_grab(
+        conn, tracking_id="ref-2", kind="tv", title_id=show, release_title="x",
+        origin="backlog", now=_at(1), episode_ids=[
+            r[0] for r in conn.execute(
+                "SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = 2",
+                (show,),
+            )
+        ],
+    )  # fmt: skip
+    engine = _on_engine(conn)
+
+    engine.add_title(TitleKey("tv", 700))
+
+    assert engine._parts.runner.pressed == [Unit("tv", show, 1)]
+
+
+@pytest.mark.parametrize(
+    ("reason", "started", "finished", "outcome", "again"),
+    [
+        ("press", None, None, None, False),  # a person's search waits
+        ("backlog", 0.1, None, None, False),  # one runs
+        ("press", 0.1, 0.1, "none_found", False),  # a person's has just looked
+        ("press", 1, 1, "none_found", True),  # that was a while ago
+        ("press", 0.1, 0.1, "unavailable", True),  # it could not look
+        ("backlog", None, None, None, True),  # one waiting its turn goes ahead
+    ],
+)
+def test_adding_a_title_again_searches_only_when_no_search_stands_for_the_person(
+    conn, reason, started, finished, outcome, again
+):
+    (film,), _ = _missing_titles(conn, 1)
+    job = search_state.enqueue(conn, Unit("movie", film), reason, _at(1))
+    conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = ? WHERE id = ?",
+        (*(None if h is None else _at(h) for h in (started, finished)), outcome, job),
+    )
+    conn.commit()
+    engine = _on_engine(conn)
+
+    engine.add_title(TitleKey("movie", 600))
+
+    assert bool(engine._parts.runner.pressed) is again
+
+
 def test_search_now_presses_each_missing_season_of_the_title_and_no_other(conn):
     _, show = _missing_titles(conn, 1, unaired=3)
     state.begin_grab(

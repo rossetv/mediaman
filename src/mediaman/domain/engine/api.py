@@ -466,13 +466,21 @@ class Engine(Protocol):
     not have. ``seasons=None`` means the whole title."""
 
     def add_title(
-        self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
+        self,
+        key: TitleKey,
+        seasons: frozenset[int] | None = None,
+        *,
+        anime: bool = False,
+        follow: bool = False,
     ) -> Added:
         """Track a title a person asked for, want it, and start searching for it at once.
 
         For a show, ``None`` wants every season but Specials, and each season the metadata
         source adds later. Idempotent: adding a tracked title wants the seasons asked for,
         except evicted ones, and gives the same title; the outcome says which case it was.
+        *follow*, with *seasons*: a person asked for the whole show and these are the seasons
+        they may have, so those the source adds later are wanted too, after a whole-show
+        eviction as well.
         """
         ...
 

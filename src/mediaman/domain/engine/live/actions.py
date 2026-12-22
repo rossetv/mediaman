@@ -437,6 +437,7 @@ def add_title(
     seasons: frozenset[int] | None = None,
     *,
     anime: bool = False,
+    follow: bool = False,
     now: datetime,
     sources: RefreshSources,
     refresh_title: RefreshTitle,
@@ -456,6 +457,8 @@ def add_title(
         wanted.want(conn, "movie", row["id"])
     else:
         wanted.want(conn, "series", row["id"], scope, follow=seasons is None)
+        if follow:
+            wanted.follow_later(conn, row["id"])
     title = reads.title_for(conn, key.kind, tmdb_id=key.tmdb_id)
     assert title is not None  # it was found or created above
     _press(press, _units(key, row, _unevicted(conn, key, row, scope)))
@@ -573,9 +576,6 @@ def _create(
         have = _seasons_of(conn, title_id)
         if seasons is not None and (missing := seasons - have):
             raise ValueError(f"no season {sorted(missing)} of {key}")
-        if key.kind == "tv" and seasons is None and 0 in have:
-            # Specials are no part of the whole show, though reading it so marked their season.
-            wanted.unmonitor(conn, kind, title_id, [0], stamp)
     except BaseException:
         store.delete_title(conn, kind, title_id)
         raise

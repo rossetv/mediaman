@@ -13,6 +13,7 @@ between the watcher's last two reads.
 
 from __future__ import annotations
 
+import functools
 import logging
 import sqlite3
 import threading
@@ -66,6 +67,9 @@ PAUSE_KEPT_S = 5.0
 #: How long the client's folders are kept, and how long it is not asked again after no answer.
 FOLDERS_KEPT_S = 300.0
 NO_FOLDERS_KEPT_S = 60.0
+#: The outcomes of a search that looked: one that could not is made again at the next press.
+_LOOKED = ("grabbed", "none_found", "grab_failed")
+
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
 #: A grab's state as the queue shows it, before the client's word on it.
@@ -120,7 +124,12 @@ class LiveEngine:
     # --- Titles ---------------------------------------------------------------
 
     def add_title(
-        self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
+        self,
+        key: TitleKey,
+        seasons: frozenset[int] | None = None,
+        *,
+        anime: bool = False,
+        follow: bool = False,
     ) -> api.Added:
         self._parts.reread_tmdb()
         return actions.add_title(
@@ -129,11 +138,20 @@ class LiveEngine:
             key,
             seasons,
             anime=anime,
+            follow=follow,
             now=self._clock(),
             sources=self._sources,
             refresh_title=refresh_title,
-            press=self._parts.runner.press,
+            press=functools.partial(self._press_if_needed, self._conn()),
         )
+
+    def _press_if_needed(self, conn: sqlite3.Connection, unit: Unit) -> None:
+        """Search for what a person asked for again, unless nothing of it is missing and out,
+        a download brings it, or a search already stands for them."""
+        now = self._clock()
+        title = Unit(unit.kind, unit.title_id)
+        if unit in _missing(conn, now, title) and not _search_stands(conn, unit, now):
+            self._parts.runner.press(unit)
 
     def set_wanted(
         self, key: TitleKey, wanted: bool, seasons: frozenset[int] | None = None
@@ -575,6 +593,24 @@ class LiveEngine:
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
         return items
+
+
+def _search_stands(conn: sqlite3.Connection, unit: Unit, now: datetime) -> bool:
+    """Whether a person's search of the unit waits, one runs, or a person's has just looked."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+        " AND (season_number IS ? OR season_number IS NULL)"
+        " AND ((finished_at IS NULL AND (reason = 'press' OR started_at IS NOT NULL))"
+        " OR (reason = 'press' AND finished_at > ? AND outcome IN (?, ?, ?)))",
+        (
+            unit.kind,
+            unit.title_id,
+            unit.season,
+            (now - planner.BACKOFF_FIRST).isoformat(),
+            *_LOOKED,
+        ),
+    ).fetchone()
+    return row is not None
 
 
 def _missing(

@@ -116,17 +116,12 @@ def want_whole_show(
         not (watch_catalog.season_held(s) or (s.wanted and not s.stopped)) for s in asked.values()
     )
     evicted = frozenset(n for n, s in asked.items() if s.evicted)
-    if out:
-        # Season by season, so that what stays out is never wanted.
-        if rest := frozenset(asked) - evicted:
-            engine.add_title(key, rest)
-        if evicted:
-            engine.set_wanted(key, True, evicted)
-    elif evicted:
-        # The whole show: a show evicted whole follows its new seasons again only so.
-        engine.set_wanted(key, True)
-    else:
-        engine.add_title(key)
+    # Season by season, so that what stays out is never wanted; where all of it does, the
+    # later seasons are not followed either.
+    if asked or not seasons:
+        engine.add_title(key, frozenset(asked) - evicted, follow=True)
+    if evicted:
+        engine.set_wanted(key, True, evicted)
     return WholeShow(
         added,
         " ".join(_sentences(out)),

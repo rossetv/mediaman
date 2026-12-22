@@ -263,6 +263,7 @@ def test_a_restart_while_a_new_show_is_read_leaves_it_wanted_whole(
 
     rows = conn.execute("SELECT DISTINCT season_number FROM engine_episodes WHERE monitored = 1")
     assert sorted(r[0] for r in rows) == [1, 2]
+    assert _seasons(conn, SHOW)[0] == (False, False)
 
 
 def test_a_new_show_added_for_some_seasons_wants_those_alone_and_none_added_later(
@@ -273,6 +274,16 @@ def test_a_new_show_added_for_some_seasons_wants_those_alone_and_none_added_late
     assert _seasons(conn, SHOW) == {0: (False, False), 1: (True, False), 2: (False, False)}
     assert store.get_series(conn, 1)["monitor_new"] == "none"
     assert [u.season for u in press] == [1]
+
+
+def test_a_show_asked_for_whole_but_for_some_seasons_follows_the_later_ones(conn, show, press):
+    actions.forget_files(conn, "on", SHOW, now=NOW, client=None, mapper=MAPPER)
+
+    _add(conn, SHOW, frozenset({1}), press=press, follow=True)
+
+    row = store.get_series(conn, show)
+    assert (row["monitor_new"], row["evicted_whole"]) == ("all", 0)
+    assert _seasons(conn, SHOW)[2] == (False, True)
 
 
 def test_an_anime_goes_to_the_anime_library_as_an_anime_series(conn, libraries, press):

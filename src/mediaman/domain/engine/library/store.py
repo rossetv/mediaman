@@ -1059,7 +1059,7 @@ def refresh_episodes(
                 and season not in evicted
                 and not _was_reissued(_reissue_key(ep.get("title"), air), reissued)
             )
-            add_season(conn, series_id, season, policy != "none", now=now)
+            add_season(conn, series_id, season, policy != "none" and season != 0, now=now)
             episode_id = add_episode(
                 conn,
                 series_id,
