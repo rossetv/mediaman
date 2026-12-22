@@ -1,6 +1,6 @@
 """Settings' Cleanup strip and path fields in a real browser, Chromium and WebKit: the strip's
 bar is the storage panel's, round at both ends and every part drawn the bar's height, however thin
-a part is; and every path field, on Libraries and in Media management, is drawn in one style.
+a part is; and every path field, on Libraries and in Quality & Files, is drawn in one style.
 Extreme figures come from the stand-in's own answers, changed on their way to the page."""
 
 from __future__ import annotations
@@ -132,11 +132,9 @@ def test_every_path_field_is_drawn_in_one_style(
         page.wait_for_selector("#disk-threshold-rows input[data-field='path']")
         library = page.evaluate(_FIELD, "#disk-threshold-rows input[data-field='path']")
         assert "monospace" in library[0]
-        page.goto(f"{watch_state.url}/?you=settings/media")
+        page.goto(f"{watch_state.url}/?you=settings/files/paths")
+        page.wait_for_selector("[data-files] input.inp--mono")
         capture.settle(page)
-        page.click("#engm-add-root")
-        page.wait_for_selector("#engm-root-new input")
-        capture.settle(page)
-        assert page.evaluate(_FIELD, "#engm-root-new input") == library
+        assert page.evaluate(_FIELD, "[data-files] input.inp--mono") == library
     finally:
         capture.close(page)

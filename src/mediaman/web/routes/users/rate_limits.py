@@ -71,7 +71,10 @@ def too_many(limiter: RateLimiter, actor: str, what: str = "Too many changes.") 
     """The refusal of a try over the limit, with how long *actor* has to wait."""
     seconds = limiter.retry_after(actor)
     resp = respond_err(
-        "too_many_requests", status=429, message=f"{what} Try again in {_wait_text(seconds)}."
+        "too_many_requests",
+        status=429,
+        message=f"{what} Try again in {_wait_text(seconds)}.",
+        retry_after=seconds,
     )
     resp.headers["Retry-After"] = str(seconds)
     return resp

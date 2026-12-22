@@ -1259,9 +1259,13 @@ def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(wor
     assert runner.search_releases(TitleKey("tv", 901), 1)
 
 
-@pytest.mark.parametrize(("origin", "asked"), [("press", True), ("backlog", False)])
+@pytest.mark.parametrize(
+    ("origin", "stored", "asked"),
+    # another copy a person asked for is stored as an upgrade
+    [("press", 0, True), ("upgrade", 1, True), ("backlog", 0, False)],
+)
 def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
-    world, origin, asked
+    world, origin, stored, asked
 ):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
@@ -1269,7 +1273,7 @@ def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_downloa
         world.status.record_query(indexer.id)
     state.begin_grab(
         world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
-        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1],
+        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1], asked=stored,
     )  # fmt: skip
     runner = world.runner(slots, _Grabber(), **FAST)
 
