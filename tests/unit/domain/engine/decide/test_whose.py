@@ -9,7 +9,15 @@ from dataclasses import replace
 
 import pytest
 
-from mediaman.domain.engine.decide.whose import Says, Show, Told, name_of, runs_as, whose_name
+from mediaman.domain.engine.decide.whose import (
+    Says,
+    Show,
+    Told,
+    length_would_tell,
+    name_of,
+    runs_as,
+    whose_name,
+)
 from mediaman.domain.engine.release.parse_tv import parse_series
 
 OLD = Show(
@@ -53,14 +61,23 @@ def _whose(name: str, ours: Show = OLD, *others: Show, places=None, posted=None)
         "Harbour.Lights.S02E01.Somewhere.Safe.2160p.NF.WEB-DL.H.265-GRP",
         "Harbour.Lights.S01E04.REPACK.Into.the.Dark.1080p.WEBRip-GRP",
         "Harbour.Lights.S01E04.Dans.le.Noir.2024.1080p.WEBRip-GRP",
-        # This show has an episode of that title too, under another number.
-        "Harbour.Lights.S02E03.City.of.Fog.2160p.NF.WEB-DL.H.265-GRP",
     ],
 )
 def test_a_name_that_proves_the_other_show_is_the_others(name):
     said = _whose(name, OLD, NEW)
     assert (said.says, said.other) == (Says.OTHER, NEW)
     assert _whose(name, NEW, OLD).says is Says.OURS
+
+
+def test_a_title_this_show_gives_another_episode_leaves_the_name_open_but_leans_to_the_other():
+    said = _whose("Harbour.Lights.S02E03.City.of.Fog.2160p.NF.WEB-DL.H.265-GRP", OLD, NEW)
+    assert (said.says, said.other, said.among) == (Says.NOTHING, NEW, (NEW,))
+
+
+def test_a_name_left_open_names_every_show_it_may_be_of():
+    third = replace(NEW, title="Harbour Lights (2015)", year=2015)
+    said = _whose("Harbour.Lights.S01E01.2160p.WEB-DL.H.265-GRP", OLD, NEW, third)
+    assert said.among == (NEW, third)
 
 
 @pytest.mark.parametrize(
@@ -71,6 +88,9 @@ def test_a_name_that_proves_the_other_show_is_the_others(name):
         "Harbour.Lights.S01E08.Storm.Warning.Part.2.1080p.WEB-DL-GRP",
         # The other show has no such episode.
         "Harbour.Lights.S01E09.1080p.BluRay.x264-GRP",
+        # This show's own title without the number of its part, or under another number.
+        "Harbour.Lights.S01E08.Storm.Warning.1080p.BluRay.x264-GRP",
+        "Harbour.Lights.S01E04.The.Lost.Chart.1080p.BluRay.x264-GRP",
         # The year a disc came out.
         "Harbour.Lights.S01E01.The.Boy.on.the.Pier.2018.1080p.BluRay.x264-GRP",
     ],
@@ -84,6 +104,8 @@ def test_a_name_that_proves_this_show_is_its_own(name):
     [
         "Harbour.Lights.S01E08.FRENCH.VFF.1080p.NF.WEBRip.AV1-GRP",
         "Harbour.Lights.S02.2160p.NF.WEB-DL.DV.HDR.H.265-GRP",
+        # A group, not the other show's title.
+        "Harbour.Lights.S01E08-LEGENDS",
         # The year says one, the title the other.
         "Harbour.Lights.S01E04.Into.the.Dark.2005.1080p.WEBRip-GRP",
     ],
@@ -117,14 +139,13 @@ LONG = Show(
         ("Some.Show.S05.2023.1080p.WEB-DL.H.264-GRP", Says.OURS),
         ("Some.Show.S05E01.2019.1080p.WEB-DL.H.264-GRP", Says.OURS),  # the show's own
         ("Some.Show.S05E02.1984.1080p.WEB-DL.H.264-GRP", Says.OURS),  # its title
-        ("Some.Show.S05E03.1984.1080p.WEB-DL.H.264-GRP", Says.OURS),  # it may be its title
         ("Some.Show.S05E01.Summer.of.1969.1080p.WEB-DL-GRP", Says.OURS),
         ("Some.Show.S06E01.2012.1080p.WEB-DL.H.264-GRP", Says.OURS),  # when it aired is unknown
         ("Some.Show.S05E01.1998.1080p.WEB-DL.H.264-GRP", Says.WRONG_YEAR),
         ("Some.Show.S05E01.The.Return.1080p.WEB-DL.1998-GRP", Says.OURS),  # past the quality
     ],
 )
-def test_a_year_speaks_against_a_show_only_when_it_fits_neither_it_nor_its_dates(name, says):
+def test_a_year_makes_a_name_doubtful_only_when_it_fits_neither_the_show_nor_its_dates(name, says):
     assert _whose(name, LONG).says is says
 
 
@@ -160,6 +181,7 @@ def test_names_are_the_same_once_a_year_or_country_in_brackets_is_gone():
         (60, [(1, 1)], Says.OTHER),
         (47, [(1, 1), (1, 4)], Says.OURS),  # two episodes in one file
         (33, [(1, 1)], Says.OURS),  # an extended one
+        (46, [(1, 1)], Says.NOTHING),  # it may hold the next one too
         (60, [(0, 1)], Says.NOTHING),  # a special runs any length
         (150, [(1, 1)], Says.NOTHING),  # neither's
         (None, [(1, 1)], Says.NOTHING),
@@ -171,6 +193,26 @@ def test_a_length_is_the_others_only_when_far_from_this_shows_and_near_the_other
     seconds = None if minutes is None else minutes * 60.0
     theirs = [(1, 1)] if places == [(0, 1)] else places
     assert runs_as(seconds, OLD, places, NEW, theirs) is says
+
+
+def test_a_video_of_twice_the_length_is_the_others_only_when_named_so_and_nearer_to_it():
+    def runs(minutes, *, named):
+        other = replace(NEW, episodes={(1, 1): Told("Finn", "2024-02-22", 49)})
+        return runs_as(minutes * 60.0, OLD, [(1, 1)], other, named=named)
+
+    assert runs(49, named=True) is Says.OTHER
+    assert runs(46.2, named=True) is Says.NOTHING
+    assert runs(49, named=False) is Says.NOTHING
+
+
+@pytest.mark.parametrize(
+    ("ours", "other", "tells"), [(23, 55, True), (45, 60, False), (30, 22, False), (24, 48, False)]
+)
+def test_a_length_would_tell_only_where_the_others_video_would_be_known(ours, other, tells):
+    show, newer = Show("One", 2005, ours), Show("One", 2024, other)
+    assert length_would_tell(show, [(1, 1)], [newer]) is tells
+    # Every show of the name has to be told apart.
+    assert not length_would_tell(show, [(1, 1)], [newer, Show("One", 2015, ours)])
 
 
 def test_a_length_tells_nothing_where_one_is_unknown_or_both_shows_run_alike():

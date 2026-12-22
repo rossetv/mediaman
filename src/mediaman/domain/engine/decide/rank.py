@@ -27,6 +27,7 @@ from mediaman.domain.engine.decide.whose import Says
 TWIN_SIZE_TOLERANCE = 0.001
 TWIN_WINDOW_SECONDS = 120
 _SIZE_STEP = 200 * 1024 * 1024
+_DOUBT = {Says.NOTHING: 1, Says.WRONG_YEAR: 2}
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
@@ -108,8 +109,9 @@ def _key(
     count = len(c.episode_ids)
     return (
         # Of the shows of one name, a release that proves it is this one's goes first, whatever
-        # its quality: the other show's may come in a better one.
-        c.whose.says is Says.NOTHING,
+        # its quality: the other show's may come in a better one. One with a year that is no
+        # show's comes last.
+        _DOUBT.get(c.whose.says, 0),
         -(quality if quality is not None else -1),
         -c.revision.real,
         -c.revision.version,

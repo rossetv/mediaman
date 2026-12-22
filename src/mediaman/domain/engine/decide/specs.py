@@ -23,7 +23,7 @@ from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
-from mediaman.domain.engine.decide.whose import Says, alike
+from mediaman.domain.engine.decide.whose import length_would_tell
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
@@ -95,12 +95,8 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
         ids = _title_matches(candidate, ctx)
     if not ids:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
-    whose = candidate.whose
-    if whose.says is Says.OTHER and whose.other and ctx.show:
-        text = f"it is {whose.other.label}, not {ctx.show.label}"
-        return Refusal(_PROFILE, text, Reason.WRONG_TITLE)
-    if whose.says is Says.WRONG_YEAR:
-        return Refusal(_PROFILE, "its year is another show's", Reason.WRONG_TITLE)
+    if (other := candidate.whose.other) and ctx.show:
+        return Refusal(_PROFILE, f"it is {other.label}, not {ctx.show.label}", Reason.WRONG_TITLE)
     if ctx.unit.kind == "movie":
         return None
     if not candidate.episode_ids:
@@ -227,6 +223,9 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         current = ctx.standings.get(slot)
         if current is None:
             continue
+        if current.left_alone:
+            text = "whether the file there is this show's is a person's to say"
+            return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
         if better and not own and not _cannot_tell(candidate, ctx):
@@ -250,13 +249,12 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
 
 
 def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether the release may be a namesake's as well as this show's, and the video would not say
-    which either: no file is given up for one."""
-    other = candidate.whose.other
-    if candidate.whose.says is not Says.NOTHING or other is None or ctx.show is None:
+    """Whether the release may be a namesake's as well as this show's, and the length of the video
+    would not show it to be the namesake's: no file is given up for one."""
+    if ctx.show is None or not candidate.whose.among:
         return False
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
-    return alike(ctx.show, places, other)
+    return not length_would_tell(ctx.show, places, candidate.whose.among)
 
 
 def _same_group(a: Standing, b: Standing) -> bool:

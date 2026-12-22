@@ -59,8 +59,9 @@ def _whose(
             return Whose(Says.OTHER, other)
     places = [(e.season, e.number) for e in ctx.episodes if e.id in episode_ids]
     named = whose_name(series, ctx.show, places, ctx.namesakes, posted=posted)
-    # Indexers often tag a post by its name alone, so an id settles only what the name leaves open.
-    return Whose() if tagged and named.says is not Says.OTHER else named
+    # Indexers often tag a post by its name alone: an id settles what the name leaves open, but not
+    # so surely that a file would be given up for it.
+    return Whose(among=named.among) if tagged and named.other is None else named
 
 
 def ids_agree(
