@@ -12,12 +12,13 @@ import pytest
 from mediaman.domain.engine import news_server, state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide.search_state import waiting_units
+from mediaman.domain.engine.decide.search_state import claim_next, enqueue, waiting_units
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.watcher import STALL_SECONDS, TIDY_SECONDS, Watcher
 from mediaman.domain.engine.library import store
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+NOW = START.isoformat()
 
 
 class _World:
@@ -156,6 +157,23 @@ def test_once_an_article_gets_through_nothing_is_blocked_or_counted_and_all_is_s
     assert not world.told() and world.may_send()
     assert world.blocked() == set() and world.failures() == 0
     assert waiting_units(world.conn) == {_unit(world, first), _unit(world, second)}
+
+
+def test_a_search_whose_find_could_not_be_sent_meanwhile_runs_again_once_an_article_gets_through(
+    world,
+):
+    news_server.stalled(world.conn, now=NOW)
+    films = {}
+    for number, outcome in enumerate(("client_busy", "none_found"), start=1):
+        film = store.add_movie(world.conn, tmdb_id=number, title=outcome, now=NOW)
+        films[outcome] = Unit("movie", film, None)
+        job = enqueue(world.conn, films[outcome], "press", NOW)
+        claim_next(world.conn, NOW)
+        state.finish_search_job(world.conn, job, outcome, NOW)
+
+    news_server.got_through(world.conn, now=NOW)
+
+    assert waiting_units(world.conn) == {films["client_busy"]}
 
 
 def test_a_download_that_finished_between_two_looks_shows_the_account_is_well(world):

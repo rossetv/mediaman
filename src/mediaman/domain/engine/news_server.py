@@ -9,7 +9,8 @@ article got in between, is the account (``at_fault``).
 While it is at fault the admin is told (``problems``), next to nothing is sent (``may_send``)
 and no release is blamed. Each download that failed so is only set aside, on the blocklist, so
 that the next try takes another. All of them are given back, and the first one's failure is no
-longer counted, once an article gets through (``got_through``). If that never comes because
+longer counted, once an article gets through (``got_through``); what a search found and could
+not send meanwhile is searched for again then too. If that never comes because
 nothing is left to try, they are given back to be tried again (``try_again``). A release that
 fails so again after it was given back, with the account well, is a dead upload.
 
@@ -32,9 +33,10 @@ from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
-#: The problem ``health`` names meanwhile.
+#: What is wrong meanwhile, and the problem ``health`` names for it.
+CAUSE = "NZBGet gets nothing from its news server"
 PROBLEM = (
-    "NZBGet gets nothing from its news server, so nothing downloads. The account may have ended,"
+    f"{CAUSE}, so nothing downloads. The account may have ended,"
     " or the server refuses its login: check it in NZBGet under Settings, News-Servers. Until a"
     " download gets through, mediaman only tries one now and then; it goes on by itself after that."
 )
@@ -45,6 +47,9 @@ TRY_EVERY = timedelta(hours=1)
 TRY_BESIDE = timedelta(days=1)
 #: How long nothing may have been tried before what was set aside is tried again.
 GIVE_BACK_AFTER = timedelta(hours=6)
+
+#: How a search ends whose find the download client could not be sent (search.runner).
+NOT_SENT = "client_busy"
 
 #: The key in engine_meta: since when the account is at fault (None while it is not), and the
 #: grabs that failed with no article fetched since one last was.
@@ -86,7 +91,15 @@ def got_through(conn: sqlite3.Connection, *, now: str) -> None:
             _write(conn, None, [])
         return
     logger.info("NZBGet downloads from its news server again")
+    unsent = conn.execute(
+        "SELECT DISTINCT kind, title_id, season_number, reason FROM engine_search_jobs"
+        " WHERE outcome = ? AND finished_at >= ?",
+        (NOT_SENT, down),
+    ).fetchall()
     _give_back(conn, None, dead, now)
+    for job in unsent:
+        unit = Unit(job["kind"], job["title_id"], job["season_number"])
+        enqueue(conn, unit, job["reason"], now)
 
 
 def try_again(conn: sqlite3.Connection, *, now: str) -> None:
