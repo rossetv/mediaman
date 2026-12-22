@@ -100,7 +100,7 @@
     return (write ? MM.reauth.run(write, words) : Promise.resolve({})).then(function (got) {
       var record = got.indexer || got.client;
       var id = record ? record.id : what.id;
-      var asked = what.what === 'indexer' ? { what: 'indexer', id: id } : what;
+      var asked = what.what === 'indexer' ? { what: 'indexer', id: id } : { what: what.what };
       return MM.api.post(API + '/check', asked).then(function (fresh) {
         return answer(fresh, { id: id, checked: true });
       }, function (err) {

@@ -1,0 +1,351 @@
+// Runs Settings, Downloading's views of an indexer, NZBGet and a library on the real frame of views
+// and the real fetch wrapper against the small fake DOM, and prints every scenario's outcome as one
+// JSON object. Usage: node settings_downloading_views_harness.js
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const SCRIPTS = ['core/api.js', 'settings/views.js'].concat(
+  ['words', 'core', 'fix', 'run', 'home', 'connect', 'indexer', 'nzbget', 'library'].map((n) => 'settings/downloading/' + n + '.js'),
+);
+
+/* Enough of innerHTML for what the views write: tags, attributes and text. */
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+const plain = (text) => text.replace(/&(amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]);
+function parse(doc, into, html) {
+  const open = [into];
+  const re = /<\/([\w-]+)>|<([\w-]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
+  let m;
+  while ((m = re.exec(html))) {
+    if (m[1]) open.pop();
+    else if (m[5]) open[open.length - 1].appendChild(doc.createTextNode(plain(m[5])));
+    else {
+      const node = doc.createElement(m[2]);
+      (m[3].match(/[\w-]+(?:="[^"]*")?/g) || []).forEach((a) => {
+        const [, k, v] = /^([\w-]+)(?:="([^"]*)")?$/.exec(a);
+        node.setAttribute(k, plain(v || ''));
+      });
+      if (node.hasAttribute('hidden')) node.hidden = true;
+      open[open.length - 1].appendChild(node);
+      if (!m[4] && !/^(input|br|img)$/.test(m[2])) open.push(node);
+    }
+  }
+}
+Object.defineProperty(Node.prototype, 'innerHTML', { set(html) { this.textContent = ''; parse(this.ownerDocument, this, String(html)); } });
+/* The save button's spinner, put before its words. */
+Node.prototype.insertAdjacentHTML = function (where, html) {
+  const box = this.ownerDocument.createElement('div');
+  parse(this.ownerDocument, box, html);
+  box.childNodes.slice().reverse().forEach((n) => this.prepend(n));
+};
+/* The fake DOM reads no digit in a tag's name. */
+const matches = Node.prototype.matches;
+Node.prototype.matches = function (sel) { return sel === 'h2' ? this.tagName === 'H2' : matches.call(this, sel); };
+/* A field's value: what was typed, else what its markup gave it. */
+Object.defineProperty(Node.prototype, 'value', {
+  get() {
+    if (this.typed !== undefined) return this.typed;
+    if (this.tagName !== 'SELECT') return this.getAttribute('value') || '';
+    const options = this.querySelectorAll('option');
+    return (options.filter((o) => o.hasAttribute('selected'))[0] || options[0]).getAttribute('value');
+  },
+  set(v) { this.typed = String(v); },
+});
+
+const NOW = '2026-12-22T13:12:00+00:00';
+const INDEXER = {
+  id: 1, name: 'Example', base_url: 'https://example.test', api_path: '/api', categories: [], priority: 30,
+  rss_enabled: true, search_enabled: true, enabled: true, has_key: true, expires_on: '2027-01-03', expires_in: 12,
+  daily_query_limit: 1000, daily_grab_limit: null, used: { searches: 412, downloads: 3 }, state: 'ok',
+  searched_at: '2026-12-22T13:04:00+00:00', read_at: null,
+};
+const CLIENT = {
+  id: 2, url: 'http://nzbget.test:6789', username: 'mediaman', enabled: true, has_password: true, priority_user: 50,
+  priority_auto: 7, state: 'ok', history_days: 30, under_way: 0, can_add_categories: true,
+};
+const LIBRARY = { kind: 'tv', folder: '/media/tv', more: 0, category: 'mm-tv', own: false, dest_dir: '/media/tv/.mediaman-incoming/mm-tv', state: 'ok' };
+
+function problem(code, more) {
+  const about = /^nzbget/.test(code) ? 'nzbget' : /^indexer_/.test(code) ? 'indexer' : 'library';
+  return Object.assign({
+    code, level: 'stop', at: { nzbget: 'get', indexer: 'find', library: 'file' }[about], about,
+    id: about === 'indexer' ? 1 : null, name: about === 'indexer' ? 'Example' : null, kinds: [], worked: false,
+    since: null, until: null, what: null, path: null, days: null, text: 'Server words.',
+  }, more);
+}
+
+function body(more) {
+  return Object.assign({
+    ok: true, mode: 'on', state: 'ready', now: NOW, today: '2026-12-22', email: true, problems: [], indexers: [INDEXER],
+    nzbget: CLIENT, second: null, libraries: [LIBRARY], held: [], run: null, last_run: null, suggest: null,
+  }, more);
+}
+
+/* The pane opened at *view*; `answer(method, url, body)` gives what each later request gets. */
+async function page(view, first, answer = () => undefined) {
+  const doc = makeDocument();
+  doc.body.appendChild(build(doc, ['div', { class: 'setg-pg', 'data-stx': '' },
+    ['div', { class: 'stx__body' },
+      ['section', { class: 'stx-sec', 'data-sec': 'downloading', 'data-title': 'Downloading' }, ['div', { 'data-downloading': '' }]]]]));
+  doc.body.appendChild(build(doc, ['div', { id: 'setg-downloading-bar' }, ['b', { class: 'sb-msg' }], ['span', { class: 'stx-save__note' }],
+    ['button', { 'data-discard': '' }], ['button', { 'data-save': '' }]]));
+  const seen = { requests: [], toasts: [], steps: [], asked: [], confirms: [] };
+  const timers = [];
+  let read = first;
+  let at = view;
+  const ctx = {
+    document: doc, console, URL, URLSearchParams, navigator: {},
+    CustomEvent: class { constructor(type) { this.type = type; } },
+    location: { pathname: '/', search: '', href: 'http://app.test/', origin: 'http://app.test' },
+    addEventListener() {}, removeEventListener() {},
+    setTimeout: (fn) => timers.push(fn), clearTimeout: (id) => { if (id) timers[id - 1] = null; },
+    matchMedia: () => ({ matches: false }), requestAnimationFrame: (fn) => fn(),
+    fetch: (url, opts) => {
+      const sent = opts.body ? JSON.parse(opts.body) : null;
+      seen.requests.push([opts.method, url].concat(sent ? [sent] : []));
+      let got = answer(opts.method, url, sent);
+      if (got === undefined) got = url === '/api/engine/downloading' ? read : url === '/api/engine/path-mappings' ? { mappings: [] } : { ok: true };
+      // Whatever answered with the whole page is what a later read gives.
+      if (got.problems) read = got;
+      const status = got.status || 200;
+      return Promise.resolve({ ok: status < 400, status, redirected: false, json: () => Promise.resolve(got) });
+    },
+  };
+  ctx.window = ctx;
+  doc.dispatchEvent = () => {};
+  ctx.UIFeedback = {
+    error: (m) => seen.toasts.push(m),
+    toast: (m, how) => seen.toasts.push({ message: m, action: how.action }),
+    confirm: (how) => { seen.confirms.push(how.title + ' ' + how.body); return Promise.resolve(true); },
+  };
+  const shown = (to) => (doc.listeners['mm:you-shown'] || []).slice().forEach((fn) => fn({ detail: { group: 'settings', view: to } }));
+  ctx.MM = {
+    reauth: { run: (fn, words) => { seen.asked.push(words && words.title); return fn(); } },
+    you: {
+      go: (to, how) => { seen.steps.push((how && how.replace ? 'replace ' : 'go ') + to); at = to; shown(to); },
+      up: () => { at = at.split('/').slice(0, -1).join('/'); seen.steps.push('up'); shown(at); },
+      shown: () => true,
+      retitle() {},
+    },
+    settings: {},
+  };
+  vm.createContext(ctx);
+  SCRIPTS.forEach((s) => vm.runInContext(fs.readFileSync(path.join(JS, s), 'utf8'), ctx, { filename: s }));
+  const D = ctx.MM.settings.downloading;
+  D.init();
+  shown(view);
+  await settle();
+
+  /* The view on show: the last panel there is. */
+  const top = () => { const all = doc.querySelectorAll('[data-downloading]'); return all[all.length - 1]; };
+  const $ = (s) => top().querySelector(s);
+  const own = () => $('[data-own]');
+  const field = (f) => $('[data-f="' + f + '"]') || {};
+  const bar = () => doc.getElementById('setg-downloading-bar');
+  return {
+    D, doc, seen, $, field, top,
+    title: () => (own() ? own().querySelector('.dlg-now__t').textContent : null),
+    own: () => (own() ? own().textContent : ''),
+    text: () => top().textContent,
+    async type(f, value, how = 'input') { const i = field(f); i.value = value; fire(doc, i, how); await settle(); },
+    async press(sel) { click(doc, $(sel)); await settle(); },
+    async save() { click(doc, bar().querySelector('[data-save]'), { detail: 1 }); await settle(); },
+    async submit(sel) { fire(doc, $(sel), 'submit'); await settle(); },
+    async read(data) { read = data; D.reload(); await settle(); },
+    /* Runs what waits on a timer, once. */
+    async tick() { timers.splice(0, timers.length, ...timers.map(() => null)).forEach((fn) => fn && fn()); await settle(); },
+    bar: () => bar().textContent,
+    focused: () => doc.activeElement.getAttribute('data-f') || doc.activeElement.getAttribute('data-you-go') || doc.activeElement.textContent,
+    writes: () => seen.requests.filter((r) => r[0] !== 'GET'),
+  };
+}
+
+const INDEXER_PAGE = 'settings/downloading/indexer-1';
+const ADD = 'settings/downloading/indexer-new';
+const NZBGET = 'settings/downloading/nzbget';
+const TV = 'settings/downloading/library-tv';
+
+const scenarios = {
+  async limit() {
+    const p = await page(INDEXER_PAGE, body(), (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
+    const shownKey = { value: p.field('key').value, saved: !!p.$('.inp-secret.is-saved') };
+    const lit = p.$('[data-seg="priority"] [aria-checked="true"]').getAttribute('data-v');
+    await p.type('lq', '500');
+    const unsaved = p.bar();
+    await p.save();
+    return { shownKey, lit, unsaved, writes: p.writes(), asked: p.seen.asked };
+  },
+
+  async dirty() {
+    const p = await page(INDEXER_PAGE, body());
+    const clean = p.D.loses('settings/general');
+    await p.type('name', 'Renamed');
+    const loses = p.D.loses('settings/general');
+    await p.read(body({ indexers: [Object.assign({}, INDEXER, { used: { searches: 413, downloads: 3 } })] }));
+    return { clean, loses, kept: p.field('name').value };
+  },
+
+  async refusedSave() {
+    const p = await page(INDEXER_PAGE, body(), (method) => (method === 'PUT'
+      ? { status: 422, detail: [{ loc: ['body', 'base_url'], msg: 'Value error, must not hold a user name or password' }] } : undefined));
+    await p.type('url', 'https://u:pw@example.test');
+    await p.save();
+    return { bar: p.bar(), value: p.field('url').value, invalid: p.field('url').getAttribute('aria-invalid'), focused: p.focused(), text: p.text() };
+  },
+
+  async wrongFields() {
+    const p = await page(INDEXER_PAGE, body());
+    await p.type('lg', 'many');
+    await p.type('cats', 'films');
+    await p.save();
+    return { writes: p.writes(), focused: p.focused(), text: p.text() };
+  },
+
+  async clearDate() {
+    const p = await page(INDEXER_PAGE, body(), (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
+    await p.press('[data-act="clear-date"]');
+    const value = p.field('exp').value;
+    await p.save();
+    return { value, sent: p.writes()[0] };
+  },
+
+  async renew() {
+    const due = body({ problems: [problem('indexer_expiring', { level: 'warn', days: 12 })] });
+    const p = await page(INDEXER_PAGE, due, (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
+    const title = p.title();
+    await p.type('name', 'Renamed');
+    await p.press('[data-act="renew:1"]');
+    const after = { date: p.field('exp').value, name: p.field('name').value };
+    p.seen.toasts[0].action.onClick();
+    await settle();
+    await p.save();
+    return { title, after, undone: p.field('exp').value, writes: p.writes() };
+  },
+
+  async add() {
+    const added = body({ indexers: [INDEXER, Object.assign({}, INDEXER, { id: 4, name: 'Example 2' })] });
+    const p = await page(ADD, body(), (method, url) => {
+      if (method === 'POST' && url === '/api/engine/indexers') return { ok: true, indexer: { id: 4 }, status: 201 };
+      return /\/check$/.test(url) ? added : undefined;
+    });
+    await p.type('url', 'https://example.test/nab/api?apikey=abc123');
+    const parts = ['url', 'key', 'path'].map((f) => p.field(f).value);
+    await p.submit('[data-add]');
+    await p.tick();
+    return { parts, post: p.writes()[0], steps: p.seen.steps, focused: p.focused() };
+  },
+
+  async addRefused() {
+    const added = body({ indexers: [INDEXER, Object.assign({}, INDEXER, { id: 4, name: 'Lantern' })], problems: [problem('indexer_key', { id: 4, name: 'Lantern' })] });
+    const p = await page(ADD, body(), (method, url) => {
+      if (method === 'POST' && url === '/api/engine/indexers') return { ok: true, indexer: { id: 4 }, status: 201 };
+      return /\/check$/.test(url) ? added : undefined;
+    });
+    await p.submit('[data-add]');
+    const empty = { writes: p.writes().length, focused: p.focused() };
+    await p.type('url', 'https://lantern.test');
+    await p.type('key', 'wrong');
+    await p.submit('[data-add]');
+    // The view that was stepped from is taken out once it has slid away.
+    await p.tick();
+    return { empty, steps: p.seen.steps, title: p.title(), fix: !!p.$('.dlg-fix .inp') };
+  },
+
+  async remove() {
+    const p = await page(INDEXER_PAGE, body(), (method) => (method === 'DELETE' ? { ok: true } : undefined));
+    await p.press('[data-act="remove"]');
+    return { confirm: p.seen.confirms[0], writes: p.writes(), steps: p.seen.steps };
+  },
+
+  async connect() {
+    const run = async (problems) => {
+      const p = await page(NZBGET, body({ nzbget: null }), (method, url) => {
+        if (method === 'POST' && url === '/api/engine/clients') return { ok: true, client: { id: 2 }, status: 201 };
+        return /\/check$/.test(url) ? body({ problems }) : undefined;
+      });
+      await p.type('url', 'nzbget.test:6789');
+      await p.type('user', 'mediaman');
+      await p.type('key', 'pw');
+      await p.submit('[data-connect]');
+      return { p, post: p.writes()[0], steps: p.seen.steps };
+    };
+    const good = await run([]);
+    const bad = await run([problem('nzbget_login', { what: 'wrong' })]);
+    return { post: good.post, good: good.steps, bad: bad.steps, title: bad.p.title(), fix: !!bad.p.$('.dlg-fix .inp') };
+  },
+
+  async settings() {
+    const p = await page(NZBGET, body(), (method, url) => {
+      if (method === 'PUT') return { ok: true, client: {} };
+      return /\/check$/.test(url) ? body() : undefined;
+    });
+    const other = p.field('rest').value;
+    await p.type('first', '100', 'change');
+    await p.save();
+    const order = p.writes();
+    await p.type('key', 'new-pw');
+    await p.save();
+    return { other, order, password: p.writes().slice(order.length), left: p.field('key').value, asked: p.seen.asked };
+  },
+
+  async second() {
+    const data = body({ nzbget: Object.assign({}, CLIENT, { under_way: 2 }), second: { id: 3, url: 'http://old.test:6789' } });
+    const p = await page(NZBGET, data, (method) => (method === 'DELETE' ? { ok: true } : undefined));
+    await p.press('[data-act="spare-use"]');
+    const swap = { said: p.$('[data-second] [data-why]').textContent, writes: p.writes().length };
+    await p.press('[data-act="remove"]');
+    return { swap, confirm: p.seen.confirms[0], writes: p.writes(), steps: p.seen.steps };
+  },
+
+  async missing() {
+    const gone = body({
+      problems: [problem('category_missing', { kinds: ['tv'] })],
+      libraries: [Object.assign({}, LIBRARY, { state: 'category_missing' })],
+    });
+    const p = await page(TV, gone, (method, url) => (/\/categories$/.test(url)
+      ? { ok: false, error: 'nzbget_busy', message: 'NZBGet is downloading. Add it when that is done, or by hand.', status: 409 } : undefined));
+    const before = p.own();
+    const title = p.title();
+    await p.press('[data-act="cats:tv"]');
+    return { before, title, after: p.own(), sent: p.writes(), rows: p.text() };
+  },
+
+  async category() {
+    const p = await page(TV, body(), (method, url) => {
+      if (method === 'PUT') return { ok: true, client: {} };
+      return /\/check$/.test(url) ? body() : undefined;
+    });
+    await p.type('cat', 'mm-tv');
+    await p.save();
+    const same = p.writes().length;
+    await p.type('cat', '');
+    await p.save();
+    return { same, writes: p.writes() };
+  },
+
+  async unfiled() {
+    const films = Object.assign({}, LIBRARY, { kind: 'movie', folder: null, category: 'mm-movies', dest_dir: null, state: 'no_folder' });
+    const anime = Object.assign({}, films, { kind: 'anime', state: 'with_tv' });
+    const out = {};
+    for (const kind of ['movie', 'anime']) {
+      const p = await page('settings/downloading/library-' + kind, body({ libraries: [films, anime] }));
+      out[kind] = { own: p.own(), category: !!p.$('[data-f="cat"]') };
+    }
+    return out;
+  },
+
+  async gone() {
+    const p = await page('settings/downloading/indexer-9', body());
+    await p.tick();
+    return p.seen.steps;
+  },
+};
+
+(async () => {
+  const out = {};
+  for (const [name, run] of Object.entries(scenarios)) out[name] = await run();
+  process.stdout.write(JSON.stringify(out));
+})().catch((e) => { process.stderr.write(String(e && e.stack)); process.exit(1); });
