@@ -38,7 +38,8 @@ class Rooms:
 
     An upgrade nobody asked for keeps out of the way (*upgrade*): what it leaves free on a disk
     is given by *kept*, None where nothing may be written, and what waits in the client's queue
-    or for its room to be made counts as taken, wherever the client may put it.
+    or for its room to be made counts as taken, wherever the client may put it. For what is
+    wanted, such an upgrade counts only once it has begun: until then it makes way.
     """
 
     def __init__(
@@ -53,6 +54,8 @@ class Rooms:
         # Free space first: what is written after it is read is then not counted twice.
         self._free = _free_reads.read_all(dict.fromkeys(self._disks.values()), unwritten.free_on)
         self._to_write: Counter[str] = Counter()
+        #: Each upgrade not begun, by its ref: what it will write, by disk.
+        self.idle: dict[str, Counter[str]] = {}
         self._engine: Engine | None
         try:
             self._engine = current.engine()
@@ -67,9 +70,16 @@ class Rooms:
         counts at its full size on the disk of its library."""
         by_root = reads.landing_by_disk(self._conn)
         uses = self._engine.still_to_write() if self._engine and by_root else {}
+        upgrades = {ref for _, ref in reads.unasked_upgrades(self._conn)} if by_root else set()
         for root, landings in by_root.items():
             for landing in landings:
                 found = uses.get(landing.ref)
+                if landing.ref in upgrades and found and all(use.waits for use in found):
+                    idle = self.idle[landing.ref] = Counter()
+                    for use in found:
+                        idle[self._disk(use.folder if use.passing else root)] += use.left
+                    if not self._upgrade:
+                        continue
                 if found is None or any(u.guessed and not (u.left or u.passing) for u in found):
                     self._to_write[self._disk(root)] += landing.bytes
                 for use in found or ():
@@ -107,14 +117,25 @@ class Rooms:
         # What the client tells nothing of does not hold back what is wanted.
         return tuple(way for way in ways or (Way(root),) if not way.unsure)
 
-    def _left(self, way: Way) -> int:
-        disk = self._disk(way.folder)
+    def withdraw(self, ref: str) -> bool:
+        """Whether the upgrade *ref*, not begun, no longer has its room beside what is wanted: it
+        is then no longer counted. A disk that does not answer says nothing of it."""
+        idle = self.idle[ref]
+        if all((self._spare(disk) or 0) >= 0 for disk in idle):
+            return False
+        self._to_write.subtract(idle)
+        return True
+
+    def _spare(self, disk: str) -> int | None:
+        """What is left on the disk; None where it does not answer."""
         if disk not in self._free:
             self._free[disk] = _free_reads.read(disk, unwritten.free_on)
         free, kept = self._free[disk], self._kept(disk)
-        if free is None or kept is None:
-            return 0
-        return (free - self._to_write[disk] - kept - way.margin) // way.times
+        return None if free is None or kept is None else free - self._to_write[disk] - kept
+
+    def _left(self, way: Way) -> int:
+        spare = self._spare(self._disk(way.folder))
+        return 0 if spare is None else (spare - way.margin) // way.times
 
     def fits_apart(self, ways: tuple[Way, ...], size: int) -> bool:
         """Whether the disks no library is on have room for a release of *size*."""

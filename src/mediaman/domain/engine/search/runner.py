@@ -348,7 +348,7 @@ class SearchRunner:
             now=now,
         )
         # What only want of room kept out is kept for longer: room is made for it.
-        short = [] if ranked else _short_of_room(verdicts, ctx, now)
+        short = [] if ranked else _short_of_room(verdicts, ctx, aired, now)
         self._record(
             conn,
             job["id"],
@@ -1054,16 +1054,19 @@ def _none_taken(verdicts: Iterable[Verdict]) -> str:
 
 
 def _short_of_room(
-    verdicts: Iterable[Verdict], ctx: TitleContext, now: datetime
+    verdicts: Iterable[Verdict], ctx: TitleContext, aired: frozenset[int], now: datetime
 ) -> list[Candidate]:
-    """What the search would take of what is missing, were there room: what takes the place of a
+    """What the search would take of what is out and missing, were there room: what takes the place of a
     file only where nothing else brings it."""
     found = [
         v.candidate
         for v in verdicts
         if v.rejections
         and all(r.reason is Reason.NO_SPACE for r in v.rejections)
-        and any(s not in ctx.standings for s in _slots(v.candidate, ctx))
+        and any(
+            s not in ctx.standings and (ctx.unit.kind == "movie" or s in aired)
+            for s in _slots(v.candidate, ctx)
+        )
     ]
     fills = [c for c in found if ctx.standings.keys().isdisjoint(_slots(c, ctx))]
     return best_set(rank(fills or found, ctx, now=now), ctx)

@@ -195,6 +195,30 @@ def test_an_upgrade_takes_neither_the_queues_room_nor_what_was_made_for_a_wanted
     _take(world, film)
 
 
+@pytest.mark.parametrize(("free_gb", "after"), [(59, "cancelled"), (60, "queued")])
+def test_a_wanted_download_takes_the_room_of_an_upgrade_not_begun_before_it_is_sent(
+    world, monkeypatch, free_gb, after
+):
+    upgrade, wanted = _film(world, 1, 30), _episode(world, 1, 30, on_disk=False)
+    store.add_movie_file(world.conn, upgrade[0].unit.title_id, "old.mkv", ISO)
+    world.free["/media/movies"] = (KEEP_GB + free_gb) * GB
+    ref = _take(world, upgrade)
+    assert world.grab_row(ref)["state"] == "queued"
+    waits = (DiskUse("/media/movies", 30 * GB, waits=True),)
+    monkeypatch.setattr(world.engine, "still_to_write", lambda: {ref: waits})
+    seen = []
+    add = world.client.add_nzb
+
+    def add_nzb(*args):
+        seen.append(world.grab_row(ref)["state"])
+        return add(*args)
+
+    monkeypatch.setattr(world.client, "add_nzb", add_nzb)
+    _take(world, wanted)
+
+    assert seen == [after]
+
+
 def test_an_admin_can_be_told_which_libraries_upgrades_wait_for_room(world):
     world.free["/media/movies"] = KEEP_GB * GB
     assert allowance.upgrades_waiting(world.conn) == []

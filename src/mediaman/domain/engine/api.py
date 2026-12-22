@@ -603,6 +603,11 @@ class Engine(Protocol):
         0 where the disk does not answer."""
         ...
 
+    def make_way(self) -> None:
+        """Take back the better copies nobody asked for that have not begun to download and whose
+        room something wanted needs."""
+        ...
+
     def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
         """The releases found for what is wanted that wait to be fetched for want of room
         alone, each with what must be free on each library disk before it is."""

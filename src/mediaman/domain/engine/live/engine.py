@@ -249,6 +249,9 @@ class LiveEngine:
     def temp_room(self) -> int | None:
         return unwritten.temp_room(self._folders(), self._jobs())
 
+    def make_way(self) -> None:
+        allowance.make_way(self._conn(), self._clock())
+
     def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
         return wishes.claims(self._conn(), self._clock())
 

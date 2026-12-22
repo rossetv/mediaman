@@ -481,6 +481,9 @@ class FakeEngine:
     def temp_room(self) -> int | None:
         return None
 
+    def make_way(self) -> None:
+        return None
+
     def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
         return ()
 

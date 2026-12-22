@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.state import TRIED_ANOTHER
+from mediaman.domain.engine.state import TRIED_ANOTHER, cancel_grab
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
@@ -32,6 +32,8 @@ _WAITING = "upgrades_waiting"
 #: were fetched a dozen times over.
 FAILED_COPIES = 3
 TRY_AGAIN_AFTER = timedelta(days=3)
+#: Why a better copy was taken back.
+MADE_WAY = "its room was needed for something wanted"
 
 
 def held_back(
@@ -148,6 +150,19 @@ def _rooms(conn: sqlite3.Connection) -> Rooms:
         return keep if disk is None or disk.trusted else None
 
     return Rooms(conn, kept=kept, upgrade=True)
+
+
+def make_way(conn: sqlite3.Connection, now: datetime) -> None:
+    """Take back the upgrades nobody asked for that have not begun and whose room is now wanted
+    for something else, so that none starts into it; the sweep looks for them again."""
+    from mediaman.domain.engine.live.reads import unasked_upgrades
+
+    upgrades = unasked_upgrades(conn)
+    rooms = _rooms(conn) if upgrades else None
+    for grab_id, ref in upgrades:
+        if rooms and ref in rooms.idle and rooms.withdraw(ref):
+            # The watcher takes the job of a cancelled one out of the client.
+            cancel_grab(conn, grab_id, now.isoformat(), error=MADE_WAY)
 
 
 def note_waiting(conn: sqlite3.Connection) -> None:

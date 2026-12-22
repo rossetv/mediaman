@@ -277,6 +277,8 @@ class Grabber:
                 )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
+        if not limited:
+            allowance.make_way(conn, self._clock())
 
         try:
             fetched = fetch_first(candidate, self._indexers, self._status, self._pacer)

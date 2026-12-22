@@ -23,6 +23,7 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_FROM,
     _MOVIES_WHERE,
 )
+from mediaman.domain.engine.search.context import aired_ids
 from mediaman.domain.engine.search.space import Rooms, has_room, needed
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
@@ -33,7 +34,8 @@ KEPT = timedelta(days=1)
 _WAITING = (
     "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed FROM engine_search_jobs j"
     " JOIN engine_release_candidates c ON c.search_job_id = j.id"
-    " WHERE j.outcome = ? AND c.rank IS NOT NULL AND c.expires_at > ?"
+    # Nothing goes for a better copy nobody asked for.
+    " WHERE j.outcome = ? AND j.reason != 'cutoff' AND c.rank IS NOT NULL AND c.expires_at > ?"
     " AND NOT EXISTS (SELECT 1 FROM engine_search_jobs l WHERE l.kind = j.kind"
     "  AND l.title_id = j.title_id AND l.started_at IS NOT NULL AND l.id > j.id"
     # A search of the whole show and one of a season may have found the same release.
@@ -62,7 +64,7 @@ def waiting(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
     """Every release that waits for room, the longest waiting first."""
     found = []
     for row in conn.execute(_WAITING, (search_state.NO_SPACE, now.isoformat())).fetchall():
-        title = _missing(conn, row)
+        title = _missing(conn, row, now)
         if title is None or not row["size"]:
             continue
         kind: Kind = row["kind"]
@@ -83,9 +85,9 @@ def waiting(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
     return found
 
 
-def _missing(conn: sqlite3.Connection, row: sqlite3.Row) -> sqlite3.Row | None:
-    """The title of the release a search kept as *row*, while it would bring something wanted and
-    missing and nothing of it is on its way already."""
+def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlite3.Row | None:
+    """The title of the release a search kept as *row*, while it would bring something wanted that
+    is out and missing, and nothing of it is on its way already."""
     if row["kind"] == "movie":
         film: sqlite3.Row | None = conn.execute(
             "SELECT m.tmdb_id, m.title, m.path, r.path AS root, 'movie' AS library"
@@ -97,16 +99,17 @@ def _missing(conn: sqlite3.Connection, row: sqlite3.Row) -> sqlite3.Row | None:
         ).fetchone()
         return film
     held = json.loads(row["parsed"] or "{}").get("episode_ids") or []
-    marks = ", ".join("?" for _ in held)
+    out = aired_ids(conn, Unit("tv", row["title_id"]), now).intersection(held)
+    marks, out_marks = (", ".join("?" for _ in ids) for ids in (held, out))
     show: sqlite3.Row | None = conn.execute(
         "SELECT s.tmdb_id, s.title, s.path, r.path AS root,"
         " CASE s.series_type WHEN 'anime' THEN 'anime' ELSE 'tv' END AS library"
         + _EPISODES_FROM
         + " JOIN engine_root_folders r ON r.id = s.root_folder_id"
         + _EPISODES_WHERE
-        + f" AND e.id IN ({marks}) AND e.file_id IS NULL"
+        + f" AND e.id IN ({out_marks}) AND e.file_id IS NULL"
         + f" AND {_NOT_COMING} i.episode_id IN ({marks})) LIMIT 1",
-        (*held, *held),
+        (*out, *held),
     ).fetchone()
     return show
 
