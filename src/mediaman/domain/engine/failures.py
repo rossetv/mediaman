@@ -92,11 +92,7 @@ def release_failed(
     logger.info("the download of %s failed and was blocklisted: %s", grab["release_title"], reason)
     if gave_up:
         _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
-    for kind, title_id, season in state.grab_units(conn, grab_id):
-        if _given_up(conn, kind, title_id, season):
-            continue  # searched weekly only, by the planner
-        unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
-        _next(conn, unit, now, next_release)
+    grab_next(conn, grab_id, now=now, next_release=next_release)
     try:
         state.mark_retrying(conn, grab_id)
     except sqlite3.Error:
@@ -105,6 +101,18 @@ def release_failed(
             "flagging the failed download of %s as retrying failed", grab["release_title"]
         )
     return gave_up
+
+
+def grab_next(
+    conn: sqlite3.Connection, grab_id: int, *, now: str, next_release: NextRelease | None
+) -> None:
+    """Have the next release grabbed for each season, or the movie, of a failed grab that has
+    not given up."""
+    for kind, title_id, season in state.grab_units(conn, grab_id):
+        if _given_up(conn, kind, title_id, season):
+            continue  # searched weekly only, by the planner
+        unit = Unit(kind, title_id, None if kind == "movie" else season)  # type: ignore[arg-type]
+        _next(conn, unit, now, next_release)
 
 
 def hold(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bool:

@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import restart, state
 from mediaman.domain.engine.api import (
     EngineUnavailable,
     Evicted,
@@ -429,6 +429,16 @@ def test_a_grab_the_client_could_not_take_waits_and_is_sent_again(world):
     assert world.grab_row(ref)["state"] == "queued"
     assert [a[4] for a in world.client.adds] == [ref, ref]
     assert world.status.get(world.indexer_ids[0]).grab_count == 1
+
+
+def test_a_grab_that_waits_says_the_client_never_took_it_so_a_restart_can_tell(world):
+    ctx = world.tv()
+    world.client.lookup_fails = True
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
+    row = world.grab_row(ref)
+    assert (row["state"], row["last_error"]) == ("sending", restart.UNSENT)
 
 
 def test_the_hook_is_called_once_the_client_took_the_grab_and_not_when_it_did_not(world):

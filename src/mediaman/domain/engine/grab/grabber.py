@@ -35,7 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import NamedTuple, Protocol
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import restart, state
 from mediaman.domain.engine.api import (
     EngineError,
     EngineUnavailable,
@@ -460,9 +460,16 @@ class Grabber:
 
     def _wait(self, conn: sqlite3.Connection, w: _Waiting) -> None:
         with self._lock:
-            full = w.grab_id not in self._waiting and len(self._waiting) >= WAITING_CAP
+            new = w.grab_id not in self._waiting
+            full = new and len(self._waiting) >= WAITING_CAP
             if not full:
                 self._waiting[w.grab_id] = w
+        if new and not full:
+            try:
+                restart.note_unsent(conn, w.grab_id, now=self._now())
+            except Exception:
+                # It still waits and is sent; only a restart would not know it never went.
+                logger.exception("%s waits, and that could not be noted", w.name)
         if full:
             self._fail(
                 conn, w.grab_id, "too many grabs wait for the download client", our_fault=True

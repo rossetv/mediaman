@@ -8,9 +8,10 @@ The download side is settled by the watcher as it reads the client, with the cal
 
 * a grab the old process left in ``sending`` is adopted when the client has its job, by its
   tracking id; when the client keeps lacking it, it is imported from its folder if that is
-  on disk, ``lost_send`` fails it as ours when the client could not have dropped it (its
-  history reaches back past the send), and otherwise it is held; it is never sent again
-  (its NZB went with the old process);
+  on disk, ``lost_send`` fails it as ours when the client never took it (``UNSENT``) or could
+  not have dropped it (its history reaches back past the send), so that it is searched for
+  again, and otherwise it is held; it is never sent again (its NZB went with the old
+  process);
 * a finished job is imported, and a failed one goes through engine.failures, as at any time;
 * a job the client reports as deleted by hand cancels its grab
   (engine.failures.job_deleted); one it merely lacks is held, as it may have left the
@@ -41,6 +42,8 @@ from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
 logger = logging.getLogger(__name__)
 
 LOST_SEND = "the engine stopped before the download client took it"
+#: What a grab still in ``sending`` says while the download client has not taken its NZB.
+UNSENT = "the download client has not taken it yet"
 #: How long after its cancel a grab's job is still looked for in the client.
 STRAY_DAYS = 30
 
@@ -67,6 +70,17 @@ def mark_switched_on(conn: sqlite3.Connection, *, now: str) -> None:
     with write_transaction(conn):
         conn.execute(
             "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, ?)", (SWITCHED_ON_KEY, now)
+        )
+
+
+def note_unsent(conn: sqlite3.Connection, grab_id: int, *, now: str) -> None:
+    """Note on the grab that the client never took its NZB, which lives in memory only: after a
+    restart there is then nothing to look for in the client."""
+    with state.own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs SET last_error = ?, updated_at = ?"
+            " WHERE id = ? AND state = 'sending'",
+            (UNSENT, now, grab_id),
         )
 
 
