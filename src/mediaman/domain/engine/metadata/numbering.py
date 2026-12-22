@@ -550,9 +550,13 @@ def _plan_frozen(
         elif _place(ep) in unfetched:
             # It may be a stored episode under another title: only its TVDB id would say.
             unmatched.append(ep)
-        elif _follows(
-            ep, proven, [m for m in matched if not any(r["id"] in shown for r in m[1])]
-        ) and (ep.tmdb_episode_id or ep.tvdb_episode_id):
+        elif (
+            not (by_year and ep.season_number > 0)
+            and _follows(
+                ep, proven, [m for m in matched if not any(r["id"] in shown for r in m[1])]
+            )
+            and (ep.tmdb_episode_id or ep.tvdb_episode_id)
+        ):
             item: dict[str, Any] = {
                 **_ids_and_number(ep),
                 "title": ep.title,
@@ -623,14 +627,13 @@ def _is_shown(row: Any) -> bool:
 
 
 def _is_stored_by_year(rows: Sequence[Any], tmdb: SeriesInfo) -> bool:
-    """Whether every regular season stored is a year and TMDB's are not."""
-    stored = {r["season_number"] for r in rows} - {0}
+    """Whether every regular season stored is a year and TMDB's are not. An episode a person keeps
+    under TMDB's number does not count."""
+    others = [r for r in rows if 0 < r["season_number"] < _FIRST_YEAR]
+    if not any(r["season_number"] >= _FIRST_YEAR for r in rows):
+        return False
     listed = _seasons_of(_episodes(tmdb.seasons, regular=True))
-    return (
-        bool(stored and listed)
-        and min(stored) >= _FIRST_YEAR
-        and not all(n >= _FIRST_YEAR for n in listed)
-    )
+    return all(r["numbering_settled"] for r in others) and any(n < _FIRST_YEAR for n in listed)
 
 
 def _is_loose(row: Any) -> bool:
@@ -647,8 +650,8 @@ def _is_loose(row: Any) -> bool:
 def _stored_before(rows: Sequence[Any]) -> list[Any]:
     """The regular episodes stored before the engine had the show: a refresh gives a verdict on
     each it adds, and those have none."""
-    rows = [r for r in rows if not _is_shown(r)]
-    return [r for r in rows if r["season_number"] and r["source_disputed"] is None] or rows
+    rows = [r for r in rows if r["season_number"] >= _FIRST_YEAR and not _is_shown(r)]
+    return [r for r in rows if r["source_disputed"] is None] or rows
 
 
 def _night(ep: EpisodeInfo) -> str:

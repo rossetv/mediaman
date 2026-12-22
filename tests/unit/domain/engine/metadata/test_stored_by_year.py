@@ -252,22 +252,90 @@ def test_a_night_with_a_file_or_that_a_person_settled_keeps_its_number(show):
     assert [rows[r["id"]]["episode_number"] for r in (filed, settled)] == [9, 10]
 
 
-@pytest.mark.parametrize("policy", ["all", "future"])
-def test_nights_a_refresh_before_could_only_show_get_their_place(conn, policy):
-    """It put them up for review under TMDB's number, in a season the show does not have."""
-    show = _Show(conn, monitor_new=policy)
-    show.adopt(8)
-    for number, (night, title) in list(enumerate(show.ours, 1))[8:14]:
+def _show_only(show, numbers) -> dict[int, int]:
+    """Put nights up for review as a refresh does that cannot place them: under TMDB's number, in
+    a season the show does not have. Returns the row of each."""
+    for number in numbers:
+        night, title = show.ours[number - 1]
         store.show_unplaced(
-            conn, show.id, 12, number, NOW, title=title, air_date_utc=str(night),
+            show.conn, show.id, 12, number, NOW, title=title, air_date_utc=str(night),
             tmdb_episode_id=show._id(night, title),
         )  # fmt: skip
+    rows = store.list_episodes(show.conn, show.id)
+    return {r["episode_number"]: r["id"] for r in rows if r["season_number"] == 12}
+
+
+def _seasons(show) -> list[int]:
+    rows = show.conn.execute("SELECT season_number FROM engine_seasons ORDER BY 1").fetchall()
+    return [n for (n,) in rows]
+
+
+def test_nights_a_refresh_before_could_only_show_get_their_place(show):
+    show.adopt(8)
+    _show_only(show, range(9, 15))
     show.refresh()
     assert show.rows() == show.expected()
-    seasons = conn.execute("SELECT season_number FROM engine_seasons ORDER BY 1").fetchall()
-    assert [n for (n,) in seasons] == [2026, 2027]
-    wanted = {r["aired_on"] for r in store.list_episodes(conn, show.id)[8:] if r["monitored"]}
-    assert wanted == {str(n) for n in NIGHTS[8:] if policy == "all" or n >= date(2026, 12, 23)}
+    assert _seasons(show) == [2026, 2027]
+    assert all(r["monitored"] for r in store.list_episodes(show.conn, show.id))
+
+
+def test_nights_only_shown_that_a_show_of_new_ones_alone_did_not_ask_for_stay_in_review(conn):
+    show = _Show(conn, monitor_new="future")
+    show.adopt(8)
+    _show_only(show, range(9, 20))
+    for _ in range(2):
+        show.refresh()
+        listed = {r["aired_on"] for r in store.episodes_for_review(conn, show.id)}
+        # The nights before the day of the refresh.
+        assert listed == {str(night) for night in NIGHTS[8:19] if night < date(2026, 12, 23)}
+        assert {of: row[:2] for of, row in show.rows().items()} == {
+            of: row[:2] for of, row in show.expected().items()
+        }
+
+
+@pytest.mark.parametrize("whole", [False, True], ids=["one night", "the season"])
+def test_what_a_person_stopped_wanting_stays_so_when_it_gets_its_place(show, whole):
+    show.adopt(8)
+    ids = _show_only(show, range(9, 13))
+    if whole:
+        show.conn.execute(
+            "UPDATE engine_seasons SET monitored = 0 WHERE series_id = ? AND season_number = 12",
+            (show.id,),
+        )
+        show.conn.commit()
+    else:
+        store.set_episodes_monitored(show.conn, [ids[9]], False)
+    for _ in range(2):
+        show.refresh()
+        assert show.rows() == show.expected()
+        off = {r["id"] for r in store.list_episodes(show.conn, show.id) if not r["monitored"]}
+        assert off == (set(ids.values()) if whole else {ids[9]})
+
+
+@pytest.mark.parametrize("kept", [9, 12])
+def test_a_night_a_person_keeps_where_it_was_shown_holds_no_other_back(show, kept):
+    show.adopt(8)
+    ids = _show_only(show, range(9, 13))
+    store.accept_source_numbering(show.conn, ids[kept])
+    for _ in range(2):
+        show.refresh()
+        rows = show.rows()
+        assert rows.pop(show.ours[kept - 1]) == (12, kept, False)
+        expected = show.expected()
+        del expected[show.ours[kept - 1]]
+        assert rows == expected
+
+
+def test_a_number_a_person_settles_while_a_refresh_reads_is_not_moved(show):
+    show.adopt(8)
+    ids = _show_only(show, range(9, 13))
+    plan = show.plan()
+    store.accept_source_numbering(show.conn, ids[9])
+    store.refresh_episodes(show.conn, show.id, plan.episodes, NOW)
+    row = store.get_episode(show.conn, ids[9])
+    assert (row["season_number"], row["episode_number"], row["numbering_settled"]) == (12, 9, 1)
+    places = [row[:2] for row in show.rows().values()]
+    assert len(places) == len(set(places))
 
 
 def _refresh_from_the_sources(show) -> None:

@@ -1039,7 +1039,7 @@ def refresh_episodes(
         renumbers = not any(
             ep.get("renumbers")
             and _place(row) != (ep["season_number"], ep["episode_number"])
-            and (row["file_id"] is not None or row["id"] in held)
+            and (row["file_id"] is not None or row["id"] in held or row["numbering_settled"])
             for row, ep in pairs
         )
         gone = {blank["id"] for blank, _ in replaced}
@@ -1057,7 +1057,18 @@ def refresh_episodes(
             ahead = policy == "future" and (ep.get("air_date_utc") or "") > now
             return (policy == "all" or ahead) and season != 0 and season not in evicted
 
-        for row, ep in pairs:
+        switched_off = {
+            r["season_number"]
+            for r in conn.execute(
+                "SELECT season_number FROM engine_seasons WHERE series_id = ? AND monitored = 0",
+                (series_id,),
+            )
+        }
+        for row, item in pairs:
+            ep = item
+            if ep.get("renumbers") and not renumbers:
+                season, number = _place(row)
+                ep = {**ep, "season_number": season, "episode_number": number, "disputed": None}
             season, number = ep["season_number"], ep["episode_number"]
             moved = _place(row) != (season, number)
             sets: dict[str, Any] = _given(ep, _INFO_FIELDS)
@@ -1097,10 +1108,23 @@ def refresh_episodes(
                 disputed = sets["source_disputed"] = bool(verdict)
             if not (frozen or row["file_id"] is None or kept or disputed):
                 unnumbered.append((row, ep))
-            # One that was only shown for want of a place has one now.
-            placed = bool(renumbers and ep.get("renumbers") and row["review_reason"] == NOT_PLACED)
-            if placed:
-                sets["monitored"] = int(is_wanted(ep, season))
+            if (
+                renumbered
+                and ep.get("renumbers")
+                and row["season_number"] != season
+                and (row["season_number"] in switched_off or season in evicted)
+            ):
+                # What a person wants of the season it was in, they want of it here.
+                sets["monitored"] = 0
+            wanted = bool(sets.get("monitored", row["monitored"]))
+            # One that was only shown for want of a place has one now. It stays in review where it
+            # is on, though the show asks for none that aired before.
+            placed = bool(
+                renumbers
+                and ep.get("renumbers")
+                and row["review_reason"] == NOT_PLACED
+                and (is_wanted(ep, season) or not wanted)
+            )
             if not (disputed or kept) or settled:
                 if row["review_set_by_refresh"] or placed:
                     sets |= {"numbering_review": 0, "review_set_by_refresh": 0}
