@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import requests
 
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
@@ -18,6 +20,7 @@ from mediaman.domain.engine.live.config import (
     build_slots,
     media_roots,
 )
+from mediaman.platform.http.client import _core
 
 KEY = "k" * 64
 NOW = "2026-01-01T12:00:00+00:00"
@@ -215,3 +218,24 @@ def test_media_roots_join_root_folders_and_library_folders(conn):
     assert "/media/movies" in roots
     assert "/media/tv" in roots
     assert "relative" not in roots
+
+
+def test_an_inside_indexer_saved_before_it_was_noted_can_still_serve_its_nzb(conn, monkeypatch):
+    idx = _indexer(conn)
+    conn.execute(
+        "UPDATE engine_indexers SET base_url = 'http://10.0.0.5:9117', inside_address = NULL"
+    )
+    conn.commit()
+
+    def dispatch(caller, method, url, **kwargs):
+        answer = requests.Response()
+        answer.status_code = 200
+        answer.raw = io.BytesIO(b"<nzb></nzb>")
+        return answer
+
+    monkeypatch.setattr(_core, "_dispatch", dispatch)
+
+    client = build_slots(conn, KEY)[idx].client
+
+    assert client.fetch_nzb("http://10.0.0.5:9117/a.nzb") == b"<nzb></nzb>"
+    assert cs.get_indexer(conn, KEY, idx)["inside_address"] == 1

@@ -109,12 +109,16 @@ def build_slots(
         row = config_store.get_indexer(conn, secret_key, listed["id"], with_secret=True)
         if row is None or not row.get("api_key"):
             continue
+        inside = row["inside_address"]
+        if inside is None:
+            inside = config_store.settle_inside_address(conn, row["id"], row["base_url"])
         config = NewznabConfig(
             base_url=row["base_url"],
             api_key=row["api_key"],
             name=row["name"],
             id=row["id"],
             api_path=row["api_path"],
+            inside_address=bool(inside),
         )
         built[row["id"]] = IndexerSlot(
             id=row["id"],

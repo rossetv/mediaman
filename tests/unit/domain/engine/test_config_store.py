@@ -244,3 +244,22 @@ def test_path_mappings_list_add_remove(conn):
     assert cs.list_path_mappings(conn, a) == []
     cs.delete_client(conn, b)
     assert cs.list_path_mappings(conn) == []
+
+
+@pytest.mark.parametrize(
+    ("url", "inside"),
+    [("http://192.168.1.20:9696", 1), ("http://127.0.0.1", 1), ("https://idx.example", 0)],
+)
+def test_an_indexer_is_noted_as_inside_or_not_when_its_address_is_saved(conn, url, inside):
+    iid = cs.add_indexer(conn, KEY, name="Example", base_url=url, api_key="k", now=NOW)
+    assert cs.get_indexer(conn, KEY, iid)["inside_address"] == inside
+
+
+def test_only_a_new_address_changes_whether_an_indexer_is_inside(conn, monkeypatch):
+    iid = _indexer(conn)
+    # The name comes to lead inside after it was saved.
+    monkeypatch.setattr(cs, "is_safe_outbound_url", lambda url, *, strict_egress: not strict_egress)
+    cs.update_indexer(conn, KEY, iid, base_url="https://idx.example", name="Renamed")
+    assert cs.get_indexer(conn, KEY, iid)["inside_address"] == 0
+    cs.update_indexer(conn, KEY, iid, base_url="http://box.example")
+    assert cs.get_indexer(conn, KEY, iid)["inside_address"] == 1

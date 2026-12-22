@@ -203,6 +203,8 @@ _ADDED_COLUMNS = (
     ("engine_indexers", "expires_on", "TEXT"),
     # The nearest of the 30, 14 and 7 day marks mailed, or passed when the date was typed.
     ("engine_indexers", "expiry_notice", "INTEGER"),
+    # 1 when the address led to this machine or its network when saved; NULL until told.
+    ("engine_indexers", "inside_address", "INTEGER"),
     # 1 when a person asked for the download, so that fetching its next copy is theirs too.
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
     # The show of the same name a file turned out to be of, and what is done about it.

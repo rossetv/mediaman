@@ -584,11 +584,16 @@ class RssLoop:
         accepted: list[Candidate] = []
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         for item, slot, _ in members:
-            candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
-            blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
-            verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-            if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
-                accepted.append(candidate)
+            try:
+                candidate = build_candidate(item, ctx, indexer_priority=slot.priority)
+                blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
+                verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
+                if verdict.accepted and not holds_unaired(ctx.unit, candidate, aired):
+                    accepted.append(candidate)
+            except sqlite3.Error:
+                raise
+            except Exception as exc:
+                logger.warning("RSS: %s could not be judged: %s", item.title, type(exc).__name__)
         grabs = 0
         ranked = rank(accepted, ctx, now=now)
         for candidate in best_set(ranked, ctx):

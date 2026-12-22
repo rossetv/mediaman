@@ -18,6 +18,7 @@ from typing import Any
 
 from mediaman.platform.crypto import decrypt_value, encrypt_value
 from mediaman.platform.db import write_transaction
+from mediaman.platform.http.url_safety import is_safe_outbound_url
 from mediaman.shared.time import parse_iso_utc
 
 PROFILE_KINDS = frozenset({"movie", "tv"})
@@ -296,6 +297,7 @@ def add_indexer(
     """Add an indexer, storing its api key encrypted; return its id."""
     _unknown(options, _INDEXER_FIELDS)
     fields = _prepare({"name": name, "base_url": base_url, **options})
+    fields["inside_address"] = _inside_address(base_url)
     cols = ", ".join([*fields, "api_key", "added_at"])
     marks = ", ".join("?" * (len(fields) + 2))
     # The ciphertext is bound to the row id, which exists only after the insert.
@@ -319,10 +321,33 @@ def update_indexer(
 ) -> None:
     """Change an indexer; without a new *api_key* the stored one is kept."""
     _unknown(changes, _INDEXER_FIELDS)
+    fields = _prepare(changes)
+    if "base_url" in fields:
+        old = _row(conn, "SELECT base_url FROM engine_indexers WHERE id = ?", indexer_id)
+        if old is not None and old["base_url"] != fields["base_url"]:
+            fields["inside_address"] = _inside_address(fields["base_url"])
     with write_transaction(conn):
-        _update(conn, "engine_indexers", indexer_id, _prepare(changes))
+        _update(conn, "engine_indexers", indexer_id, fields)
         if api_key is not None:
             _seal(conn, secret_key, "engine_indexers", "api_key", indexer_id, api_key)
+
+
+def _inside_address(url: str) -> bool | None:
+    """Whether *url* leads to this machine or its own network; None when that cannot be told,
+    such as for a name that does not resolve."""
+    if is_safe_outbound_url(url, strict_egress=True):
+        return False
+    return True if is_safe_outbound_url(url, strict_egress=False) else None
+
+
+def settle_inside_address(conn: sqlite3.Connection, indexer_id: int, base_url: str) -> bool:
+    """For an indexer stored without it, note whether its address is an inside one; False,
+    with nothing noted, while that cannot be told."""
+    inside = _inside_address(base_url)
+    if inside is not None:
+        with write_transaction(conn):
+            _update(conn, "engine_indexers", indexer_id, {"inside_address": inside})
+    return bool(inside)
 
 
 def get_indexer(

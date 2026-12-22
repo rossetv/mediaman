@@ -14,6 +14,7 @@ Nothing here logs the api key or puts it in an exception message.
 from __future__ import annotations
 
 import contextlib
+import io
 import ipaddress
 import logging
 import re
@@ -39,6 +40,15 @@ logger = logging.getLogger(__name__)
 #: Largest NZB read; a very large release is still well under this.
 _NZB_MAX_BYTES = 50 * 1024 * 1024
 _NZB_SNIFF_BYTES = 4096
+#: Largest XML answer read, as its tree takes many times its size in memory. A page of 100
+#: posts with every attribute is a few hundred kilobytes.
+_XML_MAX_BYTES = 2 * 1024 * 1024
+#: Posts read from one answer; no search asks for more than 100.
+_MAX_ITEMS = 300
+#: Largest size of a post that the database can hold.
+_MAX_SIZE = 2**63 - 1
+#: The longest one read of a feed may take; one thread reads every feed in turn.
+_RSS_TIMEOUT_S = 30.0
 #: The longest a connect is given; the client's own default.
 _CONNECT_TIMEOUT_S = 5.0
 #: An NZB download waits this long to connect and for each answer, and this long for the whole
@@ -107,6 +117,8 @@ class NewznabConfig:
     name: str
     id: int
     api_path: str = "/api"
+    #: Whether the saved address led to this machine or its network when it was saved.
+    inside_address: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,12 +162,21 @@ def _int(value: str | None) -> int | None:
         return None
 
 
+def _size(value: str | None) -> int | None:
+    size = _int(value)
+    return size if size is not None and 0 <= size <= _MAX_SIZE else None
+
+
+def _unreadable(exc: Exception) -> NewznabIndexerError:
+    return NewznabIndexerError(f"unreadable response ({type(exc).__name__})")
+
+
 def _parse_xml(body: bytes) -> Element:
     try:
         root: Element = SafeET.fromstring(body)
         return root
     except (ParseError, DefusedXmlException, ValueError) as exc:
-        raise NewznabIndexerError(f"unreadable response ({type(exc).__name__})") from None
+        raise _unreadable(exc) from None
 
 
 def _no_answer(failure: SafeHTTPError) -> str:
@@ -261,23 +282,27 @@ def _may_redirect_to(target: str, own: str) -> bool:
 
 
 class _IndexerHTTPClient(SafeHTTPClient):
-    """Strict egress for a request, except to the indexer's own host and port.
+    """Strict egress for a request, except to an inside indexer's own host and port.
 
     A self-hosted indexer sits on the LAN, so a link it serves on its own host must
-    work; a link or redirect to any other host stays under strict egress. The exemption
+    work; a link or redirect to any other host stays under strict egress. An indexer saved
+    with a public address gets no exemption, wherever its name leads later. The exemption
     holds only for a request that started on the indexer's own host: a redirect from
     another host to it stays strict. A redirect is followed only to the indexer's own
     host or a host under its parent domain.
     """
 
-    def __init__(self, base_url: str) -> None:
+    def __init__(self, base_url: str, *, inside_address: bool) -> None:
         super().__init__(base_url)
         self._own = _origin(base_url)
+        self._inside = inside_address
         self._chain = threading.local()
 
     def _request(self, method: str, path_or_url: str, **kwargs: Any) -> requests.Response:
         self._chain.own = (
-            bool(self._own[0]) and _origin(self._resolve_url(path_or_url)) == self._own
+            self._inside
+            and bool(self._own[0])
+            and _origin(self._resolve_url(path_or_url)) == self._own
         )
         self._chain.hops = 0
         try:
@@ -307,7 +332,9 @@ def _http_timeout(seconds: float | None) -> tuple[float, float] | None:
 class NewznabClient:
     def __init__(self, config: NewznabConfig, *, http: SafeHTTPClient | None = None) -> None:
         self._config = config
-        self._http = http or _IndexerHTTPClient(config.base_url.rstrip("/"))
+        self._http = http or _IndexerHTTPClient(
+            config.base_url.rstrip("/"), inside_address=config.inside_address
+        )
         self._caps: NewznabCaps | None = None
         self._caps_lock = threading.Lock()
 
@@ -320,7 +347,9 @@ class NewznabClient:
                 )
             try:
                 if self._caps is None:
-                    self._caps = _parse_caps(self._get_xml({"t": "caps"}, timeout))
+                    root = _parse_xml(self._get_answer({"t": "caps"}, timeout))
+                    self._raise_if_error(root)
+                    self._caps = _parse_caps(root)
             finally:
                 self._caps_lock.release()
         return self._caps
@@ -379,7 +408,9 @@ class NewznabClient:
     def rss(
         self, categories: list[int] | None = None, *, limit: int = 100, offset: int = 0
     ) -> list[NewznabItem]:
-        items = self._items({"t": "search"}, SearchKind.TV, categories, offset, limit)
+        items = self._items(
+            {"t": "search"}, SearchKind.TV, categories, offset, limit, _RSS_TIMEOUT_S
+        )
         epoch = datetime.min.replace(tzinfo=UTC)
         return sorted(items, key=lambda i: i.pubdate or epoch, reverse=True)
 
@@ -397,7 +428,7 @@ class NewznabClient:
         head = body[:_NZB_SNIFF_BYTES]
         if b"<nzb" in head.lower():
             return body
-        if b"<error" in head.lower():
+        if b"<error" in head.lower() and len(body) <= _XML_MAX_BYTES:
             self._raise_if_error(_parse_xml(body))
         raise NewznabNotNzbError(f"{self._config.name}: download was not an NZB")
 
@@ -425,19 +456,33 @@ class NewznabClient:
             "limit": str(limit),
             "extended": "1",
         }
-        root = self._get_xml(params, timeout)
-        return [self._parse_item(el) for el in root.iter("item")]
+        return self._parse_items(self._get_answer(params, timeout))
 
-    def _get_xml(self, params: dict[str, str], timeout: float | None = None) -> Element:
-        resp = self._get(
+    def _parse_items(self, body: bytes) -> list[NewznabItem]:
+        """The first ``_MAX_ITEMS`` posts of an answer, each freed once it is read."""
+        items: list[NewznabItem] = []
+        try:
+            parse = SafeET.iterparse(io.BytesIO(body), events=("start", "end"))
+            _, root = next(parse)
+            self._raise_if_error(root)
+            for event, el in parse:
+                if event == "end" and el.tag == "item":
+                    items.append(self._parse_item(el))
+                    el.clear()
+                    if len(items) == _MAX_ITEMS:
+                        break
+        except (ParseError, DefusedXmlException, ValueError) as exc:
+            raise _unreadable(exc) from None
+        return items
+
+    def _get_answer(self, params: dict[str, str], timeout: float | None) -> bytes:
+        return self._get(
             self._config.api_path,
             params={**params, "apikey": self._config.api_key},
+            max_bytes=_XML_MAX_BYTES,
             timeout=_http_timeout(timeout),
             total_timeout=timeout,
-        )
-        root = _parse_xml(resp.content)
-        self._raise_if_error(root)
-        return root
+        ).content
 
     def _get(self, path_or_url: str, **kwargs: Any) -> requests.Response:
         """One attempt, so a 429 or a timeout surfaces at once; an HTTP error that carries
@@ -486,9 +531,8 @@ class NewznabClient:
             return attrs[name][0] if name in attrs else None
 
         enclosure = el.find("enclosure")
-        size = _int(enclosure.get("length") if enclosure is not None else None)
-        if not size:
-            size = _int(first("size"))
+        length = enclosure.get("length") if enclosure is not None else None
+        size = _size(length) or _size(first("size"))
         return NewznabItem(
             title=el.findtext("title") or "",
             guid=el.findtext("guid") or "",
@@ -514,9 +558,10 @@ def _pubdate(text: str | None) -> datetime | None:
         return None
     try:
         parsed = parsedate_to_datetime(text)
-    except (TypeError, ValueError):
+        # A date at either end of the calendar has no UTC form.
+        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _parse_caps(root: Element) -> NewznabCaps:

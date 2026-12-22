@@ -326,7 +326,7 @@ def _wire(body: bytes = b"", *, status: int = 200, location: str | None = None):
 
 
 def _lan_client() -> NewznabClient:
-    return NewznabClient(NewznabConfig(_LAN_BASE, KEY, "Home", 7))
+    return NewznabClient(NewznabConfig(_LAN_BASE, KEY, "Home", 7, inside_address=True))
 
 
 def test_a_lan_indexer_can_serve_its_own_nzb_link(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -637,3 +637,63 @@ def test_searches_at_once_on_a_new_client_ask_for_its_capabilities_once() -> Non
     for thread in threads:
         thread.join(5)
     assert len(caps_calls) == 1
+
+
+def _answer(*items: str) -> str:
+    return f"<rss><channel>{''.join(items)}</channel></rss>"
+
+
+def test_a_date_or_size_out_of_range_is_dropped_from_its_post() -> None:
+    post = "<item><guid>a</guid><pubDate>{}</pubDate><enclosure length='{}'/></item>"
+    c, _ = _client(
+        _answer(
+            post.format("Fri, 31 Dec 9999 23:59:00 -1400", 10**30),
+            post.format("Mon, 14 Dec 2026 10:00:00 +99999999999999", -1),
+            post.format("Mon, 14 Dec 2026 10:00:00 +0100", 1500),
+        )
+    )
+    items = c.rss()
+    assert [(i.pubdate, i.size) for i in items] == [
+        (datetime(2026, 12, 14, 9, tzinfo=UTC), 1500),
+        (None, None),
+        (None, None),
+    ]
+
+
+def test_only_the_first_posts_of_an_overlong_answer_are_read() -> None:
+    c, _ = _client(_answer(*(f"<item><guid>{n}</guid></item>" for n in range(1000))))
+    assert [i.guid for i in c.rss()] == [str(n) for n in range(300)]
+
+
+def test_an_oversized_xml_answer_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = _answer(f"<item><description>{'x' * (3 * 1024 * 1024)}</description></item>").encode()
+    _lan_transport(monkeypatch, {f"{_LAN_BASE}/api": _wire(body)})
+    with pytest.raises(NewznabIndexerError):
+        _lan_client().rss()
+
+
+def test_an_oversized_error_answer_to_a_download_is_not_parsed() -> None:
+    body = f"<error code='100' description='{'x' * (3 * 1024 * 1024)}'/>"
+    c, _ = _client(body)
+    with pytest.raises(NewznabNotNzbError):
+        c.fetch_nzb("https://indexer.example.invalid/get/a")
+
+
+def test_rss_gives_the_call_an_overall_time_limit() -> None:
+    c, http = _client(_answer())
+    c.rss()
+    assert http.get.call_args.kwargs["total_timeout"] == 30
+
+
+def test_a_public_indexers_link_may_not_lead_to_this_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resolve(host, port, *args, **kwargs):  # type: ignore[no-untyped-def]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    link = f"{_PUBLIC_BASE}/getnzb/a.nzb"
+    hit = _lan_transport(monkeypatch, {link: _wire(_NZB)})
+    with pytest.raises(NewznabIndexerError):
+        _public_client().fetch_nzb(link)
+    assert hit == []
