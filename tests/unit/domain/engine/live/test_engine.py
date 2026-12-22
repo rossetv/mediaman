@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -146,6 +147,24 @@ def test_progress_comes_only_from_a_recent_read_of_the_download_client(conn, age
 
     assert engine.states([FILM])[FILM].progress == progress
     assert engine.queue()[0].progress == progress
+
+
+@pytest.mark.parametrize(
+    ("set_up", "answers", "past_known", "known"),
+    [(False, False, False, True), (True, True, True, True), (True, False, True, False),
+     (True, True, False, False)],
+)  # fmt: skip
+def test_the_client_is_known_once_it_answers_and_has_dealt_with_what_was_stopped(
+    conn, monkeypatch, set_up, answers, past_known, known
+):
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=_Runner(), grabber=None,  # type: ignore[arg-type]
+        watcher=SimpleNamespace(past_is_known=lambda conn: past_known), workers=None,  # type: ignore[arg-type]
+        client_for=lambda: object() if set_up else None, mapper=PathMapper([]), slots={},  # type: ignore[arg-type]
+    )  # fmt: skip
+    engine = LiveEngine(parts, clock=lambda: NOW)
+    monkeypatch.setattr(engine, "_folders", lambda: object() if answers else None)
+    assert engine.client_known() is known
 
 
 def _at(hours_ago: float) -> str:

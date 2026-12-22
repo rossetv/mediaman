@@ -91,7 +91,10 @@ def test_what_a_stopped_download_has_is_waited_for_until_the_client_has_removed_
 ):
     monkeypatch.setattr(removed, "now_utc", lambda: NOW)
     for name in ("a", "b"):
-        removed.note_removal(conn, f"/media/films/{name}", 5, held_for=name)
+        removed.save_there(conn, {name: {"/media/films": (3, 2), "/media/shows": (0, 0)}})
+        removed.await_stopped(conn, name)
+        conn.commit()
+        assert removed.read_there(conn) == {}
     later = NOW + timedelta(days=3)
     removed.forget_old(conn, later)
     removed.follow_stopped(conn, lambda ref: "not yet")
@@ -101,7 +104,7 @@ def test_what_a_stopped_download_has_is_waited_for_until_the_client_has_removed_
     removed.follow_stopped(conn, lambda ref: "gone" if ref == "a" else "refused")
 
     [left] = removed.removals(conn)
-    assert left.path == "/media/films/a"
+    assert left.bytes == 5
     assert left.is_recent(later) and not left.is_recent(later + removed.COMES_WITHIN)
 
 

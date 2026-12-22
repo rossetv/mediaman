@@ -497,6 +497,9 @@ class FakeEngine:
     def taken_out(self, ref: str) -> TakenOut:
         return "gone"
 
+    def client_known(self) -> bool:
+        return True
+
     def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
         return ()
 

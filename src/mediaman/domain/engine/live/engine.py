@@ -280,6 +280,16 @@ class LiveEngine:
         watcher = self._parts.watcher
         return "not yet" if watcher is None else watcher.taken_out(self._conn(), ref)
 
+    def client_known(self) -> bool:
+        if self._parts.client_for() is None:
+            return True
+        watcher = self._parts.watcher
+        return (
+            watcher is not None
+            and watcher.past_is_known(self._conn())
+            and self._folders() is not None
+        )
+
     def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
         return wishes.claims(self._conn(), self._clock())
 

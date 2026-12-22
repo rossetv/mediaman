@@ -387,6 +387,12 @@ def keep_forever(conn, media_id: str) -> None:
     conn.commit()
 
 
+def forget_the_process() -> None:
+    """What mediaman holds in memory is gone, as after a restart."""
+    run._unanswered.clear()
+    run._last_in_full = run._turned_down = None
+
+
 def write(path: Path, units: int) -> None:
     """*units* more in the file at *path*."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -410,7 +416,6 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(current, "_published", [found.engine])
     monkeypatch.setattr(run, "_last_in_full", None)
     monkeypatch.setattr(run, "_turned_down", None)
-    monkeypatch.setattr(run, "_there", {})
     monkeypatch.setattr(removed, "now_utc", lambda: found.now)
     monkeypatch.setattr(run, "GB", UNIT)
     monkeypatch.setattr(allowance, "GB", UNIT)
@@ -1650,7 +1655,6 @@ def test_a_restart_just_after_a_better_copy_is_stopped_still_waits_for_what_it_h
     with pytest.raises(SystemExit):
         world.run_pass()
     assert _states(world)["Better"] == "cancelled"
-    monkeypatch.setattr(run, "_there", {})
     assert world.evicts() == 0
 
 
@@ -1704,6 +1708,83 @@ def test_what_a_download_a_person_cancelled_has_is_waited_for_too(world):
     assert world.evicts() == 0
     world.now += timedelta(minutes=11)
     assert world.evicts() == 3
+
+
+@pytest.mark.parametrize("client", ["removes it at once", "removes it later", "is down"])
+@pytest.mark.parametrize("by", ["a person", "its title being evicted"])
+def test_a_restart_just_after_a_download_is_cancelled_still_waits_for_what_it_has(
+    world, search, client, by
+):
+    for _ in range(14):
+        world.title()
+    inter = world.library / ".inter"
+    inter.mkdir()
+    world.client.inter = str(inter)
+    number = world.download("Mine", 8, got=5)
+    archives = inter / f"Mine.1080p-GRP.#{number}" / "film.rar"
+    write(archives, 5)
+    world.set_free(KEEP + 8)
+    assert world.evicts() == 0
+
+    def removed_by_the_client():
+        archives.unlink()
+        # Its space comes late.
+        world.ghosts[world.library] += 5 * UNIT
+        world.taken_out["Mine"] = "gone"
+
+    if by == "a person":
+        state.cancel_grab(world.conn, world.downloads["Mine"], ISO, error="stopped")
+    else:
+        state.set_grab_state(world.conn, world.downloads["Mine"], "cancelled", ISO)
+    world.jobs.pop("Mine")
+    assert search(6) == "no_space"
+    if client == "removes it at once":
+        removed_by_the_client()
+    forget_the_process()
+    for minute in (1, 2, 3):
+        world.now = NOW + timedelta(minutes=minute)
+        if minute == 2 and client == "removes it later":
+            removed_by_the_client()
+        assert world.evicts() == 0
+
+
+@pytest.mark.parametrize(
+    "kept", ["as it was", "nothing", "something unreadable", "of before eviction was off"]
+)
+def test_a_restart_while_the_client_is_down_takes_no_title_for_what_archives_give_back(
+    world, monkeypatch, kept
+):
+    for _ in range(6):
+        world.title()
+    inter = world.library / ".inter"
+    world.client.inter = str(inter)
+    number = world.download("Film", 5, got=5)
+    write(inter / f"Film.1080p-GRP.#{number}" / "film.rar", 5)
+    write(world.folder("Film") / "_unpack" / "film.mkv", 5)
+    world.set_free(0)
+    assert world.evicts() == 0
+    if "off" in kept:
+        world.conn.execute("UPDATE eviction_meta SET value = '{}' WHERE key = 'there'")
+        for mode in ("off", "on"):
+            world.conn.execute("UPDATE settings SET value = ? WHERE key = 'eviction_mode'", (mode,))
+            world.conn.commit()
+            if mode == "off":
+                world.run_pass()
+    elif kept == "nothing":
+        world.conn.execute("DELETE FROM eviction_meta WHERE key = 'there'")
+    elif kept == "something unreadable":
+        world.conn.execute("UPDATE eviction_meta SET value = '{\"Film\": 3' WHERE key = 'there'")
+    world.conn.commit()
+
+    forget_the_process()
+    client, world.client = world.client, None
+    monkeypatch.setattr(world.engine, "client_known", lambda: world.client is not None)
+    assert world.evicts() == 0
+    assert world.evicts() == 0
+    world.client = client
+    assert world.evicts() == 0
+    world.set_free(-7)
+    assert world.evicts() == 4, "what the archives do not give back"
 
 
 def test_a_file_another_title_shares_is_not_counted_on_to_go(world, search):
@@ -2228,7 +2309,7 @@ class Simulation:
         self.world.ghosts = dict.fromkeys(self.world.ghosts, 0)
 
     def restart(self) -> None:
-        run._unanswered.clear()
+        forget_the_process()
         for going in self.on.values():
             if going.ref in self.copying.values():
                 if going.todo[0][0] == "grow":
@@ -2326,14 +2407,18 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
     evict = run._Pass.evict
 
     late: set[Path] = set()
+    #: The bytes of the title that went last from each disk.
+    last: dict[Path, int] = {}
     #: The disks titles went from this pass, each with the download they went for.
     went_for: set[tuple[str, str]] = set()
 
     def evict_late(self, candidate, detail):
         """Now and then the space of what goes is not back at once."""
-        library, _ = sim.library_of[Path(candidate.paths[0])]
+        library, units = sim.library_of[Path(candidate.paths[0])]
         freed = evict(self, candidate, detail)
         went_for.add((str(library), detail.removeprefix("for:")))
+        if freed:
+            last[library] = units * UNIT
         if freed and dice.random() < 0.4:
             world.ghosts[library] += freed
             late.add(library)
@@ -2375,7 +2460,8 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
         said = f"{turn} {happened.__name__}: {went} went, {short} short, {sim}"
         for library in libraries:
             assert not went[library] or short[library], said
-            assert not went[library] or went[library] < short[library] + 3 * UNIT, said
+            # Without the last of them the disk was still short.
+            assert not went[library] or went[library] - last[library] < short[library], said
             told = world.notice(str(library)) or world.notice(run.CANNOT_TELL_KEY)
             # What other programs write can hide late space, never what came back at once.
             assert library in late or told is None or told[0] != "stopped", said

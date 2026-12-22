@@ -650,6 +650,11 @@ class Engine(Protocol):
         """Whether the download client has removed the files of the stopped download *ref*."""
         ...
 
+    def client_known(self) -> bool:
+        """Whether the download client answers and has dealt with every download stopped before,
+        or none is set up."""
+        ...
+
     def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
         """The releases found for what is wanted that wait to be fetched for want of room
         alone, each with what must be free on each library disk before it is."""

@@ -21,6 +21,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
+from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
 from mediaman.shared.time import parse_iso_utc
 
@@ -387,6 +388,8 @@ def set_grab_state(
         )
         if new_state in _FINISHED:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        if new_state == "cancelled":
+            _await_its_files(conn, grab_id)
         if new_state == "imported":
             for kind, title_id, season in grab_units(conn, grab_id):
                 conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season, now))
@@ -567,6 +570,14 @@ def fail_release(
         ]
 
 
+def _await_its_files(conn: sqlite3.Connection, grab_id: int) -> None:
+    """What a cancelled grab has on the disks is waited for from that moment, so that no restart
+    comes between."""
+    ref = _one(conn, "SELECT tracking_id FROM engine_grabs WHERE id = ?", grab_id)
+    if ref is not None:
+        await_stopped(conn, ref[0])
+
+
 def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
     """Cancel a grab not yet downloaded (``sending``, ``queued`` or ``downloading``) and free its
     items, with no blocklist entry and no failure counted; False, with nothing written, from
@@ -580,6 +591,7 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
         if moved:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
             _grab_event(conn, "cancelled", grab_id, now)
+            _await_its_files(conn, grab_id)
     return bool(moved)
 
 

@@ -57,7 +57,6 @@ from mediaman.domain.eviction.incoming import (
     Incoming,
     IncomingReport,
     Landing,
-    There,
     foresee_engine,
 )
 from mediaman.domain.eviction.line import (
@@ -73,12 +72,15 @@ from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessi
 from mediaman.domain.eviction.removed import (
     Space,
     Watch,
+    await_stopped,
     begin_watch,
     follow_stopped,
     forget_old,
     note_removal,
+    read_there,
     read_watch,
     removals,
+    save_there,
     save_watch,
 )
 from mediaman.domain.library.activity.sources import PlexSession
@@ -128,9 +130,6 @@ _last_in_full: datetime | None = None
 #: The downloads and releases the last full pass could make no room for, and the notices it left:
 #: until either changes they need no full pass, which would search for copies of titles again.
 _turned_down: tuple[frozenset[str], list[tuple[object, ...]]] | None = None
-#: What each download had on each disk when last measured: once it is stopped, or while the client
-#: is down, nothing else tells what comes back.
-_there: There = {}
 # One for the process: a disk that hangs keeps one thread, and is waited for once.
 _free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 
@@ -831,27 +830,26 @@ def _plan(
     return plan, over
 
 
-def _await_removal(conn: sqlite3.Connection, ref: str) -> None:
-    """Count what the stopped download *ref* has on each disk as on its way, until the download
-    client has removed it."""
-    for key, held in _there.pop(ref, {}).items():
-        if any(held):
-            note_removal(conn, os.path.join(key, f".stopped-{ref}"), sum(held), held_for=ref)
-
-
 def _foresee(
     conn: sqlite3.Connection, engine: Engine, disks: Sequence[LibraryDisk]
 ) -> IncomingReport:
-    """What the downloads still do to each disk; and what those that were stopped, by whoever it
-    was, have there is counted as on its way from now on."""
+    """What the downloads still do to each disk, with what each has there kept for when nothing
+    else tells it. Until that was kept once, which takes the client's answer, nothing is."""
+    before = read_there(conn)
+    may_begin = before is not None or engine.client_known()
     landing, uses = engine.landing_by_disk(), engine.still_to_write()
-    report = foresee_engine(landing, disks, uses, engine.wishes(), _there)
+    report = foresee_engine(landing, disks, uses, engine.wishes(), before)
     follow_stopped(conn, engine.taken_out)
-    for ref in _there.keys() - uses.keys():
-        if engine.taken_out(ref) == "not yet":
-            _await_removal(conn, ref)
-        _there.pop(ref, None)
-    _there.update(report.there())
+    now = {ref: held for ref, held in (before or {}).items() if ref in uses} | report.there()
+    # Its cancel counts what it has; this is for one that came as that was being measured.
+    stopped = [
+        ref for ref in (before or {}).keys() - uses.keys() if engine.taken_out(ref) == "not yet"
+    ]
+    if may_begin and now != before:
+        with conn:
+            for ref in stopped:
+                await_stopped(conn, ref)
+            save_there(conn, now)
     return report
 
 
@@ -876,8 +874,6 @@ def _take_back(run: _Pass, disk: LibraryDisk, look: _Look) -> _Look:
         if one is None or left >= need:
             break
         past.add(one.download_id)
-        # Before it is stopped, for a crash; a note of one that goes on after all runs out.
-        _await_removal(run.conn, one.download_id)
         if run.engine.take_back(one.download_id):
             logger.info("eviction: the better copy of %s gives up its room", one.title)
             look = look.without(one)
@@ -1231,6 +1227,8 @@ def _one_pass(
         cleanup_expired_snoozes(conn, now.isoformat())
     if cfg.mode == "off" or engine_mode() != "on" or library_still_in_arr(conn):
         _clear_notices_but_stopped(conn)
+        with conn:
+            save_there(conn, None)  # not followed meanwhile
         return
     disks = library_disks(conn)
     remember_disks(conn, disks)
@@ -1246,6 +1244,9 @@ def _one_pass(
         report = _foresee(conn, engine, disks)
     except EngineUnavailable as exc:
         logger.info("eviction: evicting nothing: %s", exc)
+        return
+    if read_there(conn) is None:
+        logger.info("eviction: evicting nothing until the download client says what it has")
         return
     global _last_in_full, _turned_down
     if (

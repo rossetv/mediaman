@@ -1825,6 +1825,17 @@ def test_a_cancelled_grabs_job_is_removed_once_the_client_answers_again(conn, cl
     assert [j.tracking_id for j in client.removed] == ["trk-1"]
 
 
+def test_what_the_client_has_is_known_once_it_answered_or_none_is_set_up(conn, client, make):
+    client.down = True
+    w = make()
+    w.poll()
+    assert not w.past_is_known(conn)
+    client.down = False
+    w.poll()
+    assert w.past_is_known(conn)
+    assert make(client_for=lambda: None).past_is_known(conn)
+
+
 def test_a_cancelled_grab_whose_job_is_gone_stops_the_client_being_read(conn, client, make):
     _cancelled(conn)
     w = make()
@@ -1890,15 +1901,16 @@ def test_a_stopped_downloads_files_are_gone_only_once_the_client_no_longer_lists
     for _ in range(3):
         w.poll()
         w.clock[0] += watcher.REFUSES_SECONDS
-        assert w.taken_out(conn, "trk-1") == "not yet"
+        assert w.taken_out(conn, "trk-1") == "not yet" and not w.past_is_known(conn)
     client.down = False
     w.poll()
     assert client.removed and w.taken_out(conn, "trk-1") == "not yet"
+    assert not w.past_is_known(conn)
     client.queued = []
     w.clock[0] += watcher.IDLE_SECONDS
     w.poll()
     assert w.taken_out(conn, "trk-1") == "gone" and not w.refused()
-    assert w.taken_out(conn, "never sent") == "gone"
+    assert w.taken_out(conn, "never sent") == "gone" and w.past_is_known(conn)
 
 
 def test_a_client_that_answers_and_keeps_a_stopped_download_refuses_until_it_is_gone(

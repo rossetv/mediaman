@@ -413,6 +413,15 @@ class Watcher:
         )
         return "not yet" if there else "gone"
 
+    def past_is_known(self, conn: sqlite3.Connection) -> bool:
+        """Whether nothing a stopped download left may lie with the client unseen: it has
+        answered, and removed or refused to remove each. So it is with no client set up."""
+        if self._client_for() is None:
+            return True
+        return self._recovered and all(
+            self.taken_out(conn, tracking) != "not yet" for tracking, _ in self._cancelled(conn)
+        )
+
     def refused(self) -> list[str]:
         """The cancelled grabs whose job the client will not remove."""
         return list(self._refused)

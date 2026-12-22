@@ -17,13 +17,10 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from mediaman.domain.eviction.disks import LibraryDisk
+from mediaman.domain.eviction.removed import There
 
 if TYPE_CHECKING:
     from mediaman.domain.engine import api as engine_api
-
-
-#: By download and disk, the bytes there of it that go by themselves, and those that stay.
-There = dict[str, dict[str, tuple[int, int]]]
 
 
 @dataclass(frozen=True)

@@ -29,6 +29,11 @@ _KEPT = timedelta(days=1)
 # In ``eviction_meta``, before the file's path, and before the disk's key.
 _KEY = "removed:"
 _WATCH = "space:"
+# The key of what each download has on each disk.
+_THERE = "there"
+
+#: By download, what of it is on each disk, by the disk's key: what goes by itself, and what stays.
+There = dict[str, dict[str, tuple[int, int]]]
 
 
 class Removal(NamedTuple):
@@ -50,21 +55,61 @@ def note_removal(
     size: int,
     *,
     at: datetime | None = None,
-    held_for: str = "",
 ) -> None:
     """Note that the file at *path*, of *size* bytes, is about to go. Commits, so that a crash
     after it went does not lose it. Raises ``OSError`` where it cannot be noted."""
-    note = {"bytes": size, "at": (at or now_utc()).isoformat()}
-    if held_for:
-        note["held_for"] = held_for
     try:
-        conn.execute(
-            "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
-            (_KEY + path, json.dumps(note)),
-        )
+        _note(conn, path, size, at or now_utc())
         conn.commit()
     except sqlite3.Error as exc:
         raise OSError(f"its removal could not be noted: {exc}") from exc
+
+
+def _note(conn: sqlite3.Connection, path: str, size: int, at: datetime, held_for: str = "") -> None:
+    note = {"bytes": size, "at": at.isoformat()}
+    if held_for:
+        note["held_for"] = held_for
+    conn.execute(
+        "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
+        (_KEY + path, json.dumps(note)),
+    )
+
+
+def read_there(conn: sqlite3.Connection) -> There | None:
+    """What each download had on each disk when last measured: once it is stopped, or while the
+    client is down, nothing else tells what comes back. None where that was never kept, or cannot
+    be read."""
+    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (_THERE,)).fetchone()
+    try:
+        return {
+            ref: {key: (int(goes), int(stays)) for key, (goes, stays) in held.items()}
+            for ref, held in json.loads(row[0]).items()
+        }
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def save_there(conn: sqlite3.Connection, there: There | None) -> None:
+    """Keep *there*, None to forget it. It does not commit."""
+    if there is None:
+        conn.execute("DELETE FROM eviction_meta WHERE key = ?", (_THERE,))
+        return
+    conn.execute(
+        "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
+        (_THERE, json.dumps(there)),
+    )
+
+
+def await_stopped(conn: sqlite3.Connection, ref: str) -> None:
+    """Count what the download *ref*, just stopped, has on each disk as on its way, until the
+    download client has removed it. It does not commit: it goes with what stops the download."""
+    there = read_there(conn) or {}
+    if ref not in there:
+        return
+    for key, held in there.pop(ref).items():
+        if any(held):
+            _note(conn, os.path.join(key, f".stopped-{ref}"), sum(held), now_utc(), held_for=ref)
+    save_there(conn, there)
 
 
 def _read(key: str, value: str) -> Removal | None:
