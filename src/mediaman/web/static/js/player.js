@@ -110,6 +110,8 @@
   var WATCHED_FROM = 0.9;
   /* What comes after them is a scene where it is longer than this. */
   var SCENE_S = 10;
+  /* With this much of an episode left, what follows it is asked once more. */
+  var LOOK_AGAIN_S = 180;
   /* The longest a title's end waits to hear whether to ask for a rating. */
   var RATE_WAIT_MS = 4000;
   /* A rating just given stays in sight this long. */
@@ -2808,6 +2810,7 @@
     els.seek.setAttribute('aria-valuenow', String(Math.round(pos)));
     showSkip();
     offerNextAtCredits();
+    lookAgain();
     var chapter = showChapter(pos);
     els.seek.setAttribute('aria-valuetext', fmt(pos) + ' of ' + fmt(d) + (chapter ? ', ' + chapterLabel(chapter) : ''));
 
@@ -3964,13 +3967,14 @@
   /* What the video's end leads to. */
   function atEnd() {
     if (nextUnknown) findNext();
-    else if (!next) askRating(leaveAtEnd);
+    /* Where an episode is missing and none is here after it, the card says so and stays. */
+    else if (!next) askRating(els.upnext ? function () { showUpnext(true); } : leaveAtEnd);
     else {
       if (countdownTimer !== null) {
         /* The count that began in the credits goes on. */
         els.upnextCancel.textContent = 'Cancel';
         paintAway();
-      } else if (autoplay) {
+      } else if (autoplay && !next.missing) {
         goOrAsk(showUpnext);
       } else {
         showUpnext();
@@ -4095,6 +4099,22 @@
     fillSlot(el, 'upnext');
     setupNext();
     onMediaAction('nexttrack', next ? function () { goNext(false); } : null);
+  }
+
+  /* An episode missing as this one began may have landed since. */
+  var lookedAgain = null;    // the title it was asked of
+  function lookAgain() {
+    var key = item.rating_key, d = duration();
+    if (!showHref || lookedAgain === key || nextUnknown || (next && !next.missing) || !d || position() < d - LOOK_AGAIN_S) return;
+    lookedAgain = key;
+    fetchPage(withNext(window.location.href, 'only'))
+      .then(function (page) {
+        var el = page.getElementById('player');
+        if (item.rating_key !== key || switching || upnextOpen() || !el || el.getAttribute('data-next-state') === 'unknown') return;
+        takeNext(el);
+        if (away && away.play) keepWith();
+      })
+      .catch(function () { /* What was known stands. */ });
   }
 
   function fillSlot(el, name) {
@@ -4322,18 +4342,22 @@
 
   /* The card, counting down where the next episode begins by itself: not where it is to `wait`. */
   function showUpnext(wait) {
-    var counts = autoplay && !wait;
+    var counts = autoplay && !wait && !!next && !next.missing;
     stopCountdown();
-    els.upnextIn.hidden = !counts;
-    els.upnextFill.style.animationDuration = COUNTDOWN_S + 's';
+    /* With nothing to follow, the card says only which episode is not here. */
+    if (next) {
+      els.upnextIn.hidden = !counts;
+      els.upnextFill.style.animationDuration = COUNTDOWN_S + 's';
+      els.upnextCancel.textContent = creditsPlayOn() ? 'Watch credits' : 'Cancel';
+    }
     els.upnext.classList.toggle('is-counting', counts);
-    els.upnextCancel.textContent = creditsPlayOn() ? 'Watch credits' : 'Cancel';
     show(els.upnext);
     showSkip();
     els.upnextStatus.textContent = counts
       ? 'Next episode in ' + COUNTDOWN_S + ' seconds: ' + next.label + '. ' +
         (keysUsed || finePointer.matches ? 'Enter or Escape cancels; S plays it now.' : creditsPlayOn() ? 'Tap Watch credits to keep watching.' : 'Tap Cancel to stay.')
-      : 'Next episode: ' + next.label;
+      : !next ? els.upnext.querySelector('.player-card-title').textContent
+        : (next.missing ? next.missing + ' ' : '') + 'Next episode: ' + next.label;
     paintAway();
     showControls();
     if (!counts) return;
@@ -4358,7 +4382,7 @@
   /* The last credits, where the next episode is to begin by itself at them: no scene follows. */
   function creditsLeadOn() {
     var m = lastCredits();
-    return autoplay && !!next && !!m && duration() - m.end_s <= SCENE_S ? m : null;
+    return autoplay && !!next && !next.missing && !!m && duration() - m.end_s <= SCENE_S ? m : null;
   }
 
   function inLastCredits(t) {
@@ -4443,6 +4467,13 @@
     els.upnextFill = q('[data-upnext-fill]');
     els.countdown = q('[data-countdown]');
     els.upnextCancel = q('[data-upnext-cancel]');
+    if (!next) {
+      q('[data-upnext-cancel]').addEventListener('click', function () {
+        hideUpnext();
+        leaveAtEnd();
+      });
+      return;
+    }
     setupStill();
     q('[data-next-btn]').addEventListener('click', function (e) {
       /* A new tab or window stays the browser's. */
@@ -5118,7 +5149,7 @@
     var after = next && /^\/watch\/play\/([0-9]+)/.exec(next.href);
     away.play.keep({
       quality: quality, subtitle: subtitle, played_s: Math.round(playedS),
-      given: given, markers: markers, chapters: chapters, next: after ? { rating_key: after[1], label: next.label } : null,
+      given: given, markers: markers, chapters: chapters, next: after ? { rating_key: after[1], label: next.label, missing: next.missing } : null,
       previous: awayBefore, auto_skip: autoSkip,
     });
   }

@@ -770,6 +770,10 @@ def test_a_refused_change_on_a_chromecast_is_said_and_leaves_what_plays() -> Non
     assert (out["on"], out["quality"]) == ("Den", "Automatic")
 
 
+def test_the_remote_says_which_episode_is_missing_before_the_next() -> None:
+    assert _run("missingEpisode") == "Episode 4 isn’t here."
+
+
 def test_the_next_episode_on_a_chromecast_is_offered_and_the_question_after_three() -> None:
     out = _run("castUpnext")
     assert (out["card"], out["line"]) == (

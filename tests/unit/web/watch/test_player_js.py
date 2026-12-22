@@ -1764,6 +1764,28 @@ def test_the_autoplay_choice_is_kept_and_a_film_has_none(markup, tmp_path_factor
     assert run(film, "autoplay_film") == {"row": False}
 
 
+def test_a_missing_episode_is_said_and_the_later_one_waits_for_a_press(tmp_path_factory, season):
+    later = {**EPISODE["next"], "missing": "Episode 5 isn’t here."}
+    gap = _markup(tmp_path_factory, {**EPISODE, "next": later})
+    out = run(gap, "gap_end", pages=season)
+    assert out["words"].startswith("Episode 5 isn’t here.")
+    assert (out["card"], out["counts"], out["went"], out["pressed"]) == (True, False, False, True)
+
+
+def test_with_nothing_here_later_the_card_says_which_episode_is_not_here(tmp_path_factory):
+    said = "Episode 5 is on its way."
+    end = _markup(tmp_path_factory, {**EPISODE, "next": None, "next_state": "end", "missing": said})
+    out = run(end, "gap_end")
+    assert (out["card"], out["words"], out["href"]) == (True, said, EPISODE["show_href"])
+
+
+def test_an_episode_landed_meanwhile_is_looked_for_once_near_the_end(tmp_path_factory, markup):
+    missing = {**EPISODE, "next": None, "next_state": "end", "missing": "Episode 5 is on its way."}
+    pages = {"/watch/play/1?next=only": markup}
+    out = run(_markup(tmp_path_factory, missing), "look_again", pages=pages)
+    assert out == {"early": 0, "asks": 1, "next": True}
+
+
 def test_a_next_episode_that_is_unknown_is_asked_for_again_and_said(unknown_next, markup):
     pages = {"/watch/play/1": unknown_next, "/found": markup}
     out = run(unknown_next, "next_unknown", pages=pages)

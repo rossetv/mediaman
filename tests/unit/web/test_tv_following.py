@@ -1,0 +1,125 @@
+"""A TV and an episode missing before what Plex plays next."""
+
+# ruff: noqa: F811 - tests take the fixtures of test_tv by their names
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+import pytest
+
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library.metadata.plex_watch import PlexEpisode, PlexWatch
+from mediaman.domain.tv.players import get_players
+from tests.helpers.factories import insert_media_item
+from tests.unit.web.test_tv import (  # noqa: F401 - fixtures
+    _command,
+    _play,
+    _tv_of,
+    amy,
+    app,
+    clock,
+    home,
+    lookups,
+    person,
+    plex,
+    tv,
+)
+
+SHOW = TitleKey("tv", 601)
+
+
+@pytest.fixture
+def engine(conn, monkeypatch):
+    """The show of the episodes Plex has here, six aired, each with a file but the fifth."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    fake = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+    fake.know_show(601, "Orchard", tvdb_id=9601, seasons={1: [date(2020, 1, 1)] * 6})
+    fake.add_title(SHOW)
+    for number in (1, 2, 3, 4, 6):
+        fake.finish(_grab(fake, number))
+    insert_media_item(conn, media_type="tv", show_rating_key="9")
+    conn.execute("UPDATE media_items SET tmdb_id = 601")
+    conn.commit()
+    current.publish(fake)
+    yield fake
+    current.publish(None)
+
+
+def _grab(fake: FakeEngine, number: int) -> str:
+    name = f"S1E{number}"
+    episodes = (EpisodeRef(1, number),)
+    release = Release(SHOW, name, 1, "Indexer A", name, "WEBDL-1080p", 6_000, 1, episodes=episodes)
+    fake.offer(release)
+    return fake.grab(release)
+
+
+@pytest.fixture
+def follows(monkeypatch):
+    """What Plex plays after the episode on: the sixth, until told otherwise; None for none."""
+    found: list[int | None] = [6]
+
+    def next_episode(self, key):
+        if found[0] is None:
+            return None
+        return PlexEpisode(str(500 + found[0]), found[0], "Windfall", 2880, None, season_index=1)
+
+    monkeypatch.setattr(PlexWatch, "next_episode", next_episode)
+    return found
+
+
+def test_nothing_plays_by_itself_across_a_gap(tv, home, amy, clock, engine, follows):
+    _play(amy, home, "504")
+    play = tv.poll("ended", 2880)["play"]
+    assert (play["state"], play["upnext_in_s"]) == ("upnext", None)
+    assert (play["missing"], play["next"]["rating_key"]) == ("Episode 5 isn’t here.", "506")
+    clock.now += 60
+    assert tv.ask("auto").status_code == 409
+    assert get_players().to_resume(_key(tv)) is None
+    assert _command(amy, home, "next").status_code == 200
+    assert _tv_of(amy, home)["play"]["rating_key"] == "506"
+
+
+def _key(tv) -> str:
+    return next(iter(get_players()._tvs))
+
+
+def test_an_episode_landed_meanwhile_is_offered_near_the_end(tv, home, amy, engine, follows):
+    follows[0] = None
+    engine.progress(_grab(engine, 5), 3_000)
+    _play(amy, home, "504")
+    play = tv.poll("playing", 100)["play"]
+    assert (play["next"], play["missing"]) == (None, "Episode 5 is on its way.")
+    follows[0] = 5
+    assert tv.poll("playing", 2000)["play"]["next"] is None
+    tv.poll("playing", 2750)
+    play = tv.poll()["play"]
+    assert (play["next"]["rating_key"], play["missing"]) == ("505", None)
+    # Looked up once: what Plex says later is not asked for.
+    follows[0] = None
+    tv.poll("playing", 2800)
+    assert tv.poll()["play"]["next"]["rating_key"] == "505"
+
+
+def test_one_found_only_at_the_end_is_offered_for_a_press(tv, home, amy, clock, engine, follows):
+    follows[0] = None
+    _play(amy, home, "504")
+    follows[0] = 5
+    tv.poll("ended", 2880)
+    play = tv.poll()["play"]
+    assert (play["state"], play["upnext_in_s"]) == ("upnext", None)
+    assert play["next"]["rating_key"] == "505"
+    clock.now += 60
+    assert tv.ask("auto").status_code == 409
+
+
+def test_a_held_countdown_starts_nothing_by_itself(tv, home, amy, clock, follows):
+    _play(amy, home, "504")
+    assert tv.poll("ended", 2880)["play"]["upnext_in_s"] == 10
+    assert tv.ask("hold").status_code == 200
+    play = tv.poll()["play"]
+    assert (play["state"], play["upnext_in_s"]) == ("upnext", None)
+    clock.now += 60
+    assert tv.ask("auto").status_code == 409

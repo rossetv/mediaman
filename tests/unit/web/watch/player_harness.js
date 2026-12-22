@@ -5308,6 +5308,40 @@ const scenarios = {
     return out;
   },
 
+  /* The episode ends with one missing before what follows: the card, long after, and its press. */
+  async gap_end(p) {
+    await streamPlays(p, 0);
+    p.video.paused = true; p.video.ended = true;
+    fire(p.video, 'ended');
+    await settle();
+    const card = p.q('[data-upnext]');
+    p.tick(30000);
+    await settle();
+    const out = {
+      card: !gone(card), counts: card.classList.contains('is-counting'),
+      words: card.querySelector('.player-card-title').textContent,
+      went: p.calls.some((c) => c.page && /502/.test(c.url)),
+    };
+    const play = p.q('[data-upnext-play]');
+    click(play || p.q('[data-upnext-cancel]'));
+    await settle();
+    out.pressed = p.calls.some((c) => c.page && /502/.test(c.url));
+    out.href = p.win.location.href;
+    return out;
+  },
+
+  /* Played into the title's last minutes, what follows is asked once more. */
+  async look_again(p) {
+    await streamPlays(p, 0);
+    const asks = () => p.calls.filter((c) => c.page && /next=only/.test(c.url)).length;
+    const at = async (s) => { p.video.currentTime = s; fire(p.video, 'timeupdate'); await settle(); };
+    await at(100);
+    const early = asks();
+    await at(2850);
+    await at(2900);
+    return { early: early, asks: asks(), next: !!p.q('[data-next-btn]') };
+  },
+
   /* The episode ends, the next-episode card counts down, Cancel dismisses it. */
   async upnext_cancel(p) {
     await streamPlays(p, 0);

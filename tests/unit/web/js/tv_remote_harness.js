@@ -2416,6 +2416,13 @@ const scenarios = {
     await p.pass(1100);
     return out.concat(p.$('[data-play]').querySelector('use').getAttribute('href'));
   },
+  async missingEpisode() {
+    const p = await page();
+    await p.open();
+    p.api.tvs[0].play = aPlay({ state: 'upnext', upnext_in_s: null, missing: 'Episode 4 isn’t here.', next: NEXT });
+    await p.pass(1100);
+    return p.$('[data-card-line]').textContent;
+  },
   async takenOptions() {
     const chapters = [{ title: 'One', start_s: 0, end_s: 9 }, { title: 'Two', start_s: 100, end_s: 200 }];
     const p = await page({ tvs: [aTv({ play: aPlay({ chapters, quality: 'low', next: { season: 1, episode: 5, title: 'x', rating_key: '2' } }) })] });

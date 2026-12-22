@@ -2001,7 +2001,9 @@
       var ended = [];
       if (nx) ended.push(['Next episode', function () { start({ kind: 'next' }); }]);
       if (p.state === 'ended') ended.push(['Play again', function () { start({ kind: 'again' }); }]);
-      return { key: 'ended' + p.state, title: 'Finished', ask: true, line: n + ' is ready for something else.',
+      // An episode missing before what follows, said by the server or by the Chromecast's page.
+      var gap = p.missing || (nx && nx.missing);
+      return { key: 'ended' + p.state, title: 'Finished', ask: true, line: gap || n + ' is ready for something else.',
         acts: ended, link: ['Close', function () { stop(); }] };
     }
     return null;

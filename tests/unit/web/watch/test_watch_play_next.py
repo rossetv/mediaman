@@ -108,6 +108,18 @@ def test_what_follows_is_asked_for_alone(play, plex_http):
     assert plex_http.paths == ["/library/metadata/511", "/library/metadata/501/children"]
 
 
+def test_an_episode_plex_passes_over_is_said_with_what_follows(play, plex_http, monkeypatch):
+    monkeypatch.setattr(pages, "missing_after", lambda conn, *asked: repr(asked))
+    plex_http.routes["/library/metadata/501/children"] = _episode("511", 1, 1, "501") + _episode(
+        "513", 3, 1, "501"
+    )
+
+    ctx = play("/watch/play/511?next=only").json()
+
+    said = repr(("500", 1, 1, (1, 3)))
+    assert (ctx["missing"], ctx["next"]["missing"]) == (said, said)
+
+
 def test_a_film_has_nothing_to_follow_and_nothing_pending(play, plex_http):
     plex_http.routes["/library/metadata/100"] = (
         '<Video ratingKey="100" type="movie" title="Brightwater" duration="6000000" '

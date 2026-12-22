@@ -2032,6 +2032,12 @@ const scenarios = {
     await t.w.clock.advance(300);
     out.cancelled.pressed = t.w.tv.loads.length;
 
+    t = await make();
+    t.page.play.keep({ quality: 'best', next: { rating_key: '103', label: 'S1 · E103', missing: 'Episode 102 isn’t here.' } });
+    await t.end();
+    await t.w.clock.advance(60000);
+    out.gap = { now: look(t.page), loads: t.w.tv.loads.length };
+
     t = await make(false);
     await t.end();
     await t.w.clock.advance(30000);

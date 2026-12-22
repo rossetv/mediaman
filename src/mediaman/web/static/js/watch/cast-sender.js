@@ -1199,6 +1199,8 @@
     }
     p.endSaved = stopOnServer(p.stream.stream_id, body(p));
     var ask = p.auto >= ASK_AFTER_EPISODES || now() - p.sign >= ASK_AFTER_MS;
+    // An episode missing before the next is not passed over by itself.
+    if (p.keep.next.missing) autoplay = false;
     if (autoplay && ask) p.wait = { kind: 'still', until: now() + STILL_MS };
     else p.wait = { kind: 'upnext', until: autoplay ? now() + COUNTDOWN_MS : null };
     note(p);
@@ -1236,7 +1238,7 @@
       return {
         title: { rating_key: String(item.rating_key), title: item.title, subtitle: item.subtitle || '' },
         start_s: parseFloat(el.getAttribute('data-start-s')) || 0,
-        next: next && { rating_key: next.href.split('?')[0].split('/').pop(), label: next.label },
+        next: next && { rating_key: next.href.split('?')[0].split('/').pop(), label: next.label, missing: next.missing },
       };
     });
   }
