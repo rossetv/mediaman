@@ -576,7 +576,7 @@
   function showAll(id) {
     var el = view.body.querySelector('[data-group="' + id + '"]');
     var from = el.offsetHeight;
-    var before = el.children.length - 1;
+    var before = Array.prototype.indexOf.call(el.children, el.querySelector('.dlg-more'));
     paint();
     el = view.body.querySelector('[data-group="' + id + '"]');
     grow(el, from);
