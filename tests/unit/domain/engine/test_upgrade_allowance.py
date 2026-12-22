@@ -270,14 +270,17 @@ def test_the_right_copy_of_another_shows_file_is_not_sent_into_the_kept_space(wo
     _take(world, episode, only_way=only_way)
 
 
-def test_the_right_copy_goes_to_a_full_disk_where_a_person_asked_or_an_episode_has_no_file(world):
+def test_the_right_copy_goes_to_a_full_disk_where_asked_or_the_only_way_to_a_missing_episode(world):
     world.free["/media/movies"] = 40 * GB
     _another_shows(world, 1)
     _take(world, _episode(world, 1, 30, on_disk=False), origin="retry", asked=True)
     _fails(world, world.conn.execute("SELECT tracking_id FROM engine_grabs").fetchone()[0])
 
     ctx = world.tv()
-    _take(world, (ctx, _sized(world.release(ctx, name="Example.Show.S01.1080p.WEB-DL-GRP"), 30)))
+    pack = ctx, _sized(world.release(ctx, name="Example.Show.S01.1080p.WEB-DL-GRP"), 30)
+    with pytest.raises(HeldBack):
+        _take(world, pack)
+    _take(world, pack, only_way=True)
     assert world.grabs() == 2
 
 

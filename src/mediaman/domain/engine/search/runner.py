@@ -497,13 +497,14 @@ class SearchRunner:
         )
         if job["reason"] != "press":
             tried = [v for v in tried if not self._deleted(conn, v.candidate, ctx)]
-        # What only want of room kept out is kept for longer: room is made for it.
-        short = [] if ranked else _short_of_room(tried, ctx, aired, now)
+        # What only want of room kept out is kept for longer: room is made for it, where what is
+        # taken before it is held for room too.
+        short = _short_of_room(tried, ctx, aired, now)
         self._record(
             conn,
             job["id"],
             verdicts,
-            ranked or short,
+            [*ranked, *short],
             now,
             wishes.KEPT if short else CANDIDATES_KEPT,
         )
@@ -546,6 +547,10 @@ class SearchRunner:
         unavailable = no_room = False
         free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
+        # The right copy of another show's file only takes what room is left.
+        others = allowance.with_another_shows_file(
+            self._connect(), {i for c in ranked for i in c.episode_ids}
+        )
         left = list(ranked)
         #: Packs held for the files they replace, though they also bring something missing, and
         #: upgrades of what those hold, which sent first would shut them out.
@@ -562,7 +567,7 @@ class SearchRunner:
                 left, held, waiting, only_way = held + waiting, [], [], True
                 continue
             left = [c for c in left if not any(c is p for p in picks)]
-            for pick in picks:
+            for pick in sorted(picks, key=lambda c: others.issuperset(_slots(c, ctx))):
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
                     job_id = self._queue_retry(

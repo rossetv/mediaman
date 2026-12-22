@@ -324,7 +324,7 @@ class Grabber:
         upgrades = replace_existing and any(s in ctx.standings for s in slots)
         others = allowance.with_another_shows_file(conn, candidate.episode_ids)
         fills = any(s not in ctx.standings and s not in others for s in slots)
-        limited = not asked and (upgrades or (bool(others) and not fills))
+        limited = not asked and (upgrades or bool(others))
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
@@ -332,13 +332,13 @@ class Grabber:
             with self._record_lock if limited else contextlib.nullcontext():
                 if limited:
                     size = candidate.size_bytes
-                    why = (
-                        allowance.held_back(
-                            conn, unit, slots, size, self._clock(), only_way=only_way and fills
+                    alone = only_way and fills
+                    if upgrades:
+                        why = allowance.held_back(
+                            conn, unit, slots, size, self._clock(), only_way=alone
                         )
-                        if upgrades
-                        else allowance.short_of_room(conn, unit, size)
-                    )
+                    else:
+                        why = None if alone else allowance.short_of_room(conn, unit, size)
                     if why:
                         raise HeldBack(
                             f"{candidate.name}: {why}", for_room=why == allowance.NO_SPARE_ROOM

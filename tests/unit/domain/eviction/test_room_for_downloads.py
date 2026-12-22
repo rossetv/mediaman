@@ -19,7 +19,12 @@ from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import NO_ROOM as DISK_FULL
 from mediaman.domain.engine.api import TitleKey, Way
-from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadJob,
+    DownloadRefusedError,
+    JobStatus,
+)
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state, specs
 from mediaman.domain.engine.decide.types import Unit
@@ -34,7 +39,7 @@ from mediaman.domain.engine.importing.watcher import (
     NOT_FINISHED,
     REMOVED_BEFORE_IMPORT,
 )
-from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.indexers.newznab import NewznabItem, NewznabNotNzbError
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import presence, store
@@ -1541,6 +1546,7 @@ def test_no_title_goes_for_what_only_takes_the_place_of_files_or_is_held_back(
     conn.commit()
     pack = {"guid": "g", "release_title": "Show.S01", "size_bytes": 8 * UNIT, "rank": 0}
     pack["parsed"] = {"episode_ids": episodes}
+    pack["rejection"] = json.dumps([{"kind": "other", "reason": "no_space", "text": "no room"}])
     state.record_candidates(conn, job, [pack], (NOW + timedelta(days=1)).isoformat())
 
     assert wishes.waiting(conn, NOW) == [] and world.evicts() == 0
@@ -1613,33 +1619,115 @@ def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room
     assert allowance._rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
 
 
-class _RightCopies(_Indexer):
-    """Offers a 5-unit copy of the one episode, and says how often it was fetched."""
+class _Episodes:
+    """Offers releases of a show, by what follows its name and how many units each is, and says
+    which were fetched; those *gone* it no longer has."""
 
-    fetched = 0
+    def __init__(self, offered: dict[str, int], gone: tuple[str, ...] = ()) -> None:
+        self.offered, self.gone = offered, gone
+        self.fetched: list[str] = []
 
     def search(self, kind, **_):
-        name = "Quiet.Engines.S01E01.1080p.WEB-DL.H.264-GRP"
-        return [replace(item, title=name) for item in super().search(kind)]
+        [film] = _Indexer(1).search(kind)
+        return [
+            replace(
+                film,
+                title=f"Quiet.Engines.{of}.1080p.WEB-DL.H.264-GRP",
+                guid=of,
+                link=f"https://dl.example.invalid/{of}",
+                size=units * UNIT,
+            )
+            for of, units in self.offered.items()
+        ]
 
     def fetch_nzb(self, url):
-        self.fetched += 1
+        of = url.rpartition("/")[2]
+        if of in self.gone:
+            raise NewznabNotNzbError("no NZB")
+        self.fetched.append(of)
         return b"<nzb/>"
 
 
 class _Sent:
-    """The download client as the grabber sends to it."""
+    """The download client as the grabber sends to it, which *refuses* some."""
 
-    def __init__(self, world: World) -> None:
-        self.world = world
+    def __init__(self, world: World, refuses: tuple[str, ...] = ()) -> None:
+        self.world, self.refuses = world, refuses
 
     def add_nzb(self, content, name, category, priority, tracking_id):
-        size = 5 * UNIT
+        if any(f".{of}." in name for of in self.refuses):
+            raise DownloadRefusedError("no")
+        ((size,),) = self.world.conn.execute(
+            "SELECT size_bytes FROM engine_grabs WHERE tracking_id = ?", (tracking_id,)
+        ).fetchall()
         self.world.jobs[tracking_id] = DownloadJob(
             client_id="1", tracking_id=tracking_id, name=name, status=JobStatus.DOWNLOADING,
             category=category, total_bytes=size, remaining_bytes=size, in_history=False,
         )  # fmt: skip
         return "1"
+
+
+class _Hunt:
+    """A show looked for by the real search and grabber, beside 12 titles that may go and 10 units
+    to keep free. Of each episode, *files* says whose file it has: none (""), or another show's,
+    in the state given."""
+
+    def __init__(self, world: World, files: list[str], indexer: _Episodes, client: _Sent) -> None:
+        self.world, self.indexer, conn = world, indexer, world.conn
+        for _ in range(12):
+            world.title()
+        profile = conn.execute(
+            "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+            " max_quality) VALUES ('Shows', 'tv', 'HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p')"
+        ).lastrowid
+        show = store.add_series(
+            conn, tmdb_id=900, title="Quiet Engines", now=ISO, profile_id=profile
+        )
+        conn.execute(
+            "UPDATE engine_series SET root_folder_id = ?, path = 'Quiet Engines'",
+            (world.root[world.library],),
+        )
+        conn.commit()
+        aired = (NOW - timedelta(days=400)).isoformat()
+        listed = [
+            {"tmdb_episode_id": n, "season_number": 1, "episode_number": n, "air_date_utc": aired}
+            for n in range(1, len(files) + 1)
+        ]
+        store.refresh_episodes(conn, show, listed, ISO)
+        for episode, whose in zip(store.list_episodes(conn, show), files, strict=True):
+            if whose:
+                name = f"wrong {episode['episode_number']}.mkv"
+                file = store.record_episode_file(conn, (episode["id"],), name, ISO, size_bytes=UNIT)
+                world.listed(world.library / "Quiet Engines" / name, 1)
+                conn.execute(
+                    "UPDATE engine_episode_files SET other_show_state = ? WHERE id = ?",
+                    (whose, file),
+                )
+                conn.commit()
+        # Only the show is looked for.
+        conn.execute("UPDATE engine_movies SET monitored = 0")
+        conn.execute("UPDATE settings SET value = '10' WHERE key = 'keep_free_gb'")
+        conn.commit()
+        self.unit = Unit("tv", show, 1)
+        status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+        slots = [IndexerSlot(id=1, name="one", client=indexer)]
+        grabber = Grabber(
+            client, {1: slots[0]}, status, clock=lambda: world.now,
+            categories={"tv": "mm-movies"}, pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
+        )  # fmt: skip
+        world.may_fetch = grabber.may_fetch
+        self.runner = SearchRunner(slots, status, grabber, clock=lambda: world.now)
+
+    def __enter__(self) -> _Hunt:
+        self.runner.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.runner.stop()
+
+    def search(self, reason: str = "backlog") -> str | None:
+        now = self.world.now.isoformat()
+        return self.runner.run_job(search_state.enqueue(self.world.conn, self.unit, reason, now))
 
 
 class _Film(_Indexer):
@@ -1733,44 +1821,14 @@ def test_no_title_goes_for_a_release_that_would_not_be_taken_once_there_is_room(
 
 @pytest.mark.parametrize("spare", [0, 3, 8])
 def test_the_right_copy_of_another_shows_file_waits_for_room_and_is_fetched_once(
-    world, search, monkeypatch, spare
+    world, search, spare
 ):
     """Fetched into the room that is kept free, it would be stopped before a title goes, and
     fetched again."""
-    for _ in range(12):
-        world.title()
     conn = world.conn
-    profile = conn.execute(
-        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
-        " max_quality) VALUES ('Shows', 'tv', 'HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p')"
-    ).lastrowid
-    show = store.add_series(conn, tmdb_id=900, title="Quiet Engines", now=ISO, profile_id=profile)
-    conn.execute(
-        "UPDATE engine_series SET root_folder_id = ?, path = 'Quiet Engines'",
-        (world.root[world.library],),
-    )
-    conn.commit()
-    aired = (NOW - timedelta(days=400)).isoformat()
-    [episode] = [{"tmdb_episode_id": 1, "season_number": 1, "episode_number": 1}]
-    store.refresh_episodes(conn, show, [{**episode, "air_date_utc": aired}], ISO)
-    [held] = store.list_episodes(conn, show)
-    store.record_episode_file(conn, (held["id"],), "wrong.mkv", ISO, size_bytes=UNIT)
-    world.listed(world.library / "Quiet Engines" / "wrong.mkv", 1)
-    conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
-    # Only the show is looked for.
-    conn.execute("UPDATE engine_movies SET monitored = 0")
-    # Alone, the space that is kept free would do for it.
-    conn.execute("UPDATE settings SET value = '10' WHERE key = 'keep_free_gb'")
-    conn.commit()
+    indexer = _Episodes({"S01E01": 5})
+    hunt = _Hunt(world, ["replace"], indexer, _Sent(world))
     world.set_free(10 + spare)
-    status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
-    indexer = _RightCopies(5)
-    slots = [IndexerSlot(id=1, name="one", client=indexer)]
-    grabber = Grabber(
-        _Sent(world), {1: slots[0]}, status, clock=lambda: world.now,
-        categories={"tv": "mm-movies"}, pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
-    )  # fmt: skip
-    runner = SearchRunner(slots, status, grabber, clock=lambda: world.now)
     parts = RuntimeParts(
         mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
@@ -1784,24 +1842,56 @@ def test_the_right_copy_of_another_shows_file_waits_for_room_and_is_fetched_once
             world.now += timedelta(minutes=5)
             for due in planner.due_searches(conn, world.now):
                 searched += 1
-                runner.run_job(
-                    search_state.enqueue(conn, due.unit, due.reason, world.now.isoformat())
-                )
+                hunt.search(due.reason)
             assert world.evicts() == 0
 
-    runner.start()
-    try:
+    with hunt:
         go_on(4)
-        assert indexer.fetched == (spare > 5)
+        assert len(indexer.fetched) == (spare > 5)
         assert searched <= 6
         if spare < 5:
             [row] = [q for q in engine.queue() if q.title == "Quiet Engines"]
             assert row.attention == DISK_FULL
             world.set_free(18)
             go_on(9)
-    finally:
-        runner.stop()
-    assert indexer.fetched == 1 and list(_states(world).values()) == ["queued"]
+    assert len(indexer.fetched) == 1 and list(_states(world).values()) == ["queued"]
+
+
+@pytest.mark.parametrize("dead", ["gone", "refused"])
+def test_no_title_goes_for_a_dead_release_beside_a_right_copy_held_for_room(world, search, dead):
+    second = ("S01E02",)
+    indexer = _Episodes({"S01E01": 5, "S01E02": 5}, gone=second if dead == "gone" else ())
+    client = _Sent(world, refuses=second if dead == "refused" else ())
+    with _Hunt(world, ["replace", ""], indexer, client) as hunt:
+        world.set_free(10)
+        assert hunt.search() == "no_space"
+
+        assert world.evicts() == 0 and _asked_again(world) == 0
+
+
+def test_a_missing_episode_gets_its_room_beside_a_right_copy_held_for_room(world, search):
+    indexer = _Episodes({"S01E01": 5, "S01E02": 12})
+    with _Hunt(world, ["replace", ""], indexer, _Sent(world)) as hunt:
+        world.set_free(10)
+        assert hunt.search() == "no_space"
+
+        assert world.evicts() > 0 and _asked_again(world) == 1
+        assert hunt.search() == "grabbed"
+    assert indexer.fetched == ["S01E02"]
+
+
+@pytest.mark.parametrize("last", ["", "asked"])
+@pytest.mark.parametrize("single", [True, False])
+def test_a_pack_that_also_brings_right_copies_is_taken_only_where_no_single_does(
+    world, search, single, last
+):
+    indexer = _Episodes({"S01": 12} | ({"S01E03": 4} if single else {}))
+    with _Hunt(world, ["replace", "replace", last], indexer, _Sent(world)) as hunt:
+        world.set_free(14)
+        assert hunt.search() == "grabbed"
+
+    assert indexer.fetched == ["S01E03" if single else "S01"]
+    assert (world.evicts() == 0) is single
 
 
 def _stopped(world, *, archives: Path | None = None, library: Path | None = None) -> Path:

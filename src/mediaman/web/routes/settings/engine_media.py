@@ -340,6 +340,9 @@ def list_numbering_review() -> JSONResponse:
     return respond_ok({"episodes": items, "others": others})
 
 
+_ASK = "Replace it, or keep it? Titles may be removed to make room for the new copy."
+
+
 def _whose_file(row: sqlite3.Row) -> str:
     """What is known of a file that is another show's, and what is being done about it."""
     from mediaman.domain.engine.decide.whose import plain_name
@@ -354,10 +357,10 @@ def _whose_file(row: sqlite3.Row) -> str:
         namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",
     }.get(row["other_show_state"])
     if doubt:
-        return f"{doubt} Replace it, or keep it?"
+        return f"{doubt} {_ASK}"
     known = f"This is {other}, not {show}."
     if row["other_show_state"] == namesakes.LACKS:
-        return f"{known} {other} has no file of this episode. Replace it, or keep it?"
+        return f"{known} {other} has no file of this episode. {_ASK}"
     if not row["wanted"]:
         return f"{known} This episode isn’t wanted, so the right one isn’t looked for."
     return f"{known} Looking for the right one."

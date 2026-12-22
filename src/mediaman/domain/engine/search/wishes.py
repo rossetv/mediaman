@@ -41,6 +41,8 @@ _WAITING = (
     " JOIN engine_release_candidates c ON c.search_job_id = j.id"
     # Nothing goes for a better copy nobody asked for.
     " WHERE j.outcome = ? AND j.reason != 'cutoff' AND c.rank IS NOT NULL AND c.expires_at > ?"
+    # Nor for one there was room for: it was not taken for something else.
+    ' AND c.rejection LIKE \'%"reason": "no_space"%\''
     " AND NOT EXISTS (SELECT 1 FROM engine_search_jobs l WHERE l.kind = j.kind"
     "  AND l.title_id = j.title_id AND l.started_at IS NOT NULL AND l.id > j.id"
     # A search of the whole show and one of a season may have found the same release.
