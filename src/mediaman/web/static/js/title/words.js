@@ -226,15 +226,18 @@
     return say(name + ': ' + pill(copy, now, admin).text + '.');
   }
 
+  function placeKept(seconds) { return 'Your place is kept, ' + Math.max(1, Math.round(seconds / 60)) + '\u00a0min\u00a0in.'; }
+
   function filmLine(d, now, admin, playing, size) {
     var item = now.item;
-    if (playing) return now.copy ? copyLine(now.copy, now, admin) : null;
+    if (playing) {
+      if (now.copy) return copyLine(now.copy, now, admin);
+      // Back from an eviction, before the library gives their place to the play button.
+      return d.kept_place ? say(placeKept(d.kept_place)) : null;
+    }
     if (!item) {
       var gone = now.evicted;
-      if (gone) {
-        var minutes = gone.kept_place ? Math.max(1, Math.round(gone.kept_place / 60)) : 0;
-        return say(gone.said + (minutes ? ' Your place is kept, ' + minutes + '\u00a0min\u00a0in.' : ''));
-      }
+      if (gone) return say(gone.said + (gone.kept_place ? ' ' + placeKept(gone.kept_place) : ''));
       if (admin && size) return W.room(size) ? say(W.room(size)) : null;
       return withMail('', mailOf(now, false));
     }

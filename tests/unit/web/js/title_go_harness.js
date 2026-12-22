@@ -1,0 +1,256 @@
+// Runs the real title/now.js and title/go.js (with words.js, say.js and core/dom.js) over the
+// fake DOM and a clock stepped by hand, and prints what one scenario saw.
+// Usage: node title_go_harness.js <scenario>
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { makeDocument, click, fire, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const TITLES = JSON.parse(fs.readFileSync(path.join(__dirname, 'title_fixtures.json'), 'utf8')).titles;
+const START = Date.parse('2026-12-22T15:00:00+00:00');
+
+const copy = (x) => JSON.parse(JSON.stringify(x));
+const nowOf = (name, more) => Object.assign(copy(TITLES[name].now), more);
+
+function world() {
+  const document = makeDocument();
+  const clock = { at: START, timers: [], next: 1 };
+  const reads = [];
+  const window = {
+    MMWatch: { core: { safePath: (p) => p, settingsUrl: '/settings#notifications' } },
+    MM: {
+      api: {
+        poll: (fn) => fn,
+        get: (url) => new Promise((resolve, reject) => reads.push({ url, at: clock.at - START, resolve, reject })),
+      },
+    },
+  };
+  const context = vm.createContext({
+    window,
+    document,
+    clock,
+    setTimeout: (fn, ms) => { clock.timers.push({ id: clock.next, fn, due: clock.at + ms }); return clock.next++; },
+    clearTimeout: (id) => { clock.timers = clock.timers.filter((t) => t.id !== id); },
+  });
+  vm.runInContext('Date.now = function () { return clock.at; };', context);
+  for (const file of ['core/dom.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js']) {
+    vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), context, { filename: file });
+  }
+  /* The delay of the one read waiting to be made, or null. */
+  const next = () => (clock.timers.length ? clock.timers[0].due - clock.at : null);
+  const step = async (ms) => {
+    clock.at += ms;
+    const due = clock.timers.filter((t) => t.due <= clock.at);
+    clock.timers = clock.timers.filter((t) => t.due > clock.at);
+    due.forEach((t) => t.fn());
+    await settle();
+  };
+  const answer = async (now) => { reads[reads.length - 1].resolve(copy(now)); await settle(); };
+  const fail = async (status) => { reads[reads.length - 1].reject({ status }); await settle(); };
+  return { window, document, clock, reads, next, step, answer, fail };
+}
+
+function watching(first) {
+  const w = world();
+  const seen = { changed: [], arrived: 0 };
+  w.watch = w.window.MM.title.now.watch('/now', copy(first), (now) => seen.changed.push(copy(now)), () => seen.arrived++);
+  return Object.assign(w, { seen });
+}
+
+/* A page holding the title *name*, its button and line drawn into the body. */
+function paged(name, admin) {
+  const w = world();
+  const state = { d: copy(TITLES[name].d), now: copy(TITLES[name].now), asked: [], refreshed: 0, opened: [], lines: 0 };
+  w.window.MM.title.more = {
+    line: (film) => { state.lines++; const b = w.document.createElement('button'); b.textContent = 'languages of ' + film.key; return b; },
+    open: (film) => state.opened.push(film.key),
+  };
+  const page = {
+    admin: !!admin,
+    data: () => state.d,
+    now: () => state.now,
+    ask: (seasons, from) => new Promise((resolve, reject) => { state.asked.push({ seasons, from }); state.resolve = resolve; state.reject = reject; }),
+    refresh: () => state.refreshed++,
+  };
+  const go = w.window.MM.title.go.make(page);
+  [go.button, go.more, go.under].forEach((n) => w.document.body.appendChild(n));
+  go.draw();
+  return Object.assign(w, { state, go });
+}
+
+const face = (b) => ({
+  text: b.textContent, mode: b.className.split(' ').find((c) => c.startsWith('is-')),
+  href: b.getAttribute('href'), role: b.getAttribute('role'), busy: b.getAttribute('aria-busy'),
+});
+
+const SCENARIOS = {
+  async paces() {
+    const out = {};
+    for (const name of ['ttl_coming', 'ttl_lost', 'ttl_soon_asked', 'ttl_here', 'ttl_none', 'ttl_off', 'ttl_mixed']) {
+      out[name] = watching(TITLES[name].now).next();
+    }
+    return out;
+  },
+  async starting() {
+    const w = watching(TITLES.ttl_starting.now);
+    const delays = [];
+    for (let i = 0; i < 8 && w.next() !== null; i++) {
+      delays.push(w.next());
+      await w.step(w.next());
+      await w.answer(TITLES.ttl_starting.now);
+    }
+    return { delays, stalled: w.watch.get().stalled === true };
+  },
+  async afterAPress() {
+    const w = watching(TITLES.ttl_lost.now);
+    const before = w.next();
+    const done = w.watch.press();
+    const during = w.next();
+    done();
+    const atOnce = w.reads.length;
+    const looking = nowOf('ttl_lost', { item: Object.assign(copy(TITLES.ttl_lost.now.item), { looking: true }) });
+    await w.answer(looking);
+    const soon = w.next();
+    let quick = 0;
+    while (w.next() === 2000 && quick < 60) { await w.step(2000); await w.answer(looking); quick++; }
+    return { before, during, atOnce, soon, quick, later: w.next() };
+  },
+  async stale() {
+    const w = watching(TITLES.ttl_coming.now);
+    await w.step(5000);
+    const older = w.reads[0];
+    const first = w.watch.press();
+    const second = w.watch.press();
+    older.resolve(copy(TITLES.ttl_stuck.now));
+    await settle();
+    first();
+    const whileOneIsOut = w.reads.length;
+    second();
+    return { changed: w.seen.changed.length, whileOneIsOut, thenReads: w.reads.length - whileOneIsOut };
+  },
+  async hiddenTab() {
+    const w = watching(TITLES.ttl_coming.now);
+    w.document.hidden = true;
+    w.document.listeners.visibilitychange.forEach((fn) => fn());
+    const hidden = w.next();
+    w.document.hidden = false;
+    w.document.listeners.visibilitychange.forEach((fn) => fn());
+    const shown = w.reads.length;
+    w.watch.stop();
+    await w.answer(TITLES.ttl_stuck.now);
+    return { hidden, shown, afterStop: { next: w.next(), changed: w.seen.changed.length } };
+  },
+  async unreached() {
+    const w = watching(TITLES.ttl_coming.now);
+    const lost = [];
+    await w.step(5000);
+    for (let i = 0; i < 13; i++) {
+      await w.fail(0);
+      lost.push(w.watch.get().lost === true);
+      await w.step(5000);
+    }
+    await w.answer(TITLES.ttl_coming.now);
+    return { first: lost[0], after: lost[lost.length - 1], told: w.seen.changed.length, back: w.watch.get().lost === true };
+  },
+  async gone() {
+    const w = watching(TITLES.ttl_coming.now);
+    await w.step(5000);
+    await w.fail(404);
+    return { next: w.next() };
+  },
+  async landing() {
+    const show = TITLES.ttl_coming_show.now;
+    const w = watching(show);
+    const more = copy(show);
+    more.seasons[0].have = 9;
+    await w.step(5000);
+    await w.answer(more);
+    await w.step(5000);
+    await w.answer(more);
+    const seasons = w.seen.arrived;
+    const film = watching(TITLES.ttl_coming.now);
+    await film.step(5000);
+    await film.answer(nowOf('ttl_coming', { library_ref: 'movie-501', item: null }));
+    return { seasons, film: film.seen.arrived, changed: w.seen.changed.length };
+  },
+  async oneButton() {
+    const p = paged('ttl_none');
+    const b = p.go.button;
+    b.focus();
+    const seen = [face(b)];
+    const draw = (name, more) => { p.state.d = copy(TITLES[name].d); p.state.now = copy(TITLES[name].now); Object.assign(p.state.d, more); p.go.draw(); seen.push(face(b)); };
+    draw('ttl_lost');
+    draw('ttl_coming');
+    const fill = b.querySelector('.ttl-go__fill').style.transform;
+    const words = b.querySelector('.ttl-go__face');
+    p.state.now.item.percent = 35;
+    p.go.draw();
+    const sameWords = b.querySelector('.ttl-go__face') === words;
+    draw('ttl_here');
+    return { seen, fill, sameWords, same: p.go.button === b && b.parentNode === p.document.body, focused: p.document.activeElement === b };
+  },
+  async pressed() {
+    const p = paged('ttl_none_show');
+    const b = p.go.button;
+    fire(p.document, b, 'keydown', { key: 'Enter' });
+    fire(p.document, b, 'keydown', { key: ' ' });
+    click(p.document, b);
+    const sending = face(b);
+    p.state.reject({ text: 'That is your limit for today.', final: false });
+    await settle();
+    const refused = p.go.under.textContent;
+    click(p.document, p.go.under.querySelector('.ttl__retry'));
+    p.state.reject({ text: 'Deleted by an admin.', final: true });
+    await settle();
+    return { asked: p.state.asked, sending, refused, final: { text: p.go.under.textContent, retry: !!p.go.under.querySelector('.ttl__retry') } };
+  },
+  async keyboard() {
+    const p = paged('ttl_none');
+    fire(p.document, p.go.button, 'keydown', { key: 'Enter' });
+    return { asked: p.state.asked, tab: p.go.button.getAttribute('tabindex') };
+  },
+  async line() {
+    const p = paged('ttl_stuck', true);
+    const line = p.go.under.querySelector('.ttl__status');
+    p.go.draw();
+    const link = line.querySelector('.ttl-link');
+    return {
+      button: { href: p.go.button.getAttribute('href'), label: p.go.button.getAttribute('aria-label') },
+      text: line.textContent, bad: line.classList.contains('ttl-bad'), kept: p.go.under.querySelector('.ttl__status') === line,
+      link: [link.getAttribute('href'), link.hasAttribute('data-dl-open')],
+    };
+  },
+  async lineGet() {
+    const p = paged('ttl_mixed');
+    p.state.now.item = null;
+    p.state.now.seasons = [p.state.now.seasons[2], Object.assign(p.state.now.seasons[15], { askable: true })];
+    p.go.draw();
+    click(p.document, p.go.under.querySelector('.ttl-link'));
+    p.state.reject({ text: 'No indexer answered.' });
+    await settle();
+    return { button: p.go.button.textContent, asked: p.state.asked, under: p.go.under.textContent };
+  },
+  async held() {
+    const p = paged('ttl_none');
+    const before = { more: p.go.more.hasAttribute('hidden'), under: p.go.under.textContent };
+    p.state.d = copy(TITLES.ttl_here.d);
+    p.state.now = copy(TITLES.ttl_here.now);
+    p.go.draw();
+    p.go.draw();
+    click(p.document, p.go.more);
+    return { before, after: { more: p.go.more.hasAttribute('hidden'), under: p.go.under.textContent }, lines: p.state.lines, opened: p.state.opened };
+  },
+  async size() {
+    const gb = 1024 ** 3;
+    const p = paged('ttl_none', true);
+    const viewer = paged('ttl_none');
+    p.reads[0].resolve({ low: 7 * gb, high: 20 * gb, free: 410 * gb });
+    await settle();
+    p.go.draw();
+    return { urls: p.reads.map((r) => r.url), viewer: viewer.reads.length, line: p.go.under.textContent };
+  },
+};
+
+SCENARIOS[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));
