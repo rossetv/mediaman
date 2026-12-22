@@ -237,6 +237,7 @@ In NZBGet:
 
 - **Login.** The control or restricted login, not the add-only one.
 - **KeepHistory** above 0, and unpacking on.
+- **RenameAfterUnpack** off, or a season pack can lose episodes. On NZBGet 25.4 or newer, Settings → Downloading offers to switch it off.
 - **Categories.** `mm-movies`, `mm-tv` and, for anime, `mm-anime`, or your own names, set for each kind of library under Settings → Downloading, each with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/mm-movies`. On NZBGet 25.4 or newer, that page can add missing ones for you.
 
 NZBGet and mediaman see the library folders under the same paths, and user 1000 can write in them and in what NZBGet puts there. Downloads are then renamed into place, not copied. If NZBGet must see them elsewhere, give both paths under Settings → Quality & Files → Finished downloads.
