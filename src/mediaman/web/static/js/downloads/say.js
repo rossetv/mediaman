@@ -48,6 +48,7 @@
     failed: 'The last copy failed. mediaman keeps looking by itself.',
     none_better: 'The copy you have is the best there is right now.',
     another: 'Looking for another copy.',
+    turn: 'It’s looked for by itself when its turn comes.',
     news_server: 'NZBGet gets nothing from its news server. This goes on by itself once the server answers.'
   };
   // Where a viewer is told other words than an admin.
@@ -212,6 +213,7 @@
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
         if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
+        if (item.told === 'turn') return said('Not looked for yet', line(kind, who));
         if (state === 'given_up') return said('Couldn’t find it', line(kind, 'still looks once a week', who));
         return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {

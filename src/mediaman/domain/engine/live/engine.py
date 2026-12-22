@@ -677,7 +677,7 @@ class LiveEngine:
         if not missing:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
-        progresses = _progress(conn, list(missing))
+        progresses = _progress(conn, list(missing), self._parts.runner.waited_for())
         records = planner.attempts(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         items = []
@@ -827,18 +827,18 @@ def _missing(
 
 
 def _progress(
-    conn: sqlite3.Connection, units: list[Unit]
+    conn: sqlite3.Connection, units: list[Unit], waited: Collection[int]
 ) -> dict[Unit, search_state.SearchProgress]:
     """How each unit has been searched for, counted as ``search_state.search_progress`` counts
     it, in two statements for each run of units ``reads.chunks`` makes."""
     found: dict[Unit, search_state.SearchProgress] = {}
     for chunk in reads.chunks(units):
-        found.update(_progress_of(conn, chunk))
+        found.update(_progress_of(conn, chunk, waited))
     return found
 
 
 def _progress_of(
-    conn: sqlite3.Connection, units: Sequence[Unit]
+    conn: sqlite3.Connection, units: Sequence[Unit], waited: Collection[int]
 ) -> dict[Unit, search_state.SearchProgress]:
     movies = sorted({u.title_id for u in units if u.kind == "movie"})
     shows = sorted({u.title_id for u in units if u.kind == "tv"})
@@ -865,7 +865,7 @@ def _progress_of(
     title_ids = sorted({*movies, *shows})
     jobs: dict[tuple[str, int], list[sqlite3.Row]] = defaultdict(list)
     for r in conn.execute(
-        "SELECT kind, title_id, season_number, reason, created_at, started_at, finished_at,"
+        "SELECT id, kind, title_id, season_number, reason, created_at, started_at, finished_at,"
         " outcome FROM engine_search_jobs"
         " WHERE NOT (started_at IS NULL AND finished_at IS NOT NULL)"
         f" AND title_id IN ({_marks(title_ids)})",
@@ -882,6 +882,7 @@ def _progress_of(
         found[unit] = search_state.progress_of_jobs(
             (j for j in jobs[(unit.kind, unit.title_id)] if j["season_number"] in (season, None)),
             start,
+            waited,
         )
     return found
 

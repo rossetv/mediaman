@@ -88,6 +88,10 @@ const scenarios = {
       short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,
       noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
       told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away'].map((told) => [told, D.facts({ ...searching, told })])),
+      turn: (() => {
+        const item = { ...searching, looking: false, told: 'turn', group: 'way' };
+        return { say: D.say(item), facts: D.facts(item), viewers: D.facts({ ...item, can: [] }) };
+      })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),

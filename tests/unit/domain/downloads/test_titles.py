@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
@@ -709,3 +710,19 @@ def test_two_films_of_one_name_are_told_apart_by_their_years_the_kept_one_too(co
     named = {(i["state"], i["title"]) for i in _listed(conn)}
 
     assert named >= {("kept", "Ember Coast (2024)"), ("searching", "Ember Coast (1998)")}
+
+
+@pytest.mark.parametrize(("outcome", "told"), [("", "turn"), ("another", "turn")])
+def test_a_search_still_waiting_its_turn_is_not_said_to_be_looking(outcome, told):
+    (row,) = _gathered(_queued("searching", 1, searches=0, looking=False, outcome=outcome))
+
+    assert (row.item["looking"], row.item["group"], row.item["told"]) == (False, "way", told)
+
+
+def test_a_search_waiting_its_turn_is_listed_as_not_looking_on_every_page(conn, fake):
+    fake.add_title(FILM)
+    fake.searched(FILM, times=2, looking=False, outcome="none_found")
+
+    (item,) = engine_queue(fake, NOW)[0]
+
+    assert item["looking"] is False

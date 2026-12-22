@@ -1973,3 +1973,11 @@ def test_a_post_that_cannot_be_judged_does_not_cost_the_search_the_others(world)
     listed = runner.search_releases(TitleKey("tv", 901), 1)
 
     assert [r.name for r in listed] == [E02]
+
+
+def test_a_search_for_another_copy_a_person_asked_for_is_waited_for_until_it_has_run(world):
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+
+    runner.retry_later(Unit("tv", world.series, 1))
+    (job,) = runner.waited_for()
+    assert world.job(job)["reason"] == "retry"

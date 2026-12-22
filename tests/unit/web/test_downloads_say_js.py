@@ -308,3 +308,11 @@ def test_notes_under_one_heading_stand_as_one_and_are_red_only_where_nothing_can
         "starting": "care",
         "unreached": "care",
     }
+
+
+def test_a_title_waiting_its_turn_is_not_said_to_be_looked_for_now() -> None:
+    turn = _run("made")["turn"]
+
+    assert turn["say"]["when"] == "Not looked for yet"
+    for facts in (turn["facts"], turn["viewers"]):
+        assert facts.startswith("It’s looked for by itself when its turn comes."), facts

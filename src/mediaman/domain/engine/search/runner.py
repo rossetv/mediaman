@@ -246,6 +246,11 @@ class SearchRunner:
 
     # --- Searches that grab -----------------------------------------------
 
+    def waited_for(self) -> frozenset[int]:
+        """The jobs of another reason than a press that a person waits for."""
+        with self._asked_lock:
+            return frozenset(self._asked_jobs)
+
     def press(self, unit: Unit, *, requested_by: int | None = None) -> int:
         """Queue a search a person asked for, start that search at once and return its job id;
         a search left waiting from before does not go ahead of it."""

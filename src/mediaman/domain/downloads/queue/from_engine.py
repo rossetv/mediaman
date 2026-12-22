@@ -186,6 +186,7 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         ],
         kind=_media_type(key),
     )
+    item["looking"] = any(q.looking for q in searches)
     return _with_id(item, key, *searches)
 
 

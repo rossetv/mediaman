@@ -33,6 +33,8 @@ def test_each_state_is_told_in_words(out) -> None:
         "Paused": "Paused",
         "Looking": "Looking for a copy",
         "Stuck": "Looking for a copy · next attempt in ~4h",
+        "Wanted": "Wanted",
+        "Later": "Wanted · next attempt in ~4h",
         "Ready": "Ready to watch",
         "Part": "Some episodes ready",
         "Told": "Needs attention · " + _WHY,

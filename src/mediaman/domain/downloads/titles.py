@@ -431,6 +431,8 @@ def _item(
     told = next((p.told for p in lead if p.told), "")
     if any(p.told == "another" and p.looking for p in parts):
         told = "another"
+    elif told == "another" and state in _SEARCHED:
+        told = ""  # said only while a search for it runs or a person waits for one
     group: Group = "way"
     if better:
         group = "back"
@@ -459,6 +461,9 @@ def _item(
         item["room"] = first.room
     if state in _SEARCHED:
         item["looking"] = any(p.looking for p in parts)
+        # Never searched for yet, and no search of it runs: it waits for its turn.
+        if not (item["looking"] or told) and group == "way":
+            told = "turn"
         if since := min((p.since for p in parts if p.since), default=None):
             item["since"] = since.isoformat()
         if soonest := min((p.next_look for p in lead if p.next_look), default=None):

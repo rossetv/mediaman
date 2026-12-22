@@ -275,6 +275,12 @@ def _strip_state(state: object, space: object) -> str:
     return ACTION_WAITING_FOR_SPACE if space else str(state)
 
 
+def _said_of(state: object, space: object, looking: object) -> str:
+    """The TV's word for it: a title no search runs for is only wanted."""
+    said = _strip_state(state, space)
+    return "wanted" if said in ("searching", "stuck") and looking is False else said
+
+
 def _telling_last(items: Sequence[strip.StripItem]) -> list[strip.StripItem]:
     """*items* with the most telling last: of several of one title it stands, told after the rest."""
     return sorted(
@@ -293,7 +299,7 @@ def _strip_held(request: Request) -> Held:
         return {}
     held: Held = {}
     for item in _telling_last(answer.strip.items):
-        said = (_strip_state(item.state, item.space), item.percent)
+        said = (_said_of(item.state, item.space, item.looking), item.percent)
         if item.tmdb_id:
             held[f"tmdb-{'movie' if item.kind == 'movie' else 'tv'}-{item.tmdb_id}"] = said
         if item.ref:
@@ -310,7 +316,7 @@ def _strip_seasons(request: Request) -> dict[str, dict[int, tuple[str, int]]]:
         return {}
     held: dict[str, dict[int, tuple[str, int]]] = {}
     for item in _telling_last(answer.strip.items):
-        said = (_strip_state(item.state, item.space), item.percent)
+        said = (_said_of(item.state, item.space, item.looking), item.percent)
         for ref in (f"tmdb-tv-{item.tmdb_id}" if item.tmdb_id else "", item.ref):
             if ref and item.seasons:
                 held.setdefault(ref, {}).update(dict.fromkeys(item.seasons, said))
@@ -381,7 +387,8 @@ def _card(
         state, done = _held_as(raw["download_state"], raw.get("download_pct"), refs, strip_held)
     else:
         # The Downloads row's own cards are the strip's.
-        state, done = _strip_state(raw.get("state"), raw.get("space")), raw.get("percent")
+        state = _said_of(raw.get("state"), raw.get("space"), raw.get("looking"))
+        done = raw.get("percent")
     year = raw.get("year")
     poster = raw.get("poster_url")
     if isinstance(poster, str):

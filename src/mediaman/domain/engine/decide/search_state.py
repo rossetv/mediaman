@@ -542,7 +542,7 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
     season = _season_param(unit)
     start = _window_start(conn, unit)
     jobs = conn.execute(
-        "SELECT reason, created_at, started_at, finished_at, outcome FROM engine_search_jobs"
+        "SELECT id, reason, created_at, started_at, finished_at, outcome FROM engine_search_jobs"
         " WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
         " AND NOT (started_at IS NULL AND finished_at IS NOT NULL)"
@@ -552,10 +552,13 @@ def search_progress(conn: sqlite3.Connection, unit: Unit) -> SearchProgress:
     return progress_of_jobs(jobs, start)
 
 
-def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> SearchProgress:
+def progress_of_jobs(
+    jobs: Iterable[sqlite3.Row], start: datetime | None, waited: Collection[int] = ()
+) -> SearchProgress:
     """``SearchProgress`` of a unit's search jobs, those closed unstarted left out, counting
     those created after *start*. One the daily limits stopped counts as no search, but is told
-    as how the latest ended."""
+    as how the latest ended. One still waiting looks only where a person waits for it: a press,
+    or a job of *waited*."""
     asked, started = [], []
     ended: list[tuple[str, str]] = []
     finished: list[tuple[str, str]] = []
@@ -572,7 +575,8 @@ def progress_of_jobs(jobs: Iterable[sqlite3.Row], start: datetime | None) -> Sea
         if ran is not None:
             started.append(ran)
         if job["finished_at"] is None:
-            looking = True
+            # Else it may wait hours for its turn, or for the daily limit to start again.
+            looking = looking or ran is not None or job["reason"] == "press" or job["id"] in waited
             retrying = retrying or job["reason"] == "retry"
         else:
             finished.append((job["finished_at"], str(job["outcome"] or "")))

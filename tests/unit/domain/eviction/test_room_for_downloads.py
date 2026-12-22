@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1443,8 +1444,10 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
         "limit" if why == "over the limit" else "waiting",
         "for:Glass Harbour",
     )
+    # No person waits for a search of it.
+    runner = SimpleNamespace(waited_for=frozenset)
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn, runner=None, grabber=None, watcher=None,
+        mode="on", connect=lambda: world.conn, runner=runner, grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     items, *_ = engine_queue(LiveEngine(parts, clock=lambda: NOW), NOW)
