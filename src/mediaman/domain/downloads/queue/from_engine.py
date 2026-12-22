@@ -182,7 +182,7 @@ def _not_out(key: TitleKey, state: TitleState | None) -> bool:
         return False
     if key.kind == "movie":
         return True
-    return not any(s.with_file or (s.wanted and s.aired) for s in state.seasons)
+    return not any(s.with_file or s.missing for s in state.seasons)
 
 
 def _coming(

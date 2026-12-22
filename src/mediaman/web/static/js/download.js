@@ -170,6 +170,12 @@
         if (data.state === 'unknown') return;
         reconnected();
         _pollDrawn = poll;
+        if (data.state === 'stopped') {
+          _pollStopped = true;
+          _stopPolling();
+          fail('refused', 'The download was stopped.', 'Ask whoever sent you this link.');
+          return;
+        }
         draw(data);
 
         if (data.state === 'ready') {

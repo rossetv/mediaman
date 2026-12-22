@@ -165,7 +165,7 @@ class LiveEngine:
         return reads.title_for(self._conn(), kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
 
     def episodes(self, key: TitleKey, season: int | None = None) -> tuple[api.EpisodeState, ...]:
-        return reads.episodes(self._conn(), key, season)
+        return reads.episodes(self._conn(), key, self._clock(), season)
 
     def set_episodes_wanted(
         self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool

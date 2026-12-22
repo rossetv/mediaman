@@ -498,3 +498,10 @@ def test_an_answer_of_unknown_does_not_clear_reconnecting() -> None:
 
     assert "Reconnecting…" in seen["words"]
     assert "You can close this page" not in seen["words"]
+
+
+def test_a_download_somebody_stopped_is_said_so_and_followed_no_more() -> None:
+    seen = _run("stopped")
+
+    assert "The download was stopped." in seen["words"] and seen["alert"]
+    assert seen["buttons"] == ["Reload this page"] and not seen["polling"]

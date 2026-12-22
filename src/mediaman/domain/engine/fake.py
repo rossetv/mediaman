@@ -746,8 +746,13 @@ class FakeEngine:
         if key.kind == "tv":
             numbers = {e.season for e in self._catalog[key].episodes}
             seasons = tuple(self._season(key, n) for n in sorted(numbers))
+        stopped = tracked.wanted - {s.number for s in seasons if s.wanted}
         wanted_aired = [
-            s for s in self._slots(key) if self._wants(tracked, s) and self._aired(key, s)
+            s
+            for s in self._slots(key)
+            if self._wants(tracked, s)
+            and self._aired(key, s)
+            and (key.kind == "movie" or _unit(s) not in stopped)
         ]
         missing = [s for s in wanted_aired if s not in tracked.files]
         if wanted_aired and not missing:
@@ -757,7 +762,7 @@ class FakeEngine:
         elif grabs:
             held = all(g.status is QueueStatus.NEEDS_ATTENTION for g in grabs)
             status = TitleStatus.NEEDS_ATTENTION if held else TitleStatus.DOWNLOADING
-        elif tracked.wanted:
+        elif tracked.wanted if key.kind == "movie" else any(s.wanted for s in seasons):
             status = TitleStatus.QUEUED
         elif tracked.files:
             status = TitleStatus.IN_LIBRARY
@@ -769,7 +774,11 @@ class FakeEngine:
         tracked = self._titles[key]
         episodes = {e: d for e, d in self._catalog[key].episodes.items() if e.season == number}
         aired = [e for e in episodes if self._aired(key, e)]
-        wanted = number in tracked.wanted
+        left = [e for e in episodes if e not in tracked.files]
+        stopped = any(e in tracked.unwanted for e in aired if e in left)
+        wanted = number in tracked.wanted and not (
+            stopped and not any(self._wants(tracked, e) for e in left)
+        )
         upcoming = [d for e, d in episodes.items() if d is not None and not self._aired(key, e)]
         return SeasonState(
             number=number,

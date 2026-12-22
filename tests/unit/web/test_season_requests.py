@@ -425,7 +425,7 @@ def test_episodes_somebody_stopped_are_fetched_again_when_their_season_is_asked_
     monkeypatch.setattr(current, "_published", [engine])
     key = TitleKey("tv", 700)
     # What Stop does to a download held for room: its episodes are unwanted, the season is not.
-    engine.set_episodes_wanted(key, frozenset(EpisodeRef(1, n) for n in range(1 + files, 5)), False)
+    engine.set_episodes_wanted(key, frozenset(EpisodeRef(1, n) for n in range(1 + files, 4)), False)
 
     if door == "ask":
         tracked = engine.title_for("tv", tmdb_id=700)
@@ -447,6 +447,5 @@ def test_episodes_somebody_stopped_are_fetched_again_when_their_season_is_asked_
         assert result.ok, result.message
 
     wanted = {e.episode.number for e in engine.episodes(key, 1) if e.wanted}
-    # Fetching the whole season again, as History does, wants what is still to air as well.
-    assert wanted == ({1, 2, 3} if door == "ask" else {1, 2, 3, 4})
+    assert wanted == {1, 2, 3, 4}
     assert engine._parts.runner.pressed

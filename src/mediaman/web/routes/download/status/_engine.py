@@ -34,7 +34,7 @@ def engine_status(
 ) -> DownloadItem:
     """How the download of the title, or of its season *season_number*, stands, and whether it
     waits for room, as the Downloads list tells it. "ready" means the engine holds all of it;
-    the caller checks the library has it too."""
+    the caller checks the library has it too. "stopped" means nothing is bringing the rest."""
     items = [
         item
         for item in engine.queue()
@@ -53,6 +53,8 @@ def engine_status(
     found = engine.states([key]).get(key)
     if _is_there(found, season_number):
         state, progress = "ready", 100
+    elif _is_stopped(found, season_number):
+        state, progress = "stopped", 0
     else:
         state, progress = "searching", 0
     return build_item(
@@ -74,7 +76,16 @@ def _is_there(found: TitleState | None, season_number: int | None) -> bool:
     if season_number is None:
         return found.status is TitleStatus.IN_LIBRARY
     season = next((s for s in found.seasons if s.number == season_number), None)
-    return season is not None and catalog.season_held(season)
+    return season is not None and catalog.season_held(season) and not catalog.season_stopped(season)
+
+
+def _is_stopped(found: TitleState | None, season_number: int | None) -> bool:
+    if found is None:
+        return False
+    if season_number is None:
+        return found.status is TitleStatus.NOT_WANTED
+    season = next((s for s in found.seasons if s.number == season_number), None)
+    return season is not None and (not season.wanted or catalog.season_stopped(season))
 
 
 def _downloading(dl_id: str, name: str, media_type: str, items: list[QueueItem]) -> DownloadItem:

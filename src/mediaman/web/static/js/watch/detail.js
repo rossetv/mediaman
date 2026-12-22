@@ -4173,6 +4173,8 @@
       } else if (said() !== sizes) redrawActions(ref);
       if (c !== cur || c.ref !== ref) return;
       if (r.state === 'searching') recheck(c);
+      // Stopped: the title's own reply says what it is now.
+      else if (r.state === 'stopped') askAgain(c).catch(function () {});
       schedulePoll(r.state === 'unknown' ? POLL_SLOW_MS : nextPoll());
     }).catch(function (err) { pollFailed(err, c, ref); });
   }

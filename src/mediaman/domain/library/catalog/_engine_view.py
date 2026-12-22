@@ -52,8 +52,9 @@ def season_held(season: SeasonState) -> bool:
 
 
 def season_stopped(season: SeasonState) -> bool:
-    """Whether aired episodes of a wanted season have no file and are not wanted: somebody
-    stopped them, and asking for the season fetches them again."""
+    """Whether aired episodes of a season with more still to be had have no file and are not
+    wanted: somebody stopped them, and asking for the season fetches them again. With nothing
+    more to be had the season itself reads as not wanted."""
     return season.wanted and season.aired > season.with_file + season.missing
 
 
@@ -234,7 +235,7 @@ def still_to_air(seasons: Iterable[SeasonState], number: int | None) -> tuple[bo
     """Whether nothing wanted of a show, or of its season *number*, has aired yet, and when the
     first of it does (None when nothing says)."""
     judged = [s for s in seasons if s.number > 0 and s.wanted and number in (None, s.number)]
-    if not judged or any(s.aired or s.with_file for s in judged):
+    if not judged or any(s.missing or s.with_file for s in judged):
         return False, None
     dates = [s.next_airing for s in judged if s.next_airing is not None]
     return bool(dates), min(dates) if dates else None

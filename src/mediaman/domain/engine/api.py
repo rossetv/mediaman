@@ -173,6 +173,8 @@ class Added:
 @dataclass(frozen=True)
 class SeasonState:
     number: int
+    #: False too for a season with nothing more to be had, now or later, of which aired
+    #: episodes with no file were stopped.
     wanted: bool
     evicted: bool
     episodes: int
