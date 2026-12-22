@@ -90,7 +90,7 @@ def test_the_downloads_panel_first_draws_the_rows_it_settles_on(
         searched = next(r for r in settled["rows"] if r["text"].startswith(SEARCHED[0]))
         assert "Asked by bob" in searched["text"]
         assert "searched 20×" in searched["text"]
-        assert searched["acts"] == ["dl-pop__act is-arr", "abandon"]
+        assert searched["acts"] == ["abandon"]
         assert "Coming up" in "".join(settled["groups"])
         assert all(any(r["text"].startswith(c[0]) for r in settled["rows"]) for c in CALENDAR)
     finally:

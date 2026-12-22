@@ -41,7 +41,7 @@ class Movie:
     gb: float
     added: str
     watched: str | None = None
-    #: reclaimable, kept, none_found, hand_picked, not_in_arr or arrived_today
+    #: reclaimable, kept, none_found, hand_picked, not_tracked or arrived_today
     status: str = "reclaimable"
     year: int = 2019
 
@@ -102,7 +102,7 @@ MOVIES = [
     Movie("Tin Kingdom", 8, "2023-08-10", "2026-12-01", "kept"),
     Movie("Northbound Echo", 10, "2022-01-10", "2024-01-01", "none_found"),
     Movie("Pale Meridian", 9, "2022-02-10", "2024-02-01", "hand_picked"),
-    Movie("The Cartographer's Daughter", 11, "2022-03-10", "2024-03-01", "not_in_arr"),
+    Movie("The Cartographer's Daughter", 11, "2022-03-10", "2024-03-01", "not_tracked"),
     Movie("The Weight of Rain", 12, "2026-12-12T07:00:00", status="arrived_today", year=2026),
 ]
 

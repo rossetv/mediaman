@@ -1,4 +1,4 @@
-"""The real mediaman app on 127.0.0.1 with the made-up library, Plex, Radarr, Sonarr and TMDB
+"""The real mediaman app on 127.0.0.1 with the made-up library, Plex, the download engine and TMDB
 answered by fakes in-process (TMDB's in ``tmdb.py``), its disks and clock set by the state it is in.
 
 Run as ``python -m tests.e2e.watch.server <data dir> <port> [state]``. Before it serves it writes
@@ -16,10 +16,12 @@ Seams, all in this process and none in the app:
 - disks: ``domain.eviction.disks._read`` answers each library folder's total and free bytes
   from the state, so /media/movies and /media/tv need not exist; and as nothing is ever
   removed, a title's path is checked against the delete folders by name alone.
+- downloads: the app runs with the engine on. The real one is never started:
+  ``engine.fake.FakeEngine``, filled by the state, is published in its place.
 - setup: in the ``fresh`` states there is no account, and the setup code is fixed
-  (``states.SETUP_CODE``); plex.tv, Radarr, Sonarr, NZBGet at nzbget.test:6789 and an SMTP
-  server at smtp.test are fakes too. ``/_watch/plex_tv?mode=no_server`` makes plex.tv's
-  account own no server.
+  (``states.SETUP_CODE``); plex.tv, the Sonarr and Radarr a library is brought in from,
+  NZBGet at nzbget.test:6789 and an SMTP server at smtp.test are fakes too.
+  ``/_watch/plex_tv?mode=no_server`` makes plex.tv's account own no server.
 - mail: Mailgun answers every send, and each mail sent is written to ``mail.jsonl`` in the
   data dir (to, subject, html), so a test can open the link it holds.
 - AI: a taste portrait asked of the model is answered, after a second and a half, with
@@ -546,36 +548,19 @@ def _plex(path: str, query: dict[str, list[str]]) -> requests.Response:
     return base._answer(200, node, xml) if node else base._answer(404, "", xml)
 
 
-def _arr(
-    service: str, method: str, path: str, query: dict[str, list[str]], body: object
-) -> requests.Response:
-    """Answer as Radarr or Sonarr do: a list for ``/movie`` (narrowed by ``?tmdbId=``, as
-    ``/series`` is by ``?tvdbId=``), one object for ``/movie/<id>``, what they hold of a
-    ``/lookup?term=tmdb:<id>``, and what was sent, given an id, for a write."""
-    answers = world.arr.get(service)
-    if answers is None:
-        return base._answer(503, "", "application/json")
-    if method != "GET":
-        echoed = {**body, "id": 1} if isinstance(body, dict) else {"id": 1}
-        return base._answer(201, json.dumps(echoed), "application/json")
-    if path == "/api/v3/system/status":
-        return base._answer(200, '{"version": "5.14.0"}', "application/json")
-    name, _, one = path.removeprefix("/api/v3/").partition("/")
-    rows = answers.get(name, [])
-    if name == "queue":
-        page = {"page": 1, "totalRecords": len(rows), "records": rows}
-        return base._answer(200, json.dumps(page), "application/json")
-    if one == "lookup":
-        term = query.get("term", [""])[0]
-        found = [r for r in rows if f"tmdb:{r.get('tmdbId')}" == term]
-        return base._answer(200, json.dumps(found), "application/json")
-    if one:
-        row = next((r for r in rows if str(r.get("id")) == one), None)
-        return base._answer(200 if row else 404, json.dumps(row or {}), "application/json")
-    for key in ("tmdbId", "tvdbId"):
-        if key in query:
-            rows = [r for r in rows if str(r.get(key)) == query[key][0]]
-    return base._answer(200, json.dumps(rows), "application/json")
+def _nzbget(method: object) -> requests.Response:
+    """NZBGet set up as the engine needs it, with nothing queued."""
+    config = {"KeepHistory": "30", "Category1.Name": "movies", "Category2.Name": "tv"}
+    results: dict[object, object] = {
+        "version": "24.5",
+        "config": [{"Name": name, "Value": value} for name, value in config.items()],
+        "history": [],
+        "listgroups": [],
+        # Asked to delete a job it does not have.
+        "editqueue": False,
+    }
+    body = {"result": results.get(method, {"ServerTime": 0})}
+    return base._answer(200, json.dumps(body), "application/json")
 
 
 def _import_arr(app: str, path: str, query: dict[str, list[str]]) -> requests.Response:
@@ -632,7 +617,6 @@ def _install_fakes(log: Path) -> None:
     from mediaman.domain.library.metadata import _plex_session, plex_stream
     from mediaman.platform.http.client import _core
 
-    services = {"radarr.test:7878": "radarr", "sonarr.test:8989": "sonarr"}
     imports = {"lib-sonarr.test:8989": "sonarr", "lib-radarr.test:7878": "radarr"}
 
     def dispatch(
@@ -658,11 +642,9 @@ def _install_fakes(log: Path) -> None:
         if parts.hostname == "remote.plex.test":
             raise requests.ConnectionError("e2e: the remote address does not answer")
         if parts.netloc == "nzbget.test:6789" and parts.path == "/jsonrpc":
-            return base._answer(200, '{"result": {"ServerTime": 0}}', "application/json")
+            return _nzbget(json.get("method") if isinstance(json, dict) else None)
         if parts.netloc in imports and method == "GET":
             return _import_arr(imports[parts.netloc], parts.path, query)
-        if parts.netloc in services:
-            return _arr(services[parts.netloc], method, parts.path, query, json)
         if parts.hostname == "image.tmdb.org":
             return base._answer(200, base._jpeg(342, 513), "image/jpeg")
         if parts.hostname == "api.themoviedb.org":
@@ -834,27 +816,16 @@ def _finish_portraits() -> None:
 
 
 def _forget(app: FastAPI) -> None:
-    """Drop what the app holds of Radarr's and Sonarr's answers, so the next page reads the
-    state as it now is."""
-    from mediaman.domain.acquisition import fetcher
-    from mediaman.domain.acquisition.search_trigger import reset_search_triggers
+    """Drop what the app holds of the state before, so the next page reads it as it now is."""
     from mediaman.domain.downloads import coming_up, strip
-    from mediaman.domain.library import catalog as watch_catalog
     from mediaman.domain.library.activity.sampler import SAMPLER
-    from mediaman.web.routes.download import drop_arr_cache
     from mediaman.web.routes.download.status import _reset_status_cache_for_tests
     from mediaman.web.routes.search.download import _reset_download_dedup_for_tests
 
-    drop_arr_cache()
-    # Also drops the library lists held for half a minute: a state changes Radarr's library
-    # without a write through mediaman or a change to its queue, which is what drops them.
-    fetcher._forget_answers()
-    watch_catalog.invalidate()
     _reset_status_cache_for_tests()
     _reset_download_dedup_for_tests()
     strip.shared.clear()
     coming_up.forget()
-    reset_search_triggers()
     # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
     SAMPLER._last = None
     app.state.downloads_built = None
@@ -878,6 +849,15 @@ def _play(app: FastAPI, db_path: str) -> None:
             finally:
                 conn.close()
             _forget(app)
+
+
+def _start_engine(app: FastAPI, _config: object) -> Callable[[], None]:
+    """In place of the app's start of its engine: the state's stand-in is the one it runs."""
+    from mediaman.domain.engine import current
+
+    app.state.engine = world.engine
+    current.publish(world.engine)
+    return lambda: None
 
 
 def _install_smtp() -> None:
@@ -923,7 +903,7 @@ def main() -> None:
             "MEDIAMAN_DATA_DIR": str(data_dir),
             "MEDIAMAN_PORT": str(port),
             "MEDIAMAN_BIND_HOST": "127.0.0.1",
-            "MEDIAMAN_ENGINE": "off",
+            "MEDIAMAN_ENGINE": "on",
             "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1,localhost",
             "MEDIAMAN_DELETE_ROOTS": f"{lib.MOVIES_DISK}:{lib.TV_DISK}",
             # Plain http: WebKit keeps no Secure cookie from it.
@@ -932,7 +912,6 @@ def main() -> None:
     )
     escaped = data_dir / "escaped.log"
     escaped.touch()
-    base.FAKE_HOSTS["sonarr.test"] = "10.0.0.4"
     base.FAKE_HOSTS.update(NEW_HOSTS)
     base._guard_sockets(escaped)
     _install_fakes(escaped)
@@ -964,6 +943,7 @@ def main() -> None:
     if first in states.FRESH:
         _fix_setup_window(first)
     mediaman_app.bootstrap_scheduling = lambda _app, _config: False  # type: ignore[attr-defined,assignment]
+    mediaman_app.start_engine = _start_engine  # type: ignore[attr-defined,assignment]
     app = mediaman_app.create_app()
     app.add_middleware(base.ServingMarker)
     _routes(app, db_path, secret_key)
