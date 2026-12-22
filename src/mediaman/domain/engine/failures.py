@@ -226,7 +226,7 @@ def is_blocked(
         title_id=ctx.unit.title_id,
     ):
         return True
-    if candidate.season_pack and _packs_kept(conn, candidate.episode_ids) >= PACKS_KEPT:
+    if enough_kept(conn, candidate):
         return True
     size = candidate.size_bytes
     if not bad or not size or not candidate.parsed.release_group:
@@ -235,6 +235,29 @@ def is_blocked(
         abs(size - other) <= other * _SAME_UPLOAD_SIZE
         for other in bad.get(_upload_key(candidate.name), ())
     )
+
+
+def blocked_for_its_names(
+    conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate
+) -> bool:
+    """Whether an entry of the blocklist, whichever title it was made for, keeps *candidate* from
+    this one as its videos' names say no episode."""
+    reasons = state.block_reasons(
+        conn,
+        ctx.unit.kind,
+        candidate.name,
+        guid=candidate.guid,
+        indexer_id=candidate.indexer_id,
+        published_at=candidate.published_at,
+        title_id=ctx.unit.title_id,
+    )
+    return any(map(cannot_tell, reasons))
+
+
+def enough_kept(conn: sqlite3.Connection, candidate: Candidate) -> bool:
+    """Whether *candidate* is a pack no more of which are taken while others are held
+    (``PACKS_KEPT``)."""
+    return candidate.season_pack and _packs_kept(conn, candidate.episode_ids) >= PACKS_KEPT
 
 
 def _packs_kept(conn: sqlite3.Connection, episode_ids: tuple[int, ...]) -> int:

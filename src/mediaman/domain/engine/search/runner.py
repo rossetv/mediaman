@@ -1094,28 +1094,32 @@ def _only_unnamed_packs(
     conn: sqlite3.Connection, ctx: TitleContext, verdicts: list[Verdict]
 ) -> bool:
     """Whether all that *verdicts* have of what the show misses are packs left out as their
-    videos' names say no episode. One downloaded, and held for them, is told of by itself."""
+    videos' names say no episode. One downloaded for the show, and held for them, is told of by
+    itself, and so is what keeps further packs out while enough are held."""
     if ctx.unit.kind == "movie":
         return False
     missing = ctx.wanted - ctx.evicted - ctx.active - ctx.standings.keys()
-    found = {
-        v.candidate.guid
+    found = [
+        v.candidate
         for v in verdicts
         if not missing.isdisjoint(v.candidate.episode_ids)
         and not any(r.reason in _NOT_THIS_TITLE for r in v.rejections)
-    }
+    ]
     held = {
-        row["guid"]: row["held"]
+        row[0]
         for row in conn.execute(
-            "SELECT b.guid, b.reason, EXISTS (SELECT 1 FROM engine_grabs g"
-            "  WHERE g.guid = b.guid AND g.state = 'held') AS held"
-            " FROM engine_blocklist b WHERE b.kind = 'tv' AND b.title_id = ?"
-            " AND b.guid IS NOT NULL AND b.reason IS NOT NULL",
+            "SELECT release_title FROM engine_grabs"
+            " WHERE kind = 'tv' AND title_id = ? AND state = 'held'",
             (ctx.unit.title_id,),
         )
-        if failures.cannot_tell(row["reason"])
     }
-    return found <= held.keys() and any(not held[guid] for guid in found)
+    untold = False
+    for candidate in found:
+        if failures.blocked_for_its_names(conn, ctx, candidate):
+            untold |= candidate.name not in held
+        elif not failures.enough_kept(conn, candidate):
+            return False
+    return untold
 
 
 def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:

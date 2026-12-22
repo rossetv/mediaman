@@ -1789,3 +1789,45 @@ def test_a_search_leaves_a_pack_held_for_its_videos_names_to_be_told_of_by_itsel
     world.conn.execute("UPDATE engine_grabs SET state = 'held'")
     world.conn.commit()
     assert search() == "none_taken"
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["not sent", "held for the first"])
+def test_the_second_show_of_a_name_is_told_too_that_only_such_packs_were_found(world, held):
+    search = _offering_scrambled(world, PACK)
+    assert search() == search_state.UNNAMED_PACKS
+    if held:
+        world.conn.execute("UPDATE engine_grabs SET state = 'held'")
+    world.series = store.add_series(
+        world.conn, tmdb_id=902, title="Example Show", now=ISO, tvdb_id=4343,
+        profile_id=world.conn.execute("SELECT profile_id FROM engine_series").fetchone()[0],
+    )  # fmt: skip
+    aired = (NOW - timedelta(days=3)).isoformat()
+    store.add_episode(world.conn, world.series, 1, 1, air_date_utc=aired)
+    world.conn.commit()
+    assert search() == search_state.UNNAMED_PACKS
+
+
+def test_a_pack_blocked_as_the_same_post_under_another_guid_is_told_of(world):
+    search = _offering_scrambled(world, PACK)
+    search()
+    world.conn.execute("UPDATE engine_blocklist SET guid = 'another'")
+    world.conn.commit()
+    assert search() == search_state.UNNAMED_PACKS
+
+
+def test_a_pack_not_sent_is_told_of_beside_one_kept_out_as_enough_are_held(world):
+    packs = [PACK.replace("GRP", f"GRP{n}") for n in range(4)]
+    search = _offering_scrambled(world, *packs)
+    search()
+    for name in packs[:2]:
+        world.conn.execute(
+            "UPDATE engine_grabs SET state = 'held' WHERE release_title = ?", (name,)
+        )
+    world.conn.execute(
+        "INSERT INTO engine_grab_items (grab_id, episode_id, active)"
+        " SELECT id, ?, 0 FROM engine_grabs WHERE state = 'held'",
+        (world.episodes[0],),
+    )
+    world.conn.execute("DELETE FROM engine_blocklist WHERE release_title = ?", (packs[3],))
+    world.conn.commit()
+    assert search() == search_state.UNNAMED_PACKS

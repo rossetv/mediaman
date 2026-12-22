@@ -687,27 +687,49 @@ def is_blocklisted(
     published_at: str | None = None,
     title_id: int | None = None,
 ) -> bool:
-    """True for an entry of this kind with the same guid, or the same release title
-    from the same indexer (or both without one) published within BLOCKLIST_TIME_SLACK. An
-    entry for being of another show counts for the title it was made for alone, *title_id*.
+    """Whether any entry blocks the release (``block_reasons``)."""
+    reasons = block_reasons(
+        conn,
+        kind,
+        release_title,
+        guid=guid,
+        indexer_id=indexer_id,
+        published_at=published_at,
+        title_id=title_id,
+    )
+    return any(True for _ in reasons)
+
+
+def block_reasons(
+    conn: sqlite3.Connection,
+    kind: str,
+    release_title: str,
+    *,
+    guid: str | None = None,
+    indexer_id: int | None = None,
+    published_at: str | None = None,
+    title_id: int | None = None,
+) -> Iterator[str]:
+    """The reason, empty for none, of each entry of this kind with the same guid, or the same
+    release title from the same indexer (or both without one) published within
+    BLOCKLIST_TIME_SLACK. An entry for being of another show counts for the title it was made for
+    alone, *title_id*.
 
     Matching on the title needs a readable time on both sides, so an entry without
     one blocks only its own guid.
     """
     _check(kind, _KINDS, "kind")
-    if guid is not None and _one(
-        conn,
-        f"SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND {_BLOCKS_SQL} LIMIT 1",
-        kind,
-        guid,
-        title_id,
-    ):
-        return True
+    if guid is not None:
+        for row in conn.execute(
+            f"SELECT reason FROM engine_blocklist WHERE kind = ? AND guid = ? AND {_BLOCKS_SQL}",
+            (kind, guid, title_id),
+        ).fetchall():
+            yield row["reason"] or ""
     published = parse_iso_utc(published_at)
     if published is None:
-        return False
+        return
     rows = conn.execute(
-        "SELECT published_at FROM engine_blocklist"
+        "SELECT reason, published_at FROM engine_blocklist"
         " WHERE kind = ? AND release_title = ? AND indexer_id IS ? AND published_at IS NOT NULL"
         f" AND {_BLOCKS_SQL}",
         (kind, release_title, indexer_id, title_id),
@@ -715,8 +737,7 @@ def is_blocklisted(
     for row in rows:
         listed = parse_iso_utc(row["published_at"])
         if listed is not None and abs(listed - published) <= BLOCKLIST_TIME_SLACK:
-            return True
-    return False
+            yield row["reason"] or ""
 
 
 def blocklist_of(conn: sqlite3.Connection, kind: str, title_id: int) -> list[sqlite3.Row]:
