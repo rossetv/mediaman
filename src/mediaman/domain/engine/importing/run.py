@@ -663,6 +663,10 @@ class Importer:
         marks = ", ".join("?" for _ in _OPEN)
         return f"(step IN ({marks}) OR updated_at >= ?)", (*_OPEN, since.isoformat())
 
+    def note_removal(self, path: str, size: int) -> None:
+        """Note a file about to go from the library, on the calling thread's connection."""
+        note_removal(self._connect(), path, size)
+
     def sweep_copies(self, older_than: float | None = None) -> None:
         """Remove the copy temp files a crash left, those *older_than* so many seconds or, before
         any copy can run, all of them: until then they take the room their copy needs again."""
@@ -679,7 +683,7 @@ class Importer:
         )
         for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
             try:
-                cleanup.sweep_temp(folder, now, older_than)
+                cleanup.sweep_temp(folder, now, older_than, self.note_removal)
             except FileNotFoundError:
                 continue
             except OSError as exc:
@@ -1231,6 +1235,9 @@ class Importer:
                     os.rename(target, src)
                 elif same_content(src, target):
                     # A copy or a link of a download that is still there.
+                    found = os.lstat(target)
+                    if found.st_nlink == 1:
+                        note_removal(conn, target, found.st_size)
                     os.unlink(target)
         except OSError as exc:
             logger.warning("could not put back %s: %s", target, exc)

@@ -60,6 +60,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -135,6 +136,9 @@ VANISHED_SECONDS = 60.0
 #: Wait before a failed import is handed over again, doubled by each further failure, up to a cap.
 RETRY_SECONDS = 5.0
 MAX_RETRY_SECONDS = 600.0
+#: Seconds before a download the client could not finish, though every disk has room, is tried
+#: again there.
+FINISH_AGAIN_SECONDS = 3600.0
 #: Seconds between two runs of the tidy callable.
 TIDY_SECONDS = 3600.0
 #: The most downloads held for a video nobody could place, of one film or set of episodes.
@@ -219,6 +223,8 @@ class Watcher:
         self._failed: dict[str, tuple[int, float]] = {}
         # The free space of a grab's folder when it was last tried again for want of room.
         self._tried_at_free: dict[int, int] = {}
+        # When the client was last told to finish a grab's download again.
+        self._finished_again: dict[int, float] = {}
         # The finished downloads handed over only to have their folder looked through, and those
         # whose folder could not be judged yet.
         self._looking: set[str] = set()
@@ -745,6 +751,7 @@ class Watcher:
         again. One the client lists no more is settled (_settle_unlisted). The
         history is this round's *read* of it, or is read no sooner than ``HISTORY_SECONDS``
         after the last read."""
+        unfinished: list[sqlite3.Row] = []
         due: list[tuple[sqlite3.Row, list[sqlite3.Row], int, bool]] = []
         for grab in conn.execute(
             "SELECT id, tracking_id, state, kind, release_title, last_error FROM engine_grabs"
@@ -758,11 +765,10 @@ class Watcher:
             waiting = _waiting_for_room(conn, grab["id"])
             if waiting is None:
                 continue
-            room = (
-                _room_reads.read(str(grab["id"]), lambda _, left=waiting: _room_for(left))  # type: ignore[misc]
-                if waiting
-                else _room_to_finish(conn, grab["id"])
-            )
+            if not waiting:
+                unfinished.append(grab)
+                continue
+            room = _room_reads.read(str(grab["id"]), lambda _, left=waiting: _room_for(left))  # type: ignore[misc]
             if room is None:
                 continue
             free, needed = room
@@ -772,7 +778,7 @@ class Watcher:
             elif free <= self._tried_at_free.get(grab["id"], -1):
                 continue
             due.append((grab, waiting, free, short))
-        client = self._client_for() if due else None
+        client = self._client_for() if due or unfinished else None
         if client is None:
             return
         if read is not None and read[1] is not None:
@@ -790,12 +796,12 @@ class Watcher:
                 self._history_failed_at = now
                 return
             self._history_at = now
+        for grab in unfinished:
+            tracking = grab["tracking_id"]
+            self._finish_again(conn, client, grab, history.get(tracking) or queue.get(tracking))
         for grab, waiting, free, short in due:
             tracking = grab["tracking_id"]
             job = history.get(tracking)
-            if not waiting:
-                self._finish_again(conn, client, grab, job or queue.get(tracking), free, short)
-                continue
             if job is None and tracking in queue:
                 # The client is at it again: the grab follows it there.
                 self._move(conn, grab, "downloading")
@@ -821,22 +827,30 @@ class Watcher:
         client: DownloadClient,
         grab: sqlite3.Row,
         job: DownloadJob | None,
-        free: int,
-        short: bool,
     ) -> None:
-        """Have the client finish the *job* it had no room to, unless there still is none."""
+        """Have the client finish the *job* it had no room to, once the library's disk and its own
+        have it: it does not say which was full."""
         if job is None:
             self._say(conn, grab, MISSING)
             return
+        if job.status is JobStatus.FAILED:
+            return
         if job.status is JobStatus.WARNING:
-            if short:
+            now = self._clock()
+            if now - self._finished_again.get(grab["id"], -math.inf) < FINISH_AGAIN_SECONDS:
                 return
-            self._tried_at_free[grab["id"]] = free
+            room = _room_to_finish(conn, grab["id"])
+            if room is None or room[0] < room[1]:
+                return
             try:
+                own = client.inter_disk()
+                if own is not None and own[1] < room[1]:
+                    return
                 client.finish_again(job)
             except DownloadClientError as exc:
                 logger.warning("%s was not finished again: %s", grab["release_title"], exc)
                 return
+            self._finished_again[grab["id"]] = now
         # The client is at it again, or done: the grab follows it there.
         self._move(conn, grab, "downloading")
 

@@ -76,6 +76,7 @@ class _Client:
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
         self.keep_days = 7
         self.inter = "/downloads/intermediate"
+        self.disk = None
 
     def queue(self):
         self.reads += 1
@@ -100,6 +101,9 @@ class _Client:
 
     def inter_dir(self):
         return self.inter
+
+    def inter_disk(self):
+        return self.disk
 
     def remove(self, job):
         self.removed.append(job)
@@ -1795,6 +1799,36 @@ def test_a_download_the_client_had_no_room_to_finish_is_finished_there_once_ther
         w.clock[0] += watcher.HISTORY_SECONDS
         w.poll()
     assert _state(conn, gid) == "held" and len(client.finished_again) == 1
+
+
+def test_a_download_is_finished_again_only_once_the_clients_own_disk_has_room_too(
+    conn, lib, client, make, monkeypatch
+):
+    monkeypatch.setattr(
+        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=10**12, f_frsize=1)
+    )
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    folder = store.add_root_folder(conn, "movie", str(lib[0]), NOW)
+    conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = 'film'", (folder,))
+    conn.execute("UPDATE engine_grabs SET size_bytes = 100")
+    conn.commit()
+    client.finished = [replace(_done(), status=JobStatus.WARNING, message="disk full")]
+    client.disk = (10**13, 5)
+    w = make()
+
+    def rounds(count):
+        for _ in range(count):
+            w.poll()
+            w.clock[0] += watcher.HISTORY_SECONDS
+        return len(client.finished_again)
+
+    assert rounds(100) == 0
+    client.disk = (10**13, watcher.ROOM_MARGIN + 100)
+    assert rounds(4) == 1
+    # It fails again for a reason of its own: tried now and then, not at every round.
+    in_an_hour = int(3600 / watcher.HISTORY_SECONDS)
+    assert rounds(in_an_hour * 3) == 4
 
 
 def test_a_download_the_client_cannot_move_though_there_is_room_stays_with_the_person(

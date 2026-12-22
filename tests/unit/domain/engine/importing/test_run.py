@@ -35,8 +35,10 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 from mediaman.platform.storage import mounts as mount_table
+from tests.helpers.factories import insert_media_item
 
 NOW = "2026-01-01T12:00:00+00:00"
 RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -140,6 +142,51 @@ def test_a_new_episode_is_moved_into_the_library_and_recorded_with_its_quality_a
     assert not (job / f"{RELEASE}.mkv").exists()
     assert state.get_grab(conn, gid)["state"] == "imported"
     assert _steps(conn, gid) == ["done"]
+
+
+@pytest.mark.parametrize("why", ["kept", "not listed by Plex"])
+def test_an_old_file_is_deleted_whatever_is_said_of_it_as_the_evictor_counts_on(
+    conn, lib, show, why
+):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    old = root / "Example Show" / "Season 1" / "old.mkv"
+    if why == "kept":
+        insert_media_item(conn, id="s1", file_path=str(old), plex_library_id=1)
+        conn.execute(
+            "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, token_used)"
+            " VALUES ('s1', 'protected_forever', ?, 1)",
+            (NOW,),
+        )
+        conn.commit()
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert not old.exists()
+
+
+def test_a_copy_put_back_is_waited_for_like_any_deleted_file(conn, lib, show, monkeypatch):
+    root, job = lib
+    _, eps = show
+    source = job / f"{RELEASE}.mkv"
+    _video(source, b"x" * 100)
+    _grab(conn, [eps[0]])
+    importer = _importer(conn)
+    record = importer._record
+
+    def evicted_since(conn, grab, title, step, episodes):
+        # As a copy leaves it: the download is still where it was.
+        shutil.copy(step["target_path"], step["source_path"])
+        wanted.mark_evicted(conn, "series", show[0], 1, NOW)
+        return record(conn, grab, title, step, episodes)
+
+    monkeypatch.setattr(importer, "_record", evicted_since)
+    importer.import_job(_job(), str(job))
+
+    [gone] = removals(conn)
+    assert gone.bytes == 100 and not os.path.exists(gone.path) and source.exists()
 
 
 def test_an_upgrade_deletes_the_old_file_only_after_the_new_one_is_recorded(conn, lib, show):
