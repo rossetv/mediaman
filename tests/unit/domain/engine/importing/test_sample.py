@@ -38,10 +38,16 @@ def test_a_file_whose_runtime_cannot_be_read_is_neither():
 
 @pytest.mark.parametrize("unknown", [None, 0])
 def test_no_runtime_is_guessed_for_a_title_whose_runtime_is_not_known(unknown):
-    def read(path):
-        raise AssertionError("the file need not be read")
+    assert detect_sample(FILE, unknown, read=_runs(30)) is SampleResult.NOT_SAMPLE
 
-    assert detect_sample(FILE, unknown, read=read) is SampleResult.NOT_SAMPLE
+
+@pytest.mark.parametrize("why", [{"expected_min": None}, {"expected_min": 45, "special": True}])
+def test_a_file_no_runtime_is_asked_of_is_still_opened(monkeypatch, tmp_path, why):
+    path = _zeros(tmp_path / "a.mp4")
+    _ffmpeg_says(monkeypatch, _ZEROS_MP4, returncode=183)
+    assert detect_sample(path, **why) is SampleResult.NOT_A_VIDEO
+    _ffmpeg_says(monkeypatch, _refused(b"Permission denied"), returncode=243)
+    assert detect_sample(path, **why) is SampleResult.UNCHECKED
 
 
 def test_a_special_is_never_a_sample_whatever_it_runs():

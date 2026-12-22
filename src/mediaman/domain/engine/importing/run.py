@@ -533,11 +533,21 @@ class Importer:
             and not (grab.kind == "movie" and mains)
             and not covered.intersection(c.episode_ids)
         ]
+        # A file nothing shows to be a video may fill a gap, never replace what is there.
+        doubtful = [
+            c
+            for c in chosen
+            if c.file.path in selection.unchecked and _old_files(conn, grab, c.episode_ids)
+        ]
+        chosen = [c for c in chosen if c not in doubtful]
+        flagged = (
+            *selection.flagged,
+            *(Left(c.file, Reason.UNKNOWN_RUNTIME) for c in doubtful),
+        )
         if not chosen:
             if planned:
                 left = (Reason.SAMPLE, Reason.EXTRA)
-                return tuple(f for f in selection.flagged if f.reason not in left)
-            flagged = selection.flagged
+                return tuple(f for f in flagged if f.reason not in left)
             reasons = {f.reason for f in flagged}
             if Reason.UNKNOWN_RUNTIME in reasons and reasons <= _UNREAD:
                 raise _Hold(UNREAD_RUNTIME)
@@ -572,7 +582,7 @@ class Importer:
             old = at_target + [f for f in old if f not in at_target]
             plans.append((str(one.file.path), full, aside_path(full) if at_target else None, old))
         _begin_steps(conn, grab.grab_id, plans, self._clock())
-        return selection.flagged
+        return flagged
 
     def _target(
         self,

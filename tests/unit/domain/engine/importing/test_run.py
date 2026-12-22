@@ -774,6 +774,56 @@ def test_a_short_file_of_a_title_whose_runtime_is_not_known_is_imported(conn, li
     assert result.result is Result.IMPORTED
 
 
+def test_a_file_that_is_no_video_never_replaces_one_though_the_runtime_is_not_known(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / "main.mp4")
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn, read=_reads({"main.mp4": "bad"})).import_job(_job(), str(job))
+    assert result.result is Result.FAILED
+    assert state.get_grab(conn, gid)["state"] == "failed"
+    assert (root / "Example Show" / "Season 1" / "old.mkv").read_bytes() == b"old video"
+
+
+def test_an_unchecked_file_is_imported_where_there_is_none_and_held_where_it_would_replace_one(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    read = _reads({"main.mkv": None})
+    _video(job / "main.mkv")
+    _grab(conn, [eps[0]])
+    assert _importer(conn, read=read).import_job(_job(), str(job)).result is Result.IMPORTED
+    first = _current(conn, eps[0])
+
+    _video(job / "main.mkv", b"newer video")
+    again = _grab(conn, [eps[0]], tracking="trk-2")
+    result = _importer(conn, read=read).import_job(_job("trk-2"), str(job))
+    assert result.result is Result.HELD and (job / "main.mkv").exists()
+    assert state.get_grab(conn, again)["our_fault"] == 1
+    assert _current(conn, eps[0])["id"] == first["id"]
+    assert (root / "Example Show" / first["relative_path"]).read_bytes() == b"new video"
+
+
+def test_an_unchecked_file_of_a_pack_that_would_replace_one_does_not_stop_the_others(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    names = ("Example.Show.S01E01.mkv", "Example.Show.S01E02.mkv")
+    for name in names:
+        _video(job / name)
+    _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    result = _importer(conn, read=_reads(dict.fromkeys(names))).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED and not result.folder_removable
+    assert _current(conn, eps[0])["id"] == old and _current(conn, eps[1]) is not None
+    assert (job / names[0]).exists()
+
+
 def _mount_table(monkeypatch, *points):
     """The mount table lists *points*, each its own mount."""
     table = [mount_table._Mount(os.path.realpath(p), "0:1", "disk", "/") for p in points]

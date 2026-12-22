@@ -52,6 +52,8 @@ class SampleResult(StrEnum):
     SAMPLE = "sample"
     NOT_SAMPLE = "not_sample"
     INDETERMINATE = "indeterminate"
+    #: Nothing says how long the file should run, nor whether it is a video at all.
+    UNCHECKED = "unchecked"
     #: ffmpeg read the file and found no video in it.
     NOT_A_VIDEO = "not_a_video"
 
@@ -124,10 +126,14 @@ def detect_sample(
     """Whether the file at *path* is a sample of a title that runs *expected_min* minutes.
 
     A special is never taken for one: specials run any length. An *expected_min* of None, or
-    of 0 or less, means the runtime is not known: nothing is guessed, and no file is one.
+    of 0 or less, means the runtime is not known: nothing is guessed, and no file is one. The
+    file is opened all the same, since one that is no video is not to be imported.
     """
-    if special or path.suffix.lower() in _NO_CHECK or not expected_min or expected_min < 0:
+    if path.suffix.lower() in _NO_CHECK:
         return SampleResult.NOT_SAMPLE
+    floor = None
+    if not special and expected_min is not None and expected_min > 0:
+        floor = minimum_runtime_s(expected_min)
     try:
         runtime = read(path)
     except NotAVideo:
@@ -135,9 +141,7 @@ def detect_sample(
         return SampleResult.NOT_A_VIDEO
     if runtime is None:
         logger.warning("The runtime of %s could not be read", path)
-        return SampleResult.INDETERMINATE
-    return (
-        SampleResult.SAMPLE
-        if runtime < minimum_runtime_s(expected_min)
-        else SampleResult.NOT_SAMPLE
-    )
+        return SampleResult.UNCHECKED if floor is None else SampleResult.INDETERMINATE
+    if floor is not None and runtime < floor:
+        return SampleResult.SAMPLE
+    return SampleResult.NOT_SAMPLE

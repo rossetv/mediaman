@@ -141,6 +141,8 @@ class Selection:
     flagged: tuple[Left, ...]
     #: Samples and extras, left out as they should be.
     skipped: tuple[Left, ...]
+    #: The files, chosen or not, that nothing shows to be a video.
+    unchecked: frozenset[Path] = frozenset()
 
 
 # === Job match ===
@@ -383,7 +385,8 @@ def select_files(
     """Which of a finished job's *files* to import, and the episodes or movie each holds.
 
     *runtime_min* is how long one episode, or the movie, runs; None or 0 when not known, and
-    then no file is taken for a sample by its runtime. Samples are told by name or runtime,
+    then no file is taken for a sample by its runtime, and one that could not be opened is
+    chosen like any other but named in ``unchecked``. Samples are told by name or runtime,
     and extras by name. Then:
 
     - a movie takes its largest file, whatever its name;
@@ -401,6 +404,7 @@ def select_files(
     flagged: list[Left] = []
     kept: list[VideoFile] = []
     unread: dict[Path, Reason] = {}
+    unchecked: set[Path] = set()
     special = grab.kind == "tv" and all(e.season == 0 for e in grab.episodes)
     for file in files:
         if _is_named_sample(file, files):
@@ -415,6 +419,8 @@ def select_files(
             continue
         if result is SampleResult.INDETERMINATE:
             unread[file.path] = Reason.UNKNOWN_RUNTIME
+        elif result is SampleResult.UNCHECKED:
+            unchecked.add(file.path)
         elif result is SampleResult.NOT_A_VIDEO:
             unread[file.path] = Reason.NOT_A_VIDEO
         kept.append(file)
@@ -434,4 +440,4 @@ def select_files(
 
     if not chosen:
         return Selection((), tuple(flagged + skipped), ())
-    return Selection(chosen, tuple(flagged), tuple(skipped))
+    return Selection(chosen, tuple(flagged), tuple(skipped), frozenset(unchecked))
