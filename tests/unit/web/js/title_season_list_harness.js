@@ -241,9 +241,12 @@ const scenarios = {
     const asked = t.calls.get.map((c) => c.url);
     const dots = t.row(3).querySelector('.ep-more');
     t.click(dots);
+    // An admin's page has the files.
+    t.window.MM.title.manage = { file: (season, episode) => ({ sub: `file of ${season}/${episode}` }) };
+    t.click(dots);
     t.click(t.head(3));
     await t.wait(1000);
-    return { list, asked, more: t.calls.more.map((i) => [i.key, i.episode.number]), shut: t.episodes(3) };
+    return { list, asked, more: t.calls.more.map((i) => [i.key, i.episode.number, i.file ? i.file.sub : null]), shut: t.episodes(3) };
   },
 
   /* A long season comes 25 at a time, starting at the part that plays next. */

@@ -160,7 +160,7 @@
       parts.push(['list', function () { return el('ul', 'watch-episodes'); }, function (node) {
         node.setAttribute('aria-label', s.name + ' episodes');
         kit().keyed(node, shown, function (r) { return (r.held ? 'h' : 'm') + r.n; }, function (r) {
-          return r.held ? heldRow(r.held) : missingRow();
+          return r.held ? heldRow(r.held, s.number) : missingRow();
         }, function (li, r) {
           if (r.held) paintHeld(li, r.held);
           else paintMissing(li, s, r.miss);
@@ -267,7 +267,7 @@
 
   /* ── An episode that is here ── */
 
-  function heldRow(e) {
+  function heldRow(e, number) {
     var safe = core().safePath;
     var li = el('li', 'watch-eprow');
     var a = li.appendChild(el('a', 'watch-ep', el('span', 'watch-ep__num', e.number)));
@@ -286,6 +286,8 @@
       { type: 'button', 'aria-haspopup': 'dialog', 'aria-label': 'More for episode ' + e.number }));
     dots.addEventListener('click', function () {
       var item = { key: e.key, title: page().data().title, episode: { number: e.number, title: e.title }, art: safe(e.thumb_url) || undefined };
+      // An admin's sheet has the file too.
+      if (MM.title.manage) item.file = MM.title.manage.file(number, e.number) || undefined;
       MM.title.more.open(item, dots);
     });
     return li;

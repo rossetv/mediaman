@@ -73,7 +73,7 @@ def test_an_opened_season_lists_missing_episodes_in_their_place_and_no_switch_fo
         (5, False, "Out 17 Oct", None),
     ]
     assert out["asked"] == ["/api/watch/title/show-1234/season/3"]
-    assert out["more"] == [["7001", 1]]
+    assert out["more"] == [["7001", 1, None], ["7001", 1, "file of 3/1"]]
     assert out["shut"] is None
 
 
