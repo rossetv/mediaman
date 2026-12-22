@@ -854,6 +854,19 @@ def test_the_calendar_lists_wanted_episodes_in_range_and_not_evicted_ones(world)
     assert engine.calendar(*week) == ()
 
 
+def test_a_films_title_carries_its_release_day_and_a_shows_none(world):
+    engine, driver = world
+    released = TitleKey("movie", 502)
+    driver.know_movie(released.tmdb_id, "The Copper Sea", year=2026, release_date=TODAY)
+    engine.add_title(released)
+    engine.add_title(SHOW)
+
+    film = engine.title_for("movie", tmdb_id=released.tmdb_id)
+    show = engine.title_for("tv", tmdb_id=SHOW.tmdb_id)
+    assert film is not None and film.release_date == TODAY
+    assert show is not None and show.release_date is None
+
+
 def test_the_calendar_lists_wanted_titles_whether_or_not_they_have_their_files(world):
     engine, driver = world
     released = TitleKey("movie", 502)

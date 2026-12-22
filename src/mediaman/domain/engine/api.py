@@ -126,6 +126,9 @@ class Title:
     #: The title's own folder, where its files are imported.
     folder: str
     overrides: Overrides = Overrides()
+    #: Of a movie, the day it can be had at home (the cinema date when no other is known);
+    #: None when unknown, and of a show.
+    release_date: date | None = None
 
 
 class TitleStatus(StrEnum):

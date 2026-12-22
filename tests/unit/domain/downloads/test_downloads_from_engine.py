@@ -449,6 +449,32 @@ def test_a_film_not_out_yet_gets_no_still_looking_card(fake):
     assert engine_cards(fake, NOW.date()) == []
 
 
+@pytest.mark.parametrize(
+    ("year", "release_date"),
+    [(2027, None), (NOW.year, None), (2028, date(2028, 6, 1))],
+    ids=["undated", "undated-this-year", "over-a-year-out"],
+)
+def test_a_film_with_no_release_date_or_one_far_off_gets_no_still_looking_card(
+    fake, year, release_date
+):
+    fake.know_movie(SOON.tmdb_id, "Far Lantern", year=year, release_date=release_date)
+    fake.add_title(SOON)
+    fake.advance(timedelta(hours=2))
+
+    assert engine_cards(fake, NOW.date()) == []
+
+
+def test_a_film_out_today_is_still_looked_for_not_coming_up(conn, fake):
+    fake.know_movie(SOON.tmdb_id, "Far Lantern", year=NOW.year, release_date=NOW.date())
+    fake.add_title(SOON)
+    fake.advance(timedelta(hours=2))
+
+    assert [c["tmdb_id"] for c in engine_cards(fake, NOW.date())] == [SOON.tmdb_id]
+    data = build_downloads_response(conn, KEY)
+    assert _card(data, SOON)["state"] == "searching"
+    assert data["upcoming"] == []
+
+
 def test_on_the_search_job_asks_no_arr_and_mails_from_the_engines_searches(conn, fake, monkeypatch):
     fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
     fake.add_title(FILM)

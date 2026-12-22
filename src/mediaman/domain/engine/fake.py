@@ -278,7 +278,8 @@ class FakeEngine:
         if tracked is None:
             root = self._roots["anime" if anime else key.kind]
             folder = f"{root}/{meta.name}" + (f" ({meta.year})" if key.kind == "movie" else "")
-            title = Title(key, meta.name, meta.year, meta.tvdb_id, anime, folder)
+            title = Title(key, meta.name, meta.year, meta.tvdb_id, anime, folder,
+                          release_date=meta.release_date)  # fmt: skip
             tracked = self._titles[key] = _Tracked(title, root)
             outcome = AddOutcome.ADDED
         elif units & tracked.evicted:

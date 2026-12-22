@@ -111,13 +111,14 @@ def _title(kind: Kind, row: sqlite3.Row) -> Title:
         anime=tv and row["series_type"] == "anime",
         folder=_folder(row["root"], row["rel"]),
         overrides=_overrides(row["profile_id"], row["profile_overrides"]),
+        release_date=None if tv else _day(row["release_date"]),
     )
 
 
 def _rows(
     conn: sqlite3.Connection, kind: Kind, where: str, params: Sequence[object]
 ) -> list[sqlite3.Row]:
-    extra = ", t.tvdb_id, t.series_type" if kind == "tv" else ""
+    extra = ", t.tvdb_id, t.series_type" if kind == "tv" else ", t.release_date"
     sql = _TITLE_SQL.format(extra=extra, table=_TABLE[kind]) + f" WHERE {where}"
     return conn.execute(sql, tuple(params)).fetchall()
 

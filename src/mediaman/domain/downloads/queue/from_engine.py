@@ -21,6 +21,7 @@ from mediaman.domain.engine.api import (
     EventKind,
     QueueItem,
     QueueStatus,
+    Title,
     TitleKey,
     TitleState,
     TitleStatus,
@@ -192,22 +193,46 @@ def _coming(
     calendar: Iterable[CalendarEntry],
     states: Mapping[TitleKey, TitleState],
     downloading: set[TitleKey],
+    today: date,
 ) -> dict[TitleKey, CalendarEntry]:
-    """By title, the soonest entry of each title nothing of which is out yet, nor downloading."""
+    """By title, the soonest entry of each title nothing of which is out yet, nor downloading.
+    A film released today is out."""
     first: dict[TitleKey, CalendarEntry] = {}
     for entry in calendar:
         key = entry.key
+        if key.kind == "movie" and entry.date <= today:
+            continue
         if key not in first and key not in downloading and _not_out(key, states.get(key)):
             first[key] = entry
     return first
 
 
+def _film_out(title: Title | None, today: date) -> bool:
+    """Whether a film can be had by *today*: its release day has come, or, with none known, it
+    is of a year gone by (its source knows no day for it)."""
+    if title is None:
+        return False
+    if title.release_date is not None:
+        return title.release_date <= today
+    return title.year is not None and title.year < today.year
+
+
 def not_out_yet(engine: Engine, queue: Iterable[QueueItem], today: date) -> set[TitleKey]:
-    """The titles of *queue* listed as coming up, not as searched for: wanted, nothing of them
-    out yet, and none downloading."""
+    """The titles of *queue* not looked for in vain: those listed as coming up (wanted,
+    nothing of them out yet, and none downloading), and the films searched for that are not
+    out, whose release day is unknown or beyond what coming up lists."""
+    queue = list(queue)
     calendar = engine.calendar(today, today + timedelta(days=UPCOMING_DAYS))
     downloading = {q.key for q in queue if q.status is not QueueStatus.SEARCHING}
-    return set(_coming(calendar, engine.states({c.key for c in calendar}), downloading))
+    found = set(_coming(calendar, engine.states({c.key for c in calendar}), downloading, today))
+    films = {
+        q.key
+        for q in queue
+        if q.status is QueueStatus.SEARCHING and q.key.kind == "movie" and q.key not in found
+    }
+    return found | {
+        key for key in films if not _film_out(engine.title_for("movie", tmdb_id=key.tmdb_id), today)
+    }
 
 
 def _upcoming_card(entry: CalendarEntry) -> DownloadItem:
@@ -277,7 +302,7 @@ def engine_queue(
     recent, recent_keys = _recent(engine, now, (q.key for q in queue))
     states = engine.states({q.key for q in queue} | {c.key for c in calendar} | recent_keys)
 
-    coming = _coming(calendar, states, {q.key for q in downloads})
+    coming = _coming(calendar, states, {q.key for q in downloads}, today)
     upcoming = {key: _upcoming_card(entry) for key, entry in coming.items()}
 
     stamp = now.timestamp()
