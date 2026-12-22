@@ -372,6 +372,32 @@ const scenarios = {
     return out;
   },
 
+  // Where the addresses of the sections Downloading replaced, and of its own views, lead.
+  async downloadingAddresses() {
+    const out = {};
+    for (const u of ['/settings/indexers', '/settings/clients', '/?you=settings/engine', '/settings#setg-clients',
+      '/settings/downloading/indexer-new', '/?you=settings/downloading/indexer-3', '/?you=settings/downloading/nothing']) {
+      const p = open(u);
+      await p.settle();
+      out[u] = decodeURIComponent(p.at());
+    }
+    return out;
+  },
+
+  // A guard whose words and discard depend on where the step goes.
+  async guardToldWhere() {
+    const p = open('/');
+    const thrown = [];
+    p.you.guard('profile', { dirty: () => true, discard: (to) => thrown.push(to), title: (to) => 'Leave for ' + to + '?', body: '' });
+    p.you.go('profile');
+    await p.settle();
+    p.you.go('profile/password');
+    await p.settle();
+    const asked = p.asked().querySelector('.ui-confirm-title').textContent;
+    await p.answer(true);
+    return { asked, thrown };
+  },
+
   async loginRedirect() {
     const at = async (url) => {
       const p = open(url, { server: () => ({ status: 200, to: '/login' }) });

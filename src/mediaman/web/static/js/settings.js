@@ -30,19 +30,27 @@
     if (MM.settings.files)        MM.settings.files.init();
     if (MM.settings.downloading)  MM.settings.downloading.init();
     if (MM.you && MM.you.guard) {
+      var leaves = function (to) { return String(to || '').split('/')[0] !== 'settings'; };
       MM.you.guard('settings', {
-        // A step to another section keeps the edits; only leaving Settings would lose them.
+        // A step to another section keeps the edits; only leaving Settings would lose them. Those
+        // of a view of Downloading go with the view, so any step from it asks.
         dirty: function (from, to) {
           var files = MM.settings.files;
-          return (MM.settings.savebar.isDirty() || !!(files && files.isDirty())) &&
-            String(to || '').split('/')[0] !== 'settings';
+          var downloading = MM.settings.downloading;
+          if (!leaves(to)) return !!downloading && downloading.loses(to);
+          return MM.settings.savebar.isDirty() || !!(files && files.isDirty()) ||
+            !!(downloading && downloading.isDirty());
         },
-        discard: function () {
+        discard: function (to) {
+          if (MM.settings.downloading) MM.settings.downloading.discard();
+          if (!leaves(to)) return;
           MM.settings.savebar.discardNow();
           if (MM.settings.files) MM.settings.files.discard();
         },
-        title: 'Discard unsaved changes?',
-        body: 'Every setting goes back to how it was last saved.',
+        title: function (to) { return leaves(to) ? 'Discard unsaved changes?' : 'Discard your changes?'; },
+        body: function (to) {
+          return leaves(to) ? 'Every setting goes back to how it was last saved.' : 'You haven’t saved them yet.';
+        },
       });
     }
   }

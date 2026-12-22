@@ -135,4 +135,4 @@ def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
 
 
 def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None:
-    assert _run("pathsNoClient") == {"forms": 0, "to": "settings/clients"}
+    assert _run("pathsNoClient") == {"forms": 0, "to": "settings/downloading"}

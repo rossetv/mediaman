@@ -114,7 +114,6 @@ RINGS = {
     "_settings_pg_panels.css": 2,
     "_settings_ai.css": 3,
     "_settings_ai_options.css": 3,
-    "_settings_engine.css": 1,
     "_tv_remote.css": 3,
     "_ui_feedback.css": 2,
     "_watch.css": 4,

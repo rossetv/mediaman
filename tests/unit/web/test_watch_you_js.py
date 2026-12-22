@@ -110,6 +110,25 @@ def test_the_weekly_email_s_old_address_shows_users_in_the_bar_in_place_of_it() 
     }
 
 
+def test_the_addresses_of_the_sections_downloading_replaced_lead_to_it_as_do_its_views() -> None:
+    assert _run("downloadingAddresses") == {
+        "/settings/indexers": "/settings/downloading",
+        "/settings/clients": "/settings/downloading",
+        "/?you=settings/engine": "/settings/downloading",
+        "/settings#setg-clients": "/settings/downloading",
+        "/settings/downloading/indexer-new": "/settings/downloading/indexer-new",
+        "/?you=settings/downloading/indexer-3": "/?you=settings/downloading/indexer-3",
+        "/?you=settings/downloading/nothing": "/profile",
+    }
+
+
+def test_a_guard_is_told_where_the_step_it_asks_about_goes() -> None:
+    assert _run("guardToldWhere") == {
+        "asked": "Leave for profile/password?",
+        "thrown": ["profile/password"],
+    }
+
+
 def test_the_old_email_address_is_rewritten_to_notification_settings_in_place() -> None:
     assert _run("oldEmail") == {
         "/profile/email": ["/profile/notifications", "Notification settings", 2],
