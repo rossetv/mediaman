@@ -2,7 +2,8 @@
  * settings/setup-checklist.js — the "Finish setting up" card on Overview.
  *
  * Reads /api/setup/state and lists each setup step with its state. A step still to do, or
- * skipped, links to /setup/<step>?single=1, which sets it up on its own and comes back.
+ * skipped, links to /setup/<step>?single=1, which sets it up on its own and comes back
+ * (the engine's download client, to Settings' Download clients).
  * A step done says what is connected: from the card's data-on-* values, and from Plex for
  * the server's and the libraries' names. Overview's item in the section list carries the
  * count of steps still open. The card stays hidden for anyone the answer holds no progress
@@ -34,6 +35,9 @@
     email: ['Email', 'The weekly email, and word that a download is ready.'],
     address: ['Web address', 'The address links in emails and on TVs point to.']
   };
+
+  /* With the engine on, the download step is its own client, set up in Settings. */
+  var ENGINE_APPS = ['Download client', 'NZBGet, to fetch what people ask for.'];
 
   function stored(write) {
     try {
@@ -115,12 +119,13 @@
     rows.textContent = '';
     rows.hidden = allSet;
     steps.forEach(function (s) {
-      var words = STEPS[s.name];
+      var engine = s.name === 'apps' && card.hasAttribute('data-engine');
+      var words = engine ? ENGINE_APPS : STEPS[s.name];
       var ok = s.state === 'done';
       var end = ok
         ? el('span', 'setup-card-tick', [MM.dom.icon('i-check'), 'Done'])
         : el('a', 'btn btn--primary btn--sm', 'Set up',
-            { href: '/setup/' + s.name + '?single=1', 'aria-label': 'Set up ' + words[0] });
+            { href: engine ? '#setg-clients' : '/setup/' + s.name + '?single=1', 'aria-label': 'Set up ' + words[0] });
       var line = ok ? connected(card, s.name, plex) || words[1] : s.state === 'skipped' ? 'Skipped. ' + words[1] : words[1];
       rows.appendChild(el('li', 'setup-card-row' + (ok ? ' is-done' : ''), [
         tile(card, s.name),

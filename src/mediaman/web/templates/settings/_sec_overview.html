@@ -16,7 +16,10 @@
   {% if eviction_mode not in ('on', 'off') %}{% set eviction_mode = 'on' if has_arr else 'off' %}{% endif %}
   {% set app_names = [] %}
   {% for key, name in [("radarr", "Radarr"), ("sonarr", "Sonarr"), ("nzbget", "NZBGet")] if s.get(key ~ "_url") %}{% set _ = app_names.append(name) %}{% endfor %}
+  {# With the engine on the step is its download client alone. #}
+  {% if engine_on %}{% set app_names = ["NZBGet"] %}{% endif %}
   <section class="setup-card" data-setup-checklist hidden aria-labelledby="setup-card-title"
+           {% if engine_on %}data-engine{% endif %}
            data-on-user="{{ username or '' }}"
            data-on-plex-url="{{ s.get('plex_url') or '' }}"
            data-on-libraries='{{ (plex_libraries_selected or [])|tojson }}'
@@ -35,7 +38,7 @@
       <span data-tile="account"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-user") }}</span></span>
       <span data-tile="plex">{{ c.logo_tile("plex") }}</span>
       <span data-tile="libraries"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-film") }}</span></span>
-      <span data-tile="apps">{{ c.logo_tile("radarr") }}</span>
+      <span data-tile="apps">{{ c.logo_tile("nzbget" if engine_on else "radarr") }}</span>
       <span data-tile="email">{{ c.logo_tile("email", "mailgun" if ((settings.get("mail_provider") if settings else "") or "mailgun") == "mailgun" else "email") }}</span>
       <span data-tile="address"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-globe") }}</span></span>
     </div>
