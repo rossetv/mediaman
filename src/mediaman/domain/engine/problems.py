@@ -1,0 +1,433 @@
+"""What stands between mediaman and a download, as one list of problems and one verdict.
+
+Pure: whoever asks reads the facts, ``judge`` says what is wrong with them, and ``state``
+reads the verdict off that list. A problem's ``text`` is what a reader with no words of its
+own for the ``code`` shows.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
+from typing import Literal
+
+from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING, CLIENT_PAUSED
+
+Level = Literal["setup", "stop", "warn", "wait"]
+State = Literal["ready", "setup", "stop", "care", "trial"]
+Kind = Literal["movie", "tv", "anime"]
+#: What went wrong when an indexer was last asked. ``silent`` is no answer or a server error,
+#: ``fault`` anything else.
+IndexerFailure = Literal["key", "name", "refused", "path", "silent", "limited", "fault"]
+#: How NZBGet took being asked. ``silent`` is no usable answer.
+NzbgetAnswer = Literal[
+    "ok", "silent", "name", "refused", "login", "add_only", "password_unreadable"
+]
+LibraryTrouble = Literal["category_missing", "folder_unseen", "not_writable", "folder_missing"]
+
+#: Every code, with the part of a download it stops and what it is about.
+_CODES: dict[str, tuple[str, str]] = {
+    "not_started": ("get", "engine"),
+    "no_nzbget": ("get", "nzbget"),
+    "no_indexer": ("find", "indexer"),
+    "no_folders": ("file", "folder"),
+    "no_tmdb": ("find", "tmdb"),
+    "nzbget_off": ("get", "nzbget"),
+    "indexers_off": ("find", "indexer"),
+    "nzbget_down": ("get", "nzbget"),
+    "nzbget_never": ("get", "nzbget"),
+    "nzbget_address": ("get", "nzbget"),
+    "nzbget_login": ("get", "nzbget"),
+    "nzbget_password_unreadable": ("get", "nzbget"),
+    "nzbget_no_history": ("get", "nzbget"),
+    "nzbget_paused": ("get", "nzbget"),
+    "nzbget_second": ("get", "nzbget"),
+    "indexer_key": ("find", "indexer"),
+    "indexer_key_unreadable": ("find", "indexer"),
+    "indexer_address": ("find", "indexer"),
+    "indexer_never": ("find", "indexer"),
+    "indexer_down": ("find", "indexer"),
+    "indexer_limited": ("find", "indexer"),
+    "indexer_used_up": ("find", "indexer"),
+    "indexer_fault": ("find", "indexer"),
+    "indexer_expiring": ("find", "indexer"),
+    "indexer_expired": ("find", "indexer"),
+    "category_missing": ("file", "library"),
+    "folder_unseen": ("file", "folder"),
+    "not_writable": ("file", "folder"),
+    "folder_missing": ("file", "folder"),
+    "may_not_delete": ("file", "folder"),
+    "not_moved_over": ("file", "engine"),
+}
+CODES = tuple(_CODES)
+
+#: What the gaps of setup are called here.
+_GAPS = {
+    "client": "no_nzbget",
+    "client_off": "nzbget_off",
+    "indexer": "no_indexer",
+    "indexer_off": "indexers_off",
+    "tmdb": "no_tmdb",
+}
+_GAP_TEXTS = {
+    "no_nzbget": "NZBGet isn’t connected, so nothing can be downloaded.",
+    "nzbget_off": "NZBGet is switched off here, so nothing can be downloaded.",
+    "no_indexer": "No indexer is set up, so nothing can be found to download.",
+    "indexers_off": "No indexer is switched on, so nothing can be found to download.",
+    "no_tmdb": "No TMDB key is saved, so no new film or show can be asked for.",
+}
+#: The indexer troubles that stay until someone does something.
+_NEEDS_SOMEONE = frozenset(
+    {
+        "indexer_key",
+        "indexer_key_unreadable",
+        "indexer_address",
+        "indexer_never",
+        "indexer_fault",
+    }
+)
+_RANK = {"stop": 0, "setup": 1, "warn": 2, "wait": 3}
+#: While something is still to be set up: NZBGet first, then folders, then the indexer.
+_SETUP_STEPS = {"engine": -1, "nzbget": 0, "library": 1, "folder": 1}
+_EXPIRY_WARNS_DAYS = 30
+_KIND_WORDS = {"movie": "films", "tv": "TV", "anime": "anime"}
+
+
+@dataclass(frozen=True)
+class Problem:
+    code: str
+    level: Level
+    at: str
+    about: str
+    text: str
+    id: int | None = None
+    name: str | None = None
+    kinds: tuple[str, ...] = ()
+    worked: bool = False
+    since: datetime | None = None
+    until: datetime | None = None
+    what: str | None = None
+    path: str | None = None
+    days: int | None = None
+
+
+@dataclass(frozen=True)
+class IndexerFacts:
+    id: int
+    name: str
+    #: Switched on, with search or the feed on.
+    in_use: bool
+    #: Its key cannot be opened, or none is saved.
+    key_unreadable: bool
+    #: It has answered before.
+    worked: bool
+    #: None when it was last asked with success, or never.
+    failure: IndexerFailure | None = None
+    #: The failure in plain words, as the end of a sentence.
+    why: str = ""
+    since: datetime | None = None
+    until: datetime | None = None
+    #: The daily limit used up today: "searches" or "downloads".
+    used_up: str | None = None
+    #: Days until it runs out; negative once it has.
+    days: int | None = None
+
+
+@dataclass(frozen=True)
+class NzbgetFacts:
+    answer: NzbgetAnswer
+    #: It has answered before.
+    worked: bool
+    answered_at: datetime | None = None
+    paused: bool = False
+    history_days: int | None = None
+
+
+@dataclass(frozen=True)
+class LibraryFacts:
+    kind: Kind
+    #: Where new titles of the kind go; None when no folder is chosen.
+    folder: str | None
+    trouble: LibraryTrouble | None = None
+    #: The folder in trouble; for ``folder_unseen`` as NZBGet names it.
+    path: str | None = None
+
+
+@dataclass(frozen=True)
+class Facts:
+    mode: str
+    now: datetime
+    #: The engine should be running and is not.
+    not_started: bool = False
+    #: What setup still lacks, of "client", "client_off", "indexer", "indexer_off" and
+    #: "tmdb"; None when that was not looked at.
+    gaps: tuple[str, ...] | None = None
+    #: In the order they are asked.
+    indexers: tuple[IndexerFacts, ...] = ()
+    #: The download client in use; None when none is switched on.
+    nzbget: NzbgetFacts | None = None
+    #: Another download client is saved as well.
+    second_client: bool = False
+    libraries: tuple[LibraryFacts, ...] = ()
+    #: Library folders mediaman may not delete from, each with its kind.
+    may_not_delete: tuple[tuple[Kind, str], ...] = ()
+    #: Why rows of Sonarr and Radarr were not moved over.
+    not_moved_over: str | None = None
+
+
+def judge(facts: Facts) -> list[Problem]:
+    """Every problem the facts show, the one to deal with first at the front."""
+    gaps = [_GAPS[gap] for gap in facts.gaps or ()]
+    found = []
+    if facts.not_started:
+        found.append(
+            _problem(
+                "not_started",
+                "stop",
+                "Downloading didn’t start. Restart mediaman; its log says why.",
+            )
+        )
+    found += [_gap(code) for code in gaps if code == "nzbget_off"]
+    if facts.nzbget is not None:
+        found += _nzbget(facts.nzbget)
+    found += _indexers(facts.indexers, facts.now)
+    found += _libraries(facts.libraries)
+    if facts.may_not_delete:
+        kinds = tuple(dict.fromkeys(kind for kind, _ in facts.may_not_delete))
+        path = facts.may_not_delete[0][1]
+        found.append(
+            _problem(
+                "may_not_delete",
+                "warn",
+                f"mediaman may not delete from {path}, so it cannot replace a file there with"
+                " a better one.",
+                kinds=kinds,
+                path=path,
+            )
+        )
+    if facts.not_moved_over:
+        found.append(_problem("not_moved_over", "wait", facts.not_moved_over))
+    if facts.second_client:
+        found.append(
+            _problem(
+                "nzbget_second",
+                "wait",
+                "More than one download client is saved; mediaman uses one of them.",
+            )
+        )
+    found += [_gap(code) for code in gaps if code != "nzbget_off"]
+    if facts.libraries and not any(
+        lib.folder for lib in facts.libraries if lib.kind in ("movie", "tv")
+    ):
+        found.append(
+            _problem(
+                "no_folders",
+                "setup",
+                "No library folder is chosen, so there is nowhere to file films and shows.",
+            )
+        )
+    return _ordered(found)
+
+
+def state(facts: Facts, problems: Iterable[Problem]) -> State:
+    """The verdict: from the first problem that does not pass by itself. Never "ready" while
+    something was not looked at."""
+    if facts.mode == "shadow":
+        return "trial"
+    for problem in problems:
+        if problem.level == "warn":
+            return "care"
+        if problem.level != "wait":
+            return problem.level
+    return "care" if facts.gaps is None else "ready"
+
+
+def _ordered(problems: list[Problem]) -> list[Problem]:
+    setting_up = any(p.level == "setup" for p in problems)
+
+    def place(problem: Problem) -> tuple[bool, int, int, bool]:
+        step = 0
+        if setting_up:
+            step = 2 if problem.code == "no_indexer" else _SETUP_STEPS.get(problem.about, 3)
+        expiry = problem.code in ("indexer_expiring", "indexer_expired")
+        return (problem.level == "wait", step, _RANK[problem.level], expiry)
+
+    return sorted(problems, key=place)
+
+
+def _problem(
+    code: str,
+    level: Level,
+    text: str,
+    *,
+    id: int | None = None,
+    name: str | None = None,
+    kinds: tuple[str, ...] = (),
+    worked: bool = False,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    what: str | None = None,
+    path: str | None = None,
+    days: int | None = None,
+) -> Problem:
+    at, about = _CODES[code]
+    return Problem(
+        code, level, at, about, text, id, name, kinds, worked, since, until, what, path, days
+    )
+
+
+def _gap(code: str) -> Problem:
+    level: Level = "stop" if code in ("nzbget_off", "indexers_off") else "setup"
+    return _problem(code, level, _GAP_TEXTS[code])
+
+
+def _nzbget(client: NzbgetFacts) -> list[Problem]:
+    def stop(code: str, text: str, what: str | None = None) -> Problem:
+        return _problem(
+            code, "stop", text, what=what, worked=client.worked, since=client.answered_at
+        )
+
+    match client.answer:
+        case "password_unreadable":
+            return [
+                stop(
+                    "nzbget_password_unreadable",
+                    "The saved password of NZBGet cannot be read; enter it again.",
+                )
+            ]
+        case "silent":
+            code = "nzbget_down" if client.worked else "nzbget_never"
+            return [stop(code, CLIENT_NOT_ANSWERING)]
+        case "name" | "refused" as what:
+            return [stop("nzbget_address", CLIENT_NOT_ANSWERING, what)]
+        case "login" | "add_only" as login:
+            refusal = "wrong" if login == "login" else "add_only"
+            return [stop("nzbget_login", CLIENT_NOT_ANSWERING, refusal)]
+    found = []
+    if client.history_days == 0:
+        found.append(
+            stop(
+                "nzbget_no_history",
+                "NZBGet keeps no history (KeepHistory is 0), so finished downloads vanish before"
+                " mediaman can file them. Set it above 0 in NZBGet under Settings, Download"
+                " queue.",
+            )
+        )
+    if client.paused:
+        found.append(stop("nzbget_paused", CLIENT_PAUSED))
+    return found
+
+
+def _trouble(indexer: IndexerFacts) -> str | None:
+    """The code of what keeps *indexer* from being asked with success; None when nothing does."""
+    if indexer.key_unreadable:
+        return "indexer_key_unreadable"
+    match indexer.failure:
+        case "key":
+            return "indexer_key"
+        case "name" | "refused" | "path":
+            return "indexer_address"
+        case "fault":
+            return "indexer_fault"
+        case "silent" if not indexer.worked:
+            return "indexer_never"
+    if indexer.used_up:
+        return "indexer_used_up"
+    match indexer.failure:
+        case "silent":
+            return "indexer_down"
+        case "limited":
+            return "indexer_limited"
+    return None
+
+
+def _indexers(indexers: Iterable[IndexerFacts], now: datetime) -> list[Problem]:
+    in_use = [(i, _trouble(i)) for i in indexers if i.in_use]
+    # A trouble stops downloading only when no other indexer works.
+    none_works = all(trouble for _, trouble in in_use)
+    midnight = datetime.combine(now.astimezone(UTC).date() + timedelta(days=1), time(), UTC)
+    found = []
+    for indexer, code in in_use:
+        name = indexer.name
+        if code is not None:
+            level: Level = "stop" if none_works else "warn" if code in _NEEDS_SOMEONE else "wait"
+            until = indexer.until if indexer.until and indexer.until > now else None
+            since = indexer.since
+            what = None
+            if code == "indexer_key_unreadable":
+                text = f"The saved key of {name} cannot be read; enter it again."
+                since = until = None
+            elif code == "indexer_used_up":
+                what, since, until = indexer.used_up, None, midnight
+                text = (
+                    f"{name} has used up its daily limit of {what}. It goes on by itself after"
+                    " midnight UTC."
+                )
+            else:
+                if code == "indexer_address":
+                    what = indexer.failure
+                text = f"{name} can’t be used for now: {indexer.why}. It is tried again later."
+            found.append(
+                _problem(
+                    code,
+                    level,
+                    text,
+                    id=indexer.id,
+                    name=name,
+                    worked=indexer.worked,
+                    since=since,
+                    until=until,
+                    what=what,
+                )
+            )
+        days = indexer.days
+        if days is None or days > _EXPIRY_WARNS_DAYS or code in _NEEDS_SOMEONE:
+            continue
+        if days < 0:
+            when = f"ran out {_days(-days)} ago"
+        else:
+            when = f"runs out in {_days(days)}" if days else "runs out today"
+        found.append(
+            _problem(
+                "indexer_expired" if days < 0 else "indexer_expiring",
+                "warn",
+                f"{name} {when}.",
+                id=indexer.id,
+                name=name,
+                worked=indexer.worked,
+                days=days,
+            )
+        )
+    return found
+
+
+def _days(count: int) -> str:
+    return "1 day" if count == 1 else f"{count} days"
+
+
+def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
+    in_use = {lib.kind for lib in libraries if lib.folder}
+    troubled = {lib.kind for lib in libraries if lib.folder and lib.trouble}
+    # Nothing can be filed once every library in use is in some trouble.
+    level: Level = "stop" if in_use <= troubled else "warn"
+    by_code: dict[str, list[LibraryFacts]] = {}
+    for lib in libraries:
+        if lib.folder and lib.trouble:
+            by_code.setdefault(lib.trouble, []).append(lib)
+    found = []
+    for code, group in by_code.items():
+        kinds = tuple(lib.kind for lib in group)
+        path = group[0].path
+        words = " and ".join(_KIND_WORDS[kind] for kind in kinds)
+        text = {
+            "category_missing": f"NZBGet has no category for {words}. Add it in NZBGet under"
+            " Settings, Categories.",
+            "folder_unseen": f"mediaman cannot see {path}, where NZBGet puts finished {words}."
+            " Check the folder mounts and folder names.",
+            "not_writable": f"mediaman may not write in {path}, so it cannot file {words} there.",
+            "folder_missing": f"mediaman cannot find {path}, so it cannot file {words} there."
+            " Check the folder mounts.",
+        }[code]
+        found.append(_problem(code, level, text, kinds=kinds, path=path))
+    return found
