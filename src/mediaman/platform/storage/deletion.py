@@ -277,6 +277,9 @@ def saw_it_go(path: str, stamp: Stamp, others: Collection[str] = ()) -> bool:
     does one that holds the file under another name. A file with its inode is another one
     where it is not as *stamp* says, or is one of *others*, known to have been beside it.
     """
+    # What is there now, however the path is spelt, may be the file itself, changed since.
+    if os.path.lexists(path):
+        return False
     inode, state, folder_inode = stamp
     folder = os.path.dirname(path)
     empty = True
@@ -284,11 +287,7 @@ def saw_it_go(path: str, stamp: Stamp, others: Collection[str] = ()) -> bool:
         with os.scandir(folder) as entries:
             for entry in entries:
                 empty = False
-                at = os.path.join(folder, entry.name)
-                if at == path:
-                    # What is there now may be the file itself, changed since.
-                    return False
-                if entry.inode() != inode or at in others:
+                if entry.inode() != inode or os.path.join(folder, entry.name) in others:
                     continue
                 if not isinstance(state, list):
                     return False

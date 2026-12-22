@@ -455,6 +455,68 @@ def _cut_short_with_one_left(world, monkeypatch) -> tuple[str, str]:
     return left, gone
 
 
+@pytest.mark.parametrize("gone", [0, 1])
+def test_the_start_finishes_every_season_of_a_delete_cut_short(world, monkeypatch, gone):
+    _two_seasons(world)
+    files = [*world.held(1), *world.held(2)]
+    with monkeypatch.context() as dying:
+        _dies_after(dying, gone)
+        with pytest.raises(_Stopped):
+            press(world.conn, "s1", "s2", whole_show=True)
+    world.conn.rollback()
+
+    _restart(world)
+
+    assert not any(map(os.path.exists, files))
+    assert world.booked() == 2 and world.listed("s2") is None
+    store.add_season(world.conn, 1, 3, now=STAMP)
+    assert not _third(world).wanted
+
+
+def test_the_start_keeps_a_season_kept_since_the_delete_of_several_was_cut_short(
+    world, monkeypatch
+):
+    _two_seasons(world)
+    [second] = world.held(2)
+    with monkeypatch.context() as dying:
+        _dies_after(dying, 0)
+        with pytest.raises(_Stopped):
+            press(world.conn, "s1", "s2")
+    insert_scheduled_action(world.conn, media_item_id="s2", action="protected_forever", token="t")
+
+    _restart(world)
+
+    assert os.path.exists(second) and world.booked() == 1
+    assert "kept" in world.history("delete_failed")[0]
+
+
+def test_the_seasons_a_failed_delete_never_came_to_are_not_deleted_later(world, monkeypatch):
+    _two_seasons(world)
+    [first], [second] = world.held(1), world.held(2)
+    with monkeypatch.context() as locked:
+        _refuse_unlink_of(locked, first)
+        press(world.conn, "s1", "s2")
+
+    _restart(world)
+
+    assert os.path.exists(first) and os.path.exists(second)
+    assert world.booked() == 0
+
+
+def test_a_season_cut_short_before_is_still_finished_after_a_press_that_failed_ahead_of_it(
+    world, monkeypatch
+):
+    left, _ = _cut_short_with_one_left(world, monkeypatch)
+    world.item("s2", [world.episode(1, 2, 1)], tmdb=11, season=2)
+    with monkeypatch.context() as locked:
+        _refuse_unlink_of(locked, world.held(2)[0])
+        press(world.conn, "s2", "s1")
+
+    _restart(world)
+
+    assert not os.path.exists(left) and world.listed("s1") is None
+
+
 def test_the_start_removes_no_file_put_there_since_the_delete_was_cut_short(world, monkeypatch):
     left, _ = _cut_short_with_one_left(world, monkeypatch)
     os.unlink(left)
