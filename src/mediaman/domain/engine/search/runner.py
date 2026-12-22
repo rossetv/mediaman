@@ -99,6 +99,7 @@ from mediaman.domain.engine.indexers.search import (
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.upgrade import gives_up_language
 from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
@@ -111,6 +112,7 @@ from mediaman.domain.engine.search.further import Further
 from mediaman.domain.engine.search.queries import (
     episode_queries,
     movie_query,
+    other_name_queries,
     searched_episodes,
     season_queries,
     yearless_movie_query,
@@ -134,6 +136,9 @@ FURTHER_S = 3.0
 #: Of this many searches of a title nobody waits for, the first two look further, and only the
 #: second by the name: most titles are found without, or by nobody.
 FURTHER_EVERY = 4
+#: How long after its last turn a title of a long backlog is asked for by a name again; about as
+#: long as its searches are remembered.
+NAME_AGAIN = planner.JOB_KEPT_FOR
 #: A press starts no new grab once it has been grabbing this long; see ``FETCH_BUDGET_S``.
 GRAB_BUDGET_S = 4.0
 #: Pressed searches run side by side, up to this many; the queries come most useful first, and
@@ -427,6 +432,7 @@ class SearchRunner:
             found, left_out = self._look_further(
                 conn, found, ctx, aired, episodes, replacing=replacing, asked=asked,
                 searches=searches, parts=job["reason"] == "press" and engine_mode() == "on",
+                backlog=job["reason"] == "backlog",
             )  # fmt: skip
             if again := self._beside_its_year(conn, found.hits, ctx, aired):
                 # Unanswered, it leaves the film not fully looked for, which is not "nothing found".
@@ -749,9 +755,10 @@ class SearchRunner:
     ) -> bool:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
-        a lower quality, or the same with a lower revision or language score. A file whose
-        quality cannot be ranked stays, and so does any a release in doubt would replace: a person
-        who wants another copy has not said that this one is the title's."""
+        a lower quality, the same with a lower revision or language score, or one that gives up
+        the preferred language. A file whose quality cannot be ranked stays, and so does any a
+        release in doubt would replace: a person who wants another copy has not said that this one
+        is the title's."""
         if verdict.accepted:
             return True
         candidate = verdict.candidate
@@ -773,6 +780,7 @@ class SearchRunner:
                 or offered is None
                 or there is None
                 or offered < there
+                or gives_up_language(file, score)
                 or (offered == there and (candidate.revision < file.revision or score < file.score))
             ):
                 kept[slot] = file
@@ -1084,25 +1092,31 @@ class SearchRunner:
         replacing: frozenset[int] = frozenset(),
         searches: int = 0,
         parts: bool = False,
+        backlog: bool = False,
     ) -> tuple[_Found, bool]:
         """*found* with what further queries bring for what has no file and no release to take
         yet: of *episodes*, or the film. Better copies of files there are not looked for further.
 
         A search a person waits for keeps to about its own time. With *parts* it stops as soon
         as there is anything to take, and the second value says whether there was more to ask."""
-        turn = searches % FURTHER_EVERY
         slots = {e.id for e in episodes} if ctx.unit.kind == "tv" else {ctx.unit.title_id}
         needed = {
             s
             for s in slots
             if s not in ctx.awaiting_xem and (s not in ctx.standings or s in replacing)
         }
-        if not needed or not (asked or searches <= 1 or turn in (1, 2)):
+        if not needed:
+            return found, False
+        turn = searches % FURTHER_EVERY
+        own = other = asked
+        if not asked:
+            own, other = self._by_name(conn, ctx, episodes, turn, backlog=backlog)
+        if not (own or other or searches <= 1 or turn == 1):
             return found, False
         there = _file_sources(conn, ctx.unit) if replacing else set()
         ends = max(found.ends, time.monotonic() + FURTHER_S)
         first = SearchResult(found.hits, found.outcomes)
-        plan = Further(ctx, found.calls, first, turn=searches, names=asked or turn == 2)
+        plan = Further(ctx, found.calls, first, turn=searches, names=own, other_names=other)
         fresh = found.hits
         while plan.calls([e for e in episodes if e.id in needed]):
             takes = {
@@ -1133,6 +1147,33 @@ class SearchRunner:
                 rests=(*found.rests, *rests),
             )
         return found, False
+
+    def _by_name(
+        self,
+        conn: sqlite3.Connection,
+        ctx: TitleContext,
+        episodes: Sequence[Episode],
+        turn: int,
+        *,
+        backlog: bool,
+    ) -> tuple[bool, bool]:
+        """Whether a search nobody waits for asks by the title's own name, and by its other one.
+
+        The backlog asks by them in turns, never by both, so that new episodes keep their share
+        of the day. A long backlog comes back to a title so seldom that its searches are
+        forgotten before they count up to a turn: then it has one ``NAME_AGAIN`` after its last."""
+        due = turn == 2
+        if not backlog or not other_name_queries(ctx, episodes):
+            return due, False
+        last = search_state.last_by_name(conn, ctx.unit)
+        now = self._clock()
+        if not (due or last is None or now - last[0] >= NAME_AGAIN):
+            return False, False
+        # A first search only starts the count, after which the title's own name comes first.
+        asks = due or last is not None
+        other = last is not None and not last[1]
+        search_state.note_by_name(conn, ctx.unit, now.isoformat(), other=other or not asks)
+        return asks and not other, other
 
     @staticmethod
     def _deleted(conn: sqlite3.Connection, candidate: Candidate, ctx: TitleContext) -> bool:

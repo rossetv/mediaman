@@ -18,20 +18,35 @@ there is ``EXISTING_FILE``: everything else stops a grab with ``replace_existing
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import replace
 
-from mediaman.domain.engine.api import RejectionKind
+from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
 from mediaman.domain.engine.decide.rank import name_key
-from mediaman.domain.engine.decide.types import Candidate, Reason, Refusal, TitleContext, Verdict
-from mediaman.domain.engine.decide.whose import Show, length_would_tell, names_another, same_words
+from mediaman.domain.engine.decide.reading import season_aside
+from mediaman.domain.engine.decide.types import (
+    Candidate,
+    KnownName,
+    Reason,
+    Refusal,
+    TitleContext,
+    Verdict,
+)
+from mediaman.domain.engine.decide.whose import (
+    Says,
+    Show,
+    length_would_tell,
+    names_another,
+    same_words,
+)
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.quality_parse import is_show_disc
-from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
+from mediaman.domain.engine.release.upgrade import Standing, gives_up_language, is_upgrade
 from mediaman.domain.engine.state import MOST_IN_DOUBT
 
 _MB = 1024 * 1024
@@ -39,7 +54,7 @@ _MB = 1024 * 1024
 SAMPLE_MAX_BYTES = 70 * _MB
 #: What must stay free on the disk once the release has landed.
 MIN_FREE_AFTER_BYTES = 100 * _MB
-_EARLIEST_YEAR = 1800
+EARLIEST_YEAR = 1800
 # Sonarr's and Radarr's raw disc names, and the disc tags their TV quality parser does not read.
 _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
@@ -87,6 +102,17 @@ def evaluate(
     return Verdict(candidate, tuple(found))
 
 
+def faults(candidate: Candidate) -> list[Refusal]:
+    """What refuses the release for any title and profile: a raw disc, a copy that is not the
+    picture asked for, a sample."""
+    unfit = candidate.parsed.unfit
+    return [
+        *_raw_disc(candidate),
+        *([Refusal(_PROFILE, unfit, Reason.UNFIT)] if unfit else []),
+        *_sample(candidate),
+    ]
+
+
 def _slots(candidate: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return candidate.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
 
@@ -128,7 +154,9 @@ def _tagged(candidate: Candidate, ctx: TitleContext) -> bool | None:
 
 def by_id_alone(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether nothing but the id the indexer tags the release with says that it is the title's."""
-    return bool(_tagged(candidate, ctx)) and not _name_known(candidate, ctx)
+    return bool(_tagged(candidate, ctx)) and not (
+        _name_known(candidate, ctx) or _is_a_season(candidate, ctx)
+    )
 
 
 def _is_an_episode(candidate: Candidate, ctx: TitleContext) -> bool:
@@ -151,18 +179,21 @@ def _names_another(candidate: Candidate, ctx: TitleContext) -> bool:
         return False  # the title ends in a number that reads as a year
     seasons = tuple(series.seasons) if series is not None else ()
     ours = ctx.show or Show(ctx.names[0], ctx.year)
-    if year >= _EARLIEST_YEAR and not (
+    if year >= EARLIEST_YEAR and not (
         ours.near(year, seasons)
         and (year == ctx.year or not any(o.year == year for o in candidate.whose.among))
     ):
         return True
     if _name_known(candidate, ctx):
         return False
-    if ctx.is_anothers(titles, year):
+    season = seasons[0] if len(seasons) == 1 else None
+    if names_meant(ctx.known_elsewhere(titles), ctx.unit.kind, year, season):
         return True
+    if _is_a_season(candidate, ctx):
+        return False
     foreign = any(code not in ("en", "unknown") for code in candidate.languages)
     # A show is posted under the year of the season, which was seen to fit above.
-    dated = year >= _EARLIEST_YEAR and (series is not None or year == ctx.year)
+    dated = year >= EARLIEST_YEAR and (series is not None or year == ctx.year)
     return all(names_another(t, known, dated=dated, foreign=foreign) for t in titles)
 
 
@@ -170,6 +201,16 @@ def _name_known(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release goes by a name of the title, whatever its year."""
     return _title_matches(candidate, replace(ctx, year=None)) or same_words(
         _titles_and_year(candidate)[0], (*ctx.names, *ctx.aliases)
+    )
+
+
+def _is_a_season(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether an anime's release goes by a name of the title and a later season it has."""
+    titles = map(season_aside, _titles_and_year(candidate)[0])
+    return (
+        ctx.series_type == "anime"
+        and bool(candidate.episode_ids)
+        and same_words(titles, (*ctx.names, *ctx.aliases))
     )
 
 
@@ -200,8 +241,37 @@ def year_fits(
     )
 
 
+def names_meant(
+    found: Iterable[KnownName], kind: Kind, year: int, season: int | None
+) -> set[KnownName]:
+    """Of the names *found* under the name of a release, those it can mean by its *year* (0 for
+    none) and *season*. It is of a title for certain only where all of them are that title's."""
+    found = {n for n in found if n.season is None or n.season == season}
+    named = {n for n in found if year < EARLIEST_YEAR or n.year is None or n.year == year}
+    # No title of that year: a film may be posted a year off, which the decision rules on.
+    return named or {n for n in found if kind == "movie" and n.year and abs(n.year - year) == 1}
+
+
+def _is_anothers(
+    alias: str, candidate: Candidate, ctx: TitleContext, year: int, season: int | None
+) -> bool:
+    """Whether a release of that name may be another title's of the library."""
+    others = ctx.shared.get(alias)
+    if not others:
+        return False
+    ours = KnownName(ctx.unit.kind, ctx.unit.title_id, ctx.year)
+    meant = {n.title_id for n in names_meant({ours, *others}, ctx.unit.kind, year, season)}
+    if meant == {ours.title_id}:
+        return False
+    # Its episodes may prove it this one's, where they were weighed against each of the others'.
+    proved = candidate.whose.says is Says.OURS and not candidate.whose.among
+    weighed = {show.series_id for show in ctx.namesakes}
+    return not (proved and meant - {ours.title_id} <= weighed)
+
+
 def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
     parsed = candidate.parsed
+    season = None
     if parsed.movie is not None:
         normalise = normalise_title
         titles = (parsed.movie.title, *parsed.movie.alternative_titles)
@@ -210,19 +280,23 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         normalise = normalize_title
         titles = (parsed.series.title,)
         year = parsed.series.year or 0
+        if len(parsed.series.seasons) == 1:
+            season = parsed.series.seasons[0]
     else:
         return False
+    by_id = parsed.movie is not None and _names_the_film(parsed.movie, ctx)
     if (
-        year >= _EARLIEST_YEAR
+        year >= EARLIEST_YEAR
         and ctx.year
         and not year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
-        and not (parsed.movie is not None and _names_the_film(parsed.movie, ctx))
+        and not by_id
     ):
         return False
-    known = {normalise(n) for n in (*ctx.names, *ctx.aliases)} - {""}
+    aliases = (a for a in ctx.aliases if by_id or not _is_anothers(a, candidate, ctx, year, season))
+    known = {normalise(n) for n in (*ctx.names, *aliases)} - {""}
     offered = {normalise(t) for t in titles} - {""}
     # A title known with its year in it ("Example Show (2019)") is named that way too.
-    if year >= _EARLIEST_YEAR:
+    if year >= EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
 
@@ -376,7 +450,7 @@ def _as_good(profile: QualityProfile, current: Standing, offered: Standing) -> b
     there, new = profile.rank(current.quality), profile.rank(offered.quality)
     if current.quality == UNKNOWN or there is None or new is None:
         return False
-    if current.language_open and offered.score < 0:
+    if gives_up_language(current, offered.score):
         return False
     return (new, offered.score) >= (there, current.score) and offered.score >= current.score
 

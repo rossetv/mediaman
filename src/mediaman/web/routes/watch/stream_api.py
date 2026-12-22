@@ -29,7 +29,6 @@ from starlette.responses import Response, StreamingResponse
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.session_store import session_idle_ended
-from mediaman.domain.engine.library import plex_match
 from mediaman.domain.library.metadata import subtitle_files
 from mediaman.domain.library.metadata.plex_quality import (
     ORIGINAL,
@@ -510,8 +509,12 @@ def plan_start(
     node, audio, subtitles = title_tracks(conn, plex, rating_key)
     part = node.find("Media/Part")
     path = part.get("file") if part is not None else None
-    if path and plex_match.plays_another_title(conn, item.parent_rating_key or rating_key, path):
-        raise OfAnotherTitle("Plex has the file under another title")
+    if path:
+        # Imported where used: an app that starts with downloads off loads no engine code.
+        from mediaman.domain.engine.library import plex_match
+
+        if plex_match.plays_another_title(conn, item.parent_rating_key or rating_key, path):
+            raise OfAnotherTitle("Plex has the file under another title")
     if (audio_id is not None and audio_id not in {t["id"] for t in audio}) or (
         subtitle not in (None, "off") and subtitle not in {t["id"] for t in subtitles}
     ):

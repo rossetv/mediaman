@@ -1413,3 +1413,99 @@ def test_a_library_of_a_thousand_shows_costs_a_search_nothing_and_a_look_a_few_r
     world.look()
     assert (cost(search), cost(world.look)) == few
     assert not any(sql.startswith(("UPDATE", "INSERT")) for sql in asked)
+
+
+# --- A name two titles of the library share -------------------------------------
+
+
+def _with_a_shared_alias(world):
+    """This show is known by "The Pier" too, which another only adds its country to."""
+    store.add_alias(world.conn, "series", world.old, "The Pier", "tmdb")
+    world.new, world.new_eps = world.show("The Pier (US)", 903, 2020, 23, NEW_S1, "2020-02-21")
+    world.conn.execute("UPDATE engine_series SET monitored = 0 WHERE id = ?", (world.new,))
+    namesakes.link(world.conn)
+    world.conn.commit()
+
+
+@pytest.mark.parametrize(("title", "ours"), [("The.Boy.on.the.Pier.", True), ("", False)])
+def test_under_a_shared_name_only_what_the_episode_proves_is_taken_and_is_then_filed(
+    world, title, ours
+):
+    _with_a_shared_alias(world)
+    name = f"The.Pier.S01E01.{title}1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == ([name] if ours else [])
+    if ours:
+        done, _ = world.download(name, "a.mkv", minutes=23)
+        file = store.get_episode(world.conn, world.eps[0])["file_id"]
+        assert done.result is Result.IMPORTED and world.state_of(file) is None
+
+
+def test_a_show_named_with_its_bare_year_is_of_the_same_name(world):
+    world.new, world.new_eps = world.show(
+        "Harbour Lights 2024", 902, 2024, 23, NEW_S1, "2024-02-22"
+    )
+    world.conn.commit()
+    namesakes.link(world.conn)
+    world.file(world.old, [world.eps[0]], None, quality="WEBDL-720p")
+    # Nothing tells it from the other's, and it would take the place of a good file.
+    assert world.search(RIGHT_SILENT, reason="cutoff") == []
+    assert world.search(RIGHT, reason="cutoff") == [RIGHT]
+
+
+# --- An anime's later season -----------------------------------------------------
+
+
+def _anime(world, title="Kaze Harbour", tmdb_id=905, year=2015, long=()):
+    """A show of two seasons of twenty-four, whose episodes at *long* run twice as long."""
+    series, _ = world.show(title, tmdb_id, year, 24, (), "")
+    episodes = [
+        store.add_episode(
+            world.conn, series, 1 + n // 24, 1 + n % 24, absolute_number=n + 1,
+            air_date_utc="2016-01-01",
+            runtime_minutes=48 if (1 + n // 24, 1 + n % 24) in long else 24,
+        )
+        for n in range(48)
+    ]  # fmt: skip
+    world.conn.execute("UPDATE engine_series SET series_type = 'anime' WHERE id = ?", (series,))
+    world.conn.commit()
+    return series, episodes
+
+
+SECOND = "[GRP] Kaze Harbour II - 05 [1080p][WEB-DL]"
+
+
+@pytest.mark.parametrize("a_title", [False, True])
+def test_a_sequels_numeral_after_the_shows_name_is_its_season_unless_it_is_a_title(world, a_title):
+    series, episodes = _anime(world)
+    if a_title:
+        world.show("Kaze Harbour II", 906, 2019, 24, ("One",), "2019-01-01")
+    world.unit, world.tags = Unit("tv", series, 2), {"tvdbid": 7905}
+    world.conn.commit()
+    assert world.search(SECOND) == ([] if a_title else [SECOND])
+    if a_title:
+        return
+    done, _ = world.download(SECOND, f"{SECOND}.mkv", minutes=24, episodes=[episodes[28]])
+    file = store.get_episode(world.conn, episodes[28])["file_id"]
+    # Taken by the one and doubted by the other, it would be asked about for nothing.
+    assert done.result is Result.IMPORTED and world.state_of(file) is None
+    better = SECOND.replace("1080p", "2160p")
+    assert world.search(better, reason="cutoff") == [better]
+
+
+@pytest.mark.parametrize(
+    ("title", "release", "at", "long"),
+    [
+        # Its number may count within the part, so it says no episode of either show.
+        ("Kaze Harbour", "[GRP] Kaze Harbour S2 Part 2 - 05 [1080p]", (2, 17), (2, 17)),
+        # The words are the show's name, and the other's second season has nothing to do with it.
+        ("Kaze 2nd Season", "[GRP] Kaze 2nd Season - 05 [1080p]", (1, 5), (2, 5)),
+    ],
+)
+def test_a_season_a_name_leaves_open_marks_no_file(world, title, release, at, long):
+    series, episodes = _anime(world, title)
+    _anime(world, f"{title} (2024)", 907, 2024, long=(long,))
+    namesakes.link(world.conn)
+    world.conn.commit()
+    file = world.file(series, [episodes[(at[0] - 1) * 24 + at[1] - 1]], release)
+    world.look(minutes=48)
+    assert world.state_of(file) is None

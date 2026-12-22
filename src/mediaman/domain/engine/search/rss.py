@@ -30,7 +30,7 @@ import math
 import re
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Protocol, cast
@@ -40,8 +40,14 @@ from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import evaluate
-from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
+from mediaman.domain.engine.decide.specs import EARLIEST_YEAR, evaluate, names_meant
+from mediaman.domain.engine.decide.types import (
+    Candidate,
+    KnownName,
+    TitleContext,
+    Unit,
+    Verdict,
+)
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.indexers.newznab import (
@@ -51,15 +57,12 @@ from mediaman.domain.engine.indexers.newznab import (
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library.store import normalise_alias
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
     _MOVIES_FROM,
     _MOVIES_WHERE,
 )
-from mediaman.domain.engine.release.parse_movie import normalise_title
-from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
@@ -67,6 +70,8 @@ from mediaman.domain.engine.search.context import (
     aired_ids,
     holds_unaired,
     load_context,
+    name_keys,
+    titles_known_by,
 )
 from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
@@ -89,7 +94,6 @@ FEED_CATEGORIES = [
     *(2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080),
     *(5000, 5010, 5020, 5030, 5040, 5045, 5050, 5060, 5070, 5080, 5090),
 ]
-_EARLIEST_YEAR = 1800
 _IMDB_PREFIX = re.compile(r"^(?:tt)?0*", re.IGNORECASE)
 
 
@@ -185,16 +189,6 @@ def _save_cursor(conn: sqlite3.Connection, indexer_id: int, cursor: _Cursor) -> 
 
 
 @dataclass(frozen=True)
-class _Name:
-    kind: Kind
-    title_id: int
-    year: int | None
-    #: Set when the name is an alias; ``season`` then ties it to one season, or None for all.
-    alias: str | None = None
-    season: int | None = None
-
-
-@dataclass(frozen=True)
 class _Match:
     unit: Unit
     #: The alias, tied to this unit's season, that the match relied on.
@@ -222,12 +216,6 @@ def _imdb(value: str | None) -> str | None:
     return _IMDB_PREFIX.sub("", (value or "").strip()) or None
 
 
-def _keys(kind: Kind, text: str) -> set[str]:
-    """The forms a name is looked up by: the store's, and the one the decision matches by."""
-    own = normalise_title(text) if kind == "movie" else normalize_title(text)
-    return {k for k in (normalise_alias(text), own) if k}
-
-
 class _Titles:
     """The titles with anything wanted, by id and name: a monitored movie, or a show with a
     monitored episode, in a season not evicted, whatever their files and air dates. A proper of
@@ -247,7 +235,7 @@ class _Titles:
             "movie": {r[0] for r in conn.execute("SELECT m.id" + _MOVIES_FROM + _MOVIES_WHERE)},
         }
         self._ids: dict[tuple[Kind, str, int | str], set[int]] = {}
-        self._names: dict[tuple[Kind, str], set[_Name]] = {}
+        self._names: dict[tuple[Kind, str], set[KnownName]] = {}
         years: dict[tuple[Kind, int], int | None] = {}
         for kind, table in _TABLES.items():
             for row in conn.execute(f"SELECT * FROM {table}"):
@@ -258,22 +246,31 @@ class _Titles:
                     value = _imdb(row[column]) if field == "imdb" else row[column]
                     if value:
                         self._ids.setdefault((kind, field, value), set()).add(row["id"])
-                self._add(_Name(kind, row["id"], row["year"]), {*_keys(kind, row["title"])})
+                self._add(KnownName(kind, row["id"], row["year"]), {*name_keys(kind, row["title"])})
         for row in conn.execute(
             "SELECT kind, title_id, alias, alias_normalised, season_number"
             " FROM engine_title_aliases"
         ):
             kind = "tv" if row["kind"] == "series" else "movie"
             if row["title_id"] in wanted[kind]:
-                name = _Name(
+                name = KnownName(
                     kind, row["title_id"], years[kind, row["title_id"]], row["alias"],
                     row["season_number"],
                 )  # fmt: skip
-                self._add(name, {row["alias_normalised"], *_keys(kind, row["alias"])})
+                self._add(name, {row["alias_normalised"], *name_keys(kind, row["alias"])})
 
-    def _add(self, name: _Name, keys: set[str]) -> None:
+    def _add(self, name: KnownName, keys: set[str]) -> None:
         for key in keys:
             self._names.setdefault((name.kind, key), set()).add(name)
+
+    def aliases_of(self, kind: Kind, units: Iterable[Unit]) -> set[str]:
+        """The keys of the aliases of the *units* of that kind."""
+        ids = {u.title_id for u in units if u.kind == kind}
+        return {
+            key
+            for (of, key), names in self._names.items()
+            if of == kind and any(n.alias and n.title_id in ids for n in names)
+        }
 
     def match(self, item: NewznabItem) -> _Match | None:
         """The unit the release belongs to, or None when it is no one's or two titles'."""
@@ -303,20 +300,11 @@ class _Titles:
         by_id = self._by_id(item, kind)
         if by_id:
             return _Match(Unit(kind, next(iter(by_id)), season)) if len(by_id) == 1 else None
-        lookups = {k for t in titles for k in _keys(kind, t)}
-        if year >= _EARLIEST_YEAR:
+        lookups = {k for t in titles for k in name_keys(kind, t)}
+        if year >= EARLIEST_YEAR:
             lookups |= {f"{k}{year}" for k in lookups}
-        found = {
-            n
-            for k in lookups
-            for n in self._names.get((kind, k), ())
-            if n.season is None or n.season == season
-        }
-        named = {n for n in found if year < _EARLIEST_YEAR or n.year is None or n.year == year}
-        # No title of that year: a film may be posted a year off, which the decision rules on.
-        named = named or {
-            n for n in found if kind == "movie" and n.year and abs(n.year - year) == 1
-        }
+        found = {n for k in lookups for n in self._names.get((kind, k), ())}
+        named = names_meant(found, kind, year, season)
         if len({n.title_id for n in named}) != 1:
             return None
         tied = next((n.alias for n in named if n.season is not None), None)
@@ -557,9 +545,12 @@ class RssLoop:
                 if match is not None:
                     groups.setdefault(match.unit, []).append((item, slot, match.season_alias))
         grabs = 0
+        library = {
+            kind: titles_known_by(conn, kind, titles.aliases_of(kind, groups)) for kind in _TABLES
+        }
         for unit, members in groups.items():
             try:
-                ctx = load_context(conn, unit, now)
+                ctx = load_context(conn, unit, now, library[unit.kind])
             except (NoProfile, UnknownTitle, ValueError) as exc:
                 logger.info("RSS: %s %s is skipped: %s", unit.kind, unit.title_id, exc)
                 continue

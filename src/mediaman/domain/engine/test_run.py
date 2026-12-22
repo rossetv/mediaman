@@ -17,13 +17,15 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, cast
 
@@ -36,6 +38,8 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.specs import faults
+from mediaman.domain.engine.decide.types import Candidate
 from mediaman.domain.engine.grab.nzb_fetch import NzbSource
 from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.domain.engine.importing.select import (
@@ -56,7 +60,8 @@ from mediaman.domain.engine.indexers.search import (
 )
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
-from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.release.parsed import parse_release, unfit_after
+from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.platform.http import SafeHTTPError
 
 logger = logging.getLogger(__name__)
@@ -67,10 +72,14 @@ CATEGORY = "mm-test"
 FOLDER_PREFIX = "engine-test-"
 #: The largest release a test may fetch.
 SIZE_CAP = 200 * 1024 * 1024
+#: A post smaller than this is no video, whatever quality its name gives.
+_SMALLEST = 10 * 1024 * 1024
 #: How many releases a run tries while each one fails in a way another may not.
 TRIES = 3
 #: The episodes a show is searched by when its name alone finds nothing small enough.
 _EARLY_EPISODES = ((1, 1), (1, 2), (2, 1))
+#: Words of a name that make it a sample or subtitles, whatever its size.
+_NOT_THE_VIDEO = frozenset({"sample", "srt", "vobsub", "vobsubs", "subtitle", "subtitles"})
 #: How long a whole run may take before it gives up.
 RUN_TIMEOUT_S = 30 * 60
 #: How often NZBGet is asked how the download is going.
@@ -201,9 +210,22 @@ def _overlaps(path: str, roots: Sequence[str]) -> bool:
     return False
 
 
-def _titles_match(hit: SearchHit, title: str, kind: Kind) -> bool:
+def _words(text: str) -> Counter[str]:
+    return Counter(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _fits(hit: SearchHit, title: str, kind: Kind) -> bool:
+    """Whether the release is of *title* and a video the engine would take of some title."""
     parsed = parse_release(hit.item.title, kind)
-    if parsed.unparsed:
+    if parsed.unparsed or faults(Candidate(hit.item, hit.priority, parsed)):
+        return False
+    # Beyond the engine's own rules, which let an episode be titled "Trailer": another small
+    # release is as good for a test.
+    if (
+        parsed.quality == UNKNOWN
+        or unfit_after(replace(parsed, series=None), parsed.title)
+        or _NOT_THE_VIDEO & (_words(hit.item.title) - _words(parsed.title)).keys()
+    ):
         return False
     if parsed.movie is not None:
         names: tuple[str, ...] = (parsed.movie.title, *parsed.movie.alternative_titles)
@@ -220,12 +242,13 @@ def _titles_match(hit: SearchHit, title: str, kind: Kind) -> bool:
 
 
 def pick_releases(hits: Sequence[SearchHit], title: str, kind: Kind) -> list[SearchHit]:
-    """Up to TRIES releases of *title* whose size is known and under SIZE_CAP, smallest first
-    and on a tie the preferred indexer's. A name comes once: it is likely the same upload."""
+    """Up to TRIES releases of *title* whose size is a video's and under SIZE_CAP, smallest first
+    and on a tie the preferred indexer's; no trailer, subtitle pack or the like. A name comes
+    once: it is likely the same upload."""
     fit = [
         h
         for h in hits
-        if h.item.size and 0 < h.item.size <= SIZE_CAP and _titles_match(h, title, kind)
+        if h.item.size and _SMALLEST <= h.item.size <= SIZE_CAP and _fits(h, title, kind)
     ]
     by_name: dict[str, SearchHit] = {}
     for hit in sorted(fit, key=lambda h: (h.item.size or 0, h.priority)):

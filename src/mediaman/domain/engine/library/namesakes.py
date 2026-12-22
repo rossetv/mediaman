@@ -28,12 +28,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mediaman.domain.engine.decide.reading import read_series
+from mediaman.domain.engine.decide.types import Episode
 from mediaman.domain.engine.decide.whose import (
     Place,
     Says,
     Show,
     Told,
-    film_name_of,
+    bare_name,
     fits,
     going_by,
     name_of,
@@ -156,6 +158,22 @@ def show_of(
         imdb_id=series["imdb_id"],
         series_id=series["id"],
         names=names,
+    )
+
+
+def numbers_of(episodes: Iterable[sqlite3.Row]) -> tuple[Episode, ...]:
+    """The numbers of *episodes*, as ``read_series`` reads a name by them."""
+    return tuple(
+        Episode(
+            id=e["id"],
+            season=e["season_number"],
+            number=e["episode_number"],
+            absolute=e["absolute_number"],
+            scene_season=e["scene_season"],
+            scene_number=e["scene_episode"],
+            scene_absolute=e["scene_absolute"],
+        )
+        for e in episodes
     )
 
 
@@ -297,12 +315,12 @@ def link(conn: sqlite3.Connection) -> list[int]:
     library or outside it. Writes only what changed."""
     named: dict[str, set[int]] = defaultdict(set)
     known: dict[int, set[str]] = defaultdict(set)
-    for series_id, name in conn.execute(
-        "SELECT id, title FROM engine_series UNION"
-        " SELECT title_id, alias FROM engine_title_aliases WHERE kind = 'series'"
-        " AND title_id IN (SELECT id FROM engine_series)"
+    for series_id, year, name in conn.execute(
+        "SELECT id, year, title FROM engine_series UNION"
+        " SELECT s.id, s.year, a.alias FROM engine_title_aliases a"
+        " JOIN engine_series s ON s.id = a.title_id WHERE a.kind = 'series'"
     ):
-        if folded := name_of(name):
+        for folded in {name_of(name), name_of(bare_name(name, year))} - {""}:
             named[folded].add(series_id)
             known[series_id].add(folded)
     kept = {
@@ -397,6 +415,7 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
     folder = store.get_title_path(conn, "series", series_id)
     if series is None or ours is None or folder is None or not others:
         return []
+    read = _reader(conn, series)
     held: dict[int, tuple[sqlite3.Row, set[Place]]] = {}
     for row in conn.execute(
         "SELECT f.*, e.season_number, e.episode_number FROM engine_episodes e"
@@ -412,19 +431,19 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
             continue
         places = frozenset(at)
         named, proved = None, False
-        release, own = _said_by(row, series["series_type"])
+        release, own = _said_by(row, read)
         # A file nobody knows the release of is named by this show's title when it is filed.
-        by = ours.title if release.unparsed else release.title
+        by = ours.title if release is None or release.unparsed else release.title
         among = tuple(
             o
-            for o in going_by((by,), ours, others)
-            if o.may_have(o.night(release.air_date) if release.air_date else places)
+            for o in (going_by((by,), ours, others) if release is not None else ())
+            if o.may_have(o.night(release.air_date) if release and release.air_date else places)
         )
-        if not release.unparsed:
+        if release is not None and not release.unparsed:
             said = whose_name(release, ours, places, others)
             named = said.other if said.says is Says.OTHER else None
             proved = said.says is Says.OURS
-        if named is None and not own.unparsed:
+        if named is None and own is not None and not own.unparsed:
             # A file is mostly named by this show's own episodes when it is filed, so its name
             # says something only where it speaks for another show.
             said = whose_name(own, ours, places, others)
@@ -438,7 +457,8 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
             # Its episode's title was not known when it came in.
             _note(conn, file_id, None, None)
         path = Path(folder, row["relative_path"])
-        file = _File(row, path, ours, places, (release, own), named, among, proved)
+        names = tuple(name for name in (release, own) if name is not None)
+        file = _File(row, path, ours, places, names, named, among, proved)
         if named is not None or any(_differ(file, other) for other in among):
             found.append(file)
         elif row["other_show_state"] not in (None, TAKEN):
@@ -562,11 +582,27 @@ def _has_that_itself(
     return has_its_own(conn, other, there, path)
 
 
-def _said_by(row: sqlite3.Row, series_type: str) -> tuple[ParsedSeries, ParsedSeries]:
+def _reader(conn: sqlite3.Connection, series: sqlite3.Row) -> Callable[[str], ParsedSeries | None]:
+    """Reads the name of a release or a file of the show as the search and the import do; None for
+    one that says a later season and leaves open which episodes it numbers."""
+    episodes = numbers_of(store.list_episodes(conn, series["id"]))
+    aliases, anime = _aliases(conn, "series", series["id"]), series["series_type"] == "anime"
+
+    def read(name: str) -> ParsedSeries | None:
+        parsed = parse_series(name, series["series_type"])
+        found = read_series(
+            parsed, names=(series["title"],), aliases=aliases, episodes=episodes, anime=anime
+        )
+        return None if found.unsure else found.series
+
+    return read
+
+
+def _said_by(
+    row: sqlite3.Row, read: Callable[[str], ParsedSeries | None]
+) -> tuple[ParsedSeries | None, ParsedSeries | None]:
     """What the release of the file of *row* and its own name say."""
-    names = (row["release_title"] or "", posixpath.basename(row["relative_path"]))
-    release, own = (parse_series(name, series_type) for name in names)
-    return release, own
+    return read(row["release_title"] or ""), read(posixpath.basename(row["relative_path"]))
 
 
 def spared(
@@ -588,7 +624,7 @@ def spared(
     if state == REPLACE:
         others, series = namesakes(conn, row["series_id"]), store.get_series(conn, row["series_id"])
         other = next((o for o in others if o.label == row["other_show"]), None)
-        names = _said_by(row, series["series_type"] if series else "standard")
+        names = [n for n in _said_by(row, _reader(conn, series)) if n] if series else []
         if other is not None and _has_that_itself(conn, other, names, places, path):
             return None
         return "it is the only copy the other show has"
@@ -640,33 +676,6 @@ def films_in_doubt(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         " FROM engine_movie_files f JOIN engine_movies m ON m.file_id = f.id"
         f" WHERE f.{_SHOWN_SQL} ORDER BY m.title, m.id"
     ).fetchall()
-
-
-def belongs_elsewhere(
-    conn: sqlite3.Connection, kind: str, title_id: int
-) -> Callable[[Collection[str], int], bool]:
-    """Tells whether a name is exactly another title's of the library than that series or movie: its
-    title or an alias, and for a film posted with a year, of about that year. Every title is read
-    at the first question."""
-    fold = film_name_of if kind == "movie" else name_of
-    table = "engine_movies" if kind == "movie" else "engine_series"
-    known: dict[str, set[int | None]] = {}
-
-    def anothers(names: Collection[str], year: int) -> bool:
-        if not known:
-            for name, began in conn.execute(
-                f"SELECT title, year FROM {table} WHERE id != :id"
-                f" UNION SELECT a.alias, t.year FROM engine_title_aliases a JOIN {table} t"
-                " ON t.id = a.title_id WHERE a.kind = :kind AND t.id != :id",
-                {"id": title_id, "kind": kind},
-            ):
-                known.setdefault(fold(name), set()).add(began)
-        years = {began for name in map(fold, names) if name for began in known.get(name, ())}
-        if kind != "movie" or not year:
-            return bool(years)
-        return any(began is None or abs(began - year) < 2 for began in years)
-
-    return anothers
 
 
 def problems(conn: sqlite3.Connection) -> list[str]:

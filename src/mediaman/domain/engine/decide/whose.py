@@ -106,7 +106,10 @@ class Show:
 
     @cached_property
     def _called(self) -> frozenset[str]:
-        return frozenset(map(self._fold, (self.title, *self.names))) - {""}
+        names = (self.title, *self.names)
+        return frozenset(
+            self._fold(form) for name in names for form in (name, bare_name(name, self.year))
+        ) - {""}
 
     def _fold(self, name: str) -> str:
         return film_name_of(name) if self.film else name_of(name)
@@ -200,6 +203,15 @@ class Whose:
 def plain_name(title: str) -> str:
     """*title* without a year or a country in brackets at its end."""
     return _IN_BRACKETS.sub("", title) or title
+
+
+def bare_name(name: str, year: int | None) -> str:
+    """*name* without the country and the title's own *year* it may end in. Another year at its
+    end is a word of it."""
+    if name[-1:].isalpha():
+        return name  # as most are, and a library has thousands
+    bare = plain_name(name)
+    return plain_name(re.sub(rf"\W+{year}\W*$", "", bare)) if year else bare
 
 
 def name_of(title: str) -> str:

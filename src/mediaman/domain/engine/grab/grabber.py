@@ -233,6 +233,7 @@ class Grabber:
         requested_by: int | None = None,
         asked: bool = False,
         only_way: bool = False,
+        pressed: bool = False,
         picked: bool = False,
     ) -> str:
         """Take the verdict's release for the title of *ctx* and return the grab's ref.
@@ -242,9 +243,10 @@ class Grabber:
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
         replaces files is refused (``HeldBack``) while the allowance holds it back.
-        *only_way* says nothing else brought what is missing of it. *picked* says a person
-        chose this very release, which is asked for however many of the title's are gone; any
-        other takes the place of a file only where it is surely the title's, whoever asked.
+        *only_way* says nothing else brought what is missing of it. One *pressed* for is asked for
+        however many of the title's are gone, and though its indexer is backing off. *picked* says
+        the same, and that a person chose this very release; any other takes the place of a file
+        only where it is surely the title's, whoever asked.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
@@ -274,12 +276,13 @@ class Grabber:
         ):
             raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
-        if blocked_everywhere(candidate, self._indexers, self._status):
+        pressed = pressed or picked
+        if not pressed and blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
             )
-        if not picked and self._asked_enough(unit, candidate):
+        if not pressed and self._asked_enough(unit, candidate):
             raise TooManyGone(
                 f"{candidate.name}: too many releases of the title are gone from its indexers;"
                 " tried again later"
@@ -335,8 +338,9 @@ class Grabber:
         gone: list[Candidate] = []
         try:
             fetched = fetch_first(
-                candidate, self._indexers, self._status, self._pacer, on_gone=gone.append
-            )
+                candidate, self._indexers, self._status, self._pacer, on_gone=gone.append,
+                pressed=pressed,
+            )  # fmt: skip
         except Exception as exc:
             # A link may sit in an error this module did not raise, so only ours are kept.
             error = str(exc) if isinstance(exc, EngineError) else type(exc).__name__

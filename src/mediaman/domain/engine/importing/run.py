@@ -61,6 +61,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality, quality_named
+from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.whose import (
     Says,
     Show,
@@ -1946,6 +1947,8 @@ def _by_id_alone(grab: GrabMatch) -> bool:
     titles = {parsed.title, *(parsed.movie.alternative_titles if parsed.movie else ())}
     if parsed.series and parsed.series.year:
         titles |= {f"{parsed.title} {parsed.series.year}"}  # a title may end in a year
+    if grab.series_type == "anime":
+        titles |= {season_aside(parsed.title)}
     return (
         not parsed.unparsed
         and {fold(t) for t in titles}.isdisjoint(map(fold, grab.titles))

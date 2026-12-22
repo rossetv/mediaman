@@ -1100,6 +1100,60 @@ def test_another_copy_of_the_same_quality_is_never_a_step_down(world, kept, offe
     assert _another_copy(world, runner, kept, grabber) == []
 
 
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+def test_another_copy_with_a_better_picture_never_gives_up_the_wanted_language(world, kept):
+    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'en'")
+    world.conn.commit()
+    store.add_episode_file(
+        world.conn, world.episodes[1], "e.mkv", ISO, quality_name="WEBDL-720p",
+        languages='["en"]',
+    )  # fmt: skip
+    grabber = _Grabber()
+    french = "Example.Show.S01E02.FRENCH.1080p.WEB-DL.x264-GRP"
+    english = "Example.Show.S01E02.ENGLISH.720p.WEB-DL.x264-GRP"
+    runner, _, _ = _clocked(world, grabber, french, english)
+
+    assert _another_copy(world, runner, kept, grabber) == [(english, True)]
+
+
+@pytest.mark.parametrize(
+    ("post", "year", "taken"),
+    [
+        ("Other.Show.S01E01.1080p.WEB-DL.x264-GRP", 2005, False),
+        ("Other.Show.2005.S01E01.1080p.WEB-DL.x264-GRP", 2005, False),
+        # The year tells the two apart, as it does in the feed.
+        ("Other.Show.2019.S01E01.1080p.WEB-DL.x264-GRP", 2005, True),
+        ("Other.Show.2019.S01E01.1080p.WEB-DL.x264-GRP", 2019, False),
+        ("Example.Show.S01E01.1080p.WEB-DL.x264-GRP", 2005, True),
+    ],
+)
+def test_a_post_under_a_name_two_shows_have_is_taken_only_where_its_year_tells(
+    world, post, year, taken
+):
+    world.conn.execute("UPDATE engine_series SET year = 2019")
+    world.conn.commit()
+    store.add_alias(world.conn, "series", world.series, "Other Show", "tmdb")
+    # Nothing of it is wanted, so the feed does not look for it.
+    store.add_series(world.conn, tmdb_id=950, title="Other Show", now=ISO, year=year)
+    grabber = _Grabber()
+    world.queue()
+
+    world.runner(world.slots(_Indexer(post)), grabber, **FAST).run_next()
+
+    assert [c.name for c, *_ in grabber.calls] == ([post] if taken else [])
+
+
+def test_the_show_whose_own_name_another_has_as_an_alias_still_takes_its_posts(world):
+    other = store.add_series(world.conn, tmdb_id=950, title="Other Show", now=ISO)
+    store.add_alias(world.conn, "series", other, "Example Show", "tmdb")
+    grabber = _Grabber()
+    world.queue()
+
+    world.runner(world.slots(_Indexer(PACK)), grabber, **FAST).run_next()
+
+    assert [c.name for c, *_ in grabber.calls] == [PACK]
+
+
 class _BySeason(_Indexer):
     """Answers a season's query with that season's first episode, after ``delay`` or once
     every call by an id has reached ``gate``."""

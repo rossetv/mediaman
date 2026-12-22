@@ -62,6 +62,8 @@ UNWANTED = "no longer wanted"
 #: The same of a download a person dropped with nothing fetched in its place; also why a release
 #: so dropped is blocklisted, until a person wants the title again.
 STOPPED = "stopped by request"
+#: The same of a download deleted by hand in the download client.
+DELETED_BY_HAND = "the download was deleted in the download client"
 #: The problem ``health`` names while the whole download client is paused.
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
@@ -91,6 +93,11 @@ class DailyLimitUsed(EngineUnavailable):
 
     def __init__(self) -> None:
         super().__init__("Every indexer has used up its daily limit. Try again after midnight UTC.")
+
+
+class PickNotServed(EngineUnavailable):
+    """The indexer did not hand over the release a person waits for. The message says why in words
+    for them."""
 
 
 class TooManyGone(EngineUnavailable):
@@ -642,7 +649,12 @@ class Engine(Protocol):
         ...
 
     def grab(
-        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+        self,
+        release: Release,
+        *,
+        replace_existing: bool = False,
+        pressed: bool = False,
+        picked: bool = False,
     ) -> str:
         """Fetch *release* and return the download's ref.
 
@@ -655,11 +667,13 @@ class Engine(Protocol):
         ``EXISTING_FILE`` is taken. Raises ``ReleaseGone``, ``Evicted``, ``GrabRefused`` and
         ``EngineUnavailable``.
 
-        *picked* says a person chose this very release by hand, and so that it is the title's: it is
-        asked for even when so many of the title's releases were just gone that no other would be.
-        Any other takes the place of a file only where its name and length show it to be this
-        title's and not another's of the name: one in doubt is refused, or left for a person once
-        down.
+        *pressed* says a person waits for this copy: it is asked for even when so many of the
+        title's releases were just gone that no other would be, and though its indexer is resting
+        after a failure. Raises ``PickNotServed`` when the indexer does not hand it over. *picked*
+        says the same, and that they chose this very release by hand, so that it is the title's:
+        any other takes the place of a file only where its name and length show it to be this
+        title's and not another's of the name, and is refused, or left for a person once down,
+        where in doubt.
         """
         ...
 
