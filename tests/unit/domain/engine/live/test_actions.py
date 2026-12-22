@@ -859,6 +859,32 @@ def test_a_stopped_copy_of_episodes_holds_those_files_alone(conn, show, press, b
     assert swept() == {1, 2}
 
 
+def test_a_stop_holds_for_episodes_whose_files_are_another_shows(conn, show, press):
+    conn.execute("UPDATE engine_episodes SET air_date_utc = '2025-01-01'")
+    conn.commit()
+    for episode in store.list_episodes(conn, show):
+        if episode["season_number"] == 1:
+            store.add_episode_file(conn, episode["id"], f"e{episode['id']}.mkv", STAMP)
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+    conn.commit()
+
+    def searched() -> list[int]:
+        lists = planner.wanted_lists(conn, NOW)
+        return [len(u.slots) for u in lists.missing if u.unit.season == 1]
+
+    _grab(conn, "tv", show, "t1", origin="backlog")
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    assert searched() == []
+    # The only copy of the show's own episodes, maybe: nothing keeps it from being taken later.
+    assert not state.is_blocklisted(conn, "tv", "Rel.1", guid="g-t1")
+
+    actions.set_episodes_wanted(
+        conn, "on", SHOW, frozenset({EpisodeRef(1, 1)}), True, now=NOW, press=press,
+        client=None, mapper=MAPPER,
+    )  # fmt: skip
+    assert searched() == [1]
+
+
 def test_stopping_the_search_for_another_copy_keeps_the_upgrade_search_off_the_file(conn, film):
     _upgradable(conn, film)
     _grab(conn, "movie", film, "t1", origin="upgrade")

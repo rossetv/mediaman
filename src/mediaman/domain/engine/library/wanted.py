@@ -297,7 +297,8 @@ _EPISODE_FILES = (
 
 def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
     """A person stopped this download: nothing takes the place of the files it was to replace
-    by itself until they are wanted again."""
+    by itself until they are wanted again. An episode whose file is another show's counts as
+    having none, so it is the episode that is no longer wanted."""
     with own_transaction(conn):
         items = conn.execute(
             "SELECT episode_id, movie_id FROM engine_grab_items WHERE grab_id = ?", (grab_id,)
@@ -307,6 +308,11 @@ def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
                 conn.execute(_MOVIE_FILES, (1, item["movie_id"]))
             else:
                 conn.execute(_EPISODE_FILES + "id = ?)", (1, item["episode_id"]))
+                conn.execute(
+                    "UPDATE engine_episodes SET monitored = 0"
+                    f" WHERE id = ? AND file_id IN ({NOT_THERE_SQL})",
+                    (item["episode_id"],),
+                )
 
 
 def unfollow(conn: sqlite3.Connection, series_id: int) -> None:

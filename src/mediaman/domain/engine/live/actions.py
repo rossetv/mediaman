@@ -41,6 +41,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import folder_owners, is_not_placed
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 
@@ -376,13 +377,14 @@ def retry(
 
 
 def _brings_missing(conn: sqlite3.Connection, grab_id: int) -> bool:
-    """Whether the download is for anything that has no file."""
+    """Whether the download is for anything that has no file of its own."""
     return (
         conn.execute(
             "SELECT 1 FROM engine_grab_items i"
             " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
             " LEFT JOIN engine_movies m ON m.id = i.movie_id"
-            " WHERE i.grab_id = ? AND COALESCE(e.file_id, m.file_id) IS NULL LIMIT 1",
+            " WHERE i.grab_id = ? AND (COALESCE(e.file_id, m.file_id) IS NULL"
+            f" OR e.file_id IN ({NOT_THERE_SQL})) LIMIT 1",
             (grab_id,),
         ).fetchone()
         is not None
