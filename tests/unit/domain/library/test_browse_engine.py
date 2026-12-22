@@ -81,16 +81,16 @@ def test_the_detail_card_of_a_show_says_which_seasons_the_engine_holds(conn, sec
 def test_the_weekly_mail_marks_a_pick_the_engine_fetches(fake):
     fake.add_title(FILM)
     items = [{"tmdb_id": FILM.tmdb_id, "media_type": "movie"}, {"tmdb_id": 77}]
-    _annotate_rec_download_states(items, None, "key")  # type: ignore[arg-type]
+    _annotate_rec_download_states(items)  # type: ignore[arg-type]
     assert [i.get("download_state") for i in items] == ["queued", None]
 
 
-def test_the_weekly_mail_names_episodes_the_engine_fetches_that_came_out(conn, secret_key, fake):
+def test_the_weekly_mail_names_episodes_the_engine_fetches_that_came_out(fake):
     fake.add_title(SHOW, frozenset({1}))
-    found = _calendar(conn, secret_key, NOW - timedelta(days=7), NOW)
+    found = _calendar(NOW - timedelta(days=7), NOW)
     assert set(found) == {("tmdb", 601, 1, 1), ("tvdb", 9701, 1, 1)}
     assert found["tvdb", 9701, 1, 1].on == PAST
 
 
-def test_the_weekly_mail_names_no_episode_while_the_engine_starts(conn, secret_key):
-    assert _calendar(conn, secret_key, NOW - timedelta(days=7), NOW) == {}
+def test_the_weekly_mail_names_no_episode_while_the_engine_starts():
+    assert _calendar(NOW - timedelta(days=7), NOW) == {}

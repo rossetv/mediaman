@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-import sqlite3
-
 from mediaman.domain.library import catalog
 
 from ._types import NewsletterRecItem
 
 
-def _annotate_rec_download_states(
-    rec_items: list[NewsletterRecItem],
-    conn: sqlite3.Connection,
-    secret_key: str,
-) -> None:
+def _annotate_rec_download_states(rec_items: list[NewsletterRecItem]) -> None:
     """Annotate recommendation items in place with their download state (in_library, partial,
     downloading, needs_attention or queued); items without tmdb_id are skipped.
     """

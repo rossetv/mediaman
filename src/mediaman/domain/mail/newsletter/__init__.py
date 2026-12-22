@@ -137,9 +137,7 @@ def _template() -> _JinjaTemplate:
     return env.get_template("newsletter.html")
 
 
-def _calendar(
-    conn: sqlite3.Connection, secret_key: str, since: datetime, now: datetime
-) -> Calendar:
+def _calendar(since: datetime, now: datetime) -> Calendar:
     """The episodes that came out from *since* to *now*; none while the engine cannot be asked."""
     try:
         engine = current.engine()
@@ -209,7 +207,7 @@ def send_newsletter(
         )
     rec_items = [pick for picks in own_picks.values() for pick in picks]
     if rec_items:
-        _annotate_rec_download_states(rec_items, conn, secret_key)
+        _annotate_rec_download_states(rec_items)
 
     answers = read_trending(TmdbClient.from_db(conn, secret_key))
     library = read_library(conn, since, answers)
@@ -220,7 +218,7 @@ def send_newsletter(
         library=library,
         library_new=library.new(base_url=base_url, secret_key=secret_key),
         trending=trending(answers, library, base_url=base_url, secret_key=secret_key),
-        calendar=_calendar(conn, secret_key, since, now),
+        calendar=_calendar(since, now),
         picks=own_picks,
         can_invite=picks_on and key_state(conn, secret_key) == "ok",
         invited=read_invited(conn),
