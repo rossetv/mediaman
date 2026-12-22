@@ -175,6 +175,18 @@ def test_a_new_episode_is_grabbed_as_an_rss_grab_ahead_of_the_backlog(world):
     assert {2040, 5040} <= set(categories) and limit == PAGE_SIZE
 
 
+def test_no_feed_is_read_until_setup_is_finished(world):
+    feed = _Indexer(_item(E01, 0))
+    loop = world.loop(world.indexers(feed))
+    world.conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('amy', 'unused', 'admin', '2026')"
+    )
+    world.conn.commit()
+
+    assert loop.poll() == 0 and feed.asked == []
+
+
 def test_a_post_tagged_with_the_shows_id_is_taken_whatever_its_name(world):
     feed = _Indexer(_item("Some.Other.Name.S01E01.1080p.WEB-DL.x264-GRP", 0, tvdbid=4242))
     assert world.loop(world.indexers(feed)).poll() == 1

@@ -333,7 +333,9 @@ _IN_USE = (
     "SELECT 1 WHERE (SELECT COUNT(*) FROM admin_users) > 1"
     " OR EXISTS (SELECT 1 FROM watch_progress) OR EXISTS (SELECT 1 FROM user_download_requests)"
     " OR EXISTS (SELECT 1 FROM recent_downloads) OR EXISTS (SELECT 1 FROM engine_grabs)"
-    " OR EXISTS (SELECT 1 FROM deleted_media)"
+    " OR EXISTS (SELECT 1 FROM deleted_media) OR EXISTS (SELECT 1 FROM download_notifications)"
+    # Cleanup switched on deletes by itself, so such an install must not be held back.
+    " OR EXISTS (SELECT 1 FROM settings WHERE key = 'eviction_mode' AND value = 'on')"
 )
 
 

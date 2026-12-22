@@ -119,6 +119,8 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
         "evict_only_recoverable",
         "google_cast_enabled",
         "keep_signed_in",
+        # Ending setup lets mediaman search and delete by itself.
+        "setup_finished",
     }
     | SECRET_FIELDS
 )

@@ -16,6 +16,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import ticker
 from mediaman.domain.engine.live.ticker import Job, Ticker
+from mediaman.domain.engine.search.runner import searches_wait
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 WAIT = 5  # seconds a thread test may wait for an event before it fails
@@ -199,6 +200,24 @@ def test_a_shadow_engine_queues_only_the_newest_titles_its_budget_has_room_for(
 def test_an_engine_that_is_on_queues_every_due_search(conn, movies, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     assert ticker.queue_due(conn, NOW, budget=1) == len(movies)
+
+
+def test_nothing_is_searched_for_unasked_until_setup_is_finished(conn, movies, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('amy', 'unused', 'admin', '2026')"
+    )
+    conn.commit()
+    assert ticker.queue_due(conn, NOW) == 0
+    assert not searches_wait(conn)  # a search somebody presses still starts
+
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('setup_finished', 'true', 0, '2026')"
+    )
+    conn.commit()
+    assert ticker.queue_due(conn, NOW) == len(movies)
 
 
 @pytest.mark.parametrize("table", ["engine_indexers", "engine_download_clients"])

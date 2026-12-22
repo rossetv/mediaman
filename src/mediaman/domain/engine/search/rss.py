@@ -68,6 +68,7 @@ from mediaman.domain.engine.search.context import (
 )
 from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
+from mediaman.domain.setup.progress import setup_under_way
 from mediaman.platform.db import get_db
 from mediaman.platform.http.client import SafeHTTPRateLimited, scrub_urls
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -392,11 +393,14 @@ class RssLoop:
                 logger.exception("the RSS poll failed")
 
     def poll(self) -> int:
-        """Read every feed once and grab what is wanted; returns the grabs made."""
+        """Read every feed once and grab what is wanted; returns the grabs made. No feed is
+        read while setup is under way."""
         mode = engine_mode()
         if mode == "off":
             return 0
         conn = self._connect()
+        if setup_under_way(conn):
+            return 0
         now = self._clock()
         fetched = [
             f

@@ -13,6 +13,11 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.mail.provider import REQUIRED_SETTINGS, chosen_provider
 from mediaman.domain.setup import guard
 
+#: The setting that says how setup's library step was answered: ``arr``, ``plex`` or ``empty``;
+#: ``plex_pending`` while reading Plex is asked for and has not ended whole.
+SOURCE_KEY = "setup_source"
+PENDING = "plex_pending"
+
 #: The steps after the welcome, in order, that the "Finish setting up" list counts.
 STEPS = ("account", "plex", "libraries", "apps", "email", "address")
 #: The steps that may be skipped.
@@ -62,6 +67,13 @@ def _download_client(conn: sqlite3.Connection) -> bool:
         conn.execute("SELECT 1 FROM engine_download_clients WHERE enabled = 1").fetchone()
         is not None
     )
+
+
+def setup_under_way(conn: sqlite3.Connection) -> bool:
+    """Whether setting up has begun and not finished: until it has, nothing is searched for or
+    deleted unasked. An install with no account yet has begun nothing."""
+    finished = conn.execute("SELECT value FROM settings WHERE key = 'setup_finished'").fetchone()
+    return guard.has_users(conn) and (finished is None or _json(finished[0]) is not True)
 
 
 def download_gaps(conn: sqlite3.Connection) -> list[Gap]:

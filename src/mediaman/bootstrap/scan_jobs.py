@@ -142,11 +142,15 @@ _EVICTION_WAITS_SECONDS = 600.0
 
 def _run_eviction_job(secret_key: str) -> None:
     from mediaman.domain.eviction.run import run_eviction
+    from mediaman.domain.setup.progress import setup_under_way
     from mediaman.platform.db import get_db
 
     db_conn = None
     try:
         db_conn = get_db()
+        if setup_under_way(db_conn):
+            logger.info("Eviction pass skipped: setup is not finished")
+            return
         run_eviction(db_conn, secret_key, wait_seconds=_EVICTION_WAITS_SECONDS)
     except Exception:  # rationale: the scheduler must survive a pass that fails
         logger.exception("Eviction pass failed")

@@ -25,6 +25,7 @@ from typing import Protocol
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.search.runner import searches_wait
+from mediaman.domain.setup.progress import setup_under_way
 
 logger = logging.getLogger(__name__)
 
@@ -171,9 +172,9 @@ def queue_due(
 
     Short of ``on``, only as many as the day's budget has room for after those already waiting,
     the newest titles first, so a backlog never piles up past what may run. None are queued
-    while searches are held back.
+    while searches are held back, or while setup is under way.
     """
-    if searches_wait(conn):
+    if setup_under_way(conn) or searches_wait(conn):
         return 0
     due = planner.due_searches(conn, now)
     if engine_mode() != "on":

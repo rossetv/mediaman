@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
+from mediaman.domain.setup import progress
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import connection
 from tests.helpers.opened_dbs import close_opened_dbs  # noqa: F401
@@ -54,3 +57,35 @@ def test_the_step_writes_no_setting_on_a_new_install(tmp_path):
 
     assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
     conn.close()
+
+
+@pytest.mark.parametrize(
+    "used",
+    [
+        "INSERT INTO download_notifications (email, title, media_type, service, created_at)"
+        " VALUES ('amy@example.com', 'A Film', 'movie', 'engine', '2026')",
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('eviction_mode', 'on', 0, '2026')",
+    ],
+    ids=["someone waits to hear of a download", "cleanup is switched on"],
+)
+def test_an_install_in_use_before_this_version_is_held_back_by_nothing(tmp_path, used):
+    path = str(tmp_path / "mediaman.db")
+    conn = connection.init_db(path)
+    # As the version before leaves it: looked at once, its setup's end never saved.
+    conn.execute(
+        "UPDATE eviction_meta SET value = '2026-01-01T00:00:00+00:00'"
+        " WHERE key = 'setup_finished_checked'"
+    )
+    conn.execute(used)
+    conn.commit()
+    conn.close()
+    _add_user(path)
+
+    conn = connection.init_db(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        assert read_progress(conn)["finished"] is True
+        assert not progress.setup_under_way(conn)
+    finally:
+        conn.close()

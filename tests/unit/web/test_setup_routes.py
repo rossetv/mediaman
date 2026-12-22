@@ -377,12 +377,24 @@ def test_skips_and_finishing_are_saved_and_read_as_progress(app_factory, authed_
     from mediaman.web.routes.settings import router as settings_router
 
     app = app_factory(settings_router, setup_routes.router, conn=conn)
-    admin = authed_client(app, conn)
+    admin = authed_client(app, conn, with_reauth=True)
     resp = admin.put("/api/settings", json={"setup_skipped": ["apps"], "setup_finished": True})
     assert resp.status_code == 200
     progress = admin.get("/api/setup/state").json()["progress"]
     assert {s["name"]: s["state"] for s in progress["steps"]}["apps"] == "skipped"
     assert progress["finished"] is True
+
+
+@pytest.mark.parametrize(("value", "status"), [(False, 422), (True, 403)])
+def test_setup_cannot_be_reopened_or_ended_without_a_password(
+    app_factory, authed_client, conn, value, status
+):
+    from mediaman.web.routes.settings import router as settings_router
+
+    admin = authed_client(app_factory(settings_router, conn=conn), conn)
+    assert admin.put("/api/settings", json={"setup_finished": value}).status_code == status
+    saved = conn.execute("SELECT 1 FROM settings WHERE key = 'setup_finished'").fetchone()
+    assert saved is None
 
 
 def test_a_required_step_cannot_be_saved_as_skipped(app_factory, authed_client, conn):

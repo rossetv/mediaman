@@ -542,6 +542,34 @@ def test_the_scheduled_eviction_pass_takes_its_turn_after_a_sync_due_at_the_same
     assert not run.PASS_LOCK.locked()
 
 
+@pytest.mark.parametrize(("finished", "ran"), [(False, []), (True, [True])])
+def test_the_scheduled_pass_deletes_nothing_until_setup_is_finished(
+    db_path, monkeypatch, finished, ran
+):
+    from mediaman.bootstrap import scan_jobs
+    from mediaman.domain.eviction import run
+    from mediaman.platform.db import init_db
+
+    conn = init_db(str(db_path))
+    conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('amy', 'unused', 'admin', '2026')"
+    )
+    if finished:
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('setup_finished', 'true', 0, '2026')"
+        )
+    conn.commit()
+    monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
+    passes: list[bool] = []
+    monkeypatch.setattr(run, "_one_pass", lambda *a, **k: passes.append(True))
+
+    scan_jobs._run_eviction_job("k")
+
+    assert passes == ran
+
+
 class TestJobFailureReleasesWriteLock:
     @pytest.mark.parametrize("job_name", ["_run_library_sync_job", "_run_scheduled_scan"])
     def test_failed_job_leaves_no_open_write_transaction(self, db_path, monkeypatch, job_name):
