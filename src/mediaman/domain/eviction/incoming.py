@@ -167,7 +167,11 @@ def foresee_engine(
     """What the downloads still do to each disk, those that have begun first and *wishes*, the
     releases that wait for room, last, and the downloads of which that cannot be told. *by_root*
     is the download engine's ``landing_by_disk``, and *uses* its ``still_to_write``. *known* is
-    what was on each disk of those of which nothing can be told now, as while the client is down."""
+    what was on each disk of those of which nothing can be told now, as while the client is down.
+
+    While the disk of its library is away a download asks for no room. What it has on another
+    disk still counts as leaving that by itself, or a title would go there for each look the first
+    disk misses, until that has long been away. One never measured may have all of it anywhere."""
     landings: dict[str, list[Landing]] = {}
     leaving: dict[str, int] = {}
     unsure: dict[str, int] = {}
@@ -202,18 +206,30 @@ def foresee_engine(
             continue  # nothing goes for it, and it is told as having no room
         if why:
             cannot.append(CannotTell(item.title, *why))
+        away = home is not None and not home.trusted
+        if home is not None and home.long_away:
+            continue
         if silent:
-            for folder, (going, _) in (known or {}).get(item.ref, {}).items():
+            held = (known or {}).get(item.ref)
+            if held is None and away:
+                held = {d.disk_key: (item.bytes, 0) for d in disks if d.trusted and not d.pooled}
+                # Kept as well, for when it is stopped before anything can be told.
+                for key, guess in held.items():
+                    there.setdefault(key, {})[item.ref] = guess
+            for folder, (going, _) in (held or {}).items():
                 # The disk may go by another of its folders since; one not told may be any.
                 at = disk_of_path(folder, list(disks))
                 for key in [at.disk_key] if at else [each.disk_key for each in disks]:
                     leaving[key] = leaving.get(key, 0) + going
-                    unsure[key] = unsure.get(key, 0) + going
+                    # Of one whose own disk is away that is told, and not the client's silence.
+                    unsure[key] = unsure.get(key, 0) + (0 if away else going)
         for use in found or ():
             if (disk := on(use, home)) is None:
                 continue
             key = disk.disk_key
             leaving[key] = leaving.get(key, 0) + use.leaving
+            if away:
+                continue
             if use.left:
                 landings.setdefault(key, []).append(
                     Landing(

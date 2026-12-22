@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -201,12 +201,14 @@ def _send_to_recipients(
     template: _JinjaTemplate,
     mailer: MailSender,
     weekly: bool,
-) -> tuple[list[str], list[str], int]:
-    """Build, render and send each recipient's mail. Returns the addresses that got it, of
-    those the ones it asked to the check-in, and how many it tried to mail."""
-    sent: list[str] = []
-    invited: list[str] = []
-    attempted = 0
+    on_sent: Callable[[str, bool], None],
+) -> tuple[int, int]:
+    """Build, render and send each recipient's mail. Returns how many got it and how many it
+    tried to mail.
+
+    *on_sent* is called as each mail goes, with the address and whether that mail asked them to
+    the check-in, so that a send cut part-way leaves a record of who has had it."""
+    sent = attempted = 0
     for email in recipient_emails:
         person = persons.get(email)
         week = week_for(email, person, shared)
@@ -233,7 +235,6 @@ def _send_to_recipients(
         except (RequestException, ValueError):
             logger.exception("newsletter.send_failed", extra={"recipient": mask_email(email)})
             continue
-        sent.append(email)
-        if week.invite:
-            invited.append(email)
-    return sent, invited, attempted
+        sent += 1
+        on_sent(email, week.invite)
+    return sent, attempted

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
-from mediaman.domain.engine.importing import disks
+from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
@@ -419,11 +419,10 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
     assert _setting(conn, "setup_source") == "plex"
 
 
-def test_an_empty_disk_set_up_from_plex_counts_as_mounted_without_a_restart(
+def test_an_empty_folder_set_up_from_plex_counts_as_there_without_a_restart(
     client_for, plex_set_up, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(disks, "is_own_mount", lambda path: True)
     summary = {"series": 0, "movies": 0, "wanted": 0, "skipped": [], "skipped_total": 0}
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     (tmp_path / "films").mkdir()
@@ -813,6 +812,30 @@ def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
     _until(_job(job_id), "done")
     assert carried == [True]
     assert client.post("/api/setup/import/empty").json()["error"] == "setup_done"
+
+
+def test_an_empty_folder_moved_in_from_the_apps_is_marked_as_a_library(
+    client_for, conn, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    folder = tmp_path / "anime"
+    folder.mkdir()
+
+    def apply(own, *_args, **_kwargs):
+        store.add_root_folder(own, "anime", str(folder), "2026-03-01T12:00:00+00:00")
+        return {"series": 0}
+
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0})
+    monkeypatch.setattr(service, "apply", apply)
+    monkeypatch.setattr(current, "carry_over", lambda: None)
+    client = client_for()
+
+    job_id = _start_arr(client)
+    _until(_job(job_id), "ready")
+    client.post(f"/api/setup/import/{job_id}/apply")
+    _until(_job(job_id), "done")
+
+    assert (folder / ".mediaman-root").is_file()
 
 
 @pytest.mark.parametrize("which", range(5))

@@ -22,6 +22,8 @@ FREE = {"/media/tv": 500 * GB, "/media/film": 80 * GB}
 
 @pytest.fixture(autouse=True)
 def _disks(monkeypatch):
+    space._free_reads.reset()
+
     def free(path):
         if path not in FREE:
             raise FileNotFoundError(path)

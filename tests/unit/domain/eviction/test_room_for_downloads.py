@@ -37,7 +37,7 @@ from mediaman.domain.engine.importing.watcher import (
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -2275,8 +2275,9 @@ def test_a_disk_that_hangs_holds_neither_a_pass_nor_a_search_for_another_disk_up
     monkeypatch.setattr(unwritten, "_usage", hung)
     try:
         assert world.evicts() == 2
-        # Beside Amber's 2, what is downloaded to here first lies here twice while it is unpacked.
-        world.set_free(12 if inter else 7)
+        # Beside Amber's 2 and Damson's, which is written here first, what is downloaded to here
+        # lies here twice while it is unpacked.
+        world.set_free(14 if inter else 9)
         assert search(6) == "no_space"
         assert search(5) == "grabbed"
         assert not waited_out
@@ -2771,3 +2772,187 @@ def test_whatever_happens_no_title_goes_that_was_not_needed_and_none_waits_untol
     assert not sim.on or any(told), str(sim)
     for library in libraries:
         assert not sim.short(library) or any(told)
+
+
+def _second(world, monkeypatch, away: str | None) -> None:
+    """The second library's disk is there, or it is *away* for this reason."""
+    # Read as the evictor reads it, and as the engine does.
+    monkeypatch.setattr(
+        run,
+        "library_disks",
+        lambda conn: [
+            world.library_disk(world.library),
+            replace(world.library_disk(world.second), trusted=not away, reason=away),
+        ],
+    )
+    monkeypatch.setattr(presence, "away", lambda conn: [str(world.second)] if away else [])
+
+
+def _lies_on_the_way(world, monkeypatch) -> None:
+    """Ten units of a download for the second library lie on the first one's disk, all it is
+    short of; and there are titles that could go."""
+    for _ in range(20):
+        world.title()
+    world.download("Amber", 10, library=world.second, got=10)
+    write(world.folder("Amber") / "film.mkv", 10)
+    world.set_free(KEEP - 10)
+    _second(world, monkeypatch, None)
+
+
+EMPTY = "the folder is empty"
+
+
+@pytest.mark.parametrize("reason", [NO_ANSWER, EMPTY], ids=["misses a look", "unplugged"])
+def test_what_leaves_for_another_disk_still_counts_while_that_disk_is_away_for_a_few_looks(
+    world, monkeypatch, reason
+):
+    _lies_on_the_way(world, monkeypatch)
+    assert world.evicts() == 0
+
+    _second(world, monkeypatch, reason)
+    for _ in range(3):
+        world.now += timedelta(minutes=1)
+        assert world.evicts() == 0
+    _second(world, monkeypatch, None)
+    assert world.evicts() == 0
+
+
+def test_nothing_goes_for_what_was_never_measured_as_the_disk_it_leaves_for_is_away(
+    world, monkeypatch
+):
+    _lies_on_the_way(world, monkeypatch)
+    _second(world, monkeypatch, NO_ANSWER)
+    monkeypatch.setattr(unwritten, "still_to_write", lambda *_: {"Amber": None})
+    assert world.evicts() == 0
+
+    # More than the download can hold is short for another reason.
+    world.set_free(KEEP - 13)
+    assert world.evicts() == 3
+
+
+def test_room_is_made_for_what_a_disk_away_for_a_whole_day_keeps_on_another(world, monkeypatch):
+    _lies_on_the_way(world, monkeypatch)
+    assert world.evicts() == 0
+    _second(world, monkeypatch, EMPTY)
+
+    went = []
+    for _ in range(26):
+        went.append(world.evicts())
+        world.now += timedelta(minutes=59)
+
+    assert sum(went) == 10 and went.index(10) == 25
+
+
+def test_two_missed_looks_a_day_apart_are_no_disk_away_for_a_day(world, monkeypatch):
+    _lies_on_the_way(world, monkeypatch)
+    assert world.evicts() == 0
+    _second(world, monkeypatch, NO_ANSWER)
+    assert world.evicts() == 0
+
+    world.now += timedelta(days=2)  # nobody looked meanwhile
+    assert world.evicts() == 0
+
+
+def test_the_hours_mediaman_is_off_neither_count_as_a_disk_away_nor_begin_them_anew(
+    world, monkeypatch
+):
+    _lies_on_the_way(world, monkeypatch)
+    assert world.evicts() == 0
+    _second(world, monkeypatch, EMPTY)
+
+    def looks(hours: int) -> int:
+        went = 0
+        for _ in range(hours):
+            world.now += timedelta(hours=1)
+            went += world.evicts()
+        return went
+
+    assert world.evicts() == 0
+    assert looks(14) == 0
+    world.now += timedelta(hours=9)  # off for the night
+    assert looks(10) == 0  # the first of them ends the night
+    assert looks(1) == 10
+
+
+def test_a_look_the_engine_alone_missed_costs_no_title(world, monkeypatch):
+    """The evictor found the disk the download lies on, the engine's own look at it did not."""
+    _lies_on_the_way(world, monkeypatch)
+    assert world.evicts() == 0
+
+    monkeypatch.setattr(presence, "away", lambda conn: [str(world.library)])
+    assert world.evicts() == 0
+    monkeypatch.setattr(presence, "away", lambda conn: [])
+    assert world.evicts() == 0
+
+
+def test_what_a_download_for_an_absent_disk_still_writes_on_another_is_not_free_for_a_new_one(
+    world, monkeypatch
+):
+    world.set_free(100)
+    world.download("Amber", 10, library=world.second, got=4)
+    write(world.folder("Amber") / "film.mkv", 4)
+    monkeypatch.setattr(unwritten, "free_on", world.free)
+    _second(world, monkeypatch, None)
+    there = space.Rooms(world.conn).into(str(world.library), "movie")
+
+    _second(world, monkeypatch, EMPTY)
+    assert space.Rooms(world.conn).into(str(world.library), "movie") <= there
+
+
+def test_a_disk_that_is_away_neither_makes_room_on_another_nor_costs_it_a_title(world, monkeypatch):
+    for _ in range(20):
+        world.title()
+    world.set_free(KEEP + 10)
+    world.download("Amber", 10, library=world.second)
+    _second(world, monkeypatch, None)
+    assert world.evicts() == 0
+    # A title went from the other disk just now.
+    gone = world.title(5, world.second)
+    removed.note_removal(world.conn, str(gone), 5 * UNIT)
+    gone.unlink()
+    world.set_free(KEEP - 3)
+    _second(world, monkeypatch, EMPTY)
+
+    assert world.evicts() == 3
+    assert world.evicts() == 0
+
+
+@pytest.mark.parametrize("on_its_way", [False, True], ids=["", "with a download for it"])
+def test_copies_are_not_looked_for_at_every_pass_while_another_disk_is_away(
+    world, search, monkeypatch, on_its_way
+):
+    world.conn.execute("UPDATE settings SET value = 'true' WHERE key = 'evict_only_recoverable'")
+    world.conn.commit()
+    asked = []
+
+    def check(conn, media_id, **_):
+        asked.append(media_id)
+        return CopyResult(False)
+
+    monkeypatch.setattr(run, "check_now", check)
+    for _ in range(20):
+        world.title()
+    world.title(1, world.second)
+    world.download("Amber", 15)
+    if on_its_way:
+        world.download("Birch", 5, library=world.second)
+    world.set_free(KEEP)
+
+    def passes(count: int) -> int:
+        asked.clear()
+        for _ in range(count):
+            world.now += timedelta(seconds=30)
+            run.run_eviction(
+                world.conn, "secret", now=world.now, read_sessions=lambda: [],
+                read_libraries=lambda: world.plex,
+            )  # fmt: skip
+        return len(asked)
+
+    _second(world, monkeypatch, NO_ANSWER)
+    once = passes(2)  # the second tells of it
+    assert world.notice(str(world.second))[0] == "untrusted"
+    assert passes(8) == 0 and once
+
+    _second(world, monkeypatch, None)
+    passes(1)
+    assert world.notice(str(world.second)) is None

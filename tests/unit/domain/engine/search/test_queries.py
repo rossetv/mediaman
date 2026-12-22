@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 
 import pytest
 
@@ -13,9 +14,12 @@ from mediaman.domain.engine.release.profile import QualityProfile
 from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.domain.engine.search.queries import (
     episode_queries,
+    is_for,
     movie_query,
+    name_queries,
     searched_episodes,
     season_queries,
+    single_queries,
     yearless_movie_query,
 )
 
@@ -147,6 +151,61 @@ def test_a_long_anime_season_keeps_every_absolute_number_query_ahead_of_episode_
         (SearchKind.ANIME, False, None, None, "Example Show"),
     ]
     assert [r.query for r in requests[2:]] == [f"Example Show {n:02d}" for n in range(1, 21)]
+
+
+def _dated(*days: tuple[int, date]) -> TitleContext:
+    """A show posted by date, with an episode of season 9 by its number for each of *days*."""
+    return _show(*(Episode(n, 9, n, asked_days=(day,)) for n, day in days))
+
+
+def test_an_episode_of_a_show_posted_by_date_is_also_asked_for_by_its_day():
+    ctx = _dated((1, date(2026, 12, 1)))
+
+    assert _shape(episode_queries(ctx, ctx.episodes)) == [
+        (SearchKind.TV, True, 9, 1, None),
+        (SearchKind.TV, True, 2026, "12/01", None),
+    ]
+
+
+def test_many_dated_episodes_cost_one_query_more_for_each_year_they_aired_in():
+    ctx = _dated(
+        *((n, date(2025, 12, 20 + n)) for n in range(1, 6)),
+        *((n, date(2026, 1, n)) for n in range(6, 11)),
+    )
+
+    by_year = [(SearchKind.TV, True, season, None, None) for season in (9, 2025, 2026)]
+    assert _shape(episode_queries(ctx, ctx.episodes)) == by_year
+    assert _shape(season_queries(ctx, ctx.episodes)) == by_year
+
+
+def test_what_a_year_of_dated_posts_left_unread_is_asked_for_by_the_day():
+    ctx = _dated(*((n, date(2026, 12, n)) for n in range(1, 7)))
+    [season, year] = season_queries(ctx, ctx.episodes)
+
+    assert is_for(year, ctx.episodes) and not is_for(year, [Episode(9, 9, 9)])
+    days = [r.episode for r in single_queries(ctx, ctx.episodes, 1, {year.season})]
+    assert days == ["12/05", "12/06", "12/01", "12/02"]
+    numbers = [r.episode for r in single_queries(ctx, ctx.episodes, 0, {season.season})]
+    assert numbers == [1, 2, 3, 4]
+
+
+def test_a_dated_show_is_asked_for_by_name_and_day_where_its_posts_carry_no_id():
+    ctx = _dated((1, date(2026, 12, 1)))
+
+    assert _shape(name_queries(ctx, ctx.episodes)) == [
+        (SearchKind.TV, False, 9, 1, "Example Show"),
+        (SearchKind.TV, False, 2026, "12/01", "Example Show"),
+    ]
+
+
+def test_an_episode_whose_night_is_unsure_is_asked_for_by_both_days():
+    ctx = _show(Episode(1, 9, 1, asked_days=(date(2026, 12, 31), date(2027, 1, 1))))
+
+    assert [(r.season, r.episode) for r in episode_queries(ctx, ctx.episodes)] == [
+        (9, 1),
+        (2026, "12/31"),
+        (2027, "01/01"),
+    ]
 
 
 @pytest.mark.parametrize(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -237,6 +237,65 @@ def test_a_bare_air_date_has_aired_once_that_day_has_begun_in_utc(conn, day, has
 
     assert (ep[1, 3] in aired_ids(conn, ctx.unit, NOW)) is has_aired
     assert next(e for e in ctx.episodes if e.id == ep[1, 3]).aired is has_aired
+
+
+def _aired_every(conn, *gaps, series_type="standard"):
+    """A show whose episodes aired *gaps* days apart in turn, and whether its episodes are asked
+    for by the day they aired."""
+    sid = store.add_series(
+        conn, tmdb_id=950, title="Made Up Tonight", now=ISO, series_type=series_type,
+        profile_id=_profile(conn, name="Example Daily"),
+    )  # fmt: skip
+    day = NOW - timedelta(days=200)
+    for number in range(1, 13):
+        store.add_episode(conn, sid, 1, number, air_date_utc=day.date().isoformat())
+        day += timedelta(days=gaps[number % len(gaps)])
+    return sid
+
+
+def _asked_days(conn, sid):
+    return [e.asked_days for e in load_context(conn, Unit("tv", sid, 1), NOW).episodes]
+
+
+@pytest.mark.parametrize(
+    ("gaps", "daily"),
+    [((1, 1, 1, 4), True), ((1, 6), False), ((7,), False), ((0,), False), ((3, 4), False)],
+    ids=["four nights a week", "twice a week", "weekly", "all at once", "every few days"],
+)
+def test_only_a_show_on_most_days_is_asked_for_by_date_by_its_air_dates_alone(conn, gaps, daily):
+    sid = _aired_every(conn, *gaps)
+    asked = _asked_days(conn, sid)
+    assert all(asked) if daily else not any(asked)
+    assert load_context(conn, Unit("tv", sid, 1), NOW).daily is daily
+
+
+def test_an_anime_is_never_asked_for_by_date(conn):
+    assert not any(_asked_days(conn, _aired_every(conn, 1, series_type="anime")))
+
+
+def test_a_weekly_show_is_asked_for_by_date_once_a_post_named_by_date_was_taken(conn):
+    sid = _aired_every(conn, 7)
+    [first, second, *_] = store.list_episodes(conn, sid)
+    numbered = "Made.Up.Tonight.S01E01.2025.08.13.1080p.WEB-GRP"
+    store.add_episode_file(conn, first["id"], "one.mkv", ISO, release_title=numbered)
+    assert not any(_asked_days(conn, sid))
+
+    dated = "Made.Up.Tonight.2025.08.20.1080p.WEB-GRP"
+    store.add_episode_file(conn, second["id"], "two.mkv", ISO, release_title=dated)
+    assert all(_asked_days(conn, sid))
+    assert not load_context(conn, Unit("tv", sid, 1), NOW).daily
+
+
+def test_an_episode_is_asked_for_by_its_night_or_both_days_it_may_be(conn):
+    sid = _aired_every(conn, 1)
+    [first, *_] = store.list_episodes(conn, sid)
+    conn.execute("UPDATE engine_episodes SET air_date_utc = air_date_utc || 'T04:35:00+00:00'")
+    conn.execute("UPDATE engine_episodes SET aired_on = '2025-08-12' WHERE id = ?", (first["id"],))
+    conn.commit()
+    assert _asked_days(conn, sid)[:2] == [
+        (date(2025, 8, 12),),
+        (date(2025, 8, 13), date(2025, 8, 14)),
+    ]
 
 
 def test_a_movie_knows_its_release_years_and_the_years_of_its_namesakes(conn):

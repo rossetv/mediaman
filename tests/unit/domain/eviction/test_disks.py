@@ -503,3 +503,17 @@ def test_a_new_empty_library_with_no_titles_is_trusted_and_adds_no_disk(conn, fo
     (disk,) = library_disks(conn)
 
     assert disk.trusted and set(disk.folders) == {movies, new}
+
+
+@pytest.mark.parametrize("left", [".mediaman-incoming", ".mediaman-root"])
+def test_a_mount_point_holding_only_what_mediaman_made_is_untrusted_where_titles_are_recorded(
+    conn, folders, left
+):
+    tv = folders("tv", 4000, 900, filled=False)
+    os.mkdir(f"{tv}/{left}")
+    insert_media_item(conn, id="t", file_path=f"{tv}/Show/s01e01.mkv")
+    _libraries(conn, ["1"], {"1": tv})
+
+    (disk,) = library_disks(conn)
+
+    assert not disk.trusted and disk.reason == "the folder is empty"

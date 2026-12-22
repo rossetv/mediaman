@@ -75,7 +75,7 @@ State = Literal[
 #: What a button of a row does; a row's ``can`` names only what would work now.
 Press = Literal["stop", "another", "smaller", "resume", "look", "room", "remove", "clear", "forget"]
 Kind = Literal["film", "show"]
-Stuck = Literal["room", "paused", "other", "admin"]
+Stuck = Literal["room", "disk", "paused", "other", "admin"]
 
 _GROUPS: tuple[Group, ...] = get_args(Group)
 # Within "way": what moves, then what waits. A viewer's stuck title stands here too.
@@ -92,7 +92,7 @@ _WAY: tuple[State, ...] = (
 )
 _SEARCHED: frozenset[State] = frozenset({"searching", "stuck", "given_up"})
 # Which of a title's stuck parts speaks for it: what only a person can put right first.
-_STUCK: tuple[Stuck, ...] = ("other", "room", "paused")
+_STUCK: tuple[Stuck, ...] = ("other", "room", "disk", "paused")
 
 _STATUS_STATES: Mapping[QueueStatus, State] = {
     QueueStatus.DOWNLOADING: "downloading",
@@ -113,6 +113,7 @@ _TOLD = {
         "daily_limit",
         "unavailable",
         "client_busy",
+        "library_away",
         "not_fetched",
         "failed",
         "another",
@@ -289,7 +290,7 @@ def _download_part(
     stuck: Stuck | None = None
     why = ""
     if state == "needs_attention":
-        stuck = "room" if q.attention == NO_ROOM else "other"
+        stuck = "room" if q.attention == NO_ROOM else "disk" if q.disk_away else "other"
         why = "" if stuck == "room" else q.attention
     # While the whole client is paused, none is paused by itself.
     elif state == "paused" and outage != "paused":
@@ -678,7 +679,7 @@ def _episodes(
         e.number
         for p in row.parts
         # A download that waits for a person brings nothing yet.
-        if p.download is not None and p.stuck not in ("other", "room")
+        if p.download is not None and p.stuck not in ("other", "room", "disk")
         for e in p.episodes
         if e.season == season
     }
@@ -1046,7 +1047,7 @@ def _tell(
     if item["group"] == "needs":
         seen["group"] = "way"
     if "stuck" in item and "part" not in item:
-        seen["stuck"] = "room" if item["stuck"] == "room" else "admin"
+        seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk") else "admin"
     done = item["state"] in ("almost_ready", "ready")
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)

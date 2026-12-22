@@ -92,6 +92,7 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
         "soft": True,
     }
     assert told["movie-501"]["say"]["sub"] == "An admin has to sort this one out."
+    assert "disk isn’t connected" in _run("made")["viewersDisk"]["sub"]
     assert told["movie-501"]["facts"] == "You don’t need to do anything."
     assert told["movie-501"]["pill"]["text"] == "Delayed"
     words = json.dumps(told)
@@ -141,6 +142,7 @@ def test_the_facts_say_when_the_download_ends_and_how_big_it_is() -> None:
     told = _run("made")["told"]
     assert told["daily_limit"].startswith("The indexers are at their daily limit.")
     assert told["unavailable"].startswith("No indexer answered.")
+    assert "disk isn’t connected" in told["library_away"]
 
 
 def test_the_episodes_say_what_is_next_only_as_far_as_it_is_known() -> None:

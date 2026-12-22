@@ -22,12 +22,12 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.watcher import MISSING
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.media_actions import swap
-from tests.helpers.factories import insert_settings
+from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 501)
@@ -252,6 +252,23 @@ def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_i
     assert sorted(i.searches for i in items) == [1, 1, 1, 2]
 
 
+def test_a_search_the_daily_limits_stopped_counts_as_none_in_the_queue_and_is_told(conn):
+    (film, _), _ = _missing_titles(conn, 2)
+    unit = Unit("movie", film)
+    _searched(conn, unit, _at(50), started=_at(49), finished=_at(48))
+    _searched(conn, unit, _at(10), started=_at(10), finished=_at(9))
+    conn.execute(
+        "UPDATE engine_search_jobs SET outcome = 'daily_limit' WHERE created_at = ?", (_at(10),)
+    )
+    conn.commit()
+
+    items = _on_engine(conn).queue()
+
+    (item,) = [i for i in items if i.key.tmdb_id == 600]
+    assert (item.searches, item.last_searched_at.isoformat()) == (1, _at(49))
+    assert item.outcome == "daily_limit"
+
+
 def test_the_queue_reads_the_searches_in_as_many_statements_however_many_are_missing(tmp_path):
     from mediaman.platform.db import init_db
 
@@ -472,6 +489,40 @@ def test_health_names_a_download_client_that_is_not_answering_at_once(conn, down
 
     problems = _on(conn, _Client(down)).health().problems
     assert (CLIENT_NOT_ANSWERING in problems) is down
+
+
+def test_health_names_a_library_folder_whose_disk_is_away_until_it_is_back(conn, tmp_path):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    insert_media_item(conn, id="t", file_path=f"{folder}/Show/s01e01.mkv")
+    engine = _on(conn, _Client())
+
+    assert presence.AWAY.format(folder=folder) in engine.health().problems
+
+    (folder / "Show").mkdir()
+    assert presence.AWAY.format(folder=folder) not in engine.health().problems
+
+
+def test_health_says_a_library_folder_that_was_never_there_cannot_be_found(conn, tmp_path):
+    folder = tmp_path / "tv"
+    store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    engine = _on(conn, _Client())
+
+    said = [p for p in engine.health().problems if str(folder) in p]
+
+    assert said == [presence.NOT_FOUND.format(folder=folder)]
+
+
+def test_health_names_a_new_library_folder_mediaman_cannot_write_to(conn, tmp_path):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
+    presence.note_seen(conn, lambda _: False)
+
+    problems = _on(conn, _Client()).health().problems
+
+    assert presence.UNMARKED.format(folder=folder) in problems
 
 
 def test_health_asks_the_client_nothing_when_the_watcher_read_it_just_now(conn):

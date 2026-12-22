@@ -39,7 +39,7 @@ from mediaman.domain.engine.decide.types import (
     Verdict,
 )
 from mediaman.domain.engine.grab import grabber as grabber_module
-from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
+from mediaman.domain.engine.grab.grabber import Grabber, LibraryAway, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.indexers.newznab import (
     NewznabIndexerError,
@@ -53,6 +53,7 @@ from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
+from tests.helpers.factories import insert_media_item
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -741,19 +742,17 @@ def test_a_started_grabber_is_not_started_twice_nor_while_a_stopped_thread_still
         g.stop()
 
 
-def test_a_grab_that_waits_too_long_is_failed_as_ours_and_frees_its_episodes(world):
+def test_a_grab_the_client_will_not_take_is_failed_as_ours_and_frees_its_episodes(world):
     ctx = world.tv()
-    world.client.answers = [DownloadClientError("connection refused")] * 2
+    world.client.answers = [DownloadClientError("it cannot add")] * 2
     g = world.grabber()
     ref = g.grab(Verdict(world.release(ctx)), ctx, origin="press")
     world.now = NOW + grabber_module.WAITING_LIMIT
-    world.client.lookup_fails = True
     g.resend_waiting()
     row = world.grab_row(ref)
     assert (row["state"], row["our_fault"]) == ("failed", 1)
-    world.client.lookup_fails = False
     g.resend_waiting()
-    assert len(world.client.adds) == 1
+    assert len(world.client.adds) == 2
     g.grab(Verdict(world.release(ctx)), ctx, origin="press")  # the episode is free again
 
 
@@ -841,6 +840,137 @@ def test_a_refused_grab_whose_failure_could_not_be_written_is_failed_by_the_rese
         g.grab(Verdict(world.release(ctx)), ctx, origin="press")
     g.resend_waiting()
     assert world.conn.execute("SELECT state FROM engine_grabs").fetchone()[0] == "failed"
+
+
+def _fetched(world) -> int:
+    return sum(len(source.links) for source in world.sources.values())
+
+
+def _wait_with_client_down(world, g, wait: timedelta) -> None:
+    world.client.lookup_fails = True
+    ends = world.now + wait
+    while world.now < ends:
+        world.now += timedelta(minutes=30)
+        g.resend_waiting()
+
+
+def test_a_client_down_for_a_day_gets_the_same_nzb_once_it_answers(world):
+    tv, film = world.tv(), world.movie_ctx()
+    world.client.answers = [DownloadClientError("connection refused")] * 2
+    g = world.grabber()
+    refs = [
+        g.grab(Verdict(world.release(tv)), tv, origin="backlog"),
+        g.grab(Verdict(world.release(film, name="Example.Film-GRP")), film, origin="backlog"),
+    ]
+
+    _wait_with_client_down(world, g, timedelta(days=1))
+    assert [world.grab_row(ref)["state"] for ref in refs] == ["sending", "sending"]
+    # The client is back, but still busy starting: the hour it has to take them begins now.
+    world.client.lookup_fails = False
+    world.client.answers = [DownloadClientError("starting")] * 2
+    g.resend_waiting()
+    g.resend_waiting()
+
+    assert [world.grab_row(ref)["state"] for ref in refs] == ["queued", "queued"]
+    assert _fetched(world) == 2
+
+
+def test_an_nzb_too_old_to_be_worth_sending_is_given_up_for_a_client_that_stays_down(world):
+    ctx = world.tv()
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="backlog")
+
+    _wait_with_client_down(world, g, grabber_module.KEPT_FOR + 2 * grabber_module.WAITING_LIMIT)
+
+    assert world.grab_row(ref)["state"] == "failed"
+
+
+def test_no_nzb_is_fetched_once_those_that_wait_are_too_large_together(world, monkeypatch):
+    monkeypatch.setattr(grabber_module, "WAITING_BYTES", len(NZB))
+    world.client.answers = [DownloadClientError("connection refused")]
+    tv, film = world.tv(), world.movie_ctx()
+    g = world.grabber()
+    g.grab(Verdict(world.release(tv)), tv, origin="backlog")
+
+    with pytest.raises(WaitingFull):
+        g.grab(Verdict(world.release(film, name="Example.Film-GRP")), film, origin="backlog")
+
+    assert _fetched(world) == 1
+
+
+@pytest.fixture
+def library(world, tmp_path):
+    """The show's library folder, with nothing in it though a title is recorded there."""
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    root = store.add_root_folder(world.conn, "tv", str(folder), ISO)
+    store.set_title_path(world.conn, "series", world.series, root, "Example Show")
+    insert_media_item(world.conn, id="t", file_path=f"{folder}/Example Show/s01e03.mkv")
+    return folder
+
+
+@pytest.mark.parametrize("left", ["an empty folder", "nothing, and it was never seen"])
+def test_nothing_is_fetched_for_a_library_whose_disk_is_away(world, library, left):
+    if left != "an empty folder":
+        world.conn.execute("DELETE FROM media_items")
+        world.conn.commit()
+        library.rmdir()
+    ctx = world.tv()
+
+    with pytest.raises(LibraryAway):
+        world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="press")
+
+    assert (_fetched(world), world.client.adds) == (0, [])
+    assert world.conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0] == 0
+
+
+def test_a_waiting_grab_is_sent_only_once_the_disk_of_its_library_is_back(world, library):
+    (library / "Example Show").mkdir()
+    ctx = world.tv()
+    world.client.answers = [DownloadClientError("connection refused")]
+    g = world.grabber()
+    ref = g.grab(Verdict(world.release(ctx)), ctx, origin="backlog")
+    (library / "Example Show").rmdir()
+
+    world.now += timedelta(hours=5)
+    g.resend_waiting()
+    assert (world.grab_row(ref)["state"], len(world.client.adds)) == ("sending", 1)
+
+    (library / "Example Show").mkdir()
+    g.resend_waiting()
+    assert (world.grab_row(ref)["state"], _fetched(world)) == ("queued", 1)
+
+
+def _deleted_by_hand(world, grabber, ctx, release) -> None:  # type: ignore[no-untyped-def]
+    ref = grabber.grab(Verdict(release), ctx, origin="rss")
+    assert failures.job_deleted(world.conn, world.grab_row(ref)["id"], now=ISO)
+
+
+@pytest.mark.parametrize("origin", ["rss", "backlog", "retry"])
+def test_a_release_deleted_by_hand_is_not_taken_again_by_itself(world, origin) -> None:  # type: ignore[no-untyped-def]
+    grabber, ctx = world.grabber(), world.tv()
+    release = world.release(ctx)
+    _deleted_by_hand(world, grabber, ctx, release)
+
+    # The same name from another indexer is the same release; asked for or not, it stays away.
+    for again in (release, world.release(ctx, on=1)):
+        with pytest.raises(GrabRefused, match="deleted by hand"):
+            grabber.grab(Verdict(again), ctx, origin=origin, asked=True)
+
+    other = world.release(ctx, name="Example.Show.S01E01.720p.WEB-DL-OTHER")
+    assert grabber.grab(Verdict(other), ctx, origin=origin)
+
+
+def test_a_person_gets_a_release_deleted_by_hand_and_it_is_as_any_other_again(world) -> None:  # type: ignore[no-untyped-def]
+    grabber, ctx = world.grabber(), world.tv()
+    release = world.release(ctx)
+    _deleted_by_hand(world, grabber, ctx, release)
+
+    ref = grabber.grab(Verdict(release), ctx, origin="press")
+    state.cancel_grab(world.conn, world.grab_row(ref)["id"], ISO, error="cancelled by request")
+
+    assert grabber.grab(Verdict(release), ctx, origin="backlog")
 
 
 def _blocked(world, ctx: TitleContext, release: Candidate) -> bool:  # type: ignore[no-untyped-def]
