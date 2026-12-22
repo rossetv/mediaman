@@ -6,6 +6,7 @@ import contextlib
 import io
 import socket
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -25,6 +26,8 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabUnsupportedSearchError,
     SearchKind,
 )
+from mediaman.domain.engine.indexers.search import IndexerSlot, SearchRequest, search_all
+from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited, _core
 
 FIX = Path(__file__).parent / "fixtures"
@@ -665,11 +668,47 @@ def test_only_the_first_posts_of_an_overlong_answer_are_read() -> None:
     assert [i.guid for i in c.rss()] == [str(n) for n in range(300)]
 
 
-def test_an_oversized_xml_answer_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    body = _answer(f"<item><description>{'x' * (3 * 1024 * 1024)}</description></item>").encode()
-    _lan_transport(monkeypatch, {f"{_LAN_BASE}/api": _wire(body)})
+@pytest.mark.parametrize(
+    ("ask", "body"),
+    [
+        (NewznabClient.rss, _answer(f"<item><description>{'x' * (3 * 1024 * 1024)}</description>")),
+        (NewznabClient.caps, f"<caps><!--{'x' * (3 * 1024 * 1024)}--></caps>"),
+    ],
+    ids=["no whole post", "capabilities"],
+)
+def test_an_oversized_xml_answer_with_nothing_to_use_is_refused(
+    monkeypatch: pytest.MonkeyPatch, ask: Callable[[NewznabClient], object], body: str
+) -> None:
+    _lan_transport(monkeypatch, {f"{_LAN_BASE}/api": _wire(body.encode())})
     with pytest.raises(NewznabIndexerError):
-        _lan_client().rss()
+        ask(_lan_client())
+
+
+def test_an_answer_nested_far_deeper_than_any_feed_is_refused() -> None:
+    c, _ = _client(f"<rss>{'<a>' * 200}{'</a>' * 200}</rss>")
+    with pytest.raises(NewznabIndexerError):
+        c.rss()
+
+
+def test_an_oversized_answer_gives_its_first_whole_posts_and_counts_as_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    post = "<item><guid>{}</guid><description>" + "x" * 20_000 + "</description></item>"
+    body = _answer(*(post.format(n) for n in range(200))).encode()
+
+    def dispatch(caller, method, url, **kwargs):  # type: ignore[no-untyped-def]
+        return _wire(_fix("caps.xml") if kwargs["params"]["t"] == "caps" else body)
+
+    monkeypatch.setattr(_core, "_dispatch", dispatch)
+    status = IndexerStatusService(InMemoryStatusStore())
+    slot = IndexerSlot(id=7, name="Home", client=_lan_client())
+
+    result = search_all([slot], SearchRequest(SearchKind.TV, query="x"), status=status)
+
+    assert [o.status for o in result.outcomes] == ["ok"]
+    # 2 MB holds 104 of these posts whole.
+    assert [h.item.guid for h in result.hits] == [str(n) for n in range(104)]
+    assert status.get(7).failure_count == 0
 
 
 def test_an_oversized_error_answer_to_a_download_is_not_parsed() -> None:

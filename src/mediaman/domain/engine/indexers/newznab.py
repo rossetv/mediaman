@@ -40,11 +40,13 @@ logger = logging.getLogger(__name__)
 #: Largest NZB read; a very large release is still well under this.
 _NZB_MAX_BYTES = 50 * 1024 * 1024
 _NZB_SNIFF_BYTES = 4096
-#: Largest XML answer read, as its tree takes many times its size in memory. A page of 100
-#: posts with every attribute is a few hundred kilobytes.
+#: Most of an XML answer that is parsed, as its tree takes many times its size in memory. A
+#: page of 100 posts with every attribute is a few hundred kilobytes.
 _XML_MAX_BYTES = 2 * 1024 * 1024
 #: Posts read from one answer; no search asks for more than 100.
 _MAX_ITEMS = 300
+#: A feed nests a handful of elements; deep nesting costs far more memory than its length.
+_MAX_DEPTH = 100
 #: Largest size of a post that the database can hold.
 _MAX_SIZE = 2**63 - 1
 #: The longest one read of a feed may take; one thread reads every feed in turn.
@@ -347,7 +349,8 @@ class NewznabClient:
                 )
             try:
                 if self._caps is None:
-                    root = _parse_xml(self._get_answer({"t": "caps"}, timeout))
+                    answer = self._get_answer({"t": "caps"}, timeout, max_bytes=_XML_MAX_BYTES)
+                    root = _parse_xml(answer)
                     self._raise_if_error(root)
                     self._caps = _parse_caps(root)
             finally:
@@ -459,27 +462,37 @@ class NewznabClient:
         return self._parse_items(self._get_answer(params, timeout))
 
     def _parse_items(self, body: bytes) -> list[NewznabItem]:
-        """The first ``_MAX_ITEMS`` posts of an answer, each freed once it is read."""
+        """The posts of an answer, each freed once it is read: at most ``_MAX_ITEMS``, and of
+        a longer answer than ``_XML_MAX_BYTES`` those that are whole within it."""
         items: list[NewznabItem] = []
         try:
-            parse = SafeET.iterparse(io.BytesIO(body), events=("start", "end"))
+            parse = SafeET.iterparse(io.BytesIO(body[:_XML_MAX_BYTES]), events=("start", "end"))
             _, root = next(parse)
             self._raise_if_error(root)
+            depth = 1
             for event, el in parse:
+                depth += 1 if event == "start" else -1
+                if depth > _MAX_DEPTH:
+                    raise NewznabIndexerError("unreadable response (nested too deep)")
                 if event == "end" and el.tag == "item":
                     items.append(self._parse_item(el))
                     el.clear()
                     if len(items) == _MAX_ITEMS:
                         break
         except (ParseError, DefusedXmlException, ValueError) as exc:
-            raise _unreadable(exc) from None
+            # Cut at the limit, an answer ends part way through its document.
+            cut = isinstance(exc, ParseError) and len(body) > _XML_MAX_BYTES
+            if not (cut and items):
+                raise _unreadable(exc) from None
         return items
 
-    def _get_answer(self, params: dict[str, str], timeout: float | None) -> bytes:
+    def _get_answer(
+        self, params: dict[str, str], timeout: float | None, *, max_bytes: int | None = None
+    ) -> bytes:
         return self._get(
             self._config.api_path,
             params={**params, "apikey": self._config.api_key},
-            max_bytes=_XML_MAX_BYTES,
+            max_bytes=max_bytes,
             timeout=_http_timeout(timeout),
             total_timeout=timeout,
         ).content
