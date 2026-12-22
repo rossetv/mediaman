@@ -461,10 +461,10 @@ def test_a_null_for_a_field_that_needs_a_value_leaves_it_as_it_is(api):
 
 @pytest.fixture
 def others(conn):
-    """The files of a show's first three episodes, all another show's of the same name."""
+    """The files of a show's first episodes, all another show's of the same name, or maybe."""
     series = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
     found = []
-    for n, how in enumerate(("replace", "lacks", "length"), 1):
+    for n, how in enumerate(("replace", "lacks", "length", "runs", "unsure", "double"), 1):
         episode = store.add_episode(conn, series, 1, n, title=f"Part {n}")
         file = store.add_episode_file(conn, [episode], f"{n}.mkv", NOW)
         conn.execute(
@@ -483,11 +483,13 @@ def test_an_admin_sees_which_files_are_another_shows_and_what_is_done(api, other
     assert rows[0]["reason"] == (
         "This is Harbour Lights (2024), not Harbour Lights. Looking for the right one."
     )
-    assert [r["asks"] for r in rows] == [False, True, True]
+    assert [r["asks"] for r in rows] == [False, True, True, True, True, True]
+    # Each doubt is told apart.
+    assert len({r["reason"] for r in rows}) == 6
 
 
 def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
-    _, lacks, length = others
+    _, lacks, length, *_ = others
     assert api.post(f"/api/engine/other-shows/{lacks}", json={"replace": True}).status_code == 200
     assert api.post(f"/api/engine/other-shows/{length}", json={"replace": False}).status_code == 200
     assert [store.get_episode_file(conn, f)["other_show_state"] for f in (lacks, length)] == [
@@ -495,5 +497,6 @@ def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
         "kept",
     ]
     rows = api.get("/api/engine/numbering-review").json()["others"]
-    assert [(r["file_id"], r["asks"]) for r in rows] == [(others[0], False), (lacks, False)]
+    assert [(r["file_id"], r["asks"]) for r in rows[:2]] == [(others[0], False), (lacks, False)]
+    assert length not in {r["file_id"] for r in rows}
     assert api.post(f"/api/engine/other-shows/{length}", json={"replace": True}).status_code == 404

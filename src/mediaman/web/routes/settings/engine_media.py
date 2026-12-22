@@ -473,7 +473,7 @@ def list_numbering_review() -> JSONResponse:
             "episode_number": row["episode_number"],
             "title": row["title"],
             "reason": _whose_file(row),
-            "asks": row["other_show_state"] in (namesakes.LACKS, namesakes.LENGTH),
+            "asks": row["other_show_state"] in namesakes.IN_DOUBT,
         }
         for row in namesakes.files_of_others(conn)
     ]
@@ -486,11 +486,14 @@ def _whose_file(row: sqlite3.Row) -> str:
     from mediaman.domain.engine.library import namesakes
 
     other, show = row["other_show"], plain_name(row["series_title"])
-    if row["other_show_state"] == namesakes.LENGTH:
-        return (
-            f"Its name says {other}, but it runs as long as this episode does."
-            " Replace it, or keep it?"
-        )
+    doubt = {
+        namesakes.LENGTH: f"Its name says {other}, but it runs as long as this episode does.",
+        namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
+        namesakes.UNSURE: f"Its name says {other}, and its length doesn’t tell.",
+        namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",
+    }.get(row["other_show_state"])
+    if doubt:
+        return f"{doubt} Replace it, or keep it?"
     known = f"This is {other}, not {show}."
     if row["other_show_state"] == namesakes.LACKS:
         return f"{known} {other} has no file of this episode. Replace it, or keep it?"
