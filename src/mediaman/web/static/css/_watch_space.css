@@ -37,9 +37,12 @@
 .space-meter:active { transform: scale(.97); }
 /* Its ring lies on the bar's island, inside its edge, so it takes the glass's ring colour. */
 .space-meter:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: var(--r-pill); }
-/* As wide as the bar and the figure it stands in for ("1.17 TB available", 8.1em), so the bar does
-   not shift as they come. */
-.space-meter__skel { width: calc(52px + 10px + 8.1em); height: 6px; border-radius: var(--r-pill); background: var(--s3); }
+.space-meter__skel { height: 6px; border-radius: var(--r-pill); background: var(--s3); }
+/* The room of the widest figure the meter shows, held before the figures come and whatever they
+   are, so nothing in the header moves when they do. */
+.space-meter__room { display: inline-block; }
+.space-meter__room::after { content: "0.00 GB available"; display: block; height: 0; visibility: hidden; }
+.wbar.is-snug .space-meter__room { text-align: center; }
 .space-meter__bar {
   position: relative;
   flex: none;
@@ -73,7 +76,6 @@
   .space-meter .space-meter__free { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .space-meter > .ico { flex: none; }
   .space-meter .space-meter__bar { flex-shrink: 99; width: 36px; min-width: 18px; } /* it gives way before the words */
-  .space-meter .space-meter__skel { width: calc(36px + 8px + 4.6em); }
 }
 /* Without room the little bar goes first, so "1.17 TB available" still reads whole; only with
    less room again is it the bar alone. Never a figure cut short. */

@@ -241,8 +241,7 @@ def test_making_room_moves_its_progress_rows_leave_and_the_evicted_count_rises()
 
 def test_making_room_that_ended_says_what_it_did_in_its_place():
     assert _run("line")["done"] == [
-        "Evicted 1 title, 11 GB, for Brightwater · Season 2. It is importing now."
-        "Nothing else was touched."
+        "Evicted 1 title, 11 GB, for Brightwater · Season 2.Nothing else was touched."
     ]
 
 
@@ -614,6 +613,11 @@ def test_making_room_says_only_what_is_still_short(case: str, words: str) -> Non
             "enough.",
         ),
         (
+            "plentyThere",
+            "Brightwater · Season 2 is waiting for space. It needs 30 GB more on TV. 20 GB is "
+            "free there, the disk keeps 20 GB free, and nothing there could be evicted for it now.",
+        ),
+        (
             "nothingThere",
             "Brightwater · Season 2 is waiting for space. It needs 30 GB more on TV. 20 GB is "
             "free there, the disk keeps 20 GB free, and nothing there is reclaimable.",
@@ -637,10 +641,10 @@ def test_a_wait_s_figures_hold_however_much_is_free(case: str, words: str) -> No
 
 def test_room_that_was_made_is_told_from_what_went_and_only_when_it_ended_well() -> None:
     out = _plain("roomMadeWords")
-    end = " It is importing now.Nothing else was touched."
+    end = "Nothing else was touched."
     assert out["counted"] == ["Evicted 2 titles, 23 GB, for Brightwater · Season 2." + end]
     assert out["unseen"] == []
-    assert out["noDownload"] == ["Evicted 1 title, 11 GB, on TV.Nothing else was touched."]
+    assert out["noDownload"] == ["Evicted 1 title, 11 GB, on TV." + end]
     assert len(out["endedWaiting"]) == 1 and "is waiting for space" in out["endedWaiting"][0]
     assert len(out["again"]) == 1 and out["again"][0].startswith("Making room for")
 
@@ -677,7 +681,9 @@ def test_an_age_keeps_its_number_with_its_unit() -> None:
 
 
 def test_disks_held_in_different_ways_are_not_all_called_stopped() -> None:
-    assert _plain("heldTwoWays").endswith("do not count while eviction is stopped or held there.")
+    out = _plain("heldTwoWays")
+    assert out["line"].endswith("do not count while eviction is stopped or held there.")
+    assert out["room"].endswith(" stopped or held")
 
 
 def test_a_notice_s_button_leaves_the_focus_on_what_it_turned_into() -> None:
@@ -691,3 +697,21 @@ def test_an_undo_after_the_figures_came_again_gives_the_focus_back_to_the_title(
     out = _run("undoLater")
     assert out["atOnce"] == out["after"] == ["1", True], out
     assert out["line"][0] == "Brass Sparrow"
+
+
+def test_a_disk_held_or_stopped_again_after_the_answer_asks_again() -> None:
+    out = _plain("askedAgain")
+    for case, said, head in (
+        ("limit", "Allowed 250 GB more today", "is held by today’s limit"),
+        ("stopped", "is fine again", "Eviction has stopped"),
+    ):
+        got = out[case]
+        assert len(got["answered"]) == 1 and said in got["answered"][0], got
+        assert len(got["later"]) == 1 and head in got["later"][0] and got["button"], got
+
+
+def test_a_figure_that_moves_leaves_the_notice_and_its_focused_control_where_they_are() -> None:
+    out = _plain("figuresMove")
+    for case, figure in (("button", "needs 55 GB"), ("link", "needs 790 GB")):
+        got = out[case]
+        assert got["samePlace"] and got["sameControl"] and figure in got["words"], (case, got)

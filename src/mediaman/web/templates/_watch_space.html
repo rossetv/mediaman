@@ -7,7 +7,7 @@
 {# Opens the panel. A placeholder, so the page never waits for the disks: watch/space.js asks for
    the figures once the page has loaded and draws them in. #}
 {% macro meter() -%}
-<button type="button" class="space-meter" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-busy="true" aria-label="Storage, loading"><span class="skel space-meter__skel"></span></button>
+<button type="button" class="space-meter" data-space-open="storage" aria-haspopup="dialog" aria-expanded="false" aria-controls="space" aria-busy="true" aria-label="Storage, loading"><span class="space-meter__bar skel space-meter__skel"></span><span class="space-meter__free space-meter__room"><span class="skel space-meter__skel"></span></span></button>
 {%- endmacro %}
 
 {% macro tab(id, label, count=false) -%}

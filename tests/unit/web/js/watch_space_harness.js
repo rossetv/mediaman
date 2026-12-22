@@ -150,6 +150,9 @@ class Server {
     const kept = /^\/api\/media\/(.+)\/(keep|unprotect)$/.exec(url);
     if (kept) this.keepOn(kept[1], kept[2] === 'keep');
     if (kept && kept[2] === 'keep') return Promise.resolve({ ok: true, keep: KEPT });
+    // Either answer takes the disk's notice with it.
+    const answered = { '/api/eviction/allow': 'limit', '/api/eviction/check-again': 'stopped' }[url];
+    if (answered) this.stats.notices = this.stats.notices.filter((n) => n.kind !== answered || n.disk !== body.disk_key);
     if (url === '/api/eviction/allow') return Promise.resolve({ ok: true, disk: body.disk_key, allowed_bytes: 250 * GB, allowed_gb: 250 });
     if (url === '/api/eviction/check-again') return Promise.resolve({ ok: true, disk: body.disk_key, rise_bytes: this.rise });
     return Promise.resolve({ ok: true });
@@ -956,7 +959,8 @@ scenarios.makingRoomWords = async () => ({
 scenarios.waitingWords = async () => {
   const wait = (disk, notice, pane) => shortNotice(disk, { kind: 'waiting', tabs: ['storage', 'reclaimable'], ...notice }, pane);
   return {
-    farAbove: await wait({ free_bytes: 300 * GB, keep_free_bytes: 100 * GB, reclaimable_bytes: 40 * GB }, {}),
+    farAbove: await wait({ free_bytes: 300 * GB, keep_free_bytes: 100 * GB, reclaimable_bytes: 20 * GB }, {}),
+    plentyThere: await wait({ free_bytes: 20 * GB, reclaimable_bytes: 500 * GB }, {}),
     nothingThere: await wait({ free_bytes: 20 * GB, reclaimable_bytes: 0 }, {}),
     held: await wait({ free_bytes: 20 * GB, held_by: 'limit', reclaimable_bytes: 0 }, {}),
     noDownload: await wait({ free_bytes: 15 * GB, reclaimable_bytes: 0 }, { title: null, need_bytes: 5 * GB }),
@@ -1056,9 +1060,10 @@ scenarios.heldTwoWays = async () => {
   const p = await page((s) => {
     s.stats.storage.disks[0].held_by = 'limit';
     s.stats.storage.disks[1].held_by = 'stopped';
+    s.stats.storage.reclaimable_bytes = 0;
   });
   await p.open();
-  return p.text('.space-fig__one.is-on .space-fig__line');
+  return { line: p.text('.space-fig__one.is-on .space-fig__line'), room: p.text('.space-stat[data-part="room"] small') };
 };
 
 // Where the focus is once a notice's button has done its work, or a Got it has taken its notice.
@@ -1080,6 +1085,44 @@ scenarios.noticeFocus = async () => {
     allow: await pressed({ ...base, kind: 'limit', need_bytes: 262 * GB, allow_gb: 250 }, 'allow'),
     check: await pressed({ ...base, kind: 'stopped', reason: 'no_rise', waiting: [] }, 'check'),
     seen: await pressed({ kind: 'upgrade', tabs: ['storage'] }, 'seen'),
+  };
+};
+
+// A disk that reaches its limit, or stops, again after the answer, with no reload between.
+scenarios.askedAgain = async () => {
+  const again = async (notice, act) => {
+    const p = await page((s) => { s.stats.notices = [notice]; });
+    await p.open();
+    await p.click(p.one('[data-act="' + act + '"]'));
+    await p.refresh();
+    const answered = p.notices('storage');
+    p.server.stats.notices = [notice];
+    await p.refresh();
+    return { answered, later: p.notices('storage'), button: !!p.one('[data-act="' + act + '"]') };
+  };
+  const base = { tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive' };
+  return {
+    limit: await again({ ...base, kind: 'limit', need_bytes: 262 * GB, allow_gb: 250 }, 'allow'),
+    stopped: await again({ ...base, kind: 'stopped', reason: 'no_rise', waiting: [] }, 'check'),
+  };
+};
+
+// Only a notice's figures move while its button or link has the focus.
+scenarios.figuresMove = async () => {
+  const moved = async (notice, control, change) => {
+    const p = await page((s) => { s.stats.notices = [notice]; });
+    await p.open();
+    const note = p.one('.space-notice');
+    const node = p.one(control);
+    node.focus();
+    p.server.stats.notices = [{ ...notice, ...change }];
+    await p.refresh();
+    return { samePlace: p.one('.space-notice') === note, sameControl: p.doc.activeElement === node && node.isConnected, words: p.notices('storage')[0] };
+  };
+  const base = { tabs: ['storage'], disk: '/media/tv', title: 'The Hollow Archive' };
+  return {
+    button: await moved({ ...base, kind: 'limit', need_bytes: 60 * GB, allow_gb: 250, next_bytes: 0, goes_on: true, left_bytes: 12 * GB }, '[data-act="allow"]', { need_bytes: 55 * GB }),
+    link: await moved({ ...base, kind: 'waiting', need_bytes: 800 * GB }, '.space-notice a', { need_bytes: 790 * GB }),
   };
 };
 

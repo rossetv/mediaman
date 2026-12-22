@@ -592,7 +592,7 @@
       if (!bar || !count) {
         b.textContent = '';
         bar = add(el('span', 'space-meter__bar'), el('span', 'space-meter__held'), el('span', 'space-meter__fill'));
-        var words2 = el('span', 'space-meter__free');
+        var words2 = el('span', 'space-meter__free space-meter__room');
         count = el('span', 'space-count');
         add(words2, count, el('span', 'space-meter__word', ' available'));
         add(b, bar, words2);
@@ -1233,7 +1233,7 @@
     var id = node.getAttribute('data-space-keep');
     if (id) return '[data-space-keep="' + id + '"]';
     var note = node.closest('.space-notice');
-    if (note) return '.space-notice[data-key="' + note.getAttribute('data-key') + '"]';
+    if (note) return '.space-notice[data-key="' + note.getAttribute('data-key') + '"]' + (note === node ? '' : ' ' + node.tagName.toLowerCase());
     if (node.classList.contains('space-all')) return '.space-layer:not([inert]) .space-all';
     return node.classList.contains('space-back') ? '.space-layer:not([inert]) .space-back' : '';
   }
@@ -1283,7 +1283,7 @@
     var bytes = Math.max(m.freed_bytes, went.reduce(function (n, it) { return n + it.size_bytes; }, 0));
     return { look: 'ok', icon: 'i-circle-check', head: 'Evicted ' + plural(count, 'title') + ', ' + size(bytes) + ', ' +
       (m.title ? 'for ' + nbTitle(m.title) : 'on ' + (m.name || m.disk)) + '.',
-      rest: m.title ? ' It is importing now.' : '', more: 'Nothing else was touched.', where: ['storage', 'reclaimable'] };
+      more: 'Nothing else was touched.', where: ['storage', 'reclaimable'] };
   }
 
   var SETTINGS = '/settings#setg-cleanup';
@@ -1353,7 +1353,8 @@
         var keeps = w.keep_free_bytes ? nb(size(w.keep_free_bytes)) : '';
         // A disk held for today counts nothing as reclaimable, whatever is on it.
         var tail = w.held_by === 'limit' ? 'nothing there can be evicted for it now.'
-          : w.reclaimable_bytes ? 'evicting what can go there would not be enough.' : 'nothing there is reclaimable.';
+          : !w.reclaimable_bytes ? 'nothing there is reclaimable.'
+          : w.reclaimable_bytes < n.need_bytes ? 'evicting what can go there would not be enough.' : 'nothing there could be evicted for it now.';
         return { look: 'warn', icon: 'i-triangle-exclamation', head: title ? title + ' is waiting for space.' : d + ' is short of space.',
           rest: title
             ? ' It needs ' + need + ' more on ' + d + '. ' + free + (keeps ? ', the disk keeps ' + keeps + ' free' : '') + ', and ' + tail
@@ -1465,12 +1466,10 @@
       if ((n.tabs || ['storage']).indexOf(where) < 0) return;
       var key = n.kind + ':' + (n.disk || '');
       keys[key] = true;
-      if (n.kind === 'making_room') {
-        making[key] = n;
-        delete told[key]; // what was said of the last time it made room
-      }
+      if (n.kind === 'making_room') making[key] = n;
       if (told[key] === 'gone') return;
-      var w = told[key] || noticeOf(n, where);
+      delete told[key]; // what the panel said of the last one is over
+      var w = noticeOf(n, where);
       if (w) out.push({ key: key, w: w, n: n });
     });
     // Making room that ended: what it did stays in its place.
@@ -1488,8 +1487,35 @@
     return out;
   }
 
+  /* The notice's words with its figures left out. */
+  function gist(w) {
+    return [w.look, w.head, w.rest, w.act && w.act[1], w.link && w.link[0]].join('|').replace(/<?\d+(\.\d+)?(\s[KMGTP]B)?/g, '#');
+  }
+
+  /* Only figures moved: they are written where they stand, so the control with the focus stays,
+     and an alert is not read out again. */
+  function patchNotice(node, neu) {
+    var body = node.lastChild;
+    body.setAttribute('aria-live', 'off');
+    toArray(neu.lastChild.children).forEach(function (part, i) {
+      var old = body.children[i];
+      if (old.classList.contains('space-notice__say') || old.classList.contains('space-prog') || old.textContent === part.textContent) return;
+      old.textContent = '';
+      toArray(part.childNodes).forEach(function (c) { old.append(c); });
+    });
+  }
+
+  /* The notice takes another's place, the focus on the same control where the new one has it. */
+  function swapNotice(node, neu) {
+    var active = document.activeElement;
+    var held = node.contains(active);
+    var control = held && active !== node ? active.tagName.toLowerCase() : null;
+    morph(node, neu);
+    if (held) (control && neu.querySelector(control) || neu).focus({ preventScroll: true });
+  }
+
   /* Bring a tab's notices into line: a new one grows in, one that says something else takes the
-     old one's place, one that went closes up; making room's figures move in place. */
+     old one's place, one that went closes up; figures move in place. */
   function syncNotices(box, where) {
     var want = noticesFor(where);
     var have = {};
@@ -1502,17 +1528,20 @@
       var sig = sigOf(x.w);
       if (!node) {
         node = noticeNode(x.key, x.w);
-        node.__sig = sig;
         box.insertBefore(node, prev ? prev.nextSibling : box.firstChild);
         if (box.__drawn) growIn(node);
       } else if (node.__sig !== sig) {
         var neu = noticeNode(x.key, x.w);
-        neu.__sig = sig;
-        var held = node.contains(document.activeElement);
-        morph(node, neu);
-        node = neu;
-        if (held) neu.focus({ preventScroll: true });
-      } else if (x.w.progress) {
+        if (node.__gist === gist(x.w) && node.lastChild.children.length === neu.lastChild.children.length) {
+          patchNotice(node, neu);
+        } else {
+          swapNotice(node, neu);
+          node = neu;
+        }
+      }
+      node.__sig = sig;
+      node.__gist = gist(x.w);
+      if (x.w.progress) {
         say(node.querySelector('.space-notice__say'), progressWords(x.w.progress));
         node.querySelector('.space-prog > i').style.setProperty('--p', progressShare(x.w.progress));
       }
@@ -1553,6 +1582,8 @@
     if (!n) { done(); return; }
     var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
     MM.api.post(url, { disk_key: n.disk }).then(function (data) {
+      // The notice answered is gone from the server: one like it that comes after is new.
+      stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
       told[key] = what === 'allow'
         ? { look: 'ok', icon: 'i-circle-check', head: 'Allowed ' + nb(data.allowed_gb + ' GB') + ' more today on ' + (n.name || n.disk) + '.',
           rest: n.title ? ' ' + nbTitle(n.title) + ' carries on, and room is made for it as it arrives.' : '' }
@@ -1788,6 +1819,12 @@
     var limited = h.filter(function (d) { return d.held_by === 'limit'; }).length;
     return head + (others ? ' on the other ' + (others === 1 ? 'disk' : 'disks') : '') + '. ' + paths + (h.length === 1 ? ' does' : ' do') +
       ' not count while eviction is ' + (limited === h.length ? 'held there by today’s limit.' : limited ? 'stopped or held there.' : 'stopped there.');
+  }
+
+  /* What eviction is on the disks left out: " held", " stopped" or, some each way, " stopped or held". */
+  function heldWord(h) {
+    var limited = h.filter(function (d) { return d.held_by === 'limit'; }).length;
+    return limited === h.length ? ' held' : limited ? ' stopped or held' : ' stopped';
   }
 
   function subOf(k) {
@@ -2578,7 +2615,7 @@
     setStat(st.room, none || stopped || nothing || unknown ? null : room, swap);
     (swap ? roll : say)(st.room.cap, none ? 'none of it' : unknown ? 'not checked' : nothing ? 'nothing to reclaim' : idle() ? 'with eviction on'
       : k && roomKey(k) === 'stopped' ? 'eviction stopped' : k && roomKey(k) === 'limit' ? 'held for today'
-      : !k && h.length && heldBytes ? size(heldBytes) + (h.some(function (d) { return d.held_by === 'limit'; }) ? ' held' : ' stopped')
+      : !k && h.length && heldBytes ? size(heldBytes) + heldWord(h)
       : 'evicted if needed');
     // With no Free part in the bar there is nothing to light, so a pin on it ends with it.
     var noFree = !(s.free_bytes > 0);
