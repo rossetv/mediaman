@@ -1221,23 +1221,35 @@ def test_a_file_whose_name_cannot_be_kept_stops_no_download_and_the_rest_of_its_
     assert all("backslash" in line for line in report.lines)
 
 
-def test_a_download_goes_on_beside_a_file_radarr_gives_no_size_of(conn, on_disk, tmp_path):
-    film = _asked_film(conn, on_disk["movie"][0])
-    grab = state.begin_grab(
-        conn, tracking_id="t1", kind="movie", title_id=film, release_title="R", origin="press",
-        now=NOW, movie_id=film,
+def test_an_episode_s_file_sonarr_gives_no_size_of_waits_for_its_download(conn, on_disk, tmp_path):
+    show = store.add_series(
+        conn, tmdb_id=80001, title="Harbour Lights", now=NOW, monitor_new="none", tvdb_id=70001,
+        root_folder_id=on_disk["anime"][0], path="Harbour Lights",
     )  # fmt: skip
-    data = _their_movie(tmp_path)
-    data["radarr_moviefiles"][0]["size"] = 0
-    data["radarr_movies"][0]["monitored"] = False
+    store.add_season(conn, show, 1, False)
+    ids = [store.add_episode(conn, show, 1, n, monitored=0) for n in (1, 2)]
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=show, release_title="R", origin="press",
+        now=NOW, episode_ids=ids[:1],
+    )  # fmt: skip
+    data = _data([_series(path=f"{tmp_path}/anime/Harbour Lights (2019)")], _episodes(),
+                 [_episode_file(size=0)])  # fmt: skip
+    reports = []
 
     @contextmanager
     def idle():
         conn.commit()
         yield
 
-    adopt_titles(conn, data, FakeReport(), NOW, disk=_disk(tmp_path), idle=idle)
+    for state_after in ("failed", None):
+        reports.append(FakeReport())
+        adopt_titles(conn, data, reports[-1], NOW, disk=_disk(tmp_path), idle=idle)
+        conn.commit()
+        if state_after:
+            waits = state.get_grab(conn, grab)["state"], store.get_episode(conn, ids[0])["file_id"]
+            state.set_grab_state(conn, grab, state_after, NOW)
 
-    row = store.get_movie(conn, film)
-    assert (row["file_id"] is not None, row["monitored"]) == (True, 1)
-    assert state.get_grab(conn, grab)["state"] == "sending"
+    assert waits == ("sending", None)
+    assert any("no size" in line for line in reports[0].lines)
+    # Nothing of the show is wanted, but the next run still looks for it.
+    assert store.get_episode(conn, ids[0])["file_id"] is not None

@@ -39,7 +39,6 @@ from mediaman.domain.engine.migrate.adopt_titles import (
     adopt_titles,
     find_tmdb_ids,
     missing_root_folders,
-    want_left_out,
 )
 from mediaman.domain.engine.migrate.arr_read import (
     ArrReader,
@@ -91,7 +90,14 @@ SUMMARY_LIMIT = 50
 ADDING_TITLES = "Adding titles"
 _TITLE_KINDS = ("series", "movie")
 # What a title that came lacks of its files.
-_PARTIAL_KINDS = ("files left out", "series files", "movie files", "worse copies")
+_PARTIAL_KINDS = (
+    "files left out",
+    "series files",
+    "movie files",
+    "worse copies",
+    "sonarr files put off",
+    "radarr files put off",
+)
 _NOTHING_CHANGED = "Nothing was changed."
 KEPT = "What was adopted before this is kept, each title whole; run it again to adopt the rest."
 
@@ -457,7 +463,7 @@ def run_adopters(
         raise
     lines = _missing_files(conn, disk)
     if refuse_missing_roots:
-        _end_move(conn, data, disk, finished=not lines)
+        _note_missing(conn, data, report, disk)
     if lines:
         if refuse_missing_roots:
             raise FilesMissing(lines)
@@ -478,14 +484,17 @@ def run_adopters(
     return profiles
 
 
-def _end_move(
-    conn: sqlite3.Connection, data: Mapping[str, Any], disk: FilesOnDisk, *, finished: bool
+def _note_missing(
+    conn: sqlite3.Connection,
+    data: Mapping[str, Any],
+    report: MigrationReport,
+    disk: FilesOnDisk,
 ) -> None:
-    """Remember which apps' files were not there, for another run to look for them, and where the
-    move *finished* without them want again what it had stopped wanting for that."""
+    """Remember how many of each app's files were left out, for another run to bring them."""
     kinds = dict(conn.execute("SELECT path, kind FROM engine_root_folders").fetchall())
     missing = {
         app: sum(n for path, n in disk.lost.items() if (kinds.get(path) == "movie") == movies)
+        + report.count(f"{app} files put off", "unresolved")
         for app, key, movies in (
             ("sonarr", "sonarr_series", False),
             ("radarr", "radarr_movies", True),
@@ -494,8 +503,6 @@ def _end_move(
     }
     with write_transaction(conn):
         note_missing_files(conn, missing)
-        if finished and "sonarr" in missing:
-            want_left_out(conn)
 
 
 def _files_there(conn: sqlite3.Connection, root: sqlite3.Row, disk: FilesOnDisk) -> int:

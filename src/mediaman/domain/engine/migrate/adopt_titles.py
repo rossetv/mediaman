@@ -52,6 +52,7 @@ from mediaman.domain.engine.release.language import UNKNOWN as UNKNOWN_LANGUAGE
 from mediaman.domain.engine.release.language import parse_languages
 from mediaman.domain.engine.release.quality_parse import parse_quality
 from mediaman.platform.db import write_transaction
+from mediaman.shared.arr_move import note_missing_files
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -535,9 +536,9 @@ def _keep_left_out(conn: sqlite3.Connection, series_id: int, episodes: dict[int,
 
 
 def want_left_out(conn: sqlite3.Connection) -> None:
-    """Want again the episodes the move stopped wanting because their files were not there, as
-    it has ended without them: finished, or given up. A later run still looks for the files.
-    Joins the caller's transaction."""
+    """Want again the episodes the move stopped wanting because their files were not there, as a
+    person has given it up: no other run is to bring them. Joins the caller's transaction."""
+    note_missing_files(conn, {"sonarr": 0, "radarr": 0})
     for (key,) in conn.execute(
         "SELECT key FROM engine_meta WHERE substr(key, 1, ?) = ?",
         (len(_LEFT_OUT_KEY), _LEFT_OUT_KEY),
@@ -553,6 +554,11 @@ def want_left_out(conn: sqlite3.Connection) -> None:
         noted = {e: was for e, was in _left_out(conn, series_id).items() if e in lacking}
         store.set_episodes_monitored(conn, [e for e, was in noted.items() if was], True)
         _keep_left_out(conn, series_id, dict.fromkeys(noted, False))
+
+
+# Why a file is left for another run: nothing shows it is whole, and the download under way
+# would replace a file recorded now.
+_PUT_OFF = "left for another run: {} gives no size, and a download is under way"
 
 
 def _stop_movie(
@@ -577,7 +583,7 @@ def _stop_episodes(
     *,
     engine_id: int,
 ) -> Stopped:
-    fits, _ = _episodes_to_fill(conn, engine_id, series, episodes, files, looked)
+    fits, _, _ = _episodes_to_fill(conn, engine_id, series, episodes, files, looked)
     sure = [e for f, held, _ in fits if _positive(f.get("size")) for e in held]
     return stop_downloads(conn, now, episode_ids=sure)
 
@@ -593,19 +599,18 @@ def _fill_movie(
     engine_id: int,
 ) -> None:
     """Give a movie the engine has with no file the one Radarr has, in Radarr's folder. It is
-    improved from then on only where Radarr would. A download under way goes on where Radarr
-    gives the file no size, as nothing then shows it is whole."""
+    improved from then on only where Radarr would."""
     if movie_file is None or not movie_lacks_file(conn, engine_id, idle=False):
         return
     if missing != "":
         raise _Unresolved(f"its file {missing or 'was not looked for on disk'}")
-    downloading = not movie_lacks_file(conn, engine_id)
-    if (downloading and _positive(movie_file.get("size"))) or being_imported(
-        conn, "movie", engine_id
-    ):
+    if not movie_lacks_file(conn, engine_id) or being_imported(conn, "movie", engine_id):
+        if not _positive(movie_file.get("size")):
+            why = _PUT_OFF.format("Radarr")
+            report.unresolved("radarr files put off", f"{_name(movie)}: its file was {why}")
         return
     _relocate(conn, "movie", movie, engine_id)
-    if not movie.get("monitored") and not downloading:
+    if not movie.get("monitored"):
         conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (engine_id,))
     engine_file = store.add_movie_file(
         conn,
@@ -628,29 +633,28 @@ def _episodes_to_fill(
     looked: _Looked,
     *,
     idle: bool = False,
-) -> tuple[list[tuple[dict[str, Any], list[int], list[int]]], dict[int, str]]:
+) -> tuple[list[tuple[dict[str, Any], list[int], list[int]]], dict[int, str], set[int]]:
     """Each file Sonarr has on disk for episodes the engine has with no file, with those, and
-    which of them Sonarr does not want; and each such episode whose file cannot be used, with
-    why.
+    which of them Sonarr does not want; each such episode whose file cannot be used, with why;
+    and those being downloaded whose file Sonarr gives no size of.
 
     An episode is told by the id map, else by its number where the air dates agree, as the
     engine may number the series otherwise. A series with files keeps its folder, so only what
-    is in that one fits. *idle* leaves out episodes with a download under way, but for a file
-    Sonarr gives no size of, for which none is stopped."""
+    is in that one fits. *idle* leaves out episodes with a download under way."""
     try:
         root_id, folder = _location(conn, "series", series)
     except _Unresolved:
-        return [], {}
+        return [], {}, set()
     row = conn.execute("SELECT * FROM engine_series WHERE id = ?", (engine_id,)).fetchone()
     rows = store.list_episodes(conn, engine_id)
     if any(e["file_id"] is not None for e in rows) and (
         (row["root_folder_id"], row["path"]) != (root_id, store.clean_relative_path(folder))
     ):
-        return [], {}
+        return [], {}, set()
     numbered = {(e["season_number"], e["episode_number"]): e["id"] for e in rows}
     dated = {e["id"]: d for e in rows if (d := air_day(e["air_date_utc"])) is not None}
     lacking = episodes_lacking_files(conn, engine_id, idle=False)
-    downloading = lacking - episodes_lacking_files(conn, engine_id) if idle else set()
+    downloading = lacking - episodes_lacking_files(conn, engine_id)
     by_file: dict[int, list[int]] = {}
     unwanted: set[int] = set()
     for ep in episodes:
@@ -670,17 +674,19 @@ def _episodes_to_fill(
                 unwanted.add(known)
     fits: list[tuple[dict[str, Any], list[int], list[int]]] = []
     lost: dict[int, str] = {}
+    put_off: set[int] = set()
     for f in files:
         held = by_file.get(f.get("id") or 0, [])
         if why := looked.get(id(f)):
             lost |= dict.fromkeys(held, why)
         elif why == "":
-            if _positive(f.get("size")):
+            if not _positive(f.get("size")):
+                put_off.update(e for e in held if e in downloading)
+            if idle:
                 held = [e for e in held if e not in downloading]
             if held:
-                not_wanted = [e for e in held if e in unwanted and e not in downloading]
-                fits.append((f, held, not_wanted))
-    return fits, lost
+                fits.append((f, held, [e for e in held if e in unwanted]))
+    return fits, lost, put_off
 
 
 def _fill_series(
@@ -697,12 +703,19 @@ def _fill_series(
     """Give the episodes of a series the engine has with no file the ones Sonarr has. They are
     improved from then on only where Sonarr would. One the move stopped wanting, as its file was
     not there before, is wanted again as it was."""
-    fits, lost = _episodes_to_fill(conn, engine_id, series, episodes, files, looked, idle=True)
+    fits, lost, put_off = _episodes_to_fill(
+        conn, engine_id, series, episodes, files, looked, idle=True
+    )
     noted = _left_out(conn, engine_id)
-    if lost:
-        noted = {**dict.fromkeys(lost, False), **noted}
+    if lost or put_off:
+        noted = {**dict.fromkeys([*lost, *put_off], False), **noted}
         _keep_left_out(conn, engine_id, noted)
+    if lost:
         report.unresolved("files left out", _left_out_line(series, list(lost.values())))
+    if put_off:
+        n, why = len(put_off), _PUT_OFF.format("Sonarr")
+        what = "the file of 1 episode was" if n == 1 else f"the files of {n} episodes were"
+        report.unresolved("sonarr files put off", f"{_name(series)}: {what} {why}")
     if not fits or being_imported(conn, "tv", engine_id):
         return
     _relocate(conn, "series", series, engine_id)
@@ -865,7 +878,7 @@ def _adopt_series(
             )
             continue
         if missing_file := looked.get(id(f)):
-            # Not wanted till the move ends: it might fetch a second copy of one that is here.
+            # Not wanted while another run may bring it: it might fetch a second copy.
             left_out.append(missing_file)
             not_wanted.update(dict.fromkeys(held, False))
             continue

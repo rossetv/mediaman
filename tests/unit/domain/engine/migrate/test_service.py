@@ -18,6 +18,7 @@ import requests
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.engine.migrate import service
+from mediaman.domain.engine.migrate.adopt_titles import want_left_out
 from mediaman.domain.engine.migrate.reroot import RootMapRefused
 from mediaman.domain.engine.migrate.service import ArrTarget
 from mediaman.domain.setup import adopt_run
@@ -958,7 +959,7 @@ def test_what_the_move_stopped_wanting_for_a_disk_is_wanted_again_and_nothing_el
     assert _episodes_of(db) == [(1, 1, 0), (2, 1, 1), (3, 0, 1)]
 
 
-def test_an_episode_a_finished_move_did_not_find_is_wanted_as_it_was_and_once_only(
+def test_an_episode_a_finished_move_did_not_find_is_not_fetched_unless_the_move_is_given_up(
     tmp_path, monkeypatch
 ):
     tv, _ = _roots(tmp_path, "tv")
@@ -966,12 +967,44 @@ def test_an_episode_a_finished_move_did_not_find_is_wanted_as_it_was_and_once_on
     db = _database(tmp_path)
     _out(monkeypatch, "Example Show 1/Season 01/E02.mkv")
 
-    _apply(db, SONARR)
-    after = _episodes_of(db)
+    for _ in range(2):
+        _apply(db, SONARR)
+        assert (_episodes_of(db)[1], _more_from(db)) == ((2, 0, 0), ["sonarr"])
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        want_left_out(conn)
+        conn.commit()
+    given_up = _episodes_of(db)[1], _more_from(db)
     with contextlib.closing(open_thread_connection(db)) as conn:
         conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE episode_number = 2")
         conn.commit()
     _apply(db, SONARR)
 
-    assert after == [(1, 1, 1), (2, 0, 1), (3, 0, 1)]
-    assert _episodes_of(db)[1] == (2, 0, 0)
+    assert given_up == ((2, 0, 1), [])
+    assert _episodes_of(db)[1] == (2, 0, 0)  # the person wants it no more
+
+
+def test_a_file_radarr_gives_no_size_of_waits_for_the_download_and_can_be_brought_later(
+    tmp_path, monkeypatch
+):
+    _, movies = _roots(tmp_path, "movies")
+    radarr = FakeRadarr(movies, 1, with_files=1)
+    listed = radarr.movie_files
+    radarr.movie_files = lambda ids: [{**f, "size": 0} for f in listed(ids)]
+    _apps(monkeypatch, radarr=radarr)
+    db = _database(tmp_path)
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        film = store.add_movie(conn, tmdb_id=2001, title="Asked", now="2026")
+        conn.commit()
+        grab = state.begin_grab(
+            conn, tracking_id="t", kind="movie", title_id=film, release_title="R",
+            origin="press", now="2026", movie_id=film,
+        )  # fmt: skip
+        _apply(db, None, RADARR)
+        waits = store.get_movie(conn, film)["file_id"], state.get_grab(conn, grab)["state"]
+        more = moves_with_more(conn)
+        state.set_grab_state(conn, grab, "failed", "2026")
+        _apply(db, None, RADARR)
+
+        assert (waits, more) == ((None, "sending"), ["radarr"])
+        assert store.get_movie(conn, film)["file_id"] is not None
+        assert moves_with_more(conn) == []
