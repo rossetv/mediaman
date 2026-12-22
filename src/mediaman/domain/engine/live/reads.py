@@ -32,6 +32,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
 # A grab in one of the others still holds its episodes or movie.
@@ -547,7 +548,7 @@ def blocklist(conn: sqlite3.Connection, key: TitleKey) -> tuple[BlockedRelease, 
             key=key,
             release_name=r["release_title"],
             indexer=r["indexer"] or "",
-            reason=r["reason"] or "",
+            reason=plain_reason(r["reason"] or ""),
             blocked_at=_when(r["created_at"]),
         )
         for r in state.blocklist_of(conn, key.kind, title_id)

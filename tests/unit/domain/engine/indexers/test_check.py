@@ -60,6 +60,26 @@ def test_a_failure_becomes_a_plain_sentence_without_the_key(error, words):
     assert KEY not in result.message
 
 
+@pytest.mark.parametrize(
+    ("message", "code", "worked", "words"),
+    [
+        ("Example: HTTP 522 from the indexer", 522, False, "site is down"),
+        ("Example: HTTP 0 from the indexer (timed out)", 0, True, "not answering right now"),
+        ("Example: HTTP 0 from the indexer (timed out)", 0, False, "Check the address"),
+        ("Example: HTTP 0 from the indexer (name not found)", 0, True, "find the indexer"),
+        ("Example: HTTP 0 from the indexer (address refused)", 0, True, "may not connect"),
+        ("Example: HTTP 404 from the indexer", 404, True, "no indexer at that address"),
+    ],
+)
+def test_a_down_site_and_a_wrong_address_are_told_apart(message, code, worked, words):
+    client = FakeClient(fail=NewznabIndexerError(message, code))
+
+    result = check_indexer(CONFIG, [], client, worked=worked)
+
+    assert words in result.message
+    assert "Error" not in result.message
+
+
 def test_an_unexpected_error_is_not_echoed():
     result = check_indexer(CONFIG, [], FakeClient(fail=RuntimeError(f"https://x?apikey={KEY}")))
     assert not result.ok

@@ -69,6 +69,7 @@ from mediaman.domain.engine.decide.types import (
 )
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
+from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
     UNSENT,
     IndexerOutcome,
@@ -774,7 +775,7 @@ class SearchRunner:
         for slot in self._indexers:
             status = self._status.get(slot.id)
             if status.disabled_until is not None and status.disabled_until > now:
-                why = status.last_failure_reason or "it failed"
+                why = plain_failure(status.last_failure_reason or "it failed")
                 found.append(INDEXER_DOWN.format(name=slot.name, why=why))
         return found
 

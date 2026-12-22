@@ -42,6 +42,7 @@ from mediaman.domain.engine.library.wanted import (
 )
 from mediaman.domain.engine.live import actions, events, reads
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import GRAB_STATES, own_transaction
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -440,7 +441,7 @@ class LiveEngine:
                     bytes_per_second=speeds.get(g["tracking_id"], 0),
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
-                    attention=(g["last_error"] or "") if g["state"] == "held" else "",
+                    attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
                 )
             )
         return items

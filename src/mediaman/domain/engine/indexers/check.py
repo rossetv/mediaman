@@ -21,6 +21,7 @@ from .newznab import (
     NewznabRateLimitedError,
     NewznabUnsupportedSearchError,
     SearchKind,
+    plain_failure,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ _UNREACHABLE = (
 )
 _REFUSED = "The indexer refused the API key. Check the key and try again."
 _LIMITED = "The indexer says its request limit is reached. Try again later."
+_SILENT = "The indexer’s site is not answering right now. Try again later."
 
 
 @dataclass(frozen=True)
@@ -50,10 +52,33 @@ def _kind(categories: list[int]) -> SearchKind:
     return SearchKind.TV
 
 
+def _words(exc: NewznabIndexerError, worked: bool) -> str:
+    """What a failed test says, each kind of failure in its own words."""
+    code, said = exc.code, str(exc)
+    if code in (401, 403):
+        return _REFUSED
+    if "(name not found)" in said:
+        return "mediaman couldn’t find the indexer’s address. Check the address."
+    if "(address refused)" in said:
+        return "mediaman may not connect to that address. Check the address."
+    if code == 0:
+        return _SILENT if worked else _UNREACHABLE
+    if code is not None and 500 <= code <= 599:
+        return f"The indexer’s site is down or not answering (HTTP {code}). Try again later."
+    if code == 404:
+        return "There is no indexer at that address (HTTP 404). Check the address and the API path."
+    return f"The indexer can’t be used: {plain_failure(said)[:200]}."
+
+
 def check_indexer(
-    config: NewznabConfig, categories: list[int], client: NewznabClient | None = None
+    config: NewznabConfig,
+    categories: list[int],
+    client: NewznabClient | None = None,
+    *,
+    worked: bool = False,
 ) -> IndexerCheck:
-    """Ask *config*'s indexer for its capabilities, then for one small search."""
+    """Ask *config*'s indexer for its capabilities, then for one small search. *worked* says it
+    has answered before, so silence from it now is its site's doing, not a wrong address."""
     client = client or NewznabClient(config)
     try:
         client.caps(timeout=_TIMEOUT_S)
@@ -71,11 +96,7 @@ def check_indexer(
     except NewznabUnsupportedSearchError:
         return IndexerCheck(False, "The indexer supports no search mediaman can use.")
     except NewznabIndexerError as exc:
-        if exc.code == 0:
-            return IndexerCheck(False, _UNREACHABLE)
-        if exc.code in (401, 403):
-            return IndexerCheck(False, _REFUSED)
-        return IndexerCheck(False, f"The indexer reported a problem: {str(exc)[:200]}")
+        return IndexerCheck(False, _words(exc, worked))
     except (NewznabError, SafeHTTPError):
         return IndexerCheck(False, _UNREACHABLE)
     except Exception as exc:

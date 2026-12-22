@@ -36,6 +36,7 @@ from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.release.parsed import parse_release
 
 logger = logging.getLogger(__name__)
@@ -126,7 +127,8 @@ def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
         " WHERE state = 'held' AND our_fault = 1 ORDER BY state_since, id"
     ).fetchall()
     return tuple(
-        f"{r['release_title']} is held: {r['last_error'] or 'no reason given'}" for r in rows
+        f"{r['release_title']} is held: {plain_reason(r['last_error'] or 'no reason given')}"
+        for r in rows
     )
 
 

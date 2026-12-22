@@ -582,7 +582,8 @@
     var why = s.last_failure_reason || '';
     if (!x.enabled) return state('off', 'Turned off');
     if (s.disabled_until && new Date(s.disabled_until) > new Date()) {
-      return state('warn', 'Disabled until ' + clock(s.disabled_until), why);
+      var next = 'mediaman tries it again at ' + clock(s.disabled_until) + ' and uses the other indexers meanwhile.';
+      return state('warn', 'Disabled until ' + clock(s.disabled_until), why ? why + ' ' + next : next);
     }
     if (s.failure_count > 0) {
       return state('warn', 'Failing, ' + (s.failure_count === 1 ? 'once' : s.failure_count + ' times') + ' in a row', why);
