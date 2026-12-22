@@ -135,8 +135,8 @@ def make(conn, lib, client, imports):
     mapper = PathMapper([("/downloads", str(root))])
     clock = [START]
 
-    def build(client_for=None, **kw):
-        w = Watcher(lambda: conn, client_for or (lambda: client), mapper, imports,
+    def build(client_for=None, hand_over=None, **kw):
+        w = Watcher(lambda: conn, client_for or (lambda: client), mapper, hand_over or imports,
                     clock=lambda: clock[0], **kw)  # fmt: skip
         w.clock = clock
         return w
@@ -1876,15 +1876,26 @@ def test_the_first_rounds_clean_ups_share_one_look_at_the_client(conn, client, m
 # --- the folders of failed downloads whose history entry is gone ----------------------------
 
 
-def _refused_and_forgotten(conn, lib, monkeypatch):
+def _looking(conn, read):
+    """A hand-over that looks through the folder at once, as a worker would in time."""
+    importer = Importer(lambda: conn, clock=lambda: NOW, read=read)
+
+    def hand_over(job, local_path):
+        future: Future[ImportResult] = Future()
+        future.set_result(importer.import_job(job, local_path))
+        return future
+
+    return hand_over
+
+
+def _junk_is_no_video(path):
+    if path.stem == "junk":
+        raise NotAVideo(path)
+    return 3600.0
+
+
+def _refused_and_forgotten(conn, lib):
     """A refused download's folder, its history entry deleted by hand."""
-
-    def read(path):
-        if path.stem == "junk":
-            raise NotAVideo(path)
-        return 3600.0
-
-    monkeypatch.setattr(watcher, "read_runtime", read, raising=False)
     folder = lib[0] / ".mediaman-incoming" / "mm-movies" / "Example.Movie"
     folder.mkdir(parents=True)
     (folder / "junk.mkv").write_bytes(b"junk")
@@ -1894,19 +1905,15 @@ def _refused_and_forgotten(conn, lib, monkeypatch):
     return folder
 
 
-def test_the_folder_of_a_failed_download_gone_from_the_history_is_removed(
-    conn, lib, client, make, monkeypatch
-):
-    folder = _refused_and_forgotten(conn, lib, monkeypatch)
-    make().poll()
+def test_the_folder_of_a_failed_download_gone_from_the_history_is_removed(conn, lib, client, make):
+    folder = _refused_and_forgotten(conn, lib)
+    make(hand_over=_looking(conn, _junk_is_no_video)).poll()
     assert not folder.exists() and folder.parent.exists()
 
 
 @pytest.mark.parametrize("why", ["readable video", "queued job", "finished job", "another grab"])
-def test_a_forgotten_folder_stays_while_anything_may_want_it(
-    conn, lib, client, make, monkeypatch, why
-):
-    folder = _refused_and_forgotten(conn, lib, monkeypatch)
+def test_a_forgotten_folder_stays_while_anything_may_want_it(conn, lib, client, make, why):
+    folder = _refused_and_forgotten(conn, lib)
     if why == "readable video":
         (folder / "Another.Movie.mkv").write_bytes(b"video")
     elif why == "queued job":
@@ -1920,7 +1927,7 @@ def test_a_forgotten_folder_stays_while_anything_may_want_it(
             conn, tracking_id="trk-2", kind="movie", title_id=movie,
             release_title="Example.Movie", origin="press", now=NOW, movie_id=movie,
         )  # fmt: skip
-    make().poll()
+    make(hand_over=_looking(conn, _junk_is_no_video)).poll()
     assert (folder / "junk.mkv").exists()
 
 
@@ -1936,9 +1943,8 @@ def _movie_job_folder(lib, name, file="film.mkv"):
 
 @pytest.mark.parametrize("listed", [True, False], ids=["in the history", "only on disk"])
 def test_an_old_failed_download_that_left_a_video_is_held_for_a_person_once(
-    conn, lib, client, make, monkeypatch, listed
+    conn, lib, client, make, listed
 ):
-    monkeypatch.setattr(watcher, "read_runtime", lambda _p: 3000.0)
     folder = _movie_job_folder(lib, "trk-old")
     gid = _ended_grab(
         conn, "trk-old", 11, "completed", "importing", "failed",
@@ -1961,13 +1967,14 @@ def test_an_old_failed_download_that_left_a_video_is_held_for_a_person_once(
     assert state.get_grab(conn, gid)["state_since"] == held_since
 
 
+@pytest.mark.parametrize(
+    "why",
+    [state.TRIED_ANOTHER, "cancelled by request", "no longer wanted", "the title was evicted"],
+)
 @pytest.mark.parametrize("shared", [False, True], ids=["its own", "of a name another has"])
 def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
-    conn, lib, client, make, monkeypatch, shared
+    conn, lib, client, make, shared, why
 ):
-    # A video, whatever ffmpeg would say of these bytes: the failed download's own clean-up
-    # takes a folder that holds none.
-    monkeypatch.setattr(watcher, "read_runtime", lambda _p: 3000.0)
     folder = _movie_job_folder(lib, "trk-kept")
     _ended_grab(
         conn, "trk-kept", 11, "completed", "importing", "held",
@@ -1980,7 +1987,7 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
     conn.execute(
         "UPDATE engine_grabs SET state = 'cancelled', last_error = ?, state_since = ?"
         " WHERE tracking_id = 'trk-kept'",
-        (state.TRIED_ANOTHER, EARLIER),
+        (why, EARLIER),
     )
     conn.commit()
     w = make()
@@ -2025,7 +2032,7 @@ def test_a_download_held_for_room_the_client_lists_otherwise_does_not_wait_in_si
     w.poll()
     grab = state.get_grab(conn, gid)
     assert grab["state"] == says
-    assert says != "held" or grab["last_error"] == "par FAILURE"
+    assert says != "held" or grab["last_error"].startswith(watcher.NOT_FINISHED)
     assert imports.calls == []
 
 
@@ -2049,5 +2056,85 @@ def test_past_imports_the_client_forgot_go_only_without_videos_and_one_line_tell
     Watcher(lambda: conn, lambda: client, mapper, hand_over, clock=lambda: START).poll()
     assert not empty.exists() and cancelled.exists()
     assert all((folder / "film.mkv").exists() for folder in cuts)
-    told = [r.getMessage() for r in caplog.records if "past imports" in r.getMessage()]
+    told = [r.getMessage() for r in caplog.records if "folders kept" in r.getMessage()]
     assert len(told) == 1 and told[0].endswith("2, holding 10 B")
+
+
+def test_a_download_waiting_for_room_goes_on_waiting_while_the_client_calls_it_unfinished(
+    conn, lib, client, imports, make, monkeypatch
+):
+    free = [1]
+    monkeypatch.setattr(
+        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=free[0], f_frsize=1)
+    )
+    gid = _held_for_room(conn, lib)
+    finished = _done(tracking="trk-full")
+    client.finished = [replace(finished, status=JobStatus.WARNING, message="par FAILURE")]
+    w = make()
+
+    def said(room, job):
+        free[0] = room
+        client.finished = [job]
+        w.clock[0] += watcher.HISTORY_SECONDS
+        w.poll()
+        return state.get_grab(conn, gid)["last_error"]
+
+    both = said(1, client.finished[0])
+    assert both.startswith(watcher.NOT_FINISHED) and "broken" in both and "disk is full" in both
+    room = said(watcher.ROOM_MARGIN + 100, client.finished[0])
+    assert room.startswith(watcher.NOT_FINISHED) and "disk is full" not in room
+    # Finished again, but no room: it says so as before, for eviction to make some.
+    assert said(1, finished).startswith("no_room:")
+    said(watcher.ROOM_MARGIN + 100, finished)
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-full"]
+
+
+@pytest.mark.parametrize("why", [NO_VIDEO, NOT_A_VIDEO])
+@pytest.mark.parametrize("listed", [True, False], ids=["in the history", "only on disk"])
+def test_an_old_failed_download_holding_a_disc_is_held_and_not_removed(
+    conn, lib, client, make, listed, why
+):
+    folder = _movie_job_folder(lib, "trk-old", "film.iso")
+    gid = _ended_grab(conn, "trk-old", 11, "completed", "importing", "failed", error=why)
+    path = "/downloads/.mediaman-incoming/mm-movies/trk-old"
+    client.finished = [_done(path, tracking="trk-old", category="mm-movies")] if listed else []
+    make().poll()
+    grab = state.get_grab(conn, gid)
+    assert is_not_placed(grab["state"], grab["last_error"])
+    assert (folder / "film.iso").exists() and client.removed == []
+
+
+def test_a_forgotten_failed_downloads_files_are_read_by_a_worker_not_the_watcher(
+    conn, lib, client, imports, make
+):
+    folder = _movie_job_folder(lib, "trk-bad")
+    _ended_grab(conn, "trk-bad", 11, "completed", "importing", "failed", error="refused")
+    make().poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-bad"]
+    assert folder.exists()
+
+
+def test_a_folder_kept_for_a_video_is_not_read_again_until_it_changes(conn, lib, client, caplog):
+    folder = _movie_job_folder(lib, "trk-a")
+    _ended_grab(conn, "trk-a", 11, "completed", "importing", "imported")
+    read = []
+
+    def runtime(path):
+        read.append(path.name)
+        return 3000.0
+
+    def start():
+        caplog.clear()
+        read.clear()
+        mapper = PathMapper([("/downloads", str(lib[0]))])
+        w = Watcher(
+            lambda: conn, lambda: client, mapper, _looking(conn, runtime), clock=lambda: START
+        )
+        w.poll()
+        return [r.getMessage() for r in caplog.records if "folders kept" in r.getMessage()]
+
+    first = start()
+    assert read == ["film.mkv"] and first[0].endswith("1, holding 5 B")
+    assert start() == first and read == []
+    (folder / "other.mkv").write_bytes(b"video!!")
+    assert start()[0].endswith("1, holding 12 B") and read

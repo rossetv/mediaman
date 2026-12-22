@@ -54,7 +54,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
 from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.importing import cleanup, disks, naming
-from mediaman.domain.engine.importing.sample import RuntimeReader, read_runtime
+from mediaman.domain.engine.importing.sample import NotAVideo, RuntimeReader, read_runtime
 from mediaman.domain.engine.importing.select import (
     GrabMatch,
     JobTooLarge,
@@ -64,10 +64,12 @@ from mediaman.domain.engine.importing.select import (
     VideoFile,
     archive_bytes,
     claim_of,
+    disc_files,
     find_grab,
     has_program,
     part_numbers,
     same_name,
+    same_size,
     select_files,
     video_files,
 )
@@ -136,7 +138,12 @@ _SMALL_BYTES = 500 * 1024 * 1024
 # Archives under this size hold no video.
 _SMALL_PACK_BYTES = 50 * 1024 * 1024
 # Files that say nothing against the release while another's runtime is not known.
-_UNREAD = _WORTHLESS | {Reason.UNKNOWN_RUNTIME, Reason.NOT_MAIN}
+_UNREAD = _WORTHLESS | {
+    Reason.UNKNOWN_RUNTIME,
+    Reason.NOT_MAIN,
+    Reason.DUPLICATE,
+    Reason.DISC,
+}
 _OPEN = ("planned", "transferring", "verified", "recorded", "old_removed")
 _RECORDED = frozenset({"recorded", "old_removed", "done"})
 
@@ -383,13 +390,25 @@ class Importer:
 
     # --- entry points -------------------------------------------------------
 
+    def is_look_over(self, tracking_id: str) -> bool:
+        """Whether handing this grab over only looks through a finished download's folder."""
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT id, state FROM engine_grabs WHERE tracking_id = ?", (tracking_id,)
+        ).fetchone()
+        return (
+            row is not None
+            and row["state"] in ("imported", "failed")
+            and not any(s["step"] in _OPEN for s in _steps(conn, row["id"]))
+        )
+
     def import_job(self, job: DownloadJob, local_path: str) -> ImportResult:
         """Import the finished *job*, whose files are at *local_path* (mapped already).
 
         Handing the same job over again resumes its import rather than starting another,
         and so does handing over a grab imported or cancelled with a step still open (an
         old file whose delete waited): its files are not read again. A grab imported already
-        only has its folder looked at, for what was left for a person.
+        only has its folder looked at, for what was left for a person, and so does a failed one.
         """
         conn = self._connect()
         grab = find_grab(conn, job)
@@ -404,6 +423,8 @@ class Importer:
             return dataclasses.replace(finished, flagged=left.flagged) if left.flagged else finished
         if grab.state == "imported":
             return self._left_over(conn, grab, local_path)
+        if grab.state == "failed" and not open_steps:
+            return self._look_at_failed(grab, local_path)
         if grab.state not in ("completed", "held", "importing"):
             return ImportResult(Result.NOT_READY, grab.grab_id, f"the grab is {grab.state}")
         if grab.state != "importing":
@@ -444,6 +465,10 @@ class Importer:
             for r in _steps(conn, grab.grab_id)
             if r["target_path"] is not None and r["step"] in _RECORDED
         }
+        title = _title(conn, grab)
+        if title is not None and not _mounted(title.root):
+            # What the library has cannot be told now, so nothing is judged.
+            return ImportResult(Result.NOT_READY, grab.grab_id, "the library is not mounted")
         try:
             # A file copied from here is done with while its copy is there.
             files = [
@@ -451,8 +476,9 @@ class Importer:
                 for f in video_files(Path(local_path))
                 if not _copied(taken.get(str(f.path)), f.size)
             ]
+            discs = disc_files(Path(local_path))
         except FileNotFoundError:
-            files = []
+            files = discs = []
         except (JobTooLarge, UnsafeJobPath, OSError) as exc:
             return ImportResult(Result.NOT_READY, grab.grab_id, f"{CANNOT_READ}: {exc}")
         selection = select_files(
@@ -461,9 +487,28 @@ class Importer:
         skipped = (Reason.SAMPLE, Reason.EXTRA)
         flagged = [f for f in selection.flagged if f.reason not in skipped]
         flagged += [Left(c.file, Reason.NOT_MAIN) for c in selection.chosen]
+        flagged += [Left(f, Reason.DISC) for f in discs]
         if flagged:
             flagged = _mark_copies(conn, grab, flagged, taken, local_path)
         return ImportResult(Result.IMPORTED, grab.grab_id, flagged=tuple(flagged))
+
+    def _look_at_failed(self, grab: GrabMatch, local_path: str) -> ImportResult:
+        """A failed grab's folder nothing else will clear. It may go when nothing in it can be
+        a video anyone wants; what keeps it is flagged."""
+        try:
+            videos = [f for f in video_files(Path(local_path)) if self._may_be_video(f.path)]
+            videos += disc_files(Path(local_path))
+        except (JobTooLarge, UnsafeJobPath, OSError) as exc:
+            return ImportResult(Result.NOT_READY, grab.grab_id, f"{CANNOT_READ}: {exc}")
+        flagged = tuple(Left(f, Reason.UNPARSED) for f in videos)
+        return ImportResult(Result.FAILED, grab.grab_id, flagged=flagged)
+
+    def _may_be_video(self, path: Path) -> bool:
+        try:
+            self._read(path)
+        except NotAVideo:
+            return False
+        return True
 
     def resume(self, grab_id: int, copied: Mapping[int, Outcome] | None = None) -> ImportResult:
         """Carry on the unfinished steps of a grab's import, as after a crash. *copied*
@@ -594,6 +639,7 @@ class Importer:
         planned = {r["source_path"] for r in live}
         try:
             files = video_files(Path(local_path))
+            discs = disc_files(Path(local_path))
         except FileNotFoundError:
             if planned:
                 return ()
@@ -626,13 +672,14 @@ class Importer:
         flagged = (
             *selection.flagged,
             *(Left(c.file, Reason.UNKNOWN_RUNTIME) for c in doubtful),
+            *(Left(f, Reason.DISC) for f in discs),
         )
         # Videos smaller than the archives beside them are samples or extras of what is in them.
         # With no video at all, a program beside a pack too small to hold one is bait.
         if not (unpacked or planned):
             packed = archive_bytes(Path(local_path))
-            if packed > sum(f.size for f in files) and (
-                files or packed >= _SMALL_PACK_BYTES or not has_program(Path(local_path))
+            if packed > sum(f.size for f in (*files, *discs)) and (
+                files or discs or packed >= _SMALL_PACK_BYTES or not has_program(Path(local_path))
             ):
                 raise _Hold(NOT_UNPACKED)
         if not chosen:
@@ -1444,8 +1491,8 @@ def _mark_copies(
     local_path: str,
 ) -> list[Left]:
     """*flagged*, what an imported grab's import did not take, with each file marked a copy
-    that the library covers, by the import's own rule: an imported file's name again, with
-    what it was filed as still there in the same quality or better."""
+    that the library covers, by the import's own rule: an imported file's name again at about
+    its size, with what it was filed as still there in the same quality or better."""
     imported = [VideoFile(Path(s), os.path.relpath(s, local_path), 0) for s in taken]
     names = {(same_name(f), part_numbers(f)) for f in imported}
     kind: Kind = "movie" if grab.kind == "movie" else "tv"
@@ -1474,6 +1521,8 @@ def _mark_copies(
             path = _file_path(conn, grab.kind, file_id)
             if current is None or path is None or not _plain_file(path):
                 return False
+            if not same_size(file.size, current["size_bytes"] or 0):
+                return False
             if own.revision > Revision(current["revision_real"], current["revision_version"]):
                 return False
             from_this = current["imported_from_grab_id"] == grab.grab_id and needed == quality
@@ -1483,7 +1532,7 @@ def _mark_copies(
                 return False
         return bool(held)
 
-    unjudged = (Reason.NOT_A_VIDEO, Reason.UNKNOWN_RUNTIME)
+    unjudged = (Reason.NOT_A_VIDEO, Reason.UNKNOWN_RUNTIME, Reason.DISC)
     return [
         Left(f.file, Reason.DUPLICATE) if f.reason not in unjudged and covered(f.file) else f
         for f in flagged

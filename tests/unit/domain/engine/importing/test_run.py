@@ -19,6 +19,7 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.failures import UNREAD_RUNTIME
 from mediaman.domain.engine.importing import select
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
@@ -651,7 +652,7 @@ def test_a_program_beside_a_small_pack_and_no_video_fails_at_once(
 def test_the_second_copy_of_an_episode_goes_with_the_folder(conn, lib, show, release):
     _, job = lib
     _, eps = show
-    _video(job / "Example.Show.S01E01.mkv", b"x" * 90)
+    _video(job / "Example.Show.S01E01.mkv", b"x" * 97)
     _video(job / "Example.Show.S01E01.duplicate1.mkv", b"x" * 100)
     wanted = eps[:1] if release == RELEASE else eps
     if release != RELEASE:
@@ -1719,3 +1720,98 @@ def test_an_import_held_for_room_goes_through_when_handed_over_again(conn, lib, 
 
     assert state.get_grab(conn, gid)["state"] == "imported"
     assert _current(conn, eps[0]) is not None
+
+
+def test_a_copy_beside_a_file_nothing_can_be_told_of_does_not_fail_its_release(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    for name in (f"{RELEASE}.mkv", f"{RELEASE}.duplicate1.mkv"):
+        _video(job / name, b"x" * 100)
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn, read=lambda _p: None).import_job(_job(), str(job))
+    assert result.result is Result.HELD
+    assert state.get_grab(conn, gid)["last_error"] == UNREAD_RUNTIME
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_smaller_file_of_an_imported_name_stays_at_the_next_start(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    _grab(conn, [eps[0]])
+    _importer(conn).import_job(_job(), str(job))
+    _video(job / f"{RELEASE}.duplicate1.mkv", b"x" * 40)
+    assert not _importer(conn).import_job(_job(), str(job)).folder_removable
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        ["film.iso"],
+        ["disc.img", "setup.exe", "pack.zip"],
+        ["VIDEO_TS/VTS_01_1.VOB"],
+        ["Film/BDMV/STREAM/00001.m2ts"],
+    ],
+)
+def test_a_disc_is_held_for_a_person_and_never_removed_by_itself(conn, lib, show, files):
+    _, job = lib
+    _, eps = show
+    for name in files:
+        _video(job / name, b"x" * (5 if name == "pack.zip" else 90))
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and not result.folder_removable
+    grab = state.get_grab(conn, gid)
+    assert is_not_placed(grab["state"], grab["last_error"])
+    assert _current(conn, eps[0]) is None
+
+
+def test_a_disc_beside_the_episode_keeps_the_folder_of_the_import(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv", b"x" * 100)
+    _video(job / "extras.iso")
+    _grab(conn, [eps[0]])
+    for _ in range(2):
+        result = _importer(conn).import_job(_job(), str(job))
+        assert result.result is Result.IMPORTED and not result.folder_removable
+
+
+@pytest.mark.parametrize("how", ["evicted", "unwanted", "its episodes unwanted"])
+def test_dropping_what_a_held_download_was_for_drops_it_too(conn, lib, show, how):
+    _, job = lib
+    series, eps = show
+    _video(job / "film.iso")
+    gid = _grab(conn, [eps[0]])
+    _importer(conn).import_job(_job(), str(job))
+    if how == "evicted":
+        dropped = wanted.mark_evicted(conn, "series", series, 1, NOW)
+    elif how == "unwanted":
+        dropped = wanted.unmonitor(conn, "series", series, None, NOW)
+    else:
+        dropped = wanted.set_episodes_wanted(conn, series, [(1, 1)], False)
+    assert dropped == [gid]
+
+
+def test_nothing_is_judged_while_the_library_is_not_mounted(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    _importer(conn).import_job(_job(), str(job))
+    shutil.rmtree(root / "Example Show")
+    (root / "Other Show").rmdir()
+    (root / ".mediaman-root").unlink(missing_ok=True)
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.NOT_READY
+
+
+def test_only_a_finished_grab_with_no_step_open_is_a_look_through_its_folder(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    importer = _importer(conn)
+    assert not importer.is_look_over("trk-1")
+    importer.import_job(_job(), str(job))
+    assert importer.is_look_over("trk-1")

@@ -225,13 +225,19 @@ def _seasons_of(conn: sqlite3.Connection, series_id: int) -> list[int]:
     return [r[0] for r in rows]
 
 
+# A grab holds its items while it is active. One held with none of them is a failed download
+# kept for its video, which goes with what it was for.
+_HOLDS = "(i.active = 1 OR g.state = 'held')"
+_ITEMS = "engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id"
+
+
 def _season_grabs(conn: sqlite3.Connection, series_id: int, seasons: Collection[int]) -> list[int]:
-    """The active grabs for these seasons of the series."""
+    """The active grabs for these seasons of the series, and the held ones."""
     marks = ", ".join("?" for _ in seasons)
     rows = conn.execute(
-        "SELECT DISTINCT i.grab_id FROM engine_grab_items i"
+        f"SELECT DISTINCT i.grab_id FROM {_ITEMS}"
         " JOIN engine_episodes e ON e.id = i.episode_id"
-        f" WHERE i.active = 1 AND e.series_id = ? AND e.season_number IN ({marks})"
+        f" WHERE {_HOLDS} AND e.series_id = ? AND e.season_number IN ({marks})"
         " ORDER BY i.grab_id",
         (series_id, *seasons),
     ).fetchall()
@@ -240,8 +246,8 @@ def _season_grabs(conn: sqlite3.Connection, series_id: int, seasons: Collection[
 
 def _movie_grabs(conn: sqlite3.Connection, movie_id: int) -> list[int]:
     rows = conn.execute(
-        "SELECT DISTINCT grab_id FROM engine_grab_items"
-        " WHERE active = 1 AND movie_id = ? ORDER BY grab_id",
+        f"SELECT DISTINCT i.grab_id FROM {_ITEMS}"
+        f" WHERE {_HOLDS} AND i.movie_id = ? ORDER BY i.grab_id",
         (movie_id,),
     ).fetchall()
     return [r[0] for r in rows]
@@ -498,8 +504,8 @@ def set_episodes_wanted(
         if not wanted_now:
             conn.execute(f"UPDATE engine_episodes SET monitored = 0 WHERE id IN ({marks})", chosen)
             rows = conn.execute(
-                "SELECT DISTINCT i.grab_id FROM engine_grab_items i"
-                f" WHERE i.active = 1 AND i.episode_id IN ({marks})"
+                f"SELECT DISTINCT i.grab_id FROM {_ITEMS}"
+                f" WHERE {_HOLDS} AND i.episode_id IN ({marks})"
                 " AND NOT EXISTS (SELECT 1 FROM engine_grab_items o"
                 " JOIN engine_episodes e ON e.id = o.episode_id"
                 " WHERE o.grab_id = i.grab_id AND e.monitored = 1)"

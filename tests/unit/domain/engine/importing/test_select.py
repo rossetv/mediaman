@@ -472,6 +472,11 @@ def _film(release=FILM):
         # One part is bad: the other is still only a part.
         (["film-cd1.mkv", "film-cd2.mkv"], {"film-cd1.mkv": "bad"}),
         (["film.pt1.mkv", "film.pt2.mkv"], {"film.pt2.mkv": SHORT}),
+        (["film.1of2.avi", "film.2of2.avi"], {}),
+        (["film 2 of 2.avi"], {}),
+        (["film.cd01.avi", "film.cd02.avi"], {}),
+        (["film.part.one.mkv", "film.part.two.mkv"], {}),
+        (["film-a.mkv", "film-b.mkv"], {}),
     ],
 )
 def test_a_part_of_a_split_film_is_never_taken_for_the_whole(files, runtimes):
@@ -555,3 +560,61 @@ def test_what_may_not_be_the_same_video_is_no_copy(other):
     selection = select_files([_file(*main), _file(*other)], grab, read=_reader({}))
     assert Reason.DUPLICATE not in _summary(selection)[1].values()
     assert other[0] in _summary(selection)[1]
+
+
+@pytest.mark.parametrize(
+    ("files", "runtimes"),
+    [
+        # Not halves: one runs far longer than the other.
+        ({"film-a.mkv": 1000, "film-b.mkv": 900}, {"film-b.mkv": 900.0}),
+        ({"Film.2020.720p-PTV.mkv": 1000}, {}),
+    ],
+)
+def test_a_letter_that_marks_no_half_leaves_the_film_whole(files, runtimes):
+    selection = select_files(
+        [_file(name, size) for name, size in files.items()], _film(), read=_reader(runtimes)
+    )
+    assert list(_summary(selection)[0]) == [next(iter(files))]
+
+
+@pytest.mark.parametrize(
+    ("name", "release", "titles"),
+    [
+        ("Friday.Film.Part.4.mkv", "Friday.Film.Part.IV.1984-GRP", ()),
+        ("Film.Part.14.mkv", "Film.Part.XIV-GRP", ()),
+        ("Film.Part.2.mkv", "Film.2.2020-GRP", ("Film", "The Film: Part Two")),
+    ],
+)
+def test_a_part_number_of_the_films_own_name_is_no_split(name, release, titles):
+    grab = GrabMatch(2, "movie", 9, release, "completed", movie_id=9, titles=titles)
+    assert _summary(select_files([_file(name)], grab, read=_reader({})))[0] == {name: 9}
+
+
+def test_a_film_is_matched_with_every_name_it_is_known_by(conn):
+    movie = store.add_movie(conn, tmdb_id=9, title="Example Film", now=NOW)
+    conn.execute(
+        "INSERT INTO engine_title_aliases (kind, title_id, alias, alias_normalised, source)"
+        " VALUES ('movie', ?, 'Example Film Part II', 'examplefilmpartii', 'tmdb')",
+        (movie,),
+    )
+    conn.commit()
+    state.begin_grab(
+        conn, tracking_id="m1", kind="movie", title_id=movie, release_title="Example.Film-GRP",
+        origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    titles = select.find_grab(conn, _job("m1")).titles
+    assert set(titles) == {"Example Film", "Example Film Part II"}
+
+
+@pytest.mark.parametrize("other", ["Example.Film.duplicate1.mkv", "Example.Film.PROPER.mkv"])
+def test_a_file_of_the_same_name_and_another_size_is_no_copy(other):
+    selection = select_files(
+        [_file("Example.Film.mkv", 1000), _file(other, 400)], _film(), read=_reader({})
+    )
+    assert _summary(selection)[1] == {other: Reason.NOT_MAIN}
+
+
+def test_two_halves_of_no_known_runtime_are_told_by_their_size():
+    files = [_file("film-a.mkv", 1000), _file("film-b.mkv", 900)]
+    selection = select_files(files, _film(), read=lambda _path: None)
+    assert selection.chosen == () and Reason.PART in _summary(selection)[1].values()

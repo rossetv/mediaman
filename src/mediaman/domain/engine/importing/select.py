@@ -27,6 +27,7 @@ from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.importing.sample import (
+    NotAVideo,
     RuntimeReader,
     SampleResult,
     detect_sample,
@@ -64,14 +65,24 @@ _ARCHIVE = re.compile(r"\.(?:rar|r\d{2}|zip|7z|\d{3})$", re.IGNORECASE)
 # "sample" or "samples", or a file named "sample", or ending in "-sample" or ".sample".
 _SAMPLE_FOLDER = re.compile(r"(?:^|/)samples?/", re.IGNORECASE)
 _SAMPLE_FILE = re.compile(r"^(?:.*[-.])?sample\.[^.]+$", re.IGNORECASE)
-# One part of a film or episode split over several files: cd1, disc 2, part 1, pt2.
+# One part of a film or episode split over several files: cd1, disc 02, part one, pt.II.
 # "PT.5.1" is a language and its channels, not a part.
-_PART = re.compile(r"(?<![a-z0-9])(cd|disc|disk|part|pt)[ ._-]?([1-9])(?![a-z0-9]|\.[01](?![0-9]))")
-# A part number as a release's name gives a film's title: Part 2, Part Two, Part II.
-_TITLE_PART = re.compile(
-    r"(?<![a-z0-9])(?:part|pt)[ ._-]?([1-9]|one|two|three|iii|ii|i)(?![a-z0-9])", re.IGNORECASE
+_PART = re.compile(
+    r"(?<![a-z0-9])(cd|disc|disk|part|pt)(?:[ ._-]?(\d{1,2})|[ ._-]([a-z]+))"
+    r"(?![a-z0-9]|\.[01](?![0-9]))"
 )
-_NUMBERS = {"one": "1", "two": "2", "three": "3", "i": "1", "ii": "2", "iii": "3"}
+# 1of2, 2 of 3.
+_OF = re.compile(r"(?<![a-z0-9])(\d{1,2})[ ._-]?of[ ._-]?(\d{1,2})(?![a-z0-9])")
+# A bare a or b at the end of a name: film-a, film-b.
+_LETTERED = re.compile(r"^(.*(?:[ ._()\[\]-]|\d))([ab])$")
+_NUMBER_WORDS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+_ROMAN = (
+    "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
+    "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx",
+)  # fmt: skip
+# A disc's image, or the files of a disc: a video mediaman cannot place.
+_DISC_IMAGES = frozenset({".img", ".iso", ".vob"})
+_DISC_FOLDERS = frozenset({"bdmv", "video_ts"})
 # What NZBGet adds to the name of a second file of one name.
 _COPY = re.compile(r"[ ._-]duplicate\d+$")
 # A later posting of the same file says so in its name.
@@ -112,6 +123,8 @@ class GrabMatch:
     episodes: tuple[Episode, ...] = ()
     movie_id: int | None = None
     series_type: str = "standard"
+    #: Every name a movie is known by.
+    titles: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -139,6 +152,8 @@ class Reason(StrEnum):
     PART = "part"
     #: One more copy of what is imported: it goes with the folder.
     DUPLICATE = "duplicate"
+    #: A disc's image or files: a video mediaman cannot place.
+    DISC = "disc"
 
 
 @dataclass(frozen=True)
@@ -190,6 +205,14 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             row["release_title"],
             row["state"],
             movie_id=None if item is None else int(item["movie_id"]),
+            titles=tuple(
+                r[0]
+                for r in conn.execute(
+                    "SELECT title FROM engine_movies WHERE id = ? UNION SELECT alias FROM"
+                    " engine_title_aliases WHERE kind = 'movie' AND title_id = ?",
+                    (row["title_id"], row["title_id"]),
+                )
+            ),
         )
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
@@ -233,15 +256,35 @@ def _hidden(name: str) -> bool:
 def video_files(root: Path) -> list[VideoFile]:
     """The video files of the job at *root*, a folder or a single file, by relative path.
 
-    Symlinks are never followed and hidden files and folders are left out. An empty list
-    means the job holds no video; a path that cannot be read raises instead (OSError, or
-    UnsafeJobPath for a *root* that is a symlink), since that is a fault of ours, not the
-    release's. Raises JobTooLarge past MAX_ENTRIES entries or MAX_DEPTH folders down, so a
-    cut-short list is never taken for the whole job.
+    Symlinks are never followed, and hidden files and folders are left out, as are a disc's
+    (disc_files). An empty list means the job holds no video file; a path that cannot be read
+    raises instead (OSError, or UnsafeJobPath for a *root* that is a symlink), since that is a
+    fault of ours, not the release's. Raises JobTooLarge past MAX_ENTRIES entries or MAX_DEPTH
+    folders down, so a cut-short list is never taken for the whole job.
     """
+    return [f for f in _files(root) if not _on_disc(f.relative)]
+
+
+def disc_files(root: Path) -> list[VideoFile]:
+    """The disc images of the job at *root*, and what its VIDEO_TS and BDMV folders hold.
+    Raises as video_files does."""
+    return [f for f in _files(root) if _on_disc(f.relative)]
+
+
+def _on_disc(relative: str) -> bool:
+    *folders, name = relative.lower().split("/")
+    return os.path.splitext(name)[1] in _DISC_IMAGES or not _DISC_FOLDERS.isdisjoint(folders)
+
+
+def _files(root: Path) -> list[VideoFile]:
+    """The videos and disc files of the job at *root*, by relative path."""
+
+    def wanted(relative: str) -> bool:
+        return os.path.splitext(relative)[1].lower() in VIDEO_EXTENSIONS or _on_disc(relative)
+
     info = os.lstat(root)
     if stat.S_ISREG(info.st_mode):
-        if root.suffix.lower() in VIDEO_EXTENSIONS and not _hidden(root.name):
+        if wanted(root.name) and not _hidden(root.name):
             return [VideoFile(root, root.name, info.st_size)]
         return []
     if not stat.S_ISDIR(info.st_mode):
@@ -263,11 +306,11 @@ def video_files(root: Path) -> list[VideoFile]:
                     if depth >= MAX_DEPTH:
                         raise JobTooLarge(f"folders more than {MAX_DEPTH} deep in {root}")
                     folders.append((path, depth + 1))
-                elif (
-                    entry.is_file(follow_symlinks=False) and path.suffix.lower() in VIDEO_EXTENSIONS
-                ):
-                    size = entry.stat(follow_symlinks=False).st_size
-                    found.append(VideoFile(path, path.relative_to(root).as_posix(), size))
+                elif entry.is_file(follow_symlinks=False):
+                    relative = path.relative_to(root).as_posix()
+                    if wanted(relative):
+                        size = entry.stat(follow_symlinks=False).st_size
+                        found.append(VideoFile(path, relative, size))
     return sorted(found, key=lambda f: f.relative)
 
 
@@ -300,35 +343,94 @@ def same_name(file: VideoFile) -> str:
     return _REPOSTED.sub("", copy_name(file))
 
 
+def _number(word: str) -> str | None:
+    """The number *word* writes in figures, words or roman numerals; None for any other."""
+    if word.isdigit():
+        return str(int(word)) if int(word) else None
+    for names in (_NUMBER_WORDS, _ROMAN):
+        if word in names:
+            return str(names.index(word) + 1)
+    return None
+
+
+def _markers(name: str) -> list[tuple[str, str]]:
+    """What in the lower-case *name* numbers a part, as (the marker, its number)."""
+    found = [
+        (kind, number)
+        for kind, digits, word in _PART.findall(name)
+        if (number := _number(digits or word))
+    ]
+    return found + [
+        ("of", str(int(n))) for n, of in _OF.findall(name) if 0 < int(n) <= int(of) and int(of) > 1
+    ]
+
+
 def part_numbers(file: VideoFile) -> tuple[str, ...]:
-    return tuple(number for _kind, number in _PART.findall(copy_name(file)))
+    return tuple(number for _kind, number in _markers(copy_name(file)))
+
+
+def _unnumbered(name: str) -> str:
+    """*name* without its part numbers: what the parts of one video share."""
+    name = _PART.sub(lambda m: m[1] if _number(m[2] or m[3]) else m[0], name)
+    return _OF.sub(r"of\2", name)
 
 
 def _is_split(file: VideoFile, files: Sequence[VideoFile]) -> bool:
     """Another file of the job has this one's name with another part number."""
     numbers = part_numbers(file)
-    key = _PART.sub(r"\1", copy_name(file))
+    key = _unnumbered(copy_name(file))
     return bool(numbers) and any(
-        _PART.sub(r"\1", copy_name(other)) == key and part_numbers(other) != numbers
-        for other in files
+        _unnumbered(copy_name(other)) == key and part_numbers(other) != numbers for other in files
     )
 
 
-def _names_a_part(file: VideoFile, release_title: str) -> bool:
-    """Whether a film's file says it is one part of it. A part number the release's name
-    carries too is the film's title; a disc's number never is."""
-    titled = {_NUMBERS.get(n.lower(), n) for n in _TITLE_PART.findall(release_title)}
+def _is_lettered_half(file: VideoFile, files: Sequence[VideoFile], read: RuntimeReader) -> bool:
+    """Another file of the job differs from this one only in a last a or b, and runs about as
+    long: they are its two halves."""
+    found = _LETTERED.match(copy_name(file))
+    if found is None:
+        return False
+    other_half = found[1] + ("b" if found[2] == "a" else "a")
     return any(
-        kind not in ("part", "pt") or number not in titled
-        for kind, number in _PART.findall(copy_name(file))
+        copy_name(other) == other_half and _about_as_long(file, other, read) for other in files
     )
+
+
+def _about_as_long(one: VideoFile, other: VideoFile, read: RuntimeReader) -> bool:
+    """Whether two videos run about as long as each other, told by size where a runtime cannot
+    be read."""
+    lengths: list[float] = []
+    for file in (one, other):
+        try:
+            length = read(file.path)
+        except NotAVideo:
+            length = None
+        if length is None:
+            lengths = [one.size, other.size]
+            break
+        lengths.append(length)
+    return min(lengths) >= 0.75 * max(lengths)
+
+
+def _names_a_part(file: VideoFile, names: Sequence[str]) -> bool:
+    """Whether a film's file says it is one part of it. A part number that the release's name or
+    one of the film's titles carries too is the film's; a disc's number never is."""
+    discs = ("cd", "disc", "disk")
+    titled = {n for text in names for kind, n in _markers(text.lower()) if kind not in discs}
+    return any(kind in discs or n not in titled for kind, n in _markers(copy_name(file)))
+
+
+def same_size(one: int, other: int) -> bool:
+    """Whether two sizes are the same, or within a twentieth of each other."""
+    return min(one, other) * 20 >= max(one, other) * 19
 
 
 def _copies(
     main: VideoFile, files: Sequence[VideoFile], unread: dict[Path, Reason]
 ) -> tuple[VideoFile, list[VideoFile]]:
-    """Of *main* and the readable files of *files* that hold it again, under its name, the one
-    to import and the rest. Another name may be another cut."""
+    """Of *main* and the readable files of *files* that hold it again, under its name and at
+    about its size, the one to import and the rest. Another name may be another cut, and
+    another size another video."""
     found = [main] + [
         f
         for f in files
@@ -336,6 +438,7 @@ def _copies(
         and f.path not in unread
         and part_numbers(f) == part_numbers(main)
         and same_name(f) == same_name(main)
+        and same_size(f.size, main.size)
     ]
     best = max(found, key=lambda f: (parse_release(f.path.name, "tv").revision, f.size))
     return best, [f for f in found if f != best]
@@ -498,8 +601,8 @@ def select_files(
     *runtime_min* is how long one episode, or the movie, runs; None or 0 when not known, and
     then no file is taken for a sample by its runtime, and one that could not be opened is
     chosen like any other but named in ``unchecked``. Samples are told by name or runtime,
-    and extras by name. A file that holds what another does, under its name, is a copy: the
-    best of them stands for all. One part of a split film or episode is
+    and extras by name. A file that holds what another does, under its name and at about its
+    size, is a copy: the best of them stands for all. One part of a split film or episode is
     never taken. Then:
 
     - a movie takes its largest file, whatever its name;
@@ -575,7 +678,8 @@ def select_files(
         c
         for c in chosen
         if _is_split(c.file, files)
-        or (grab.kind == "movie" and _names_a_part(c.file, grab.release_title))
+        or _is_lettered_half(c.file, files, read)
+        or (grab.kind == "movie" and _names_a_part(c.file, (grab.release_title, *grab.titles)))
     ]
     flagged += [Left(c.file, Reason.PART) for c in parts]
     chosen = tuple(c for c in chosen if c not in parts)
