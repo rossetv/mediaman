@@ -37,7 +37,7 @@ def _when(days: int) -> str:
 
 
 def _sent_key(to: str, indexer_id: int, expires_on: str) -> str:
-    return f"{EXPIRY_SENT_PREFIX}{indexer_id}:{expires_on}:{to}"
+    return f"{EXPIRY_SENT_PREFIX}{indexer_id}:{expires_on}:{to.lower()}"
 
 
 def _had(conn: sqlite3.Connection, to: str, indexer_id: int, expires_on: str, mark: int) -> bool:
