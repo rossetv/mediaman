@@ -9,6 +9,7 @@ import json
 import sqlite3
 from typing import Literal, TypedDict
 
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.mail.provider import REQUIRED_SETTINGS, chosen_provider
 from mediaman.domain.setup import guard
 
@@ -18,6 +19,8 @@ STEPS = ("account", "plex", "libraries", "apps", "email", "address")
 SKIPPABLE = ("apps", "email", "address")
 
 StepState = Literal["done", "skipped", "todo"]
+#: What downloading cannot do without.
+Gap = Literal["indexer", "client", "tmdb"]
 
 
 class StepProgress(TypedDict):
@@ -29,6 +32,7 @@ class Progress(TypedDict):
     steps: list[StepProgress]
     next: str | None
     finished: bool
+    missing: list[Gap]
 
 
 def _saved(conn: sqlite3.Connection) -> dict[str, str]:
@@ -49,6 +53,20 @@ def _download_client(conn: sqlite3.Connection) -> bool:
         conn.execute("SELECT 1 FROM engine_download_clients WHERE enabled = 1").fetchone()
         is not None
     )
+
+
+def download_gaps(conn: sqlite3.Connection) -> list[Gap]:
+    """What is not set up that downloading needs; nothing while downloads are switched off."""
+    if engine_mode() == "off":
+        return []
+    gaps: list[Gap] = []
+    if conn.execute("SELECT 1 FROM engine_indexers WHERE enabled = 1").fetchone() is None:
+        gaps.append("indexer")
+    if not _download_client(conn):
+        gaps.append("client")
+    if "tmdb_read_token" not in _saved(conn):
+        gaps.append("tmdb")
+    return gaps
 
 
 def _done(conn: sqlite3.Connection, step: str, saved: dict[str, str], has_users: bool) -> bool:
@@ -90,4 +108,5 @@ def read_progress(conn: sqlite3.Connection) -> Progress:
         "steps": steps,
         "next": next((s["name"] for s in steps if s["state"] == "todo"), None),
         "finished": _json(saved.get("setup_finished")) is True,
+        "missing": download_gaps(conn),
     }

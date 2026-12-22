@@ -16,7 +16,7 @@ from mediaman.domain.engine.api import (
     TitleKey,
     TitleStatus,
 )
-from mediaman.domain.engine.config_store import set_library_settings
+from mediaman.domain.engine.config_store import add_client, add_indexer, set_library_settings
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library.store import add_root_folder
 from mediaman.domain.media_actions import requests as svc
@@ -44,6 +44,14 @@ def _fresh(monkeypatch):
 
 @pytest.fixture
 def users(conn):
+    # Downloads set up, so requests are answered as on a working install.
+    add_indexer(conn, _KEY, name="A", base_url="http://indexer.test", api_key="k", now="now")
+    add_client(conn, _KEY, kind="nzbget", name="N", url="http://nzbget.test", password="p")
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('tmdb_read_token', 't', 0, 'now')"
+    )
+    conn.commit()
     create_user(conn, "boss", "password1234", enforce_policy=False)
     create_user(conn, "guest", "password1234", role="viewer", enforce_policy=False)
 
@@ -132,6 +140,32 @@ def test_what_the_engine_said_when_it_cannot_answer_is_told_to_admins_alone(
     result = _add(conn, user=user)
     assert result.status == 503
     assert result.message.startswith(said)
+
+
+def test_with_no_indexer_a_viewer_is_told_an_admin_has_to_finish_setting_up(conn, users, fake):
+    conn.execute("DELETE FROM engine_indexers")
+    conn.commit()
+    viewer = _add(conn, user="guest")
+    admin = _show(conn)
+    assert viewer.ok and "until an admin has finished setting up" in viewer.message
+    assert admin.message == "Asked for Salt Road"
+
+
+def test_with_no_tmdb_key_a_viewer_is_not_told_downloads_are_unavailable(
+    conn, users, fake, monkeypatch
+):
+    conn.execute("DELETE FROM settings WHERE key = 'tmdb_read_token'")
+    conn.commit()
+
+    def refuse(*_a, **_k):
+        raise EngineUnavailable("no TMDB key is set, so a title cannot be looked up")
+
+    monkeypatch.setattr(fake, "add_title", refuse)
+    result = _add(conn, user="guest")
+    assert (
+        result.message
+        == "An admin has to finish setting up downloads before this can be asked for."
+    )
 
 
 def test_a_film_the_engine_already_wants_is_already_there(conn, users, fake):

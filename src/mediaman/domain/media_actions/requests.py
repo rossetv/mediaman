@@ -37,6 +37,7 @@ from mediaman.domain.media_actions.seasons import (
     add_to_engine_show,
     no_season,
 )
+from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc
@@ -116,8 +117,17 @@ class Result:
     error: str | None = None
 
 
-def _added(title: str) -> AddResult:
-    return AddResult("added", f"Asked for {title}", ok=True)
+def unsearchable_note(conn: sqlite3.Connection, role: str | None) -> str:
+    """What to add to a request accepted from anyone but an admin while nothing can search for
+    it, else nothing."""
+    if role == "admin" or not {"indexer", "client"} & set(download_gaps(conn)):
+        return ""
+    return ". It can’t be searched for until an admin has finished setting up downloads."
+
+
+def _added(conn: sqlite3.Connection, title: str, actor: str) -> AddResult:
+    note = unsearchable_note(conn, get_user_role(conn, actor))
+    return AddResult("added", f"Asked for {title}{note}", ok=True)
 
 
 def _no(outcome: Outcome, reason: str, message: str, status: int, **extra: object) -> AddResult:
@@ -244,17 +254,20 @@ def _from_seasons(
     return AddResult(outcome, answer.message, ok=True, extra=answer.extra)
 
 
-def engine_refusal(role: str | None, exc: EngineUnavailable) -> str:
+def engine_refusal(conn: sqlite3.Connection, role: str | None, exc: EngineUnavailable) -> str:
     """What a person is told while the engine cannot be asked: that it is starting or that
-    downloads are switched off; anything else it said, to an admin only."""
+    downloads are switched off, or that setup is unfinished; anything else it said, to an admin
+    only."""
     said = str(exc)
     if said in (current.STARTING, current.DOWNLOADS_OFF) or role == "admin":
         return said
+    if "tmdb" in download_gaps(conn):
+        return "An admin has to finish setting up downloads before this can be asked for."
     return "Downloads aren’t answering right now."
 
 
-def _engine_unavailable(role: str, exc: EngineUnavailable) -> AddResult:
-    return _no("refused", "unanswered", engine_refusal(role, exc), 503)
+def _engine_unavailable(conn: sqlite3.Connection, role: str, exc: EngineUnavailable) -> AddResult:
+    return _no("refused", "unanswered", engine_refusal(conn, role, exc), 503)
 
 
 def add_show_to_engine(
@@ -328,7 +341,7 @@ def _ask_engine(
             conn, engine, secret_key, title, tmdb_id, picks, notify_email, actor, via, mark
         )
     except EngineUnavailable as exc:
-        return _engine_unavailable(role, exc)
+        return _engine_unavailable(conn, role, exc)
     except UnknownTitle:
         return _no("refused", "not_found", "The download service doesn’t know this title.", 404)
 
@@ -351,7 +364,7 @@ def _engine_movie(
         # Pressing Download on a film left unwanted wants it again.
         engine.set_wanted(key, True)
     _record_engine_add(conn, title, "movie", tmdb_id, None, notify_email, actor, via, mark)
-    return _added(title)
+    return _added(conn, title, actor)
 
 
 def _engine_show(
@@ -393,7 +406,7 @@ def _engine_show(
         return _already_there(conn, title, mark)
     tvdb_id = added.title.tvdb_id
     _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
-    return _added(title)
+    return _added(conn, title, actor)
 
 
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
@@ -563,7 +576,7 @@ def _engine_redownload(
                 conn, engine, secret_key, title, tvdb_id, season_number, username, via
             )
     except EngineUnavailable as exc:
-        return Result(False, engine_refusal(role, exc), 503, "engine_unavailable")
+        return Result(False, engine_refusal(conn, role, exc), 503, "engine_unavailable")
     except UnknownTitle:
         text = f"The download service doesn’t know '{title}'."
         return Result(False, text, 404, "not_found")
@@ -688,7 +701,7 @@ def redownload(
     try:
         engine = current.engine()
     except EngineUnavailable as exc:
-        return Result(False, engine_refusal(role, exc), 503, "engine_unavailable")
+        return Result(False, engine_refusal(conn, role, exc), 503, "engine_unavailable")
     return _engine_redownload(
         conn,
         engine,

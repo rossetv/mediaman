@@ -1,6 +1,6 @@
-"""What stands in the engine's way, in plain words for an admin: root folders it could not
-clear an old file from, an NZBGet that forgets finished downloads, and grabs held for a fault
-of ours."""
+"""What stands in the engine's way, in plain words for an admin: setup that downloading cannot
+do without, root folders it could not clear an old file from, an NZBGet that forgets finished
+downloads, and grabs held for a fault of ours."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from mediaman.domain.engine.clients.base import DownloadClient, DownloadClientEr
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.failures import held_problems
 from mediaman.domain.engine.library.store import list_root_folders
+from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.crypto import CryptoInputError
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.storage.deletion import path_within_delete_roots
@@ -29,6 +30,15 @@ logger = logging.getLogger(__name__)
 
 #: How long a health check waits on the download client before calling it not answering.
 PROBE_SECONDS = 2.0
+
+_GAP_PROBLEMS = {
+    "indexer": "No indexer is set up, so nothing can be found to download. Add one in Settings,"
+    " under Indexers.",
+    "client": "No download client is set up, so nothing can be downloaded. Add NZBGet in"
+    " Settings, under Download clients.",
+    "tmdb": "No TMDB key is saved, so no new film or show can be added. Save a TMDB API Read"
+    " Token in Settings, under Integrations.",
+}
 
 
 class _Flight:
@@ -91,6 +101,7 @@ def engine_problems(
     may delete from (``MEDIAMAN_DELETE_ROOTS``). With *client_down* the caller already names
     a download client that does not answer, so its settings are not read."""
     return [
+        *(_GAP_PROBLEMS[gap] for gap in download_gaps(conn)),
         *_roots_outside(conn, delete_roots),
         *([] if client_down else _history_dropped(conn, secret_key)),
         *held_problems(conn),

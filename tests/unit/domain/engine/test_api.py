@@ -932,8 +932,9 @@ def test_with_no_indexer_answering_the_engine_cannot_tell_and_says_so(world):
         engine.search_releases(FILM)
     with pytest.raises(EngineUnavailable):
         engine.grab(_film())
-    [problem] = engine.health().problems
     before, after = INDEXER_DOWN.format(name="Indexer A", why="\0").split("\0")
+    # The live engine also names what setup still lacks.
+    [problem] = [p for p in engine.health().problems if p.startswith(before)]
     assert problem.startswith(before) and problem.endswith(after)
     assert "No indexer answered" in problem
 

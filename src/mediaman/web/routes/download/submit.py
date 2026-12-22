@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_optional_user_from_token
+from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.notifications import (
     has_unsent_notification,
@@ -32,7 +33,11 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
-from mediaman.domain.media_actions.requests import add_show_to_engine, engine_refusal
+from mediaman.domain.media_actions.requests import (
+    add_show_to_engine,
+    engine_refusal,
+    unsearchable_note,
+)
 from mediaman.platform.crypto import generate_poll_token, validate_download_token
 from mediaman.platform.crypto.tokens import DownloadTokenPayload
 from mediaman.platform.db import get_db
@@ -148,7 +153,11 @@ def _record_and_respond(
     return JSONResponse(
         {
             "ok": True,
-            "message": f"Added {what} — download starting shortly",
+            "message": f"Added {what}"
+            + (
+                unsearchable_note(conn, get_user_role(conn, username or ""))
+                or " — download starting shortly"
+            ),
             "service": service,
             "tmdb_id": tmdb_id,
             "poll_token": poll_token,
@@ -533,7 +542,7 @@ def download_submit(request: Request, token: str) -> JSONResponse:
         return answer
     except EngineUnavailable as exc:
         _unmark_token_used(token)
-        return respond_failure(engine_refusal(None, exc), status=503)
+        return respond_failure(engine_refusal(conn, None, exc), status=503)
     except UnknownTitle:
         _unmark_token_used(token)
         return respond_failure("The download service doesn’t know this title.", status=404)
