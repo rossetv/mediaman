@@ -1,0 +1,467 @@
+/* How a title and each of its seasons stand, in words, for its page, a card's preview and the
+ * TV. *d* is the title's answer, *now* its `now`. What is on its way is said by
+ * js/downloads/say.js. On MM.title.words:
+ *
+ *   stand(d, now, admin)     the one button: {mode, text, icon, pct, live, seasons, href}
+ *                              mode     play, get, way, stuck, off (not to be pressed yet), none
+ *                              icon     a symbol of _icons.html, or null
+ *                              seasons  what a get asks for: their numbers, null for all of it
+ *                              href     where play goes
+ *   line(d, now, admin, size)
+ *                            the line under it: {text, bad, link} or null. link is
+ *                            {act, text, seasons}, act: get, downloads, settings, mail, refresh
+ *   season(s, admin, now)    one of now.seasons: {mark, pct, text, bad, press}
+ *                              mark     here, part, dl, wait, room, look, lost, bad, off
+ *                              press    {act, text} or null, act: get, keep, downloads
+ *   run(list, now)           alike seasons folded into one row: {mark, text}
+ *   episode(m, s, now)       what is said of an episode of season *s* that is not here
+ *   told(x, admin, outage)   why now.item or a season's part has nothing yet, and when it looks
+ *   room(size)               what it takes and what is free, of an admin's {low, high, free}
+ *
+ * The page marks *now* `lost` when mediaman has not answered for a minute, and `stalled` when
+ * the downloader is still starting after it stopped asking.
+ *
+ * The TV app loads it too: ES5 and no DOM.
+ */
+(function () {
+  'use strict';
+
+  window.MM = window.MM || {};
+  var T = window.MM.title = window.MM.title || {};
+  var W = T.words = {};
+
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var ICONS = { almost_ready: 'i-check', queued: 'i-clock', paused: 'i-clock', coming: 'i-clock', waiting_for_space: 'i-hard-drive',
+    needs_attention: 'i-circle-exclamation', searching: 'i-magnifying-glass', stuck: 'i-magnifying-glass', given_up: 'i-magnifying-glass' };
+  var SEARCHED = { searching: true, stuck: true, given_up: true };
+  var HELD = { downloading: true, almost_ready: true, queued: true, waiting_for_space: true };
+  // Which of several seasons on their way speaks for the show.
+  var ORDER = ['almost_ready', 'downloading', 'waiting_for_space', 'paused', 'queued', 'searching', 'stuck', 'given_up', 'coming', 'needs_attention'];
+  var NONE_FIT = {
+    rules: ['It doesn’t fit its quality rules.', 'None fits its quality rules.'],
+    refused: ['It failed before.', 'All of them failed before.'],
+    room: ['There’s no room for it.', 'There’s no room for any of them.']
+  };
+  var MAILED = 'You’ll get an email when it’s ready.';
+
+  function D() { return window.MM.downloads; }
+  function known(n) { return typeof n === 'number' && isFinite(n); }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+  function stopped(text) { return /[.!?]$/.test(text) ? text : text + '.'; }
+
+  /* "14 March", or "14 Mar" where *short*; with its year when that is another one. */
+  function day(iso, short) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+    if (!m) return '';
+    var month = MONTHS[Number(m[2]) - 1];
+    var year = Number(m[1]) === new Date(Date.now()).getFullYear() ? '' : ' ' + m[1];
+    return Number(m[3]) + (short ? '\u00a0' + month.slice(0, 3) : ' ' + month) + year;
+  }
+
+  function ago(iso) {
+    var minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+    if (!(minutes >= 1)) return 'just now';
+    if (minutes < 60) return minutes + ' min ago';
+    if (minutes < 1440) return Math.floor(minutes / 60) + ' h ago';
+    return plural(Math.floor(minutes / 1440), 'day') + ' ago';
+  }
+
+  function nameOf(d, number) {
+    var all = (d.seasons || []).concat(d.more_seasons || []);
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].number === number && all[i].name) return all[i].name;
+    }
+    return number === 0 ? 'Specials' : 'Season ' + number;
+  }
+
+  /* *x*, now.item or a season's part, as say.js takes it. A part has no group: it is on its
+   * way until its first search has ended. Where it is stuck, only an admin's is to be mended. */
+  function asItem(x, now, admin) {
+    var it = {};
+    for (var key in x) it[key] = x[key];
+    if (isStuck(it)) it.group = admin ? 'needs' : 'way';
+    else if (!it.group) it.group = it.told ? 'looking' : 'way';
+    it.setup = now.setup;
+    it.can = admin ? ['look'] : [];
+    return it;
+  }
+
+  function isStuck(x) { return x.state === 'needs_attention' || (x.state === 'paused' && !!x.stuck); }
+
+  function isLooking(x) { return !!x.looking || x.told === 'another' || (x.state === 'searching' && !x.told); }
+
+  function pill(x, now, admin) { return D().pill(asItem(x, now, admin), now.outage, { percent: true }); }
+
+  /* What holds up a stuck *x*, as an admin is told it. */
+  function whyStuck(x) {
+    var it = asItem(x, {}, true);
+    it.group = 'needs';
+    return stopped(D().why(it));
+  }
+
+  function leading(seasons) {
+    var best = null;
+    for (var i = 0; i < seasons.length; i++) {
+      var p = seasons[i].part;
+      if (p && (!best || ORDER.indexOf(p.state) < ORDER.indexOf(best.part.state))) best = seasons[i];
+    }
+    return best;
+  }
+
+  /* ── The button ── */
+
+  function button(mode, text, icon, more) {
+    var b = { mode: mode, text: text, icon: icon || null, pct: null, live: false, seasons: null, href: null };
+    for (var key in more) b[key] = more[key];
+    return b;
+  }
+
+  function onItsWay(x, now, admin) {
+    var p = pill(x, now, admin);
+    if (p.state === 'ready') return button('play', 'Play', 'i-play', { href: p.play });
+    var icon = now.setup && SEARCHED[x.state] ? 'i-clock' : ICONS[x.state];
+    return button(isStuck(x) ? 'stuck' : 'way', p.text, icon, { pct: p.pct, live: p.live });
+  }
+
+  /* What the button would ask for: {text, seasons}, {wait} for what is only to be waited
+   * for, or null. */
+  function toGet(d, now) {
+    if (d.kind === 'movie') {
+      return d.in_library ? null : { text: now.evicted ? 'Get it back' : 'Get this film', seasons: null };
+    }
+    var can = [];
+    var out = [];
+    var soon = null;
+    for (var i = 0; i < now.seasons.length; i++) {
+      var s = now.seasons[i];
+      if (s.number && s.askable) {
+        can.push(s.number);
+        if (s.status !== 'not_out') out.push(s.number);
+      } else if (s.status === 'not_out' && s.asked && !soon) {
+        soon = s;
+      }
+    }
+    if (!can.length) return soon ? { wait: soon.airs ? 'Out ' + day(soon.airs, true) : 'Not out yet' } : null;
+    var one = can.length === 1 ? can[0] : out.length > 5 ? out[0] : null;
+    if (one !== null) return { text: 'Get ' + nameOf(d, one), seasons: [one] };
+    // A show not followed yet is asked for whole, so that later seasons come too.
+    return { text: 'Get the whole show', seasons: now.tracked ? can : null };
+  }
+
+  W.stand = function (d, now, admin) {
+    if (d.play && d.in_library) return button('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
+    if (now.item) return onItsWay(now.item, now, admin);
+    var lead = leading(now.seasons);
+    if (lead) return onItsWay(lead.part, now, admin);
+    var get = toGet(d, now);
+    var ask = d.download || d.seasons_request;
+    if (!get || now.outage === 'off' || !ask) return button('none', '', null);
+    if (get.wait) return button('way', get.wait, 'i-clock');
+    var starting = now.outage === 'starting' || (!!d.download && d.download.answered === false);
+    if (starting && !now.stalled) return button('off', 'Checking…', null, { live: true });
+    var off = starting || now.outage === 'engine' || now.outage === 'unavailable';
+    return button(off ? 'off' : 'get', get.text, 'i-download', { seasons: get.seasons });
+  };
+
+  /* ── The line under it ── */
+
+  function say(text, more) {
+    var l = { text: text, bad: false, link: null };
+    for (var key in more) l[key] = more[key];
+    return l;
+  }
+
+  /* *text* and then what is said of email, either of which may be nothing. */
+  function withMail(text, mail) {
+    if (!mail) return text ? say(text) : null;
+    return say(text && mail.text ? text + ' ' + mail.text : text || mail.text, { link: mail.link });
+  }
+
+  /* What is said of email: before asking, what will happen; after, only what will. */
+  function mailOf(now, asked, mine) {
+    if (asked && !mine) return null;
+    if (asked && now.mailed) return say(MAILED);
+    if (now.mail === 'on') return asked ? null : say(MAILED);
+    if (now.mail === 'off') return say('Ready emails are off for you.', { link: { act: 'mail', text: 'Turn them on' } });
+    if (now.mail === 'none') return say('', { link: { act: 'mail', text: 'Add your email to hear when it’s ready.' } });
+    return null;
+  }
+
+  W.told = function (x, admin, outage) {
+    var it = asItem(x, {}, admin);
+    var seen = admin && x.seen;
+    var text;
+    var next = '';
+    delete it.next_look;
+    var bare = D().facts(it, outage);
+    if (x.next_look && x.told !== 'unavailable' && x.told !== 'daily_limit' && outage !== 'client' && outage !== 'paused') {
+      it.next_look = x.next_look;
+      next = D().facts(it, outage).slice(bare.length).trim();
+    }
+    if (seen && seen.n && (x.told === 'none_found' || x.told === 'none_taken' || x.told === 'no_space')) {
+      var why = NONE_FIT[seen.why];
+      var copies = plural(seen.n, 'copy', 'copies') + ' seen';
+      text = why ? copies + '. ' + why[seen.n === 1 ? 0 : 1] : copies + ', none good enough.';
+    } else {
+      text = bare;
+    }
+    var looked = admin && x.last_look ? 'Looked ' + ago(x.last_look) + '.' : '';
+    return [looked, text, next].filter(Boolean).join(' ');
+  };
+
+  W.room = function (size) {
+    if (!size) return '';
+    var free = known(size.free) ? D().gb(size.free) + ' is free' : '';
+    if (!known(size.low) || !known(size.high)) return free ? free + '.' : '';
+    var usual = 'Usually ' + (size.low < size.high ? D().gb(size.low).replace(' GB', '') + ' to ' : '') + D().gb(size.high);
+    if (!free) return usual + '.';
+    if (size.high > size.free) return usual + ', and ' + free + '. It may have to wait for room.';
+    return usual + '. ' + free + '.';
+  };
+
+  function copyLine(copy, now, admin) {
+    var name = copy.copy === 'better' ? 'A better copy' : 'Another copy';
+    if (isStuck(copy)) return say(name + ' is stuck. ' + (admin ? whyStuck(copy) : 'An admin has to sort this one out.'), { bad: admin });
+    if (SEARCHED[copy.state]) return say('Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) + '.');
+    return say(name + ': ' + pill(copy, now, admin).text + '.');
+  }
+
+  function filmLine(d, now, admin, playing, size) {
+    var item = now.item;
+    if (playing) return now.copy ? copyLine(now.copy, now, admin) : null;
+    if (!item) {
+      var gone = now.evicted;
+      if (gone) {
+        var minutes = gone.kept_place ? Math.max(1, Math.round(gone.kept_place / 60)) : 0;
+        return say(gone.said + (minutes ? ' Your place is kept, ' + minutes + '\u00a0min\u00a0in.' : ''));
+      }
+      if (admin && size) return W.room(size) ? say(W.room(size)) : null;
+      return withMail('', mailOf(now, false));
+    }
+    if (isStuck(item)) {
+      return admin ? say(whyStuck(item), { bad: true, link: { act: 'downloads', text: 'See it in Downloads' } })
+        : say('An admin has to sort this one out.');
+    }
+    var mail = mailOf(now, true, item.mine);
+    if (item.state === 'waiting_for_space') return say('It carries on by itself as soon as there is room.');
+    if (item.state === 'downloading') {
+      var got = item.size || {};
+      return withMail(known(got.done) && known(got.total) ? D().gb(got.done).replace(' GB', '') + ' of ' + D().gb(got.total) + '.' : '', mail);
+    }
+    if (item.state === 'coming') return withMail('It’s looked for by itself once it’s out.', mail);
+    if (SEARCHED[item.state] && !isLooking(item)) return say(W.told(item, admin, now.outage));
+    return withMail('', mail);
+  }
+
+  function showLine(d, now, admin, playing) {
+    var seasons = now.seasons;
+    if (!seasons.length) return playing ? null : say('No seasons are listed yet. You can ask for it once they are.');
+    var stuck = null;
+    var have = false;
+    var can = [];
+    var fresh = null;
+    var soon = null;
+    for (var i = 0; i < seasons.length; i++) {
+      var s = seasons[i];
+      if (s.part && isStuck(s.part) && !stuck) stuck = s;
+      if (s.status === 'held' || s.status === 'partly_held') have = true;
+      if (s.number && s.askable) can.push(s);
+      if (s.number && s.askable && s.status === 'not_asked' && !s.evicted && !fresh) fresh = s;
+      if (s.status === 'not_out' && !soon) soon = s;
+    }
+    if (stuck) {
+      var held = nameOf(d, stuck.number) + ' is stuck. ';
+      return admin ? say(held + whyStuck(stuck.part), { bad: true, link: { act: 'downloads', text: 'See it in Downloads' } })
+        : say(held + 'An admin needs to look at it.');
+    }
+    var job = leading(seasons);
+    if (job && job.part.state !== 'coming') {
+      var name = nameOf(d, job.number);
+      if (SEARCHED[job.part.state] && !isLooking(job.part)) {
+        return say((have ? name + ': ' : '') + W.told(job.part, admin, now.outage));
+      }
+      if (!have) return withMail(name + ' comes first.', mailOf(now, true, !now.item || now.item.mine));
+      var far = job.part.state === 'downloading' && !now.outage ? ': ' + pill(job.part, now, admin).text.replace(' · ', ', ') : '';
+      return say(name + ' is on its way' + far + '.');
+    }
+    if (have && fresh) {
+      return say(nameOf(d, fresh.number) + ' is out, but not here yet.', { link: { act: 'get', text: 'Get it', seasons: [fresh.number] } });
+    }
+    if (!have && can.length > 1) {
+      var out = can.filter(function (s) { return s.status !== 'not_out'; }).length;
+      var later = soon && soon.airs ? ', and ' + nameOf(d, soon.number) + ' when it comes out on ' + day(soon.airs) : '';
+      if (out > 5) return say('It’s a long one, so it starts at the beginning. Get more below.');
+      if (out) return say(plural(out, 'season') + ' now' + later + '. Or pick below.');
+    }
+    if (!soon) return null;
+    var when = soon.airs ? ' comes out on ' + day(soon.airs) + '.' : ' isn’t out yet.';
+    return say(nameOf(d, soon.number) + when + (soon.asked ? ' It’s looked for by itself once it’s out.' : ''));
+  }
+
+  W.line = function (d, now, admin, size) {
+    if (now.lost) return say('Can’t reach mediaman. As it was a moment ago.');
+    var playing = W.stand(d, now, admin).mode === 'play';
+    var outage = now.outage;
+    if (!playing) {
+      if (now.setup) return say(now.setup);
+      if (outage === 'off') {
+        return admin ? say('Not here, and downloading is switched off.', { link: { act: 'settings', text: 'Turn it on' } })
+          : say('This isn’t in the library yet.');
+      }
+      if (outage === 'starting') {
+        return now.stalled ? say('mediaman is starting up. Try again in a minute.', { link: { act: 'refresh', text: 'Try again' } }) : null;
+      }
+      // With the download program out or paused, asking still works: said only of what waits.
+      if (outage && (outage === 'engine' || outage === 'unavailable' || now.item || leading(now.seasons))) {
+        var note = D().outage(outage, admin);
+        return say(stopped(note.title) + (note.line ? ' ' + note.line : ''));
+      }
+    }
+    return d.kind === 'movie' ? filmLine(d, now, admin, playing, size) : showLine(d, now, admin, playing);
+  };
+
+  /* ── A season's row ── */
+
+  function row(mark, text, more) {
+    var r = { mark: mark, pct: null, text: text, bad: false, press: null };
+    for (var key in more) r[key] = more[key];
+    return r;
+  }
+
+  function onHold(state, outage) { return !!outage && outage !== 'unreached' && outage !== 'signedout' && HELD[state] === true; }
+
+  function stuckRow(p, admin, mark, before) {
+    if (!admin) return row(mark, before + 'Delayed. An admin has to sort this one out.');
+    return row(mark, before + 'Needs you. ' + whyStuck(p), { bad: true, press: { act: 'downloads', text: 'Downloads' } });
+  }
+
+  /* A season nothing of which is here, and that something brings. */
+  function broughtRow(p, admin, now) {
+    if (isStuck(p)) return stuckRow(p, admin, 'bad', '');
+    var held = onHold(p.state, now.outage);
+    if (now.setup && SEARCHED[p.state]) return row('wait', 'Not looking yet');
+    switch (p.state) {
+      case 'downloading':
+        return row('dl', pill(p, now, admin).text, { pct: p.percent });
+      case 'almost_ready':
+        return row('dl', held ? 'On hold' : 'Nearly there', { pct: 100 });
+      case 'queued':
+        return row('wait', held ? 'On hold' : 'Up next');
+      case 'paused':
+        return row('wait', 'Paused');
+      case 'waiting_for_space':
+        return row('room', held ? 'On hold' : 'Making room. It carries on by itself');
+      case 'coming':
+        return row('wait', p.day ? 'Out ' + day(p.day, true) : 'Not out yet');
+      default:
+        if (isLooking(p)) return row('look', 'Looking for a copy');
+        return row('lost', p.state === 'given_up' ? 'Couldn’t find it' : 'Not found yet');
+    }
+  }
+
+  /* What is said of the episodes of a partly held season that are not here. */
+  function restOf(s, now) {
+    var p = s.part;
+    var next = s.airs ? 'The next one airs on ' + day(s.airs) : '';
+    if (p) {
+      if (onHold(p.state, now.outage)) return 'The rest is on hold';
+      var coming = s.coming || [];
+      if (coming.length > 1) return coming.length + ' episodes are coming';
+      if (coming.length) return 'Episode ' + coming[0].n + ' is coming' + (known(coming[0].percent) ? ', ' + Math.floor(coming[0].percent) + '%' : '');
+      if (p.state === 'downloading') return 'The rest is coming' + (known(p.percent) ? ', ' + Math.floor(p.percent) + '%' : '');
+      if (p.state === 'almost_ready') return 'The rest is nearly there';
+      if (p.state === 'queued') return 'The rest is up next';
+      if (p.state === 'waiting_for_space') return 'Making room for the rest';
+      if (p.state === 'paused') return 'The rest is paused';
+      if (p.state === 'coming') return next;
+      return now.setup ? '' : 'The rest is looked for';
+    }
+    if (next && s.have >= s.out) return next;
+    if (s.stopped && (!s.asked || s.out - s.have <= s.stopped)) return 'The rest isn’t fetched';
+    return s.asked ? 'The rest is looked for' : next;
+  }
+
+  W.season = function (s, admin, now) {
+    now = now || {};
+    var count = s.all || s.out;
+    var episodes = count ? plural(count, 'episode') : '';
+    var lead = episodes ? episodes + ' · ' : '';
+    function get(text) { return s.askable && now.outage !== 'off' ? { act: 'get', text: text } : null; }
+
+    if (s.status === 'partly_held') {
+      if (!known(s.have)) return row('part', 'Partly here', { press: get('Get') });
+      var here = s.have + ' of ' + count + ' here';
+      var far = { pct: count ? Math.min(100, s.have / count * 100) : null };
+      if (s.part && isStuck(s.part)) {
+        var stuck = stuckRow(s.part, admin, 'part', here + ' · ');
+        stuck.pct = far.pct;
+        return stuck;
+      }
+      var rest = restOf(s, now);
+      far.press = get('Get');
+      return row('part', rest ? here + ' · ' + rest : here, far);
+    }
+    if (s.part) return broughtRow(s.part, admin, now);
+    if (s.refusal === 'removed') return row('off', 'Deleted by an admin');
+    if (s.refusal === 'leaving') return row('here', lead + 'About to be evicted', { press: admin ? { act: 'keep', text: 'Keep' } : null });
+    if (s.refusal === 'not_listed') return row('off', lead + 'Can’t be asked for yet');
+    if (s.status === 'held') return row('here', s.airs && s.out ? 'All ' + s.out + ' out so far are here' : episodes || 'Here');
+    if (s.evicted) return row('off', s.evicted.said.replace(/\.$/, ''), { press: get('Get back') });
+    if (s.status === 'not_out') {
+      var when = s.airs ? 'Out ' + day(s.airs, true) : 'Not out yet';
+      return s.asked ? row('wait', when) : row('off', when, { press: get('Get it then') });
+    }
+    if (s.status === 'queued') return row('wait', 'Up next');
+    if (s.status === 'downloading') return row('dl', 'Downloading');
+    if (s.status === 'waiting_for_space') return row('room', 'Making room. It carries on by itself');
+    if (s.status === 'needs_attention') return row('bad', admin ? 'Needs you' : 'Delayed', { bad: admin });
+    if (s.status === 'asked') return row('wait', 'Asked for');
+    return row('off', episodes, { press: get('Get') });
+  };
+
+  /* What every season of a fold has in common: the caller folds only those alike. */
+  function ofRun(list, now) {
+    var s = list[0];
+    if (s.part) {
+      if (isStuck(s.part)) return 'Delayed';
+      if (s.part.state === 'coming') return 'Not out yet';
+      if (s.part.state === 'paused') return 'Paused';
+      if (!SEARCHED[s.part.state]) return 'On their way';
+      if (now.setup) return 'Not looking yet';
+      return isLooking(s.part) ? 'Looking for a copy' : 'Not found yet';
+    }
+    if (s.refusal === 'removed') return 'Deleted by an admin';
+    if (s.refusal === 'leaving') return 'About to be evicted';
+    if (s.refusal === 'not_listed') return 'Can’t be asked for yet';
+    if (s.status === 'held') return 'All here';
+    if (s.status === 'partly_held') return 'Partly here';
+    if (s.status === 'not_out') return 'Not out yet';
+    if (!s.evicted) return 'Not here';
+    // "Evicted yesterday", without what for; its day too only where they all share it.
+    var when = list.map(function (one) { return one.evicted ? one.evicted.said.split(/ to | because |\./)[0] : ''; });
+    return when.every(function (w) { return w === when[0]; }) ? when[0] : 'Evicted';
+  }
+
+  W.run = function (list, now) {
+    now = now || {};
+    return { mark: W.season(list[0], false, now).mark, text: ofRun(list, now) };
+  };
+
+  W.episode = function (m, s, now) {
+    now = now || {};
+    var p = s.part;
+    var coming = s.coming || [];
+    for (var i = 0; i < coming.length; i++) {
+      if (coming[i].n === m.number && known(coming[i].percent)) {
+        return Math.floor(coming[i].percent) + '% · ' + (onHold('downloading', now.outage) ? 'on hold' : 'on its way');
+      }
+    }
+    if (m.state === 'stopped') return 'Not fetched';
+    if (m.state === 'later') return m.day ? 'Out ' + day(m.day, true) : 'Not out yet';
+    if (m.state === 'moving') {
+      if (onHold('downloading', now.outage)) return 'On hold';
+      return p && p.state === 'downloading' && !coming.length ? 'Coming with the season' : 'On its way';
+    }
+    return now.setup ? 'Not looking yet' : 'Looking for it';
+  };
+})();
