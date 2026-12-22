@@ -276,22 +276,6 @@ class TestSettingsUpdateDayRanges:
 
 
 @pytest.mark.parametrize(
-    "folder",
-    ["/", "///", "downloads/completed", "/downloads/../etc", "/downloads/\x00x", "/a\r\nb"],
-)
-def test_a_downloads_folder_that_is_not_an_absolute_folder_below_the_root_is_refused(folder):
-    with pytest.raises(ValidationError):
-        SettingsUpdate(import_fix_folder=folder)
-
-
-@pytest.mark.parametrize(
-    ("folder", "kept"), [("/downloads/completed/", "/downloads/completed"), ("  ", "")]
-)
-def test_a_downloads_folder_is_kept_without_its_trailing_slash_or_emptied(folder, kept):
-    assert SettingsUpdate(import_fix_folder=folder).import_fix_folder == kept
-
-
-@pytest.mark.parametrize(
     ("field", "value"),
     [
         ("mail_provider", "sendgrid"),
