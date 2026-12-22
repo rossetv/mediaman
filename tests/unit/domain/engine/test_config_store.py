@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sqlite3
 from datetime import UTC, date, datetime, timedelta, timezone
 
@@ -255,11 +256,57 @@ def test_an_indexer_is_noted_as_inside_or_not_when_its_address_is_saved(conn, ur
     assert cs.get_indexer(conn, KEY, iid)["inside_address"] == inside
 
 
-def test_only_a_new_address_changes_whether_an_indexer_is_inside(conn, monkeypatch):
+def _lookups(monkeypatch, *answers):
+    """Give each lookup in turn the next of *answers*, the last one from then on; None fails."""
+    left = list(answers)
+
+    def resolve(host, port, *args, **kwargs):
+        ip = left.pop(0) if len(left) > 1 else left[0]
+        if ip is None:
+            raise socket.gaierror("no such name")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (ip, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
+def _inside(conn, iid):
+    return cs.get_indexer(conn, KEY, iid)["inside_address"]
+
+
+def test_an_indexer_saved_while_its_name_is_not_found_is_not_known_yet(conn, monkeypatch):
+    _lookups(monkeypatch, None, "93.184.216.34")
     iid = _indexer(conn)
-    # The name comes to lead inside after it was saved.
-    monkeypatch.setattr(cs, "is_safe_outbound_url", lambda url, *, strict_egress: not strict_egress)
-    cs.update_indexer(conn, KEY, iid, base_url="https://idx.example", name="Renamed")
-    assert cs.get_indexer(conn, KEY, iid)["inside_address"] == 0
-    cs.update_indexer(conn, KEY, iid, base_url="http://box.example")
-    assert cs.get_indexer(conn, KEY, iid)["inside_address"] == 1
+    assert _inside(conn, iid) is None
+
+
+def test_saving_the_address_again_settles_it_afresh(conn, monkeypatch):
+    iid = _indexer(conn)
+    for answer, inside in (("192.168.1.20", 1), (None, None), ("93.184.216.34", 0)):
+        _lookups(monkeypatch, answer)
+        cs.update_indexer(conn, KEY, iid, base_url="https://idx.example")
+        assert _inside(conn, iid) == inside
+
+
+def test_a_change_that_leaves_the_address_out_looks_nothing_up(conn, monkeypatch):
+    iid = _indexer(conn)
+    _lookups(monkeypatch, "192.168.1.20")
+    cs.update_indexer(conn, KEY, iid, name="Renamed")
+    assert _inside(conn, iid) == 0
+
+
+def test_a_bare_name_with_a_public_answer_is_not_settled(conn, monkeypatch):
+    # A stopped container's name can be answered by a wildcard of the DNS search domain.
+    _lookups(monkeypatch, "93.184.216.34")
+    iid = cs.add_indexer(conn, KEY, name="Box", base_url="http://box", api_key="k", now=NOW)
+    assert _inside(conn, iid) is None
+
+
+def test_what_a_request_found_is_noted_only_for_the_address_it_asked(conn, monkeypatch):
+    _lookups(monkeypatch, None)
+    iid = _indexer(conn)
+    cs.note_inside_address(conn, iid, "http://old.example", True)
+    assert _inside(conn, iid) is None
+    cs.note_inside_address(conn, iid, "https://idx.example", False)
+    assert _inside(conn, iid) == 0
+    cs.note_inside_address(conn, iid, "https://idx.example", True)
+    assert _inside(conn, iid) == 0
