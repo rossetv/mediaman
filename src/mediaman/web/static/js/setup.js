@@ -323,7 +323,7 @@
   /* The last page's line. *missing* is what the server says downloading lacks, *done* the steps
      done since, and *left* how many of the listed ones are not. */
   function doneLede(missing, done, left) {
-    var lacking = { indexer: 'no indexer is set up (Settings, Indexers)', client: 'no download client is set up (Settings, Download clients)', indexer_off: 'no indexer is switched on (Settings, Indexers)', client_off: 'the download client is switched off (Settings, Download clients)', tmdb: 'no TMDB key is saved (Settings, Integrations)' };
+    var lacking = { indexer: 'no indexer is set up (Settings, Downloading)', client: 'no download client is set up (Settings, Downloading)', indexer_off: 'no indexer is switched on (Settings, Downloading)', client_off: 'the download client is switched off (Settings, Downloading)', tmdb: 'no TMDB key is saved (Settings, Integrations)' };
     var gaps = (missing || []).filter(function (g) { return g.indexOf('client') !== 0 || !done.apps; }).map(function (g) { return lacking[g]; });
     if (gaps.length) return { gaps: true, text: 'Downloads aren’t ready: ' + gaps.join(', ') + '.' };
     if (!left) return { gaps: false, text: 'Everything is connected.' };
