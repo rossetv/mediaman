@@ -1006,6 +1006,7 @@
   /* ── Step 4: bring your library ── */
   var src = S.src;
   var KINDS = [['movie', 'Films'], ['tv', 'TV shows'], ['anime', 'Anime']];
+  var FOLDER_EXAMPLES = { movie: '/media/films', tv: '/media/tv', anime: '/media/anime' };
   var WAITING = ['paused', 'needs_password', 'limit', 'offline', 'busy'];
 
   function srcSay(t) { if (cur === stepEl('source')) say(t); }
@@ -1476,7 +1477,7 @@
       var options = KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (k[0] === r.kind ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('');
       return '<li class="su-plib" data-i="' + i + '"><div class="su-plib-hd"><b>' + esc(r.title) + '</b><span class="su-plib-mark">' + mark + '</span></div>' +
         '<div class="su-plib-f"><div class="login-field"><label for="plib-k-' + i + '">Holds</label><select class="su-sel" id="plib-k-' + i + '">' + options + '</select></div>' +
-        '<div class="login-field"><label for="plib-f-' + i + '">Folder</label><div class="login-box"><input id="plib-f-' + i + '" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="/media/films" value="' + esc(r.folder) + '"></div></div></div></li>';
+        '<div class="login-field"><label for="plib-f-' + i + '">Folder</label><div class="login-box"><input id="plib-f-' + i + '" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="' + FOLDER_EXAMPLES[r.kind] + '" value="' + esc(r.folder) + '"></div></div></div></li>';
     }).join('');
     srcPlexReady();
   }
@@ -1491,7 +1492,10 @@
 
   function srcPlexEdit(t) {
     var li = t.closest('.su-plib'), row = src.rows[Number(li.getAttribute('data-i'))];
-    if (t.matches('select')) row.kind = t.value;
+    if (t.matches('select')) {
+      row.kind = t.value;
+      $('input', li).placeholder = FOLDER_EXAMPLES[row.kind];
+    }
     else {
       row.folder = t.value;
       row.present = null;
@@ -1599,7 +1603,7 @@
   }
 
   function clientKept() {
-    if (S.client && S.client.has_password) $('#client_password').placeholder = 'Saved. Type a new one to change it';
+    if (S.client && S.client.has_password) $('#client_password').placeholder = 'Saved';
   }
 
   /* Adds the client or changes the saved one; resolves once the server holds what is typed. */

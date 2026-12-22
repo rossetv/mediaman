@@ -309,6 +309,16 @@ def test_starting_empty_moves_on_and_is_remembered(fresh) -> None:
     assert job is None or job["kind"] == "scan"
 
 
+def test_each_librarys_folder_example_follows_what_it_holds(fresh) -> None:
+    app, page = fresh
+    _through_libraries(page, app)
+    page.click('.su-src-card[data-src="empty"]')
+    folder = page.locator("#src-plex-list input").first
+    assert folder.get_attribute("placeholder") == "/media/films"
+    page.select_option("#src-plex-list select", "tv")
+    assert folder.get_attribute("placeholder") == "/media/tv"
+
+
 def test_an_import_from_sonarr_and_radarr_shows_what_would_come_across_then_brings_it(
     fresh,
 ) -> None:
