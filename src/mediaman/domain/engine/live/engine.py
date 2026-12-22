@@ -297,15 +297,17 @@ class LiveEngine:
         )
 
     def retry(self, ref: str) -> str | None:
-        return actions.retry(
+        actions.retry(
             self._conn(),
             self._parts.mode,
             ref,
             now=self._clock(),
             client=self._client(),
             mapper=self._parts.mapper,
-            next_release=self._parts.runner.retry_next,
+            next_release=self._parts.runner.retry_later,
         )
+        # The next one is fetched in the background: it has no ref yet.
+        return None
 
     def resume(self, ref: str) -> bool:
         _require_on(self._parts.mode)

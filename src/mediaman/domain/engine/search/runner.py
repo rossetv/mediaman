@@ -160,9 +160,11 @@ class SearchRunner:
         self._pending_lock = threading.Lock()
         #: The units whose download a person asked for, for when it fails.
         self._asked: set[Unit] = set()
-        #: Queued retry searches a person waits for, and what each may replace the files of;
-        #: the job rows have no place for either.
+        #: Queued retry searches a person waits for, those to try what searches kept before
+        #: asking the indexers, and what each may replace the files of; the job rows have no
+        #: place for any of it.
         self._asked_jobs: set[int] = set()
+        self._kept_first: set[int] = set()
         self._replacing_jobs: dict[int, frozenset[int]] = {}
         self._asked_lock = threading.Lock()
         #: What recent searches found, by title, oldest title first, for ``retry_next``.
@@ -270,7 +272,13 @@ class SearchRunner:
         with self._asked_lock:
             asked = job["id"] in self._asked_jobs or job["reason"] == "press"
             replacing = self._replacing_jobs.pop(job["id"], frozenset())
+            kept_first = job["id"] in self._kept_first
             self._asked_jobs.discard(job["id"])
+            self._kept_first.discard(job["id"])
+        if kept_first and (hits := self._kept_hits(unit, now)):
+            outcome = self._retry(conn, unit, hits, now, replacing=replacing, asked=asked)
+            if outcome in ("grabbed", "shadow"):
+                return outcome
         try:
             ctx = load_context(conn, unit, now)
         except UnknownTitle:
@@ -411,18 +419,40 @@ class SearchRunner:
             outcome = self._retry(conn, unit, hits, now, replacing=replacing, asked=asked)
             if outcome in ("grabbed", "shadow"):
                 return outcome
+        job_id = self._queue_retry(unit, now, replacing, asked=asked)
+        if asked:
+            self._start_now(job_id)
+        return outcome
+
+    def retry_later(self, unit: Unit, replacing: frozenset[int] = frozenset()) -> None:
+        """A person wants another copy of *unit*: queue a search that tries what earlier
+        searches kept before it asks the indexers, and start it at once. The caller waits
+        for neither, since judging a long show's releases and fetching one take seconds."""
+        job_id = self._queue_retry(unit, self._clock(), replacing, asked=True, kept_first=True)
+        self._start_now(job_id)
+
+    def _queue_retry(
+        self,
+        unit: Unit,
+        now: datetime,
+        replacing: frozenset[int],
+        *,
+        asked: bool,
+        kept_first: bool = False,
+    ) -> int:
+        conn = self._connect()
         # Held over the queueing too, so whoever claims the job finds what goes with it.
         with self._asked_lock:
             job_id = search_state.enqueue(conn, unit, "retry", now.isoformat())
             if asked:
                 self._asked_jobs.add(job_id)
+            if kept_first:
+                self._kept_first.add(job_id)
             if replacing:
                 self._replacing_jobs[job_id] = replacing | self._replacing_jobs.get(
                     job_id, frozenset()
                 )
-        if asked:
-            self._start_now(job_id)
-        return outcome
+        return job_id
 
     def _retry(
         self,
@@ -480,9 +510,10 @@ class SearchRunner:
         quality cannot be ranked stays."""
         if verdict.accepted:
             return True
-        if not replacing:
-            return False
         candidate = verdict.candidate
+        # Only a file the release would take the place of can change the verdict.
+        if not replacing & set(_slots(candidate, ctx)):
+            return False
         offered = ctx.merged.rank(candidate.quality)
         score = ctx.merged.language_score(list(candidate.languages), ctx.original_language)
         kept = {}

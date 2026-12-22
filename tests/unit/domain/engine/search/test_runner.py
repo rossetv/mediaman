@@ -1055,3 +1055,48 @@ def test_a_search_after_the_indexers_are_swapped_asks_only_the_new_ones(world):
 
     assert old.asked == [] and new.asked
     assert [r.indexer for r in listed] == ["Indexer 1"]
+
+
+def test_asking_for_another_copy_returns_before_the_kept_release_is_fetched(world):
+    other = "Example.Show.S01.720p.HDTV.x264-OTHER"
+    indexer = _Indexer(PACK, other)
+    fetching = threading.Event()
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    asked = len(indexer.asked)
+    state.add_blocklist(
+        world.conn, "tv", world.series, PACK, ISO, guid=_item(PACK, indexer.id).guid
+    )
+    grabber.each = lambda: fetching.wait(5)
+
+    runner.retry_later(Unit("tv", world.series, 1))
+
+    job = _retry_job(world)
+    assert job["finished_at"] is None
+    fetching.set()
+    assert world.finished(job["id"])
+    assert world.job(job["id"])["outcome"] == "grabbed"
+    assert grabber.calls[-1][0].name == other
+    assert len(indexer.asked) == asked
+
+
+def test_another_copy_with_none_kept_to_take_asks_the_indexers_and_says_so(world):
+    indexer = _Indexer(PACK)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    asked = len(indexer.asked)
+    state.add_blocklist(
+        world.conn, "tv", world.series, PACK, ISO, guid=_item(PACK, indexer.id).guid
+    )
+
+    runner.retry_later(Unit("tv", world.series, 1))
+
+    job = _retry_job(world)["id"]
+    assert world.finished(job)
+    assert world.job(job)["outcome"] == "none_taken"
+    assert len(indexer.asked) > asked
+    assert len(grabber.calls) == 1
