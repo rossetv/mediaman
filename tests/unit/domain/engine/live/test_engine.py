@@ -461,6 +461,20 @@ def test_a_client_that_hangs_holds_one_probe_however_often_health_is_asked(conn,
         release.set()
 
 
+def test_health_says_whose_upgrades_wait_for_room_and_that_it_needs_nobody(conn):
+    from mediaman.domain.engine.api import ROOM_GOES_ON
+
+    engine = _on(conn, _Client())
+    assert not [p for p in engine.health().problems if p.endswith(ROOM_GOES_ON)]
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES ('upgrades_waiting', '[\"/media/films\"]')"
+    )
+    conn.commit()
+
+    [line] = [p for p in engine.health().problems if p.endswith(ROOM_GOES_ON)]
+    assert "/media/films" in line
+
+
 def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):
     conn.execute(
         "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",

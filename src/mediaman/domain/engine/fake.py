@@ -54,6 +54,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownDownload,
     UnknownTitle,
+    Way,
 )
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.reasons import plain_reason
@@ -474,8 +475,14 @@ class FakeEngine:
             by_root.setdefault(tracked.root, []).append(landing)
         return {root: tuple(landings) for root, landings in by_root.items()}
 
-    def temp_disk(self) -> tuple[str, int] | None:
+    def way_in(self, root: str, kind: str) -> tuple[Way, ...] | None:
+        return (Way(root),)
+
+    def temp_room(self) -> int | None:
         return None
+
+    def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
+        return ()
 
     def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
         return {

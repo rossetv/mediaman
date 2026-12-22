@@ -14,6 +14,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     GOES_ON,
     NO_ROOM,
+    ROOM_GOES_ON,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -50,7 +51,7 @@ def _read_engine(
     # The queue says which held downloads need someone, so health's line for each is left out.
     held = set(held_problems(conn))
     care: list[dict[str, object]] = [
-        {"line": p, "needs_you": not p.endswith(GOES_ON)}
+        {"line": p, "needs_you": not p.endswith((GOES_ON, ROOM_GOES_ON))}
         for p in engine.health().problems
         if p not in held
     ]

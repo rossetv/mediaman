@@ -35,6 +35,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.library.wanted import (
@@ -46,6 +47,7 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.reasons import plain_reason
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import GRAB_STATES, own_transaction
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -237,11 +239,18 @@ class LiveEngine:
 
     def still_to_write(self) -> Mapping[str, tuple[api.DiskUse, ...] | None]:
         return unwritten.still_to_write(
-            self._conn(), self._jobs(), self._folders, self._parts.mapper
+            self._conn(), self._jobs(), self._folders, self._parts.mapper, self._clock()
         )
 
-    def temp_disk(self) -> tuple[str, int] | None:
-        return unwritten.temp_disk(self._folders(), self._jobs())
+    def way_in(self, root: str, kind: str) -> tuple[api.Way, ...] | None:
+        category = self._parts.categories[kind]
+        return unwritten.way_in(self._conn(), self._folders(), self._parts.mapper, root, category)
+
+    def temp_room(self) -> int | None:
+        return unwritten.temp_room(self._folders(), self._jobs())
+
+    def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
+        return wishes.claims(self._conn(), self._clock())
 
     def health(self) -> api.Health:
         from mediaman.domain.engine.health_check import engine_problems
@@ -265,6 +274,8 @@ class LiveEngine:
             problems.append(api.CLIENT_PAUSED)
         if self._parts.mode == "on":
             problems.extend(_not_rekeyed(conn))
+            if full := allowance.upgrades_waiting(conn):
+                problems.append(api.UPGRADES_WAIT.format(folders=" and ".join(full)))
         return api.Health((*problems, *self._parts.runner.problems()))
 
     def _paused(self, client: DownloadClient) -> bool | None:

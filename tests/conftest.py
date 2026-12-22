@@ -272,17 +272,27 @@ def _clear_scanner_runner_caches():
     _reset_plex_client_cache()
 
 
+#: The modules that keep disk reads for the process.
+_READ_DISKS = (
+    "mediaman.platform.storage.disk_reads",
+    "mediaman.domain.engine.importing.watcher",
+    "mediaman.domain.engine.importing.workers",
+    "mediaman.domain.engine.live.unwritten",
+    "mediaman.domain.engine.search.space",
+    "mediaman.domain.eviction.run",
+)
+
+
 @pytest.fixture(autouse=True)
 def _reset_disk_reads():
     """A folder that failed in one test must not be reported failed, unread, in the next."""
     from mediaman.platform.storage import disk_reads
 
-    for reads in (
-        disk_reads.library_disk_reads,
-        disk_reads.media_root_reads,
-        disk_reads.settings_disk_reads,
-    ):
-        reads.reset()
+    for name in _READ_DISKS:
+        # Only what is loaded already: some tests check that none of the engine is.
+        for reads in vars(sys.modules.get(name, disk_reads)).values():
+            if isinstance(reads, disk_reads.DiskReads):
+                reads.reset()
 
 
 @pytest.fixture(autouse=True)

@@ -8,11 +8,12 @@ only parts of it, no more follow until they ask again.
 
 from __future__ import annotations
 
-import os
+import json
 import sqlite3
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
@@ -21,7 +22,12 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
 
+if TYPE_CHECKING:
+    from mediaman.domain.engine.search.space import Rooms
+
 GB = 1024**3
+#: The ``engine_meta`` key of the library folders whose upgrades wait for room.
+_WAITING = "upgrades_waiting"
 #: After this many copies of a movie or season have failed, its upgrades wait: one film's
 #: were fetched a dozen times over.
 FAILED_COPIES = 3
@@ -55,24 +61,20 @@ def held_back(
         return None
     if not size:
         return "its size is not known"
-    spare = _spare_space(conn)(unit)
-    if spare is None:
-        return "the free space on its disk cannot be read"
-    if size > spare:
-        return "it would leave its disk too little free space"
+    if size > (_rooms(conn).for_title(unit) or 0):
+        return "it would leave a disk it goes through too little free space"
     return None
 
 
 def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:
     """Tells whether the sweep is to leave a unit be, since no upgrade would be sent for it now:
-    its disk has no space to spare, or too many of its copies have failed lately."""
-    spare_space = _spare_space(conn)
+    a disk it would go through has no space to spare, or too many of its copies have failed lately."""
+    rooms = _rooms(conn)
 
     def passes_over(unit: Unit) -> bool:
         if unit.season in _failing_seasons(conn, unit, now):
             return True
-        spare = spare_space(unit)
-        return spare is None or spare <= 0
+        return (rooms.for_title(unit) or 0) <= 0
 
     return passes_over
 
@@ -130,45 +132,40 @@ def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set
     return {row[0] for row in rows}
 
 
-def _spare_space(conn: sqlite3.Connection) -> Callable[[Unit], int | None]:
-    """Tells how many bytes an upgrade for a unit may still take: what its disk has free, less
-    the downloads under way to it and what must stay free there (what eviction keeps, so that
-    an upgrade never has a title evicted for it); None when that cannot be read. Each disk is
-    read once, however many units are asked about."""
-    # Imported here: what these read through leads back to the search queue, which imports this.
-    from mediaman.domain.engine.live.reads import landing_by_disk
-    from mediaman.domain.engine.search.space import free_bytes_for
+def _rooms(conn: sqlite3.Connection) -> Rooms:
+    """What an upgrade may still take on each disk its download goes through, beyond what must
+    stay free there: what eviction keeps, so that an upgrade never has a title evicted for it."""
+    # Imported here: what this reads through leads back to the search queue, which imports this.
+    from mediaman.domain.engine.search.space import Rooms
 
     cfg = read_eviction_config(conn)
     evicts = cfg.mode == "on"
     keep = cfg.keep_free_gb * GB if evicts else MIN_FREE_AFTER_BYTES
     disks = library_disks(conn) if evicts else []
-    # Movies and shows can share a disk, so what heads to any of its folders counts.
-    heading = [
-        (_by_path(landing.folder, disks), landing.bytes)
-        for landings in (landing_by_disk(conn).values() if disks else ())
-        for landing in landings
-    ]
-    by_root: dict[int, int | None] = {}
 
-    def spare(unit: Unit) -> int | None:
-        table = "engine_movies" if unit.kind == "movie" else "engine_series"
-        row = conn.execute(
-            f"SELECT r.id, r.path, t.path FROM {table} t JOIN engine_root_folders r"
-            " ON r.id = t.root_folder_id WHERE t.id = ?",
-            (unit.title_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        disk = _by_path(os.path.join(row[1], row[2] or ""), disks) if disks else None
-        if disk is None:
-            if row[0] not in by_root:
-                by_root[row[0]] = free_bytes_for(conn, unit)
-            free = by_root[row[0]]
-        elif disk.trusted:
-            free = disk.free_bytes - sum(size for other, size in heading if other == disk)
-        else:
-            free = None
-        return None if free is None else free - keep
+    def kept(folder: str) -> int | None:
+        disk = _by_path(f"{folder}/-", disks)
+        return keep if disk is None or disk.trusted else None
 
-    return spare
+    return Rooms(conn, kept=kept, upgrade=True)
+
+
+def note_waiting(conn: sqlite3.Connection) -> None:
+    """Keep which libraries' upgrades wait for room, for ``upgrades_waiting``. It reads the
+    disks, so it is noted as searches are queued and not each time it is asked."""
+    roots = conn.execute("SELECT path, kind FROM engine_root_folders ORDER BY id").fetchall()
+    rooms = _rooms(conn) if roots else None
+    full = [row["path"] for row in roots if rooms and rooms.into(row["path"], row["kind"]) <= 0]
+    if json.dumps(full) != json.dumps(upgrades_waiting(conn)):
+        with conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+                (_WAITING, json.dumps(full)),
+            )
+
+
+def upgrades_waiting(conn: sqlite3.Connection) -> list[str]:
+    """The library folders no upgrade is sent for now, as a disk its download goes through has
+    no more free than must stay so."""
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_WAITING,)).fetchone()
+    return list(json.loads(row[0])) if row else []

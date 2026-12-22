@@ -1,80 +1,130 @@
-"""How much room is left on the disk a title's releases land on, for the free-space rule."""
+"""How large a release there is room for: on each disk its download goes through, what is free now
+less what the downloads under way have still to write there.
+
+A disk that does not answer has no room.
+"""
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineUnavailable
+from mediaman.domain.engine.api import Engine, EngineUnavailable, Way
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.platform.storage.disk_reads import DiskReads
 
-_TABLES = {"movie": "engine_movies", "tv": "engine_series"}
+_ROOT_OF = {
+    "movie": "SELECT r.path, r.kind FROM engine_movies t"
+    " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
+    "tv": "SELECT r.path, CASE s.series_type WHEN 'anime' THEN 'anime' ELSE 'tv' END AS kind"
+    " FROM engine_series s JOIN engine_root_folders r ON r.id = s.root_folder_id WHERE s.id = ?",
+}
+# One for the process: a disk that hangs keeps one thread, and is waited for once.
+_free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 
 
 def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
-    """What is free on the disk of the title's library root, less what the downloads under way
-    have still to write there, whichever library they are for; or on the disk the download
-    client downloads to first, where that has less. None when the title has no root or the root
-    cannot be read."""
-    table = _TABLES[unit.kind]
-    row = conn.execute(
-        f"SELECT r.path FROM {table} t JOIN engine_root_folders r ON r.id = t.root_folder_id"
-        " WHERE t.id = ?",
-        (unit.title_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    root = str(row["path"])
-    try:
+    """The size of the largest release there is room for now; None when the title has no
+    library folder."""
+    return Rooms(conn).for_title(unit)
+
+
+class Rooms:
+    """The room on every disk, read once however many titles are asked about.
+
+    An upgrade nobody asked for keeps out of the way (*upgrade*): what it leaves free on a disk
+    is given by *kept*, None where nothing may be written, and what waits in the client's queue
+    or for its room to be made counts as taken, wherever the client may put it.
+    """
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        kept: Callable[[str], int | None] = lambda folder: 0,
+        upgrade: bool = False,
+    ) -> None:
+        self._conn, self._kept, self._upgrade = conn, kept, upgrade
+        self._disks = unwritten.library_disks(conn)
         # Free space first: what is written after it is read is then not counted twice.
-        free = _free(root)
-    except OSError:
-        return None
-    try:
-        temp = current.engine().temp_disk()
-    except EngineUnavailable:
-        temp = None
-    temp_free = DiskReads[int](1).read(temp[0], _free) if temp else None
-    disks = unwritten.library_disks(conn)
-    to_write = _still_to_write(conn, disks)
-    room = free - to_write[disks.get(root, root)]
-    if temp is None or temp_free is None:
-        return room
-    folder, to_come = temp
-    return min(room, temp_free - max(to_write[disks.get(folder, folder)], to_come))
+        self._free = _free_reads.read_all(dict.fromkeys(self._disks.values()), unwritten.free_on)
+        self._to_write: Counter[str] = Counter()
+        self._engine: Engine | None
+        try:
+            self._engine = current.engine()
+        except EngineUnavailable:
+            self._engine = None
+        self._temp = self._engine.temp_room() if self._engine else None
+        self._count_downloads()
+
+    def _count_downloads(self) -> None:
+        """All of a download whose library is on a disk counts there, and one that only passes
+        through once it has begun. One whose need cannot be told, or that changes just now,
+        counts at its full size on the disk of its library."""
+        by_root = reads.landing_by_disk(self._conn)
+        uses = self._engine.still_to_write() if self._engine and by_root else {}
+        for root, landings in by_root.items():
+            for landing in landings:
+                found = uses.get(landing.ref)
+                if found is None or any(u.guessed and not (u.left or u.passing) for u in found):
+                    self._to_write[self._disk(root)] += landing.bytes
+                for use in found or ():
+                    if self._upgrade or not (use.passing and use.waits):
+                        folder = use.folder if use.passing else root
+                        self._to_write[self._disk(folder)] += use.left
+        for _, claims in self._engine.wishes() if self._engine and self._upgrade else ():
+            for use in claims:
+                self._to_write[self._disk(use.folder)] += use.at_once
+
+    def _disk(self, folder: str) -> str:
+        return self._disks.get(folder, folder)
+
+    def for_title(self, unit: Unit) -> int | None:
+        """The size of the largest release of the title that fits; None without a library folder."""
+        row = self._conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
+        return None if row is None else self.into(row["path"], row["kind"])
+
+    def into(self, root: str, kind: str) -> int:
+        """The size of the largest release for the library folder *root*, of *kind*, that fits."""
+        ways = self.ways(root, kind)
+        rooms = [self._left(way) for way in ways or ()]
+        if self._temp is not None:
+            rooms.append(self._temp)
+        return min(rooms) if ways else 0
+
+    def ways(self, root: str, kind: str) -> tuple[Way, ...] | None:
+        """The disks a download for *root* goes through, None where it is not to be taken: they
+        are not known, and it is an upgrade."""
+        if root not in self._disks:
+            return None
+        ways = self._engine.way_in(root, kind) if self._engine else None
+        if self._upgrade:
+            return ways
+        # What the client tells nothing of does not hold back what is wanted.
+        return tuple(way for way in ways or (Way(root),) if not way.unsure)
+
+    def _left(self, way: Way) -> int:
+        disk = self._disk(way.folder)
+        if disk not in self._free:
+            self._free[disk] = _free_reads.read(disk, unwritten.free_on)
+        free, kept = self._free[disk], self._kept(disk)
+        if free is None or kept is None:
+            return 0
+        return (free - self._to_write[disk] - kept - way.margin) // way.times
+
+    def fits_apart(self, ways: tuple[Way, ...], size: int) -> bool:
+        """Whether the disks no library is on have room for a release of *size*."""
+        apart = [self._left(way) for way in ways if way.apart]
+        return all(has_room(room, size) for room in (*apart, self._temp))
 
 
-def _free(folder: str) -> int:
-    stat = os.statvfs(folder)
-    return int(stat.f_bavail * stat.f_frsize)
-
-
-def _still_to_write(conn: sqlite3.Connection, disks: Mapping[str, str]) -> Counter[str]:
-    """By disk, as *disks* names it for each library root, the bytes the downloads under way
-    have still to write there: all of one whose library is there, and one that only passes through
-    once it has begun. One whose need cannot be told, or that changes just now, counts
-    at its full size on the disk of its library."""
-    by_root = reads.landing_by_disk(conn)
-    try:
-        uses = current.engine().still_to_write() if by_root else {}
-    except EngineUnavailable:
-        uses = {}
-    total: Counter[str] = Counter()
-    for root, landings in by_root.items():
-        for landing in landings:
-            found = uses.get(landing.ref)
-            if found is None:
-                total[disks.get(root, root)] += landing.bytes
-            for use in found or ():
-                folder = use.folder if use.passing else root
-                total[disks.get(folder, folder)] += 0 if use.waits else use.left
-    return total
+def needed(way: Way, size: int) -> int:
+    """What must be free on the disk of *way* for a release of *size* to be taken."""
+    return way.times * (size + MIN_FREE_AFTER_BYTES) + way.margin
 
 
 def has_room(free: int | None, size_bytes: int) -> bool:

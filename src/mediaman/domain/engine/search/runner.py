@@ -84,6 +84,7 @@ from mediaman.domain.engine.indexers.search import (
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -346,7 +347,16 @@ class SearchRunner:
             ctx,
             now=now,
         )
-        self._record(conn, job["id"], verdicts, ranked, now)
+        # What only want of room kept out is kept for longer: room is made for it.
+        short = [] if ranked else _short_of_room(verdicts, ctx, now)
+        self._record(
+            conn,
+            job["id"],
+            verdicts,
+            ranked or short,
+            now,
+            wishes.KEPT if short else CANDIDATES_KEPT,
+        )
         if not verdicts:
             return "none_found"
         if not ranked:
@@ -412,6 +422,15 @@ class SearchRunner:
                     set(slots) & set(_slots(h, ctx)) for h in held
                 ):
                     waiting.append(pick)
+                    continue
+                if (
+                    asked
+                    and missing
+                    and not only_way
+                    and any(s in ctx.standings and s not in chosen for s in slots)
+                ):
+                    # Nobody asked for the files beside what is missing: only for want of better.
+                    held.append(pick)
                     continue
                 theirs = asked and (missing or not chosen.isdisjoint(slots))
                 try:
@@ -968,8 +987,10 @@ class SearchRunner:
         verdicts: list[Verdict],
         ranked: list[Candidate],
         now: datetime,
+        kept: timedelta,
     ) -> None:
-        """Keep every release the search saw, with its place among those it would take."""
+        """Keep every release the search saw for *kept*, with its place among those it would
+        take."""
         places = {_key(x): i for i, c in enumerate(ranked) for x in (c, *c.fallbacks)}
         state.purge_expired_candidates(conn, now.isoformat())
         state.record_candidates(
@@ -995,7 +1016,7 @@ class SearchRunner:
                 }
                 for v in verdicts
             ],
-            (now + CANDIDATES_KEPT).isoformat(),
+            (now + kept).isoformat(),
         )
 
 
@@ -1030,6 +1051,22 @@ def _none_taken(verdicts: Iterable[Verdict]) -> str:
         v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections) for v in verdicts
     )
     return search_state.NO_SPACE if full else "none_taken"
+
+
+def _short_of_room(
+    verdicts: Iterable[Verdict], ctx: TitleContext, now: datetime
+) -> list[Candidate]:
+    """What the search would take of what is missing, were there room: what takes the place of a
+    file only where nothing else brings it."""
+    found = [
+        v.candidate
+        for v in verdicts
+        if v.rejections
+        and all(r.reason is Reason.NO_SPACE for r in v.rejections)
+        and any(s not in ctx.standings for s in _slots(v.candidate, ctx))
+    ]
+    fills = [c for c in found if ctx.standings.keys().isdisjoint(_slots(c, ctx))]
+    return best_set(rank(fills or found, ctx, now=now), ctx)
 
 
 def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:
