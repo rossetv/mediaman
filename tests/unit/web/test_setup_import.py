@@ -15,7 +15,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store, current
 from mediaman.domain.engine.importing import disks
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
@@ -26,6 +26,7 @@ from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
 from tests.helpers.factories import insert_settings
 from tests.unit.domain.engine.migrate.test_service import FakeRadarr, FakeSonarr
+from tests.unit.domain.setup import test_adopt_run as plex_fakes
 
 SONARR_KEY = "sonarr-key-setup-import-5d1e"
 RADARR_KEY = "radarr-key-setup-import-8c2f"
@@ -1377,3 +1378,40 @@ def test_finishing_with_a_plex_that_does_not_answer_holds_nobody_up_and_leaves_t
     assert _until(job, "failed").error["code"] == "unreachable"
     assert "secret" not in client.get(f"/api/setup/import/{job.id}").text
     assert _setting(conn, "setup_source") == "plex_pending"
+
+
+def test_a_library_read_from_plex_wants_nothing_old_and_no_better_copy_but_a_new_episode(
+    app, client_for, conn, tmp_path, monkeypatch
+):
+    films, tv = tmp_path / "films", tmp_path / "tv"
+    film = plex_fakes._touch(f"{films}/Film (2020)/Film.2020.720p.WEB-DL.mkv")
+    first = plex_fakes._touch(f"{tv}/Show/Season 01/Show.S01E01.720p.WEB-DL.mkv")
+    plex = plex_fakes.FakePlex(
+        movies={"1": [plex_fakes._movie("Film", 50, film)]},
+        seasons={"2": [plex_fakes._season("Show", "s", 1, 7, 70, first)]},
+        locations={"1": [str(films)], "2": [str(tv)]},
+    )
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    # Season one has a second episode, long aired, that Plex lacks.
+    tmdb = plex_fakes.FakeTmdb({70: plex_fakes._info(7, 70, "Show")})
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: tmdb)
+    adopt_run.prepare(
+        conn,
+        [
+            {"plex_library": "1", "kind": "movie", "folder": str(films)},
+            {"plex_library": "2", "kind": "tv", "folder": str(tv)},
+        ],
+    )
+
+    done = _until(_job(_finish(app, client_for())), "done").summary
+
+    assert (done["movies"], done["series"], done["wanted"], done["skipped"]) == (1, 1, 0, [])
+    assert wanted.wanted_movies(conn, lambda *_: True) == []
+    assert wanted.wanted_episodes(conn, lambda *_: True) == []
+    show = conn.execute("SELECT id FROM engine_series").fetchone()[0]
+    listed = [
+        {"season_number": 1, "episode_number": n, "tmdb_episode_id": 70 + n, "air_date_utc": aired}
+        for n, aired in ((1, "2020-01-01"), (2, "2020-01-08"), (3, "2030-01-01"))
+    ]
+    store.refresh_episodes(conn, show, listed, "2026-01-02T00:00:00+00:00")
+    assert [e["episode_number"] for e in wanted.wanted_episodes(conn, lambda *_: True)] == [3]
