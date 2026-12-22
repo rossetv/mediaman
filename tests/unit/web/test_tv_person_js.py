@@ -19,7 +19,7 @@ def _run(scenario: str):
     return out
 
 
-def test_a_title_radarr_or_sonarr_holds_is_filed_with_the_library_titles() -> None:
+def test_a_title_held_outside_plex_is_filed_with_the_library_titles() -> None:
     rows = _run("held")["rows"]
     assert sorted(rows["In your library"]) == ["Film 2", "Film 3", "Film 4"]
     assert sorted(rows["Not in your library"]) == ["Film 1", "Film 5"]

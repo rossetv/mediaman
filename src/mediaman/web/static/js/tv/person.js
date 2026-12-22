@@ -55,7 +55,7 @@
     return born ? 'Born ' + born + (p.age ? ' (' + p.age + ')' : '') : '';
   }
 
-  /* In Plex, or in Radarr or Sonarr and not yet in Plex: the same as the server counts as held. */
+  /* In Plex, or downloaded and not yet in Plex: the same as the server counts as held. */
   function isHeld(item) {
     return Boolean(item.in_library) || item.download_state === 'in_library' || item.download_state === 'partial';
   }

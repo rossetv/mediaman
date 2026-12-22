@@ -6,10 +6,13 @@ asks, by the same rules as on Watch."""
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime
 
 import pytest
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.routes.library_api.redownload import _REDOWNLOAD_LIMITER
@@ -19,6 +22,7 @@ from tests.unit.web.test_tv_device_app import amy, bob, home, tv  # noqa: F401
 from tests.unit.web.test_tv_device_app import app as device_app  # noqa: F401
 
 _LANTERN = {"title": "Lantern", "tmdb_id": 77}
+KEY = TitleKey("movie", 77)
 
 
 @pytest.fixture(autouse=True)
@@ -41,20 +45,22 @@ def _evict(conn, key: str = "201", tmdb_id: int = 77) -> None:
 
 
 @pytest.fixture
-def radarr():
-    fake = MagicMock()
-    fake.get_movie_by_tmdb.return_value = None
-    with patch("mediaman.domain.media_actions.requests.build_radarr_from_db", return_value=fake):
-        yield fake
+def engine(monkeypatch):
+    """The download engine on, knowing the film and not tracking it."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    fake = FakeEngine(now=datetime(2026, 3, 10, tzinfo=UTC))
+    fake.know_movie(KEY.tmdb_id, "Lantern", year=2020)
+    monkeypatch.setattr(current, "_published", [fake])
+    return fake
 
 
-def test_a_viewer_brings_back_an_evicted_film_and_it_is_logged(tv, home, conn, radarr):
+def test_a_viewer_brings_back_an_evicted_film_and_it_is_logged(tv, home, conn, engine):
     _evict(conn)
 
     resp = tv.post("app/redownload", _LANTERN)
 
     assert (resp.status_code, resp.json()["ok"]) == (200, True)
-    assert radarr.add_movie.called
+    assert KEY in engine.states([KEY])
     (detail,) = conn.execute(
         "SELECT detail FROM audit_log WHERE action = 'sec:tv.app.redownload' AND actor = 'amy'"
     ).fetchone()
@@ -62,7 +68,7 @@ def test_a_viewer_brings_back_an_evicted_film_and_it_is_logged(tv, home, conn, r
 
 
 @pytest.mark.parametrize("held", ["deleted", "unknown"])
-def test_a_viewer_cannot_bring_back_a_film_that_was_not_evicted(tv, home, conn, radarr, held):
+def test_a_viewer_cannot_bring_back_a_film_that_was_not_evicted(tv, home, conn, engine, held):
     if held == "deleted":
         audit_id = log_audit(conn, "201", "deleted", "by admin")
         record_deleted_media(
@@ -79,13 +85,13 @@ def test_a_viewer_cannot_bring_back_a_film_that_was_not_evicted(tv, home, conn, 
     resp = tv.post("app/redownload", _LANTERN)
 
     assert (resp.status_code, resp.json()["error"]) == (403, "admins_only")
-    assert not radarr.add_movie.called
+    assert KEY not in engine.states([KEY])
 
 
-def test_download_again_needs_the_tvs_own_token(tv, home, conn, radarr):
+def test_download_again_needs_the_tvs_own_token(tv, home, conn, engine):
     _evict(conn)
 
     resp = tv.post("app/redownload", _LANTERN, token="x" * 43)
 
     assert (resp.status_code, resp.json()["error"]) == (404, "not_found")
-    assert not radarr.add_movie.called
+    assert KEY not in engine.states([KEY])

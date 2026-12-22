@@ -2253,7 +2253,7 @@
   var COPY_LEAVE = 'You can leave this page &mdash; the copy keeps coming.';
   var COPY_OFFER = 'Get another copy fetches a different copy of this title. It takes a few minutes.';
   var COPY_OFFER_DOLBY = 'Get another copy replaces it with a copy without Dolby Vision that plays here. It takes a few minutes.';
-  var COPY_SAYS_OLD_FILE = /old copy is still there|no file now/;
+  var COPY_SAYS_OLD_FILE = /old copy is still there/;
   var COPY_FAILED = 'Couldn’t start it. Nothing changed. Try again in a moment.';
   var COPY_NOT_EITHER = 'The new copy didn&rsquo;t play here either.';
   var COPY_NOT_PLAYED = 'The original didn’t play here, and neither did a converted copy.';

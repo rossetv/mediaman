@@ -1147,11 +1147,10 @@ Object.assign(APP, {
   async titleRequest(status) {
     const no = (code, message, outcome, more) => [code, { ok: false, error: message, message, outcome, ...more }];
     const answer = {
-      200: { ok: true, message: 'Radarr took it.', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
+      200: { ok: true, message: 'mediaman took it.', outcome: 'queued' }, 409: no(409, 'It has already been added', 'already_asked'),
       none: { ok: true, message: 'Season 3 is already on its way.', outcome: 'already_asked' },
-      off: no(409, 'Season 3 can’t be asked for: downloads are off for this show.', 'downloads_off'),
       downloading: no(409, 'It has already been added', 'already_downloading'), repeat: no(429, 'Duplicate request', 'already_asked', { duplicate: true }),
-      429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'Radarr said no', 'refused', { retry: false }), 0: [502, null],
+      429: no(429, 'Too many download requests — slow down', 'over_quota'), 502: no(502, 'mediaman said no', 'refused', { retry: false }), 0: [502, null],
     }[status];
     const t = await titled(MOVIE({ in_library: false, library_ref: null, play: null, cast: [], download: { state: null, tmdb_id: 77, request: { url: '/api/recommended/3/download' } } }));
     t.answers['app/request'] = answer;
@@ -1479,7 +1478,7 @@ const PLAYER = {
   // but the state, and only the way back is offered; the server's own words are said where it has them.
   async anotherCopyEnds(step) {
     const t = await inApp();
-    const reasons = { not_in_arr: 'Radarr said so.', retry: 'Radarr said so.', 'retry-old': 'Radarr said so. The old copy is still there.', 'retry-lost': 'Radarr said so, so this title has no file now.' };
+    const reasons = { not_in_arr: 'The server said so.', retry: 'The server said so.', 'retry-old': 'The server said so. The old copy is still there.' };
     t.answers['app/another-copy/101'] = { ok: true, step: step.split('-')[0], reason: reasons[step] || null, tried: true };
     await cannotPlay(t, step.endsWith('-dolby') ? 'unplayable_dolby_vision_5' : 'unplayable');
     const gets = () => t.paths('app/another-copy/101').length;

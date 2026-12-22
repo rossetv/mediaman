@@ -599,7 +599,7 @@
 
   /* ── what was evicted, and its way back ── */
 
-  // arriving: Radarr or Sonarr has the file and Plex is yet to list it.
+  // arriving: the file is downloaded and Plex is yet to list it.
   var BACK_SAYS = { evicted: '', queued: 'Queued', downloading: 'Downloading', arriving: 'Almost ready', ready: '' };
 
   /* How much of it is back, from 0 to 1. */
@@ -1250,7 +1250,6 @@
     if (status === 409 && NO_VIEWER[got.error]) return null;
     if (status === 200 && outcome === 'already_asked') return { state: 'Already asked for', words: sentence || title + ' was asked for already.' };
     if (status === 200) return { state: 'Asked for', words: sentence || title + ' is asked for. It shows in Downloads on Home.' };
-    if (outcome === 'downloads_off') return { words: 'Downloads are off for this show. Ask an admin to turn them on.' };
     if (outcome === 'already_downloading') return { state: 'Already downloading', words: title + ' is downloading already.' };
     if (outcome === 'already_asked' || (!outcome && (status === 409 || (status === 429 && got.duplicate)))) {
       return { state: 'Already asked for', words: title + ' was asked for already.' };

@@ -25,7 +25,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.responses import Response
 
-from mediaman.domain.acquisition.state import waits_its_turn
 from mediaman.domain.auth import tv_viewer
 from mediaman.domain.auth.tv_viewer import Viewer, device_viewer
 from mediaman.domain.downloads import strip
@@ -33,7 +32,6 @@ from mediaman.domain.library import catalog
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
-from mediaman.shared.deadline import answer_within
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo
@@ -702,7 +700,7 @@ def app_unkeep(
 
 def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
     """What became of a request: queued, already_asked, already_downloading, season_leaving,
-    downloads_off, over_quota or refused."""
+    over_quota or refused."""
     told = _body(answer)
     seasons = told.get("seasons") if isinstance(told, dict) else None
     results = {s.get("result") for s in seasons or () if isinstance(s, dict)}
@@ -711,18 +709,15 @@ def _outcome(request: Request, body: _DownloadRequest, answer: Response) -> str:
         return "already_asked" if results and not results & {"asked", "unrecorded"} else "queued"
     if answer.status_code == 409 and "leaving" in results:
         return "season_leaving"
-    if answer.status_code == 409 and "show_unmonitored" in results:
-        return "downloads_off"
     if answer.status_code == 409:
-        with answer_within():
-            arr = catalog.arr_view(get_db(), request.app.state.config.secret_key)
+        view = catalog.arr_view(get_db(), request.app.state.config.secret_key)
         kind = "movie" if body.media_type == "movie" else "show"
-        state, _pct = arr.state(kind, body.tmdb_id)
+        state, _pct = view.state(kind, body.tmdb_id)
         # One waiting its turn reads Queued on Watch, but the TV says it is on its way.
-        if state == "queued" and (
-            arr.waits_its_turn(kind, body.tmdb_id)
-            if isinstance(arr, catalog.EngineView)
-            else waits_its_turn(kind, body.tmdb_id, arr.caches)
+        if (
+            state == "queued"
+            and isinstance(view, catalog.EngineView)
+            and view.waits_its_turn(kind, body.tmdb_id)
         ):
             state = "downloading"
         return "already_downloading" if state == "downloading" else "already_asked"

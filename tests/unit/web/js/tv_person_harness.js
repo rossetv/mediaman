@@ -31,7 +31,7 @@ async function person(answer, wraps) {
 }
 
 const SCENARIOS = {
-  // A title Plex has, one Radarr or Sonarr holds, one part held, and ones nobody has.
+  // A title Plex has, one downloaded and not yet in Plex, one part held, and ones nobody has.
   held: () => person({
     total: 5,
     items: [

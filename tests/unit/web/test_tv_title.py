@@ -104,14 +104,13 @@ def test_a_show_marks_next_up_switches_season_on_focus_rest_and_plays_episodes()
 @pytest.mark.parametrize(
     ("status", "said", "after"),
     [
-        ("200", "Radarr took it.", ["Asked for"]),
+        ("200", "mediaman took it.", ["Asked for"]),
         ("none", "already on its way", ["Already asked for"]),
-        ("off", "Downloads are off for this show", ["Request"]),
         ("409", "asked for already", ["Already asked for"]),
         ("repeat", "asked for already", ["Already asked for"]),
         ("downloading", "downloading already", ["Already downloading"]),
         ("429", "Too many download requests", ["Request"]),
-        ("502", "Not asked for: Radarr said no", ["Request"]),
+        ("502", "Not asked for: mediaman said no", ["Request"]),
         ("0", "not answering", ["Request"]),
     ],
 )
@@ -916,7 +915,7 @@ def test_an_evicted_film_comes_back_by_one_press_queued_at_once_then_followed_to
     down = out["downloading"]
     assert down["buttons"] == ["Downloading 40%"] and down["focused"] == "Downloading 40%"
     assert "scaleX(0.4)" in down["fill"] and down["kick"] == "Film · Not in your library"
-    # Radarr has the file but Plex does not list it yet: still on its way, never Ready or Play.
+    # The file is downloaded but Plex does not list it yet: still on its way, never Ready or Play.
     assert (
         out["arriving"]["buttons"] == ["Almost ready"]
         and out["arriving"]["kick"] == "Film · Not in your library"
