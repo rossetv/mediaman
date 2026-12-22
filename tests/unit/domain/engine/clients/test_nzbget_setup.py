@@ -588,6 +588,20 @@ def test_after_a_restart_of_mediaman_and_one_of_nzbget_a_press_works_again(
     assert nzbget.file == CONFIG + ADDED
 
 
+def test_a_note_made_while_the_clock_was_ahead_is_cleared_by_nzbgets_next_restart(
+    client, nzbget, clock, monkeypatch, meta
+):
+    _press_and_lose_sight(client, nzbget, monkeypatch)
+    nzbget.file = CONFIG
+    meta.execute("UPDATE engine_meta SET value = ?", (str(int(clock.time()) + 10**7),))
+    meta.commit()
+    assert refusal(client).code == "nzbget_unsure"
+    clock.sleep(60)
+    nzbget.restart()
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+
+
 def test_nothing_is_saved_when_that_cannot_be_noted_first(client, nzbget, meta):
     meta.execute("PRAGMA query_only = ON")
     try:

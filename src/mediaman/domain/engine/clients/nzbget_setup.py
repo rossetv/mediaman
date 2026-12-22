@@ -397,14 +397,18 @@ def _save(client: NzbgetClient, options: list[Option]) -> None:
         raise DownloadRefusedError("NZBGet did not run saveconfig")
 
 
+def _write_note(when: int) -> None:
+    with write_transaction(conn := get_db()):
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+            (_UNSETTLED_KEY, str(when)),
+        )
+
+
 def _note_unsettled(before: list[Option], sent: list[Option]) -> None:
     global _unsettled
     try:
-        with write_transaction(conn := get_db()):
-            conn.execute(
-                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-                (_UNSETTLED_KEY, str(int(time.time()))),
-            )
+        _write_note(int(time.time()))
     except sqlite3.Error:
         logger.exception("could not note that NZBGet's settings are being saved")
         raise _refused(
@@ -435,8 +439,14 @@ def _check_not_forgotten(client: NzbgetClient) -> None:
     )
     if noted is None:
         return
+    # A clock that was ahead when the note was made would keep every later start before it.
+    since = min(int(noted[0]), int(time.time()))
+    if since < int(noted[0]):
+        # The press is refused either way, and the next one tries to write it again.
+        with contextlib.suppress(sqlite3.Error):
+            _write_note(since)
     age = client.status().get("UpTimeSec")
-    if not isinstance(age, int) or time.time() - age < int(noted[0]) + _SINCE_SECONDS:
+    if not isinstance(age, int) or time.time() - age < since + _SINCE_SECONDS:
         raise SetupNotDone(
             "nzbget_unsure",
             "mediaman was restarted before it could tell whether NZBGet had saved its settings "
