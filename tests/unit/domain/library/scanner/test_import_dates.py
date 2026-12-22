@@ -153,7 +153,7 @@ def test_files_the_first_run_import_stamped_with_one_moment_are_left_to_plex_dat
     assert cache.get("/library/movies/New Film (2026)/f.mkv") == NEWER.isoformat()
     assert cache.get("/library/tv/Show/Season 01") == (NEWER + timedelta(days=1)).isoformat()
     # Plex's date is the real one, so a deletion need not wait for them.
-    assert not cache.date_unknown("/library/movies/Old Film (2001)/f.mkv", movie=True)
+    assert not cache.date_unknown()
 
 
 class _Failing:
@@ -181,7 +181,6 @@ def test_while_the_engine_cannot_be_read_no_date_is_known(monkeypatch, mode, eng
     cache = ImportDates()
 
     assert cache.get("/movies/F/f.mkv") is None
-    assert cache.date_unknown()
     assert cache.date_unknown()
 
 
