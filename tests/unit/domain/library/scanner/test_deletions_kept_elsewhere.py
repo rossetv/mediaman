@@ -26,7 +26,9 @@ def media(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
     # Without a running engine nothing is deleted at all, and these would pass for that.
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(current, "_published", [FakeEngine()])
+    monkeypatch.setattr(
+        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
+    )
     return root
 
 

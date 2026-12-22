@@ -521,7 +521,9 @@ class TestKeepShowCoversUnlistedSeasons:
         from mediaman.domain.library.scanner.deletions import DeletionExecutor
 
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-        monkeypatch.setattr(current, "_published", [FakeEngine()])
+        monkeypatch.setattr(
+            current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
+        )
         root = tmp_path / "tv"
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(root))
         folders = []

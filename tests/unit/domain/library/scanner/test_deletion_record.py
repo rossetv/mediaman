@@ -39,7 +39,9 @@ _ADDED = datetime(2020, 1, 1, tzinfo=UTC)
 def _engine_on(monkeypatch):
     """A delete needs the running engine; this one holds no title, so only Plex's files go."""
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(current, "_published", [FakeEngine()])
+    monkeypatch.setattr(
+        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
+    )
 
 
 class _Died(BaseException):

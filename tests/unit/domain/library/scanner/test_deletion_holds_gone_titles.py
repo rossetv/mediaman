@@ -31,7 +31,9 @@ _SEASON = {"media_type": "tv_season", "show_title": "Title"}
 def _engine_on(monkeypatch):
     """A delete needs the running engine; this one holds no title, so only Plex's files go."""
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(current, "_published", [FakeEngine()])
+    monkeypatch.setattr(
+        current, "_published", [FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))]
+    )
 
 
 @pytest.fixture
@@ -150,7 +152,9 @@ class _GoneLibrary:
         """Run the deletion pass over every due row, told what the scan found."""
         gone = fetch_gone_library_ids(self.conn, self.libraries)
         DeletionExecutor(conn=self.conn).execute(
-            unread_libraries=engine._left_out, gone_libraries=gone, arr_dates=engine._arr_cache
+            unread_libraries=engine._left_out,
+            gone_libraries=gone,
+            import_dates=engine._import_dates,
         )
 
     def _scan_until_pruned(self):
