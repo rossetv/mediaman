@@ -53,7 +53,12 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
-from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
+from mediaman.domain.engine.failures import (
+    NO_VIDEO,
+    NOT_A_VIDEO,
+    NOTHING_TO_IMPORT,
+    UNREAD_RUNTIME,
+)
 from mediaman.domain.engine.importing import cleanup, disks, naming
 from mediaman.domain.engine.importing.sample import (
     NotAVideo,
@@ -874,7 +879,7 @@ class Importer:
             if _worthless(flagged):
                 bad = Reason.NOT_A_VIDEO in reasons
                 raise _NothingToImport(NOT_A_VIDEO if bad else NO_VIDEO, flagged)
-            raise _NothingToImport("the download holds nothing to import", flagged)
+            raise _NothingToImport(NOTHING_TO_IMPORT, flagged)
         title = _title(conn, grab)
         if title is None:
             raise _Hold("the title has no root folder to import into")
