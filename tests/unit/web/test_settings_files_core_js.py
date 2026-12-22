@@ -1,0 +1,82 @@
+"""What Quality & Files saves, keeps and sends late, run under node against a small fake DOM."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+HARNESS = Path(__file__).parent / "js" / "settings_files_core_harness.js"
+
+
+def _run(scenario: str):
+    result = subprocess.run(
+        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_save_sends_only_what_changed_and_no_new_rules_left_untouched() -> None:
+    got = _run("onlyWhatChanged")
+
+    assert got["before"][0] == "Ready to set up" and got["before"][2] == "Set Up"
+    profiles = got["body"]["profiles"]
+    assert profiles == [
+        {"key": "7", "max_quality": "Bluray-1080p"},
+        {"key": "new-1", "kind": "tv", "for_library": "2", "max_quality": "WEBDL-720p"},
+    ]
+    assert got["body"]["libraries"] == [
+        {
+            "plex_library_id": "2",
+            "kind": "tv",
+            "profile": "new-1",
+            "root_folder_id": 1,
+            "new_folder": None,
+            "series_type_default": "standard",
+            "monitor_new": "all",
+        }
+    ]
+
+
+def test_what_is_changed_while_a_save_is_out_stays_unsaved_under_the_new_rules_own_id() -> None:
+    got = _run("editedWhileSaving")
+
+    assert got["bar"][0] == "Unsaved changes"
+    assert got["second"] == {
+        "profiles": [
+            {"key": "7", "upgrades_allowed": False},
+            {"key": "9", "max_quality": "WEBDL-720p"},
+        ],
+        "libraries": [],
+    }
+
+
+def test_a_save_told_to_wait_counts_down_then_sends_what_the_draft_holds_by_then() -> None:
+    got = _run("waits")
+
+    assert got["counting"][:2] == ["A lot of changes at once", "Saving in 2 s"]
+    assert got["before"] == 1
+    assert got["result"] is True and got["last"] == "Bluray-2160p"
+
+
+def test_a_refused_save_says_why_tells_the_view_and_keeps_the_draft() -> None:
+    got = _run("refused")
+
+    assert got["result"] is False
+    assert got["bar"][:2] == ["Not saved", "There are already rules called “Small”."]
+    assert got["at"] == [{"profile": "7"}]
+    assert got["name"] == "Small" and got["up"] is True
+
+
+def test_a_fresh_read_keeps_the_unsaved_change_and_takes_what_else_changed() -> None:
+    assert _run("readAgain") == {"min": "DVD", "max": "Bluray-1080p", "unsaved": True}
+
+
+def test_what_is_sent_late_goes_when_its_toast_does_or_the_page_does_and_never_after_undo() -> None:
+    got = _run("late")
+
+    assert got["undo"] == {"undone": 1, "got": None, "sent": []}
+    assert got["whileOffered"] == []
+    assert got["toastGone"] == {"sent": [False], "got": {"ok": True}}
+    assert got["leaving"] == {"sent": [False, True], "dismissed": True}
