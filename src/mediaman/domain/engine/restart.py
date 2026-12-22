@@ -8,9 +8,8 @@ The download side is settled by the watcher as it reads the client, with the cal
 
 * a grab the old process left in ``sending`` is adopted when the client has its job, by its
   tracking id; when the client keeps lacking it, it is imported from its folder if that is
-  on disk, ``lost_send`` fails it as ours when the client could not have dropped it (its
-  history reaches back past the send), and otherwise it is held; it is never sent again
-  (its NZB went with the old process);
+  on disk, and ``lost_send`` fails it as ours when nothing of it is there, so that it is
+  searched for again; it is never sent again (its NZB went with the old process);
 * a finished job is imported, and a failed one goes through engine.failures, as at any time;
 * a job the client reports as deleted by hand cancels its grab
   (engine.failures.job_deleted); one it merely lacks is held, as it may have left the

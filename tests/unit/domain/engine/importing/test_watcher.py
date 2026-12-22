@@ -69,7 +69,6 @@ class _Client:
         self.down = False
         self.history_down = False
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
-        self.keep_days = 7
         self.inter = "/downloads/intermediate"
 
     def queue(self):
@@ -90,8 +89,8 @@ class _Client:
             ClientCategory("mm-movies", "/downloads/.mediaman-incoming/mm-movies"),
         ]
 
-    def keep_history_days(self):
-        return self.keep_days
+    def news_server_fails(self, since):
+        return False
 
     def inter_dir(self):
         return self.inter
@@ -1468,26 +1467,47 @@ def test_a_send_an_earlier_process_left_that_the_client_keeps_lacking_fails_as_o
     assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
-def test_a_send_an_earlier_process_left_is_held_when_the_client_lists_nothing_at_all(
+def test_a_send_an_earlier_process_left_is_searched_for_again_when_the_client_lists_nothing(
     conn, client, make
 ):
     gid = _grab(conn, at=EARLIER)
-    w = make()
+    asked = []
+    w = make(next_release=asked.append)
     w.poll()
+    assert asked == []  # the client may only just have started
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
-    assert _state(conn, gid) == "held"
+    row = state.get_grab(conn, gid)
+    assert row["state"] == "failed" and row["our_fault"] == 1
+    assert [(unit.kind, unit.title_id) for unit in asked] == [("movie", row["title_id"])]
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
-def test_a_send_older_than_the_clients_history_is_held_not_failed(conn, client, make):
+def test_a_grab_held_since_a_restart_that_the_client_never_took_is_searched_for_again(
+    conn, client, make
+):
     gid = _grab(conn, at=EARLIER)
-    client.queued = [_job(tracking="someone-elses")]
-    client.keep_days = 0
-    w = make()
+    state.set_grab_state(conn, gid, "held", NOW, error=watcher.MISSING, our_fault=True)
+    asked = []
+    w = make(next_release=asked.append)
     w.poll()
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
-    assert _state(conn, gid) == "held"
+    assert _state(conn, gid) == "failed" and len(asked) == 1
+
+
+def test_a_send_an_earlier_process_left_is_not_fetched_again_while_its_folder_is_there(
+    conn, lib, client, make
+):
+    gid = _grab(conn, at=EARLIER)
+    folder = _movie_folder(lib, client)
+    client.queued = []
+    asked = []
+    w = make(next_release=asked.append)
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    assert folder.is_dir() and _state(conn, gid) == "held" and asked == []
 
 
 def test_a_send_still_waiting_in_this_process_is_never_failed_for_a_missing_job(conn, client, make):

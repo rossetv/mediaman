@@ -53,6 +53,9 @@ class _Client:
     def history(self):
         return list(self.finished)
 
+    def news_server_fails(self, since):
+        return False
+
     def categories(self):
         return [ClientCategory(f"mm-{k}", f"/dl/mm-{k}") for k in KINDS]
 

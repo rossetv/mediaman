@@ -388,9 +388,11 @@ def fail_release(
     *,
     error: str,
     blocklist: Iterable[Mapping[str, Any]] = (),
+    ours: bool = False,
 ) -> list[int] | None:
     """Fail the grab for its release's fault, blocklist *blocklist* and count one failure for
-    each season (-1 for a movie) the grab was for, all in one transaction.
+    each season (-1 for a movie) the grab was for, all in one transaction. With *ours* the
+    fault is ours and no failure is counted.
 
     Each entry of *blocklist* holds ``release_title`` and may hold ``guid``, ``indexer_id``,
     ``published_at`` and ``size_bytes``; one whose guid is listed already is skipped. A
@@ -404,8 +406,8 @@ def fail_release(
             return None
         conn.execute(
             "UPDATE engine_grabs SET state = 'failed', state_since = ?, updated_at = ?,"
-            " last_error = ?, our_fault = 0 WHERE id = ?",
-            (now, now, error, grab_id),
+            " last_error = ?, our_fault = ? WHERE id = ?",
+            (now, now, error, int(ours), grab_id),
         )
         units = grab_units(conn, grab_id)
         conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
@@ -434,7 +436,7 @@ def fail_release(
                     now,
                 ),
             )
-        if row["origin"] == "upgrade":
+        if ours or row["origin"] == "upgrade":
             return []
         return [
             season

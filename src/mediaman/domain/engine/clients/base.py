@@ -70,6 +70,9 @@ class DownloadJob:
     #: Not one of the job's articles could be downloaded. False too where it is not known.
     #: History only.
     nothing_downloaded: bool = False
+    #: How many of the job's articles were downloaded so far, and how many could not be.
+    articles_got: int = 0
+    articles_failed: int = 0
 
     @property
     def progress(self) -> float:
@@ -138,6 +141,11 @@ class DownloadClient(Protocol):
     def inter_disk(self) -> tuple[int, int] | None:
         """The size of the disk ``inter_dir`` is on and what is free there, as the client reads
         them; None when it does not say. Raises DownloadClientError when it cannot be reached."""
+        ...
+
+    def news_server_fails(self, since: float) -> bool:
+        """Whether the client has failed to connect to a news server, or was refused by one,
+        since *since* (a time stamp), and may download. Raises DownloadClientError."""
         ...
 
     def test(self, category: str | None = None) -> None:

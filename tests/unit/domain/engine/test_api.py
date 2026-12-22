@@ -200,6 +200,9 @@ class _Client:
     def resume(self, job: DownloadJob) -> None:
         self.change(job.tracking_id or "", status=JobStatus.QUEUED)
 
+    def news_server_fails(self, since) -> bool:
+        return False
+
     def categories(self) -> list[ClientCategory]:
         return [ClientCategory(c, str(self.downloads / c)) for c in ("mm-movies", "mm-tv")]
 

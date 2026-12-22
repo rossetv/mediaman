@@ -188,7 +188,7 @@ class Runtime:
         self._read_tmdb(conn)
         slots = build_slots(conn, self._secret_key)
         status = IndexerStatusService(DbStatusStore(self._connect), clock=self._clock)
-        saved = SavedClient(self._connect, self._secret_key)
+        saved = SavedClient(self._connect, self._secret_key, self._clock)
         setup = saved.setup() if mode == "on" else None
         if setup is not None:
             try:

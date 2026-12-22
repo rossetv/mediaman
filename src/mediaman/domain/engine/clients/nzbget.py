@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -57,6 +58,7 @@ _HISTORY_FIELDS = frozenset(
         "DeleteStatus",
         "MarkStatus",
         "SuccessArticles",
+        "FailedArticles",
     }
 )
 
@@ -67,7 +69,19 @@ _MIN_MAJOR_VERSION = 16
 _DEFAULT_KEEP_HISTORY_DAYS = "7"
 
 _OK = ("SUCCESS", "NONE")
-_DELETE_FAILED = ("HEALTH", "DUPE", "SCAN", "COPY", "BAD")
+_DELETE_FAILED = ("HEALTH", "SCAN", "BAD")
+#: NZBGet turned the job away as one it has or had already, which says nothing against it.
+_DELETE_DUPLICATE = ("DUPE", "COPY", "GOOD")
+
+#: What NZBGet logs as a news server cannot be connected to or refuses the login. The lines hold
+#: the server's name and more, so they are matched and never shown.
+_SERVER_FAILS = {
+    "ERROR": re.compile(r"Authorization .*failed|Connection to .* failed|requested authorization"),
+    "WARNING": re.compile(r"Blocking .* for \d+ sec"),
+}
+#: How many of the log's latest entries are read. A server that fails is tried again every few
+#: seconds and says so each time.
+_LOG_ENTRIES = 200
 
 
 @dataclass(frozen=True)
@@ -101,6 +115,10 @@ def _int64(high: object, low: object) -> int:
     hi = high if isinstance(high, int) else 0
     lo = low if isinstance(low, int) else 0
     return (hi << 32) | lo
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) else 0
 
 
 def _slim_history_entry(obj: dict[str, object]) -> dict[str, object]:
@@ -180,11 +198,12 @@ class NzbgetClient:
     def _call_list(
         self,
         method: str,
+        params: list[object] | None = None,
         *,
         max_bytes: int = _MAX_BYTES,
         object_hook: Callable[[dict[str, object]], object] | None = None,
     ) -> list[dict[str, object]]:
-        result = self._call(method, max_bytes=max_bytes, object_hook=object_hook)
+        result = self._call(method, params, max_bytes=max_bytes, object_hook=object_hook)
         if not isinstance(result, list) or not all(isinstance(r, dict) for r in result):
             raise DownloadClientError(f"NZBGet reply for '{method}' is not a list of objects")
         return result
@@ -250,6 +269,8 @@ class NzbgetClient:
                     remaining_bytes=remaining,
                     in_history=False,
                     client_paused=globally_paused,
+                    articles_got=_count(g.get("SuccessArticles")),
+                    articles_failed=_count(g.get("FailedArticles")),
                 )
             )
         return jobs
@@ -279,6 +300,8 @@ class NzbgetClient:
                     our_fault=our_fault,
                     unpacked=h.get("UnpackStatus") == "SUCCESS",
                     nothing_downloaded=h.get("SuccessArticles") == 0,
+                    articles_got=_count(h.get("SuccessArticles")),
+                    articles_failed=_count(h.get("FailedArticles")),
                     # NZBGet's own rule for deleting DestDir with a history entry
                     # (HistoryCoordinator::HistoryDelete); any other entry goes alone.
                     removal_deletes_files=delete_status not in ("", "NONE")
@@ -317,6 +340,8 @@ class NzbgetClient:
             (failed if delete_status in _DELETE_FAILED else warned).append(
                 f"deleted {delete_status}"
             )
+            if delete_status in _DELETE_DUPLICATE:
+                ours.append(f"deleted {delete_status}")
         if failed:
             return JobStatus.FAILED, "; ".join(failed + warned), False
         if warned:
@@ -389,6 +414,19 @@ class NzbgetClient:
         total = _int64(status.get("TotalInterDiskSpaceHi"), status["TotalInterDiskSpaceLo"])
         free = _int64(status.get("FreeInterDiskSpaceHi"), status.get("FreeInterDiskSpaceLo"))
         return (total, free) if total > 0 else None
+
+    def news_server_fails(self, since: float) -> bool:
+        status = self._call("status")
+        if isinstance(status, dict) and (
+            status.get("DownloadPaused") or status.get("QuotaReached")
+        ):
+            return False
+        return any(
+            _count(entry.get("Time")) >= since
+            and (said := _SERVER_FAILS.get(str(entry.get("Kind")))) is not None
+            and said.search(str(entry.get("Text"))) is not None
+            for entry in self._call_list("log", [0, _LOG_ENTRIES])
+        )
 
     def keep_history_days(self) -> int:
         return self._keep_history_days(self._config())

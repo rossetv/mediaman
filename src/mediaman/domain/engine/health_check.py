@@ -1,6 +1,6 @@
 """What stands in the engine's way, in plain words for an admin: setup that downloading cannot
 do without, root folders it could not clear an old file from, an NZBGet that forgets finished
-downloads, and grabs held for a fault of ours."""
+downloads, a news server that gives it nothing, and grabs held for a fault of ours."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from typing import cast
 import requests
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store, read_cache
+from mediaman.domain.engine import config_store, news_server, read_cache
 from mediaman.domain.engine.clients.base import DownloadClient, DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.failures import held_problems
@@ -108,6 +108,7 @@ def engine_problems(
         *(_GAP_PROBLEMS[gap] for gap in download_gaps(conn)),
         *_roots_outside(conn, delete_roots),
         *([] if client_down else _history_dropped(conn, secret_key)),
+        *news_server.problems(conn),
         *held_problems(conn),
     ]
 
