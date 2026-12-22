@@ -69,6 +69,9 @@ def _library(conn: sqlite3.Connection, source: str | None, finished: bool) -> di
     from mediaman.domain.setup import adopt_run
 
     apps = [app for app in _APPS if arr_move._moved_in(conn, app)]
+    # A move that brought no app's library in has answered nothing.
+    if source == "arr" and not apps:
+        source = None
     (came,) = conn.execute(
         "SELECT COUNT(*) FROM arr_id_map WHERE arr_kind IN ('series', 'movie')"
     ).fetchone()

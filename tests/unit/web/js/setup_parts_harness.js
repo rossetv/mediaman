@@ -350,6 +350,23 @@ const scenarios = {
     return { head: t.q('.fs-msg b').textContent, said: t.q('.fs-msg span').textContent };
   },
 
+  async heldKeys() {
+    const message = 'The move is not finished: a file is missing.';
+    const job = { job: { id: 'j1', kind: 'arr', state: 'failed', phase: '', done: 0, total: 0, summary: null, held: true, error: { code: 'failed', message } }, elsewhere: null };
+    const t = await open('library', {
+      state: 'library_partly',
+      job,
+      answers: {
+        'POST /api/setup/import/j1/map': () => {
+          job.job = { ...job.job, state: 'running', error: null, held: undefined };
+          return { id: 'j1' };
+        },
+      },
+    });
+    await t.submit();
+    return { sent: t.sent('POST', '/api/setup/import/j1/map'), checked: t.sent('POST', '/api/setup/import/arr/dry-run').length, stage: t.stage(), keyFields: t.all('input').length };
+  },
+
   async savedKeys() {
     const job = { job: null, elsewhere: null };
     const t = await open('library', {
@@ -389,11 +406,11 @@ const scenarios = {
   async stillOwed() {
     const owed = [
       { title: '<img src=x>', reason: 'TMDB could not be read for it' },
-      { title: 'Attic films', reason: 'Plex could not list it (ConnectionError)' },
+      { title: 'Attic films', reason: 'Plex could not list it' },
     ];
     /* The first press is refused; the second is never answered. */
     let presses = 0;
-    const skipped = [{ title: 'Shed Stories', reason: 'the engine refused it: UNIQUE constraint failed: engine_movies.tmdb_id' }];
+    const skipped = [{ title: 'Shed Stories', reason: 'mediaman could not save it' }];
     const t = await cameTo('plex', 'overview_read_still_owed', { series: 86, owed, owed_total: 2, specials: 12, skipped, skipped_total: 1 }, {
       'POST /api/setup/import/plex': () => (presses++ ? new Promise(() => {}) : refusal('no_plex', 'Plex is not connected.')),
     });

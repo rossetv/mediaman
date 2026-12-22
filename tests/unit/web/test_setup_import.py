@@ -82,10 +82,12 @@ def _job(job_id: str) -> setup_import._Job:
 
 
 def _until(job: setup_import._Job, *states: str) -> setup_import._Job:
-    """Wait, a few seconds at most, for *job* to reach one of *states*; ended ones fully."""
+    """Wait, a few seconds at most, for *job* to reach one of *states*; ended and held ones
+    fully."""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         ended = job.state not in ("done", "failed") or job.ended_at is not None
+        ended = ended or (job.held and not job.stop)
         if job.state in states and ended:
             return job
         time.sleep(0.01)
@@ -271,7 +273,7 @@ def test_apply_with_a_root_folder_mediaman_cannot_see_fails_naming_it(
     error = client.get(f"/api/setup/import/{job_id}").json()["error"]
     assert (error["code"], error["paths"]) == ("missing_roots", [str(unseen)])
     assert str(unseen) in error["message"]
-    assert job.targets is None
+    assert job.held  # the disk may yet be mounted, and the move tried again
     assert _setting(conn, "setup_source") is None
 
 
@@ -1562,3 +1564,73 @@ def test_a_reading_takes_nothing_from_a_server_the_libraries_were_not_chosen_on(
 
     assert (job.state, ran) == ("failed", [])
     assert job.error["code"] == "other_server"
+
+
+def _stopped_move(client, monkeypatch, failure) -> tuple[str, setup_import._Job]:
+    """A move whose apply fails with *failure*, waited for until it has."""
+
+    def broken(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(service, "dry_run", lambda *a, **k: {"roots": []})
+    monkeypatch.setattr(service, "apply", broken)
+    job_id = _start_arr(client)
+    job = _until(_job(job_id), "ready")
+    client.post(f"/api/setup/import/{job_id}/apply")
+    return job_id, _until(job, "failed")
+
+
+def _silent_disk() -> Exception:
+    failure = service.MigrationError("The disk does not answer.")
+    failure.__cause__ = on_disk.DiskSilent("/media/tv")
+    return failure
+
+
+@pytest.mark.parametrize(
+    ("failure", "given_up"),
+    [
+        (service.FilesMissing(["one file is missing"]), "cancel"),
+        (service.MissingRootsError(["/media/tv"]), "finish"),
+        (_silent_disk(), "wait"),
+    ],
+    ids=["missing files", "missing folders", "silent disk"],
+)
+def test_a_move_a_disk_stopped_keeps_its_keys_to_try_again_until_it_is_given_up(
+    client_for, monkeypatch, caplog, failure, given_up
+):
+    caplog.set_level(logging.DEBUG)
+    if given_up == "wait":
+        monkeypatch.setattr(setup_import, "_READY_SECONDS", 0.5)
+    client = client_for()
+    job_id, job = _stopped_move(client, monkeypatch, failure)
+
+    shown = client.get(f"/api/setup/import/{job_id}")
+    assert shown.json()["held"] is True
+    assert SONARR_KEY not in shown.text + caplog.text and RADARR_KEY not in shown.text + caplog.text
+
+    again = client.post(f"/api/setup/import/{job_id}/map", json={"root_map": ""})
+
+    assert again.status_code == 202, again.text
+    _until(job, "ready")
+    assert job.targets is not None
+    client.post(f"/api/setup/import/{job_id}/apply")
+    _until(job, "failed")
+    if given_up == "cancel":
+        client.post(f"/api/setup/import/{job_id}/cancel")
+    elif given_up == "finish":
+        setup_import.let_waiting_moves_go()
+    deadline = time.monotonic() + 10
+    while job.ended_at is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert job.targets is None
+    assert client.get(f"/api/setup/import/{job_id}").json().get("held") is None
+
+
+def test_a_move_an_app_broke_off_keeps_no_keys(client_for, monkeypatch):
+    client = client_for()
+
+    job_id, job = _stopped_move(client, monkeypatch, service.ArrUnreachable("Sonarr is gone."))
+
+    _until(job, "failed")
+    assert job.targets is None
+    assert client.get(f"/api/setup/import/{job_id}").json().get("held") is None

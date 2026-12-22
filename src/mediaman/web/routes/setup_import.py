@@ -106,7 +106,7 @@ class _Stopped(Exception):
 class _Job:
     username: str
     kind: Kind
-    # The keys live here, and only while the job runs or waits to be applied.
+    # The keys live here, and only while the job runs, waits to be applied or is held.
     targets: tuple[ArrTarget | None, ArrTarget | None] | None = field(default=None, repr=False)
     # The apps' folders as mediaman sees them, for the dry run and the apply alike.
     root_map: RootMap = field(default_factory=list)
@@ -122,6 +122,8 @@ class _Job:
     stop: bool = False
     #: Asked for once more while it ran, as when other libraries are chosen meanwhile.
     again: bool = False
+    #: Failed, with its keys kept a while to try again.
+    held: bool = False
     ended_at: float | None = None
     go: threading.Event = field(default_factory=threading.Event, repr=False)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -202,7 +204,7 @@ def _find(session: str, username: str, job_id: str | None = None) -> _Job | None
 
 def _end(job: _Job) -> None:
     with job.lock:
-        job.targets = None
+        job.targets, job.held = None, False
         job.ended_at = time.monotonic()
 
 
@@ -246,45 +248,88 @@ def _mark(
     )
 
 
+def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
+    """Dry run, wait to be applied or tried again with folders, apply."""
+    from mediaman.domain.engine.migrate import service
+
+    assert job.targets is not None
+    while job.state == "running":
+        _check(job, db_path, secret_key)
+        job.go.wait(_READY_SECONDS)
+        with job.lock:
+            if job.stop:
+                raise _Stopped
+            if not job.go.is_set():  # set only with a state to go on in
+                _fail(job, _EXPIRED)
+                return
+    assert job.summary is not None
+    if unseen := service.unseen_roots(job.summary):
+        raise service.MissingRootsError(unseen)
+    conn = open_thread_connection(db_path)
+    try:
+        job.summary = service.apply(
+            conn,
+            secret_key,
+            *job.targets,
+            job.note,
+            actor=job.username,
+            root_map=job.root_map,
+        )
+        # Under the lock ``start_reading`` takes, so it writes over no finished move.
+        with _jobs_lock:
+            # apply wrote the audit entry for the whole import.
+            _mark(conn, secret_key, _source_after_move(conn, job.targets))
+            job.state = "done"
+        current.carry_over()
+    finally:
+        conn.close()
+
+
+def _a_disk_may_mend(exc: Exception) -> bool:
+    """Whether a move stopped because a disk did not answer or lacked files: with the disk put
+    right, the same move goes through."""
+    from mediaman.domain.engine.library import on_disk
+    from mediaman.domain.engine.migrate import service
+
+    lacking = (service.FilesMissing, service.MissingRootsError)
+    return isinstance(exc, lacking) or isinstance(exc.__cause__, on_disk.DiskSilent)
+
+
+def _wait_to_try_again(job: _Job, error: dict[str, Any]) -> bool:
+    """Say why the move failed and keep its keys ``_READY_SECONDS``: True once another try is
+    asked for, False once that time is up."""
+    with job.lock:
+        if job.stop:
+            raise _Stopped
+        job.go.clear()
+        _fail(job, error)
+        job.held = True
+    job.go.wait(_READY_SECONDS)
+    with job.lock:
+        if job.stop:
+            raise _Stopped
+        job.held = False
+        return job.go.is_set()
+
+
 def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
-    """Dry run, wait to be applied or tried again with folders, apply; the keys go when this
-    ends, however it ends."""
+    """Carry a move through, holding it for another try where a disk stopped it; the keys go
+    when this ends, however it ends."""
     from mediaman.domain.engine.migrate import service
     from mediaman.domain.engine.migrate.reroot import RootMapRefused
 
     try:
         assert job.targets is not None
         _sync_first(job, db_path, secret_key)
-        while job.state == "running":
-            _check(job, db_path, secret_key)
-            job.go.wait(_READY_SECONDS)
-            with job.lock:
-                if job.stop:
-                    raise _Stopped
-                if not job.go.is_set():  # set only with a state to go on in
-                    _fail(job, _EXPIRED)
-                    return
-        assert job.summary is not None
-        if unseen := service.unseen_roots(job.summary):
-            raise service.MissingRootsError(unseen)
-        conn = open_thread_connection(db_path)
-        try:
-            job.summary = service.apply(
-                conn,
-                secret_key,
-                *job.targets,
-                job.note,
-                actor=job.username,
-                root_map=job.root_map,
-            )
-            # Under the lock ``start_reading`` takes, so it writes over no finished move.
-            with _jobs_lock:
-                # apply wrote the audit entry for the whole import.
-                _mark(conn, secret_key, _source_after_move(conn, job.targets))
-                job.state = "done"
-            current.carry_over()
-        finally:
-            conn.close()
+        while True:
+            try:
+                _carry_out(job, db_path, secret_key)
+                break
+            except service.MigrationError as exc:
+                if not _a_disk_may_mend(exc):
+                    raise
+                if not _wait_to_try_again(job, _migration_error(exc)):
+                    break
     except _Stopped:
         _fail(job, _CANCELLED)
     except service.MigrationError as exc:
@@ -492,7 +537,7 @@ def _start(work: Any, *args: Any) -> None:
 
 def _let_waiting_moves_go() -> None:
     for job in _jobs.values():
-        if job.kind == "arr" and job.state in ("running", "ready"):
+        if job.kind == "arr" and (job.held or job.state in ("running", "ready")):
             job.ask_to_stop()
 
 
@@ -594,6 +639,7 @@ def _view(job: _Job) -> dict[str, object]:
         "state": job.state,
         "summary": job.summary,
         "error": job.error,
+        **({"held": True} if job.held else {}),
     }
 
 
@@ -657,7 +703,8 @@ class _ArrBody(BaseModel):
 
 class _MapBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    root_map: Annotated[str, Field(min_length=1, max_length=4096)]
+    #: Empty to try again with the folders as they are.
+    root_map: Annotated[str, Field(max_length=4096)]
 
 
 class _Choice(BaseModel):
@@ -777,9 +824,10 @@ def map_folders(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Try a waiting move again with these folders too, on the keys it still holds: a pair
-    given before stays unless it is given again. The same job then reports ``running``, and
-    ``ready`` once more, with ``error`` where the library refused the folders."""
+    """Try a move again with these folders too, on the keys it still holds, whether it waits
+    or a disk stopped it: a pair given before stays unless it is given again. The same job then
+    reports ``running``, and ``ready`` once more, with ``error`` where the library refused the
+    folders."""
     refused = _refused_start(admin, session_token, from_arr=True)
     if refused is not None:
         return refused
@@ -954,14 +1002,16 @@ def _go_on(
     state: Literal["running", "applying"],
     pairs: RootMap | None = None,
 ) -> Response:
-    """Send a waiting move on: to be applied, or tried again with *pairs* added to its folders."""
+    """Send a waiting move on: to be applied, or tried again with *pairs* added to its folders,
+    as a held one may be too."""
     if job is None:
         return _expired()
     with _jobs_lock:
         if _busy_now():
             return _refusal("busy")
         with job.lock:
-            if job.state != "ready" or job.stop:
+            held = job.held and state == "running"
+            if not (job.state == "ready" or held) or job.stop:
                 return _expired()
             over = _over_limit(admin)
             if over is not None:
@@ -969,7 +1019,7 @@ def _go_on(
             if pairs is not None:
                 whole = {**dict(job.root_map), **dict(pairs)}
                 job.root_map = sorted(whole.items(), key=lambda pair: len(pair[0]), reverse=True)
-            job.error = None
+            job.error, job.held = None, False
             job.state, job.phase, job.done, job.total = state, "", 0, 0
             job.go.set()
     return respond_ok({"id": job.id}, status=202)

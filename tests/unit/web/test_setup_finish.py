@@ -275,3 +275,14 @@ def test_finishing_reads_a_library_turned_on_since_plex_was_read(
     _finish(client_for())
 
     assert jobs == (["_run_plex"] if read_again else [])
+
+
+def test_a_move_that_brought_nothing_leaves_the_library_question_open(client_for, conn, jobs):
+    _plex_is_connected(conn)
+    insert_settings(conn, setup_source="arr")
+    client = client_for()
+    assert client.get("/api/setup/state").json()["library"]["state"] == "ask"
+
+    _finish(client)
+
+    assert jobs == ["_run_plex"]

@@ -92,18 +92,11 @@
     return boxes.length ? '<dl class="fs-count">' + boxes.join('') + '</dl>' : '';
   }
 
-  /* Two reasons carry an error's own name or the database's: neither is for a person. */
-  function plain(reason) {
-    return String(reason || '')
-      .replace(/^(Plex could not list it) \(\w+\)$/, '$1')
-      .replace(/^(the engine refused it|refused by the library)\b.*constraint failed.*$/, 'mediaman couldn’t add it');
-  }
-
   /* The titles a count is of, each with the server's reason. A long list shows its first few. */
   function lines(total, list) {
     list = list || [];
     var rest = total - list.length;
-    var all = list.map(function (t) { return '<div class="fs-left"><b>' + esc(t.title) + '</b>' + esc(plain(t.reason)) + '</div>'; });
+    var all = list.map(function (t) { return '<div class="fs-left"><b>' + esc(t.title) + '</b>' + esc(t.reason) + '</div>'; });
     if (rest > 0) all.push('<div class="fs-left">and ' + num(rest) + ' more</div>');
     /* Never a button that shows only one more line. */
     if (all.length <= SHOWN + 1) return all.join('');
@@ -430,7 +423,7 @@
       html: counts([[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows'], [sum.wanted, 'still wanted', 'still wanted'],
         [(sum.profiles || []).length, 'quality profile', 'quality profiles']]) +
         folders(roots, job.error) + titles(sum.skipped_total, 'title stays behind', 'titles stay behind', sum.skipped) +
-        titles(sum.partial_total, 'title comes over with some files left out', 'titles come over with some files left out', sum.partial) +
+        titles(sum.partial_total, 'title comes over, with something to know', 'titles come over, with something to know', sum.partial) +
         '<h4 class="fs-sub">Two things first, so nothing downloads twice</h4><ol class="fs-how fs-how--tight">' +
         '<li><span>In Radarr and Sonarr, switch off every indexer.</span></li><li><span>Let NZBGet’s queue finish, or empty it.</span></li></ol>' +
         '<p class="fs-note">Indexers, NZBGet, custom formats and history aren’t copied, and no file is moved.' +
@@ -507,7 +500,7 @@
   }
 
   function partly(sum) {
-    return titles(sum.partial_total, 'title came in with some files left out', 'titles came in with some files left out', sum.partial);
+    return titles(sum.partial_total, 'title came in, with something to know', 'titles came in, with something to know', sum.partial);
   }
 
   function specials(n) {
@@ -602,6 +595,19 @@
     return unreadView(body, 'Nothing brought in.', !body.ctx.state.finished);
   }
 
+  /* Tries the move again on the keys the job still holds. */
+  function retry(body, el, btn) {
+    send(body, el, btn, {
+      url: JOBS + '/' + encodeURIComponent(body.ctx.job.job.id) + '/map', body: { root_map: '' }, words: 'Looking…', ask: LOOK,
+      then: function () { move(body, 'checking'); },
+      refused: function (err) {
+        if (err.status !== 404) return false;
+        move(body, 'expired');
+        return true;
+      },
+    });
+  }
+
   function failed(body) {
     var job = body.ctx.job.job, library = body.ctx.state.library, arr = job.kind === 'arr';
     var came = arr ? library.came : 0;
@@ -613,9 +619,10 @@
     return {
       html: ui.msg(!came ? 'That didn’t work' : silent ? silent[1] + ' stopped answering' : 'It stopped partway', esc(said)) + LINE,
       /* With nothing saved, trying again is the form already. */
-      acts: may ? main('Try again') + (arr && savedApps(body.ctx) ? other('Change the addresses', 'data-go="form" data-dir="1"') : '') : '',
+      acts: may ? main('Try again') + (arr && (job.held || savedApps(body.ctx)) ? other('Change the addresses', 'data-go="form" data-dir="1"') : '') : '',
       submit: function (el, btn) {
-        if (arr) bring(body, el, btn);
+        if (job.held) retry(body, el, btn);
+        else if (arr) bring(body, el, btn);
         else read(body, el, btn);
       },
     };

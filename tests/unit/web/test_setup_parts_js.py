@@ -173,6 +173,15 @@ def test_a_move_an_app_broke_off_says_what_came_over_and_how_to_get_the_rest():
     }
 
 
+def test_a_move_that_still_holds_its_keys_is_tried_again_without_asking_for_them():
+    assert _out()["heldKeys"] == {
+        "sent": [{"root_map": ""}],
+        "checked": 0,
+        "stage": "checking",
+        "keyFields": 0,
+    }
+
+
 def test_titles_left_behind_are_counted_and_named_with_the_servers_reason():
     seen = _out()["leftBehind"]
     assert seen["title"] == "Brought over. 3 titles stay behind"
@@ -210,8 +219,7 @@ def test_what_could_not_be_read_is_named_in_plain_words_beside_a_way_to_read_it_
     seen = _out()["stillOwed"]
     assert "Not everything could be read yet.2 still to read:" in seen["words"]
     assert "Attic filmsPlex could not list it" in seen["words"]
-    assert "ConnectionError" not in seen["words"]
-    assert "constraint" not in seen["words"]
+    assert "Shed Storiesmediaman could not save it" in seen["words"]
     assert "12 specials were left out: TMDB numbers them otherwise." in seen["words"]
     assert seen["images"] == 0
     assert seen["button"] == "Read it again"
@@ -245,8 +253,8 @@ def test_a_long_list_shows_its_first_few_until_all_are_asked_for():
 
 def test_a_move_names_the_titles_that_came_without_some_files():
     seen = _out()["movedPartly"]
-    assert seen["ready"]["folds"] == ["3 titles come over with some files left out"]
-    assert seen["moved"]["folds"] == ["3 titles came in with some files left out"]
+    assert seen["ready"]["folds"] == ["3 titles come over, with something to know"]
+    assert seen["moved"]["folds"] == ["3 titles came in, with something to know"]
     assert seen["moved"]["heads"] == ["Brought over"]
     assert "The Lantern Keepers1 file was left out" in seen["moved"]["words"]
 
