@@ -15,9 +15,10 @@ of that (its history may have expired while the engine was off, or the client re
 empty): its folder is looked for under the client's category folders, and imported when
 found, if the client keeps downloads still on their way elsewhere; otherwise the grab is
 held for the admin, and taken up again if the job comes back. Failed downloads an earlier
-process left in the client are removed once, on the first round that reads its history. The
-job of a title evicted meanwhile, a send that landed after the eviction among them, is
-removed with its folder and its grab cancelled, and so is the job of an import an eviction stopped.
+process left in the client are removed once, on the first round that reads its history, and
+a download held because its runtime could not be read is imported once more then. The job of
+a title evicted meanwhile, a send that landed after the eviction among them, is removed with
+its folder and its grab cancelled, and so is the job of an import an eviction stopped.
 
 After a restart (engine.restart), a grab an earlier process left in ``sending`` is adopted
 when the client has its job, and handled as above when the client keeps lacking it, except
@@ -59,7 +60,12 @@ from mediaman.domain.engine.clients.base import (
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.grab.grabber import ANIME_CATEGORY, MOVIE_CATEGORY, TV_CATEGORY
 from mediaman.domain.engine.importing import cleanup
-from mediaman.domain.engine.importing.run import ImportResult, Result
+from mediaman.domain.engine.importing.run import (
+    NOT_A_VIDEO,
+    UNREAD_RUNTIME,
+    ImportResult,
+    Result,
+)
 from mediaman.domain.engine.library import store
 from mediaman.shared.time import parse_iso_utc
 
@@ -176,8 +182,8 @@ class Watcher:
                 if not self._recovered and read is not None:
                     self._recovered = True
                     left = _failed_jobs(conn, read)
-                    for job in restart.uncleaned(conn, read):
-                        self._clean_up_after(job)
+                    for job in restart.uncleaned(conn, read) + _held_unread(conn, read):
+                        self._hand_over_again(job)
                 self._sweep(stray, queue, read)
                 history = read or {}
                 for grab in grabs:
@@ -606,9 +612,10 @@ class Watcher:
         failures.hold(conn, grab["id"], reason, now=_iso(self._clock()))
         return self._state_of(conn, grab)
 
-    def _clean_up_after(self, job: DownloadJob) -> None:
-        """Hand the finished *job* of an imported grab over again, so its folder and history
-        entry go once the import has looked for what was left in them for a person."""
+    def _hand_over_again(self, job: DownloadJob) -> None:
+        """Hand the finished *job* over again: that of an imported grab, so its folder and
+        history entry go once the import has looked for what was left in them for a person,
+        or that of a held one, so its import is tried once more."""
         tracking = job.tracking_id
         if tracking is None or tracking in self._pending or job.output_path is None:
             return
@@ -679,7 +686,8 @@ class Watcher:
             if not job.client_id and job.output_path is None:
                 self._after_stand_in(tracking, result)
             elif result.folder_removable:
-                self._remove(job, "an imported download")
+                failed = result.result is Result.FAILED
+                self._remove(job, "a failed download" if failed else "an imported download")
             elif result.result is Result.STOPPED:
                 self._remove(job, "a stopped import")
 
@@ -702,7 +710,7 @@ class Watcher:
         if result.result is Result.STOPPED:
             self._remove(job, "a stopped import")
             return
-        self._clean_up_after(job)
+        self._hand_over_again(job)
 
     def _remove(self, job: DownloadJob, what: str) -> cleanup.Outcome | None:
         """Remove the job from the client with its folder, by cleanup.remove_job; one found on
@@ -732,13 +740,30 @@ class Watcher:
 
 
 def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:
-    """The failed jobs, from *history* by tracking id, of grabs recorded as failed for their
-    release: their cleanup never ran, or did not work."""
+    """The jobs, from *history* by tracking id, of grabs recorded as failed for their release
+    because the client failed them or they held no video: their cleanup never ran, or did not
+    work."""
     rows = conn.execute(
-        "SELECT tracking_id FROM engine_grabs WHERE state = 'failed' AND our_fault = 0"
+        "SELECT tracking_id, last_error FROM engine_grabs WHERE state = 'failed' AND our_fault = 0"
+    ).fetchall()
+    return [
+        history[tracking]
+        for tracking, error in rows
+        if tracking in history
+        and (history[tracking].status is JobStatus.FAILED or error == NOT_A_VIDEO)
+    ]
+
+
+def _held_unread(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:
+    """The finished jobs, from *history* by tracking id, of grabs held because no file's
+    runtime could be read: whatever stopped ffmpeg then may be gone, or its verdict be clear."""
+    rows = conn.execute(
+        "SELECT tracking_id FROM engine_grabs"
+        " WHERE state = 'held' AND our_fault = 1 AND last_error = ?",
+        (UNREAD_RUNTIME,),
     ).fetchall()
     jobs = [history[t] for (t,) in rows if t in history]
-    return [job for job in jobs if job.status is JobStatus.FAILED]
+    return [job for job in jobs if job.status is JobStatus.COMPLETED]
 
 
 def _stand_in(tracking_id: str) -> DownloadJob:

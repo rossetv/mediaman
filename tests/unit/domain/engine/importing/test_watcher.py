@@ -19,7 +19,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import watcher
-from mediaman.domain.engine.importing.run import ImportResult, Result
+from mediaman.domain.engine.importing.run import NOT_A_VIDEO, ImportResult, Result
 from mediaman.domain.engine.importing.select import Left, Reason
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.library import store, wanted
@@ -334,6 +334,34 @@ def test_the_first_round_removes_the_failed_downloads_an_earlier_process_left_an
     w.clock[0] += watcher.HISTORY_SECONDS
     w.poll()
     assert client.removed == [failed]  # once, at the first round only
+
+
+def test_the_first_round_removes_a_download_an_earlier_process_found_to_be_no_video(
+    conn, lib, client, make
+):
+    _, folder = lib
+    _ended_grab(conn, "trk-bad", 11, "completed", "importing", "failed", error=NOT_A_VIDEO)
+    client.finished = [_done(tracking="trk-bad")]
+    make().poll()
+    assert not folder.exists() and client.removed == client.finished
+
+
+def test_the_first_round_looks_once_more_at_the_downloads_held_for_an_unread_runtime(
+    conn, lib, client, imports, make
+):
+    held = {"our_fault": True}
+    unread = "no file's runtime could be read"
+    _ended_grab(conn, "trk-unread", 11, "completed", "importing", "held", error=unread, **held)
+    _ended_grab(conn, "trk-other", 12, "completed", "importing", "held", error="no root", **held)
+    client.finished = [_done(tracking="trk-unread"), _done(tracking="trk-other")]
+    w = make()
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-unread"]
+    imports.futures[0].set_result(ImportResult(Result.HELD, 1, unread))
+    w.poll()
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert len(imports.calls) == 1 and client.removed == []
 
 
 def test_a_failed_download_outside_its_category_keeps_its_folder_and_history_entry(
@@ -667,6 +695,17 @@ def test_an_import_that_did_not_finish_removes_nothing(conn, lib, client, import
     imports.futures[0].set_result(ImportResult(outcome, 1))
     w.poll()
     assert folder.exists() and client.removed == []
+
+
+def test_a_download_that_was_no_video_loses_its_folder_and_its_history_entry(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    w = _handed_over(conn, client, imports, make)
+    imports.futures[0].set_result(ImportResult(Result.FAILED, 1, NOT_A_VIDEO))
+    w.poll()
+    assert not folder.exists()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
 
 
 def test_an_import_stopped_for_an_eviction_loses_its_folder_and_its_history_entry(

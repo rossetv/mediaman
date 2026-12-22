@@ -27,6 +27,7 @@ from mediaman.domain.engine.importing.run import (
     mark_root,
     stop_for_eviction,
 )
+from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
@@ -424,6 +425,88 @@ def test_unreadable_runtimes_hold_the_grab_as_our_fault(conn, lib, show):
     assert result.result is Result.HELD
     assert state.get_grab(conn, gid)["state"] == "held"
     assert (job / f"{RELEASE}.mkv").exists()
+
+
+def _reads(by_name):
+    """A runtime reader: seconds, None for unclear, or "bad" for a file that is no video."""
+
+    def read(path):
+        found = by_name[path.name]
+        if found == "bad":
+            raise NotAVideo(path)
+        return found
+
+    return read
+
+
+def test_a_download_that_is_no_video_fails_its_release_like_any_failed_download(conn, lib, show):
+    _, job = lib
+    series, eps = show
+    _video(job / "main.mp4", b"0" * 90)
+    _video(job / "main-sample.mp4")
+    gid = _grab(conn, [eps[0]])
+    asked = []
+    result = _importer(
+        conn, read=_reads({"main.mp4": "bad"}), runtime_min=45, next_release=asked.append
+    ).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and result.folder_removable
+    grab = state.get_grab(conn, gid)
+    assert grab["state"] == "failed" and grab["our_fault"] == 0
+    assert [r[0] for r in conn.execute("SELECT release_title FROM engine_blocklist")] == [RELEASE]
+    assert conn.execute("SELECT failures FROM engine_wanted_attempts").fetchone()[0] == 1
+    assert [(u.title_id, u.season) for u in asked] == [(series, 1)]
+
+
+def test_one_bad_file_of_a_pack_does_not_cost_the_good_ones(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _video(job / "Example.Show.S01E01.mkv", b"good")
+    _video(job / "Example.Show.S01E02.mkv", b"bad")
+    gid = _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    read = _reads({"Example.Show.S01E01.mkv": 3000.0, "Example.Show.S01E02.mkv": "bad"})
+    result = _importer(conn, read=read, runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED and result.folder_removable
+    assert state.get_grab(conn, gid)["state"] == "imported"
+    placed = root / "Example Show" / _current(conn, eps[0])["relative_path"]
+    assert placed.read_bytes() == b"good"
+    assert _current(conn, eps[1]) is None
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"Example.Show.S01E01.mkv": "bad", "Example.Show.S01E02.mkv": None},
+        {"Example.Show.S01E01.mkv": None, "Example.Show.S01E02-sample.mkv": None},
+    ],
+    ids=["beside a bad file", "beside a sample"],
+)
+def test_a_file_that_cannot_be_judged_holds_the_grab_whatever_lies_beside_it(
+    conn, lib, show, files
+):
+    _, job = lib
+    _, eps = show
+    for name in files:
+        _video(job / name, b"x" * (5 if "sample" in name else 50))
+    gid = _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    result = _importer(conn, read=_reads(files), runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.HELD and not result.folder_removable
+    assert state.get_grab(conn, gid)["our_fault"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("episodes", [1, 2])
+def test_a_failed_download_with_a_readable_file_left_in_it_keeps_its_folder(
+    conn, lib, show, episodes
+):
+    _, job = lib
+    _, eps = show
+    files = {"Example.Show.S01E01.mkv": "bad", "bonus.mkv": 3000.0}
+    for name, size in zip(files, (90, 50), strict=True):
+        _video(job / name, b"x" * size)
+    _grab(conn, eps[:episodes], release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    result = _importer(conn, read=_reads(files), runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and not result.folder_removable
 
 
 def test_a_root_holding_only_mediamans_own_folders_counts_as_not_mounted(conn, lib, show):

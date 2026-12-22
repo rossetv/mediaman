@@ -94,6 +94,11 @@ ROOT_MARKER = ".mediaman-root"
 #: How long after an import's last step the sweep still looks at the folders it wrote to.
 SWEEP_DAYS = 14
 
+#: Why a grab whose files are no video failed.
+NOT_A_VIDEO = "the download holds no readable video"
+#: Why a grab is held when nothing says whether its files are good.
+UNREAD_RUNTIME = "no file's runtime could be read"
+
 _GRAB_QUALITY = (
     "quality_source",
     "quality_resolution",
@@ -102,6 +107,10 @@ _GRAB_QUALITY = (
     "revision_version",
     "revision_real",
 )
+# Files nobody misses once their release has failed.
+_WORTHLESS = frozenset({Reason.NOT_A_VIDEO, Reason.SAMPLE, Reason.EXTRA})
+# Files that say nothing against the release while another's runtime is not known.
+_UNREAD = _WORTHLESS | {Reason.UNKNOWN_RUNTIME, Reason.NOT_MAIN}
 _OPEN = ("planned", "transferring", "verified", "recorded", "old_removed")
 _RECORDED = frozenset({"recorded", "old_removed", "done"})
 
@@ -141,8 +150,12 @@ class ImportResult:
     @property
     def folder_removable(self) -> bool:
         """Whether the job's folder and history entry may go: every file is recorded and
-        none was left for a person to look at."""
-        return self.result is Result.IMPORTED and not self.flagged
+        none was left for a person to look at, or the download held no video at all."""
+        if self.result is Result.FAILED:
+            return self.detail == NOT_A_VIDEO
+        return self.result is Result.IMPORTED and all(
+            left.reason is Reason.NOT_A_VIDEO for left in self.flagged
+        )
 
 
 class _Stop(Exception):
@@ -525,8 +538,11 @@ class Importer:
                 left = (Reason.SAMPLE, Reason.EXTRA)
                 return tuple(f for f in selection.flagged if f.reason not in left)
             flagged = selection.flagged
-            if flagged and all(f.reason is Reason.UNKNOWN_RUNTIME for f in flagged):
-                raise _Hold("no file's runtime could be read")
+            reasons = {f.reason for f in flagged}
+            if Reason.UNKNOWN_RUNTIME in reasons and reasons <= _UNREAD:
+                raise _Hold(UNREAD_RUNTIME)
+            if Reason.NOT_A_VIDEO in reasons and reasons <= _WORTHLESS:
+                raise _NothingToImport(NOT_A_VIDEO, flagged)
             raise _NothingToImport("the download holds nothing to import", flagged)
         title = _title(conn, grab)
         if title is None:
