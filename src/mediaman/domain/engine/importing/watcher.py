@@ -399,12 +399,7 @@ class Watcher:
                 self._settled.add(tracking)
 
     def _late(self, conn: sqlite3.Connection) -> list[sqlite3.Row]:
-        since = _iso(self._clock() - restart.STRAY_DAYS * 86400)
-        return [
-            grab
-            for grab in restart.late(conn, since=since)
-            if grab["tracking_id"] not in self._settled
-        ]
+        return [g for g in restart.late(conn) if g["tracking_id"] not in self._settled]
 
     def _take_back(
         self,

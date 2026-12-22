@@ -439,14 +439,30 @@ class TestRenamedAlike:
             DownloadJob("5", None, "n", JobStatus.COMPLETED, "", 1, 0, True)
         )
 
-    def test_videos_given_one_name_are_counted(self, client, rpc):
-        lines = [f"Renamed a{n}f9.mkv to Road to X.S01.mkv" for n in range(10)]
-        srt = [f"Renamed a{n}f9.srt to Road to X.S01.srt" for n in range(12)]
+    @pytest.mark.parametrize(
+        "said",
+        # As 25.4 and 26.3 write it, and as later ones do.
+        ["/dl/x/{0} renamed to /dl/x/{1}", "Renamed {0} to {1}"],
+    )
+    def test_videos_given_one_name_are_counted(self, client, rpc, said):
+        lines = [said.format(f"a{n}f9.mkv", "Road to X.S01.mkv") for n in range(10)]
+        srt = [said.format(f"a{n}f9.srt", "Road to X.S01.srt") for n in range(12)]
         assert self.told(client, rpc, "Unpacking x", *lines, *srt, lines[0]) == 10
         assert rpc.params("loadlog")[0] == 5
 
-    def test_one_video_named_after_its_nzb_lost_nothing(self, client, rpc):
-        assert self.told(client, rpc, "Renamed a1f9.mkv to Film.mkv") == 0
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "/dl/x/a1f9.mkv renamed to /dl/x/Film.mkv",
+            "Renaming a1f9.mkv to Film.mkv",
+            "Filename Film.mkv is not excessively obfuscated, no renaming needed.",
+        ],
+    )
+    def test_one_video_named_after_its_nzb_lost_nothing(self, client, rpc, line):
+        assert self.told(client, rpc, "Unpacking Film", line) == 0
+
+    def test_a_log_with_no_word_of_names_tells_nothing(self, client, rpc):
+        assert self.told(client, rpc, "Unpacking Film", "Unpack for Film successful") is None
 
 
 class TestRemove:

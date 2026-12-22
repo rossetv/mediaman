@@ -214,8 +214,16 @@ def _scrambled(conn, lib, show, *names, wanted=2, alike=0, origin="press"):
         ([f"{_PACK}.mkv"], 10, 2, "NZBGet kept 1 of the 10 videos: it gave them all one name"),
         ([f"{_PACK}.mkv"], 10, 1, "NZBGet kept 1 of the 10 videos: it gave them all one name"),
         ([f"{_PACK}.mkv"], 0, 2, failures.UNNAMED_ONE),
+        ([f"{_PACK}.mkv"], None, 1, failures.UNNAMED_ONE),
     ],
-    ids=["scrambled", "scrambled, one wanted", "one name", "one name, one wanted", "one video"],
+    ids=[
+        "scrambled",
+        "scrambled, one wanted",
+        "one name",
+        "one name, one wanted",
+        "one video",
+        "one named after the pack with nothing to say why",
+    ],
 )
 def test_a_pack_nobody_can_tell_apart_is_held_blamed_for_nothing_and_not_taken_again(
     conn, lib, show, names, alike, wanted, reason
@@ -233,13 +241,15 @@ def test_a_pack_nobody_can_tell_apart_is_held_blamed_for_nothing_and_not_taken_a
 
 
 @pytest.mark.parametrize(
-    ("release", "alike"),
-    [(_PACK, 0), (RELEASE, 2)],
-    ids=["the one of a season of one", "an episode renamed with its sample"],
+    ("release", "alike", "name"),
+    [(_PACK, 0, _PACK), (_PACK, None, "a8f3k2"), (RELEASE, 2, RELEASE), (RELEASE, None, RELEASE)],
+    ids=["named after a season of one", "never renamed", "renamed with its sample", "an episode"],
 )
-def test_one_video_that_names_no_episode_is_the_one_episode_wanted(conn, lib, show, release, alike):
+def test_one_video_that_names_no_episode_is_the_one_episode_wanted(
+    conn, lib, show, release, alike, name
+):
     _, job = lib
-    _video(job / "a8f3k2.mkv")
+    _video(job / f"{name}.mkv")
     gid = _grab(conn, [show[1][0]], release=release)
     _importer(conn, renamed_alike=lambda _job: alike).import_job(_job(), str(job))
     assert state.get_grab(conn, gid)["state"] == "imported"

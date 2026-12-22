@@ -77,12 +77,13 @@ def lost_send(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
     return state.fail_sending_grab(conn, grab_id, now, error=LOST_SEND, our_fault=True)
 
 
-def late(conn: sqlite3.Connection, *, since: str) -> list[sqlite3.Row]:
-    """The grabs failed by ``lost_send`` at or after *since*, whose job may still show up."""
+def late(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The grabs failed by ``lost_send``, whose job may still show up, or wait for as long as what
+    replaced it is held."""
     return conn.execute(
         "SELECT id, tracking_id, state, state_since FROM engine_grabs"
-        " WHERE state = 'failed' AND last_error = ? AND state_since >= ? ORDER BY id",
-        (LOST_SEND, since),
+        " WHERE state = 'failed' AND last_error = ? ORDER BY id",
+        (LOST_SEND,),
     ).fetchall()
 
 

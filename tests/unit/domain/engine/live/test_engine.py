@@ -6,8 +6,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.downloads.queue.from_engine import engine_queue
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
+    UNNAMED_PACKS,
     EngineUnavailable,
     EpisodeRef,
     Overrides,
@@ -608,3 +610,25 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
         assert engine.still_to_write() == {"ref": None}
 
     assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]
+
+
+def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so_once(conn):
+    show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=NOW.isoformat())
+    for season in (1, 2):
+        store.add_season(conn, show, season)
+        store.add_episode(conn, show, season, 1, air_date_utc=_at(500))
+    for n in range(3):
+        state.add_blocklist(
+            conn, "tv", show, f"Harbour.Lights.S02.1080p.WEB-DL-GRP{n}", _at(n), guid=f"g{n}",
+            reason=failures.UNNAMED,
+        )  # fmt: skip
+    engine = _on(conn, _Client(), _Watcher(None))
+
+    assert [(q.episodes[0].season, q.attention) for q in engine.queue()] == [
+        (1, ""),
+        (2, UNNAMED_PACKS),
+    ]
+    told = [p for p in engine.health().problems if "names" in p]
+    assert len(told) == 1 and "Harbour Lights, season 2" in told[0]
+    [card] = engine_queue(engine, NOW)[0]
+    assert card["search_hint"].startswith(UNNAMED_PACKS)

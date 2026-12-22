@@ -1547,9 +1547,10 @@ def test_the_job_of_a_send_judged_lost_stays_until_what_replaces_it_is_in(conn, 
     assert client.removed == [late] and _state(conn, gid) == "failed"
 
 
+@pytest.mark.parametrize("after", [0, 60 * 86400], ids=["at once", "after two months"])
 @pytest.mark.parametrize("ends", ["failed", "cancelled"])
 def test_the_job_of_a_send_judged_lost_is_followed_again_once_what_replaced_it_failed(
-    conn, client, make, ends
+    conn, client, make, ends, after
 ):
     w = make()
     gid = _lost_send(conn, client, w)
@@ -1561,8 +1562,11 @@ def test_the_job_of_a_send_judged_lost_is_followed_again_once_what_replaced_it_f
     client.queued = [_job(status=JobStatus.DOWNLOADING)]
     w.poll()
     assert client.removed == []
+    w.clock[0] += after
     state.set_grab_state(conn, other, ends, NOW)
+    make_read = _grab_of_another_film(conn)
     w.poll()
+    assert _state(conn, make_read) == "queued"
     assert client.removed == [] and _state(conn, gid) == "queued"
 
 
@@ -1594,6 +1598,17 @@ def test_a_job_sent_twice_is_followed_though_nzbget_skipped_the_second_as_a_copy
     client.finished = [_done(), _skipped_job(client_id="9")]
     w.poll()
     assert _state(conn, gid) == "completed" and len(imports.calls) == 1 and asked == []
+
+
+def _grab_of_another_film(conn):
+    """A download under way, for which the client is read."""
+    movie = store.add_movie(conn, tmdb_id=2, title="Another Movie", now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id="trk-9", kind="movie", title_id=movie, release_title="Film.Two",
+        origin="press", now=NOW, movie_id=movie,
+    )  # fmt: skip
+    state.set_grab_state(conn, gid, "queued", NOW, client_job_id="9")
+    return gid
 
 
 def _skipped_job(**kw):

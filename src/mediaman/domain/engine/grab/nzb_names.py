@@ -3,7 +3,8 @@
 Some packs are posted as bare video files under scrambled names. NZBGet names a single video after
 its NZB, but the videos of a pack stay scrambled, or are renamed over each other, and a season's
 worth is downloaded for nothing. Only the list of files is read, and only what is sure counts: a
-name that may be a title, or an archive, which may hold anything, lets the NZB be sent.
+name that may be a title, an archive, which may hold anything, or a par2 file, by which NZBGet can
+give the videos their own names back, lets the NZB be sent.
 """
 
 from __future__ import annotations
@@ -22,11 +23,22 @@ from mediaman.domain.engine.importing.select import _ARCHIVE, _SAMPLE_FILE, VIDE
 logger = logging.getLogger(__name__)
 
 _QUOTED = re.compile(r'"([^"]+)"')
-_ONE_WORD = re.compile(r"[A-Za-z0-9-]{12,}")
-#: "S01E02" or "1x02", also within a word, where no name is read.
-_EPISODE = re.compile(r"s\d{1,2}e\d{1,3}|(?<!\d)\d{1,2}x\d{2}(?!\d)", re.IGNORECASE)
-_HEX = re.compile(r"[0-9a-f-]{16,}", re.IGNORECASE)
-_LETTER_BY_DIGIT = re.compile(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])", re.IGNORECASE)
+#: A hash or an identifier. Digits alone may be a date and time.
+_HEX = re.compile(
+    r"(?=.*\d)(?=.*[a-f])(?:[0-9a-f]{16,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
+)
+_RANDOM = re.compile(r"[A-Za-z0-9]{16,}")
+#: What a name says of itself, also within a word: an episode, a part, a picture's height, a codec
+#: or where it is from.
+_SAYS = re.compile(
+    r"s\d{1,2}e\d|(?<!\d)\d{1,2}x\d\d(?!\d)|e\d\d(?!\d)|(?:ep|episode|part|pt|disc|disk|cd|vol)\d"
+    r"|\d{3,4}[pi](?![a-z])|[xh]26[45]|hevc|xvid|webdl|webrip|hdtv|bluray|dvd|remux|(?:19|20)\d\d",
+    re.IGNORECASE,
+)
+#: So many letters written as words are.
+_WORD = re.compile(r"[A-Z]?[a-z]{6,}|[A-Z]{7,}")
+_LETTER_BY_DIGIT = re.compile(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])")
+_CASE_CHANGE = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[a-z])")
 
 
 def names_no_episode(nzb: bytes) -> bool:
@@ -35,24 +47,30 @@ def names_no_episode(nzb: bytes) -> bool:
     names: set[str] = set()
     try:
         for name in _file_names(nzb):
-            if _ARCHIVE.search(name):
+            if _ARCHIVE.search(name) or name.lower().endswith(".par2"):
                 return False
             stem, extension = os.path.splitext(name)
             if extension.lower() not in VIDEO_EXTENSIONS or _SAMPLE_FILE.search(name):
                 continue
-            if not _ONE_WORD.fullmatch(stem) or _EPISODE.search(stem):
+            if not _is_scrambled(stem):
                 return False
             names.add(stem)
     except (ET.ParseError, DefusedXmlException, ValueError) as exc:
         logger.info("the file list of an NZB was not read: %s", type(exc).__name__)
         return False
-    # All are of one make, so those that show it speak for the rest.
-    return len(names) > 1 and 2 * sum(map(_is_scrambled, names)) >= len(names)
+    return len(names) > 1
 
 
-def _is_scrambled(word: str) -> bool:
-    """Whether *word* can be no title: a hash, or letters and digits mixed all through."""
-    return bool(_HEX.fullmatch(word)) or len(_LETTER_BY_DIGIT.findall(word)) >= 3
+def _is_scrambled(stem: str) -> bool:
+    """Whether *stem* can only be made up: a hash, or a long row of letters and digits that says
+    nothing and changes from one kind of character to another far more often than words do."""
+    if _HEX.fullmatch(stem.lower()):
+        return True
+    if not _RANDOM.fullmatch(stem) or _SAYS.search(stem) or _WORD.search(stem):
+        return False
+    digits, cases = len(_LETTER_BY_DIGIT.findall(stem)), len(_CASE_CHANGE.findall(stem))
+    often = 0.45 if cases else 0.3
+    return digits >= 4 and digits + cases >= often * (len(stem) - 1)
 
 
 def _file_names(nzb: bytes) -> Iterator[str]:

@@ -441,11 +441,11 @@ class Importer:
         read: RuntimeReader = read_runtime,
         move: Move = transfer,
         delete: Delete = delete_tracked_files,
-        renamed_alike: Callable[[DownloadJob], int] = lambda _job: 0,
+        renamed_alike: Callable[[DownloadJob], int | None] = lambda _job: None,
     ) -> None:
         """*next_release* grabs the next release for a season or movie whose release turned out
         bad; without it a retry search is queued. *renamed_alike* tells how many videos of a job
-        the download client renamed to one name."""
+        the download client renamed to one name, None when that cannot be told."""
         self._renamed_alike = renamed_alike
         self._connect = connect
         self._next_release = next_release
@@ -954,11 +954,14 @@ class Importer:
             alike = self._renamed_alike(job)
         except DownloadClientError as exc:
             logger.warning("the download client's log of a job not read: %s", exc)
-            alike = 0
-        if alike > 1:
+            alike = None
+        if alike is not None and alike > 1:
             return failures.one_name(alike)
         if chosen:
-            return ""
+            # Named after the pack, it may be the last of many where nothing says it is not.
+            named = {grab.release_title.casefold(), job.name.casefold()}
+            unsure = alike is None and any(c.file.path.stem.casefold() in named for c in chosen)
+            return failures.UNNAMED_ONE if unsure else ""
         return failures.UNNAMED if len(unnamed) > 1 else failures.UNNAMED_ONE
 
     def _target(

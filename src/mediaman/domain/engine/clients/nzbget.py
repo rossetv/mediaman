@@ -89,8 +89,18 @@ _SERVER_FAILS = {
 #: How many of the log's latest entries are read. A server that fails is tried again every few
 #: seconds and says so each time.
 _LOG_ENTRIES = 200
-#: What a job's own log says of a file NZBGet renamed after it unpacked it.
-_RENAMED = re.compile(r"Renamed (?P<old>.+) to (?P<new>.+)")
+#: What a job's own log says of a file NZBGet renamed after the download, by version: 25.4 and
+#: 26.3 give whole paths, later ones the bare names. 21.1 only renames files back to their own
+#: names, by their par2 or archive.
+_RENAMED = (
+    re.compile(r"(?P<old>.+) renamed to (?P<new>.+)"),
+    re.compile(r"Renam(?:ed|ing)(?: completed file)? (?P<old>.+) to (?P<new>.+)"),
+)
+#: What it says when it looked and left the names as they were.
+_NOT_RENAMED = re.compile(
+    r"Filename .+ is not excessively obfuscated|No files needed renaming|Skipping Post-unpack"
+    r"|No qualifying media file"
+)
 #: How many entries of a job's log are read.
 _JOB_LOG_ENTRIES = 2000
 
@@ -440,16 +450,19 @@ class NzbgetClient:
             for entry in self._call_list("log", [0, _LOG_ENTRIES])
         )
 
-    def renamed_alike(self, job: DownloadJob) -> int:
+    def renamed_alike(self, job: DownloadJob) -> int | None:
         if not job.client_id.isdecimal():
-            return 0  # found on disk
+            return None  # found on disk
         given: dict[str, set[str]] = {}
+        looked = False
         for entry in self._call_list("loadlog", [int(job.client_id), 0, _JOB_LOG_ENTRIES]):
-            renamed = _RENAMED.fullmatch(str(entry.get("Text")))
+            text = str(entry.get("Text"))
+            renamed = next((m for told in _RENAMED if (m := told.fullmatch(text))), None)
+            looked = looked or renamed is not None or _NOT_RENAMED.match(text) is not None
             if renamed and os.path.splitext(renamed["new"])[1].lower() in _VIDEOS:
                 given.setdefault(renamed["new"], set()).add(renamed["old"])
         most = max(map(len, given.values()), default=0)
-        return most if most > 1 else 0
+        return most if most > 1 else 0 if looked else None
 
     def keep_history_days(self) -> int:
         return self._keep_history_days(self._config())

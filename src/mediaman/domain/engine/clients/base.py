@@ -151,9 +151,10 @@ class DownloadClient(Protocol):
         DownloadClientError."""
         ...
 
-    def renamed_alike(self, job: DownloadJob) -> int:
+    def renamed_alike(self, job: DownloadJob) -> int | None:
         """How many videos of the finished *job* the client itself renamed to one and the same
-        name, each over the one before; 0 when it did not. Raises DownloadClientError."""
+        name, each over the one before; 0 when it did not, None when its log of the job says
+        nothing of names. Raises DownloadClientError."""
         ...
 
     def test(self, category: str | None = None) -> None:

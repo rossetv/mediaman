@@ -22,10 +22,11 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api
+from mediaman.domain.engine import api, failures
 from mediaman.domain.engine.api import (
     EVENTS_KEPT,
     NO_ROOM,
+    UNNAMED_PACKS,
     EngineUnavailable,
     EpisodeRef,
     QueueItem,
@@ -47,6 +48,7 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.reasons import plain_reason
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import GRAB_STATES, own_transaction
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -284,6 +286,12 @@ class LiveEngine:
             problems.append(api.CLIENT_PAUSED)
         if self._parts.mode == "on":
             problems.extend(_not_rekeyed(conn))
+            problems.extend(
+                f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
+                f"{i.attention[1:]}. mediaman goes on looking for others."
+                for i in (self._searching(conn) if _seasons_of_unnamed_packs(conn) else ())
+                if i.attention == UNNAMED_PACKS and i.episodes
+            )
         return api.Health((*problems, *self._parts.runner.problems()))
 
     def _paused(self, client: DownloadClient) -> bool | None:
@@ -570,6 +578,7 @@ class LiveEngine:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
         progresses = _progress(conn, list(missing))
+        unnamed = _seasons_of_unnamed_packs(conn)
         items = []
         for unit, held in missing.items():
             found = titles.get((unit.kind, unit.title_id))
@@ -589,11 +598,32 @@ class LiveEngine:
                     searching_since=progress.searching_since,
                     searches=progress.searches,
                     last_searched_at=progress.last_searched_at,
-                    attention=NO_ROOM if progress.no_space else "",
+                    attention=NO_ROOM
+                    if progress.no_space
+                    else UNNAMED_PACKS
+                    if (unit.title_id, unit.season) in unnamed
+                    else "",
                 )
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
         return items
+
+
+def _seasons_of_unnamed_packs(conn: sqlite3.Connection) -> set[tuple[int, int | None]]:
+    """The seasons, by their show's id, a pack of which was not sent as its videos' names say no
+    episode. One that was downloaded, and is held for them, is told of by itself."""
+    rows = conn.execute(
+        "SELECT b.title_id, b.release_title FROM engine_blocklist b WHERE b.kind = 'tv'"
+        " AND b.reason = ? AND NOT EXISTS (SELECT 1 FROM engine_grabs g"
+        " WHERE g.guid = b.guid AND g.state = 'held')",
+        (failures.UNNAMED,),
+    ).fetchall()
+    return {
+        (row["title_id"], season)
+        for row in rows
+        if (series := parse_release(row["release_title"], "tv").series) is not None
+        for season in series.seasons
+    }
 
 
 def _search_stands(conn: sqlite3.Connection, unit: Unit, now: datetime) -> bool:

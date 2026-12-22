@@ -12,7 +12,22 @@ from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from .test_grabber import World
 
 HASHES = ["3f9a1c7be20d4458", "b81e55d0c2f7496a", "0c44ab19fe3d7728"]
-WORDS = ["k7Rq2mZx9LbT4w", "p3Vn8sYc1HdG6e", "x5Jw0tFa7QuK2r"]
+WORDS = ["k7Rq2mZx9LbT4wQ8nV", "p3Vn8sYc1HdG6tR2bK", "x5Jw0tFa7QuK2rM9dS"]
+LOWER = ["q7k2m9x4b8t3w6z1n5", "h3v8c1r6y2j9f4p7d0", "l5g0s7u3a8o1i6k2m9"]
+UUIDS = [f"3f9a1c7b-e20d-4458-b81e-55d0c2f7496{n}" for n in range(3)]
+#: How ordinary releases name their videos, each as two episodes of a pack.
+ORDINARY = [
+    "Example.Show.S01E0{}.1080p.WEB-DL.x264-GRP", "Example Show - 1x0{} - Pilot",
+    "example_show_s01e0{}_720p", "Example-E0{}-720p-x264", "Example-Part0{}-1080p-h264",
+    "Example-S01E0{}-1080p", "ExampleShowS01E0{}x264", "ExampleShowE0{}720pHDTVx264",
+    "TheOneWithHBO4K2160pWEBh265Part{}", "Episode{}", "ep0{}", "E0{}", "0{}", "10{}",
+    "[Group] Example Show - 0{} [A1B2C3D4]", "Example Show 0{} [1080p][HEVC x265 10bit]",
+    "[A1B2C3D4E5F60718] 0{}", "Example.Show.2024.01.0{}.Guest.Name.720p", "2024010{}120000123",
+    "example-show-disc1-title0{}", "Pilot{}", "TheOneWithTheParty{}", "VTS_01_{}",
+    "grp-exampleshow.s01e0{}.720p", "exmpl.10{}.hdtv-grp", "GRP1080pExample10{}x264REPACK",
+    "S01E0{}-A1B2C3D4E5F6A7B8", "3f9a1c7be20d4458 Part {}", "00{}_3f9a1c7be20d44588f",
+    "NCOP{}", "Example.Show.S01.Part.{}.of.3", "ExampleShow4x0{}DVDRipXviD",
+]  # fmt: skip
 
 
 def _nzb(*names: str) -> bytes:
@@ -33,10 +48,22 @@ def _videos(names) -> list[str]:
     return [f"{name}.mkv" for name in names]
 
 
-@pytest.mark.parametrize("names", [HASHES, WORDS], ids=["hashes", "letters and digits"])
+@pytest.mark.parametrize(
+    "names", [HASHES, WORDS, LOWER, UUIDS], ids=["hashes", "mixed", "small letters", "identifiers"]
+)
 def test_bare_videos_under_scrambled_names_say_no_episode(names):
-    listed = [*_videos(names), f"{names[0]}.vol0+1.par2", "a.nfo", "sample.mkv"]
+    listed = [*_videos(names), "a.nfo", "sample.mkv"]
     assert names_no_episode(_nzb(*listed))
+
+
+@pytest.mark.parametrize("style", ORDINARY)
+def test_a_name_that_says_anything_is_sent(style):
+    assert not names_no_episode(_nzb(*_videos([style.format(n) for n in (1, 2)])))
+
+
+@pytest.mark.parametrize("par2", ["x.par2", "x.vol03+4.PAR2"])
+def test_videos_nzbget_can_give_their_names_back_are_sent(par2):
+    assert not names_no_episode(_nzb(*_videos(HASHES), par2))
 
 
 @pytest.mark.parametrize(
