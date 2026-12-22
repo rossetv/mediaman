@@ -96,6 +96,13 @@ def test_a_news_server_that_gives_nothing_stops_downloads_until_it_does_again(
     assert "nzbget_news_server" not in _codes(conn, secret_key)
 
 
+def test_an_nzbget_with_no_news_server_entered_is_a_problem(conn, secret_key, nzbget):
+    _nzbget(conn, secret_key)
+    nzbget.setattr(NzbgetClient, "settings", lambda self: KEPT._replace(news=False))
+
+    assert _problem(conn, secret_key, "nzbget_no_news").level == "stop"
+
+
 def test_something_saved_but_switched_off_is_not_said_to_be_missing(conn, secret_key, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     _nzbget(conn, secret_key, enabled=False)

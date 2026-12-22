@@ -27,7 +27,7 @@
     var out = { in: [], news: [], keep: [], cats: [] };
     (data.problems || []).forEach(function (p) {
       if (p.level === 'wait' || p.code === 'may_not_delete') return;
-      if (p.code === 'nzbget_no_news') out.news.push(p);
+      if (p.code === 'nzbget_no_news' || p.code === 'nzbget_news_server') out.news.push(p);
       else if (p.code === 'nzbget_no_history') out.keep.push(p);
       else if (p.about === 'nzbget') out.in.push(p);
       else if (p.about === 'library' || p.about === 'folder') out.cats.push(p);
@@ -211,7 +211,9 @@
     var f = found(data);
     var shut = f.in.some(function (p) { return p.code !== 'nzbget_paused'; });
     var unseen = f.cats.filter(function (p) { return p.code === 'folder_unseen' && p.path; })[0];
-    var unfiled = f.cats.filter(function (p) { return p.code === 'no_folders'; })[0];
+    /* A fault of the folders, or of Plex, which they come from, is put right in the Plex row. */
+    var unfiled = f.cats.length && !f.news.length && !f.keep.length &&
+      f.cats.every(function (p) { return p.code === 'no_folders' || p.about === 'folder'; }) && f.cats[0];
     var kinds = f.cats.reduce(function (all, p) { return p.code === 'category_missing' ? all.concat(p.kinds) : all; }, []);
     /* The other name of a folder first: mediaman adds no category until it can read them. */
     var can = kinds.length > 0 && client.can_add_categories && !unseen;
@@ -249,15 +251,14 @@
     } else if (sign && SIGN_IN[sign.code]) {
       acts = '<button type="button" class="btn btn--primary btn--lg" data-go="ask">Change the login</button>' + again;
     } else if (!sign && unseen) {
-      acts = primary('Save and check') + again;
+      acts = primary('Save and check');
     } else if (!sign && can) {
       press = ['Adding…', 'Add the categories?', function () { return MM.api.post(API + '/categories', { kinds: kinds }); }];
       acts = primary('Set it up for me') + again;
       after = 'NZBGet restarts.';
-    } else if (unfiled) {
-      /* The folders are those of Plex's libraries, so they are put right in the Plex row. */
-      acts = '<button type="button" class="btn btn--primary btn--lg" data-plex data-first>' +
-        (unfiled.what === 'plex' ? 'Connect Plex' : 'Choose their folders') + '</button>' + again + login;
+    } else if (!sign && unfiled) {
+      var go = unfiled.code !== 'no_folders' ? 'Check its libraries' : unfiled.what === 'plex' ? 'Connect Plex' : 'Choose their folders';
+      acts = '<button type="button" class="btn btn--primary btn--lg" data-plex data-first>' + go + '</button>';
     } else {
       acts = '<button type="button" class="btn btn--primary btn--lg" data-go="checking" data-first>Check again</button>' + login;
     }

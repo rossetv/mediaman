@@ -224,6 +224,17 @@ async function typedFolder() {
   return t.field('path').value;
 }
 
+// Neither a news server that fails nor one never entered is a fault of the sign-in.
+async function newsFaults() {
+  const out = {};
+  for (const code of ['nzbget_news_server', 'nzbget_no_news']) {
+    const t = await open('nzbget', downloading([problem(code)]));
+    out[code] = t.checks();
+  }
+  const moved = await open('nzbget', downloading([problem('folder_missing', { about: 'folder', kinds: ['tv'] })]));
+  return { ...out, folder: moved.words() };
+}
+
 // NZBGet is well, and there is no folder yet to file into: the way on is the Plex row.
 async function noFolders() {
   const out = {};
@@ -272,7 +283,7 @@ async function checking() {
 
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, typedAndLeft, typedFolder, noFolders, checking]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

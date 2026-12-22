@@ -54,6 +54,7 @@ _CLIENT_DOWN = frozenset(
         "nzbget_no_history",
         "nzbget_paused",
         "nzbget_news_server",
+        "nzbget_no_news",
     }
 )
 

@@ -127,6 +127,13 @@ def test_the_folder_typed_for_nzbgets_name_is_still_there_after_another_row():
 
 def test_with_no_folders_to_file_into_the_first_button_leads_to_the_plex_row():
     out = _out()["noFolders"]
-    assert out["plex"]["acts"] == ["Connect Plex", "Check again", "Change the login"]
-    assert out["libraries"]["acts"][0] == "Choose their folders"
+    assert out["plex"]["acts"] == ["Connect Plex"]
+    assert out["libraries"]["acts"] == ["Choose their folders"]
     assert out["plex"]["shown"] == out["libraries"]["shown"] == ["plex"]
+
+
+def test_a_news_server_fault_stands_at_its_own_check_and_a_folder_fault_asks_for_no_login():
+    out = _out()["newsFaults"]
+    for code in ("nzbget_news_server", "nzbget_no_news"):
+        assert out[code] == ["ok", "bad", "ok", "ok"], code
+    assert out["folder"] == ["Check its libraries"]
