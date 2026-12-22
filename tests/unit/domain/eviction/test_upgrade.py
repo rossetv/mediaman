@@ -200,3 +200,42 @@ def test_an_upgrade_that_dies_after_calling_off_keeps_its_history_line_when_run_
 
     assert _called_off(conn) == ["1"]
     assert _actions(conn) == []
+
+
+_RADARR = {"radarr_url": "http://radarr", "radarr_api_key": "k"}
+_SONARR = {"sonarr_url": "http://sonarr", "sonarr_api_key": "k"}
+
+
+@pytest.mark.parametrize(
+    ("upgraded", "settings", "switched_on", "mode"),
+    [
+        (True, _RADARR, False, "on"),
+        (True, _SONARR, False, "on"),
+        (True, {}, True, "on"),
+        (True, {}, False, "off"),
+        (True, {**_RADARR, "eviction_mode": "off"}, True, "off"),
+        (False, {}, False, "off"),
+    ],
+)
+def test_only_an_install_that_was_evicting_with_no_mode_stored_goes_on_evicting(
+    conn, upgraded, settings, switched_on, mode
+):
+    if upgraded:
+        conn.execute("INSERT INTO eviction_meta (key, value) VALUES ('upgrade_done', '1')")
+    insert_settings(conn, **settings)
+    if switched_on:
+        conn.execute("INSERT INTO engine_meta (key, value) VALUES ('switched_on_at', '2026')")
+    conn.commit()
+
+    run_upgrade(conn)
+
+    assert _mode(conn) == mode
+
+
+def test_a_new_install_that_later_saves_an_app_still_does_not_evict(conn):
+    run_upgrade(conn)
+    insert_settings(conn, **_RADARR)
+
+    run_upgrade(conn)
+
+    assert _mode(conn) == "off"

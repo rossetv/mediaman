@@ -11,6 +11,9 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     ClearedDeletions,
     book_finished_deletions,
 )
+from mediaman.platform.db import write_transaction
+from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY
+from mediaman.shared.arr_move import arr_is_configured
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso
 
@@ -30,15 +33,19 @@ def run_upgrade(conn: sqlite3.Connection) -> None:
     deletion that had removed all its files but was not booked is booked as the deletion it
     was: only evictions are finished now, so nothing later would.
 
-    Where no mode is stored, off is: eviction is for an admin to turn on. Every run, a saved
+    Where no mode is stored, off is: eviction is for an admin to turn on. The exception is an
+    install already upgraded that could download a title again, by Radarr, Sonarr or the
+    engine switched on: with no mode stored it was evicting, so on is. Every run, a saved
     mode of "trial" (a mode that no longer exists) becomes off.
     """
     _retire_trial(conn)
     if _meta(conn, UPGRADE_DONE) is not None:
+        _keep_evicting(conn)
         return
     if _is_fresh(conn):
         with conn:
             conn.execute("BEGIN IMMEDIATE")
+            _set_mode_if_unset(conn, "off")
             _set_meta(conn, UPGRADE_DONE, "1")
         return
     book_finished_deletions(conn)
@@ -53,11 +60,22 @@ def _retire_trial(conn: sqlite3.Connection) -> None:
         )
 
 
+def _keep_evicting(conn: sqlite3.Connection) -> None:
+    """Store the mode an upgraded install with none saved was running by."""
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'eviction_mode'").fetchone():
+        return
+    with write_transaction(conn):
+        switched_on = conn.execute(
+            "SELECT 1 FROM engine_meta WHERE key = ?", (SWITCHED_ON_KEY,)
+        ).fetchone()
+        _set_mode_if_unset(conn, "on" if switched_on or arr_is_configured(conn) else "off")
+
+
 def _finish(conn: sqlite3.Connection, found: ClearedDeletions) -> None:
     """Write the rest of the upgrade in the transaction that called off *found*."""
     if found.cleared:
         log_audit(conn, _AUDIT_ID, "deletions_called_off", str(found.cleared))
-    _set_mode_if_unset(conn)
+    _set_mode_if_unset(conn, "off")
     _set_meta(conn, UPGRADE_NOTICE, "pending")
     _set_meta(conn, UPGRADE_DONE, "1")
 
@@ -87,8 +105,8 @@ def _is_fresh(conn: sqlite3.Connection) -> bool:
     return stored is None
 
 
-def _set_mode_if_unset(conn: sqlite3.Connection) -> None:
+def _set_mode_if_unset(conn: sqlite3.Connection, mode: str) -> None:
     conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at) VALUES (?, 'off', 0, ?)",
-        ("eviction_mode", now_iso()),
+        "INSERT OR IGNORE INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)",
+        ("eviction_mode", mode, now_iso()),
     )
