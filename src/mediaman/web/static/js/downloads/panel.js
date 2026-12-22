@@ -5,7 +5,8 @@
  *   open(chip, admin, from)
  *                        it grows out of *chip*, which gets aria-expanded; *admin* titles it before
  *                        the first answer is in; shut by the keyboard, the focus goes back to *from*
- *                        (the link that was pressed), else to the chip
+ *                        (the link that was pressed) while that shows, else to the chip, else, over a
+ *                        sheet that has the chip out of reach, to where it was
  *   close(returnFocus)
  *   isOpen()
  *   prefetch()           read once while shut, so that it opens drawn
@@ -37,6 +38,8 @@
   var list = null;
   var chip = null;
   var opener = null;
+  var before = null; // what had the keyboard as it opened
+  var solid = false; // the bar was solid as it opened, under a sheet
   var drops = []; // what lets go of a drag of the sheet under way
   var admin = false;
   var data = null; // the last answer: {admin, outage, setup, rate, items}
@@ -56,6 +59,12 @@
   function isOpen() { return !!root && root.classList.contains('is-open'); }
   // A dialog over the panel holds it inert.
   function covered() { return !!root.inert; }
+
+  // Whether the keyboard can be given to *node*, and be seen there.
+  function reachable(node) {
+    return !!node && node.isConnected && node.getClientRects().length > 0 &&
+      getComputedStyle(node).visibility !== 'hidden' && !node.closest('[inert]');
+  }
 
   function moving(item) {
     return item.state === 'downloading' || item.state === 'almost_ready' || item.state === 'waiting_for_space' || !!item.looking;
@@ -165,7 +174,14 @@
       hurried[key] = { until: Date.now() + HURRY_FOR_MS, look: act === 'look' };
       schedule();
     },
-    isOpen: isOpen
+    /* Undo goes with its message, and the keyboard would be left on nothing: it goes to the row
+       that is back, or with the panel shut to the chip. */
+    refocus: function (key) {
+      var at = document.activeElement;
+      if (at !== document.body && !at.closest('#ui-toast-host')) return;
+      if (isOpen()) (parts.body.querySelector('[data-k="' + key + '"] [data-act="fold"]') || parts.title).focus({ preventScroll: true });
+      else if (reachable(chip)) chip.focus({ preventScroll: true });
+    }
   };
 
   function reach() {
@@ -234,7 +250,7 @@
     parts.title = el('h2', 'dlp__title', '', { id: 'dlp-title', tabindex: '-1' });
     parts.rate = el('span', 'dlp__rate');
     var shut = el('button', 'dlp__x', window.MM.dom.icon('i-xmark'), { type: 'button', 'aria-label': 'Close' });
-    var head = el('header', 'dlp__head', [parts.title, parts.rate, shut]);
+    var head = el('header', 'dlp__head', [el('div', 'dlp__names', [parts.title, parts.rate]), shut]);
     var ul = el('ul', 'dlp__list');
     parts.body = el('div', 'dlp__body', ul);
     parts.grab = el('div', 'dlp__grab profile-handle', null, { 'aria-hidden': 'true' });
@@ -260,6 +276,7 @@
     if (isOpen()) return;
     chip = fromChip || null;
     opener = from || null;
+    before = document.activeElement;
     if (!data && asAdmin !== undefined) admin = !!asAdmin;
     all = {};
     state.open = null;
@@ -283,6 +300,7 @@
     }
     var page = document.documentElement;
     page.classList.add('has-dlp');
+    solid = page.classList.contains('has-nav-sheet');
     if (phone.matches) {
       held = true;
       window.MM.inertPage.hold(root);
@@ -311,11 +329,11 @@
     if (held) {
       held = false;
       document.body.style.overflow = '';
-      page.classList.remove('has-nav-sheet');
+      if (!solid) page.classList.remove('has-nav-sheet');
     }
     if (chip) chip.setAttribute('aria-expanded', 'false');
-    var back = opener && opener.isConnected ? opener : chip;
-    if (returnFocus && back && back.isConnected) back.focus({ preventScroll: true });
+    var back = returnFocus && [opener, chip, before].filter(reachable)[0];
+    if (back) back.focus({ preventScroll: true });
   }
 
   function prefetch() {
@@ -334,6 +352,20 @@
     e.preventDefault();
     e.stopPropagation();
     close(true);
+  }, true);
+  /* Tab goes round the panel and on to a message's buttons, its Undo among them, which stand
+     outside it. With no message up, modal-a11y.js goes round the panel alone. */
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Tab' || e.defaultPrevented || !isOpen() || covered()) return;
+    var said = document.querySelectorAll('#ui-toast-host .ui-toast:not(.is-leaving) button');
+    if (!said.length) return;
+    var stops = Array.prototype.filter.call(root.querySelectorAll('a[href], button:not([disabled])'), reachable)
+      .concat(Array.prototype.slice.call(said));
+    var at = stops.indexOf(document.activeElement);
+    if (e.shiftKey) at = at <= 0 ? stops.length - 1 : at - 1;
+    else at = (at + 1) % stops.length;
+    e.preventDefault();
+    stops[at].focus();
   }, true);
   document.addEventListener('visibilitychange', function () {
     if (!isOpen()) return;

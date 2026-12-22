@@ -143,6 +143,29 @@ def test_a_refusal_that_comes_after_the_panel_shut_is_still_told() -> None:
     assert _run("closedRefusal")["errors"] == ["Paper Lanterns: It is being imported."]
 
 
+def test_a_refused_or_lost_stop_or_remove_is_told_by_name_with_the_panel_open() -> None:
+    out = _run("toldRefusal")
+    assert out["errors"] == [
+        "Paper Lanterns: Could not reach mediaman.",
+        "Nine Stairs: Could not reach mediaman.",
+    ]
+    assert out["back"] and out["kept"]
+
+
+def test_tab_reaches_undo_and_pressing_it_leaves_the_keyboard_on_its_row() -> None:
+    out = _run("undoKeys")
+    assert (out["back"], out["round"]) == (True, "dlp__x")
+    assert (out["row"], out["act"]) == (True, "fold")
+
+
+def test_shut_it_gives_the_keyboard_to_what_opened_it_only_while_that_shows() -> None:
+    assert _run("focusBack") == {"shown": True, "gone": True, "under": True}
+
+
+def test_opened_over_a_sheet_on_a_phone_it_leaves_the_sheet_as_it_was() -> None:
+    assert _run("overSheet") == {"sheet": True}
+
+
 def test_cancel_request_says_no_more_than_that() -> None:
     out = _run("forget")
     assert out["said"] == "Request cancelled"

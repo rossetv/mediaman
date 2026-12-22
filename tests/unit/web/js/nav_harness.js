@@ -555,8 +555,10 @@ const scenarios = {
     };
     const went = [];
     p.win.location.assign = (url) => went.push(url);
-    const film = (state, extra) => ({ key: 'a', state, mine: true, title: 'Dune', href: '/#title=tmdb-movie-1', percent: 90, playable: true, ...extra });
-    const at = (...items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+    const film = (state, extra) => ({ key: 'a', state, mine: true, title: 'Dune', tmdb_ref: 'tmdb-movie-1', href: '/#title=tmdb-movie-1', percent: 90, playable: true, ...extra });
+    // The titles of one's own as the panel has them, with what plays each.
+    const own = [{ key: 'movie-1', play: '/watch/play/9?resume=1' }];
+    const at = (...items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items, own });
     const mark = () => p.$('chip').getAttribute('data-mark');
     const out = {};
     // ready already on the first answer: the tick, and nothing to announce
@@ -601,13 +603,21 @@ const scenarios = {
     };
     const went = [];
     p.win.location.assign = (url) => went.push(url);
-    const film = (state) => ({ key: 'a', state, mine: true, title: 'Dune', href: '/\t/evil.example/x', poster_url: '/\n/evil.example/p.jpg', percent: 90, playable: true });
-    const at = (items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
+    const film = (state) => ({ key: 'a', state, mine: true, title: 'Dune', tmdb_ref: 'tmdb-movie-1', href: '/\t/evil.example/x', poster_url: '/\n/evil.example/p.jpg', percent: 90, playable: true });
+    const own = [{ key: 'movie-1', play: '/\t/evil.example/y' }];
+    const at = (items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items, own });
     at([film('downloading')]);
     at([film('ready')]);
     const poster = toasts[0].node.querySelector('.ui-toast__poster');
     toasts[0].opts.action.onClick();
-    return { poster: poster && poster.src, went };
+    return { poster: poster && poster.src, label: toasts[0].opts.action.label, went };
+  },
+  // The old address of Downloads over a sheet: the panel comes once the sheet is up, so over it.
+  dlOverSheet() {
+    const p = page(false, { subscribe() {} }, false, { close() {} }, {}, 'robin', undefined, false, { pathname: '/history', search: '?dl=1', admin: true });
+    const early = p.panel.on;
+    p.fire('DOMContentLoaded', null);
+    return { early, open: p.panel.on, address: p.replaced };
   },
   // An admin's chip speaks of everybody's downloads, but says Ready only of the admin's own.
   adminReady() {

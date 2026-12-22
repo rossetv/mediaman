@@ -326,6 +326,83 @@ const scenarios = {
     return { errors: p.sent.errors };
   },
 
+  // Stop and Remove refused or lost with the panel open, whatever of it is in sight.
+  async toldRefusal() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    p.server.post = () => Promise.reject(Object.assign(new Error('Could not reach mediaman.'), { status: 0 }));
+    p.sent.later[0].go();
+    await settle();
+    const back = !!p.told('movie-512');
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('kept:ab12', 'fold');
+    await p.act('kept:ab12', 'remove');
+    p.sent.confirms[0].answer(true);
+    await settle();
+    return { back, kept: !!p.told('kept:ab12'), errors: p.sent.errors };
+  },
+
+  // The keyboard while a message with Undo is up.
+  async undoKeys() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    const host = p.doc.body.appendChild(p.doc.createElement('div'));
+    host.id = 'ui-toast-host';
+    const toast = host.appendChild(p.doc.createElement('div'));
+    toast.className = 'ui-toast';
+    const undo = toast.appendChild(p.doc.createElement('button'));
+    const at = () => p.doc.activeElement;
+    const tab = (shiftKey) => fire(p.doc, at(), 'keydown', { key: 'Tab', shiftKey });
+    p.q('.dlp__title').focus();
+    tab(true);
+    const back = at() === undo;
+    tab(false);
+    const round = at().className;
+    tab(true);
+    // Pressed, the message goes with the focus on its button.
+    p.sent.later[0].undo();
+    toast.className = 'ui-toast is-leaving';
+    await settle();
+    return { back, round, row: p.row('movie-512').contains(at()), act: at().getAttribute('data-act') };
+  },
+
+  // What the keyboard goes back to as the panel shuts.
+  async focusBack() {
+    const p = page();
+    const link = p.doc.body.appendChild(p.doc.createElement('a'));
+    p.panel.open(p.chip, true, link);
+    await settle();
+    p.panel.close(true);
+    const shown = p.doc.activeElement === link;
+    p.panel.open(p.chip, true, link);
+    await settle();
+    link.getClientRects = () => [];
+    p.panel.close(true);
+    const gone = p.doc.activeElement === p.chip;
+    // Over a sheet the chip is out of reach: the focus goes back where it was.
+    const sheet = p.doc.body.appendChild(p.doc.createElement('section'));
+    sheet.focus();
+    p.chip.setAttribute('inert', '');
+    p.panel.open(p.chip, true);
+    await settle();
+    p.panel.close(true);
+    return { shown, gone, under: p.doc.activeElement === sheet };
+  },
+
+  // On a phone, opened over a sheet that has the bar solid, the panel leaves it so.
+  async overSheet() {
+    const p = page({ phone: true });
+    const root = p.doc.documentElement;
+    root.classList.add('has-nav-sheet');
+    await p.open();
+    p.panel.close(true);
+    return { sheet: root.classList.contains('has-nav-sheet') };
+  },
+
   async forget() {
     const p = page({ answer: answers.viewer });
     await p.open(false);

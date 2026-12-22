@@ -4,6 +4,8 @@
 
 .dlp { position: fixed; z-index: calc(var(--z-nav) + 2); inset: 0; visibility: hidden; pointer-events: none; transition: visibility 0s linear var(--dur-slow); }
 .dlp.is-open { visibility: visible; transition: none; } /* any transition of it, however short, would leave it unfocusable as it opens */
+/* Opened by its address over Profile, History or Settings (_you.css), it stands over them. */
+html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp__veil { position: absolute; inset: 0; display: none; background: var(--g-dim); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
 /* What sits on it takes the glass's veils and lifted words, as the bar's islands do (_nav.css). */
 .dlp__panel {
@@ -32,7 +34,9 @@
 .dlp__head { position: relative; flex: none; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 8px 2px 20px; }
 .dlp__head::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; border-top: 1px solid var(--hair); opacity: 0; transition: opacity var(--dur) var(--ease-out); }
 .dlp.is-scrolled .dlp__head::after { opacity: 1; }
-.dlp__title { flex: 1; font-size: 17px; font-weight: 600; touch-action: none; }
+/* With large text the rate goes under the title, so that Close stays on the screen. */
+.dlp__names { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.dlp__title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 17px; font-weight: 600; touch-action: none; }
 .dlp__title:focus { outline: none; }
 .dlp__rate { font-size: 13px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .dlp__x { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 16px; color: var(--t2); transition: background-color var(--dur-fast) var(--ease-out); }
@@ -81,7 +85,7 @@
 .dlp-row__when.is-soft { font-weight: 400; color: var(--t2); }
 .dlp-row__when.is-live { animation: dlp-breathe 2.4s ease-in-out infinite; }
 @keyframes dlp-breathe { 50% { opacity: .55; } }
-.dlp-play { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 76px; min-height: 34px; margin-right: 12px; border-radius: var(--r-pill); background: var(--t1); color: var(--bg); font-size: 14px; font-weight: 600; transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.dlp-play { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 76px; min-height: 34px; margin-right: 12px; padding: 4px 12px; white-space: nowrap; border-radius: var(--r-pill); background: var(--t1); color: var(--bg); font-size: 14px; font-weight: 600; transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .dlp-play::after { content: ""; position: absolute; inset: -6px 0; }
 .dlp-play .ico { font-size: 11px; }
 .dlp-play:active { transform: scale(.96); }
@@ -207,4 +211,5 @@
   .dlp-play { border: 1px solid ButtonText; }
   .dlp-ep { border: 1px solid CanvasText; }
   .dlp-ep.is-ready { border-width: 3px; }
+  .dlp-ep.is-moving { border: 3px dashed Highlight; }
 }

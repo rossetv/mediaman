@@ -6,7 +6,7 @@
  *   MM.downloads.visible(items)           the items as drawn while something waits to be sent
  *
  * *host* is the panel: {state: {open, busy, errors, plans}, redraw(), take(answer), reread(),
- * hurry(key, act), isOpen()}. Needs core/api.js, dom.js, later.js, reauth.js and ui-feedback.js.
+ * hurry(key, act), refocus(key)}. Needs core/api.js, dom.js, later.js, reauth.js and ui-feedback.js.
  */
 (function () {
   'use strict';
@@ -37,6 +37,11 @@
     if (err && err.error === 'gone') host.reread();
   }
 
+  /* What was to go has not: the row that says so may be scrolled away, or the panel shut. */
+  function tell(item, host) {
+    window.UIFeedback.error(item.title + ': ' + host.state.errors[item.key]);
+  }
+
   function send(act, item, path, body, host, words) {
     var key = item.key;
     var state = host.state;
@@ -57,6 +62,7 @@
         if (err.error === 'changed' && err.data.room) state.plans[key] = err.data.room;
         else delete state.plans[key];
         refused(key, err, host);
+        if (act === 'remove') tell(item, host);
       }
       host.redraw();
     });
@@ -70,6 +76,7 @@
     var done = window.MM.later(message, { method: 'POST', url: address(key, path), body: body }, function () {
       delete pending[key];
       host.redraw();
+      host.refocus(key);
     });
     host.redraw();
     done.then(function (answer) {
@@ -80,8 +87,7 @@
       delete pending[key];
       refused(key, err, host);
       host.redraw();
-      // The row that would say so is out of sight.
-      if (!host.isOpen()) window.UIFeedback.error(item.title + ': ' + host.state.errors[key]);
+      tell(item, host);
     });
   }
 
