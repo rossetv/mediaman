@@ -61,11 +61,12 @@ class _Tv:
         assert asked.status == 200, asked.text()
 
     def shows(self, *modes: str) -> None:
+        """Waits for one of these screens, its cursor read."""
         self.page.wait_for_function(
-            "(modes) => modes.indexOf(MMTV.mode()) >= 0", arg=list(modes), timeout=60000
+            "(modes) => modes.indexOf(MMTV.mode()) >= 0 && MMTV.mode() in window.__seen",
+            arg=list(modes),
+            timeout=60000,
         )
-        # Long enough for the cursor there to have been read.
-        self.page.wait_for_timeout(100)
 
     def showed(self) -> dict[str, list[str]]:
         """Every cursor under the pointer on each screen since the page loaded."""
@@ -91,8 +92,15 @@ def tv(browser, film):
 
 def test_a_pointer_nobody_moves_never_shows_however_a_film_comes_to_play(tv):
     page = tv.page
+    # The film is held on its loading screen until the cursor there has been read.
+    playlist: list = []
+    page.route("**/index.m3u8*", playlist.append)
     # Sent by a phone, with no key pressed on the TV since its page loaded.
     tv.start()
+    tv.shows("load")
+    page.unroute("**/index.m3u8*")
+    for route in playlist:
+        route.continue_()
     page.wait_for_function(PLAYS, timeout=30000)
     # What a browser sends as something new comes under a pointer at rest: a move to where it is.
     page.mouse.move(*MID)

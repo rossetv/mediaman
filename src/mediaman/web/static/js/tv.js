@@ -3391,7 +3391,7 @@
   /* A TV's browser may leave its pointer lying mid-screen. The page opens with tv-still on its root
      (tv.html), which hides it on every screen, the app's too: only a real move takes it off, until
      the pointer has lain still for STILL_MS or an arrow is pressed. Nothing else shows or hides it. */
-  var STILL_MS = 3000, stillTimer = null;
+  var STILL_MS = 3000, stillTimer = null;   // the timer runs just while the pointer shows
   function pointerShows() {
     rootClass('tv-still', false);
     clearTimeout(stillTimer);
@@ -3399,23 +3399,23 @@
   }
   function pointerHides() {
     clearTimeout(stillTimer);
+    stillTimer = null;
     rootClass('tv-still', true);
   }
 
   /* A motion remote drifts a few pixels all the time, and a page that changes under a pointer
      tells of a move too: the pointer counts as moved only once it has gone TRAVEL stage pixels
-     from where it last did, or from where it lay at the last key. Each listener of the page asks
-     of the same event, and the first answer holds for them all. */
-  var TRAVEL = 20, settledAt = null, lastAt = null, lastOnScreen = '', askedOf = null, travelledAnswer = false;
+     from where it last did, or, while it shows, NUDGE: more than a held remote drifts. A key
+     moves that mark to where the pointer lies, unless it has moved since the key before: some
+     sets move it a little at each arrow. Each listener of the page asks of the same event, and
+     the first answer holds for them all. */
+  var TRAVEL = 20, NUDGE = 12, settledAt = null, lastAt = null, movedSinceKey = false, askedOf = null, travelledAnswer = false;
   function travelled(e) {
     if (e === askedOf) return travelledAnswer;
     askedOf = e;
-    // The page went full screen, or left it, under a pointer at rest: only its place in the page is new.
-    var onScreen = e.screenX || e.screenY ? e.screenX + ' ' + e.screenY : '';
-    if (onScreen && onScreen === lastOnScreen) settledAt = [settledAt[0] + e.clientX - lastAt[0], settledAt[1] + e.clientY - lastAt[1]];
-    lastOnScreen = onScreen;
+    if (lastAt && (e.clientX !== lastAt[0] || e.clientY !== lastAt[1])) movedSinceKey = true;
     lastAt = [e.clientX, e.clientY];
-    var far = TRAVEL * (Math.min(window.innerWidth / 1920, window.innerHeight / 1080) || 1);
+    var far = (stillTimer ? NUDGE : TRAVEL) * (Math.min(window.innerWidth / 1920, window.innerHeight / 1080) || 1);
     var dx = settledAt ? e.clientX - settledAt[0] : 0, dy = settledAt ? e.clientY - settledAt[1] : 0;
     travelledAnswer = Boolean(settledAt) && dx * dx + dy * dy >= far * far;
     if (travelledAnswer || !settledAt) settledAt = lastAt;
@@ -3424,7 +3424,8 @@
   // What lies under the pointer as a key moves the focus is not the pointer's until it moves; first
   // of all, as the app's own keys go no further. A Back is counted here for the same reason.
   document.addEventListener('keydown', function (e) {
-    if (lastAt) settledAt = lastAt;
+    if (lastAt && !movedSinceKey) settledAt = lastAt;
+    movedSinceKey = false;
     var key = codeOf(e);
     if (isBackKey(key)) keyBackAt = now();
     if (key >= 37 && key <= 40) pointerHides();
@@ -3457,7 +3458,12 @@
     }
     placeCues();
   }
-  window.onresize = fit;
+  // The browser's bars coming or going shift where a pointer at rest lies in the page, with or
+  // without a move to tell of it: the next move only says where it now is.
+  window.onresize = function () {
+    lastAt = settledAt = null;
+    fit();
+  };
   fit();
 
   /* A browser that turns Back into history.back(), as webOS does, tells of it here: under the app's

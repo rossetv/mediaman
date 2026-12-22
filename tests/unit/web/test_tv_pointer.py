@@ -44,6 +44,25 @@ def test_over_a_film_a_pointer_hides_until_it_really_moves_then_after_a_rest_or_
     assert (out["again"], out["keyed"], out["errors"]) == (False, True, [])
 
 
+def test_small_steps_at_each_arrow_add_up_to_a_move_and_a_pointer_at_rest_starts_anew() -> None:
+    assert _run("arrowSteps") == {"added": False, "rested": True, "errors": []}
+
+
+def test_small_adjustments_keep_a_shown_pointer_up_and_drift_does_not() -> None:
+    # Once hidden, the same small step does not bring it back.
+    assert _run("nudges") == {"adjusted": False, "drifted": True, "after": True, "errors": []}
+
+
+def test_a_tv_that_gives_one_screen_position_for_every_move_still_shows_its_pointer() -> None:
+    assert _run("oneScreenPlace") == {"hides": False, "errors": []}
+
+
+@pytest.mark.parametrize("key", ["", "arrow"])
+def test_the_browsers_bars_going_unannounced_do_not_count_as_the_pointer_moving(key) -> None:
+    out = _run("bars", *((key,) if key else ()))
+    assert out == {"drifted": True, "moved": False, "errors": []}
+
+
 def test_back_shows_to_a_pointer_only_above_the_first_level_and_a_click_on_it_goes_back() -> None:
     out = _run("back")
     assert out["home"] == "tva-bar is-root"
