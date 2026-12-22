@@ -1,4 +1,4 @@
-"""Admin JSON routes for the engine's Newznab indexers: list, add, change and remove.
+"""Admin JSON routes for the engine's Newznab indexers: add, change and remove.
 
 An indexer's api key is never sent back: a row carries ``has_key`` only. A change that
 leaves the key out, or sends it empty, keeps the stored one. Every route is absent while
@@ -159,26 +159,6 @@ def _one(conn: sqlite3.Connection, secret_key: str, indexer_id: int) -> dict[str
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     status = config_store.get_indexer_status(conn, indexer_id)
     return _shape(row, keyed, status, indexer_expiry.local_today(conn))
-
-
-@router.get("")
-def list_indexers(request: Request, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """``{"ok": true, "indexers": [...]}``, each indexer with ``has_key`` and its ``status``."""
-    from mediaman.domain.engine import config_store
-    from mediaman.domain.mail import indexer_expiry
-
-    conn = get_db()
-    keyed = keyed_ids(conn, "engine_indexers", "api_key")
-    rows = config_store.list_indexers(conn, request.app.state.config.secret_key)
-    today = indexer_expiry.local_today(conn)
-    return respond_ok(
-        {
-            "indexers": [
-                _shape(r, keyed, config_store.get_indexer_status(conn, r["id"]), today)
-                for r in rows
-            ]
-        }
-    )
 
 
 @router.post("")
