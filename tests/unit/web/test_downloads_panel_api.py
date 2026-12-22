@@ -4,7 +4,7 @@ Coming up, a viewer told only of what they asked for."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -12,6 +12,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.coming_up import Coming
 from mediaman.domain.downloads.strip import Answer, Strip, StripItem
+from mediaman.domain.engine import current
 from mediaman.domain.media_actions import jobs
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
@@ -145,10 +146,9 @@ def test_the_queue_is_built_once_for_calls_within_a_few_seconds_and_again_after_
         first = client.get("/api/downloads").json()
         second = client.get("/api/downloads").json()
         assert build.call_count == 1 and first["queue"] == second["queue"]
-        with (
-            patch("mediaman.web.routes.downloads._lookup_dl_item", return_value={}),
-            patch("mediaman.web.routes.downloads.jobs.resume_item"),
-        ):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(current, "_published", [MagicMock()])
+        with patch("mediaman.web.routes.downloads._lookup_dl_item", return_value={}):
             assert client.post("/api/downloads/radarr:B%232/resume", json={}).status_code == 200
         client.get("/api/downloads")
     assert build.call_count == 2
