@@ -21,6 +21,10 @@
  *       "backed out" from "request failed". `words` may hold the modal's
  *       title, descText, confirmLabel and confirmVariant, for what is not a save.
  *
+ *   MM.reauth.submit(password)
+ *       POST /api/auth/reauth, for a caller with its own onSubmit. After it, and after run's,
+ *       MM.reauth.freshUntil is when the password stops being enough, for a change sent later.
+ *
  * Depends on:
  *   MM.api          (core/api.js — APIError type, fetch wrapper)
  *   MM.dom          (core/dom.js — holdPage)
@@ -214,6 +218,13 @@
       err.data.reauth_required === true;
   }
 
+  function submit(password) {
+    return MM.api.post('/api/auth/reauth', { password: password }).then(function (got) {
+      MM.reauth.freshUntil = Date.now() + ((got && got.expires_in_seconds) || 0) * 1000;
+      return got;
+    });
+  }
+
   function run(requestFn, words) {
     words = words || {};
     return new Promise(function (resolve, reject) {
@@ -227,7 +238,7 @@
             confirmLabel: words.confirmLabel,
             confirmVariant: words.confirmVariant,
             onSubmit: function (pw) {
-              return MM.api.post('/api/auth/reauth', { password: pw })
+              return submit(pw)
                 .then(function () {
                   /* The password may be accepted after the dialog was closed; that must not run the action. */
                   if (!cancelled) attempt();
@@ -260,5 +271,6 @@
   MM.reauth = {
     openModal: openModal,
     run: run,
+    submit: submit,
   };
 })();

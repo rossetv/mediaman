@@ -7,7 +7,7 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SCRIPTS = ['core/later.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
+const SCRIPTS = ['core/reauth.js', 'core/later.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
   'settings/files/home.js', 'settings/files/folders.js', 'settings/files/doubts.js', 'settings/files/turned.js',
   'settings/files/paths.js'];
 const SETTLE = '/api/engine/numbering-review/settle';
@@ -114,7 +114,6 @@ async function page(view, data, answers) {
     MM: {
       api: { get: call('GET'), post: call('POST'), delete: call('DELETE'), APIError,
         messageOf: (e, words) => (e.data && e.data.message) || words },
-      reauth: { run: (fn) => fn(), openModal: (how) => dialogs.push(how) },
       settings: { rows: { bytes: (n) => n / 1e9 + ' GB' } },
       you: {
         go: (to) => doc.listeners['mm:you-shown'].forEach((f) => f({ detail: { group: 'settings', view: to } })),
@@ -128,6 +127,8 @@ async function page(view, data, answers) {
   SCRIPTS.forEach((file) => {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
   });
+  // The password dialog is stood in for: what asks for it is what is looked at.
+  ctx.MM.reauth.openModal = (how) => dialogs.push(how);
   const F = ctx.MM.settings.files;
   F.qualityName = (name) => ({ 'WEBDL-2160p': '4K streaming', SDTV: 'SD TV recording' }[name] || name);
   // The rules page's own name for rules: a library's go by the library's.
@@ -139,7 +140,7 @@ async function page(view, data, answers) {
   const top = () => doc.querySelectorAll('[data-files]').pop();
   const buttons = () => top().querySelectorAll('button');
   const seen = {
-    doc, F, calls, toasts, errors, dialogs, onWindow, opened: [], top,
+    doc, F, MM: ctx.MM, calls, toasts, errors, dialogs, onWindow, opened: [], top,
     go: async (to) => { ctx.MM.you.go(to); await settle(); },
     button: (words) => buttons().find((b) => b.textContent === words),
     press: async (el) => { click(doc, el); await settle(); },
@@ -426,6 +427,15 @@ const scenarios = {
     await p.toastGoes();
     return { cancelled, gone, back, asked: p.dialogs.length,
       deletes: p.calls.filter((c) => c[0] === 'DELETE'), mappings: p.F.data.mappings.length };
+  },
+
+  // The password was given a moment ago, for a folder just added.
+  async pathsRemoveUnlocked() {
+    const mapping = { id: 3, client_id: 1, client: 'NZBGet', remote_prefix: '/downloads/done', local_prefix: '/data/done', exists: true };
+    const p = await page('settings/files/paths', { mappings: [mapping], client: { id: 1, name: 'NZBGet' } }, {});
+    p.MM.reauth.freshUntil = Date.now() + 300000;
+    await p.press(p.top().querySelector('[data-x]'));
+    return { asked: p.dialogs.length, rows: p.count('.stxl-map') };
   },
 
   async pathsAdd() {

@@ -17,7 +17,6 @@
 
   var view = null;
   var removing = new Set(); // taken off the page, and not yet gone from the server
-  var confirmedUntil = 0;
 
   function wordsOf(err) {
     return err && err.status && err.status < 500 ? MM.api.messageOf(err, NO_ANSWER) : NO_ANSWER;
@@ -25,15 +24,14 @@
 
   /* Resolves true once the password was given lately enough, false where the person backed out. */
   function confirmed() {
-    if (Date.now() < confirmedUntil) return Promise.resolve(true);
+    if (Date.now() < (MM.reauth.freshUntil || 0) - SPARE_MS) return Promise.resolve(true);
     return new Promise(function (resolve) {
       MM.reauth.openModal({
         title: 'Confirm it’s you',
         descText: ASK,
         confirmLabel: 'Confirm',
         onSubmit: function (password) {
-          return MM.api.post('/api/auth/reauth', { password: password }).then(function (got) {
-            confirmedUntil = Date.now() + got.expires_in_seconds * 1000 - SPARE_MS;
+          return MM.reauth.submit(password).then(function () {
             resolve(true);
             return { ok: true };
           }, function (err) {

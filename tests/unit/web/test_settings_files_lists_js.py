@@ -134,6 +134,10 @@ def test_removing_a_folder_needs_the_password_first_and_undo_keeps_it() -> None:
     assert got["mappings"] == 0
 
 
+def test_a_password_given_a_moment_ago_is_not_asked_for_again() -> None:
+    assert _run("pathsRemoveUnlocked") == {"asked": 0, "rows": 0}
+
+
 def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
     got = _run("pathsAdd")
     assert got["relative"]["posts"] == 0 and "slash" in got["relative"]["said"]

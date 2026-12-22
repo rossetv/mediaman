@@ -28,6 +28,10 @@ def test_a_refusal_and_an_empty_password_fade_the_message_in() -> None:
     assert out["required"] == {"text": "Password required.", "on": True}
 
 
+def test_a_password_taken_for_a_change_is_remembered_for_as_long_as_it_is_good() -> None:
+    assert _run("unlocked") == {"answer": "added", "seconds": 300}
+
+
 def test_the_message_fades_out_before_it_is_emptied() -> None:
     out = _run("retry")
     assert out["fading"] == {"text": "Password is incorrect", "on": False}
