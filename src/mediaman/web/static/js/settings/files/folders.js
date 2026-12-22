@@ -172,6 +172,8 @@
       error.textContent = message;
       error.hidden = !message;
       input.setAttribute('aria-invalid', String(!!message));
+      // On a short screen it can fall below the fold.
+      if (message) error.scrollIntoView({ block: 'nearest' });
     }
 
     function sync() {
@@ -227,8 +229,8 @@
       if (next) next.focus();
     });
     function refuse(message) {
+      input.focus({ preventScroll: true });
       say(message);
-      input.focus();
     }
 
     /* The server looks for a folder that is new to the page, so a wrong one is said here and not
@@ -289,7 +291,7 @@
       el: el,
       sync: sync,
       refused: function (message) {
-        set(true);
+        set(true, true); // whole at once, so that the message has its place
         say(message);
       }
     };
