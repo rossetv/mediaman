@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import socket
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -610,3 +612,28 @@ def test_a_followed_redirect_logs_its_host_and_never_the_link(
         _public_client().fetch_nzb(link)
     assert "dl.indexer.example" in caplog.text
     assert KEY not in caplog.text
+
+
+def test_searches_at_once_on_a_new_client_ask_for_its_capabilities_once() -> None:
+    together = threading.Barrier(2, timeout=0.2)
+    caps_calls = []
+
+    def answer(path, *, params, **_):
+        if params["t"] != "caps":
+            return _resp(_fix("results.xml"))
+        caps_calls.append(1)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            together.wait()
+        return _resp(_fix("caps.xml"))
+
+    client, http = _client()
+    http.get.side_effect = answer
+    threads = [
+        threading.Thread(target=client.search, args=(SearchKind.TV,), kwargs={"query": "x"})
+        for _ in range(3)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert len(caps_calls) == 1

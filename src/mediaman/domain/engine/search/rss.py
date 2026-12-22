@@ -11,8 +11,13 @@ cursor may have missed posts: that is a gap. It is logged, and the missing units
 are queued for a search, bar those still waiting out the backoff of their last search.
 
 Like the other automatic searches, a poll leaves ``1 - AUTOMATIC_SHARE`` of an indexer's daily
-queries and grabs to the ones a person presses for; every page read is a query. The thread is
-built with the loop and started only by ``start``. In shadow mode nothing is grabbed.
+queries and grabs to the ones a person presses for; every page read is a query. A feed with a
+daily query limit is also read no oftener than ``RSS_SHARE`` of that limit lasts a day, so the
+polls never use it up and leave the feed unread until midnight: a read that took several pages,
+each of them a query, rests it that many times as long. Such a read also takes no more pages
+than an hour's share covers, so the rest is never over an hour (longer only where that share of
+the limit is under one query an hour) and a long one cannot bring a backlog that keeps it long. The thread is built with the
+loop and started only by ``start``. In shadow mode nothing is grabbed.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol, cast
 
 from mediaman.domain.engine import failures, shadow, state
@@ -68,12 +73,14 @@ from mediaman.shared.time import now_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_INTERVAL_MINUTES = 5.0
+DEFAULT_INTERVAL_MINUTES = 15.0
 MIN_INTERVAL_MINUTES = 2.0
 MAX_INTERVAL_MINUTES = 60.0
 #: Items asked of a feed in one page, and the most pages one poll reads of it.
 PAGE_SIZE = 100
-MAX_PAGES = 5
+MAX_PAGES = 10
+#: The share of an indexer's daily query limit its polls may take.
+RSS_SHARE = 0.5
 #: Movie (2000s) and TV (5000s, anime 5070 too) categories: the client's own default is TV only.
 FEED_CATEGORIES = [
     *(2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080),
@@ -109,6 +116,8 @@ class _Cursor:
 
     at: datetime
     posts: Mapping[str, datetime]
+    #: The queries the last read of the feed took.
+    pages: int = 1
 
     def covers(self, item: NewznabItem) -> bool:
         if item.pubdate is None:
@@ -151,7 +160,8 @@ def _load_cursor(conn: sqlite3.Connection, indexer_id: int) -> _Cursor | None:
         posts = (
             stored["posts"] if "posts" in stored else dict.fromkeys(stored["guids"], at.isoformat())
         )
-        return _Cursor(at, {g: parse_iso_utc(d) or at for g, d in posts.items()})
+        kept = {g: parse_iso_utc(d) or at for g, d in posts.items()}
+        return _Cursor(at, kept, int(stored.get("pages", 1)))
     except (ValueError, KeyError, TypeError, AttributeError):
         logger.warning("the stored RSS cursor of indexer %s cannot be read", indexer_id)
         return None
@@ -159,7 +169,7 @@ def _load_cursor(conn: sqlite3.Connection, indexer_id: int) -> _Cursor | None:
 
 def _save_cursor(conn: sqlite3.Connection, indexer_id: int, cursor: _Cursor) -> None:
     posts = {g: d.isoformat() for g, d in sorted(cursor.posts.items())}
-    value = json.dumps({"at": cursor.at.isoformat(), "posts": posts})
+    value = json.dumps({"at": cursor.at.isoformat(), "posts": posts, "pages": cursor.pages})
     with state.own_transaction(conn):
         conn.execute(
             "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
@@ -387,7 +397,11 @@ class RssLoop:
             return 0
         conn = self._connect()
         now = self._clock()
-        fetched = [f for slot in self._slots() if (f := self._fetch(conn, slot, now))]
+        fetched = [
+            f
+            for slot in self._slots()
+            if self._rested(conn, slot, now) and (f := self._fetch(conn, slot, now))
+        ]
         gaps = [f.gap_since for f in fetched if f.gap_since is not None]
         if gaps:
             lists = planner.wanted_lists(conn, now)
@@ -403,6 +417,25 @@ class RssLoop:
         # A settings reload changes the dict in place, so walk a copy taken in one step.
         return [s for s in tuple(self._indexers.values()) if s.enabled and s.rss_enabled]
 
+    def _most_pages(self, slot: IndexerSlot) -> int:
+        """The most pages one read of the feed takes: with a daily query limit, what an hour's
+        share of it covers."""
+        if not slot.daily_query_limit:
+            return MAX_PAGES
+        return min(MAX_PAGES, max(1, int(slot.daily_query_limit * RSS_SHARE / 24)))
+
+    def _rested(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> bool:
+        """Whether the feed was last read long enough ago for its daily query limit: over
+        time the polls take no more than ``RSS_SHARE`` of it."""
+        if not slot.daily_query_limit:
+            return True
+        last = self._status.get(slot.id).last_rss_at
+        if last is None:
+            return True
+        cursor = _load_cursor(conn, slot.id)
+        pages = 1 if cursor is None else min(cursor.pages, self._most_pages(slot))
+        return now - last >= timedelta(days=1) * pages / (slot.daily_query_limit * RSS_SHARE)
+
     def _fetch(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> _Fetched | None:
         """The feed read page by page back to the cursor; a feed with no cursor yet is read one
         page deep. None when not even its first page could be read."""
@@ -412,8 +445,8 @@ class RssLoop:
         # Posts shift down the feed while it is paged, so one can come twice.
         items: dict[str, NewznabItem] = {}
         reached = failed = False
-        offset = 0
-        for page in range(MAX_PAGES):
+        offset = queries = 0
+        for page in range(self._most_pages(slot)):
             if not self._status.begin_query(
                 slot.id, query_limit=query_limit, grab_limit=slot.daily_grab_limit
             ):
@@ -421,6 +454,7 @@ class RssLoop:
                 if page == 0:
                     return None
                 break
+            queries += 1
             try:
                 got = cast(_Feed, slot.client).rss(FEED_CATEGORIES, limit=PAGE_SIZE, offset=offset)
             except Exception as exc:
@@ -443,7 +477,8 @@ class RssLoop:
         fresh = [i for i in items.values() if cursor is None or not cursor.covers(i)]
         # Stopped short of the cursor by the cap, the budget or a failure: posts may be lost.
         gap = cursor if not reached else None
-        return _Fetched(slot, fresh, _advance(cursor, fresh, now), gap)
+        kept = _advance(cursor, fresh, now)
+        return _Fetched(slot, fresh, None if kept is None else replace(kept, pages=queries), gap)
 
     def _failed(self, slot: IndexerSlot, exc: Exception) -> None:
         if isinstance(exc, SafeHTTPRateLimited):
@@ -478,7 +513,10 @@ class RssLoop:
                 continue
             progress = search_state.search_progress(conn, w.unit)
             due = planner.next_search_at(
-                now, last_searched_at=progress.last_searched_at, searches=progress.searches
+                now,
+                last_searched_at=progress.last_searched_at,
+                searches=progress.searches,
+                out_at=w.out_at,
             )
             if due > now:
                 continue

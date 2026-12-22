@@ -320,11 +320,7 @@ class PlexClient:
                 max_bytes=_HISTORY_MAX_BYTES,
             )
         except SafeHTTPError as exc:
-            if (
-                exc.status_code == 0
-                or "cap" in exc.body_snippet.lower()
-                or "too large" in exc.body_snippet.lower()
-            ):
+            if "cap" in exc.body_snippet.lower() or "too large" in exc.body_snippet.lower():
                 # Body-cap events surface as a domain exception so callers can
                 # distinguish them from generic errors. PlexResponseTooLarge
                 # inherits from ValueError, preserving compatibility with any
@@ -333,7 +329,7 @@ class PlexClient:
                     log_snippet(_scrub_plex_token(exc.body_snippet))
                 ) from exc
             raise http_requests.HTTPError(
-                _scrub_plex_token(f"Plex history returned {exc.status_code}")
+                _scrub_plex_token(f"Plex history returned {exc.status_words}")
             ) from exc
         body = resp.content
         resp.close()

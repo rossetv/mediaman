@@ -11,6 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.downloads.space import Space
+from mediaman.domain.engine.api import NO_ROOM
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -169,3 +171,37 @@ def test_a_season_waiting_in_the_queue_reads_queued_as_downloads_says(client, co
     (title,) = client.get("/api/watch/again?show=55&tvdb=7").json()["titles"]
 
     assert title["step"] == state
+
+
+@pytest.mark.parametrize(
+    ("state", "step", "badge"),
+    [
+        ("asked", "searching", "searching"),
+        ("needs_attention", "needs_attention", "needs_attention"),
+        ("no_room", "waiting_for_space", "waiting_for_space"),
+    ],
+)
+def test_an_evicted_film_says_what_holds_its_way_back_not_queued(
+    client, conn, arr, monkeypatch, state, step, badge
+):
+    arr.movie(42, "asked" if state == "asked" else "needs_attention")
+    if state == "no_room":
+        arr.hold(arr.queue()[0].ref, NO_ROOM)
+        monkeypatch.setattr(Space, "waits", lambda *_a: True)
+    _evict(conn, "10", "Lantern", tmdb_id=42)
+    log_audit(conn, "tmdb:42", "re_downloaded", "Re-downloaded 'Lantern'")
+    conn.commit()
+
+    (title,) = client.get("/api/watch/again?movie=42").json()["titles"]
+    (card,) = client.get("/api/watch/library/library/row?type=evicted").json()["items"]
+
+    assert (title["step"], card["download_state"]) == (step, badge)
+
+
+def test_an_evicted_season_only_searched_for_reads_searching(client, conn, arr):
+    arr.show(55, tvdb_id=7, seasons={2: "asked"})
+    _evict(conn, "20", "Long Coast", tvdb_id=7, season=2)
+
+    (title,) = client.get("/api/watch/again?show=55&tvdb=7").json()["titles"]
+
+    assert title["step"] == "searching"

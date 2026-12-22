@@ -38,6 +38,9 @@ class _Importer:
         self.unfinished_grabs: list[tuple[int, str]] = []
         self._lock = threading.Lock()
 
+    def is_look_over(self, tracking_id):
+        return tracking_id.startswith("a-look")
+
     def root_for(self, tracking_id):
         return "/disk-a" if tracking_id.startswith("a") else "/disk-b"
 
@@ -100,6 +103,15 @@ def test_one_disk_imports_one_at_a_time_and_another_disk_is_not_held_up(importer
     importer.open("a1")
     importer.open("a2")
     assert [a1.result(_WAIT).detail, a2.result(_WAIT).detail] == ["a1", "a2"]
+
+
+def test_a_look_through_a_finished_folder_holds_up_no_import_of_its_disk(importer, workers):
+    workers.start()
+    look = workers.hand_over(_job("a-look"), "/x")
+    imported = workers.hand_over(_job("a1"), "/x")
+    importer.open("a1")
+    assert imported.result(_WAIT).detail == "a1" and not look.done()
+    importer.open("a-look")
 
 
 def test_unfinished_imports_are_resumed_on_their_disk(importer, workers):

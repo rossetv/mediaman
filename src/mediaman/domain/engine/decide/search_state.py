@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.state import SEARCH_REASONS, own_transaction
 from mediaman.shared.time import parse_iso_utc
 
@@ -33,6 +32,10 @@ FAILED = "failed"
 MAX_INTERRUPTIONS = 3
 
 
+#: How a search ends that found a release only want of room kept out.
+NO_SPACE = "no_space"
+
+
 @dataclass(frozen=True)
 class SearchProgress:
     """How a season or movie has been searched for since it was last grabbed or reset."""
@@ -43,6 +46,8 @@ class SearchProgress:
     searches: int = 0
     #: When the latest of them started.
     last_searched_at: datetime | None = None
+    #: The latest to finish found a release that only lacked room on the disk.
+    no_space: bool = False
 
 
 def _season_param(unit: Unit) -> int | None:
@@ -136,6 +141,9 @@ def _passed_over(conn: sqlite3.Connection, now: datetime) -> set[Unit]:
     ).fetchall()
     if not waiting:
         return set()
+    # here: the allowance reads the live downloads, whose importer queues searches with this module
+    from mediaman.domain.engine.grab import allowance
+
     passes_over = allowance.sweep_passes_over(conn, now)
     return {unit for unit in map(_unit, waiting) if passes_over(unit)}
 

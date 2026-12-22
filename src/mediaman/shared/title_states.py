@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Final
 
 #: Item has every file present.
@@ -16,3 +17,23 @@ ACTION_QUEUED: Final = "queued"
 ACTION_NEEDS_ATTENTION: Final = "needs_attention"
 #: Item is downloaded and held until there is room for it, which is on its way.
 ACTION_WAITING_FOR_SPACE: Final = "waiting_for_space"
+
+#: The states of downloads, the most telling first: what really moves, then what needs a person,
+#: then what only waits. A page has its own words for some of them, or none.
+TELLING_ORDER: Final = (
+    "downloading",
+    "almost_ready",
+    ACTION_NEEDS_ATTENTION,
+    ACTION_WAITING_FOR_SPACE,
+    "paused",
+    ACTION_QUEUED,
+    "searching",
+    "asked",
+    "stuck",
+    "ready",
+)
+
+
+def most_telling[S: str](states: Iterable[S]) -> S:
+    """The one of *states* that tells of a title whose downloads are at them."""
+    return min(states, key=TELLING_ORDER.index)

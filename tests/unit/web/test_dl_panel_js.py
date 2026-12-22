@@ -324,3 +324,22 @@ def test_a_download_held_for_room_offers_try_again_and_stop_waited_for_or_not() 
     assert ("There’s no room on the disk for it", "It’s added by itself once there is room") in [
         (r["line"], r["hint"]) for r in out["viewer"]
     ]
+
+
+def test_a_try_for_another_copy_that_is_over_is_not_counted_as_waiting_and_can_be_cleared() -> None:
+    out = _run("finished")
+    assert _heads(out["groups"]) == ["Waiting to download1", "Finished1"]
+    (row,) = out["groups"][1]["rows"]
+    assert (row["line"], row["hint"]) == ("No better copy was found", "The file you have stays")
+    assert row["acts"] == ["Clear Tengine:replace-movie-4"]
+    assert out["posted"] == [["/api/downloads/engine%3Areplace-movie-4/clear", {}]]
+    assert out["after"] == ["Waiting to download1"]
+
+
+def test_a_kept_download_stands_apart_with_remove_as_its_one_action() -> None:
+    out = _run("kept")
+    assert _heads(out["groups"]) == ["Waiting to download1", "Couldn’t be placed1"]
+    assert out["groups"][1]["rows"][0]["acts"] == ["Remove Tengine:t1"]
+    assert out["posted"] == [["/api/downloads/engine%3At1/remove", {}]]
+    assert out["after"] == ["Waiting to download1"]
+    assert "Removed the download of Tengine:t1" in json.dumps(out["toasts"])
