@@ -73,7 +73,9 @@
       }
       if (going) return part('Your library', (j.state === 'applying' ? 'Bringing it over' : 'Having a look') + count(j), 'now', ok);
       if (j.state === 'ready') return part('Your library', 'Ready to bring over', 'bad', ok);
-      if (j.state === 'failed') return part('Your library', 'It stopped. Open it to carry on', 'bad', ok);
+      /* One the person stopped, or whose keys ran out, is no fault: what is saved speaks for itself. */
+      var code = j.error && j.error.code;
+      if (j.state === 'failed' && code !== 'cancelled' && code !== 'expired') return part('Your library', 'It stopped. Open it to carry on', 'bad', ok);
     }
     if (lib.state === 'ask') {
       return lib.open ? part('Coming from Sonarr or Radarr?', 'Bring your library over', '', false)

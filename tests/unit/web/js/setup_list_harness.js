@@ -34,6 +34,12 @@ function state() {
   const job = (kind, jobState, done, total) => ({ job: { kind, state: jobState, done, total }, elsewhere: null });
   out.jobs = [job('arr', 'running', 640, 1326), job('arr', 'ready'), job('plex', 'running', 1, 3), job('scan', 'running', 1, 3)]
     .map((j) => { const p = of(waiting, null, j).library; return [p.state, p.line]; });
+  // Jobs that ended without bringing anything more: how the row reads, and whether it opens by itself.
+  const partly = STATE.library_partly;
+  out.ended = ['cancelled', 'expired', 'failed'].map((code) => {
+    const parts = of(partly, downloading([problem('nzbget_down', 'stop', 'nzbget')]), { job: { kind: 'arr', state: 'failed', error: { code } }, elsewhere: null });
+    return [parts.library.state, parts.library.line, MM.setup.next(parts, partly)];
+  });
   out.tmdb = [{ ok: false, error: 'auth_failed: refused', message: 'Refused.' }, { ok: false, error: 'timeout', message: 'Slow.' }]
     .map((check) => { const p = of(waiting, null, null, { tmdb: check }).tmdb; return [p.state, p.ok]; });
   const plex = of(waiting, null, null, { libraries: FIXTURES.libraries.folder_not_seen }).plex;

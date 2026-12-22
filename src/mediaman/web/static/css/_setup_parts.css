@@ -89,6 +89,7 @@
 .fs-msg.is-warn { margin-top: 16px; background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .fs-msg.is-warn > .ico { color: var(--warning); }
 .fs-msg.is-ok > .ico { color: var(--success); }
+.fs-msg + .fs-list { margin-top: 12px; }
 
 /* ---- Lists inside a part ---- */
 .fs-list { background: var(--s2); border-radius: 14px; overflow: hidden; }

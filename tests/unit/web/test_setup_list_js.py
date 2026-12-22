@@ -52,6 +52,14 @@ def test_a_job_under_way_shows_on_the_library_row_and_a_scan_does_not():
     ]
 
 
+def test_a_move_the_person_stopped_reads_as_what_is_saved_and_only_a_failed_one_as_a_fault():
+    assert _out("state")["ended"] == [
+        ["", "412 titles came over", "nzbget"],
+        ["", "412 titles came over", "nzbget"],
+        ["bad", "It stopped. Open it to carry on", "library"],
+    ]
+
+
 def test_a_refused_tmdb_token_is_not_connected_and_a_silent_tmdb_is():
     assert _out("state")["tmdb"] == [["bad", False], ["bad", True]]
 
