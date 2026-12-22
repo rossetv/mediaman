@@ -67,13 +67,19 @@ def test_the_button_says_how_each_title_stands() -> None:
 
 def test_a_viewer_is_told_no_reason_no_copy_counts_and_nothing_to_mend() -> None:
     calls = []
-    for name, title in TITLES.items():
+    for title in TITLES.values():
         calls += [["stand", title["d"], title["now"], False]]
         calls += [["line", title["d"], title["now"], False]]
         calls += [["season", s, False, title["now"]] for s in title["now"]["seasons"]]
     said = _ask(*calls)
     text = json.dumps(said)
-    for hidden in ("password protected", "copies seen", "Looked ", "Needs you", '"act": "downloads"'):
+    for hidden in (
+        "password protected",
+        "copies seen",
+        "Looked ",
+        "Needs you",
+        '"act": "downloads"',
+    ):
         assert hidden not in text
     assert _stand("ttl_stuck", admin=False)["text"] == "Delayed"
     assert _line("ttl_stuck", admin=False) == "An admin has to sort this one out."
@@ -202,9 +208,18 @@ def test_a_fold_of_alike_seasons_says_how_they_all_stand_without_counting() -> N
 def test_a_missing_episode_says_whether_it_is_coming() -> None:
     now = TITLES["ttl_mixed"]["now"]
     season = now["seasons"][3]
-    missing = [*FIXTURES["season"]["missing"], {"number": 7, "day": "2026-11-01", "state": "moving"}]
+    missing = [
+        *FIXTURES["season"]["missing"],
+        {"number": 7, "day": "2026-11-01", "state": "moving"},
+    ]
     said = _ask(*(["episode", m, season, now] for m in missing))
-    assert said == ["Looking for it", "On its way", "Out 2 Jan 2027", "Not fetched", "71% · on its way"]
+    assert said == [
+        "Looking for it",
+        "On its way",
+        "Out 2 Jan 2027",
+        "Not fetched",
+        "71% · on its way",
+    ]
 
 
 def test_room_is_a_range_and_a_warning_only_where_it_may_not_fit() -> None:

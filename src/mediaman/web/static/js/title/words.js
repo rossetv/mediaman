@@ -118,7 +118,7 @@
 
   /* ── The button ── */
 
-  function button(mode, text, icon, more) {
+  function shown(mode, text, icon, more) {
     var b = { mode: mode, text: text, icon: icon || null, pct: null, live: false, seasons: null, href: null };
     for (var key in more) b[key] = more[key];
     return b;
@@ -126,9 +126,9 @@
 
   function onItsWay(x, now, admin) {
     var p = pill(x, now, admin);
-    if (p.state === 'ready') return button('play', 'Play', 'i-play', { href: p.play });
+    if (p.state === 'ready') return shown('play', 'Play', 'i-play', { href: p.play });
     var icon = now.setup && SEARCHED[x.state] ? 'i-clock' : ICONS[x.state];
-    return button(isStuck(x) ? 'stuck' : 'way', p.text, icon, { pct: p.pct, live: p.live });
+    return shown(isStuck(x) ? 'stuck' : 'way', p.text, icon, { pct: p.pct, live: p.live });
   }
 
   /* What the button would ask for: {text, seasons}, {wait} for what is only to be waited
@@ -158,21 +158,21 @@
   }
 
   W.stand = function (d, now, admin) {
-    if (d.play && d.in_library) return button('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
+    if (d.play && d.in_library) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
     if (now.item) {
-      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return button('way', 'Out ' + day(now.airs, true), 'i-clock');
+      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', 'Out ' + day(now.airs, true), 'i-clock');
       return onItsWay(now.item, now, admin);
     }
     var lead = leading(now.seasons);
     if (lead) return onItsWay(lead.part, now, admin);
     var get = toGet(d, now);
     var ask = d.download || d.seasons_request;
-    if (!get || now.outage === 'off' || !ask) return button('none', '', null);
-    if (get.wait) return button('way', get.wait, 'i-clock');
+    if (!get || now.outage === 'off' || !ask) return shown('none', '', null);
+    if (get.wait) return shown('way', get.wait, 'i-clock');
     var starting = now.outage === 'starting' || (!!d.download && d.download.answered === false);
-    if (starting && !now.stalled) return button('off', 'Checking…', null, { live: true });
+    if (starting && !now.stalled) return shown('off', 'Checking…', null, { live: true });
     var off = starting || now.outage === 'engine' || now.outage === 'unavailable';
-    return button(off ? 'off' : 'get', get.text, 'i-download', { seasons: get.seasons });
+    return shown(off ? 'off' : 'get', get.text, 'i-download', { seasons: get.seasons });
   };
 
   /* ── The line under it ── */

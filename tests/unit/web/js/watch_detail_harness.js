@@ -331,6 +331,10 @@ function load(opts = {}) {
     },
     manage: { draw: (host) => { mounted.drawn++; host.hidden = ctx.MM.title.page.facts() === null; } },
   };
+  // As title/manage.js has the open title read again after a delete made from it.
+  doc.addEventListener('mm:watch-admin', (e) => {
+    if (e.detail.phase === 'done' && ctx.MM.title.page && ctx.MM.title.page.ref()) ctx.MM.title.page.refresh();
+  });
   const run = () => {
     ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? 'watch/play-on.js' : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js', 'title/episodes.js', 'title/seasons.js', 'watch/detail.js')
       .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
