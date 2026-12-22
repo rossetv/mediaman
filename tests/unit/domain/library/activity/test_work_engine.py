@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
 import pytest
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library import activity
 from mediaman.domain.library.activity import _work
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -26,6 +30,19 @@ class _Boom:
 def _gate(monkeypatch):
     monkeypatch.delenv("MEDIAMAN_ENGINE", raising=False)
     monkeypatch.setattr(arr_or_engine, "_published", [None])
+
+
+@pytest.fixture(autouse=True)
+def _fresh_read(monkeypatch):
+    monkeypatch.setattr(activity, "_engine_read", None)
+    monkeypatch.setattr(activity, "_engine_error", "")
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1_000.0]
+    monkeypatch.setattr(activity, "time", SimpleNamespace(monotonic=lambda: now[0], time=time.time))
+    return now
 
 
 @pytest.fixture
@@ -99,3 +116,58 @@ def test_with_the_engine_on_what_it_cannot_do_and_a_stuck_download_are_for_an_ad
     assert any("Salt Road needs attention" in line and "no space" in line for line in lines)
     assert all(c["needs_you"] for c in work["care"])
     assert "Radarr is low on space" not in lines
+
+
+def _count_reads(fake, monkeypatch):
+    reads = []
+    health, queue = fake.health, fake.queue
+    monkeypatch.setattr(fake, "health", lambda: reads.append("health") or health())
+    monkeypatch.setattr(fake, "queue", lambda: reads.append("queue") or queue())
+    return reads
+
+
+def test_polls_within_a_few_seconds_share_one_read_of_the_engine(conn, fake, clock, monkeypatch):
+    fake.add_title(FILM)
+    reads = _count_reads(fake, monkeypatch)
+
+    first = _work(conn)
+    clock[0] += 2
+    second = _work(conn)
+
+    assert reads == ["health", "queue"]
+    assert second["searching"] == first["searching"] == {"movies": 1}
+
+
+def test_the_engine_is_read_again_once_the_shared_read_is_old(conn, fake, clock, monkeypatch):
+    reads = _count_reads(fake, monkeypatch)
+    _work(conn)
+    clock[0] += 30
+    fake.add_title(SHOW)
+    assert _work(conn)["searching"] == {"shows": 1}
+    assert reads == ["health", "queue"] * 2
+
+
+def test_a_poll_cannot_change_the_care_lines_the_next_one_gets(conn, fake, clock):
+    fake.set_trouble("timed out")
+    _work(conn)["care"].clear()
+    assert _work(conn)["care"] != []
+
+
+def test_an_engine_that_keeps_failing_is_logged_once_and_again_when_the_error_changes(
+    conn, fake, clock, monkeypatch, caplog
+):
+    said = ["disk gone"]
+
+    def broken():
+        raise EngineError(said[0])
+
+    monkeypatch.setattr(fake, "health", broken)
+    with caplog.at_level(logging.WARNING, logger=activity.logger.name):
+        for _ in range(4):
+            assert _work(conn)["care"] == []
+            clock[0] += 20
+        assert len(caplog.records) == 1
+        said[0] = "disk full"
+        _work(conn)
+        _work(conn)
+    assert len(caplog.records) == 2

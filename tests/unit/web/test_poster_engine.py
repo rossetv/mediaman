@@ -31,10 +31,9 @@ class _Tmdb:
         self.by_tvdb = by_tvdb or {}
         self.asked: list[tuple[str, int]] = []
 
-    def details(self, kind: str, tmdb_id: int):
+    def poster_path(self, kind: str, tmdb_id: int):
         self.asked.append((kind, tmdb_id))
-        path = self.posters.get((kind, tmdb_id))
-        return {"poster_path": path} if path else None
+        return self.posters.get((kind, tmdb_id))
 
     def find_by_tvdb(self, tvdb_id: int):
         if tvdb_id < 0:

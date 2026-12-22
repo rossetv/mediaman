@@ -382,12 +382,11 @@ def _resolve_tmdb_poster_url(
         tmdb_id = row.tmdb_id
         if not tmdb_id and kind == "tv" and row.tvdb_id:
             tmdb_id = client.find_by_tvdb(row.tvdb_id)
-        details = client.details(kind, tmdb_id) if tmdb_id else None
+        path = client.poster_path(kind, tmdb_id) if tmdb_id else None
     except (requests.RequestException, SafeHTTPError, ValueError):
         logger.warning("Failed to look up the TMDB poster for title=%r", title, exc_info=True)
         return None, title
-    path = details.get("poster_path") if details else None
-    if not isinstance(path, str) or not path.startswith("/"):
+    if not path or not path.startswith("/"):
         return None, title
     return f"https://image.tmdb.org/t/p/original{path}", title
 
