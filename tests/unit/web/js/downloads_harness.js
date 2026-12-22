@@ -37,6 +37,7 @@ class El {
     }
     return k in this.attrs ? this.attrs[k] : null;
   }
+  hasAttribute(k) { return this.getAttribute(k) !== null; }
   set textContent(t) { this.children = []; this._text = String(t); }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
   set src(v) { this.attrs.src = v; }
