@@ -20,7 +20,6 @@ from typing import cast
 import requests
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.fetcher._base import is_film_id
 from mediaman.domain.acquisition.import_retry import try_again
 from mediaman.domain.downloads import coming_up as upcoming
 from mediaman.domain.downloads import requested, strip
@@ -50,6 +49,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.library import catalog
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
+from mediaman.shared.media_ids import is_film_id
 from mediaman.web.routes.download import drop_arr_cache
 from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tmdb_id_of
 

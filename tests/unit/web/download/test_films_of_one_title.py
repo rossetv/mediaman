@@ -96,7 +96,7 @@ def downloads(app_factory, conn, freezer, monkeypatch):
     _reset_previous_queue()
     # Which title an abandon reaches is what is tested, so a searching card offers it at once.
     monkeypatch.setattr(
-        "mediaman.domain.acquisition.auto_abandon._ABANDON_BUTTON_VISIBLE_AFTER_SECONDS", 0
+        "mediaman.domain.downloads.queue.items.ABANDON_BUTTON_VISIBLE_AFTER_SECONDS", 0
     )
     radarr, sonarr = MagicMock(), MagicMock()
     for module in (

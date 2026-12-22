@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.domain.acquisition.fetcher._base import clamp_progress
+from mediaman.shared.format import clamp_progress
 
 
 @pytest.mark.parametrize(

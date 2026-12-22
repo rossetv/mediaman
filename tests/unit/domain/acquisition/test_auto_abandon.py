@@ -21,9 +21,9 @@ def _season(number, *, missing, monitored=True):
 
 
 def test_abandon_button_threshold_is_ten_hours():
-    from mediaman.domain.acquisition.auto_abandon import _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS
+    from mediaman.domain.downloads.format._types import ABANDON_BUTTON_VISIBLE_AFTER_SECONDS
 
-    assert _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS == 10 * 3600
+    assert ABANDON_BUTTON_VISIBLE_AFTER_SECONDS == 10 * 3600
 
 
 def test_auto_abandon_threshold_is_fourteen_days():

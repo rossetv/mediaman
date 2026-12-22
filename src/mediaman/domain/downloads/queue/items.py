@@ -20,7 +20,10 @@ from mediaman.domain.downloads.format import (
     queue_attention,
     queue_attentions,
 )
-from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.domain.downloads.format._types import (
+    ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
+    DownloadItem,
+)
 from mediaman.shared.format import format_bytes
 
 logger = logging.getLogger(__name__)
@@ -270,9 +273,8 @@ def build_unmatched_arr_item(
     progress (series) or percentage (movie).
 
     abandon_visible turns True once the item has been searching for at least
-    _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS (10 hours by default).
+    ABANDON_BUTTON_VISIBLE_AFTER_SECONDS (10 hours by default).
     """
-    from mediaman.domain.acquisition.auto_abandon import _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS
     from mediaman.domain.acquisition.search_trigger import get_search_info
 
     search_count, last_search_ts = get_search_info(arr.get("dl_id", ""))
@@ -282,7 +284,7 @@ def build_unmatched_arr_item(
     # Guard: 0 means the start time is missing; now - 0 ≈ 1.7e9 s
     # which would make every such item look like it has been searching for
     # years, showing the Abandon button immediately.
-    abandon_visible_now = since > 0.0 and now - since >= _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS
+    abandon_visible_now = since > 0.0 and now - since >= ABANDON_BUTTON_VISIBLE_AFTER_SECONDS
     if arr.get("kind") == "series":
         return _build_unmatched_series_item(
             arr,

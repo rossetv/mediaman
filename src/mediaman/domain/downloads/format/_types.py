@@ -27,6 +27,9 @@ def state_label(state: str) -> str:
 
 WAITING_TO_IMPORT = "Waiting to import"
 
+#: A title searched for this long offers to be abandoned.
+ABANDON_BUTTON_VISIBLE_AFTER_SECONDS = 10 * 3600
+
 
 # What NZBGet's own pause of everything it holds is told as, in place of one download's pause.
 QUEUE_PAUSED = "NZBGet is paused"

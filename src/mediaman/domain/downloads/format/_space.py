@@ -12,6 +12,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
+from mediaman.domain.downloads.format._classify import held_for_space
 from mediaman.domain.downloads.format._parsing import normalise_for_match
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import LibraryDisk, disk_name, library_disks
@@ -133,7 +134,6 @@ def mark_space(conn: sqlite3.Connection, items: Iterable[Any]) -> None:
     names it yet, if its title's folder is on a library disk the evictor makes room on. Each
     item's ``title_folder`` is taken off: it is for the server alone.
     """
-    from mediaman.domain.acquisition.stuck_modes import held_for_space
     from mediaman.domain.eviction.incoming import room_is_made_on
 
     notices = _notices(conn)

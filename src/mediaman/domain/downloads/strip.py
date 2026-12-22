@@ -20,10 +20,10 @@ from datetime import datetime
 from hashlib import blake2b
 from typing import Any, Literal
 
-from mediaman.domain.acquisition.fetcher._base import film_tmdb_id
 from mediaman.domain.downloads.format._types import WAITING_TO_IMPORT
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE
 from mediaman.domain.downloads.queue.items import DownloadsResponse
+from mediaman.shared.media_ids import film_tmdb_id
 from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)

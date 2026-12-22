@@ -104,19 +104,6 @@ def each_record[T](
         logger.warning("arr_fetcher.bad_records list=%s skipped=%d", what, skipped)
 
 
-def clamp_progress(size: int, sizeleft: int) -> int:
-    """Compute integer progress percentage from size/sizeleft, clamped to [0, 100].
-
-    Returns 0 when ``size`` is 0 (avoids division by zero and meaningless 100% on
-    empty payloads). Only a download with nothing left is 100: the last part of one
-    stays at 99, as 100 is read as done.
-    """
-    if size <= 0:
-        return 0
-    done = max(0, min(100, round((1 - sizeleft / size) * 100)))
-    return min(done, 99) if sizeleft > 0 else done
-
-
 def _format_size_fields(size: int, sizeleft: int) -> tuple[str, str]:
     """Return ``(size_str, done_str)`` formatted via ``format_bytes``.
 
@@ -274,11 +261,6 @@ def film_id(title: str, tmdb_id: int) -> str:
     """The dl_id of a film, which another of the same title does not share, and which stays
     with it when it is removed from Radarr and added again."""
     return f"radarr:{title}#{tmdb_id}"
-
-
-def film_tmdb_id(dl_id: str, title: str) -> int | None:
-    """The TMDB id in a ``film_id`` of *title*, or None when *dl_id* is not one."""
-    return int(dl_id.rpartition("#")[2]) if is_film_id(dl_id, title) else None
 
 
 def make_arr_card(

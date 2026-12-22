@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from mediaman.domain.downloads.format._classify import (
-    SETUP_PROBLEMS,
+    held_for_space,
     is_passing_hold,
     not_the_release,
 )
@@ -62,15 +62,6 @@ def wait_for(tries: int, mode: str = "") -> timedelta:
     """How long a stuck copy is left before it is replaced, after *tries* copies before it."""
     wait = BACKOFF[tries] if 0 <= tries < len(BACKOFF) else DAILY
     return max(wait, UNFINISHED_FOR) if mode == STALLED else wait
-
-
-_NO_SPACE = "not enough free space"
-
-
-def held_for_space(reason: str) -> bool:
-    """Whether *reason* says the import waits for room and nothing else of the setup is wrong."""
-    lower = reason.lower()
-    return _NO_SPACE in lower and not any(p in lower for p in SETUP_PROBLEMS if p != _NO_SPACE)
 
 
 def reason_mode(reason: str, *, room_made: bool = False) -> str:

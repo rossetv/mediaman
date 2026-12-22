@@ -35,8 +35,7 @@ import requests
 
 from mediaman.domain.acquisition._transport import ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.domain.acquisition.stuck_modes import held_for_space
-from mediaman.domain.downloads.format._classify import attention_reason
+from mediaman.domain.downloads.format._classify import attention_reason, held_for_space
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage.disk_usage import is_same_disk

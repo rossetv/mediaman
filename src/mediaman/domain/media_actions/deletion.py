@@ -39,7 +39,6 @@ if TYPE_CHECKING:
     import sqlite3
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition._room import plex_sessions
 from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
 from mediaman.domain.acquisition.base import ArrClient, ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
@@ -48,6 +47,7 @@ from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, MediaFile
 from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.eviction.room import plex_sessions
 from mediaman.domain.library.scanner.deletions import (
     EngineItem,
     read_engine_removal,

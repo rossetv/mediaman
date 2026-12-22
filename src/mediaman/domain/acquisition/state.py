@@ -384,12 +384,12 @@ def _queue_progress(
     downloads page reads them. An entry the downloads page shows as still searched for is
     left out.
     """
-    from mediaman.domain.acquisition.fetcher._base import clamp_progress
     from mediaman.domain.downloads.format import (
         attention_reason,
         map_episode_state,
         map_queue_state,
     )
+    from mediaman.shared.format import clamp_progress
 
     totals: dict[int, list[int]] = {}
     states: dict[int, list[dict[str, object]]] = {}

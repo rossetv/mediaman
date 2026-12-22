@@ -40,7 +40,6 @@ import requests
 from plexapi.exceptions import NotFound
 
 from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition._room import available_on
 from mediaman.domain.acquisition._transport import ArrError
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.build import (
@@ -70,6 +69,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.eviction.room import available_on
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.storage import path_within_delete_roots

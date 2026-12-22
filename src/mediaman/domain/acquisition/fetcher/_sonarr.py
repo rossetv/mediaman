@@ -12,7 +12,6 @@ from mediaman.domain.acquisition.fetcher._base import (
     ArrCard,
     ArrEpisodeEntry,
     _iter_still_searching,
-    clamp_progress,
     each_record,
     make_arr_card,
 )
@@ -22,6 +21,7 @@ from mediaman.domain.acquisition.state import (
     missing_episodes,
 )
 from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.format import clamp_progress
 
 if TYPE_CHECKING:
     from mediaman.domain.acquisition.base import ArrClient

@@ -14,7 +14,10 @@ from typing import cast
 
 from mediaman.domain.downloads.format import build_episode_summary, build_item
 from mediaman.domain.downloads.format._parsing import format_relative_time
-from mediaman.domain.downloads.format._types import DownloadItem
+from mediaman.domain.downloads.format._types import (
+    ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
+    DownloadItem,
+)
 from mediaman.domain.engine.api import (
     CalendarEntry,
     Engine,
@@ -148,8 +151,6 @@ def _search_hint(searches: int, last: float, since: float, now: float) -> str:
 
 
 def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) -> DownloadItem:
-    from mediaman.domain.acquisition.auto_abandon import _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS
-
     since = min((_epoch(q.searching_since) for q in searches if q.searching_since), default=0.0)
     count = max(q.searches for q in searches)
     last = max(_epoch(q.last_searched_at) for q in searches)
@@ -171,7 +172,7 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         last_search_ts=last,
         searching_since=since,
         search_hint=_search_hint(count, last, since, now),
-        abandon_visible=since > 0 and now - since >= _ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
+        abandon_visible=since > 0 and now - since >= ABANDON_BUTTON_VISIBLE_AFTER_SECONDS,
         stuck_seasons=[
             {"number": n, "missing_episodes": missing} for n, missing in sorted(by_season.items())
         ],

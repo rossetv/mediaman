@@ -9,7 +9,6 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from mediaman.domain.acquisition._types import ArrQueueItem, SonarrSeries
-from mediaman.domain.acquisition.fetcher._base import clamp_progress
 from mediaman.domain.acquisition.state import series_ready
 from mediaman.domain.downloads.format import (
     attention_reason,
@@ -21,7 +20,7 @@ from mediaman.domain.downloads.format import (
 )
 from mediaman.domain.downloads.format._types import DownloadItem
 from mediaman.domain.downloads.queue import build_episode_dicts
-from mediaman.shared.format import format_bytes, timeleft_seconds
+from mediaman.shared.format import clamp_progress, format_bytes, timeleft_seconds
 
 from ._shared import _eta, _safe_int
 

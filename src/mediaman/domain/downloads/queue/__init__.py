@@ -35,7 +35,6 @@ from mediaman.domain.acquisition.completion import (
     record_verified_completions,
 )
 from mediaman.domain.acquisition.fetcher import _forget_answers, fetch_arr_queue_result
-from mediaman.domain.acquisition.fetcher._base import is_film_id
 from mediaman.domain.acquisition.search_trigger import maybe_trigger_search
 from mediaman.domain.acquisition.state import series_has_files, series_ready
 from mediaman.domain.downloads.build import build_nzbget_from_db
@@ -65,6 +64,7 @@ from mediaman.domain.engine.api import (
     EngineUnavailable,
 )
 from mediaman.platform.http import SafeHTTPError
+from mediaman.shared.media_ids import is_film_id
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_utc
 

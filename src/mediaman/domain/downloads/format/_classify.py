@@ -316,6 +316,15 @@ def is_passing_hold(reason: str) -> bool:
     return any(p in lower for p in PASSING_HOLDS) and not any(p in lower for p in SETUP_PROBLEMS)
 
 
+_NO_SPACE = "not enough free space"
+
+
+def held_for_space(reason: str) -> bool:
+    """Whether *reason* says the import waits for room and nothing else of the setup is wrong."""
+    lower = reason.lower()
+    return _NO_SPACE in lower and not any(p in lower for p in SETUP_PROBLEMS if p != _NO_SPACE)
+
+
 def not_the_release(reason: str) -> bool:
     """Whether *reason*, as ``attention_reason`` gives it, says the service's own setup or a hold
     that passes by itself keeps the download from importing, which another copy would not mend."""

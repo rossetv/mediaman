@@ -31,7 +31,6 @@ from mediaman.domain.acquisition import ArrError
 from mediaman.domain.acquisition import swap as swaps
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
-from mediaman.domain.acquisition.fetcher._base import clamp_progress
 from mediaman.domain.acquisition.releases import (
     Copy,
     audio_languages,
@@ -62,7 +61,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
-from mediaman.shared.format import timeleft_seconds
+from mediaman.shared.format import clamp_progress, timeleft_seconds
 from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import language_copies, track_choices

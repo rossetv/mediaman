@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING, Any
 from mediaman.domain.acquisition.fetcher._base import (
     ArrCard,
     _iter_still_searching,
-    clamp_progress,
     each_record,
     film_id,
     make_arr_card,
     well_formed,
 )
+from mediaman.shared.format import clamp_progress
 
 if TYPE_CHECKING:
     from mediaman.domain.acquisition._types import RadarrMovie

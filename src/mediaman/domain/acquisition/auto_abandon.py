@@ -33,7 +33,6 @@ logger = logging.getLogger(__name__)
 # How long an item has to sit in `searching` state before the manual Abandon
 # button appears in the queue UI. Time-based (clock = item.searching_since) so the
 # threshold is independent of how often the page is polled.
-_ABANDON_BUTTON_VISIBLE_AFTER_SECONDS = 10 * 3600  # 10 h
 
 # When auto-abandon is enabled in settings, items searching for longer than this
 # get unmonitored automatically.

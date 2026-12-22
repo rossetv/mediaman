@@ -336,3 +336,16 @@ def days_ago(value: str | None) -> str:
     if delta == 1:
         return "yesterday"
     return f"{delta} days ago"
+
+
+def clamp_progress(size: int, sizeleft: int) -> int:
+    """Compute integer progress percentage from size/sizeleft, clamped to [0, 100].
+
+    Returns 0 when ``size`` is 0 (avoids division by zero and meaningless 100% on
+    empty payloads). Only a download with nothing left is 100: the last part of one
+    stays at 99, as 100 is read as done.
+    """
+    if size <= 0:
+        return 0
+    done = max(0, min(100, round((1 - sizeleft / size) * 100)))
+    return min(done, 99) if sizeleft > 0 else done
