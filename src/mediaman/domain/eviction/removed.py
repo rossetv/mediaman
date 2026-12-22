@@ -9,15 +9,16 @@ For ``COMES_WITHIN`` the evictor then counts its bytes as on their way.
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from datetime import datetime, timedelta
-from typing import NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 #: How long the space of a file that went is waited for.
 COMES_WITHIN = timedelta(minutes=10)
+#: How long late space must stay before it counts as back: other files come and go.
+_STAYS_FOR = timedelta(minutes=5)
 _KEPT = timedelta(days=1)
 # In ``eviction_meta``, before the file's path, and before the disk's key.
 _KEY = "removed:"
@@ -72,33 +73,32 @@ def removals(conn: sqlite3.Connection) -> list[Removal]:
     return [found for _, found in _rows(conn) if found is not None]
 
 
-def went(noted: Removal) -> bool:
-    """Whether the file did go: one a crash or a failure left in place frees nothing."""
-    return not os.path.lexists(noted.path)
-
-
 def forget_old(conn: sqlite3.Connection, now: datetime) -> None:
-    """Drop the notes over a day old, and those that cannot be read; none while a disk's space is
-    still waited for. Commits."""
-    if conn.execute(
-        "SELECT 1 FROM eviction_meta WHERE substr(key, 1, ?) = ? LIMIT 1", (len(_WATCH), _WATCH)
-    ).fetchone():
-        return
+    """Drop the notes over a day old, and those that cannot be read. Commits."""
     old = [(key,) for key, found in _rows(conn) if found is None or abs(now - found.at) > _KEPT]
     with conn:
         conn.executemany("DELETE FROM eviction_meta WHERE key = ?", old)
 
 
+#: Whether late space is there: "unsure" once it is, but not for long enough to tell it from
+#: another program's files that come and go.
+Space = Literal["in time", "unsure", "back", "missing"]
+
+
 class Watch(NamedTuple):
-    """Whether the space of what the evictor removed from a disk comes back at all."""
+    """Whether the space of what the evictor removed from a disk, which was not there at once,
+    comes back at all."""
 
     since: datetime
     #: What was free there when last looked at, with what goes by itself.
     free: int
     #: What each download had still to write there then, by its id.
     to_come: dict[str, int]
-    #: How much came back since the watch began.
+    #: The bytes removed, and how much more is free since, but for what downloads wrote.
+    gone: int = 0
     back: int = 0
+    #: Since when half of it has been back, None while it is not.
+    held: datetime | None = None
     #: The title removed last.
     title: str = ""
 
@@ -107,8 +107,20 @@ class Watch(NamedTuple):
         space that failed to come. One that is gone is taken to have written all it had left."""
         wrote = sum(self.to_come.values()) - sum(to_come.values())
         wrote += sum(to_come[one] + written[one] for one in to_come.keys() - self.to_come.keys())
-        came = max(free - self.free + wrote, 0)
-        return self._replace(free=free, to_come=to_come, back=self.back + came)
+        return self._replace(free=free, to_come=to_come, back=self.back + free - self.free + wrote)
+
+    @property
+    def half_back(self) -> bool:
+        return 2 * self.back >= self.gone
+
+    def judged(self, now: datetime) -> tuple[Watch, Space]:
+        """The watch at *now*, and what it says of the space. The clock may have been moved."""
+        watch = self._replace(held=(self.held or now) if self.half_back else None)
+        if watch.held is not None and abs(now - watch.held) >= _STAYS_FOR:
+            return watch, "back"
+        if abs(now - self.since) < COMES_WITHIN:
+            return watch, "in time"
+        return watch, "unsure" if self.half_back else "missing"
 
 
 def read_watch(conn: sqlite3.Connection, disk_key: str) -> Watch | None:
@@ -117,8 +129,10 @@ def read_watch(conn: sqlite3.Connection, disk_key: str) -> Watch | None:
     ).fetchone()
     if row is None:
         return None
-    held = json.loads(row[0])
-    return Watch(datetime.fromisoformat(held.pop("since")), **held)
+    kept: dict[str, Any] = json.loads(row[0])
+    for name in ("since", "held"):
+        kept[name] = parse_iso_utc(kept[name])
+    return Watch(**kept)
 
 
 def save_watch(conn: sqlite3.Connection, disk_key: str, watch: Watch | None) -> None:
@@ -127,10 +141,9 @@ def save_watch(conn: sqlite3.Connection, disk_key: str, watch: Watch | None) -> 
         if watch is None:
             conn.execute("DELETE FROM eviction_meta WHERE key = ?", (_WATCH + disk_key,))
             return
-        held = {**watch._asdict(), "since": watch.since.isoformat()}
         conn.execute(
             "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
-            (_WATCH + disk_key, json.dumps(held)),
+            (_WATCH + disk_key, json.dumps(watch._asdict(), default=datetime.isoformat)),
         )
 
 

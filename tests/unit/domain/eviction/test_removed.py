@@ -65,7 +65,8 @@ def test_a_file_that_stayed_or_that_another_link_keeps_frees_nothing(conn, libra
 
     _delete(conn, linked, stuck)
 
-    assert [removed.went(one) for one in removed.removals(conn)] == [False]
+    # The evictor counts none whose file is still there.
+    assert [os.path.exists(one.path) for one in removed.removals(conn)] == [True]
 
 
 def test_a_note_an_earlier_version_left_of_a_whole_disk_is_passed_over(conn):
@@ -77,6 +78,9 @@ def test_a_note_an_earlier_version_left_of_a_whole_disk_is_passed_over(conn):
     removed.note_removal(conn, "/media/films/a.mkv", 5, at=NOW)
 
     assert [one.path for one in removed.removals(conn)] == ["/media/films/a.mkv"]
+    # A disk whose space is still waited for, as one a library left meanwhile stays.
+    conn.execute("INSERT INTO eviction_meta (key, value) VALUES ('space:/gone', '{}')")
+    conn.commit()
     removed.forget_old(conn, NOW + timedelta(days=2))
     left = conn.execute("SELECT COUNT(*) FROM eviction_meta WHERE key LIKE 'removed:%'")
     assert left.fetchone()[0] == 0

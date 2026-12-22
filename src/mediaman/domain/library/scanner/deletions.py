@@ -1019,13 +1019,7 @@ class DeletionExecutor:
                     "engine.delete.engine_unavailable — %s Deleting nothing this pass", exc
                 )
                 return {"deleted": 0, "reclaimed_bytes": 0}
-        self._unread_libraries = unread_libraries
-        self._gone_libraries = {str(library) for library in gone_libraries}
-        self._gone_titles = self._titles_of(gone_libraries)
-        self._import_dates = import_dates
-        self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
-        self._playing = None
-        self._evicting = frozenset()
+        self.take_up(unread_libraries, gone_libraries, import_dates)
         rows = self._recover_then_fetch_pending(now)
         if only is not None:
             rows = [row for row in rows if row.id in only]
@@ -1044,6 +1038,37 @@ class DeletionExecutor:
             self._preview(rows, now)
             return {"deleted": 0, "reclaimed_bytes": 0}
         return self._execute_live(rows, now)
+
+    def take_up(
+        self,
+        unread_libraries: Collection[str] = (),
+        gone_libraries: Collection[int] = (),
+        import_dates: ImportDates | None = None,
+    ) -> None:
+        """Take what Plex answered, as ``execute`` has it."""
+        self._unread_libraries = unread_libraries
+        self._gone_libraries = {str(library) for library in gone_libraries}
+        self._gone_titles = self._titles_of(gone_libraries)
+        self._import_dates = import_dates
+        self._held_files = files_held_for_gone_titles(self._conn, self._inactivity_days)
+        self._playing = None
+        self._evicting = frozenset()
+
+    def would_stay(self, action_id: int) -> bool:
+        """Whether a pass would not carry out the deletion *action_id* now, by what was taken up:
+        its title is kept, or waits, or its folder holds another's files. Changes nothing."""
+        row, now_iso = fetch_deletion(self._conn, action_id), now_utc().isoformat()
+        return (
+            row is None
+            or not row.library_selected
+            or is_kept_deletion(self._conn, action_id, now_iso)
+            or bool(self._held_back(row, now_iso))
+            or bool(
+                fetch_media_held_outside_pass(
+                    self._conn, row.media_item_id, row.file_path or "", now_iso
+                )
+            )
+        )
 
     def _plex_sessions(self) -> Sequence[PlexSession]:
         if self._read_sessions is not None:

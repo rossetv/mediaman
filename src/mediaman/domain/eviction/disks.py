@@ -46,7 +46,7 @@ _reads: DiskReads[_Reading | str] = DiskReads(16)
 # the answer holds until the title's files or its last scan change.
 _links: dict[str, tuple[object, bool]] = {}
 _link_reads: DiskReads[bool] = DiskReads(4)
-_now_reads: DiskReads[bool] = DiskReads(16, keeps=False)
+_now_reads: DiskReads[int] = DiskReads(16, keeps=False)
 _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
 
 
@@ -90,16 +90,22 @@ def linked_titles(
     }
 
 
-def removable_now(disk_key: str, paths: Sequence[str]) -> bool | None:
-    """Whether every one of *paths* can go and give its space back, read afresh within a deadline:
-    it has no other link, and mediaman may write in its folder. None when not read in time."""
+def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
+    """The bytes the files at *paths* free if they go now, read afresh within a deadline. None
+    when that is not read in time, or one has another link or lies where mediaman may not write."""
 
-    def read(_: str) -> bool:
-        return not _any_linked(paths) and all(
-            os.access(os.path.dirname(path), os.W_OK | os.X_OK)
-            for path in paths
-            if os.path.lexists(path)
-        )
+    def read(_: str) -> int:
+        freed = 0
+        for path in dict.fromkeys(paths):
+            try:
+                found = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(found.st_mode):
+                if _has_links(path) or not os.access(os.path.dirname(path), os.W_OK | os.X_OK):
+                    raise PermissionError(path)
+                freed += found.st_size
+        return freed
 
     return _now_reads.read(disk_key, read)
 

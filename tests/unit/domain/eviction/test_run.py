@@ -92,6 +92,7 @@ def disk(conn, media, monkeypatch):
 @pytest.fixture(autouse=True)
 def _first_pass_in_full(monkeypatch):
     monkeypatch.setattr(run, "_last_in_full", None)
+    monkeypatch.setattr(run, "_turned_down", None)
 
 
 def _mode(conn, mode: str) -> None:
@@ -1425,6 +1426,9 @@ def test_space_that_comes_back_late_lets_eviction_go_on_by_itself(conn, disk):
     disk.rises = True
     disk.base = 0
     _pass(conn, now=AFTER + timedelta(minutes=30))
+    # It has to stay a while: other files come and go.
+    assert _notice(conn, str(disk.root))["kind"] == "stopped"
+    _pass(conn, now=AFTER + timedelta(minutes=36))
 
     assert not os.path.exists(first) and not os.path.exists(second)
     assert os.path.exists(third)
@@ -1444,6 +1448,7 @@ def test_a_clock_moved_while_space_is_late_costs_no_title(conn, disk, moved):
     _pass(conn, now=NOW + moved)
     disk.rises = True
     _pass(conn, now=NOW + moved)
+    _pass(conn, now=NOW + moved + timedelta(minutes=6))
 
     assert os.path.exists(second)
     assert _notice(conn, str(disk.root)) is None
@@ -1485,7 +1490,7 @@ def test_a_title_whose_links_cannot_be_read_when_its_turn_comes_is_not_evicted(
     conn, disk, monkeypatch
 ):
     disk.base = 5 * GB
-    monkeypatch.setattr(run, "removable_now", lambda key, paths: None)
+    monkeypatch.setattr(run, "frees_now", lambda key, paths: None)
     film = _movie(conn, disk, "film", days_untouched=300)
 
     _pass(conn)
