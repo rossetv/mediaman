@@ -118,6 +118,16 @@ def test_the_rules_the_first_library_will_take_are_not_listed_as_spare_ones() ->
     assert got["after"] == ["1080p TV"]
 
 
+def test_a_library_that_leaves_shared_rules_takes_its_change_along_and_not_to_the_others() -> None:
+    got = _run("leftShared")
+
+    assert got["copied"] == {"left": "Bluray-1080p", "has": "WEBDL-2160p"}
+    assert got["switched"] == {"left": "Bluray-1080p", "has": "Bluray-1080p"}
+    # What was changed from another library's page, or the rules' own, stays for those that share.
+    assert got["othersEdit"] == {"left": "WEBDL-2160p", "has": "WEBDL-2160p"}
+    assert got["ownPage"] == {"left": "WEBDL-2160p", "has": "WEBDL-2160p"}
+
+
 def test_a_typed_folder_may_not_nest_in_another_or_hold_both_films_and_shows() -> None:
     got = _run("typedFolder")
 

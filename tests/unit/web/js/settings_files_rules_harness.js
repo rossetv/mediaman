@@ -168,6 +168,25 @@ const scenarios = {
     F.draft.libraries = [];
     return { before, after: listed() };
   },
+  // Two libraries on the same rules; one page changes them and then takes its library off them.
+  leftShared: () => {
+    const run = (from, leave) => {
+      unset();
+      F.saved.libraries = [entry('1', 7), entry('2', 7)];
+      F.draft = JSON.parse(JSON.stringify(F.saved));
+      F.draft.profiles.push(rules(9));
+      F.saved.profiles.push(rules(9));
+      F.rules.edit(7, { max_quality: 'WEBDL-2160p' }, from);
+      leave();
+      return { left: F.profile(7).max_quality, has: F.profile(F.library('2').profile_id).max_quality };
+    };
+    return {
+      copied: run('2', () => F.rules.useOwn('2')),
+      switched: run('2', () => F.rules.use('2', 9)),
+      othersEdit: run('1', () => F.rules.useOwn('2')),
+      ownPage: run(null, () => F.rules.useOwn('2')),
+    };
+  },
   blockedSaves: () => {
     unset();
     const got = {};

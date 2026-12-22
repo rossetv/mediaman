@@ -112,6 +112,44 @@
     return terms.filter(function (t) { return t.trim().toLowerCase() !== 'remux'; });
   }
 
+  /* The library whose page last changed each rules, by their id. */
+  var edited = {};
+
+  /* Changes rules *pid* from the page of *libraryId*, or from their own (null). */
+  function edit(pid, patch, libraryId) {
+    var profile = F.profile(pid);
+    if (!profile) return false;
+    Object.assign(profile, patch);
+    edited[profile.id] = libraryId;
+    return true;
+  }
+
+  /* Others than the library follow these rules too. */
+  function shared(profile, libraryId) {
+    return profile.for_titles || profile.titles.length || users(profile.id).some(function (id) { return id !== libraryId; });
+  }
+
+  /* Gives the library the rules *id*. What its page changed in rules that others follow goes with
+     it at most, never to them: those rules are put back. */
+  function use(libraryId, id) {
+    var entry = F.library(libraryId);
+    var left = F.profile(entry.profile_id);
+    var stored = left && savedIn(F.saved.profiles, 'id', left.id);
+    if (stored && String(left.id) !== String(id) && edited[left.id] === libraryId && shared(left, libraryId)) {
+      Object.assign(left, fieldsOf(stored));
+    }
+    entry.profile_id = id;
+  }
+
+  /* The library's saved rules where only it used them, else a copy of the ones it has now. */
+  function useOwn(libraryId) {
+    var now = F.profile(F.library(libraryId).profile_id);
+    var stored = savedIn(F.saved.libraries, 'plex_library_id', libraryId);
+    var was = stored && F.profile(stored.profile_id);
+    use(libraryId, was && !shared(was, libraryId) ? was.id
+      : F.addProfile(Object.assign(fieldsOf(now), { kind: now.kind, for_library: libraryId })));
+  }
+
   /* What Save must not send. */
   F.checks.push(function () {
     var seen = {};
@@ -200,9 +238,7 @@
     function rules() { return F.profile(spec.pid()); }
 
     function change(patch) {
-      var profile = rules();
-      if (!profile) return;
-      Object.assign(profile, patch);
+      if (!edit(spec.pid(), patch, libraryId)) return;
       sync();
       F.changed();
     }
@@ -279,30 +315,19 @@
     }
     more.addEventListener('click', function () { openMore(more.getAttribute('aria-expanded') !== 'true'); });
 
-    if (libraryId !== null) {
-      q('own').addEventListener('click', useOwn);
-      q('same').addEventListener('change', function () {
-        var value = q('same').value;
-        if (value === 'own') useOwn();
-        else use(F.profile(value).id);
-      });
-    }
-
-    function use(id) {
-      F.library(libraryId).profile_id = id;
+    function choose(id) {
+      if (id === undefined) useOwn(libraryId);
+      else use(libraryId, id);
       sync();
       F.changed();
     }
 
-    /* The library's saved rules where only it used them, else a copy of the ones on show. */
-    function useOwn() {
-      var saved = savedIn(F.saved.libraries, 'plex_library_id', libraryId);
-      var was = saved && F.profile(saved.profile_id);
-      if (was && !was.for_titles && !was.titles.length && !users(was.id).some(function (id) { return id !== libraryId; })) {
-        use(was.id);
-        return;
-      }
-      use(F.addProfile(Object.assign(fieldsOf(rules()), { kind: kind, for_library: libraryId })));
+    if (libraryId !== null) {
+      q('own').addEventListener('click', function () { choose(); });
+      q('same').addEventListener('change', function () {
+        var value = q('same').value;
+        choose(value === 'own' ? undefined : F.profile(value).id);
+      });
     }
 
     function caption(profile) {
@@ -762,6 +787,9 @@
     label: label,
     starting: starting,
     deleted: function (id) { return !!deleted[id]; },
+    edit: edit,
+    use: use,
+    useOwn: useOwn,
     shownGb: shownGb,
     typedMb: typedMb,
     languagePatch: languagePatch
