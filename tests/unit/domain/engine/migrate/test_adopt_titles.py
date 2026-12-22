@@ -1161,3 +1161,61 @@ def test_an_episode_whose_file_is_not_on_disk_is_not_wanted_and_the_show_still_c
     ).fetchall()
     assert [tuple(e) for e in held] == [(1, 1, 1), (2, 1, 1), (3, 0, 0)]
     assert [line.split(":")[0] for line in report.lines] == ["files left out"]
+
+
+@pytest.mark.parametrize("resolution", [1080, 0])
+def test_a_download_stopped_for_a_worse_file_of_radarrs_is_told(
+    conn, on_disk, tmp_path, resolution
+):
+    film = _asked_film(conn, on_disk["movie"][0])
+    state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=film, release_title="R", origin="press",
+        now=NOW, movie_id=film, quality_name="Bluray-1080p", quality_resolution=resolution,
+    )  # fmt: skip
+    data = _their_movie(tmp_path)
+    data["radarr_moviefiles"][0]["quality"] = {"quality": {"name": "SDTV"}}
+    report = FakeReport()
+
+    @contextmanager
+    def idle():
+        conn.commit()
+        yield
+
+    adopt_titles(conn, data, report, NOW, disk=_disk(tmp_path), idle=idle)
+
+    assert store.get_movie(conn, film)["file_id"] is not None
+    assert [line.split(":")[0] for line in report.lines] == (["worse copies"] if resolution else [])
+
+
+def test_a_file_whose_name_cannot_be_kept_stops_no_download_and_the_rest_of_its_show_comes(
+    conn, on_disk, tmp_path
+):
+    film = _asked_film(conn, on_disk["movie"][0])
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=film, release_title="R", origin="press",
+        now=NOW, movie_id=film,
+    )  # fmt: skip
+    data = _their_movie(tmp_path)
+    data["radarr_moviefiles"][0]["relativePath"] = "Quiet\\Orchard.mkv"
+    data["sonarr_series"] = [_series(path=f"{tmp_path}/anime/Harbour Lights (2019)")]
+    data["sonarr_episodes"] = {11: [*_episodes(), {"id": 104, "seasonNumber": 1,
+        "episodeNumber": 3, "monitored": True, "episodeFileId": 502}]}  # fmt: skip
+    odd = _episode_file(id=502, relativePath="Season 01\\odd.mkv")
+    data["sonarr_episodefiles"] = {11: [_episode_file(size=1), odd]}
+    default = _quality_profile(conn, "Example Default")
+    report = FakeReport()
+
+    @contextmanager
+    def idle():
+        conn.commit()
+        yield
+
+    adopt_titles(
+        conn, data, report, NOW, disk=_disk(tmp_path), idle=idle,
+        profiles={"sonarr": {None: default}, "radarr": {}},
+    )  # fmt: skip
+
+    assert state.get_grab(conn, grab)["state"] != "cancelled"
+    assert conn.execute("SELECT COUNT(*) FROM engine_episode_files").fetchone()[0] == 1
+    assert [line.split(":")[0] for line in report.lines] == ["files left out", "movie files"]
+    assert all("backslash" in line for line in report.lines)

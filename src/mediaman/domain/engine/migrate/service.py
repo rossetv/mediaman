@@ -84,7 +84,7 @@ SUMMARY_LIMIT = 50
 ADDING_TITLES = "Adding titles"
 _TITLE_KINDS = ("series", "movie")
 # What a title that came lacks of its files.
-_PARTIAL_KINDS = ("files left out", "series files", "movie files")
+_PARTIAL_KINDS = ("files left out", "series files", "movie files", "worse copies")
 _NOTHING_CHANGED = "Nothing was changed."
 KEPT = "What was adopted before this is kept, each title whole; run it again to adopt the rest."
 
@@ -128,6 +128,17 @@ class MissingRootsError(MigrationError):
             f" them: {', '.join(self.paths)}. Mount them in mediaman's container at the same"
             " paths, or say what mediaman calls them, then run it again."
             f" {_NOTHING_CHANGED}"
+        )
+
+
+class FilesMissing(MigrationError):
+    """So many of the files an app lists are not there that a disk is likely out: the titles
+    whose files are came over, but the move does not count as done."""
+
+    def __init__(self, missing: list[str]) -> None:
+        super().__init__(
+            f"The move is not finished: {'; '.join(missing)}. Bring that disk back, or have the"
+            f" app scan its folders again. {KEPT}"
         )
 
 
@@ -350,6 +361,8 @@ def run_adopters(
 
     Raises:
         DiskSilent: a disk stopped answering; what was committed before stays.
+        FilesMissing: *refuse_missing_roots* is set and a good share of the files that should
+            be in a root folder is not; every title whose files are there was adopted.
         MissingRootsError: *refuse_missing_roots* is set and a root folder titles would go
             in is missing; nothing was written.
         RootMapRefused: *root_map* cannot be used, or changes the one used before; nothing
@@ -361,17 +374,23 @@ def run_adopters(
     now = now_iso()
     total = len(data.get("sonarr_series") or []) + len(data.get("radarr_movies") or [])
     disk = disk or FilesOnDisk()
-    disk.roots = here = on_disk.folders(folders_to_look_at(conn, root_map or [], data))
+    here, silent = on_disk.folders_and_silent(folders_to_look_at(conn, root_map or [], data))
+    disk.roots = here
     try:
         conn.execute("BEGIN IMMEDIATE")
         if refresh and engine_switched_on(conn):
             raise RefreshRefused()
         whole_map, kept_map = keep_root_map(conn, root_map or [])
+        # Nothing is known of a folder whose disk is silent: it is not one that is not there.
+        if asked := silent & {ours for _, ours in whole_map}:
+            raise on_disk.DiskSilent(min(asked))
         for old, new in apply_root_map(conn, whole_map, data, kept_map, here):
             report.note(f"Root folder {old} is now {new}.")
         profiles = adopt_config(conn, data, report, now)
         missing = missing_root_folders(conn, data, here)
         used = [path for path, count in missing.items() if count]
+        if asked := silent & set(used):
+            raise on_disk.DiskSilent(min(asked))
         if used and refuse_missing_roots:
             raise MissingRootsError(used)
         conn.commit()
@@ -429,6 +448,11 @@ def run_adopters(
     except BaseException:
         conn.rollback()
         raise
+    if lines := _missing_files(conn, disk):
+        if refuse_missing_roots:
+            raise FilesMissing(lines)
+        for line in lines:
+            report.note(f"{line}; until they are, the move will not count as finished.")
     if tmdb is None:
         lookups = sum(
             1 for s in data.get("sonarr_series") or [] if not s.get("tmdbId") and s.get("tvdbId")
@@ -442,6 +466,46 @@ def run_adopters(
                 f" look {them} up, so {were} skipped."
             )
     return profiles
+
+
+def _files_there(conn: sqlite3.Connection, root: sqlite3.Row, disk: FilesOnDisk) -> int:
+    """How many files are in the root folder: those the library has there, each seen when it was
+    recorded, or found by this run where that is more."""
+    files = (
+        "engine_movies t JOIN engine_movie_files f ON f.id = t.file_id"
+        if root["kind"] == "movie"
+        else "engine_series t JOIN engine_episode_files f ON f.series_id = t.id"
+    )
+    (recorded,) = conn.execute(
+        f"SELECT COUNT(*) FROM {files} WHERE t.root_folder_id = ?", (root["id"],)
+    ).fetchone()
+    return max(int(recorded), disk.found[root["path"]])
+
+
+def _missing_files(conn: sqlite3.Connection, disk: FilesOnDisk) -> list[str]:
+    """In words, each root folder so many of whose files are missing that a disk may be out."""
+    lines = []
+    for root in conn.execute("SELECT id, path, kind FROM engine_root_folders ORDER BY path"):
+        path = root["path"]
+        lost, there = disk.lost[path], _files_there(conn, root, disk)
+        if on_disk.too_many_missing(lost, there):
+            app = "Radarr" if root["kind"] == "movie" else "Sonarr"
+            lists = f"{app} lists in {path}"
+            if lost + there == 1:
+                what = f"the one file {lists} is not"
+            elif there == 0:
+                what = f"none of the {lost} files {lists} is"
+            else:
+                what = f"{lost} of the {lost + there} files {lists} are not"
+            lines.append(f"{what} there as it says (the first {disk.first_lost[path]})")
+    return lines
+
+
+def apps_moved(conn: sqlite3.Connection, apps: Sequence[str], data: Mapping[str, Any]) -> list[str]:
+    """Those of *apps* whose library a finished run brought in: not one that lists titles of
+    which none came, for whatever reason, as mediaman must still delete nothing of it."""
+    titles = {"sonarr": "sonarr_series", "radarr": "radarr_movies"}
+    return [app for app in apps if not data.get(titles[app]) or has_titles_from(conn, app)]
 
 
 def engine_switched_on(conn: sqlite3.Connection) -> bool:
@@ -684,7 +748,7 @@ def _root_summary(
     that is there but holds none of them is a wrong one, not a new one."""
     names = remembered_root_map(conn)
     found = []
-    for root in conn.execute("SELECT path, kind FROM engine_root_folders ORDER BY path"):
+    for root in conn.execute("SELECT id, path, kind FROM engine_root_folders ORDER BY path"):
         path = root["path"]
         below = path.rstrip("/") + "/"
         was = next(
@@ -701,7 +765,8 @@ def _root_summary(
                 "path": path,
                 "was": None if was == path else was,
                 "titles": titles,
-                "present": path in disk.roots and not (disk.lost[path] and not disk.found[path]),
+                "present": path in disk.roots
+                and not (disk.lost[path] and not _files_there(conn, root, disk)),
             }
         )
     return found
@@ -786,8 +851,8 @@ def dry_run(
     Raises:
         ArrUnreachable, NoRoomForCopy, SchemaTooOld, RootMapRefused: nothing was changed.
     """
-    report, disk = _SummaryReport(), FilesOnDisk()
     progress = resent = _Resent(progress)
+    report, disk = _SummaryReport(), FilesOnDisk(check=resent.again)
     data = _read(sonarr, radarr, report, resent)
     progress("Copying the database", 0, 0)
     with dry_run_copy(Path(db_path), upgrade=False) as conn:
@@ -815,7 +880,10 @@ def dry_run(
 
 def _silent(exc: on_disk.DiskSilent) -> str:
     text = str(exc)
-    return f"{text[0].upper()}{text[1:]}. Check that disk."
+    return (
+        f"{text[0].upper()}{text[1:]}. It may still be waking up: try again, and check that disk"
+        " if it stays silent."
+    )
 
 
 def note_move_start(conn: sqlite3.Connection, actor: str, apps: Sequence[str]) -> None:
@@ -864,10 +932,11 @@ def apply(
 
     Raises:
         ArrUnreachable: an app could not be read; the text says what was kept.
+        FilesMissing: too many files are not on disk; what was found there is kept.
         MissingRootsError, RootMapRefused: nothing was changed.
     """
-    report, disk = _SummaryReport(), FilesOnDisk()
     progress = resent = _Resent(progress)
+    report, disk = _SummaryReport(), FilesOnDisk(check=resent.again)
     data = _read(sonarr, radarr, report, resent)
     apps = [app for app, target in (("sonarr", sonarr), ("radarr", radarr)) if target]
     note_move_start(conn, actor, apps)
@@ -895,6 +964,9 @@ def apply(
         raise
     with write_transaction(conn):
         security_event_or_raise(
-            conn, event=MOVE_APPLIED, actor=actor, detail={**report.totals(), "apps": apps}
+            conn,
+            event=MOVE_APPLIED,
+            actor=actor,
+            detail={**report.totals(), "apps": apps_moved(conn, apps, data)},
         )
     return _summary(conn, report, profiles, data, disk)

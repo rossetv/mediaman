@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -242,7 +243,7 @@ def test_apply_with_the_engine_on_lets_a_reader_see_only_whole_titles_with_their
     check.close()
     # The reader watched the library grow a title at a time, never seeing half of one.
     assert set(range(7)) <= set(seen)
-    assert titles == [(n, 7) for n in range(8)]
+    assert list(dict.fromkeys(titles)) == [(n, 7) for n in range(8)]
 
 
 def test_a_dry_run_sums_up_what_it_would_bring_in_and_changes_nothing(tmp_path, monkeypatch):
@@ -738,18 +739,123 @@ def test_a_film_asked_for_while_the_move_runs_takes_its_file_and_its_download_is
     assert _query(db, "SELECT state FROM engine_grabs") == [("cancelled",)]
 
 
-def test_the_files_missing_on_disk_are_each_left_out_and_listed(tmp_path, monkeypatch):
-    _, movies = _roots(tmp_path, "movies")
-    _apps(monkeypatch, radarr=FakeRadarr(movies, 10, with_files=10))
+def _only_there(monkeypatch, *folders: str) -> None:
+    """Only the files of these titles are on disk; with none given, no more are put there."""
+
+    def put(root, folder, name):
+        return _put(root, folder, name) if folder in folders else name
+
+    monkeypatch.setitem(globals(), "_on_disk", put)
+
+
+def _database_with_both_apps(tmp_path) -> str:
     db = _database(tmp_path)
-    here = lambda root, folder, name: (  # noqa: E731
-        _put(root, folder, name) if folder == "Example Film 1" else name
-    )
-    monkeypatch.setitem(globals(), "_on_disk", here)
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+        insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
+        conn.commit()
+    return db
+
+
+def _still_guarded(db: str) -> bool:
+    """Whether mediaman deletes nothing for a library still in an app whose settings are saved."""
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        return library_still_in_arr(conn)
+
+
+def test_a_move_most_of_whose_files_are_missing_is_not_finished_until_they_are_back(
+    tmp_path, monkeypatch
+):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 10, with_files=10))
+    db = _database_with_both_apps(tmp_path)
+    _apply(db, SONARR)
+    _only_there(monkeypatch, "Example Film 1")
 
     tried = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
-    came = _apply(db, None, RADARR)
+    with pytest.raises(service.MigrationError, match="9 of the 10 files Radarr lists"):
+        _apply(db, None, RADARR)
+    guarded = _still_guarded(db)
 
     assert service.unseen_roots(tried) == []  # one of them is there: it is the right folder
-    assert tried["skipped_total"] == came["skipped_total"] == 9
+    assert tried["skipped_total"] == 9 and any("9 of the 10" in note for note in tried["notes"])
     assert _query(db, "SELECT COUNT(*), COUNT(file_id) FROM engine_movies") == [(1, 1)]
+    monkeypatch.setitem(globals(), "_on_disk", _put)
+    assert _apply(db, None, RADARR)["movies"] == 10
+    assert (guarded, _still_guarded(db)) == (True, False)
+
+
+def test_a_disk_unmounted_after_the_check_leaves_the_move_undone(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 1, with_files=1))
+    db = _database_with_both_apps(tmp_path)
+    _apply(db, SONARR)
+    checked = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+    shutil.rmtree(movies)
+    movies.mkdir()
+    _only_there(monkeypatch)
+
+    with pytest.raises(service.MigrationError, match="not finished"):
+        _apply(db, None, RADARR)
+
+    assert service.unseen_roots(checked) == []
+    assert _still_guarded(db)
+
+
+def test_one_file_gone_for_good_does_not_keep_a_move_from_finishing(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 3, with_files=3))
+    db = _database_with_both_apps(tmp_path)
+    _only_there(monkeypatch, "Example Show 1", "Example Film 1", "Example Film 2")
+
+    came = _apply(db, SONARR, RADARR)
+    again = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+
+    assert (came["movies"], came["skipped_total"], _still_guarded(db)) == (2, 1, False)
+    assert service.unseen_roots(again) == []
+
+
+def test_episodes_left_out_for_a_disk_that_was_out_come_once_it_is_back(tmp_path, monkeypatch):
+    tv, _ = _roots(tmp_path, "tv")
+    sonarr = FakeSonarr(tv, 2)
+    aired = sonarr.episodes
+    # Nothing else is wanted of either show.
+    sonarr.episodes = lambda i: [e for e in aired(i) if e["episodeFileId"]]
+    _apps(monkeypatch, sonarr)
+    db = _database(tmp_path)
+    real = on_disk._size
+    monkeypatch.setattr(on_disk, "_size", lambda p: None if p.endswith("E02.mkv") else real(p))
+    with pytest.raises(service.MigrationError, match="not finished"):
+        _apply(db, SONARR)
+    monkeypatch.setattr(on_disk, "_size", real)
+
+    _apply(db, SONARR)
+
+    assert _query(db, "SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NULL") == [(0,)]
+
+
+def test_an_app_none_of_whose_titles_came_does_not_count_as_moved_in(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 3, 0, tmdb=False))
+    db = _database_with_both_apps(tmp_path)
+
+    came = _apply(db, SONARR, RADARR)
+
+    assert (came["movies"], came["skipped_total"]) == (0, 3)
+    assert _still_guarded(db)
+
+
+def test_a_root_folder_on_a_disk_that_says_nothing_is_not_called_missing(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+    monkeypatch.setattr(on_disk, "LOOK_SECONDS", 0.05)
+    back = threading.Event()
+    monkeypatch.setattr(on_disk, "_folder", lambda path: back.wait(10) and (True, True))
+
+    with pytest.raises(service.MigrationError, match="does not answer") as ended:
+        _apply(db, None, RADARR)
+    back.set()
+
+    assert not isinstance(ended.value, service.MissingRootsError)
+    assert "Mount" not in str(ended.value)

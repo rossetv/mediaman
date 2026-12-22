@@ -17,6 +17,7 @@ included.
 from __future__ import annotations
 
 import json
+import logging
 import posixpath
 import sqlite3
 from collections import Counter
@@ -27,6 +28,7 @@ from functools import partial
 from typing import Any, Protocol
 
 from mediaman.domain.engine.adopt_plex import (
+    Stopped,
     air_day,
     being_imported,
     episodes_lacking_files,
@@ -34,6 +36,7 @@ from mediaman.domain.engine.adopt_plex import (
     movie_lacks_file,
     record_file,
     stop_downloads,
+    worse_than_stopped,
 )
 from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.engine.metadata.tmdb import (
@@ -41,6 +44,7 @@ from mediaman.domain.engine.metadata.tmdb import (
     TmdbError,
     TmdbMetadataClient,
     TmdbRateLimitedError,
+    TmdbResponseError,
 )
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.release import quality as q
@@ -48,7 +52,10 @@ from mediaman.domain.engine.release.language import UNKNOWN as UNKNOWN_LANGUAGE
 from mediaman.domain.engine.release.language import parse_languages
 from mediaman.domain.engine.release.quality_parse import parse_quality
 from mediaman.platform.db import write_transaction
+from mediaman.shared.arr_move import _moved_in
 from mediaman.shared.time import parse_iso_utc
+
+logger = logging.getLogger(__name__)
 
 
 class Report(Protocol):
@@ -119,11 +126,14 @@ def adopt_titles(
     files = data.get("sonarr_episodefiles") or {}
     series_list = data.get("sonarr_series") or []
     listed = {s.get("id") for s in series_list}
+    unfinished = not _moved_in(conn, "sonarr")
     for group in _groups(series_list):
         # Read from the arr with the caller's write released, so a slow app cannot hold it.
         with idle():
             lacking = (
-                set() if refresh else _lacking_files(conn, "sonarr", "series", group, listed, now)
+                set()
+                if refresh
+                else _lacking_files(conn, "sonarr", "series", group, listed, now, unfinished)
             )
             loaded = {
                 s["id"]: (episodes.get(s["id"]) or [], files.get(s["id"]) or [])
@@ -165,10 +175,13 @@ def adopt_titles(
         movie_files = {f["movieId"]: f for f in movie_files if _positive(f.get("movieId"))}
     movies = data.get("radarr_movies") or []
     listed = {m.get("id") for m in movies}
+    unfinished = not _moved_in(conn, "radarr")
     for group in _groups(movies):
         with idle():
             lacking = (
-                set() if refresh else _lacking_files(conn, "radarr", "movie", group, listed, now)
+                set()
+                if refresh
+                else _lacking_files(conn, "radarr", "movie", group, listed, now, unfinished)
             )
             found = {
                 m["id"]: movie_files.get(m["id"]) or m.get("movieFile")
@@ -217,12 +230,16 @@ def adopt_titles(
 
 class FilesOnDisk:
     """The files the apps list, looked for on disk: *roots* are the root folders this process
-    sees, and *found* and *lost* count, by root folder, those there and not."""
+    sees, and *found* and *lost* count, by root folder, those there and not, *first_lost* with
+    why the first is not. *check* is called between titles, and may raise to stop."""
 
-    def __init__(self, roots: Collection[str] = ()) -> None:
-        self.roots = roots
+    def __init__(
+        self, roots: Collection[str] = (), check: Callable[[], None] = lambda: None
+    ) -> None:
+        self.roots, self._check = roots, check
         self.found: Counter[str] = Counter()
         self.lost: Counter[str] = Counter()
+        self.first_lost: dict[str, str] = {}
 
     def look(
         self,
@@ -230,34 +247,48 @@ class FilesOnDisk:
         kind: str,
         titles: Iterable[tuple[Mapping[str, Any], list[Any]]],
     ) -> _Looked:
-        """Look for the titles' files. Raises DiskSilent for a disk that does not answer."""
+        """Which of the titles' files must not be taken for them, and why: every file the move
+        records has passed here. Raises DiskSilent for a disk that does not answer."""
         roots = {
             row["id"]: row["path"]
             for row in conn.execute("SELECT id, path FROM engine_root_folders")
             if row["path"] in self.roots
         }
-        sizes: dict[str, dict[str, int]] = {}
-        files_at: dict[str, list[Any]] = {}
+        looked: _Looked = {}
         for title, files in titles:
             try:
                 root_id, folder = _location(conn, kind, title)
             except _Unresolved:
                 continue
-            if root_id not in roots:
+            if (root := roots.get(root_id)) is None:
                 continue
+            self._check()
+            sizes: dict[str, int] = {}
+            files_at: dict[str, list[Any]] = {}
             for f in files:
                 if (name := _text(f.get("relativePath"))) is None:
                     continue
-                path = posixpath.join(roots[root_id], folder, name)
-                sizes.setdefault(roots[root_id], {})[path] = _positive(f.get("size")) or 0
+                if not _can_be_stored(name):
+                    looked[id(f)] = "has a name mediaman cannot use, such as one with a backslash"
+                    continue
+                path = posixpath.join(root, folder, name)
+                sizes[path] = _positive(f.get("size")) or 0
                 files_at.setdefault(path, []).append(f)
-        looked: _Looked = {}
-        for root, wanted in sizes.items():
-            wrong = on_disk.unusable(root, wanted)
+            wrong = on_disk.unusable(root, sizes)
             self.lost[root] += len(wrong)
-            self.found[root] += len(wanted) - len(wrong)
-            looked.update((id(f), wrong.get(path, "")) for path in wanted for f in files_at[path])
+            self.found[root] += len(sizes) - len(wrong)
+            if wrong:
+                self.first_lost.setdefault(root, next(iter(wrong.values())))
+            looked.update((id(f), wrong.get(path, "")) for path in sizes for f in files_at[path])
         return looked
+
+
+def _can_be_stored(path: str) -> bool:
+    try:
+        store.clean_relative_path(path)
+    except ValueError:
+        return False
+    return True
 
 
 # Of each arr file looked for, by its record's identity: why it is not the one the app lists,
@@ -271,7 +302,7 @@ class _Fill:
     stopped, which only a caller with no write open can do."""
 
     fill: Callable[..., None]
-    stop: Callable[..., None]
+    stop: Callable[..., Stopped]
     waiting: list[_Fill]
     engine_id: int = 0
     kind: str = ""
@@ -288,10 +319,11 @@ def _fill_waiting(
     if not waiting:
         return
     with idle():
-        for each in waiting:
-            each.stop(engine_id=each.engine_id)
-    for each in waiting:
+        stopped = [each.stop(engine_id=each.engine_id) for each in waiting]
+    for each, downloads in zip(waiting, stopped, strict=True):
         _whole(conn, report, each.kind, each.name, partial(each.fill, engine_id=each.engine_id))
+        if worse := worse_than_stopped(conn, downloads):
+            report.unresolved("worse copies", f"{each.name}: {worse}")
 
 
 def _downloading(conn: sqlite3.Connection, kind: str, engine_id: int) -> bool:
@@ -371,7 +403,8 @@ def _whole(
     except _Unresolved as exc:
         report.unresolved(kind, f"{name}: {exc}", left_out=isinstance(exc, _LeftOut))
     except (ValueError, LookupError, sqlite3.IntegrityError) as exc:
-        report.unresolved(kind, f"{name}: refused by the library ({exc})")
+        logger.warning("adopt_titles.not_saved title=%r error=%s", name, exc)
+        report.unresolved(kind, f"{name}: mediaman could not save it")
     else:
         held.pass_on(report)
 
@@ -444,9 +477,12 @@ def _lacking_files(
     group: list[Any],
     listed: set[Any],
     now: str,
+    unfinished: bool,
 ) -> set[int]:
-    """The arr ids of *group*'s titles the engine already has but may lack files of: one met for the first time with any file missing, and one adopted before that
-    still wants something, which the arr may have fetched since."""
+    """The arr ids of *group*'s titles the engine already has but may lack files of: one met for
+    the first time with any file missing, and one adopted before that still wants something,
+    which the arr may have fetched since. While the move of the app is *unfinished* every one
+    with a file missing is, as a disk that was out may be back."""
     lacking: set[int] = set()
     for record in group:
         arr_id = _positive(record.get("id"))
@@ -463,7 +499,9 @@ def _lacking_files(
             lacks = movie_lacks_file(conn, known, idle=False)
         else:
             gaps = episodes_lacking_files(conn, known, idle=False)
-            lacks = bool(gaps) and (first or bool(gaps & _wanted_episodes(conn, known, now)))
+            lacks = bool(gaps) and (
+                first or unfinished or bool(gaps & _wanted_episodes(conn, known, now))
+            )
         if lacks:
             lacking.add(arr_id)
     return lacking
@@ -480,9 +518,10 @@ def _wanted_episodes(conn: sqlite3.Connection, series_id: int, now: str) -> set[
     return {row[0] for row in rows}
 
 
-def _stop_movie(conn: sqlite3.Connection, missing: str | None, now: str, *, engine_id: int) -> None:
-    if missing == "":
-        stop_downloads(conn, now, movie_id=engine_id)
+def _stop_movie(
+    conn: sqlite3.Connection, missing: str | None, now: str, *, engine_id: int
+) -> Stopped:
+    return stop_downloads(conn, now, movie_id=engine_id) if missing == "" else {}
 
 
 def _stop_episodes(
@@ -494,9 +533,9 @@ def _stop_episodes(
     now: str,
     *,
     engine_id: int,
-) -> None:
+) -> Stopped:
     fits = _episodes_to_fill(conn, engine_id, series, episodes, files, looked)
-    stop_downloads(conn, now, episode_ids=[e for _, held, _ in fits for e in held])
+    return stop_downloads(conn, now, episode_ids=[e for _, held, _ in fits for e in held])
 
 
 def _fill_movie(
@@ -511,14 +550,12 @@ def _fill_movie(
 ) -> None:
     """Give a movie the engine has with no file the one Radarr has, in Radarr's folder. It is
     improved from then on only where Radarr would."""
-    if (
-        movie_file is None
-        or not movie_lacks_file(conn, engine_id)
-        or being_imported(conn, "movie", engine_id)
-    ):
+    if movie_file is None or not movie_lacks_file(conn, engine_id, idle=False):
         return
     if missing != "":
         raise _Unresolved(f"its file {missing or 'was not looked for on disk'}")
+    if not movie_lacks_file(conn, engine_id) or being_imported(conn, "movie", engine_id):
+        return
     _relocate(conn, "movie", movie, engine_id)
     if not movie.get("monitored"):
         conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (engine_id,))
@@ -1052,7 +1089,13 @@ def find_tmdb_ids(
             stopped = found[tvdb_id] = f"TMDB stopped answering ({exc})"
             continue
         except TmdbError as exc:
-            found[tvdb_id] = f"looking up TVDB id {tvdb_id} failed ({exc})"
+            logger.warning("adopt_titles.tmdb_failed tvdb_id=%s error=%s", tvdb_id, exc)
+            what = (
+                "gave no answer mediaman can use"
+                if isinstance(exc, TmdbResponseError)
+                else "could not be reached"
+            )
+            found[tvdb_id] = f"TMDB {what} for TVDB id {tvdb_id}"
             continue
         found[tvdb_id] = tmdb_id if tmdb_id is not None else _NO_TMDB_SERIES.format(tvdb_id)
     return found
@@ -1233,7 +1276,10 @@ def _location(conn: sqlite3.Connection, kind: str, title: Mapping[str, Any]) -> 
     ):
         root = row["path"].rstrip("/")
         if path.startswith(root + "/"):
-            return row["id"], path[len(root) + 1 :]
+            relative = path[len(root) + 1 :]
+            if not _can_be_stored(relative):
+                raise _Unresolved("its folder has a name mediaman cannot use")
+            return row["id"], relative
     raise _Unresolved(f"no engine root folder holds {path}; adopt the root folders first")
 
 
