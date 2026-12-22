@@ -809,6 +809,73 @@ def test_a_night_is_unsure_where_both_days_fit_as_well_as_each_other():
     assert _days(plan_refresh(tmdb, "tmdb", tvmaze=far)) == {(1, 1): None}
 
 
+def _by_year(count):
+    """A show TMDB numbers by the season and TVmaze by the year."""
+    nights = [f"2020-01-{n:02d}" for n in range(6, 6 + count)]
+    ours = _series(*(_ep(5, n, air=night) for n, night in enumerate(nights, 1)))
+    return ours, _seasons(*(_night(2020, n, day, late=False) for n, day in enumerate(nights, 1)))
+
+
+def test_sources_that_share_no_season_dispute_no_number_and_pair_by_the_night():
+    tmdb, tvmaze = _by_year(3)
+    plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze)
+    assert plan.disputes == ()
+    assert [i["disputed"] for i in plan.episodes] == [False] * 3
+    assert _by_place(plan)[5, 1]["air_date_utc"] == "2020-01-07T05:35:00+00:00"
+
+
+def test_sources_that_share_one_season_still_dispute_the_rest():
+    tmdb, tvmaze = _by_year(3)
+    shared = replace(_night(5, 1, "2020-01-06"), after_midnight=False)
+    plan = plan_refresh(tmdb, "tmdb", tvmaze=(*_seasons(shared), *tvmaze))
+    assert {(d.season_number, d.episode_number) for d in plan.disputes} >= {(5, 2), (5, 3)}
+
+
+def test_an_anime_gets_no_running_count_from_a_source_it_shares_no_season_with():
+    tmdb, tvmaze = _by_year(3)
+    plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze, series_type="anime")
+    assert [i["absolute_number"] for i in plan.episodes] == [None] * 3
+
+
+def test_a_review_raised_for_the_numbering_alone_ends_with_the_next_refresh(conn):
+    """A person's own flag, and what one settled, stay."""
+    tmdb, tvmaze = _by_year(3)
+    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
+    plan = plan_refresh(tmdb, "tmdb", tvmaze=tvmaze)
+    store.refresh_episodes(conn, sid, [{**i, "disputed": True} for i in plan.episodes], NOW)
+    first, second, third = (r["id"] for r in store.list_episodes(conn, sid))
+    conn.execute("UPDATE engine_episodes SET review_set_by_refresh = 0 WHERE id = ?", (second,))
+    conn.execute(
+        "UPDATE engine_episodes SET numbering_review = 0, numbering_settled = 1 WHERE id = ?",
+        (third,),
+    )
+    conn.commit()
+
+    store.refresh_episodes(conn, sid, plan.episodes, NOW)
+
+    rows = {r["id"]: r for r in store.list_episodes(conn, sid)}
+    assert [rows[i]["numbering_review"] for i in (first, second, third)] == [0, 1, 0]
+    assert rows[third]["numbering_settled"] == 1
+
+
+@pytest.mark.parametrize(("listed", "disputed"), [(3, 0), (2, 1)])
+def test_a_frozen_series_new_episode_is_confirmed_by_its_night(conn, listed, disputed):
+    """TVmaze numbers by the year, so only that it has an episode that night can confirm one."""
+    tmdb, _ = _by_year(3)
+    sid = store.add_series(
+        conn, tmdb_id=1, title="Example Show", now=NOW, numbering_source="frozen"
+    )
+    for ep in tmdb.seasons[0].episodes[:2]:
+        store.add_episode(conn, sid, 5, ep.episode_number, tmdb_episode_id=ep.tmdb_episode_id,
+                          air_date_utc=ep.air_date_utc, tvdb_episode_id=ep.tmdb_episode_id)  # fmt: skip
+    plan = plan_refresh(tmdb, "frozen", tvmaze=_by_year(listed)[1],
+                        stored=store.list_episodes(conn, sid),
+                        tvdb_ids={(5, n): 500 + n for n in (1, 2, 3)})  # fmt: skip
+    store.refresh_episodes(conn, sid, plan.episodes, NOW)
+    [new] = store.list_episodes(conn, sid)[2:]
+    assert (new["episode_number"], new["numbering_review"]) == (3, disputed)
+
+
 def test_a_special_goes_by_the_nights_around_it():
     tmdb = _series(_ep(0, 1, air="2020-01-08"), _ep(1, 1, air="2020-01-07"),
                    _ep(1, 2, air="2020-01-09"))  # fmt: skip

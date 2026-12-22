@@ -130,12 +130,14 @@ def _unsure(cal: Calendar, ours: Iterable[date], theirs: Iterable[date], *, titl
     }
     night_of = {place: START + (i["tmdb_episode_id"] - 1) * DAY for place, i in items.items()}
     unsure = {night_of[place] for place, t in told.items() if not t.sure}
+    sure = {*ours} - unsure
     wrong = {}
     for night in sorted({*ours, *cal.nights}):
         around = {p: t for p, t in told.items() if abs((night_of[p] - night).days) < 9}
         post = parse_series(f"Made.Up.Tonight.{night:%Y.%m.%d}.1080p.WEB.h264-GRP")
         found = [night_of[p] for p in aired_then(post, around, by_date=True, daily=True)]
-        if found != ([night] if night in set(ours) - unsure else []):
+        # Beside one that is unsure a post may be left, but is never taken for another night's.
+        if found != ([night] if night in sure else []) and not (len(found) > 1 and unsure):
             wrong[night] = found
     assert wrong == {}
     return len(unsure)
@@ -162,8 +164,25 @@ def test_a_show_every_night_of_the_week_is_told_by_its_titles_alone():
     assert _unsure(cal, ours, theirs, titled=True) == 0
 
 
-def test_nights_tvmaze_does_not_have_go_by_the_ones_next_to_them():
-    """TVmaze begins ten months in, two months before the show moves from 00:35 to 23:35."""
-    cal = Calendar(WEEKNIGHTS, lambda d: d < date(2024, 9, 2))
-    theirs = [d for d in WEEKNIGHTS if d >= date(2024, 7, 1)]
-    assert _unsure(cal, WEEKNIGHTS, theirs, titled=False) == 0
+def test_nights_tvmaze_lists_nothing_near_are_unsure_for_a_late_show_alone():
+    """TVmaze begins ten months in, and lacks a summer; the show is on at 00:35 throughout."""
+    hole = (date(2025, 3, 3), date(2025, 6, 2))
+    listed = [d for d in WEEKNIGHTS if d >= date(2024, 7, 1) and not hole[0] <= d < hole[1]]
+    far = sum(min(abs(d - n) for n in listed) > 14 * DAY for d in WEEKNIGHTS)
+    assert far > 200
+    assert _unsure(Calendar(WEEKNIGHTS, _always), WEEKNIGHTS, listed, titled=False) in (
+        far,
+        far + 1,
+    )
+    assert _unsure(Calendar(WEEKNIGHTS, _never), WEEKNIGHTS, listed, titled=False) == 0
+
+
+@pytest.mark.parametrize("day_after", [True, False])
+@pytest.mark.parametrize("size", [1, 2, 3, 5, 10])
+def test_a_few_nights_tvmaze_lists_in_a_long_gap_date_none_a_day_off(day_after, size):
+    """Those at the edges are missing in TMDB, which could as well have them a day off."""
+    cal = Calendar(WEEKNIGHTS, _always, day_after)
+    starts = range(20, len(WEEKNIGHTS) - size, 61)
+    listed = [night for at in starts for night in WEEKNIGHTS[at : at + size]]
+    for gone in ({WEEKNIGHTS[at] for at in starts}, {WEEKNIGHTS[at + size - 1] for at in starts}):
+        assert _unsure(cal, set(WEEKNIGHTS) - gone, listed, titled=False) > 200

@@ -13,19 +13,22 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from datetime import date, timedelta
-from itertools import pairwise
+from itertools import islice, pairwise
 
 from mediaman.domain.engine.metadata.types import EpisodeInfo
 
 #: What it costs a stretch to end between two nights, and to end where TVmaze has the show move
-#: over midnight.
-_TURN, _TURN_WITH_THE_SLOT = 3.0, 0.5
+#: over midnight or has nothing near.
+_TURN, _FREE_TURN = 3.0, 0.1
 #: What a night a day earlier costs where TVmaze has the show on before midnight.
 _EVENING = 0.1
 #: The most that nights TVmaze has between two episodes cost.
 _SKIPPED = 2
-#: By how much one way must fit better than the other to be taken.
-_CLEAR = 0.5
+#: By how much one way must fit better than the other to be taken: a single episode that either
+#: source lacks makes a difference of one.
+_CLEAR = 1.5
+#: How far from any night TVmaze has the ones around it still say how a day is dated.
+_NEAR = timedelta(days=14)
 
 
 def nights_aired(
@@ -74,6 +77,28 @@ class _Fit:
             if title := title_of(e):
                 self._titles[day].add(title)
         self._nights = sorted(self._late)
+        self._days: list[date] = []
+
+    def _beside(self, night: date) -> tuple[date | None, date | None]:
+        """The last night TVmaze has up to that one, and the first after it."""
+        at = bisect_right(self._nights, night)
+        return (
+            self._nights[at - 1] if at else None,
+            self._nights[at] if at < len(self._nights) else None,
+        )
+
+    def _is_told(self, night: date) -> bool:
+        """Whether that TVmaze has nothing on a night says there was nothing: not where its list
+        stops or has a hole while TMDB's goes on."""
+        before, after = self._beside(night)
+        if before == night or (before and after and after - before <= _NEAR):
+            return True
+        # The day after the last night may be that very night's.
+        first = bisect_right(self._days, before + timedelta(days=1)) if before else 0
+        return first >= (bisect_left(self._days, after) if after else len(self._days))
+
+    def _is_far(self, night: date) -> bool:
+        return all(near is None or abs(near - night) > _NEAR for near in self._beside(night))
 
     def _is_late(self, night: date) -> bool:
         """Whether the show was on after midnight then, or on the last night known before it."""
@@ -83,28 +108,47 @@ class _Fit:
 
     def _alone(self, night: date, other: date, title: str | None) -> float:
         """What it costs an episode to be that *night*'s and not the *other*'s."""
-        cost = 0.0 if night in self._held else 1.0
+        cost = 1.0 if night not in self._held and self._is_told(night) else 0.0
         if title and title in self._titles.get(other, ()):
             cost += title not in self._titles.get(night, ())
         return cost + (_EVENING if night < other and not self._is_late(night) else 0)
 
+    def _skipped(self, last: date | None, night: date | None) -> float:
+        """What the nights TVmaze has between two that follow each other cost; None for the start
+        and the end of TMDB's list. One at the edge of a hole in TVmaze's list costs nothing."""
+        start = bisect_right(self._regular, last) if last else 0
+        end = bisect_left(self._regular, night) if night else len(self._regular)
+        told = (n for n in self._regular[start:end] if not self._is_an_edge(n))
+        return float(sum(1 for _ in islice(told, _SKIPPED)))
+
+    def _is_an_edge(self, night: date) -> bool:
+        one = timedelta(days=1)
+        before, _ = self._beside(night - one)
+        _, after = self._beside(night)
+        lone = (before is None or night - before > _NEAR, after is None or after - night > _NEAR)
+        return (lone[0] and not self._is_told(night - one)) or (
+            lone[1] and not self._is_told(night + one)
+        )
+
     def _after(self, last: date, night: date, *, turns: bool) -> float:
         """What it costs an episode of that *night* to come next after one of the *last*."""
         if night > last:
-            between = bisect_left(self._regular, night) - bisect_right(self._regular, last)
-            cost = float(min(max(between, 0), _SKIPPED))
+            cost = self._skipped(last, night)
         else:
             cost = 0.0 if night == last and self._held[night] > 1 else 1.0
         if not turns:
             return cost
-        moved = self._is_late(last) != self._is_late(night)
-        return cost + (_TURN_WITH_THE_SLOT if moved else _TURN)
+        # The nights around a hole in TVmaze's list do not say how those beyond it are dated.
+        free = self._is_late(last) != self._is_late(night) or self._is_far(night)
+        return cost + (_FREE_TURN if free else _TURN)
 
     def shifts(self, episodes: Sequence[tuple[date, str | None]]) -> list[int | None]:
         """By how many days each of *episodes*, a day and a title in order, is dated after its
-        night: none or one, or None where neither fits better and the show is on after midnight."""
+        night: none or one, or None where neither fits better, or TVmaze has nothing near, and the
+        show is on after midnight."""
         if not episodes:
             return []
+        self._days = [day for day, _ in episodes]
         both = [(day, day - timedelta(days=1)) for day, _ in episodes]
         alone = [
             (self._alone(day, before, title), self._alone(before, day, title))
@@ -115,7 +159,10 @@ class _Fit:
             for of, to in pairwise(both)
         ]
         # The least it costs up to each episode, and from it to the end, for each way.
-        upto, beyond = [alone[0]], [(0.0, 0.0)]
+        first, last = ([self._skipped(None, n) for n in both[0]],
+                       [self._skipped(n, None) for n in both[-1]])  # fmt: skip
+        upto = [(first[0] + alone[0][0], first[1] + alone[0][1])]
+        beyond = [(last[0], last[1])]
         for step, own in zip(steps, alone[1:], strict=True):
             was = upto[-1]
             least = [min(was[0] + step[0][j], was[1] + step[1][j]) for j in (0, 1)]
@@ -127,9 +174,9 @@ class _Fit:
                  min(step[1][0] + then[0], step[1][1] + then[1]))
             )  # fmt: skip
         found: list[int | None] = []
-        for (day, before), first, rest in zip(both, upto, reversed(beyond), strict=True):
-            better = (first[0] + rest[0]) - (first[1] + rest[1])
-            if abs(better) >= _CLEAR:
+        for (day, before), so_far, rest in zip(both, upto, reversed(beyond), strict=True):
+            better = (so_far[0] + rest[0]) - (so_far[1] + rest[1])
+            if abs(better) >= _CLEAR and not self._is_far(day):
                 found.append(int(better > 0))
             else:
                 found.append(None if self._is_late(before) or self._is_late(day) else 0)

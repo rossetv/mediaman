@@ -155,11 +155,13 @@ def plan_refresh(
         if group is None or numbering_source != f"tmdb_group:{group.id}":
             raise ValueError(f"{numbering_source} needs that episode group's order")
         episodes, unplaced = _in_group_order(episodes, group)
-    disputes = cross_check(episodes, listing) if listing is not None else []
+    # Where TVmaze numbers by the year and TMDB by the season, no number can agree or differ.
+    alike = listing is not None and _share_a_season(_seasons_of(episodes), listing)
+    disputes = cross_check(episodes, listing) if listing is not None and alike else []
     disputed = {(d.season_number, d.episode_number): d for d in reversed(disputes)}
 
     def trusted(place: Place) -> bool:
-        return listing is not None and place not in disputed
+        return alike and place not in disputed
 
     absolute: dict[Place, int] = {}
     if anime:
@@ -169,7 +171,7 @@ def plan_refresh(
             absolute_group,
             trusted,
             _listed_absolute(episodes, anime_entries, disputed),
-            running=listing is not None and not disputes,
+            running=alike and not disputes,
         )
         given = Counter(absolute.values())
         for ep in episodes:
@@ -183,14 +185,14 @@ def plan_refresh(
                 disputes.append(clash)
                 disputed.setdefault(place, clash)
     items = []
-    their_places = {_place(e): e for e in _episodes(tvmaze or ())} if listing is not None else {}
+    theirs = _Theirs(listing, by_number=alike) if listing is not None else None
     for ep in episodes:
         if ep.tmdb_episode_id is None and ep.tvdb_episode_id is None:
             continue
         place = _place(ep)
         dispute = disputed.get(place)
-        if trusted(place):
-            ep = _with_tvmaze(ep, their_places.get(place))
+        if theirs is not None and place not in disputed:
+            ep = _with_tvmaze(ep, theirs.get(ep, place))
         item: dict[str, Any] = {
             "season_number": ep.season_number,
             "episode_number": ep.episode_number,
@@ -466,7 +468,9 @@ def _plan_frozen(
         name = normalise_alias(row["title"] or "")
         if name:
             by_title.setdefault(name, []).append(row)
-    theirs = None if tvmaze is None else {_place(e): e for e in _episodes(tvmaze)}
+    seasons = _seasons_of(_episodes(tmdb.seasons)) | {r["season_number"] for r in rows}
+    alike = tvmaze is not None and _share_a_season(seasons, tvmaze)
+    theirs = None if tvmaze is None else _Theirs(tvmaze, by_number=alike)
     anime = scene is not None
     used: set[int] = set()
     items: list[dict[str, Any]] = []
@@ -518,7 +522,7 @@ def _plan_frozen(
             if nights:
                 item["aired_on"] = ep.aired_on
             if doubt is None and theirs is not None and ep.season_number > 0:
-                confirmed = _with_tvmaze(ep, theirs.get(_place(ep)))
+                confirmed = _with_tvmaze(ep, theirs.get(ep, _place(ep)))
                 item |= {
                     "air_date_utc": confirmed.air_date_utc,
                     "runtime_minutes": confirmed.runtime_minutes,
@@ -542,14 +546,13 @@ def _plan_frozen(
     )
 
 
-def _unconfirmed(
-    ep: EpisodeInfo, theirs: Mapping[Place, EpisodeInfo] | None, place: Place | None = None
-) -> str | None:
+def _unconfirmed(ep: EpisodeInfo, theirs: _Theirs | None, place: Place | None = None) -> str | None:
     """Why TVmaze does not confirm a frozen episode's number, or None if it does.
 
     TVmaze numbers as TVDB does, and so as the stored numbering: it must have an episode
     at the same number (*place*, the stored one, else the episode's) that aired within a
-    day of *ep*. Specials are not compared.
+    day of *ep*. Where it numbers by the year instead, it must have one of the same night.
+    Specials are not compared.
     """
     if place is None:
         place = _place(ep)
@@ -560,7 +563,7 @@ def _unconfirmed(
             "TVmaze was not consulted, so nothing confirms this new episode's number"
             f" (TMDB: {_describe(ep)})"
         )
-    other = theirs.get(place)
+    other = theirs.get(ep, place)
     if (
         other is not None
         and other.air_date_utc
@@ -652,7 +655,7 @@ def _frozen_items(
     ep: EpisodeInfo,
     rows: Sequence[Any],
     used: set[int],
-    theirs: Mapping[Place, EpisodeInfo] | None,
+    theirs: _Theirs | None,
     anime: bool,
     *,
     nights: bool,
@@ -686,7 +689,7 @@ def _frozen_items(
             place = _place_of(row)
             known = ep
             if theirs is not None and _unconfirmed(ep, theirs, place) is None:
-                known = _with_tvmaze(ep, theirs.get(place))
+                known = _with_tvmaze(ep, theirs.get(ep, place))
             item |= {
                 "title": ep.title,
                 "air_date_utc": known.air_date_utc,
@@ -739,6 +742,32 @@ def _with_tvmaze(ep: EpisodeInfo, other: EpisodeInfo | None) -> EpisodeInfo:
     ):
         changes["air_date_utc"] = theirs
     return replace(ep, **changes) if changes else ep
+
+
+class _Theirs:
+    """TVmaze's episodes, found by the number of one of TMDB's or, where the two number their
+    seasons otherwise, by the night it aired."""
+
+    def __init__(self, tvmaze: Sequence[SeasonInfo], *, by_number: bool) -> None:
+        self._by_number = {_place(e): e for e in _episodes(tvmaze)} if by_number else None
+        nights = Counter(e.aired_on for e in _episodes(tvmaze, regular=True))
+        self._by_night = {
+            e.aired_on: e for e in _episodes(tvmaze, regular=True) if nights[e.aired_on] == 1
+        }
+
+    def get(self, ep: EpisodeInfo, place: Place) -> EpisodeInfo | None:
+        if self._by_number is not None:
+            return self._by_number.get(place)
+        return self._by_night.get(ep.aired_on) if ep.aired_on else None
+
+
+def _seasons_of(episodes: Iterable[EpisodeInfo]) -> set[int]:
+    return {e.season_number for e in episodes}
+
+
+def _share_a_season(ours: set[int], theirs: Sequence[SeasonInfo]) -> bool:
+    """Whether a regular season TVmaze has goes by a number of *ours* too."""
+    return not ours.isdisjoint(_seasons_of(_episodes(theirs, regular=True)))
 
 
 def _with_nights(tmdb: SeriesInfo, tvmaze: Sequence[SeasonInfo]) -> SeriesInfo:
