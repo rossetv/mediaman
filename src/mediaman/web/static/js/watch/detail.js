@@ -2329,23 +2329,6 @@
     });
   }
 
-  /* What asks for it, {url, body}. A show nobody follows yet is asked for whole with no season
-     lists, so that later seasons come too. */
-  function askRequest(d, numbers) {
-    var whole = d.download && d.download.request;
-    if (d.kind === 'movie') return (d.now.evicted && d.now.evicted.request) || whole;
-    if (!numbers) return whole || d.seasons_request;
-    var req = d.seasons_request || whole;
-    if (!req) return null;
-    var lists = { search_seasons: numbers };
-    if (!d.now.tracked) {
-      lists.monitored_seasons = numbers.concat((d.seasons || []).filter(function (s) {
-        return s.in_library && numbers.indexOf(s.number) < 0;
-      }).map(seasonNumber));
-    }
-    return { url: req.url, body: Object.assign({}, req.body, lists) };
-  }
-
   /* The request itself was refused, or the server answered 4xx (a 429 aside): asking the same
      again would be refused again. */
   function refusedOutright(err) {
@@ -2359,7 +2342,7 @@
     var d = c.data;
     return sureOfMany(c, numbers).then(function (yes) {
       if (!yes) return { cancelled: true };
-      var req = askRequest(d, numbers);
+      var req = core.askRequest(d, numbers);
       var url = req && safePath(req.url);
       if (!url) return Promise.reject({ text: 'It can’t be asked for just now.' });
       var done = c === cur && reader ? reader.press() : null;
