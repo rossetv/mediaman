@@ -430,13 +430,16 @@ def test_a_sample_is_told_by_its_name_when_no_runtime_is_known(relative):
     "relative",
     ["grp-the-interview.mkv", "grp-the.big-short.mkv", "movie-scene.mkv", "Other/movie.mkv"],
 )
-def test_a_film_named_like_an_extra_is_taken_unless_a_larger_video_is_beside_it(relative):
+def test_a_film_named_like_an_extra_is_taken_unless_a_far_larger_video_is_beside_it(relative):
     grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9)
     alone = select_files([_file(relative, 9000), _file("b.mkv", 20)], grab, read=_reader({}))
     assert _summary(alone)[0] == {relative: 9}
-    beside = select_files([_file(relative, 9000), _file("b.mkv", 9001)], grab, read=_reader({}))
+    beside = select_files([_file(relative, 9000), _file("b.mkv", 19000)], grab, read=_reader({}))
     assert _summary(beside)[0] == {"b.mkv": 9}
     assert _summary(beside)[2] == {relative: Reason.EXTRA}
+    # One of about its size may be the film: it is left for a person, not passed over.
+    even = select_files([_file(relative, 9000), _file("b.mkv", 9001)], grab, read=_reader({}))
+    assert _summary(even)[1] == {relative: Reason.NOT_MAIN}
 
 
 @pytest.mark.parametrize("relative", ["The.Sampler.2020.mkv", "sampler/The.Sampler.2020.mkv"])
@@ -572,7 +575,10 @@ def test_what_may_not_be_the_same_video_is_no_copy(other):
 )
 def test_a_letter_that_marks_no_half_leaves_the_film_whole(files, runtimes):
     selection = select_files(
-        [_file(name, size) for name, size in files.items()], _film(), read=_reader(runtimes)
+        [_file(name, size) for name, size in files.items()],
+        _film(),
+        runtime_min=45,
+        read=_reader(runtimes),
     )
     assert list(_summary(selection)[0]) == [next(iter(files))]
 
@@ -606,12 +612,78 @@ def test_a_film_is_matched_with_every_name_it_is_known_by(conn):
     assert set(titles) == {"Example Film", "Example Film Part II"}
 
 
-@pytest.mark.parametrize("other", ["Example.Film.duplicate1.mkv", "Example.Film.PROPER.mkv"])
-def test_a_file_of_the_same_name_and_another_size_is_no_copy(other):
-    selection = select_files(
-        [_file("Example.Film.mkv", 1000), _file(other, 400)], _film(), read=_reader({})
-    )
-    assert _summary(selection)[1] == {other: Reason.NOT_MAIN}
+@pytest.mark.parametrize(
+    ("other", "taken"),
+    [
+        ("Show.S01E02.duplicate1.mkv", "Show.S01E02.mkv"),
+        ("Show.S01E02.PROPER.mkv", "Show.S01E02.PROPER.mkv"),
+    ],
+)
+@pytest.mark.parametrize("pack", [False, True], ids=["one episode", "a pack"])
+def test_of_one_name_in_two_sizes_the_later_posting_is_taken_and_neither_is_a_copy(
+    other, taken, pack
+):
+    files = [_file("Show.S01E02.mkv", 1000), _file(other, 900)]
+    episodes = (Episode(2, 1, 2), *((Episode(1, 1, 1),) if pack else ()))
+    chosen, flagged, _ = _summary(select_files(files, _tv("Show", episodes), read=_reader({})))
+    assert chosen == {taken: (2,)}
+    assert list(flagged.values()) == [Reason.NOT_MAIN]
+
+
+def test_a_later_posting_nothing_shows_to_be_a_video_does_not_pass_over_a_good_file():
+    """A good file is not given up for one ffmpeg could not read."""
+    files = [_file("Film.mkv", 1000), _file("Film.PROPER.mkv", 1000)]
+    read = _reader({"Film.PROPER.mkv": None})
+    assert _summary(select_files(files, _film(), read=read))[0] == {"Film.mkv": 9}
+
+
+@pytest.mark.parametrize(
+    ("files", "titles", "runtime"),
+    [
+        (["Example.Film.Part.Two.1of2.mkv"], ("Example Film: Part Two",), 45),
+        (["Example.Film.Part.Two.2of2.mkv"], ("Example Film: Part Two",), 45),
+        (["Example.Film.Part.Two.Part.2.mkv"], ("Example Film: Part Two",), 45),
+        # As long as half the film, or of no known length to compare with.
+        (["Example.Film.Part.One.2020.mkv"], (), 100),
+        (["Example.Film.Part.One.2020.mkv"], (), None),
+        (["Example.Film.2020.Part.One.mkv"], (), 45),
+        # No name tells these two apart from parts, but neither runs as long as the film.
+        (["xq1.mkv", "xq2.mkv"], (), 90),
+    ],
+)
+def test_what_may_be_a_part_is_never_taken_for_the_film(files, titles, runtime):
+    grab = GrabMatch(2, "movie", 9, "Example.Film.2020-GRP", "completed", movie_id=9, titles=titles)
+    found = [_file(f, 1000 - n) for n, f in enumerate(files)]
+    assert select_files(found, grab, runtime_min=runtime, read=_reader({})).chosen == ()
+
+
+@pytest.mark.parametrize("name", ["Example.Film.Part.One.2020.mkv", "Example.Film.pt.1.(2020).mkv"])
+def test_a_part_number_before_the_year_is_the_films_when_the_file_is_as_long_as_it(name):
+    selection = select_files([_file(name)], _film(), runtime_min=50, read=_reader({}))
+    assert _summary(selection)[0] == {name: 9}
+
+
+def test_two_halves_named_a_and_b_of_different_lengths_are_not_the_film():
+    files = [_file("film-a.mkv", 1000), _file("film-b.mkv", 600)]
+    read = _reader({"film-b.mkv": 1500.0})
+    assert select_files(files, _film(), runtime_min=70, read=read).chosen == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "runtime", "whole"),
+    [
+        ("Show.S01E01.cd1.mkv", 45, False),
+        ("Show.S01E01.1080p.Part.2.mkv", None, False),
+        ("Show.S01E01.Part.2.mkv", 90, False),
+        ("Show.S01E01.The.Siege.Part.2.1080p.mkv", 60, True),
+    ],
+)
+def test_one_part_of_an_episode_is_not_the_episode_but_its_title_may_number_one(
+    name, runtime, whole
+):
+    grab = _tv("Show.S01E01-GRP", (Episode(1, 1, 1),))
+    selection = select_files([_file(name)], grab, runtime_min=runtime, read=_reader({}))
+    assert bool(selection.chosen) is whole
 
 
 def test_two_halves_of_no_known_runtime_are_told_by_their_size():

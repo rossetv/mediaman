@@ -226,13 +226,20 @@ def _seasons_of(conn: sqlite3.Connection, series_id: int) -> list[int]:
 
 
 # A grab holds its items while it is active. One held with none of them is a failed download
-# kept for its video, which goes with what it was for.
-_HOLDS = "(i.active = 1 OR g.state = 'held')"
+# kept for its video, which goes once nothing it was for is wanted or in the library any more.
+_HOLDS = """(i.active = 1 OR (g.state = 'held' AND NOT EXISTS (
+    SELECT 1 FROM engine_grab_items o
+    LEFT JOIN engine_movies m ON m.id = o.movie_id
+    LEFT JOIN engine_episodes p ON p.id = o.episode_id
+    LEFT JOIN engine_seasons n ON n.series_id = p.series_id AND n.season_number = p.season_number
+    WHERE o.grab_id = g.id AND (
+        m.monitored = 1 OR m.file_id IS NOT NULL OR p.file_id IS NOT NULL
+        OR (p.monitored = 1 AND n.evicted_at IS NULL)))))"""
 _ITEMS = "engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id"
 
 
 def _season_grabs(conn: sqlite3.Connection, series_id: int, seasons: Collection[int]) -> list[int]:
-    """The active grabs for these seasons of the series, and the held ones."""
+    """The active grabs for these seasons of the series, and the kept ones to drop (_HOLDS)."""
     marks = ", ".join("?" for _ in seasons)
     rows = conn.execute(
         f"SELECT DISTINCT i.grab_id FROM {_ITEMS}"

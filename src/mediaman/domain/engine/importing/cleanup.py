@@ -133,6 +133,8 @@ def sharer_of(
             found = Sharer.OTHER
     listed = {other.tracking_id for other in jobs}
     for grab in grabs:
+        if grab.tracking_id == job.tracking_id:
+            continue
         # A queued or downloading grab whose job is listed was judged by that job above;
         # one the client no longer lists may have finished.
         may = grab.state in ("completed", "importing", "held") or (

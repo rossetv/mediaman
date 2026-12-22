@@ -24,6 +24,7 @@ from mediaman.domain.engine.importing import cleanup, watcher
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
+    Folder,
     Importer,
     ImportResult,
     Result,
@@ -139,6 +140,7 @@ def make(conn, lib, client, imports):
         w = Watcher(lambda: conn, client_for or (lambda: client), mapper, hand_over or imports,
                     clock=lambda: clock[0], **kw)  # fmt: skip
         w.clock = clock
+        w.imports = imports
         return w
 
     return build
@@ -357,9 +359,17 @@ def test_the_first_round_removes_a_download_an_earlier_process_refused_unless_a_
     _, folder = lib
     _ended_grab(conn, "trk-bad", 11, "completed", "importing", "failed", error=why)
     client.finished = [_done(tracking="trk-bad")]
-    make().poll()
+    _look_through(make())
     assert folder.exists() is not removed
     assert client.removed == (client.finished if removed else [])
+
+
+def _look_through(w):
+    """The first round, and the next once what it had looked through is found worthless."""
+    w.poll()
+    for future in w.imports.futures:
+        future.set_result(ImportResult(Result.FAILED, 1, folder=Folder.MAY_GO))
+    w.poll()
 
 
 def _refused_grab(conn):
@@ -379,8 +389,11 @@ def test_an_old_refused_download_never_takes_the_folder_of_a_new_one_of_its_name
     client.remove = lambda job: (client.removed.append(job), client.finished.remove(job))
     w = make()
     w.poll()
+    looked, new_one = imports.futures
+    looked.set_result(ImportResult(Result.FAILED, 1, folder=Folder.MAY_GO))
+    w.poll()
     assert folder.exists() and client.removed == [old]
-    _imported(imports)
+    new_one.set_result(ImportResult(Result.IMPORTED, 2, folder=Folder.MAY_GO))
     w.poll()
     assert not folder.exists() and client.removed == [old, new]  # the last one takes it along
 
@@ -423,7 +436,7 @@ def test_a_refused_download_waits_only_while_a_job_of_its_name_has_files_in_the_
     client.finished = [_refused_grab(conn)]
     client.queued = [job]
     client.inter = inter
-    make().poll()
+    _look_through(make())
     assert folder.exists() is kept
 
 
@@ -438,7 +451,7 @@ def test_a_refused_download_waits_for_a_grab_of_its_name_only_once_its_files_can
     _, folder = lib
     client.finished = [_refused_grab(conn)]
     _ended_grab(conn, "Example.Show", 12, *path)
-    make().poll()
+    _look_through(make())
     assert folder.exists() is kept
 
 
@@ -449,7 +462,7 @@ def test_a_refused_download_does_not_wait_for_a_grab_whose_job_of_its_name_has_n
     client.finished = [_refused_grab(conn)]
     _ended_grab(conn, "Example.Show", 12, "queued")
     client.queued = [_job("Example.Show", client_id="2", name="Example.Show", remaining_bytes=100)]
-    make().poll()
+    _look_through(make())
     assert not folder.exists()
 
 
@@ -519,7 +532,7 @@ def test_a_refused_download_waits_while_a_held_grab_of_its_name_may_own_the_fold
     _, folder = lib
     client.finished = [_refused_grab(conn)]
     gid = _ended_grab(conn, "Example.Show", 12, "completed", "held", error="x", our_fault=True)
-    make().poll()
+    _look_through(make())
     assert _state(conn, gid) == "held"
     assert folder.exists() and client.removed == []
 
@@ -866,6 +879,7 @@ def test_an_import_left_without_its_job_or_its_import_is_held_once_the_job_is_go
 
 
 def _imported(imports, **kw):
+    kw.setdefault("folder", Folder.KEPT if kw.get("flagged") else Folder.MAY_GO)
     imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, **kw))
 
 
@@ -996,7 +1010,7 @@ def test_a_download_refused_for_good_loses_its_folder_and_its_history_entry(
 ):
     _, folder = lib
     w = _handed_over(conn, client, imports, make)
-    imports.futures[0].set_result(ImportResult(Result.FAILED, 1))
+    imports.futures[0].set_result(ImportResult(Result.FAILED, 1, folder=Folder.MAY_GO))
     w.poll()
     assert not folder.exists()
     assert [j.tracking_id for j in client.removed] == ["trk-1"]
@@ -1017,7 +1031,7 @@ def test_a_file_that_is_no_video_goes_though_its_folder_stays_for_a_person(
         Left(VideoFile(bad, "sub/bad.mp4", 50), Reason.NOT_A_VIDEO),
         Left(VideoFile(good, good.name, 5), Reason.UNPARSED),
     )
-    imports.futures[0].set_result(ImportResult(outcome, 1, flagged=flagged))
+    imports.futures[0].set_result(ImportResult(outcome, 1, flagged=flagged, folder=Folder.KEPT))
     w.poll()
     # Outside the category's own incoming folder nothing is touched.
     assert bad.exists() is (dest == "/downloads")
@@ -1035,7 +1049,9 @@ def test_a_file_that_is_no_video_stays_while_another_job_shares_its_folder(
         Left(VideoFile(folder / "bad.mp4", "bad.mp4", 50), Reason.NOT_A_VIDEO),
         Left(VideoFile(folder / "other.mkv", "other.mkv", 5), Reason.UNPARSED),
     )
-    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, flagged=flagged))
+    imports.futures[0].set_result(
+        ImportResult(Result.IMPORTED, 1, flagged=flagged, folder=Folder.KEPT)
+    )
     w.poll()
     assert (folder / "bad.mp4").exists()
 
@@ -1165,7 +1181,7 @@ def test_tidying_hands_over_again_the_finished_grabs_whose_import_left_a_step_op
     w = make()
     w.poll()
     assert [job.tracking_id for job, _ in imports.calls] == ["trk-imported"]
-    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1))
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.MAY_GO))
     w.poll()
     assert len(imports.calls) == 1
 
@@ -1374,7 +1390,7 @@ def test_an_adopted_import_that_finishes_before_any_round_has_its_job_cleaned_up
     _, folder = lib
     client.finished = [_done()]
     resumed: Future[ImportResult] = Future()
-    resumed.set_result(ImportResult(Result.IMPORTED, 1))
+    resumed.set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.MAY_GO))
     w = make()
     w.adopt({"trk-1": resumed})
     w.poll()
@@ -1410,10 +1426,10 @@ def test_a_grab_the_tidy_hands_over_has_its_job_cleaned_up_once_its_import_is_do
     client.finished = [_done(tracking="trk-imported")]
     w = make()
     w.poll()
-    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1))
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.MAY_GO))
     w.poll()
     assert [job.tracking_id for job, _ in imports.calls] == ["trk-imported", "trk-imported"]
-    imports.futures[1].set_result(ImportResult(Result.IMPORTED, 1))
+    imports.futures[1].set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.MAY_GO))
     w.poll()
     assert not folder.exists()
     assert [j.tracking_id for j in client.removed] == ["trk-imported"]
@@ -1422,6 +1438,8 @@ def test_a_grab_the_tidy_hands_over_has_its_job_cleaned_up_once_its_import_is_do
 # --- after a restart ------------------------------------------------------------------
 
 EARLIER = datetime.fromtimestamp(START - 10, UTC).isoformat()
+#: After any file a test makes was last changed, which only the machine's own clock tells.
+LONG_AFTER = datetime(2100, 1, 1, tzinfo=UTC)
 
 
 def test_a_send_an_earlier_process_left_is_adopted_at_once_when_the_client_has_it(
@@ -1928,7 +1946,7 @@ def test_a_forgotten_folder_stays_while_anything_may_want_it(conn, lib, client, 
             release_title="Example.Movie", origin="press", now=NOW, movie_id=movie,
         )  # fmt: skip
     make(hand_over=_looking(conn, _junk_is_no_video)).poll()
-    assert (folder / "junk.mkv").exists()
+    assert (folder / ("Another.Movie.mkv" if why == "readable video" else "junk.mkv")).exists()
 
 
 # --- what earlier processes left in the download folders -----------------------
@@ -1993,13 +2011,34 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
     conn.execute(
         "UPDATE engine_grabs SET state = 'cancelled', last_error = ?, state_since = ?"
         " WHERE tracking_id = 'trk-kept'",
-        (why, EARLIER),
+        (why, LONG_AFTER.isoformat()),
     )
     conn.commit()
     w = make()
-    w.clock[0] += watcher.SENDING_GRACE
+    w.clock[0] = LONG_AFTER.timestamp() + watcher.SENDING_GRACE
     w.poll()
     assert folder.exists() is shared
+
+
+def test_a_folder_put_there_since_a_download_of_its_name_was_dropped_stays(conn, lib, client, make):
+    error = {"error": "cancelled by request", "our_fault": True}
+    _ended_grab(conn, "trk-kept", 11, "completed", "importing", "held", "cancelled", **error)
+    folder = _movie_job_folder(lib, "trk-kept")  # made by this test: long after EARLIER
+    w = make()
+    w.clock[0] += watcher.SENDING_GRACE
+    w.poll()
+    assert folder.exists()
+
+
+def test_a_new_download_of_a_kept_folders_name_does_not_take_it_along(conn, lib, client, make):
+    folder = _movie_job_folder(lib, "trk-a")
+    _ended_grab(conn, "trk-a", 11, "completed", "importing", "imported")
+    make(hand_over=_looking(conn, lambda _p: 3000.0)).poll()
+    path = "/downloads/.mediaman-incoming/mm-movies/trk-a"
+    client.finished = [_done(path, tracking="trk-b", client_id="9", category="mm-movies")]
+    _ended_grab(conn, "trk-b", 12, "completed", "cancelled")
+    make(hand_over=_looking(conn, lambda _p: 3000.0)).poll()
+    assert folder.exists()
 
 
 def test_the_folder_of_an_import_the_client_forgot_is_handed_over_to_be_cleaned(
@@ -2013,7 +2052,7 @@ def test_the_folder_of_an_import_the_client_forgot_is_handed_over_to_be_cleaned(
     assert [(job.tracking_id, path) for job, path in imports.calls] == [
         ("trk-done", str(lib[0] / ".mediaman-incoming" / "mm-movies" / "trk-done"))
     ]
-    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1))
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.MAY_GO))
     w.poll()
     assert not (lib[0] / ".mediaman-incoming" / "mm-movies" / "trk-done").exists()
 

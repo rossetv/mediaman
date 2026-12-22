@@ -36,7 +36,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
-from mediaman.domain.engine.importing.run import is_not_placed, unfinished_titles
+from mediaman.domain.engine.importing.run import folder_owners, is_not_placed
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
@@ -196,9 +196,7 @@ def _remove_jobs(
     tracking_ids: list[str],
     mapper: PathMapper,
 ) -> None:
-    removed = cleanup.remove_jobs(
-        client, tracking_ids, mapper=mapper, titles=unfinished_titles(conn)
-    )
+    removed = cleanup.remove_jobs(client, tracking_ids, mapper=mapper, titles=folder_owners(conn))
     for tracking, done in removed.items():
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
             logger.warning(

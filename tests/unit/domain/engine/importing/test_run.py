@@ -1751,6 +1751,10 @@ def test_a_smaller_file_of_an_imported_name_stays_at_the_next_start(conn, lib, s
         ["film.iso"],
         ["disc.img", "setup.exe", "pack.zip"],
         ["VIDEO_TS/VTS_01_1.VOB"],
+        ["film.bin", "film.cue"],
+        ["film.nrg"],
+        ["film.mdf"],
+        ["film.evo"],
         ["Film/BDMV/STREAM/00001.m2ts"],
     ],
 )
@@ -1803,7 +1807,65 @@ def test_nothing_is_judged_while_the_library_is_not_mounted(conn, lib, show):
     shutil.rmtree(root / "Example Show")
     (root / "Other Show").rmdir()
     (root / ".mediaman-root").unlink(missing_ok=True)
-    assert _importer(conn).import_job(_job(), str(job)).result is Result.NOT_READY
+    assert not _importer(conn).import_job(_job(), str(job)).folder_removable
+
+
+def test_an_import_whose_old_file_waits_keeps_its_folder_while_the_library_is_not_mounted(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+
+    def busy(files, **_kw):
+        return TrackedFilesResult([], 0, [], failed=[(files[0]["path"], "busy")])
+
+    assert _importer(conn, delete=busy).import_job(_job(), str(job)).old_files_waiting
+    _video(job / "Example.Show.S01E07.mkv")
+    shutil.rmtree(root / "Example Show")
+    (root / "Other Show").rmdir()
+    (root / ".mediaman-root").unlink()
+    assert not _importer(conn).import_job(_job(), str(job)).folder_removable
+
+
+def test_a_folder_that_cannot_be_read_stays(conn, lib, show, monkeypatch):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+    _importer(conn).import_job(_job(), str(job))
+    monkeypatch.setattr(select, "MAX_ENTRIES", 0)
+    _video(job / "left.mkv")
+    assert not _importer(conn).import_job(_job(), str(job)).folder_removable
+
+
+@pytest.mark.parametrize(
+    "left", [".hidden/film.mkv", "x7f3a9", "film.wtv", "rest.rar", "Other/Example.Show.S01E07.mkv"]
+)
+def test_what_may_hold_a_video_nobody_looked_at_keeps_the_folder_of_an_import(
+    conn, lib, show, left
+):
+    _, job = lib
+    _, eps = show
+    for name, size in ((f"{RELEASE}.mkv", 100), (left, 60)):
+        with _video(job / name).open("wb") as file:
+            file.truncate(size * 1024 * 1024)
+    _grab(conn, [eps[0]])
+    result = _importer(conn).import_job(_job(unpacked=left != "rest.rar"), str(job))
+    assert result.result is Result.IMPORTED and not result.folder_removable
+
+
+def test_a_kept_pack_goes_only_once_none_of_its_seasons_is_wanted(conn, lib, show):
+    _, job = lib
+    series, eps = show
+    other = store.add_episode(conn, series, 2, 1)
+    _video(job / "disc.iso")
+    gid = _grab(conn, [eps[0], other])
+    _importer(conn).import_job(_job(), str(job))
+    assert wanted.mark_evicted(conn, "series", series, 1, NOW) == []
+    assert wanted.unmonitor(conn, "series", series, [2], NOW) == [gid]
 
 
 def test_only_a_finished_grab_with_no_step_open_is_a_look_through_its_folder(conn, lib, show):

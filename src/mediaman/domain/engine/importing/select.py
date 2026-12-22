@@ -19,7 +19,7 @@ import os
 import re
 import sqlite3
 import stat
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -68,9 +68,16 @@ _SAMPLE_FILE = re.compile(r"^(?:.*[-.])?sample\.[^.]+$", re.IGNORECASE)
 # One part of a film or episode split over several files: cd1, disc 02, part one, pt.II.
 # "PT.5.1" is a language and its channels, not a part.
 _PART = re.compile(
-    r"(?<![a-z0-9])(cd|disc|disk|part|pt)(?:[ ._-]?(\d{1,2})|[ ._-]([a-z]+))"
-    r"(?![a-z0-9]|\.[01](?![0-9]))"
+    r"(?<![a-z0-9])(?!pt\.\d\.[01](?![a-z0-9]))"
+    r"(cd|disc|disk|part|pt)(?:[ ._-]?(\d{1,2})|[ ._-]([a-z]+))(?![a-z0-9])"
 )
+# What numbers the same thing under two names.
+_KINDS = {"cd": "disc", "disk": "disc", "pt": "part"}
+# A part number in the title's place, before the year.
+_TITLE_PART = re.compile(
+    r"(?<![a-z0-9])(?:part|pt)[ ._-]?[a-z0-9]+(?=[ ._(\[-]+(?:19|20)\d\d(?![a-z0-9]))"
+)
+_RESOLUTION = re.compile(r"(?<!\d)(?:480|576|720|1080|2160)[pi](?![a-z0-9])")
 # 1of2, 2 of 3.
 _OF = re.compile(r"(?<![a-z0-9])(\d{1,2})[ ._-]?of[ ._-]?(\d{1,2})(?![a-z0-9])")
 # A bare a or b at the end of a name: film-a, film-b.
@@ -81,12 +88,24 @@ _ROMAN = (
     "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx",
 )  # fmt: skip
 # A disc's image, or the files of a disc: a video mediaman cannot place.
-_DISC_IMAGES = frozenset({".img", ".iso", ".vob"})
+_DISC_IMAGES = frozenset({".bin", ".cue", ".evo", ".img", ".iso", ".mdf", ".mds", ".nrg", ".vob"})
 _DISC_FOLDERS = frozenset({"bdmv", "video_ts"})
 # What NZBGet adds to the name of a second file of one name.
 _COPY = re.compile(r"[ ._-]duplicate\d+$")
 # A later posting of the same file says so in its name.
 _REPOSTED = re.compile(r"[ ._-](?:proper|repack|rerip)\d?(?![a-z0-9])")
+# Files that are no video, however large.
+_NO_VIDEO_TYPES = frozenset(
+    {
+        ".aac", ".ac3", ".ass", ".bmp", ".css", ".db", ".diz", ".dts", ".eac3", ".flac", ".gif",
+        ".htm", ".html", ".idx", ".ini", ".jpeg", ".jpg", ".js", ".json", ".log", ".m3u", ".m4a",
+        ".md5", ".mka", ".mks", ".mp3", ".nfo", ".nzb", ".ogg", ".par2", ".pdf", ".png", ".sfv",
+        ".sha1", ".smi", ".srr", ".srs", ".srt", ".ssa", ".sub", ".sup", ".tbn", ".txt", ".url",
+        ".vtt", ".wav", ".webp", ".xml",
+    }
+)  # fmt: skip
+#: A file of a type not known here, a hidden one, or archives under this size hold no video.
+SMALL_BYTES = 50 * 1024 * 1024
 # Files that run something: no release of a video needs one.
 _PROGRAM = re.compile(r"\.(?:apk|bat|cmd|com|exe|jar|lnk|msi|pif|ps1|scr|vbs)$", re.IGNORECASE)
 
@@ -152,8 +171,10 @@ class Reason(StrEnum):
     PART = "part"
     #: One more copy of what is imported: it goes with the folder.
     DUPLICATE = "duplicate"
-    #: A disc's image or files: a video mediaman cannot place.
+    #: A disc's image or files, or a large file of no known type: a video mediaman cannot place.
     DISC = "disc"
+    #: Archives the client did not unpack.
+    PACKED = "packed"
 
 
 @dataclass(frozen=True)
@@ -257,18 +278,42 @@ def video_files(root: Path) -> list[VideoFile]:
     """The video files of the job at *root*, a folder or a single file, by relative path.
 
     Symlinks are never followed, and hidden files and folders are left out, as are a disc's
-    (disc_files). An empty list means the job holds no video file; a path that cannot be read
-    raises instead (OSError, or UnsafeJobPath for a *root* that is a symlink), since that is a
-    fault of ours, not the release's. Raises JobTooLarge past MAX_ENTRIES entries or MAX_DEPTH
-    folders down, so a cut-short list is never taken for the whole job.
+    (unplaceable_files). An empty list means the job holds no video file; a path that cannot be
+    read raises instead (OSError, or UnsafeJobPath for a *root* that is a symlink), since that
+    is a fault of ours, not the release's. Raises JobTooLarge past MAX_ENTRIES entries or
+    MAX_DEPTH folders down, so a cut-short list is never taken for the whole job.
     """
-    return [f for f in _files(root) if not _on_disc(f.relative)]
+    return [f for f in _files(root) if _is_video(f.relative)]
 
 
-def disc_files(root: Path) -> list[VideoFile]:
-    """The disc images of the job at *root*, and what its VIDEO_TS and BDMV folders hold.
-    Raises as video_files does."""
-    return [f for f in _files(root) if _on_disc(f.relative)]
+def unplaceable_files(root: Path) -> list[VideoFile]:
+    """The files of the job at *root* that may hold a video mediaman cannot place: disc images,
+    what VIDEO_TS and BDMV folders hold, and what is hidden or of no known type and large enough
+    to be a video. Raises as video_files does."""
+    return [f for f in _files(root) if _may_hide_a_video(f)]
+
+
+def _is_video(relative: str) -> bool:
+    return (
+        os.path.splitext(relative)[1].lower() in VIDEO_EXTENSIONS
+        and not _on_disc(relative)
+        and not any(map(_hidden, relative.split("/")))
+    )
+
+
+def _may_hide_a_video(file: VideoFile) -> bool:
+    if _is_video(file.relative):
+        return False
+    if _on_disc(file.relative) and not any(map(_hidden, file.relative.split("/"))):
+        return True
+    name = file.relative.lower()
+    harmless = os.path.splitext(name)[1] in _NO_VIDEO_TYPES
+    return (
+        file.size >= SMALL_BYTES
+        and not harmless
+        and not _ARCHIVE.search(name)
+        and not _PROGRAM.search(name)
+    )
 
 
 def _on_disc(relative: str) -> bool:
@@ -277,16 +322,10 @@ def _on_disc(relative: str) -> bool:
 
 
 def _files(root: Path) -> list[VideoFile]:
-    """The videos and disc files of the job at *root*, by relative path."""
-
-    def wanted(relative: str) -> bool:
-        return os.path.splitext(relative)[1].lower() in VIDEO_EXTENSIONS or _on_disc(relative)
-
+    """Every plain file of the job at *root*, by relative path."""
     info = os.lstat(root)
     if stat.S_ISREG(info.st_mode):
-        if wanted(root.name) and not _hidden(root.name):
-            return [VideoFile(root, root.name, info.st_size)]
-        return []
+        return [VideoFile(root, root.name, info.st_size)]
     if not stat.S_ISDIR(info.st_mode):
         raise UnsafeJobPath(f"{root} is not a plain file or folder")
     found: list[VideoFile] = []
@@ -299,18 +338,14 @@ def _files(root: Path) -> list[VideoFile]:
                 seen += 1
                 if seen > MAX_ENTRIES:
                     raise JobTooLarge(f"more than {MAX_ENTRIES} entries in {root}")
-                if _hidden(entry.name):
-                    continue
                 path = Path(entry.path)
                 if entry.is_dir(follow_symlinks=False):
                     if depth >= MAX_DEPTH:
                         raise JobTooLarge(f"folders more than {MAX_DEPTH} deep in {root}")
                     folders.append((path, depth + 1))
                 elif entry.is_file(follow_symlinks=False):
-                    relative = path.relative_to(root).as_posix()
-                    if wanted(relative):
-                        size = entry.stat(follow_symlinks=False).st_size
-                        found.append(VideoFile(path, relative, size))
+                    size = entry.stat(follow_symlinks=False).st_size
+                    found.append(VideoFile(path, path.relative_to(root).as_posix(), size))
     return sorted(found, key=lambda f: f.relative)
 
 
@@ -356,7 +391,7 @@ def _number(word: str) -> str | None:
 def _markers(name: str) -> list[tuple[str, str]]:
     """What in the lower-case *name* numbers a part, as (the marker, its number)."""
     found = [
-        (kind, number)
+        (_KINDS.get(kind, kind), number)
         for kind, digits, word in _PART.findall(name)
         if (number := _number(digits or word))
     ]
@@ -384,40 +419,90 @@ def _is_split(file: VideoFile, files: Sequence[VideoFile]) -> bool:
     )
 
 
-def _is_lettered_half(file: VideoFile, files: Sequence[VideoFile], read: RuntimeReader) -> bool:
-    """Another file of the job differs from this one only in a last a or b, and runs about as
-    long: they are its two halves."""
+def _other_half(file: VideoFile, files: Sequence[VideoFile]) -> VideoFile | None:
+    """The file of the job that differs from this one only in a last a or b."""
     found = _LETTERED.match(copy_name(file))
     if found is None:
-        return False
-    other_half = found[1] + ("b" if found[2] == "a" else "a")
-    return any(
-        copy_name(other) == other_half and _about_as_long(file, other, read) for other in files
-    )
+        return None
+    name = found[1] + ("b" if found[2] == "a" else "a")
+    return next((other for other in files if copy_name(other) == name), None)
+
+
+def _length(file: VideoFile, read: RuntimeReader) -> float | None:
+    try:
+        return read(file.path)
+    except NotAVideo:
+        return None
 
 
 def _about_as_long(one: VideoFile, other: VideoFile, read: RuntimeReader) -> bool:
     """Whether two videos run about as long as each other, told by size where a runtime cannot
     be read."""
-    lengths: list[float] = []
-    for file in (one, other):
-        try:
-            length = read(file.path)
-        except NotAVideo:
-            length = None
-        if length is None:
-            lengths = [one.size, other.size]
-            break
-        lengths.append(length)
-    return min(lengths) >= 0.75 * max(lengths)
+    lengths = [_length(one, read), _length(other, read)]
+    known = [length for length in lengths if length is not None]
+    if len(known) < 2:
+        known = [one.size, other.size]
+    return min(known) >= 0.75 * max(known)
 
 
-def _names_a_part(file: VideoFile, names: Sequence[str]) -> bool:
-    """Whether a film's file says it is one part of it. A part number that the release's name or
-    one of the film's titles carries too is the film's; a disc's number never is."""
-    discs = ("cd", "disc", "disk")
-    titled = {n for text in names for kind, n in _markers(text.lower()) if kind not in discs}
-    return any(kind in discs or n not in titled for kind, n in _markers(copy_name(file)))
+def _names_a_part(file: VideoFile, names: Sequence[str], *, full: bool) -> bool:
+    """Whether a film's file says it is one part of it. A number the release's name or one of
+    the film's titles carries, by the same kind of marker, is the film's, once; a disc's never
+    is. So is a part number before the year in a file that is *full*, as long as the film."""
+    titled: Counter[tuple[str, str]] = Counter()
+    for text in names:
+        titled |= Counter(m for m in _markers(text.lower()) if m[0] != "disc")
+    # A folder and the file in it may both carry the film's name.
+    for name in copy_name(file).split("/"):
+        if full:
+            name = _TITLE_PART.sub("", name)
+        if Counter(_markers(name)) - titled:
+            return True
+    return False
+
+
+def _is_whole(
+    file: VideoFile,
+    files: Sequence[VideoFile],
+    grab: GrabMatch,
+    runtime_min: int | None,
+    read: RuntimeReader,
+) -> bool:
+    """Whether *file* is the whole of the film or episode it was chosen for, not one part of it.
+    What cannot be told apart from a part is not the whole: half a film filed as the film would
+    replace a whole one."""
+    if _is_split(file, files):
+        return False
+    length = _length(file, read)
+    expected = (runtime_min or 0) * 60
+    timed = length is not None and expected > 0
+    full = timed and length is not None and length >= 0.8 * expected
+    half = _other_half(file, files)
+    if half is not None and (not full or _about_as_long(file, half, read)):
+        return False
+    if grab.kind != "movie":
+        # An episode's title may number a part, but never a disc, nor after the resolution.
+        name = file.path.stem.lower()
+        numbered = _markers(name)
+        short = timed and length is not None and length < 0.65 * expected
+        return not (
+            any(kind == "disc" for kind, _n in numbered)
+            or any(map(_markers, _RESOLUTION.split(name)[1:]))
+            or (numbered and short)
+        )
+    if _names_a_part(file, (grab.release_title, *grab.titles), full=full):
+        return False
+    # Too short for the film, beside another video of its length, or of none that can be read: two parts of no known name.
+    return not (
+        timed
+        and not full
+        and any(
+            same_name(other) != same_name(file)
+            and other.size * 2 >= file.size
+            and (_length(other, read) is None or _about_as_long(file, other, read))
+            for other in files
+        )
+    )
 
 
 def same_size(one: int, other: int) -> bool:
@@ -425,40 +510,58 @@ def same_size(one: int, other: int) -> bool:
     return min(one, other) * 20 >= max(one, other) * 19
 
 
-def _copies(
-    main: VideoFile, files: Sequence[VideoFile], unread: dict[Path, Reason]
-) -> tuple[VideoFile, list[VideoFile]]:
-    """Of *main* and the readable files of *files* that hold it again, under its name and at
-    about its size, the one to import and the rest. Another name may be another cut, and
-    another size another video."""
+def _best_of(
+    main: VideoFile, files: Sequence[VideoFile], unread: dict[Path, Reason], unchecked: set[Path]
+) -> tuple[VideoFile, list[Left]]:
+    """Of *main* and the files of *files* that go by its name, the one to import, a later
+    posting before any other and then the largest, and the rest with why each is left. One of
+    about the same size is a copy. Another name may be another cut."""
     found = [main] + [
         f
         for f in files
         if f != main
         and f.path not in unread
+        and (f.path not in unchecked or main.path in unchecked)
         and part_numbers(f) == part_numbers(main)
         and same_name(f) == same_name(main)
-        and same_size(f.size, main.size)
     ]
     best = max(found, key=lambda f: (parse_release(f.path.name, "tv").revision, f.size))
-    return best, [f for f in found if f != best]
+    return best, [
+        Left(f, Reason.DUPLICATE if same_size(f.size, best.size) else Reason.NOT_MAIN)
+        for f in found
+        if f != best
+    ]
 
 
 # === Selection ===
 
 
-def _is_named_sample(file: VideoFile, files: Sequence[VideoFile]) -> bool:
-    """Named like a sample, with a larger video in the job to be the main one: a release
+def is_named_sample(file: VideoFile, files: Sequence[VideoFile]) -> bool:
+    """Named like a sample, beside a video more than twice its size to be the main one: a release
     whose only video is called ``Sample.mkv`` is that release."""
     named = _SAMPLE_FOLDER.search(file.relative) or _SAMPLE_FILE.search(file.path.name)
-    return bool(named) and any(other.size > file.size for other in files)
+    return bool(named) and any(other.size > 2 * file.size for other in files)
 
 
-def _is_extra(file: VideoFile, files: Sequence[VideoFile]) -> bool:
-    """Named like an extra, with a larger video in the job, as for a sample: a film may be
-    called ``the-interview.mkv``."""
+def is_extra(file: VideoFile, files: Sequence[VideoFile]) -> bool:
+    """Named like an extra, beside a video more than twice its size, as for a sample: a film may
+    be called ``the-interview.mkv``."""
     named = _EXTRAS_FOLDER.search(file.relative) or _EXTRAS_FILE.search(file.path.name)
-    return bool(named) and any(other.size > file.size for other in files)
+    return bool(named) and any(other.size > 2 * file.size for other in files)
+
+
+def check_runtime(
+    file: VideoFile, grab: GrabMatch, runtime_min: int | None, read: RuntimeReader
+) -> SampleResult:
+    """Whether *file* runs too short to be what *grab* is for, or is no video (detect_sample)."""
+    release = parse_release(grab.release_title, "movie" if grab.kind == "movie" else "tv")
+    return detect_sample(
+        file.path,
+        runtime_min,
+        special=grab.kind == "tv" and all(e.season == 0 for e in grab.episodes),
+        full_hd=release.quality.resolution >= 1080,
+        read=read,
+    )
 
 
 def _lookup(
@@ -510,7 +613,11 @@ def _claim(parsed: ParsedSeries, episodes: Sequence[Episode]) -> tuple[int, ...]
 
 
 def _one_episode(
-    files: Sequence[VideoFile], unread: dict[Path, Reason], grab: GrabMatch, flagged: list[Left]
+    files: Sequence[VideoFile],
+    unread: dict[Path, Reason],
+    unchecked: set[Path],
+    grab: GrabMatch,
+    flagged: list[Left],
 ) -> tuple[Chosen, ...]:
     """The largest file whose name does not name other episodes holds the grab's one episode,
     whatever else its name says; the rest are flagged. When the largest file of the job names
@@ -526,17 +633,16 @@ def _one_episode(
     if not named and max(files, key=lambda f: f.size) not in fits:
         flagged += [Left(f, Reason.NOT_MAIN) for f in fits]
         return ()
-    main = _largest(fits, unread, flagged)
-    if main is None:
-        return ()
-    best, copies = _copies(main, fits, unread)
-    flagged[:] = [left for left in flagged if left.file not in (best, main, *copies)]
-    flagged += [Left(f, Reason.DUPLICATE) for f in copies]
-    return (Chosen(best, episode_ids=(episode_id,)),)
+    best = _main(fits, unread, unchecked, flagged)
+    return () if best is None else (Chosen(best, episode_ids=(episode_id,)),)
 
 
 def _each_file(
-    files: Sequence[VideoFile], unread: dict[Path, Reason], grab: GrabMatch, flagged: list[Left]
+    files: Sequence[VideoFile],
+    unread: dict[Path, Reason],
+    unchecked: set[Path],
+    grab: GrabMatch,
+    flagged: list[Left],
 ) -> tuple[Chosen, ...]:
     """Each file mapped to the episodes its own name gives, among the grab's."""
     claims: dict[Path, tuple[int, ...]] = {}
@@ -553,9 +659,11 @@ def _each_file(
         if file.path in claims and file.path not in unread:
             alike[claims[file.path]].append(file)
     for same in alike.values():
-        for copy in _copies(max(same, key=lambda f: f.size), same, unread)[1]:
-            flagged.append(Left(copy, Reason.DUPLICATE))
-            del claims[copy.path]
+        # A file nothing shows to be a video is not the one to compare a good one with.
+        main = max(same, key=lambda f: (f.path not in unchecked, f.size))
+        for left in _best_of(main, same, unread, unchecked)[1]:
+            flagged.append(left)
+            del claims[left.file.path]
     by_episode: dict[int, list[Path]] = defaultdict(list)
     for path, ids in claims.items():
         for episode_id in ids:
@@ -574,11 +682,14 @@ def _each_file(
     return tuple(chosen)
 
 
-def _largest(
-    files: Sequence[VideoFile], unread: dict[Path, Reason], flagged: list[Left]
+def _main(
+    files: Sequence[VideoFile],
+    unread: dict[Path, Reason],
+    unchecked: set[Path],
+    flagged: list[Left],
 ) -> VideoFile | None:
-    """The largest file, flagging the rest; None, with it flagged too, when its runtime could
-    not be read or it is no video."""
+    """The largest file, or a later posting of it, flagging the rest; None, with it flagged too,
+    when its runtime could not be read or it is no video."""
     ordered = sorted(files, key=lambda f: f.size, reverse=True)
     main, rest = ordered[0], ordered[1:]
     for file in rest:
@@ -586,7 +697,10 @@ def _largest(
     if main.path in unread:
         flagged.append(Left(main, unread[main.path]))
         return None
-    return main
+    best, others = _best_of(main, files, unread, unchecked)
+    left = {best, *(other.file for other in others)}
+    flagged[:] = [f for f in flagged if f.file not in left] + others
+    return best
 
 
 def select_files(
@@ -601,9 +715,8 @@ def select_files(
     *runtime_min* is how long one episode, or the movie, runs; None or 0 when not known, and
     then no file is taken for a sample by its runtime, and one that could not be opened is
     chosen like any other but named in ``unchecked``. Samples are told by name or runtime,
-    and extras by name. A file that holds what another does, under its name and at about its
-    size, is a copy: the best of them stands for all. One part of a split film or episode is
-    never taken. Then:
+    and extras by name. Of files that go by one name the latest posting stands for all. One part
+    of a split film or episode is never taken. Then:
 
     - a movie takes its largest file, whatever its name;
     - a one-episode grab takes its largest file that does not name other episodes as that
@@ -621,21 +734,14 @@ def select_files(
     kept: list[VideoFile] = []
     unread: dict[Path, Reason] = {}
     unchecked: set[Path] = set()
-    special = grab.kind == "tv" and all(e.season == 0 for e in grab.episodes)
-    full_hd = (
-        parse_release(
-            grab.release_title, "movie" if grab.kind == "movie" else "tv"
-        ).quality.resolution
-        >= 1080
-    )
     for file in files:
-        if _is_named_sample(file, files):
+        if is_named_sample(file, files):
             skipped.append(Left(file, Reason.SAMPLE))
             continue
-        if _is_extra(file, files):
+        if is_extra(file, files):
             skipped.append(Left(file, Reason.EXTRA))
             continue
-        result = detect_sample(file.path, runtime_min, special=special, full_hd=full_hd, read=read)
+        result = check_runtime(file, grab, runtime_min, read)
         if result is SampleResult.SAMPLE:
             skipped.append(Left(file, Reason.SAMPLE))
             continue
@@ -664,23 +770,14 @@ def select_files(
     elif not (grab.episodes or grab.movie_id is not None):
         flagged += [Left(file, Reason.NOT_IN_GRAB) for file in kept]
     elif grab.kind == "movie":
-        if (main := _largest(kept, unread, flagged)) is not None:
-            best, copies = _copies(main, kept, unread)
-            flagged = [left for left in flagged if left.file not in (best, *copies)]
-            flagged += [Left(f, Reason.DUPLICATE) for f in copies]
+        if (best := _main(kept, unread, unchecked, flagged)) is not None:
             chosen = (Chosen(best, movie_id=grab.movie_id),)
     elif len(grab.episodes) == 1:
-        chosen = _one_episode(kept, unread, grab, flagged)
+        chosen = _one_episode(kept, unread, unchecked, grab, flagged)
     else:
-        chosen = _each_file(kept, unread, grab, flagged)
+        chosen = _each_file(kept, unread, unchecked, grab, flagged)
 
-    parts = [
-        c
-        for c in chosen
-        if _is_split(c.file, files)
-        or _is_lettered_half(c.file, files, read)
-        or (grab.kind == "movie" and _names_a_part(c.file, (grab.release_title, *grab.titles)))
-    ]
+    parts = [c for c in chosen if not _is_whole(c.file, files, grab, runtime_min, read)]
     flagged += [Left(c.file, Reason.PART) for c in parts]
     chosen = tuple(c for c in chosen if c not in parts)
 
