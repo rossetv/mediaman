@@ -849,6 +849,89 @@ def test_releases_kept_six_hours_are_let_go_when_another_title_is_searched(world
     assert list(runner._kept) == [("tv", other_show)]
 
 
+def _clocked(world, grabber, *names: str):
+    """A started runner on a clock that the returned list steps, and its indexer's slots."""
+    clock = [NOW]
+    indexer = _Indexer(*names)
+    runner = SearchRunner(
+        world.slots(indexer, daily_query_limit=100),
+        world.status,
+        grabber,
+        clock=lambda: clock[0],
+        **FAST,
+    )
+    runner.start()
+    world.runners.append(runner)
+    return runner, indexer, clock
+
+
+def _retry_job(world):
+    (job,) = world.conn.execute("SELECT * FROM engine_search_jobs WHERE reason = 'retry'")
+    return job
+
+
+def test_a_failed_press_with_nothing_kept_is_searched_again_at_once_and_once(world):
+    grabber = _Grabber()
+    runner, _, clock = _clocked(world, grabber, PACK)
+    unit = Unit("tv", world.series, 1)
+    assert world.finished(runner.press(unit))
+    clock[0] = NOW + timedelta(hours=6)
+
+    assert runner.retry_next(unit, asked=False) == "none_kept"
+
+    assert world.finished(_retry_job(world)["id"])
+    assert runner.run_next() is None
+    assert [origin for _, origin, _ in grabber.calls] == ["press", "retry"]
+
+
+def test_a_search_a_person_waits_for_may_use_what_is_left_for_presses(world):
+    grabber = _Grabber()
+    runner, indexer, _ = _clocked(world, grabber, PACK)
+    for _ in range(80):
+        world.status.record_query(indexer.id)
+
+    runner.retry_next(Unit("tv", world.series, 1))
+
+    assert world.finished(_retry_job(world)["id"])
+    assert len(grabber.calls) == 1
+
+
+def test_a_download_nobody_pressed_for_that_fails_waits_for_the_tick(world):
+    grabber = _Grabber()
+    runner, _, clock = _clocked(world, grabber, PACK)
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    clock[0] = NOW + timedelta(hours=6)
+
+    runner.retry_next(Unit("tv", world.series, 1), asked=False)
+
+    assert _retry_job(world)["started_at"] is None
+    assert runner._running == 0 and not runner._pending
+
+
+def test_another_copy_of_a_file_already_there_is_still_a_replacement_when_searched_again(world):
+    for n, episode in enumerate(world.episodes):
+        store.add_episode_file(world.conn, episode, f"e{n}.mkv", ISO, quality_name="WEBDL-1080p")
+    grabber = _Grabber()
+    runner, _, _ = _clocked(world, grabber, PACK)
+
+    runner.retry_next(Unit("tv", world.series, 1), True)
+
+    assert world.finished(_retry_job(world)["id"])
+    assert [(c.name, replacing) for c, _, replacing in grabber.calls] == [(PACK, True)]
+
+
+def test_results_kept_six_hours_are_let_go_by_a_tick_with_nothing_to_search(world):
+    runner, _, clock = _clocked(world, _Grabber(), PACK)
+    world.queue()
+    runner.run_next()
+    clock[0] = NOW + timedelta(hours=6)
+
+    assert runner.run_next() is None
+
+    assert not runner._kept
+
+
 class _BySeason(_Indexer):
     """Answers a season's query with that season's first episode, after ``delay`` or once
     every call has reached ``gate``."""

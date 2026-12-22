@@ -347,7 +347,7 @@ class Runtime:
         try:
             if runner is None:
                 raise RuntimeError("the search runner is not built")
-            runner.retry_next(unit)
+            runner.retry_next(unit, asked=False)
         except Exception:
             logger.exception("the next release could not be grabbed; a retry search is queued")
             search_state.enqueue(self._connect(), unit, "retry", self._clock().isoformat())
