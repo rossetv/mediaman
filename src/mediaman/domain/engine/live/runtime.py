@@ -341,13 +341,13 @@ class Runtime:
         tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
 
     def _read_tmdb(self, conn: sqlite3.Connection) -> None:
-        """Make the TMDB client again when another token has been saved."""
+        """Make the TMDB client again when the saved token has changed; none once cleared."""
         token = get_string_setting(
             conn, "tmdb_read_token", secret_key=self._secret_key, default=""
         ).strip()
-        if token and token != self._tmdb_token:
+        if token != self._tmdb_token:
             self._tmdb_token = token
-            self.sources.tmdb = TmdbMetadataClient(token)
+            self.sources.tmdb = TmdbMetadataClient(token) if token else None
 
     def _retry_soon(self, unit: Unit) -> None:
         """Grab the next release for a failed download on a thread of its own, since the

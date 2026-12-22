@@ -28,9 +28,9 @@ def build_nzbget_from_db(
 ) -> NzbgetClient | None:
     """Return an ``NzbgetClient`` or ``None`` if NZBGet isn't configured.
 
-    The first download client turned on is the one. With none, the ``nzbget_url``,
-    ``nzbget_username`` and ``nzbget_password`` settings serve, which an install may hold
-    from before there were download clients.
+    The first download client turned on is the one. The ``nzbget_url``, ``nzbget_username``
+    and ``nzbget_password`` settings, which no page can change, serve only an install that has
+    never had a download client.
 
     ``secret_key`` is required to decrypt the password.
     """
@@ -54,6 +54,11 @@ def build_nzbget_from_db(
             timeout=timeout,
             session=session,
         )
+    # SQLite keeps the last id given out, so a deleted client still counts.
+    if conn.execute(
+        "SELECT 1 FROM sqlite_sequence WHERE name = 'engine_download_clients'"
+    ).fetchone():
+        return None
     url = get_string_setting(conn, "nzbget_url")
     user = get_string_setting(conn, "nzbget_username")
     password = get_string_setting(conn, "nzbget_password", secret_key=secret_key)

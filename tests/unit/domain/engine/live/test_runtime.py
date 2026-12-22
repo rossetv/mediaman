@@ -428,6 +428,12 @@ def test_a_tmdb_token_saved_after_the_start_is_used_for_the_next_title_added(
 
     assert asked == ["first-made-up-token", "second-made-up-token"]
 
+    conn.execute("DELETE FROM settings WHERE key = 'tmdb_read_token'")
+    conn.commit()
+    with pytest.raises(EngineUnavailable, match="no TMDB key"):
+        engine.add_title(TitleKey("movie", 5555))
+    assert len(asked) == 2, "a cleared token is not used again"
+
 
 def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothing(
     conn, monkeypatch, tmp_path
