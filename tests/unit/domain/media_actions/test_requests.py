@@ -328,6 +328,71 @@ def test_a_whole_show_of_which_only_deleted_seasons_are_missing_is_refused(conn,
     assert _wanted(fake) == {1}
 
 
+@pytest.mark.parametrize("evicted", [False, True])
+def test_a_whole_show_with_a_season_kept_out_still_follows_the_later_ones(
+    conn, users, fake, evicted
+):
+    fake.add_title(SHOW, frozenset({1}))
+    if evicted:
+        fake.forget_files(SHOW)
+    _deleted_by_hand(conn, 2)
+    assert _show(conn, user="guest").ok
+    fake.add_episodes(SHOW.tmdb_id, 4, [PAST])
+    assert _wanted(fake) == {1, 3, 4}
+
+
+def test_a_second_asker_of_a_new_show_still_being_read_is_noted_and_mailed_too(
+    conn, users, fake, monkeypatch
+):
+    fake.know_show(602, "New Tides", tvdb_id=9702, seasons={})
+    fake.add_title(TitleKey("tv", 602))
+    # The other ask's add lands after this one has looked for the show.
+    monkeypatch.setattr(fake, "title_for", lambda *a, **k: None)
+    result = _add(conn, kind="tv", tmdb_id=602, title="New Tides", user="guest")
+    assert (result.outcome, result.ok) == ("already_there", True)
+    assert _to_be_mailed(conn) == [("guest", None)]
+    assert _asked_count(conn) == 1
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_new_titles_ask_is_on_record_while_the_title_is_read(
+    conn, users, fake, monkeypatch, kind
+):
+    add = fake.add_title
+    on_record = []
+
+    def reading(*args, **kwargs):
+        # What a restart now would leave.
+        on_record.append((_to_be_mailed(conn), _asked_count(conn)))
+        return add(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "add_title", reading)
+    assert (_add(conn, user="guest") if kind == "movie" else _show(conn, user="guest")).ok
+    assert on_record == [([("guest", None)], 1)]
+    assert _to_be_mailed(conn) == [("guest", None)]
+    assert _asked_count(conn) == 1
+
+
+def test_a_new_titles_ask_that_fails_leaves_nothing_on_record(conn, users, fake, monkeypatch):
+    def down(*_a, **_k):
+        raise EngineUnavailable("TMDB did not answer")
+
+    monkeypatch.setattr(fake, "add_title", down)
+    assert not _add(conn, user="guest").ok
+    assert (_to_be_mailed(conn), _asked_count(conn)) == ([], 0)
+
+
+def test_an_eviction_after_an_admins_delete_failed_is_anyones_to_undo(conn, users, fake):
+    fake.add_title(FILM)
+    fake.forget_files(FILM)
+    conn.execute(
+        "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at,"
+        " completed_at, last_error) VALUES ('10', 'engine', '10', 'then', 'then', 'disk busy')"
+    )
+    _evicted(conn, "deleted")
+    assert _add(conn, user="guest").outcome == "added"
+
+
 def test_a_whole_show_evicted_is_all_wanted_again(conn, users, fake):
     fake.add_title(SHOW)
     fake.forget_files(SHOW)

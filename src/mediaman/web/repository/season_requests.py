@@ -143,13 +143,14 @@ def _last_deletions(conn: sqlite3.Connection, show: ShowIds) -> dict[int | None,
 
 def _is_automatic(conn: sqlite3.Connection, audit_id: int) -> bool:
     """Whether mediaman removed it on its own: an eviction, or a scheduled deletion, which
-    carries no actor and has no delete intent (an admin's has one, even where it is confirmed
-    later by the verifier, which writes no actor either)."""
+    carries no actor and has no delete intent (an admin's has one that did not fail, even where
+    it is confirmed later by the verifier, which writes no actor either)."""
     return (
         conn.execute(
             "SELECT 1 FROM audit_log a WHERE a.id = ? AND (a.action = 'evicted' OR"
             " (a.action = 'deleted' AND a.actor IS NULL AND NOT EXISTS"
-            " (SELECT 1 FROM delete_intents di WHERE di.media_item_id = a.media_item_id)))",
+            " (SELECT 1 FROM delete_intents di WHERE di.media_item_id = a.media_item_id"
+            " AND di.last_error IS NULL)))",
             (audit_id,),
         ).fetchone()
         is not None

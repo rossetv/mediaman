@@ -36,6 +36,7 @@ from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.media_actions.requests import (
     add_show_to_engine,
     engine_refusal,
+    noted_while_read,
     on_its_way,
     refusal_setup,
     removed_film_refusal,
@@ -115,6 +116,7 @@ def _record_and_respond(
     tvdb_id: int | None = None,
     season_number: int | None = None,
     audit_id: str | None = None,
+    kept_out: str = "",
 ) -> JSONResponse:
     """Audit, notify, commit, mint a poll token and return the success response.
 
@@ -157,12 +159,14 @@ def _record_and_respond(
     if season_number is not None:
         what = f"{season_name(season_number).lower()} of '{title}'"
     note = setup_note(conn, get_user_role(conn, username or ""))
+    message = (
+        with_note(f"Added {what}", note) if note else f"Added {what} — download starting shortly"
+    )
     return JSONResponse(
         {
             "ok": True,
-            "message": with_note(f"Added {what}", note)
-            if note
-            else f"Added {what} — download starting shortly",
+            "message": with_note(message, kept_out) if kept_out else message,
+            **({"kept_out": kept_out} if kept_out else {}),
             **({"setup": note} if note else {}),
             "service": service,
             "tmdb_id": tmdb_id,
@@ -180,6 +184,8 @@ class _AlreadyThere(Exception):
         self.state = state
         self.mail_to_come = mail_to_come
         self.releases_link = releases_link
+        #: The seasons of a whole show that stayed out, and why.
+        self.kept_out = ""
 
 
 def _ask_for_mail(
@@ -291,13 +297,13 @@ def _submit_to_engine(
     role = get_user_role(conn, asker or "")
     if movie and (refused := removed_film_refusal(conn, engine, payload["title"], tmdb_id, role)):
         _unmark_token_used(payload["token"])
-        return respond_failure(refused, status=403)
+        return respond_failure(refused, status=403, why=refused)
     season = payload["season"]
     season_number = season.season_number if season else None
     tracked = engine.title_for("movie" if movie else "tv", tmdb_id=tmdb_id)
     tvdb_id = (season.tvdb_id if season else None) or (tracked.tvdb_id if tracked else None)
     service = "radarr" if movie else "sonarr"
-    audit_id = None
+    audit_id, kept_out = None, ""
 
     def already_there(fetched: bool) -> _AlreadyThere:
         return _already_there(
@@ -322,8 +328,11 @@ def _submit_to_engine(
             if not whole.added:
                 if whole.kept_out and not on_its_way(engine, key):
                     _unmark_token_used(payload["token"])
-                    return respond_failure(whole.kept_out, status=whole.status)
-                raise already_there(True)
+                    return respond_failure(whole.kept_out, status=whole.status, why=whole.kept_out)
+                there = already_there(True)
+                there.kept_out = whole.kept_out
+                raise there
+            kept_out = whole.kept_out
             if whole.restored and tvdb_id:
                 audit_id = f"tvdb:{tvdb_id}"
         elif season_number is not None:
@@ -341,10 +350,13 @@ def _submit_to_engine(
     else:
         key = TitleKey("movie" if movie else "tv", tmdb_id)
         seasons = None if season_number is None else frozenset({season_number})
-        if movie:
-            added = engine.add_title(key)
-        else:
-            added = add_show_to_engine(conn, payload["secret_key"], engine, key, seasons)
+        with noted_while_read(
+            conn, engine, key.kind, tmdb_id, payload["title"], payload["email"], payload["username"]
+        ):
+            if movie:
+                added = engine.add_title(key)
+            else:
+                added = add_show_to_engine(conn, payload["secret_key"], engine, key, seasons)
         tvdb_id = tvdb_id or added.title.tvdb_id
     logger.info(
         "Download token: asked the engine for '%s' (tmdb:%s season:%s) for %s",
@@ -368,6 +380,7 @@ def _submit_to_engine(
         secret_key=payload["secret_key"],
         season_number=season_number,
         audit_id=audit_id,
+        kept_out=kept_out,
     )
 
 
@@ -505,6 +518,8 @@ def _answer_already_there(
     said = f"'{title}' has already been added"
     if season_number is not None:
         said = already_there(season_number, title)
+    if there.kept_out:
+        said, extra["kept_out"] = with_note(said, there.kept_out), there.kept_out
     if note:
         said, extra["setup"] = with_note(said, note), note
     return respond_failure(said, status=409, **extra)

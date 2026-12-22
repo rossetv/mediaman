@@ -111,6 +111,24 @@ def test_a_show_link_gets_the_seasons_nobody_asked_for_yet(app_factory, conn, se
     assert [r[0] for r in rows] == [None]
 
 
+def test_a_show_link_says_which_seasons_stayed_out(app_factory, conn, secret_key, engine):
+    engine.know_show(602, "Salt Road", tvdb_id=9701, seasons={1: [None], 2: [None], 3: [None]})
+    engine.add_title(TitleKey("tv", 602), frozenset({1}))
+    audit_id = log_audit(conn, "602", "deleted", "Deleted a season", actor="boss")
+    record_deleted_media(
+        conn,
+        audit_id,
+        media_type="tv_season",
+        tmdb_id=602,
+        tvdb_id=9701,
+        season_number=2,
+        title="Salt Road",
+    )
+    conn.commit()
+    data = _post(app_factory, conn, _make_token(secret_key, "Salt Road", "tv", 602)).json()
+    assert data["kept_out"].startswith("Season 2 was deleted by an admin")
+
+
 @pytest.mark.parametrize(("role", "status"), [("viewer", 403), ("admin", 200)])
 def test_a_link_brings_back_a_film_an_admin_deleted_for_an_admin_alone(
     app_factory, conn, secret_key, engine, role, status

@@ -12,7 +12,8 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -258,6 +259,50 @@ def removed_film_refusal(
     return f"'{title}' was deleted by an admin, so only an admin can bring it back."
 
 
+@contextmanager
+def noted_while_read(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+    title: str,
+    email: str | None,
+    username: str | None,
+) -> Iterator[None]:
+    """Keep the ask of a title not yet tracked on record while the engine reads it, which a
+    restart can cut short: the mail still comes. Taken back once the read is over, for the caller
+    to note what became of the ask."""
+    if engine.title_for(kind, tmdb_id=tmdb_id) is not None:
+        yield
+        return
+    asked_at = now_utc()
+    note = None
+    try:
+        with conn:
+            note = _record_dn(
+                conn,
+                email=email or "",
+                title=title,
+                media_type=kind,
+                tmdb_id=tmdb_id,
+                service="radarr" if kind == "movie" else "sonarr",
+                username=username,
+            )
+        if username:
+            requested.record(conn, username, kind, tmdb_id, asked_at)
+    except sqlite3.Error:
+        logger.exception("The ask for '%s' could not be noted ahead", title)
+    try:
+        yield
+    finally:
+        try:
+            with conn:
+                conn.execute("DELETE FROM download_notifications WHERE id = ?", (note,))
+                requested.withdraw(conn, kind, tmdb_id, asked_at)
+        except sqlite3.Error:
+            logger.exception("The note made ahead for '%s' could not be taken back", title)
+
+
 def _join_ask(
     conn: sqlite3.Connection,
     title: str,
@@ -429,7 +474,8 @@ def _engine_movie(
     key = TitleKey("movie", tmdb_id)
     if refused := removed_film_refusal(conn, engine, title, tmdb_id, role):
         return _no("refused", "removed", refused, 403)
-    added = engine.add_title(key)
+    with noted_while_read(conn, engine, "movie", tmdb_id, title, notify_email, actor):
+        added = engine.add_title(key)
     outcome = added.outcome
     if outcome is AddOutcome.ALREADY_TRACKED:
         if not on_its_way(engine, key):
@@ -477,12 +523,14 @@ def _engine_show(
         return _from_seasons(no_season(), None, conn, title)
     wanted = None if seasons is None else frozenset(seasons)
     try:
-        added = add_show_to_engine(conn, secret_key, engine, key, wanted)
+        with noted_while_read(conn, engine, "tv", tmdb_id, title, notify_email, actor):
+            added = add_show_to_engine(conn, secret_key, engine, key, wanted)
     except ValueError:
         return _no("refused", "seasons", "Some of those seasons can’t be asked for yet.", 400)
-    if added.outcome is AddOutcome.ALREADY_TRACKED:
-        return _already_there(conn, title, mark)
     tvdb_id = added.title.tvdb_id
+    if added.outcome is AddOutcome.ALREADY_TRACKED:
+        # Another ask added it meanwhile, and may still be reading it.
+        return _join_ask(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, mark)
     _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
     return _added(title)
 

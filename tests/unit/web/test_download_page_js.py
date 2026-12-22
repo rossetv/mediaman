@@ -202,6 +202,14 @@ def test_no_failure_the_server_words_for_an_admin_reaches_a_guest(answers: dict)
         assert not re.search(r"arr\b|TMDB|TVDB|admin|connectivity", words, re.I), words
 
 
+def test_what_stayed_out_of_a_show_and_why_a_press_was_refused_are_said() -> None:
+    out = _run("keptOut")
+    for name in ("taken", "waiting"):
+        assert "Season 2 stays out." in out[name]["words"], name
+        assert not out[name]["alert"], name
+    assert "Only an admin can bring it back." in out["refused"]["words"]
+
+
 def test_a_refusal_that_gives_no_reason_does_not_say_to_try_again(answers: dict) -> None:
     seen = answers["wordless"]
 

@@ -102,13 +102,13 @@
       if (data.setup) { fail('noted', '', data.setup); return; }
       _service = data.service;
       _tmdbId = data.tmdb_id;
-      showOnItsWay(data.poll_token, false, _notifyByEmail);
+      showOnItsWay(data.poll_token, false, _notifyByEmail, data.kept_out);
     }, function(err) {
       showRefusal(err);
     });
   }
 
-  function showOnItsWay(pollToken, already, notify) {
+  function showOnItsWay(pollToken, already, notify, keptOut) {
     if (pollToken) {
       _pollToken = pollToken;
       /* A fresh token means polling can authenticate again. */
@@ -119,6 +119,7 @@
     /* Not there on the page of a link with no email. */
     var mail = node.querySelector('[data-mail]');
     if (mail) mail.hidden = !notify;
+    node.querySelector('[data-kept]').textContent = keptOut ? ' ' + keptOut : '';
     show(node);
     draw({ state: 'searching' });
 
@@ -334,8 +335,10 @@
     var told = err.data || {};
     var status = err.status || 0;
     if (told.setup) { fail(told.poll_token ? 'noted' : 'refused', '', told.setup); return; }
+    /* A reason of the person's own, which names no service. */
+    if (told.why) { fail('refused', '', told.why); return; }
     if (status === 409 && told.poll_token) {
-      if (told.download_state === 'queued') showOnItsWay(told.poll_token, true, told.notify_by_email === true);
+      if (told.download_state === 'queued') showOnItsWay(told.poll_token, true, told.notify_by_email === true, told.kept_out);
       else show(part(told.download_state === 'in_library' ? 'in-library' : 'tracked'));
       return;
     }
