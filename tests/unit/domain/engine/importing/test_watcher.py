@@ -2316,31 +2316,43 @@ def test_the_record_of_kept_folders_keeps_what_an_earlier_process_wrote(
     assert set(kept_folders(conn)) == {str(earlier), str(away), str(lib[1])}
 
 
-def _kept_downloads(conn, lib, client, count, *, origin="press"):
-    """*count* downloads of one film, oldest first, each failed with a video nobody could place
-    and held for it, with its folder and history entry."""
+def _kept_copy(conn, lib, client, name, *, origin="press", kind="movie", **grab):
+    """A download that failed with a video nobody could place and is held for it, with its
+    folder and history entry."""
+    folder = _movie_job_folder(lib, name)
+    gid = state.begin_grab(
+        conn, tracking_id=name, kind=kind, release_title=name, origin=origin, now=EARLIER, **grab
+    )
+    for step in ("completed", "importing", "failed"):
+        state.set_grab_state(conn, gid, step, EARLIER)
+    assert state.hold_failed_grab(conn, gid, EARLIER, error=not_placed_reason(5))
+    path = f"/downloads/.mediaman-incoming/mm-movies/{name}"
+    client.finished.append(_done(path, tracking=name, category="mm-movies", client_id=name))
+    return gid, folder
+
+
+def _kept_downloads(conn, lib, client, count, *, origin="press", **columns):
+    """*count* such downloads of one film, oldest first."""
     movie = store.add_movie(conn, tmdb_id=21, title="Example Movie", now=NOW)
     if origin == "upgrade":
         store.add_movie_file(conn, movie, "film.mkv", NOW, quality_name="HDTV-720p")
-    copies = []
-    for n in range(count):
-        name = f"trk-part-{n}"
-        folder = _movie_job_folder(lib, name)
-        gid = state.begin_grab(
-            conn, tracking_id=name, kind="movie", title_id=movie, release_title=name,
-            origin=origin, now=EARLIER, movie_id=movie,
-        )  # fmt: skip
-        for step in ("completed", "importing", "failed"):
-            state.set_grab_state(conn, gid, step, EARLIER)
-        assert state.hold_failed_grab(conn, gid, EARLIER, error=not_placed_reason(5))
-        path = f"/downloads/.mediaman-incoming/mm-movies/{name}"
-        client.finished.append(_done(path, tracking=name, category="mm-movies", client_id=str(n)))
-        copies.append((gid, folder))
-    return copies
+    return [
+        _kept_copy(
+            conn, lib, client, f"trk-part-{n}", origin=origin, title_id=movie, movie_id=movie,
+            **columns,
+        )
+        for n in range(count)
+    ]  # fmt: skip
+
+
+def _unasked(conn, lib, client):
+    """The one kept copy of an upgrade mediaman sent by itself."""
+    [copy] = _kept_downloads(conn, lib, client, 1, origin="upgrade", priority=-50)
+    return copy
 
 
 def test_the_copy_kept_from_an_upgrade_nobody_asked_for_is_removed(conn, lib, client, make):
-    [(gid, folder)] = _kept_downloads(conn, lib, client, 1, origin="upgrade")
+    gid, folder = _unasked(conn, lib, client)
 
     make().poll()
 
@@ -2350,7 +2362,16 @@ def test_the_copy_kept_from_an_upgrade_nobody_asked_for_is_removed(conn, lib, cl
     assert (grab["state"], grab["our_fault"], grab["state_since"]) == ("failed", 0, EARLIER)
 
 
-def test_of_the_copies_kept_for_a_title_only_the_newest_three_stay(conn, lib, client, make):
+def test_a_copy_a_person_may_have_asked_for_stays(conn, lib, client, make):
+    # As an admin's "Try again" was stored before grabs said who asked.
+    [(gid, folder)] = _kept_downloads(conn, lib, client, 1, origin="upgrade", priority=0)
+
+    make().poll()
+
+    assert folder.exists() and _state(conn, gid) == "held"
+
+
+def test_of_the_copies_kept_for_a_film_only_the_newest_three_stay(conn, lib, client, make):
     copies = _kept_downloads(conn, lib, client, 4)
 
     make().poll()
@@ -2359,8 +2380,32 @@ def test_of_the_copies_kept_for_a_title_only_the_newest_three_stay(conn, lib, cl
     assert [_state(conn, gid) for gid, _ in copies] == ["failed", "held", "held", "held"]
 
 
+def test_the_copies_of_different_episodes_do_not_crowd_each_other_out(conn, lib, client, make):
+    series = store.add_series(conn, tmdb_id=22, title="Example Show", now=NOW)
+    copies = [
+        _kept_copy(
+            conn, lib, client, f"trk-ep-{n}", kind="tv", title_id=series,
+            episode_ids=[store.add_episode(conn, series, 1, n)],
+        )
+        for n in range(1, 6)
+    ]  # fmt: skip
+
+    make().poll()
+
+    assert all(folder.exists() for _, folder in copies)
+
+
+def test_a_card_whose_files_are_gone_is_not_one_of_the_three(conn, lib, client, make):
+    copies = _kept_downloads(conn, lib, client, 4)
+    shutil.rmtree(copies[-1][1])
+
+    make().poll()
+
+    assert [folder.exists() for _, folder in copies[:-1]] == [True, True, True]
+
+
 def test_a_kept_copy_whose_folder_another_download_shares_stays(conn, lib, client, make):
-    [(gid, folder)] = _kept_downloads(conn, lib, client, 1, origin="upgrade")
+    gid, folder = _unasked(conn, lib, client)
     [own] = client.finished
     client.finished.append(replace(own, tracking_id="other", client_id="99"))
 
@@ -2368,3 +2413,53 @@ def test_a_kept_copy_whose_folder_another_download_shares_stays(conn, lib, clien
 
     assert folder.exists()
     assert _state(conn, gid) == "held"
+
+
+def test_a_kept_copy_whose_job_the_client_is_at_again_is_left_alone(conn, lib, client, make):
+    gid, folder = _unasked(conn, lib, client)
+    [own] = client.finished
+    client.queued = [replace(own, status=JobStatus.DOWNLOADING, in_history=False)]
+    client.finished = []
+
+    make().poll()
+
+    assert folder.exists() and client.removed == []
+    assert _state(conn, gid) == "held"
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_stop_around_the_removal_of_a_kept_copy_leaves_no_card_without_its_files(
+    conn, lib, client, make, monkeypatch, when
+):
+    gid, folder = _unasked(conn, lib, client)
+    stopping = make()
+    remove = stopping._remove
+
+    def stop(*args):
+        if when == "after":
+            remove(*args)
+            client.finished = []
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(stopping, "_remove", stop)
+    with pytest.raises(RuntimeError):
+        stopping.poll()
+
+    make().poll()
+
+    assert not folder.exists() and _state(conn, gid) == "failed"
+
+
+def test_a_kept_copy_on_a_disk_that_is_away_is_removed_once_it_is_back(conn, lib, client, make):
+    gid, folder = _unasked(conn, lib, client)
+    incoming, away = lib[0] / ".mediaman-incoming", lib[0] / "away"
+    incoming.rename(away)
+    w = make()
+    w.poll()
+    assert client.removed == [] and _state(conn, gid) == "held"
+
+    away.rename(incoming)
+    w.clock[0] += watcher.TIDY_SECONDS
+    w.poll()
+
+    assert not folder.exists() and _state(conn, gid) == "failed"
