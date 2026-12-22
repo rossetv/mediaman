@@ -665,8 +665,8 @@ class Videos:
         """What a file whose number says too little holds: the grab's one episode, where it is
         of the season the name says and the download has one video to be it."""
         episodes = self._grab.episodes
-        of_season = [e for e in episodes if scene_season(e) == season]
-        if not of_season:
+        held = {e.id for e in episodes}
+        if not any(scene_season(e) == season for e in self._grab.show_episodes if e.id in held):
             return Reason.NOT_IN_GRAB
         videos = [f.size for f in self.files if _named_aside(f) is None]
         largest = max(videos, default=0)
