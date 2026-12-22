@@ -466,14 +466,14 @@ def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):
         (NOW.isoformat(),),
     )
     conn.execute(
-        "INSERT INTO language_copies (username, rating_key, scope, language, service, arr_id,"
-        " release_languages, quality, asked_at, state)"
-        " VALUES ('admin', 'rk-1', 'movie', 'fr', 'radarr', 4, '[]', 'WEBDL-1080p', ?, 'asked')",
-        (NOW.isoformat(),),
+        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
+        " download_id, pressed_at, updated_at) VALUES ('rk-1', 'admin', 'Example Film', 'm',"
+        " 'radarr', 4, 'downloading', 'D1', ?, ?)",
+        (NOW.isoformat(), NOW.isoformat()),
     )
     conn.commit()
     engine = _on(conn, _Client())
-    assert any("still on their way" in p for p in engine.health().problems)
+    assert any("Example Film" in p for p in engine.health().problems)
 
     conn.execute(
         "INSERT INTO engine_meta (key, value) VALUES (?, ?)", (rekey.REKEYED_KEY, NOW.isoformat())
