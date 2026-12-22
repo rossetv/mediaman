@@ -42,9 +42,13 @@ class StoredPlexCredentials:
 
 
 def fetch_poster_ids(conn: sqlite3.Connection, rating_key: str) -> PosterIds | None:
+    """The ids of the item *rating_key*, or, as a show has no row of its own, of one of its
+    seasons, one with a TMDB id before one without."""
     row = conn.execute(
-        "SELECT title, media_type, tmdb_id, tvdb_id FROM media_items WHERE id = ?",
-        (rating_key,),
+        "SELECT title, media_type, tmdb_id, tvdb_id FROM media_items"
+        " WHERE id = ? OR show_rating_key = ?"
+        " ORDER BY id != ?, tmdb_id IS NULL, tvdb_id IS NULL LIMIT 1",
+        (rating_key, rating_key, rating_key),
     ).fetchone()
     if row is None:
         return None

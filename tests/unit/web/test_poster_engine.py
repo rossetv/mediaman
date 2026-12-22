@@ -89,6 +89,23 @@ def test_a_show_with_only_a_tvdb_id_is_found_through_it(conn, http, monkeypatch)
     assert _fetched_url(http) == "https://image.tmdb.org/t/p/w342/salt.jpg"
 
 
+def test_a_show_without_a_row_of_its_own_is_found_through_its_seasons(conn, http, monkeypatch):
+    _tmdb(monkeypatch, _Tmdb({("tv", 601): "/salt.jpg"}))
+    for number, tmdb_id in ((1, None), (2, 601)):
+        insert_media_item(
+            conn, id=f"s{number}", title="Salt Harbour", media_type="season",
+            plex_rating_key=f"s{number}", show_rating_key="70", season_number=number,
+            file_path=f"/p{number}", file_size_bytes=1,
+        )  # fmt: skip
+        conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (tmdb_id, f"s{number}"))
+    conn.commit()
+
+    content, _type, _sized = fetch.fetch_tmdb_poster(conn, "70", _CONFIG, width=300)
+
+    assert content == b"picture"
+    assert _fetched_url(http) == "https://image.tmdb.org/t/p/w342/salt.jpg"
+
+
 @pytest.mark.parametrize(
     ("tmdb", "ids"),
     [
