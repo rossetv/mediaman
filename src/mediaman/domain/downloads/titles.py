@@ -26,7 +26,6 @@ from mediaman.domain.downloads.space import Space
 from mediaman.domain.downloads.strip import HOLD_S, STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
-    CLIENT_NOT_ANSWERING,
     CLIENT_PAUSED,
     NO_ROOM,
     Engine,
@@ -817,9 +816,14 @@ def _outage(response: DownloadsResponse) -> str:
     said = response["outage"]
     if response["unreachable"]:
         return {DOWNLOADS_OFF: "off", STARTING: "starting"}.get(said, "engine")
-    if CLIENT_NOT_ANSWERING in said:
-        return "client"
-    return "paused" if CLIENT_PAUSED in said else ""
+    if CLIENT_PAUSED in said:
+        return "paused"
+    from mediaman.domain.engine import news_server
+
+    if news_server.PROBLEM in said:
+        return "news_server"
+    # Whatever else the queue names leaves nothing downloading: see its ``_CLIENT_DOWN``.
+    return "client" if said else ""
 
 
 def _room_of(
@@ -1089,10 +1093,15 @@ def answer(
     """The body of GET /api/downloads: what *username* may see of the list."""
     found = built(conn, secret_key)
     outage = found.outage if admin or not found.outage else "unavailable"
+    stops: Sequence[str] = found.response.get("stops", ())
+    if not admin:
+        # That something is stopped, never which.
+        stops = ["unavailable"] if stops and not outage else []
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,
         "outage": outage or None,
+        "stops": list(stops),
         "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "items": items(conn, found, username, admin=admin),
     }

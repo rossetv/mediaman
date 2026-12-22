@@ -1321,63 +1321,6 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
     assert len(read) == 1
 
 
-def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(world):
-    indexer = _Indexer(PACK)
-    slots = world.slots(indexer, daily_query_limit=10)
-    for _ in range(8):
-        world.status.record_query(indexer.id)
-    runner = world.runner(slots, _Grabber(), **FAST)
-
-    with pytest.raises(EngineUnavailable):
-        runner.can_redownload(TitleKey("tv", 901), 1)
-    assert indexer.asked == []
-    assert runner.search_releases(TitleKey("tv", 901), 1)
-
-
-@pytest.mark.parametrize(
-    ("origin", "stored", "asked"),
-    # another copy a person asked for is stored as an upgrade
-    [("press", 0, True), ("upgrade", 1, True), ("backlog", 0, False)],
-)
-def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
-    world, origin, stored, asked
-):
-    indexer = _Indexer(PACK)
-    slots = world.slots(indexer, daily_query_limit=10)
-    for _ in range(8):
-        world.status.record_query(indexer.id)
-    state.begin_grab(
-        world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
-        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1], asked=stored,
-    )  # fmt: skip
-    runner = world.runner(slots, _Grabber(), **FAST)
-
-    if asked:
-        assert runner.can_redownload(TitleKey("tv", 901), 1) is True
-    else:
-        with pytest.raises(EngineUnavailable):
-            runner.can_redownload(TitleKey("tv", 901), 1)
-        assert indexer.asked == []
-
-
-def test_a_used_up_daily_limit_is_said_to_the_admin_and_to_whoever_pressed(world):
-    indexer = _Indexer(PACK)
-    slots = world.slots(indexer, daily_query_limit=10)
-    runner = world.runner(slots, _Grabber(), **FAST)
-    assert runner.problems() == []
-    for _ in range(10):
-        world.status.record_query(indexer.id)
-
-    (problem,) = runner.problems()
-    assert "Indexer 0" in problem and "daily limit" in problem and "midnight UTC" in problem
-    job = world.queue("press")
-    assert runner.run_next() == "daily_limit"
-    assert world.job(job)["outcome"] == "daily_limit"
-    with pytest.raises(EngineUnavailable, match="daily limit"):
-        runner.search_releases(TitleKey("tv", 901), 1)
-    assert indexer.asked == []
-
-
 BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
 
 
@@ -1715,6 +1658,60 @@ def test_an_upgrade_waits_for_a_held_pack_that_may_be_the_only_way(
     runner.run_next()
 
     assert sorted(_sent(client)) == sorted(sent)
+
+
+def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    with pytest.raises(EngineUnavailable):
+        runner.can_redownload(TitleKey("tv", 901), 1)
+    assert indexer.asked == []
+    assert runner.search_releases(TitleKey("tv", 901), 1)
+
+
+@pytest.mark.parametrize(
+    ("origin", "stored", "asked"),
+    # another copy a person asked for is stored as an upgrade
+    [("press", 0, True), ("upgrade", 1, True), ("backlog", 0, False)],
+)
+def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
+    world, origin, stored, asked
+):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    state.begin_grab(
+        world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
+        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1], asked=stored,
+    )  # fmt: skip
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    if asked:
+        assert runner.can_redownload(TitleKey("tv", 901), 1) is True
+    else:
+        with pytest.raises(EngineUnavailable):
+            runner.can_redownload(TitleKey("tv", 901), 1)
+        assert indexer.asked == []
+
+
+def test_a_used_up_daily_limit_is_said_to_whoever_pressed(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    runner = world.runner(slots, _Grabber(), **FAST)
+    for _ in range(10):
+        world.status.record_query(indexer.id)
+
+    job = world.queue("press")
+    assert runner.run_next() == "daily_limit"
+    assert world.job(job)["outcome"] == "daily_limit"
+    with pytest.raises(EngineUnavailable, match="daily limit"):
+        runner.search_releases(TitleKey("tv", 901), 1)
+    assert indexer.asked == []
 
 
 @pytest.mark.parametrize(

@@ -54,8 +54,6 @@ from datetime import UTC, datetime, timedelta
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
-    DAILY_LIMIT,
-    INDEXER_DOWN,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
@@ -85,7 +83,6 @@ from mediaman.domain.engine.decide.types import (
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, WaitingFull
-from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
     REFUSED,
     UNSENT,
@@ -1194,21 +1191,6 @@ class SearchRunner:
         """Whether a person deleted the release in the download client: only a press takes it."""
         unit = ctx.unit
         return failures.deleted_by_hand(conn, unit.kind, unit.title_id, candidate.name)
-
-    def problems(self) -> list[str]:
-        """Each indexer not asked for now, after failing or at a daily limit, in plain words
-        for an admin."""
-        now = self._clock()
-        found = []
-        for slot in self._indexers:
-            if used := self._used_up(slot):
-                found.append(DAILY_LIMIT.format(name=slot.name, what=used))
-                continue
-            status = self._status.get(slot.id)
-            if status.disabled_until is not None and status.disabled_until > now:
-                why = plain_failure(status.last_failure_reason or "it failed")
-                found.append(INDEXER_DOWN.format(name=slot.name, why=why))
-        return found
 
     def _used_up(self, slot: IndexerSlot, *, pressed: bool = True) -> str | None:
         return self._status.used_up(

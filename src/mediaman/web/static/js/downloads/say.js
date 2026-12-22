@@ -12,6 +12,8 @@
  *   pill(item, outage, how)   {state, text, pct, live, play}: one button from Get it to Play;
  *                             with how.percent, "34% · 12 min left"
  *   outage(code, admin, asOf) {title, line, retry, link} of the note over the list
+ *   notes(outage, stops, admin, asOf)  those notes: one for each cause that stops all downloading
+ *                             (*stops*, problem codes), else the outage's own
  *   gb(bytes)                 "4.4 GB"
  *   time(minutes)             "<1 min", "12 min", "1 h 5 min", "21 h"
  *
@@ -364,6 +366,50 @@
     return { state: state, text: text, pct: stands ? null : s.pct, live: s.live, play: null };
   };
 
+  var MOVING = 'Nothing is moving';
+  var DOWNLOAD = 'Nothing can download';
+  var FIND = 'Nothing new can be found';
+  // By the problem's code: what of downloading it stops, and why.
+  var STOPS = {
+    not_started: [DOWNLOAD, 'Downloading didn’t start. Restart mediaman.'],
+    no_nzbget: [DOWNLOAD, 'No download program is connected.'],
+    nzbget_off: [MOVING, 'The download program is switched off.'],
+    nzbget_down: [MOVING, 'The download program isn’t answering.'],
+    nzbget_never: [MOVING, 'Nothing has ever answered at the download program’s address.'],
+    nzbget_address: [MOVING, 'mediaman can’t reach the download program at its address.'],
+    nzbget_login: [MOVING, 'The download program refuses the login.'],
+    nzbget_password_unreadable: [MOVING, 'The download program’s password is needed again.'],
+    nzbget_no_history: [DOWNLOAD, 'The download program keeps no history, so nothing can be filed.'],
+    nzbget_paused: [MOVING, 'The download program is paused.'],
+    nzbget_news_server: [MOVING, 'NZBGet gets nothing from its news server.'],
+    no_indexer: [FIND, 'No indexer is added.'],
+    indexers_off: [FIND, 'No indexer is switched on.'],
+    indexer: [FIND, 'No indexer works.'],
+    no_folders: [DOWNLOAD, 'No library folder is chosen.'],
+    category_missing: [DOWNLOAD, 'NZBGet has no category for your libraries.'],
+    folder_unseen: [DOWNLOAD, 'mediaman can’t see NZBGet’s folder.'],
+    not_writable: [DOWNLOAD, 'mediaman can’t write to your library folders.'],
+    folder_missing: [DOWNLOAD, 'A library folder is missing.'],
+    folder_slow: [DOWNLOAD, 'The disks of your libraries are slow to answer.']
+  };
+
+  D.notes = function (outage, stops, admin, asOf) {
+    var cut = outage === 'unreached' || outage === 'signedout';
+    if (cut || !stops || !stops.length) return outage ? [D.outage(outage, admin, asOf)] : [];
+    if (!admin) return [D.outage('unavailable', false, asOf)];
+    var out = [];
+    var said = {};
+    for (var i = 0; i < stops.length; i++) {
+      // Each indexer has its own problem: together they are one cause.
+      var code = /^indexer_/.test(stops[i]) ? 'indexer' : stops[i];
+      var words = STOPS[code] || [DOWNLOAD, 'mediaman says why in Settings.'];
+      if (said[words[1]]) continue;
+      said[words[1]] = true;
+      out.push({ title: words[0], line: words[1], retry: code === 'nzbget_down', link: { href: '/settings#setg-downloading', text: 'Settings' } });
+    }
+    return out;
+  };
+
   D.outage = function (code, admin, asOf) {
     var out = function (title, text, retry, link) { return { title: title, line: text, retry: !!retry, link: link || null }; };
     if (code === 'unreached') {
@@ -381,6 +427,9 @@
       return out('The download program is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }
     if (code === 'client') return out('Nothing is moving', 'The download program isn’t answering.', true);
+    if (code === 'news_server') {
+      return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/settings#setg-downloading', text: 'Settings' });
+    }
     return out('Nothing is moving', 'mediaman’s downloader isn’t answering.', true);
   };
 })();

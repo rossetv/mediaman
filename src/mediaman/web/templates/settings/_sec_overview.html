@@ -27,6 +27,16 @@
   </section>
   {% endif %}
 
+  {# What stands in the way of downloading, leading to its section
+     (settings/downloading/summary.js). #}
+  {% if engine_settings %}
+  <a class="yo-row ov-alert" href="#setg-downloading" data-ov-downloading hidden>
+    <span class="yo-row__ico ov-alert__i" aria-hidden="true"><b>!</b>{{ c.icon("i-download") }}</span>
+    <span class="yo-row__label"><span data-title></span><span class="yo-row__sub" data-sub></span></span>
+    {{ c.icon("i-chevron-right", "yo-row__chev") }}
+  </a>
+  {% endif %}
+
   {# Finish setting up: painted by setup-checklist.js from /api/setup/state; hidden until it has progress to show.
      Each step's row takes its tile from data-setup-tiles, and a done step says what is connected from
      the data-on-* values; Plex's name and the libraries' names come from Plex. #}
@@ -116,6 +126,19 @@
           <span class="conn-dot"></span>
         </a>
       </li>
+      {% if id == 'plex' and engine_settings %}
+      {# Painted by settings/downloading/summary.js, from Downloading's own read. #}
+      {% for down, title in [('nzbget', 'NZBGet'), ('indexers', 'Indexers')] %}
+      <li data-ov-service="{{ down }}">
+        <a class="ov-svc" href="#setg-downloading">
+          {% if down == 'nzbget' %}{{ c.logo_tile(down) }}{% else %}<span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-magnifying-glass") }}</span>{% endif %}
+          <span class="nm">{{ title }}</span>
+          <span class="ov-svc-word" data-ov-word hidden></span>
+          <span class="conn-dot"></span>
+        </a>
+      </li>
+      {% endfor %}
+      {% endif %}
       {% endfor %}
     </ul>
   </div>

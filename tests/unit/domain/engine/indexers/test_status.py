@@ -202,3 +202,67 @@ def test_a_hold_in_place_is_not_shortened_by_a_later_failure(clock: Clock) -> No
     s.record_rate_limited(1, 2 * 3600)
     s.record_failure(1, "again")
     assert s.get(1).disabled_until >= clock() + timedelta(hours=2)
+
+
+def test_a_passed_check_ends_every_failure_and_rest_and_keeps_the_days_counts(
+    svc: IndexerStatusService,
+) -> None:
+    svc.record_query(1)
+    svc.record_failure(1, "timeout")
+    svc.record_failure(1, "timeout")
+
+    svc.answered(1)
+
+    st = svc.get(1)
+    assert (st.escalation_level, st.failure_count, st.initial_failure) == (0, 0, None)
+    assert (st.disabled_until, st.last_failure_reason, st.query_count) == (None, None, 2)
+
+
+def test_a_failed_check_is_kept_as_a_search_keeps_it_with_the_wait_asked_for(
+    svc: IndexerStatusService, clock: Clock
+) -> None:
+    svc.answered(1, "rate limited", 7200)
+
+    st = svc.get(1)
+    assert (st.last_failure_reason, st.query_count) == ("rate limited", 1)
+    assert st.disabled_until >= clock() + timedelta(seconds=7200)
+
+
+def test_a_new_outage_does_not_take_the_start_of_one_long_over(
+    svc: IndexerStatusService, clock: Clock
+) -> None:
+    for _ in range(3):
+        svc.record_failure(1, "timeout")
+    clock.advance(days=1)
+    svc.record_success(1)  # the level steps down and stays above none
+    clock.advance(days=5)
+
+    svc.record_failure(1, "timeout")
+
+    assert svc.get(1).initial_failure == clock()
+
+
+def test_checks_pressed_while_an_indexer_rests_do_not_lengthen_the_rest(
+    svc: IndexerStatusService, clock: Clock
+) -> None:
+    svc.answered(1, "timeout")
+    rest = svc.get(1).disabled_until
+
+    for _ in range(4):
+        clock.advance(seconds=10)
+        svc.answered(1, "timeout")
+
+    assert svc.get(1).disabled_until == rest
+    assert svc.get(1).query_count == 5
+
+
+def test_a_rate_limit_met_while_it_rests_holds_it_as_long_as_the_site_asks(
+    svc: IndexerStatusService, clock: Clock
+) -> None:
+    svc.answered(1, "timeout")
+
+    svc.answered(1, "rate limited", 7200)
+
+    assert svc.get(1).disabled_until == clock() + timedelta(seconds=7200)
+    svc.answered(1, "rate limited", 60)
+    assert svc.get(1).disabled_until == clock() + timedelta(seconds=7200)

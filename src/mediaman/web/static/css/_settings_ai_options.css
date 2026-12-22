@@ -100,7 +100,8 @@
   .setg-pg .aio-step-b { width: 44px; height: 44px; }
   .setg-pg .aio-step-v { font-size: 16px; }
 }
-@media (forced-colors: active) { .setg-pg .aio-seg-thumb { background: Highlight; } .setg-pg .aio-seg-b[aria-checked="true"] { color: HighlightText; } }
+/* Unadjusted, or the plate the browser lays behind forced text covers the thumb and hides the words. */
+@media (forced-colors: active) { .setg-pg .aio-seg-thumb { background: Highlight; } .setg-pg .aio-seg-b[aria-checked="true"] { forced-color-adjust: none; color: HighlightText; } }
 @media (prefers-reduced-motion: reduce) {
   .setg-pg .aio-fold, .setg-pg .aio-step-b, .setg-pg .aio-seg-thumb { transition: none; }
   .setg-pg .aio-step-v.is-tick, .setg-pg .aio-reset { animation: none; }
