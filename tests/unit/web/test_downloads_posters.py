@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import UTC, date, datetime
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
-from tests.helpers.factories import insert_admin_user
+from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
 
 _TMDB = "https://image.tmdb.org/t/p/original"
 _THETVDB = "https://artworks.thetvdb.com/banners/posters/1.jpg"
@@ -82,3 +86,36 @@ def test_the_downloads_api_tells_what_is_ready_of_a_recent_show(app_factory, con
         recent = client.get("/api/downloads").json()["recent"]
 
     assert [item["readiness"] for item in recent] == ["part", "unknown", "ready"]
+
+
+def test_a_show_the_library_holds_under_another_name_has_the_library_s_poster(
+    app_factory, conn, monkeypatch
+):
+    engine = FakeEngine(now=datetime(2026, 12, 1, tzinfo=UTC))
+    engine.know_show(502, "Salt Road", tvdb_id=9502, seasons={0: [date(2026, 1, 1)]})
+    engine.add_title(TitleKey("tv", 502), frozenset({0}))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [engine])
+    insert_settings(conn, plex_libraries='["1"]')
+    insert_media_item(
+        conn,
+        id="s1",
+        title="Season 1",
+        show_title="The Salt Road Chronicles",
+        media_type="tv_season",
+        season_number=1,
+        show_rating_key="77",
+        plex_library_id=1,
+    )
+    conn.execute("UPDATE media_items SET tvdb_id = 9502 WHERE id = 's1'")
+    conn.commit()
+    insert_admin_user(conn, username="person")
+    client = TestClient(app_factory(downloads_router, conn=conn))
+    client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "person"))
+    searched = {**_item(""), "title": "Salt Road", "media_type": "series", "tmdb_id": 502}
+    built = {**deepcopy(_PAYLOAD), "hero": None, "queue": [searched], "upcoming": [], "recent": []}
+
+    with patch("mediaman.web.routes.downloads.build_downloads_response", return_value=built):
+        (row,) = client.get("/api/downloads").json()["queue"]
+
+    assert row["poster_url"].startswith("/api/poster/77?")

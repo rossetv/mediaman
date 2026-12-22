@@ -42,6 +42,7 @@ from mediaman.web.routes.downloads_strip import (
     coming_of,
     current,
     held_poster,
+    held_ref,
     in_library,
     is_tmdb_id,
     kind_of,
@@ -110,14 +111,24 @@ def _in_library(
     return in_library(conn, index, kind_of(item), tmdb_id_of(item), str(item["title"]), done, view)
 
 
-def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
+def _poster(
+    item: dict[str, object], index: catalog.LibraryIndex, view: catalog.DownloadView
+) -> str:
     """Its poster at mediaman's own address, at the size the strip asks for it: TMDB's, the one
     TMDB told of its title before, or the library's; "" when the app knows none."""
     poster = tmdb_image_url(item.get("poster_url") or "", "w342")
     if not poster:
         tmdb_id, kind = tmdb_id_of(item), kind_of(item)
         known = held_poster(kind, tmdb_id) if tmdb_id else ""
-        ref = None if known else library_title(index, kind, tmdb_id, str(item["title"]))
+        title = str(item["title"])
+        # The library may know a show by its TVDB id alone, and under another name.
+        ref = (
+            None
+            if known
+            else held_ref(index, view, kind, tmdb_id, title)
+            if tmdb_id
+            else library_title(index, kind, tmdb_id, title)
+        )
         poster = known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
     return sized_poster(poster, STRIP_DRAWN_WIDTH)
 
@@ -233,7 +244,7 @@ def _page_payload(
     def shown(item: dict[str, object]) -> dict[str, object]:
         title = item.get("label") or item["title"]
         tmdb_id = tmdb_id_of(item)
-        poster = _poster(item, index)
+        poster = _poster(item, index, held)
         page_item = {
             **item,
             "title": title,
