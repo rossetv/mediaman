@@ -380,6 +380,27 @@ def test_an_episode_with_a_file_keeps_every_number_on_any_series(conn, series):
     assert (row["absolute_number"], row["scene_season"], row["scene_episode"]) == (1, 1, None)
 
 
+def test_an_episode_with_a_file_is_given_the_numbers_it_never_had_and_only_once(conn, series):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    first = {"absolute_number": 5, "scene_season": 2, "scene_episode": 3, "scene_absolute": 5}
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, **first)], LATER)
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1, **dict.fromkeys(first, 9))], LATER)
+    row = store.get_episode(conn, ep)
+    assert {k: row[k] for k in first} == first
+
+
+@pytest.mark.parametrize("item", [_ep(100, 1, 1, disputed=True), _ep(100, 2, 5)])
+def test_an_episode_with_a_file_is_given_no_number_while_its_place_is_in_doubt(conn, series, item):
+    store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [item | {"absolute_number": 5, "scene_season": 2}], LATER)
+    row = store.get_episode(conn, ep)
+    assert (row["absolute_number"], row["scene_season"]) == (None, None)
+
+
 # --- paths, fields, missing titles -------------------------------------------
 
 

@@ -697,8 +697,8 @@ def add_alias(
 
 # --- Refresh -------------------------------------------------------------
 
-# What a source says about an episode's place in the numbering; locked for an episode
-# with a file, and for every episode of a frozen series.
+# What a source says about an episode's place in the numbering. Locked for every episode of
+# a frozen series; an episode with a file only takes what it never had.
 _NUMBER_FIELDS = (
     "absolute_number",
     "scene_season",
@@ -870,6 +870,16 @@ def _given(ep: Mapping[str, Any], names: Iterable[str]) -> dict[str, Any]:
     return {f: ep[f] for f in names if ep.get(f) is not None}
 
 
+def _never_given(row: sqlite3.Row, ep: Mapping[str, Any]) -> dict[str, Any]:
+    """The numbers of the source's that a filed episode has none of. The scene ones only where it
+    has none of the three, so that no scene number is made of two answers."""
+    absolute, *scene = _NUMBER_FIELDS
+    names = [absolute] if row[absolute] is None else []
+    if all(row[f] is None for f in scene):
+        names += scene
+    return _given(ep, names)
+
+
 def refresh_episodes(
     conn: sqlite3.Connection,
     series_id: int,
@@ -885,11 +895,13 @@ def refresh_episodes(
     for them. A value the source leaves as None never replaces a stored one.
 
     Numbers (season, episode, absolute, scene) of an episode with a file never change,
-    and a moved one is flagged numbering_review. A frozen series' numbers never change
-    at all; only titles and air dates follow the source, and its refresh never deletes
-    an episode. An item whose ids match no row of a frozen series is added only when it
-    is marked ``frozen_new`` (plan_refresh marks a new episode that follows the stored
-    ones) and no row holds its number; otherwise it only flags the row at its number.
+    and a moved one is flagged numbering_review. An absolute number it never had, and scene
+    numbers where it has none, are filled in once the source gives them at its own place,
+    undisputed. A frozen series' numbers never change at all; only titles and air dates
+    follow the source, and its refresh never deletes an episode. An item whose ids match no
+    row of a frozen series is added only when it is marked ``frozen_new`` (plan_refresh
+    marks a new episode that follows the stored ones) and no row holds its number;
+    otherwise it only flags the row at its number.
     A flag a refresh set is cleared by a later refresh that resolves it, one set
     otherwise is not.
 
@@ -995,6 +1007,8 @@ def refresh_episodes(
                 disputed = bool(row["source_disputed"])
             else:
                 disputed = sets["source_disputed"] = bool(verdict)
+            if not (frozen or row["file_id"] is None or kept or disputed):
+                sets |= _never_given(row, ep)
             if not (disputed or kept) or settled:
                 if row["review_set_by_refresh"]:
                     sets |= {"numbering_review": 0, "review_set_by_refresh": 0}
