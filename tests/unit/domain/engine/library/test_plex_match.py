@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediaman.domain.engine.health_check import engine_problems
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import plex_match, store
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 
 NOW = "2026-03-01T12:00:00+00:00"
@@ -44,7 +43,7 @@ def _scanned(conn, ids, paths, *, key="200", year=2020):
 
 
 def _told(conn, secret_key):
-    return [p for p in engine_problems(conn, secret_key, []) if "Fix Match" in p]
+    return [p for p in plex_match.problems(conn) if "Fix Match" in p]
 
 
 def test_a_show_plex_takes_for_another_is_told_once_until_plex_has_it_right(conn, root, secret_key):

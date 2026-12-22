@@ -110,6 +110,8 @@ class TitleContext:
     #: The file each slot has, scored with ``merged.language_score``; a slot with no file, or
     #: with one that is another show's, is absent.
     standings: Mapping[int, Standing] = field(default_factory=dict)
+    #: Slots whose file counts as none, as it is another title's: the right copy takes its place.
+    mistaken: frozenset[int] = frozenset()
     #: How many downloads that may be another title's wait for a person, by slot.
     in_doubt: Mapping[int, int] = field(default_factory=dict)
     #: The names of the library's other titles that are one of those given.

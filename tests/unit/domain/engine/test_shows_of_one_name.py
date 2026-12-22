@@ -11,13 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import current, failures, state
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show, Told
-from mediaman.domain.engine.health_check import engine_problems
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import Folder, Importer, Result, is_not_placed
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -87,6 +87,8 @@ class World:
         self.conn, self.runners = conn, []
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+        # An upgrade is taken only while an engine says which disks its download goes through.
+        monkeypatch.setattr(current, "engine", lambda: FakeEngine(now=NOW))
         self.root = tmp_path / "tv"
         self.job = self.root / ".mediaman-incoming" / "mm-tv" / "job"
         self.job.mkdir(parents=True)
@@ -1053,13 +1055,13 @@ def test_no_file_goes_by_itself_for_a_show_the_library_lacks(world, release):
     assert world.eps[0] not in world.missing()
 
 
-def test_an_admin_is_told_of_the_files_in_doubt_a_show_at_a_time(world, secret_key):
+def test_an_admin_is_told_of_the_files_in_doubt_a_show_at_a_time(world):
     world.add_newer()
     for n in range(3):
         name = f"Harbour.Lights.S01E0{n + 1}.2024.1080p.WEB-GRP"
         world.file(world.old, [world.eps[n]], name, name=f"{n}.mkv")
     world.look()
-    told = [p for p in engine_problems(world.conn, secret_key, []) if "another show" in p]
+    told = namesakes.problems(world.conn)
     assert len(told) == 1 and "3 files of Harbour Lights" in told[0]
 
 

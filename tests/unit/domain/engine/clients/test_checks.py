@@ -13,14 +13,16 @@ from mediaman.domain.engine.clients.base import (
     DownloadNoMatchError,
 )
 from mediaman.domain.engine.clients.checks import Level, check_nzbget
+from mediaman.domain.engine.clients.nzbget import NzbgetSettings
 
 
 class StubNzbget:
     """Stands in for NzbgetClient: answers from fields, or raises what a field holds."""
 
-    def __init__(self, categories=(), keep_history=7):
+    def __init__(self, categories=(), keep_history=7, renames=False):
         self.cats = list(categories)
         self.keep_history = keep_history
+        self.renames = renames
         self.broken: dict[str, Exception] = {}
         self.removed = []
         self.appended = []
@@ -45,13 +47,9 @@ class StubNzbget:
     def add_nzb(self, *a, **k):
         self.appended.append(a)
 
-    def categories(self):
-        self._maybe_fail("categories")
-        return self.cats
-
-    def keep_history_days(self):
-        self._maybe_fail("keep_history")
-        return self.keep_history
+    def settings(self):
+        self._maybe_fail("settings")
+        return NzbgetSettings(self.keep_history, tuple(self.cats), False, self.renames)
 
 
 @pytest.fixture
@@ -124,7 +122,7 @@ class TestLogin:
         down = DownloadClientError(
             "NZBGet call 'version' failed: no answer from nzb.test/jsonrpc: refused by SSRF guard"
         )
-        c.broken.update(version=down, history=down, remove=down, categories=down, keep_history=down)
+        c.broken.update(version=down, history=down, remove=down, settings=down)
         results = run(c, {"mm-tv": "/library/tv"})
         assert len(results) == 1 and results[0].level is Level.PROBLEM
         assert "reach NZBGet" in results[0].text
@@ -146,9 +144,14 @@ class TestCategoriesAndHistory:
     def test_keep_history_zero_is_a_problem(self):
         assert "KeepHistory" in texts(run(StubNzbget(keep_history=0), {}), Level.PROBLEM)
 
+    def test_an_nzbget_that_renames_what_it_unpacks_works_but_wants_care(self):
+        results = run(StubNzbget(renames=True), {})
+        assert "RenameAfterUnpack" in texts(results, Level.CARE)
+        assert Level.PROBLEM not in levels(results)
+
     def test_an_unreadable_category_list_is_a_problem_and_skips_the_folder_checks(self):
         c = StubNzbget()
-        c.broken["categories"] = DownloadClientError("Access denied")
+        c.broken["settings"] = DownloadClientError("Access denied")
         results = run(c, {"mm-tv": "/library/tv"})
         assert "categories" in texts(results, Level.PROBLEM)
         assert "mm-tv" not in " ".join(r.text for r in results)

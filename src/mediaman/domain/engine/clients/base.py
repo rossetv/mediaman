@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Literal, Protocol
 
 
 class DownloadClientError(Exception):
@@ -17,6 +17,28 @@ class DownloadNoAnswerError(DownloadClientError):
     the queue for the tracking id before trying again. Only a failure known to come before
     anything was sent (a refused or timed-out connect, an egress refusal, a rejected login)
     is a plain DownloadClientError."""
+
+
+class DownloadSlowError(DownloadClientError):
+    """The client was not waited for any longer; it may still do what it was asked."""
+
+
+class DownloadLoginError(DownloadClientError):
+    """The client turned the login away: its name or password, or, with *add_only*, what a
+    login that may only add downloads is allowed to do."""
+
+    def __init__(self, message: str, *, add_only: bool = False) -> None:
+        super().__init__(message)
+        self.add_only = add_only
+
+
+class DownloadAddressError(DownloadClientError):
+    """Nothing was sent: there is no host of that name (*what* is ``name``), or it is one that
+    may not be connected to (``refused``)."""
+
+    def __init__(self, message: str, what: Literal["name", "refused"]) -> None:
+        super().__init__(message)
+        self.what = what
 
 
 class DownloadNoMatchError(DownloadClientError):
@@ -123,6 +145,11 @@ class DownloadClient(Protocol):
     def resume(self, job: DownloadJob) -> None:
         """Let a held job download again. Raises DownloadClientError when the client cannot be
         reached or does not run the call, and for a job already in its history."""
+        ...
+
+    def finish_again(self, job: DownloadJob) -> None:
+        """Unpack and move a job of the history once more, as one that had no room for it.
+        Raises DownloadClientError when the client cannot be reached or does not do it."""
         ...
 
     def version(self) -> str: ...

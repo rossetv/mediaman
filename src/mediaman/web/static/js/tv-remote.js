@@ -3135,7 +3135,8 @@
 
   global.addEventListener('popstate', function (e) {
     // A question open over the remote goes with the step back: no yes can come of it after.
-    if (global.UIFeedback && global.UIFeedback.dismissConfirm) global.UIFeedback.dismissConfirm();
+    // With the remote shut it is the page's own, such as whether to discard what Back would lose.
+    if (isOpen && global.UIFeedback && global.UIFeedback.dismissConfirm) global.UIFeedback.dismissConfirm();
     var was = at;
     var t = mine();
     at = level();

@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.importing.run import KEPT_SQL
+from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
@@ -410,9 +411,32 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
 # --- Landing ---------------------------------------------------------------------
 
 
+def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:
+    """The id and ref of each download on its way that only takes the place of files, another
+    title's among them, and that nobody asked for, the latest first."""
+    return [
+        (row[0], row[1])
+        for row in conn.execute(
+            f"SELECT g.id, g.tracking_id FROM engine_grabs g WHERE {LIVE_SQL}"
+            " AND (g.origin = 'upgrade' OR EXISTS (SELECT 1 FROM engine_grab_items i"
+            "  LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            "  LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id"
+            f"  AND i.active = 1 AND (e.file_id IN ({NOT_THERE_SQL})"
+            f"  OR m.file_id IN ({FILMS_NOT_THERE_SQL}))))"
+            " AND g.asked = 0 AND NOT EXISTS ("
+            "  SELECT 1 FROM engine_grab_items i LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            "  LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id"
+            "  AND i.active = 1 AND COALESCE(e.file_id, m.file_id) IS NULL)"
+            " ORDER BY g.id DESC",
+            _ACTIVE,
+        )
+    ]
+
+
 def landing_by_disk(conn: sqlite3.Connection) -> dict[str, tuple[Landing, ...]]:
     """By root folder, the active downloads that will land there, with their whole size."""
     by_root: dict[str, list[Landing]] = defaultdict(list)
+    unasked = {ref for _, ref in unasked_upgrades(conn)}
     for kind in ("tv", "movie"):
         rows = conn.execute(
             "SELECT g.tracking_id, g.title_id, g.size_bytes, t.tmdb_id, t.title, "
@@ -429,6 +453,7 @@ def landing_by_disk(conn: sqlite3.Connection) -> dict[str, tuple[Landing, ...]]:
                     r["title"],
                     _folder(r["root"], r["rel"]),
                     r["size_bytes"] or 0,
+                    r["tracking_id"] in unasked,
                 )
             )
     return {root: tuple(landings) for root, landings in by_root.items()}

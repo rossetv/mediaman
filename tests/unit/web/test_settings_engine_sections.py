@@ -16,7 +16,9 @@ from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
 _TEMPLATES.env.globals["static_v"] = "v1"
-_ENGINE = ("files", "indexers", "clients")
+_ENGINE = ("downloading", "files")
+# The addresses of the sections the two replaced.
+_OLD = ("indexers", "clients", "engine", "profiles", "media")
 _NOW = "2026-01-01T00:00:00+00:00"
 
 
@@ -44,8 +46,7 @@ def test_with_the_engine_off_settings_has_no_engine_section_link_or_asset(admin,
     html = admin.get("/settings?pane=1").text
 
     assert not set(_ENGINE) & set(_sections(html))
-    assert "engine_" not in html
-    assert "_settings_engine.css" not in html
+    assert "downloading" not in html and "settings/files" not in html
 
 
 @pytest.mark.parametrize("mode", ["shadow", "on"])
@@ -59,21 +60,23 @@ def test_with_the_engine_awake_an_admin_gets_each_engine_section_with_its_link_a
     sections = _sections(html)
     assert set(_ENGINE) <= set(sections)
     # Every other section stays, in its place around them.
-    assert sections[:6] == ["overview", "general", "libraries", "files", "cleanup", "integrations"]
-    assert "profiles" not in sections and "media" not in sections
+    assert sections[:6] == ["overview", "general", "libraries", "cleanup", "downloading", "files"]
+    assert sections[6] == "integrations"
+    assert not set(_OLD) & set(sections)
     for sec in _ENGINE:
         assert f'href="/?you=settings/{sec}"' in html
-    for name in ("indexers", "clients"):
-        assert f"/static/js/settings/engine_{name}.js?v=v1" in html
-    assert "/static/js/settings/files/core.js?v=v1" in html
-    assert 'id="setg-files-bar"' in html
-    assert "/static/css/_settings_engine.css?v=v1" in html
+    for name in _ENGINE:
+        assert f"/static/js/settings/{name}/core.js?v=v1" in html
+        assert f'id="setg-{name}-bar"' in html
+    assert "/static/css/_settings_downloading.css?v=v1" in html
+    assert "/static/js/settings/downloading/summary.js?v=v1" in html
+    assert 'data-ov-service="nzbget"' in html and "data-ov-downloading" in html
     # The bootstrap that starts the modules still runs after every one of them.
     scripts = re.search(r'data-scripts="([^"]+)"', html).group(1).split()
     assert scripts[-1].startswith("/static/js/settings.js")
 
 
-@pytest.mark.parametrize("sec", _ENGINE)
+@pytest.mark.parametrize("sec", [*_ENGINE, *_OLD])
 def test_an_engine_section_s_address_is_there_only_while_the_engine_is_awake(
     admin, monkeypatch, sec
 ):
@@ -84,24 +87,32 @@ def test_an_engine_section_s_address_is_there_only_while_the_engine_is_awake(
     assert admin.get(f"/settings/{sec}").status_code == 200
 
 
-@pytest.mark.parametrize("old", ["profiles", "media"])
-def test_the_address_of_a_page_quality_and_files_replaced_is_still_served(admin, monkeypatch, old):
+def test_each_view_without_a_number_has_a_path_and_no_other_address_does(admin, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
 
-    assert admin.get(f"/settings/{old}").status_code == 200
-
-
-def test_quality_and_files_has_a_path_for_each_view_without_an_id_and_no_other_section_one(
-    admin, monkeypatch
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-
-    for sub in ("new", "doubts", "turned", "paths"):
-        assert admin.get(f"/settings/files/{sub}").status_code == 200
-    for path in ("files/nothing", "files/library-2", "indexers/new"):
-        assert admin.get(f"/settings/{path}").status_code == 404
+    for path in (
+        "files/new",
+        "files/doubts",
+        "files/turned",
+        "files/paths",
+        "downloading/nzbget",
+        "downloading/indexer-new",
+        "downloading/library-movie",
+        "downloading/library-tv",
+        "downloading/library-anime",
+    ):
+        assert admin.get(f"/settings/{path}").status_code == 200, path
+    for path in (
+        "files/nothing",
+        "files/library-2",
+        "downloading/indexer-2",
+        "downloading/new",
+        "indexers/new",
+    ):
+        assert admin.get(f"/settings/{path}").status_code == 404, path
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     assert admin.get("/settings/files/doubts").status_code == 404
+    assert admin.get("/settings/downloading/nzbget").status_code == 404
 
 
 def test_the_entry_says_how_many_episodes_wait_to_be_checked(admin, conn, monkeypatch):
@@ -154,5 +165,5 @@ def test_a_viewer_is_kept_from_an_engine_section_with_the_engine_on(
     client = viewer_client(app, conn)
     client.follow_redirects = False
 
-    for path in ("/settings/indexers", "/settings?pane=1"):
+    for path in ("/settings/downloading", "/settings/indexers", "/settings?pane=1"):
         assert client.get(path).status_code == 303

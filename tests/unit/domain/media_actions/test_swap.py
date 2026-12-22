@@ -17,6 +17,7 @@ from plexapi.exceptions import NotFound
 from mediaman.domain.auth.password_hash import create_user, delete_user
 from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.engine import current, news_server
+from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
     DailyLimitUsed,
     EngineError,
@@ -29,10 +30,15 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.decide.types import Verdict
+from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.select import SHORTER_THAN_LIBRARY
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
+from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
+from mediaman.domain.eviction.removed import removals
 from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
 from mediaman.web.history_text import shown_detail
@@ -502,6 +508,90 @@ def test_an_engine_retry_the_swap_would_not_take_is_stopped_and_the_swap_picks_i
     assert [e.release_name for e in fake.events(kinds=(EventKind.CANCELLED,))] == [then.name]
 
 
+# ── Copies that could not be used ──
+
+
+def _unused_copies(conn, fake, count, **last) -> None:
+    """*count* copies of the film asked for after the press that were only parts of it."""
+    film = fake.ids_of(FILM).title
+    later = (NOW + timedelta(hours=1)).isoformat()
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Film", now=later)
+    conn.execute("UPDATE engine_movies SET id = ? WHERE id = ?", (film, movie))
+    conn.commit()
+    for n in range(count):
+        grab = engine_state.begin_grab(
+            conn, tracking_id=f"part-{n}", kind="movie", title_id=film, release_title=f"Film.{n}",
+            origin="upgrade", now=later, movie_id=film, asked=1,
+        )  # fmt: skip
+        engine_state.set_grab_state(conn, grab, "failed", later, error=NOTHING_TO_IMPORT)
+
+
+@pytest.mark.parametrize(("unused", "fetched"), [(2, 1), (3, 0)])
+def test_the_daily_look_fetches_no_more_once_three_copies_since_the_press_could_not_be_used(
+    monkeypatch, conn, plex, unused, fetched
+):
+    fake = _waiting(monkeypatch, conn, plex)
+    _unused_copies(conn, fake, unused)
+
+    after = run(conn, follow=False)
+
+    assert len(coming(fake)) == fetched
+    told = swap.state(after)
+    if fetched:
+        assert told["step"] == "downloading"
+        return
+    assert told["step"] is None and told["gave_up"] and "every day" not in told["reason"]
+    # A press starts the count afresh.
+    monkeypatch.setattr(swap, "now_utc", lambda: NOW + timedelta(days=1))
+    press(conn, arr_id=fake.ids_of(FILM).title, dolby_vision=True)
+    assert run(conn, follow=False).step == "downloading"
+
+
+def test_the_copy_the_engine_fetches_after_the_third_unusable_one_is_stopped(
+    monkeypatch, conn, plex
+):
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake, _Seen(fake, retrying=True))
+    then = release(FILM, "Film.2020.2160p.WEB-NEXT")
+    fake.offer(then)
+
+    def third_fails(seconds):
+        _unused_copies(conn, fake, 3)
+        _failed_then(fake, then)(seconds)
+
+    sleeps = iter([third_fails, finish(fake)])
+    monkeypatch.setattr(swap, "_sleep", lambda s: next(sleeps)(s))
+
+    after = run(conn)
+
+    assert coming(fake) == []
+    assert swap.state(after)["gave_up"]
+
+
+def test_a_copy_refused_for_being_shorter_than_the_library_file_is_said_to_be(
+    monkeypatch, conn, plex
+):
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+    why = f"it runs 22 minutes, {SHORTER_THAN_LIBRARY} (40 minutes)"
+
+    def refused(seconds):
+        ref = fake.queue()[0].ref
+        _unused_copies(conn, fake, 1)
+        conn.execute(
+            "UPDATE engine_grabs SET tracking_id = ?, state = 'held', last_error = ?",
+            (ref, not_placed_reason(1024, why)),
+        )
+        conn.commit()
+        fake.fail(ref, "broken")
+
+    monkeypatch.setattr(swap, "_sleep", refused)
+
+    after = run(conn)
+
+    assert after.step == "retry" and why in after.reason
+
+
 # ── What the engine does not keep is left alone ──
 
 
@@ -957,6 +1047,8 @@ def test_the_daily_look_removes_a_spare_link_to_the_library_file_and_keeps_unkno
     assert sorted(os.listdir(safe)) == ["held", "unknown"]
     assert old.read_bytes() == b"old picture"
     assert "not known" in caplog.text
+    # The library keeps the file, so nothing is on its way back.
+    assert removals(conn) == []
 
 
 def test_the_daily_look_leaves_a_spare_link_alone_while_the_swap_of_its_file_runs(
@@ -1050,6 +1142,18 @@ def test_a_spare_link_is_removed_not_put_back_where_the_old_file_is_not_to_come_
 
     assert not old.exists()
     assert os.listdir(safe) == []
+
+
+def test_the_last_link_of_a_swapped_file_is_noted_before_it_goes(conn, old, monkeypatch):
+    press(conn)
+    safe = _spare_of_gone_file(conn, old, monkeypatch)
+    _replaced(conn)
+
+    swap.look_again(conn, "secret")
+
+    # So that the room it gives back is not made a second time by eviction.
+    [noted] = removals(conn)
+    assert (os.path.dirname(noted.path), noted.bytes) == (str(safe), len(b"old picture"))
 
 
 def test_a_spare_link_no_swap_is_known_to_have_made_is_not_put_back(conn, old, monkeypatch, caplog):

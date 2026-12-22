@@ -22,6 +22,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
+from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
 from mediaman.shared.time import parse_iso_utc
 
@@ -297,6 +298,28 @@ def asked_items(
     return asked_of(conn, row[0]) if row is not None and row[1] else frozenset()
 
 
+def parts_since(
+    conn: sqlite3.Connection, kind: str, title_id: int, items: Collection[int], since: str
+) -> int:
+    """How many copies a person asked for in place of the files of *items* (the movie or episodes
+    of the title), sent since *since*, were only parts of it, or could not be placed."""
+    # Imported here: these write through this module.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    marks = ", ".join("?" * len(items))
+    row = conn.execute(
+        "SELECT COUNT(DISTINCT g.id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 1"
+        " AND julianday(g.created_at) >= julianday(?)"
+        f" AND ({KEPT_SQL} OR {LET_GO_SQL} OR g.state = 'failed' AND g.last_error = ?)"
+        f" AND COALESCE(i.episode_id, i.movie_id) IN ({marks})",
+        (kind, title_id, since, NOTHING_TO_IMPORT, *items),
+    ).fetchone()
+    return int(row[0])
+
+
 def another_copy_of(
     conn: sqlite3.Connection, kind: str, title_id: int, chosen: Iterable[int]
 ) -> frozenset[int]:
@@ -369,6 +392,8 @@ def set_grab_state(
         )
         if new_state in _FINISHED:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        if new_state == "cancelled":
+            _await_its_files(conn, grab_id)
         if new_state == "imported":
             for kind, title_id, season in grab_units(conn, grab_id):
                 conn.execute(RESET_ATTEMPTS_SQL, (kind, title_id, season, now))
@@ -449,10 +474,18 @@ def kept_in_doubt(
 
 
 def in_doubt_by_slot(conn: sqlite3.Connection, kind: str, title_id: int) -> Counter[int]:
-    """How many downloads of each episode of the title, or of the movie, are kept in doubt."""
-    return Counter(
-        slot for row in kept_in_doubt(conn, kind, title_id) for slot in grab_slots(conn, row["id"])
+    """How many downloads of each episode of the title, or of the movie, are kept in doubt, or
+    were until they were removed for being nobody's to look at, since one was last imported."""
+    rows = conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ? AND g.in_doubt = 1 AND (g.state = 'held'"
+        "  OR g.state = 'failed' AND NOT EXISTS (SELECT 1 FROM engine_grab_items j"
+        "   JOIN engine_grabs n ON n.id = j.grab_id WHERE n.id > g.id AND n.state = 'imported'"
+        "   AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id)))",
+        (kind, title_id),
     )
+    return Counter(slot for (slot,) in rows)
 
 
 def grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
@@ -474,6 +507,21 @@ def drop_in_doubt(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
     """Let go a download kept in doubt that nobody needs any more; the watcher removes its folder."""
     with contextlib.suppress(ValueError):  # a person let it go meanwhile
         set_grab_state(conn, grab_id, "cancelled", now, error="no longer needed")
+
+
+def release_kept(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
+    """A grab held for its video, once that is removed: failed for its release again, from when
+    it was held, so that it still counts as a copy that could not be used."""
+    # Imported here: these write through this module.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs AS g SET state = 'failed', our_fault = 0, last_error = ?,"
+            f" updated_at = ? WHERE g.id = ? AND {KEPT_SQL}",
+            (NOTHING_TO_IMPORT, now, grab_id),
+        )
 
 
 def replaced_by(conn: sqlite3.Connection, grab_id: int) -> str | None:
@@ -579,6 +627,14 @@ def fail_release(
         ]
 
 
+def _await_its_files(conn: sqlite3.Connection, grab_id: int) -> None:
+    """What a cancelled grab has on the disks is waited for from that moment, so that no restart
+    comes between."""
+    ref = _one(conn, "SELECT tracking_id FROM engine_grabs WHERE id = ?", grab_id)
+    if ref is not None:
+        await_stopped(conn, ref[0])
+
+
 def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
     """Cancel a grab not yet downloaded (``sending``, ``queued`` or ``downloading``) and free its
     items, with no blocklist entry and no failure counted; False, with nothing written, from
@@ -592,6 +648,7 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
         if moved:
             conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
             _grab_event(conn, "cancelled", grab_id, now)
+            _await_its_files(conn, grab_id)
     return bool(moved)
 
 

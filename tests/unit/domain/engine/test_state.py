@@ -327,6 +327,7 @@ _WRITES = {
     "hold_failed_grab": lambda c: state.hold_failed_grab(c, 1, NOW, error="x"),
     "drop_in_doubt": lambda c: state.drop_in_doubt(c, 1, NOW),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
+    "release_kept": lambda c: state.release_kept(c, 1, NOW),
     "mark_retrying": lambda c: state.mark_retrying(c, 1),
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
@@ -344,7 +345,7 @@ _WRITES = {
 
 def test_every_write_of_the_state_store_is_guarded():
     readers = {"get_grab", "grab_units", "is_blocklisted", "blocklist_of", "own_transaction"}
-    readers |= {"replacements_asked_again", "asked_items", "asked_of"}
+    readers |= {"replacements_asked_again", "asked_items", "asked_of", "parts_since"}
     readers |= {
         "kept_in_doubt",
         "in_doubt_by_slot",
@@ -480,6 +481,28 @@ def test_a_failed_send_and_a_cancelled_grab_write_their_events(conn, eps):
     assert state.cancel_grab(conn, other, LATER, error="gone")
     assert not state.cancel_grab(conn, other, LATER, error="gone")
     assert _events(conn) == [("failed", "t1", "client down"), ("cancelled", "t2", "gone")]
+
+
+@pytest.mark.parametrize(
+    "cancel",
+    [
+        lambda c, gid: state.cancel_grab(c, gid, LATER, error="gone"),
+        lambda c, gid: state.set_grab_state(c, gid, "cancelled", LATER),
+    ],
+    ids=["before it is downloaded", "from any state"],
+)
+def test_a_cancel_and_the_note_of_what_it_leaves_stand_or_fall_together(
+    conn, eps, monkeypatch, cancel
+):
+    gid = _grab(conn, "t1", episodes=eps)
+
+    def fails(_conn, _ref):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(state, "await_stopped", fails)
+    with pytest.raises(sqlite3.OperationalError):
+        cancel(conn, gid)
+    assert state.get_grab(conn, gid)["state"] == "sending" and _events(conn) == []
 
 
 def test_a_change_and_its_event_stand_or_fall_together(conn, eps):

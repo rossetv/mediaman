@@ -674,8 +674,8 @@
     if (before.settingsBefore) before = before.settingsBefore;
     var unsaved = function () {
       var other = before();
-      var files = MM.settings.files;
-      return isDirty() || !!(files && files.isDirty()) || other;
+      var own = [MM.settings.files, MM.settings.downloading];
+      return isDirty() || own.some(function (s) { return !!s && s.isDirty(); }) || other;
     };
     unsaved.settingsBefore = before;
     MM.api.hasUnsavedChanges = unsaved;

@@ -54,8 +54,6 @@ from datetime import UTC, datetime, timedelta
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
-    DAILY_LIMIT,
-    INDEXER_DOWN,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
@@ -85,7 +83,6 @@ from mediaman.domain.engine.decide.types import (
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, WaitingFull
-from mediaman.domain.engine.indexers.newznab import plain_failure
 from mediaman.domain.engine.indexers.search import (
     REFUSED,
     UNSENT,
@@ -100,7 +97,7 @@ from mediaman.domain.engine.indexers.search import (
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
-from mediaman.domain.engine.search import turned_down
+from mediaman.domain.engine.search import turned_down, wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -499,7 +496,16 @@ class SearchRunner:
             ctx,
             now=now,
         )
-        self._record(conn, job["id"], verdicts, ranked, now)
+        # What only want of room kept out is kept for longer: room is made for it.
+        short = [] if ranked else _short_of_room(verdicts, ctx, aired, now)
+        self._record(
+            conn,
+            job["id"],
+            verdicts,
+            ranked or short,
+            now,
+            wishes.KEPT if short else CANDIDATES_KEPT,
+        )
         turned_down.note(conn, verdicts, ctx, now)
         if not verdicts:
             return "none_found"
@@ -574,6 +580,15 @@ class SearchRunner:
                     waiting.append(pick)
                     continue
                 person = asked or ctx.unit in self._pressed  # pressed while this search ran
+                if (
+                    person
+                    and missing
+                    and not only_way
+                    and any(s in ctx.standings and s not in chosen for s in slots)
+                ):
+                    # Nobody asked for the files beside what is missing: only for want of better.
+                    held.append(pick)
+                    continue
                 theirs = person and (missing or not chosen.isdisjoint(slots))
                 try:
                     self._grabber.grab(
@@ -1181,21 +1196,6 @@ class SearchRunner:
         unit = ctx.unit
         return failures.deleted_by_hand(conn, unit.kind, unit.title_id, candidate.name)
 
-    def problems(self) -> list[str]:
-        """Each indexer not asked for now, after failing or at a daily limit, in plain words
-        for an admin."""
-        now = self._clock()
-        found = []
-        for slot in self._indexers:
-            if used := self._used_up(slot):
-                found.append(DAILY_LIMIT.format(name=slot.name, what=used))
-                continue
-            status = self._status.get(slot.id)
-            if status.disabled_until is not None and status.disabled_until > now:
-                why = plain_failure(status.last_failure_reason or "it failed")
-                found.append(INDEXER_DOWN.format(name=slot.name, why=why))
-        return found
-
     def _used_up(self, slot: IndexerSlot, *, pressed: bool = True) -> str | None:
         return self._status.used_up(
             slot.id, query_limit=_queries(slot, pressed=pressed), grab_limit=slot.daily_grab_limit
@@ -1359,8 +1359,10 @@ class SearchRunner:
         verdicts: list[Verdict],
         ranked: list[Candidate],
         now: datetime,
+        kept: timedelta,
     ) -> None:
-        """Keep every release the search saw, with its place among those it would take."""
+        """Keep every release the search saw for *kept*, with its place among those it would
+        take."""
         places = {_key(x): i for i, c in enumerate(ranked) for x in (c, *c.fallbacks)}
         state.purge_expired_candidates(conn, now.isoformat())
         state.record_candidates(
@@ -1386,7 +1388,7 @@ class SearchRunner:
                 }
                 for v in verdicts
             ],
-            (now + CANDIDATES_KEPT).isoformat(),
+            (now + kept).isoformat(),
         )
 
 
@@ -1462,6 +1464,27 @@ def _only_unnamed_packs(
         elif not failures.enough_kept(conn, candidate):
             return False
     return untold
+
+
+def _short_of_room(
+    verdicts: Iterable[Verdict], ctx: TitleContext, aired: frozenset[int], now: datetime
+) -> list[Candidate]:
+    """What the search would take of what is out and missing, were there room: what takes the place of a
+    file only where nothing else brings it."""
+    found = [
+        v.candidate
+        for v in verdicts
+        if v.rejections
+        and all(r.reason is Reason.NO_SPACE for r in v.rejections)
+        and any(
+            s not in ctx.standings
+            and s not in ctx.mistaken
+            and (ctx.unit.kind == "movie" or s in aired)
+            for s in _slots(v.candidate, ctx)
+        )
+    ]
+    fills = [c for c in found if ctx.standings.keys().isdisjoint(_slots(c, ctx))]
+    return best_set(rank(fills or found, ctx, now=now), ctx)
 
 
 def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:

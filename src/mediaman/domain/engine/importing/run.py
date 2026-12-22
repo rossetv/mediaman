@@ -75,6 +75,7 @@ from mediaman.domain.engine.decide.whose import (
     whose_film,
 )
 from mediaman.domain.engine.failures import (
+    CUT_SHORT,
     NO_VIDEO,
     NOT_A_VIDEO,
     NOTHING_TO_IMPORT,
@@ -85,6 +86,7 @@ from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
     SampleResult,
+    is_cut_short,
     read_runtime,
 )
 from mediaman.domain.engine.importing.select import (
@@ -121,6 +123,7 @@ from mediaman.domain.engine.importing.transfer import (
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.domain.library.scanner.removal import listed_for_another
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
@@ -724,6 +727,10 @@ class Importer:
         marks = ", ".join("?" for _ in _OPEN)
         return f"(step IN ({marks}) OR updated_at >= ?)", (*_OPEN, since.isoformat())
 
+    def note_removal(self, path: str, size: int) -> None:
+        """Note a file about to go from the library, on the calling thread's connection."""
+        note_removal(self._connect(), path, size)
+
     def sweep_copies(self, older_than: float | None = None) -> None:
         """Remove the copy temp files a crash left, those *older_than* so many seconds or, before
         any copy can run, all of them: until then they take the room their copy needs again."""
@@ -740,7 +747,7 @@ class Importer:
         )
         for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
             try:
-                cleanup.sweep_temp(folder, now, older_than)
+                cleanup.sweep_temp(folder, now, older_than, self.note_removal)
             except FileNotFoundError:
                 continue
             except OSError as exc:
@@ -967,7 +974,9 @@ class Importer:
             if Reason.WHOSE in first:
                 raise _NothingToImport(f"{state.MAYBE_OTHER_SHOW}{first[Reason.WHOSE]}", flagged)
             if _worthless(flagged):
-                bad = Reason.NOT_A_VIDEO in reasons
+                bad = [f.file.path for f in flagged if f.reason is Reason.NOT_A_VIDEO]
+                if any(map(is_cut_short, bad)):
+                    raise _NothingToImport(CUT_SHORT, flagged)
                 raise _NothingToImport(NOT_A_VIDEO if bad else NO_VIDEO, flagged)
             raise _NothingToImport(NOTHING_TO_IMPORT, flagged)
         title = _title(conn, grab)
@@ -1461,6 +1470,7 @@ class Importer:
                 [{"path": path, "size": row["size_bytes"]}],
                 allowed_roots=read_delete_allowed_roots_setting(conn),
                 protected_paths=protected,
+                note=functools.partial(note_removal, conn),
             )
         except DeletionRefused as exc:
             logger.warning("old file %s kept: %s", path, exc)
@@ -1549,6 +1559,9 @@ class Importer:
                     os.rename(target, src)
                 elif same_content(src, target):
                     # A copy or a link of a download that is still there.
+                    found = os.lstat(target)
+                    if found.st_nlink == 1:
+                        note_removal(conn, target, found.st_size)
                     os.unlink(target)
         except OSError as exc:
             logger.warning("could not put back %s: %s", target, exc)
@@ -1602,6 +1615,7 @@ class Importer:
                 [{"path": path, "size": 0}],
                 allowed_roots=read_delete_allowed_roots_setting(conn),
                 protected_paths=_current_paths(conn, grab, path),
+                note=functools.partial(note_removal, conn),
             )
         except DeletionRefused as exc:
             logger.warning("old file %s of an evicted title kept for now: %s", path, exc)
@@ -1622,6 +1636,7 @@ class Importer:
                 [{"path": aside, "size": 0}],
                 allowed_roots=read_delete_allowed_roots_setting(conn),
                 protected_paths=_current_paths(conn, grab),
+                note=functools.partial(note_removal, conn),
             )
         except DeletionRefused as exc:
             logger.warning("old file %s of an evicted title kept: %s", aside, exc)

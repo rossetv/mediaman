@@ -2313,6 +2313,7 @@
     if (data.step === null || data.step === undefined) {
       // One asked for before, as with a download a person stopped, is tried again.
       c.tried = Boolean(data.tried);
+      c.gaveUp = data.gave_up ? data.reason : '';
       // Nothing under way, though a press went unanswered: it never arrived.
       if (c.lost) { c.lost = false; c.asked = false; c.data = null; c.error = COPY_FAILED; }
       // Nothing under way after all: the offer is the way on, not a step left standing.
@@ -2405,7 +2406,7 @@
       return page(middle(end[0], told ? told + kept : line + (end[2] ? '<div class="cn">' + end[2] + '</div>' : ''), [['Back', 's']]));
     }
     if (!c.answered && !c.asked) return page(middle('One moment', 'Checking this title.', [['Back', 's']], SPIN));
-    var why = c.old ? COPY_NOT_EITHER : play.error === 'tv' ? COPY_NOT_PLAYED : play.error === 'unplayable_dolby_vision_5' ? 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.' : 'Plex can’t play this file.';
+    var why = c.gaveUp ? esc(c.gaveUp) : c.old ? COPY_NOT_EITHER : play.error === 'tv' ? COPY_NOT_PLAYED : play.error === 'unplayable_dolby_vision_5' ? 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.' : 'Plex can’t play this file.';
     return page(middle('This file can&rsquo;t play here', why + '<div class="cn">' + (play.error === 'unplayable_dolby_vision_5' ? COPY_OFFER_DOLBY : COPY_OFFER) + (c.error ? '<br>' + c.error : '') + '</div>',
       [[c.tried ? 'Try again' : 'Get another copy', 'g'], ['Back', 's']]));
   }

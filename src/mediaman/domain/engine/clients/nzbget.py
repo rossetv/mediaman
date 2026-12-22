@@ -17,18 +17,22 @@ import base64
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Literal, NamedTuple
 
 import requests
 from urllib3.exceptions import NewConnectionError
 
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 
+from ..indexers.newznab import why_no_answer
 from .base import (
     ClientCategory,
+    DownloadAddressError,
     DownloadClientError,
     DownloadJob,
+    DownloadLoginError,
     DownloadNoAnswerError,
     DownloadNoMatchError,
     DownloadRefusedError,
@@ -103,6 +107,33 @@ _NOT_RENAMED = re.compile(
 )
 #: How many entries of a job's log are read.
 _JOB_LOG_ENTRIES = 2000
+
+
+_CATEGORY_LINE = re.compile(r"Category(\d+)\.")
+#: Has NZBGet, from 24.6 on, give what it unpacks the name of the download where its own is
+#: scrambled: each video of a pack the same name, one written over the other.
+RENAME_OPTION = "RenameAfterUnpack"
+#: What NZBGet reads as no; anything else is a yes to it.
+_NO = frozenset({"no", "false", "0", "off", "disable", "disabled"})
+#: The calls whose reply is NZBGet's settings, passwords and all.
+_SETTINGS_CALLS = ("config", "loadconfig")
+
+
+class NzbgetSettings(NamedTuple):
+    """What is read of NZBGet's settings; the rest, its passwords with it, is let go."""
+
+    history_days: int
+    categories: tuple[ClientCategory, ...]
+    #: The login is one NZBGet hides its passwords from, which may not change its settings.
+    restricted: bool
+    #: It renames what it unpacks (``RENAME_OPTION``).
+    renames: bool = False
+
+
+def renames(config: Mapping[str, str]) -> bool:
+    """Whether NZBGet's settings *config* have it rename what it unpacks. One that does not
+    know the option does not."""
+    return config.get(RENAME_OPTION, "no").lower() not in _NO
 
 
 @dataclass(frozen=True)
@@ -181,7 +212,7 @@ class NzbgetClient:
         self._http = SafeHTTPClient(config.url.rstrip("/"))
         self._auth = (config.username, config.password)
 
-    def _call(
+    def call(
         self,
         method: str,
         params: list[object] | None = None,
@@ -210,10 +241,20 @@ class NzbgetClient:
                     max_bytes=max_bytes,
                 )
         except SafeHTTPError as exc:
+            # An error's text quotes the reply, which for the settings could hold passwords.
+            said = exc.status_words if method in _SETTINGS_CALLS else exc
+            failed = f"NZBGet call '{method}' failed: {said}"
+            if exc.status_code in (401, 403):
+                raise DownloadLoginError(failed) from exc
+            if exc.status_code == 0 and exc.body_snippet == "refused by SSRF guard":
+                what: Literal["name", "refused"] = (
+                    "name" if why_no_answer(exc) == "name not found" else "refused"
+                )
+                raise DownloadAddressError(failed, what) from exc
             if _nothing_sent(exc):
-                raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
+                raise DownloadClientError(failed) from exc
             raise DownloadNoAnswerError(
-                f"NZBGet call '{method}' may not have completed: {exc}"
+                f"NZBGet call '{method}' may not have completed: {said}"
             ) from exc
         # The request has gone out: a reply we cannot read says nothing of what NZBGet did.
         try:
@@ -230,10 +271,13 @@ class NzbgetClient:
                 f"NZBGet reply for '{method}' is not a JSON object, so the call may have completed"
             )
         if data.get("error"):
-            raise DownloadClientError(f"NZBGet error for '{method}': {data['error']}")
+            said = f"NZBGet error for '{method}': {data['error']}"
+            if "Access denied" in str(data["error"]):
+                raise DownloadLoginError(said, add_only=True)
+            raise DownloadClientError(said)
         return data.get("result")
 
-    def _call_list(
+    def call_list(
         self,
         method: str,
         params: list[object] | None = None,
@@ -241,7 +285,7 @@ class NzbgetClient:
         max_bytes: int = _MAX_BYTES,
         object_hook: Callable[[dict[str, object]], object] | None = None,
     ) -> list[dict[str, object]]:
-        result = self._call(method, params, max_bytes=max_bytes, object_hook=object_hook)
+        result = self.call(method, params, max_bytes=max_bytes, object_hook=object_hook)
         if not isinstance(result, list) or not all(isinstance(r, dict) for r in result):
             raise DownloadClientError(f"NZBGet reply for '{method}' is not a list of objects")
         return result
@@ -277,16 +321,16 @@ class NzbgetClient:
                 b"}",
             )
         )
-        result = self._call("append", body=body)
+        result = self.call("append", body=body)
         if not isinstance(result, int) or isinstance(result, bool) or result <= 0:
             raise DownloadRefusedError("NZBGet refused the NZB")
         return str(result)
 
     def queue(self) -> list[DownloadJob]:
-        status = self._call("status")
+        status = self.call("status")
         globally_paused = isinstance(status, dict) and bool(status.get("DownloadPaused"))
         jobs = []
-        for g in self._call_list("listgroups"):
+        for g in self.call_list("listgroups"):
             total = _int64(g.get("FileSizeHi"), g.get("FileSizeLo"))
             remaining = _int64(g.get("RemainingSizeHi"), g.get("RemainingSizeLo"))
             paused = _int64(g.get("PausedSizeHi"), g.get("PausedSizeLo"))
@@ -316,7 +360,7 @@ class NzbgetClient:
 
     def history(self) -> list[DownloadJob]:
         jobs = []
-        for h in self._call_list(
+        for h in self.call_list(
             "history", max_bytes=_MAX_HISTORY_BYTES, object_hook=_slim_history_entry
         ):
             delete_status = str(h.get("DeleteStatus") or "")
@@ -393,47 +437,86 @@ class NzbgetClient:
         job's folder only when the job was deleted or its par-check or unpack failed (the
         job's ``removal_deletes_files``); a finished job's files are the caller's to remove."""
         command = "HistoryFinalDelete" if job.in_history else "GroupFinalDelete"
-        if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
+        if self.call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")
 
     def resume(self, job: DownloadJob) -> None:
         self._edit_group(job, "GroupResume")
 
+    def finish_again(self, job: DownloadJob) -> None:
+        if self.call("editqueue", ["HistoryProcess", 0, "", [int(job.client_id)]]) is not True:
+            raise DownloadNoMatchError("NZBGet did not run HistoryProcess")
+
     def _edit_group(self, job: DownloadJob, command: str) -> None:
         if job.in_history:
             raise DownloadClientError(f"NZBGet cannot {command} a job already in its history")
-        if self._call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
+        if self.call("editqueue", [command, 0, "", [int(job.client_id)]]) is not True:
             raise DownloadNoMatchError(f"NZBGet did not run {command}")
 
     def version(self) -> str:
-        result = self._call("version")
+        result = self.call("version")
         if not isinstance(result, str):
             raise DownloadClientError("NZBGet reply for 'version' is not a string")
         return result
 
-    def downloads_paused(self) -> bool:
-        status = self._call("status")
+    def status(self) -> dict[str, object]:
+        status = self.call("status")
         if not isinstance(status, dict):
             raise DownloadClientError("NZBGet reply for 'status' is not an object")
-        return bool(status.get("DownloadPaused"))
+        return status
+
+    def reply(self, method: str) -> bytes:
+        """The reply to *method* byte for byte, for what decoding it would hide."""
+        try:
+            return self._http.post(
+                "/jsonrpc", json={"method": method, "params": []}, auth=self._auth
+            ).content
+        except SafeHTTPError as exc:
+            raise DownloadClientError(f"NZBGet call '{method}' failed") from exc
+
+    def pauses(self) -> tuple[bool, bool]:
+        """Whether all downloading is paused, and whether post-processing is."""
+        status = self.status()
+        return bool(status.get("DownloadPaused")), bool(status.get("PostPaused"))
+
+    def downloads_paused(self) -> bool:
+        return self.pauses()[0]
+
+    def resume_all(self) -> None:
+        """End the pause of all downloading, and any time it was to end by itself."""
+        self.call("resumedownload")
 
     def _config(self) -> dict[str, str]:
         return {
             str(item["Name"]): str(item.get("Value", ""))
-            for item in self._call_list("config")
+            for item in self.call_list("config")
             if "Name" in item
         }
+
+    def settings(self) -> NzbgetSettings:
+        """All that ``NzbgetSettings`` holds, from one read."""
+        config = self._config()
+        return NzbgetSettings(
+            self._keep_history_days(config),
+            tuple(self._categories(config)),
+            "***" in config.values(),
+            renames(config),
+        )
 
     def categories(self) -> list[ClientCategory]:
         return self._categories(self._config())
 
     @staticmethod
     def _categories(config: dict[str, str]) -> list[ClientCategory]:
+        # NZBGet reads categories up to the first number with no line at all, and takes one
+        # without a name for no category.
+        numbers = {int(m[1]) for name in config if (m := _CATEGORY_LINE.match(name))}
         found = []
-        for i in range(1, 100):
+        i = 0
+        while (i := i + 1) in numbers:
             name = config.get(f"Category{i}.Name")
-            if name is None:
-                break
+            if not name:
+                continue
             dest = config.get(f"Category{i}.DestDir", "")
             if not dest.strip():
                 dest = config.get("DestDir", "").replace("${MainDir}", config.get("MainDir", ""))
@@ -448,7 +531,7 @@ class NzbgetClient:
 
     def inter_disk(self) -> tuple[int, int] | None:
         """NZBGet says so from 24.3 on."""
-        status = self._call("status")
+        status = self.call("status")
         if not isinstance(status, dict) or "TotalInterDiskSpaceLo" not in status:
             return None
         total = _int64(status.get("TotalInterDiskSpaceHi"), status["TotalInterDiskSpaceLo"])
@@ -456,7 +539,7 @@ class NzbgetClient:
         return (total, free) if total > 0 else None
 
     def news_server_fails(self, since: float) -> bool:
-        status = self._call("status")
+        status = self.call("status")
         if isinstance(status, dict) and (
             status.get("DownloadPaused") or status.get("QuotaReached")
         ):
@@ -465,7 +548,7 @@ class NzbgetClient:
             _count(entry.get("Time")) >= since
             and (said := _SERVER_FAILS.get(str(entry.get("Kind")))) is not None
             and said.search(str(entry.get("Text"))) is not None
-            for entry in self._call_list("log", [0, _LOG_ENTRIES])
+            for entry in self.call_list("log", [0, _LOG_ENTRIES])
         )
 
     def renamed_alike(self, job: DownloadJob) -> int | None:
@@ -473,7 +556,7 @@ class NzbgetClient:
             return None  # found on disk
         given: dict[str, set[str]] = {}
         looked = False
-        for entry in self._call_list("loadlog", [int(job.client_id), 0, _JOB_LOG_ENTRIES]):
+        for entry in self.call_list("loadlog", [int(job.client_id), 0, _JOB_LOG_ENTRIES]):
             text = str(entry.get("Text"))
             renamed = next((m for told in _RENAMED if (m := told.fullmatch(text))), None)
             looked = looked or renamed is not None or _NOT_RENAMED.match(text) is not None

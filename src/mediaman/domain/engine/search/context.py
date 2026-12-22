@@ -241,11 +241,14 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
     evicted = movie["evicted_at"] is not None
     standings: dict[int, Standing] = {}
     stopped: set[int] = set()
+    mistaken: frozenset[int] = frozenset()
     if movie["file_id"] is not None:
         file = conn.execute(
             "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
         ).fetchone()
-        if file is not None and file["other_show_state"] not in namesakes.NOT_THERE:
+        if file is not None and file["other_show_state"] in namesakes.NOT_THERE:
+            mistaken = frozenset({slot})
+        elif file is not None:
             standings[slot] = _standing(file, base)
             if file["upgrades_stopped"]:
                 stopped.add(slot)
@@ -268,6 +271,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
         wanted=frozenset({slot}) if movie["monitored"] and not evicted else frozenset(),
         evicted=frozenset({slot}) if evicted else frozenset(),
         standings=standings,
+        mistaken=mistaken,
         active=frozenset({slot}) if active else frozenset(),
         stopped=frozenset(stopped),
     )
@@ -310,6 +314,7 @@ def _series(
     evicted: set[int] = set()
     standings: dict[int, Standing] = {}
     stopped: set[int] = set()
+    mistaken: set[int] = set()
     listed = {
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
@@ -357,7 +362,9 @@ def _series(
         elif asked:
             wanted.add(row["id"])
         file = files.get(row["file_id"])
-        if file is not None and file["other_show_state"] not in namesakes.NOT_THERE:
+        if file is not None and file["other_show_state"] in namesakes.NOT_THERE:
+            mistaken.add(row["id"])
+        elif file is not None:
             standings[row["id"]] = _standing(file, base)
             if file["upgrades_stopped"]:
                 stopped.add(row["id"])
@@ -377,6 +384,7 @@ def _series(
         wanted=frozenset(wanted),
         evicted=frozenset(evicted),
         standings=standings,
+        mistaken=frozenset(mistaken),
         active=frozenset(active),
         stopped=frozenset(stopped),
     )

@@ -198,10 +198,15 @@
      "All 6 services connected", "4 connected · 2 not set up", or a problem first, by name when it is
      the only one: "TMDB not answering · 5 of 6 connected". A needed service left unset is a
      problem; an optional one is only not set up. */
-  function summary() {
-    var total = AUTO_CHECKS.length;
+  /* Overview's tiles that another script paints (downloading/summary.js): counted in Overview's
+     line with the checked services, not in the Integrations entry's. */
+  var others = [];
+
+  function summary(checkedOnly) {
+    var counted = checkedOnly ? AUTO_CHECKS : AUTO_CHECKS.concat(others);
+    var total = counted.length;
     var ok = 0, spare = 0, unset = 0, problems = [];
-    var checking = AUTO_CHECKS.some(function (c) {
+    var checking = counted.some(function (c) {
       var s = standing[c.service];
       if (!s || s.tone === 'untested') return true;
       if (s.tone === 'ok') ok += 1;
@@ -425,7 +430,7 @@
     if (!line) return;
     if (line.getAttribute('data-idle') === null) line.setAttribute('data-idle', line.textContent);
     var failed = f.down + f.refused;
-    var said = summary();
+    var said = summary(true);
     line.textContent = said.checking ? (failed ? failureWords(f) : line.getAttribute('data-idle')) : said.text;
     line.classList.toggle('is-bad', !!(failed || said.problems));
   }
@@ -435,6 +440,15 @@
     /* A row's answer is a dot named by its word; the word is shown beside it only for a problem,
        or quietly for an optional service left unset. */
     summary: summary,
+
+    /* How a tile of Overview that no check here answers for stands; a tone of null leaves it
+       out of the count. */
+    stand: function (service, name, tone, word) {
+      others = others.filter(function (o) { return o.service !== service; });
+      if (tone) others.push({ service: service, name: name });
+      standing[service] = { tone: tone, word: word };
+      if (MM.settings.overview) MM.settings.overview.paintService(service, tone || 'untested', word, false);
+    },
 
     setConnStatus: function (service, tone, label, typed) {
       // A check of what the card holds answers for the provider shown at the press; any other, for the one saved.

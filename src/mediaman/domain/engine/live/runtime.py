@@ -24,8 +24,8 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -37,6 +37,7 @@ from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.gate import EngineMode, engine_mode
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
@@ -60,11 +61,13 @@ from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
 from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
 from mediaman.domain.engine.metadata.xem import XemClient
 from mediaman.domain.engine.restart import mark_switched_on, reconcile
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.scheduler import bring_library_sync_forward
 from mediaman.platform.db import get_db
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc
 
@@ -76,6 +79,7 @@ SEARCH_EVERY_S = 60.0
 QUEUE_EVERY_S = 300.0
 REFRESH_EVERY_S = 300.0
 SETTINGS_EVERY_S = 300.0
+LEFTOVERS_EVERY_S = 60.0
 PRUNE_EVERY_S = 3600.0
 #: The anime list fetches itself only when a week old, so a daily ask is enough.
 ANIME_LIST_EVERY_S = 86400.0
@@ -127,8 +131,14 @@ class RuntimeParts:
     client_for: Callable[[], DownloadClient | None]
     mapper: PathMapper
     slots: dict[int, IndexerSlot]
+    #: The client's category for each kind of library.
+    categories: Mapping[str, str] = field(default_factory=lambda: DEFAULT_CATEGORIES)
     reload_indexers: Callable[[], None] = _nothing
     reread_tmdb: Callable[[], None] = _nothing
+    #: The indexers' failures, rests and counts, as the searches keep them.
+    indexer_status: IndexerStatusService = field(
+        default_factory=lambda: IndexerStatusService(DbStatusStore())
+    )
 
 
 class _Stopped(Exception):
@@ -236,6 +246,7 @@ class Runtime:
         watcher: Watcher | None = None
         workers: ImportWorkers | None = None
         mapper = PathMapper([])
+        categories: Mapping[str, str] = DEFAULT_CATEGORIES
 
         def client_for() -> DownloadClient | None:
             now = saved.setup() if mode == "on" else None
@@ -263,7 +274,7 @@ class Runtime:
                 client_for,
                 mapper,
                 workers.hand_over,
-                tidy=importer.sweep_leftovers,
+                tidy=workers.tidy,
                 next_release=self._retry_soon,
                 categories=categories,
             )
@@ -320,7 +331,16 @@ class Runtime:
             daemon=True,
         )
         self._launch(leftovers.start, lambda: None)
+
+        def test_leftovers() -> None:
+            # What a test could not remove from NZBGet while it did not answer.
+            if test_run.cleanup_due() and (now := saved.setup() if mode == "on" else None):
+                test_run.retry_cleanup(
+                    self._data_dir, now.client, now.mapper, media_roots(self._connect())
+                )
+
         self._register_jobs(runner, reload_indexers)
+        self.ticker.register("test-leftovers", LEFTOVERS_EVERY_S, test_leftovers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
             mode=mode,
@@ -332,7 +352,9 @@ class Runtime:
             client_for=client_for,
             mapper=mapper,
             slots=slots,
+            categories=categories,
             reload_indexers=reload_indexers,
+            indexer_status=status,
             reread_tmdb=lambda: self._read_tmdb(self._connect()),
         )
 
@@ -360,6 +382,12 @@ class Runtime:
         def queue() -> None:
             ticker.queue_due(self._connect(), self._clock())
 
+        def room() -> None:
+            wishes.search_again(self._connect(), self._clock())
+
+        def upgrades() -> None:
+            allowance.note_waiting(self._connect())
+
         def search() -> None:
             ticker.search_tick(self._connect(), runner, self._clock(), keep_going=keep_going)
 
@@ -384,6 +412,9 @@ class Runtime:
 
         # Queueing runs before the search tick: jobs run in the order they are registered.
         tk.register("queue-searches", QUEUE_EVERY_S, queue)
+        if engine_mode() == "on":
+            tk.register("room-for-searches", SEARCH_EVERY_S, room)
+            tk.register("upgrades-waiting", QUEUE_EVERY_S, upgrades)
         tk.register("search", SEARCH_EVERY_S, search)
         tk.register("refresh", REFRESH_EVERY_S, refresh)
         tk.register("anime-list", ANIME_LIST_EVERY_S, anime_list)

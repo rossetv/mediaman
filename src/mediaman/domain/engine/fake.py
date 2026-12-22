@@ -49,6 +49,7 @@ from mediaman.domain.engine.api import (
     Release,
     ReleaseGone,
     SeasonState,
+    TakenOut,
     Title,
     TitleIds,
     TitleKey,
@@ -56,8 +57,10 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownDownload,
     UnknownTitle,
+    Way,
 )
 from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
 
@@ -537,8 +540,23 @@ class FakeEngine:
             by_root.setdefault(tracked.root, []).append(landing)
         return {root: tuple(landings) for root, landings in by_root.items()}
 
-    def temp_disk(self) -> tuple[str, int] | None:
+    def way_in(self, root: str, kind: str) -> tuple[Way, ...] | None:
+        return (Way(root),)
+
+    def temp_room(self) -> int | None:
         return None
+
+    def take_back(self, ref: str) -> bool:
+        return False
+
+    def taken_out(self, ref: str) -> TakenOut:
+        return "gone"
+
+    def client_known(self) -> bool:
+        return True
+
+    def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
+        return ()
 
     def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
         return {
@@ -611,6 +629,20 @@ class FakeEngine:
 
     def carry_over(self) -> None:
         """The fake keeps no row by another app's id."""
+
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """The fake keeps no status of an indexer."""
+
+    def indexers_changed(self) -> None:
+        """The fake reads no saved indexer."""
+
+    def client_resumed(self) -> None:
+        self._client_paused = False
+
+    def client_read_at(self) -> datetime | None:
+        return None
 
     def delete_in_client(self, ref: str) -> None:
         """The download's job deleted by hand in the download client."""
@@ -699,7 +731,10 @@ class FakeEngine:
             else []
         )
         problems = tuple(INDEXER_DOWN.format(name=n, why=self._trouble) for n in names)
-        return Health(problems + ((CLIENT_PAUSED,) if self._client_paused else ()))
+        if not self._client_paused:
+            return Health(problems)
+        paused = Problem("nzbget_paused", "stop", "get", "nzbget", CLIENT_PAUSED)
+        return Health((*problems, CLIENT_PAUSED), (paused,))
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         self._answering()

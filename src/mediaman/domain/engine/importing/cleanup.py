@@ -359,12 +359,18 @@ def _remove_inside(root: Path, between: tuple[str, ...], name: str, *, folder: b
     return Cleaned(Outcome.REMOVED)
 
 
-def sweep_temp(folder: str, now: float, older_than: float | None) -> list[str]:
+def sweep_temp(
+    folder: str,
+    now: float,
+    older_than: float | None,
+    note: Callable[[str, int], object] | None = None,
+) -> list[str]:
     """Remove the temp files a crashed copy left in *folder*, and return their names.
 
     Only plain files named as a copy names them, and last written more than *older_than*
     seconds before *now* (a time stamp), are removed, or whatever their age where it is None,
-    which is only for before any copy can run; the folder is not walked further down. Raises
+    which is only for before any copy can run; the folder is not walked further down. *note* is
+    told each and its size just before it goes. Raises
     ValueError for an *older_than* under MIN_TEMP_AGE, since a copy still syncing can leave
     its file untouched for that long.
     """
@@ -381,6 +387,8 @@ def sweep_temp(folder: str, now: float, older_than: float | None) -> list[str]:
                 young = older_than is not None and now - info.st_mtime <= older_than
                 if not stat.S_ISREG(info.st_mode) or young:
                     continue
+                if note is not None:
+                    note(os.path.join(folder, name), info.st_size)
                 os.unlink(name, dir_fd=fd)
                 removed.append(name)
     finally:

@@ -295,7 +295,11 @@ class Grabber:
 
         asked = asked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
-        limited = replace_existing and not asked and any(s in ctx.standings for s in slots)
+        # The right copy of what is there as another title's file is no more urgent than a better one.
+        missing = any(s not in ctx.standings and s not in ctx.mistaken for s in slots)
+        limited = not asked and (
+            (replace_existing and any(s in ctx.standings for s in slots)) or not missing
+        )
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
@@ -303,8 +307,9 @@ class Grabber:
             with self._record_lock if limited else contextlib.nullcontext():
                 if limited:
                     why = allowance.held_back(
-                        conn, unit, slots, candidate.size_bytes, self._clock(), only_way=only_way
-                    )
+                        conn, unit, slots, candidate.size_bytes, self._clock(),
+                        only_way=only_way and missing,
+                    )  # fmt: skip
                     if why:
                         raise HeldBack(f"{candidate.name}: {why}")
                 grab_id = state.begin_grab(
@@ -334,6 +339,8 @@ class Grabber:
                 )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
+        if not limited:
+            allowance.make_way(conn, self._clock())
 
         gone: list[Candidate] = []
         try:

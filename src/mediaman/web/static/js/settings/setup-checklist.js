@@ -3,7 +3,7 @@
  *
  * Reads /api/setup/state and lists each setup step with its state. A step still to do, or
  * skipped, links to /setup/<step>?single=1, which sets it up on its own and comes back
- * (the download client, to Settings' Download clients, where the page has that section). An
+ * (the download client, to Settings' Downloading, where the page has that section). An
  * indexer or a TMDB key that is missing has a row too, linking to its section. It is
  * read again as Overview is shown and as a download client or an indexer is saved or removed.
  * A step done says what is connected: from the card's data-on-* values, and from Plex for
@@ -40,8 +40,8 @@
 
   /* No step of setup asks for these: each has a row only while it is missing. */
   var GAPS = {
-    indexer: ['Indexer', 'Nothing can be found to download until one is added.', '#setg-indexers', 'i-magnifying-glass'],
-    indexer_off: ['Indexer', 'No indexer is switched on, so nothing can be found to download.', '#setg-indexers', 'i-magnifying-glass'],
+    indexer: ['Indexer', 'Nothing can be found to download until one is added.', '#setg-downloading', 'i-magnifying-glass'],
+    indexer_off: ['Indexer', 'No indexer is switched on, so nothing can be found to download.', '#setg-downloading', 'i-magnifying-glass'],
     tmdb: ['TMDB key', 'No new film or show can be added until one is saved.', '#setg-integrations', 'i-film']
   };
 
@@ -108,6 +108,11 @@
     item.setAttribute('aria-label', 'Overview, ' + (open === 1 ? 'one setup step' : open + ' setup steps') + ' left');
   }
 
+  // Overview's line on downloading is left out while this card says the same.
+  function told() {
+    if (MM.settings.downloadingSummary) MM.settings.downloadingSummary.paint();
+  }
+
   function render(card, progress, plex) {
     var steps = ((progress && progress.steps) || []).filter(function (s) { return STEPS[s.name]; });
     var done = steps.filter(function (s) { return s.state === 'done'; }).length;
@@ -120,6 +125,7 @@
     badge(steps.length - done);
     if (!steps.length || (allSet && !saidAllSet && stored())) {
       card.hidden = true;
+      told();
       return;
     }
     // A step undone later brings the card back, and "All set" is said again once it is done.
@@ -144,7 +150,7 @@
       var end = ok
         ? el('span', 'setup-card-tick', [MM.dom.icon('i-check'), 'Done'])
         : el('a', 'btn btn--primary btn--sm', 'Set up',
-            { href: gap ? gap[2] : toClients ? '#setg-clients' : '/setup/' + s.name + '?single=1', 'aria-label': 'Set up ' + words[0] });
+            { href: gap ? gap[2] : toClients ? '#setg-downloading' : '/setup/' + s.name + '?single=1', 'aria-label': 'Set up ' + words[0] });
       var line = ok ? connected(card, s.name, plex) || words[1] : s.state === 'skipped' ? 'Skipped. ' + words[1] : words[1];
       rows.appendChild(el('li', 'setup-card-row' + (ok ? ' is-done' : ''), [
         gap ? el('span', 'glyph setup-card-plain', [MM.dom.icon(gap[3])], { 'aria-hidden': 'true' }) : tile(card, s.name),
@@ -156,6 +162,7 @@
       ].filter(Boolean)));
     });
     card.hidden = false;
+    told();
   }
 
   function mount() {

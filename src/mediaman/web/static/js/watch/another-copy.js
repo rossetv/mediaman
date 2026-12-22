@@ -73,7 +73,9 @@
       return { name: s, kind: 'end', title: e.title, line: told || plain, note: note };
     }
     var cause = why || (data && data.reason);
-    return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: data && data.again ? NOT_EITHER : cause || UNPLAYABLE, note: /Dolby Vision/.test(cause || '') ? OFFER_NOTE_DOLBY : OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
+    // Why mediaman gave up on the copies comes before why the file cannot play.
+    var line = data && data.gave_up ? data.reason : data && data.again ? NOT_EITHER : cause || UNPLAYABLE;
+    return { name: 'offer', kind: 'offer', title: OFFER_TITLE, line: line, note: /Dolby Vision/.test(cause || '') ? OFFER_NOTE_DOLBY : OFFER_NOTE, label: data && data.tried ? 'Try again' : 'Get another copy' };
   }
 
   // The followers of each title, so that a press from one is heard by the rest at once.

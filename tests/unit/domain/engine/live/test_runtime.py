@@ -16,11 +16,12 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, given_up_mail, state
+from mediaman.domain.engine import config_store, given_up_mail, state, test_run
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.library import store
@@ -29,6 +30,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
 from mediaman.domain.engine.metadata.tmdb import TmdbNotFoundError
 from mediaman.domain.engine.search import runner as runner_module
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from tests.helpers.factories import insert_settings
 
@@ -789,6 +791,20 @@ def test_an_on_engine_with_no_download_client_still_notes_when_it_was_switched_o
     assert _switched_on_at(conn) == NOW.isoformat()
 
 
+def test_an_on_engine_searches_again_what_room_was_made_for_and_notes_whose_upgrades_wait(
+    conn, monkeypatch, tmp_path, stopped
+):
+    done = []
+    monkeypatch.setattr(wishes, "search_again", lambda conn, now: done.append("searched"))
+    monkeypatch.setattr(allowance, "note_waiting", lambda conn: done.append("noted"))
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+
+    assert world.runtime.start() is not None
+
+    world.wait_for(lambda: set(done) == {"searched", "noted"})
+
+
 def test_a_shadow_engine_does_not_note_a_switch_on(conn, monkeypatch, tmp_path, stopped):
     world = World(conn, monkeypatch, tmp_path, "shadow")
     stopped(world)
@@ -895,6 +911,23 @@ def test_a_download_that_failed_by_itself_waits_for_the_ticker_to_search_again(
 
     assert search_state.waiting_units(conn) == {Unit("movie", 1)}
     assert pool.given == []
+
+
+@pytest.mark.parametrize("owed", [True, False])
+def test_what_a_test_left_in_nzbget_is_tried_again_only_while_it_is_still_there(
+    conn, monkeypatch, tmp_path, stopped, owed
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    assert world.runtime.start() is not None
+    cleared = []
+    monkeypatch.setattr(test_run, "cleanup_due", lambda: owed)
+    monkeypatch.setattr(test_run, "retry_cleanup", lambda *args: cleared.append(args[1]))
+
+    job, _due = world.runtime.ticker._due["test-leftovers"]
+    job.fn()
+
+    assert cleared == ([world.client] if owed else [])
 
 
 @pytest.mark.parametrize(

@@ -19,7 +19,8 @@ import sqlite3
 import threading
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from functools import partial
 from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import api
@@ -38,6 +39,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import store
@@ -51,6 +53,7 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.reasons import plain_reason
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import GRAB_STATES, LET_GO_SQL, TRIED_ANOTHER, own_transaction
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -275,47 +278,84 @@ class LiveEngine:
 
     def still_to_write(self) -> Mapping[str, tuple[api.DiskUse, ...] | None]:
         return unwritten.still_to_write(
-            self._conn(), self._jobs(), self._folders, self._parts.mapper
+            self._conn(), self._jobs(), self._folders, self._parts.mapper, self._clock()
         )
 
-    def temp_disk(self) -> tuple[str, int] | None:
-        return unwritten.temp_disk(self._folders(), self._jobs())
+    def way_in(self, root: str, kind: str) -> tuple[api.Way, ...] | None:
+        category = self._parts.categories[kind]
+        return unwritten.way_in(self._conn(), self._folders(), self._parts.mapper, root, category)
+
+    def temp_room(self) -> int | None:
+        return unwritten.temp_room(self._folders(), self._jobs())
+
+    def take_back(self, ref: str) -> bool:
+        taken = allowance.take_back(self._conn(), ref, self._clock())
+        if taken and self._parts.watcher is not None:
+            self._parts.watcher.wake()  # it takes the job out of the client
+        return taken
+
+    def taken_out(self, ref: str) -> api.TakenOut:
+        watcher = self._parts.watcher
+        return "not yet" if watcher is None else watcher.taken_out(self._conn(), ref)
+
+    def client_known(self) -> bool:
+        if self._parts.client_for() is None:
+            return True
+        watcher = self._parts.watcher
+        return (
+            watcher is not None
+            and watcher.past_is_known(self._conn())
+            and self._folders() is not None
+        )
+
+    def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
+        return wishes.claims(self._conn(), self._clock())
 
     def health(self) -> api.Health:
-        from mediaman.domain.engine.health_check import engine_problems
+        from mediaman.domain.engine import health_check
+        from mediaman.domain.engine.failures import held_problems
+        from mediaman.domain.engine.library import namesakes, plex_match
         from mediaman.domain.library.scanner.repository.settings import (
             read_delete_allowed_roots_setting,
         )
 
         conn = self._conn()
         client = self._client()
-        paused = None if client is None else self._paused(client)
-        down = client is not None and paused is None
-        problems = engine_problems(
+        found = health_check.find(
             conn,
             self._secret_key,
             read_delete_allowed_roots_setting(conn, quiet=True),
-            client_down=down,
+            mode=self._parts.mode,
+            now=self._clock(),
+            paused=None if client is None else partial(self._paused, client),
+            read_at=self.client_read_at(),
         )
-        if down:
-            problems.append(api.CLIENT_NOT_ANSWERING)
-        if paused:
-            problems.append(api.CLIENT_PAUSED)
-        if self._parts.mode == "on":
-            problems.extend(_not_rekeyed(conn))
-            problems.extend(
-                f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
-                f"{i.attention[1:]}. mediaman goes on looking for others."
-                for i in (self._searching(conn) if _found_unnamed_packs(conn) else ())
-                if i.attention == UNNAMED_PACKS and i.episodes
-            )
-        return api.Health((*problems, *self._parts.runner.problems()))
+        # A second client saved is nothing wrong, only something Settings can tidy.
+        lines = [p.text for p in found.problems if p.code != "nzbget_second"]
+        on = self._parts.mode == "on"
+        if on and (full := allowance.upgrades_waiting(conn)):
+            lines.append(api.UPGRADES_WAIT.format(folders=" and ".join(full)))
+        if self._parts.watcher is not None:
+            for title in allowance.made_way(conn, self._parts.watcher.refused()):
+                lines.append(api.NOT_REMOVED.format(title=title))
+        lines += [
+            *held_problems(conn),
+            *namesakes.problems(conn),
+            *plex_match.problems(conn),
+        ]
+        lines += [
+            f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
+            f"{i.attention[1:]}. mediaman goes on looking for others."
+            for i in (self._searching(conn) if on and _found_unnamed_packs(conn) else ())
+            if i.attention == UNNAMED_PACKS and i.episodes
+        ]
+        return api.Health(tuple(lines), tuple(found.problems))
 
-    def _paused(self, client: DownloadClient) -> bool | None:
-        """Whether the whole download client is paused; None when it does not answer. A
-        watcher's recent read of jobs says so without a call; otherwise the client is asked,
-        its answer kept for ``PAUSE_KEPT_S``."""
-        from mediaman.domain.engine.health_check import client_paused
+    def _paused(self, client: DownloadClient) -> bool:
+        """Whether the whole download client is paused; raises as the client does when it
+        does not answer. A watcher's recent read of jobs says so without a call; otherwise
+        the client is asked, its answer kept for ``PAUSE_KEPT_S``."""
+        from mediaman.domain.engine.health_check import bounded
 
         now = self._clock().timestamp()
         watcher = self._parts.watcher
@@ -331,8 +371,9 @@ class LiveEngine:
         kept = self._paused_kept
         if kept is not None and kept[1] is client and now - kept[0] < PAUSE_KEPT_S:
             return kept[2]
-        paused = client_paused(client)
-        self._paused_kept = None if paused is None else (now, client, paused)
+        # The call under way holds the client, so no other client has its id meanwhile.
+        paused = bounded(("paused", id(client)), client.downloads_paused)
+        self._paused_kept = (now, client, paused)
         return paused
 
     # --- Searching and grabbing -------------------------------------------------
@@ -379,6 +420,21 @@ class LiveEngine:
         )  # fmt: skip
 
     # --- Downloads ----------------------------------------------------------------
+
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        self._parts.indexer_status.answered(indexer_id, reason, retry_after)
+
+    def client_resumed(self) -> None:
+        self._paused_kept = None
+        if self._parts.watcher is not None:
+            self._parts.watcher.wake()
+
+    def client_read_at(self) -> datetime | None:
+        watcher = self._parts.watcher
+        read = None if watcher is None else watcher.last_read()
+        return None if read is None else datetime.fromtimestamp(read[1], UTC)
 
     def carry_over(self) -> None:
         if self._parts.mode != "on":
@@ -868,20 +924,6 @@ def _close_waiting(
             + ("" if seasons is None else f" AND (season_number IN ({_marks(picked)}){whole})"),
             (now.isoformat(), search_state.NOT_WANTED, title.kind, title.title_id, *picked),
         )
-
-
-def _not_rekeyed(conn: sqlite3.Connection) -> list[str]:
-    """Why the rows kept by Sonarr and Radarr ids are not yet moved to the engine, when a
-    start could not move them; empty once they are."""
-    from mediaman.domain.engine.migrate import rekey
-
-    if conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (rekey.REKEYED_KEY,)).fetchone():
-        return []
-    return [
-        f"Another-copy and language rows are not yet moved over from Sonarr and Radarr: {why}."
-        " Restart mediaman once that is done."
-        for why in rekey.problems(conn)
-    ]
 
 
 def _remaining(grab: sqlite3.Row, job: DownloadJob | None) -> int:

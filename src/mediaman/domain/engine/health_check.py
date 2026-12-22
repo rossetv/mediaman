@@ -1,50 +1,73 @@
-"""What stands in the engine's way, in plain words for an admin: setup that downloading cannot
-do without, root folders it could not clear an old file from, an NZBGet that forgets finished
-downloads, a news server that gives it nothing, grabs held for a fault of ours, files that may be
-another show's, and files Plex takes for another title's."""
+"""What stands between mediaman and a download: the facts, read from the settings, the download
+client and the library folders, and the problems they make (``problems.judge``).
+
+``find`` only reads and looks. It asks the download client for its status and settings, each
+waited for ``PROBE_SECONDS`` at most, and no indexer.
+"""
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import json
 import logging
 import os
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterable
+from datetime import date, datetime
 from functools import partial
-from typing import cast
+from typing import Any, NamedTuple, cast
 
 import requests
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store, news_server, read_cache
-from mediaman.domain.engine.clients.base import DownloadClient, DownloadClientError
-from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
-from mediaman.domain.engine.failures import held_problems
-from mediaman.domain.engine.library import namesakes, plex_match
+from mediaman.domain.engine import config_store, news_server, problems, read_cache
+from mediaman.domain.engine.clients import checks, nzbget
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadAddressError,
+    DownloadClientError,
+    DownloadLoginError,
+    DownloadSlowError,
+)
+from mediaman.domain.engine.clients.checks import CheckResult, Level
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
+from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
 from mediaman.domain.engine.library.store import list_root_folders
+from mediaman.domain.engine.live.config import DbStatusStore
+from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.crypto import CryptoInputError
+from mediaman.platform.db import write_transaction
+from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
-from mediaman.platform.storage.deletion import path_within_delete_roots
+from mediaman.platform.storage.deletion import delete_state
+from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.shared.settings_reader import plex_is_configured
+from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
 #: How long a health check waits on the download client before calling it not answering.
 PROBE_SECONDS = 2.0
 
-_GAP_PROBLEMS = {
-    "indexer": "No indexer is set up, so nothing can be found to download. Add one in Settings,"
-    " under Indexers.",
-    "indexer_off": "No indexer is switched on, so nothing can be found to download. Switch one"
-    " on in Settings, under Indexers.",
-    "client_off": "The download client is switched off, so nothing can be downloaded. Switch it"
-    " on in Settings, under Download clients.",
-    "client": "No download client is set up, so nothing can be downloaded. Add NZBGet in"
-    " Settings, under Download clients.",
-    "tmdb": "No TMDB key is saved, so no new film or show can be added. Save a TMDB API Read"
-    " Token in Settings, under Integrations.",
-}
+KINDS: tuple[problems.Kind, ...] = ("movie", "tv", "anime")
+_KIND_WORDS = {"movie": "movies", "tv": "TV shows", "anime": "anime"}
+#: How long a disk is given in all before it is said to be slow. A first look waits 2 s; one
+#: that only had to spin up answers the second.
+SECOND_LOOK_S = 5.0
+# Whether each folder is there, may be written in and may be deleted from. A look that hangs
+# keeps its thread, so there are enough that a dead disk never takes a healthy disk's turn.
+_folder_reads: DiskReads[tuple[bool, bool, bool]] = DiskReads(64)
+#: How long a look at a folder may go unanswered before its disk is called slow; until then
+#: the folder is still being checked, as a hard disk can take a while to wake.
+SLOW_AFTER_S = 30.0
+# The folders that did not answer a second look, each with when that look began: they are not
+# waited for again until they do.
+_unanswering: dict[str, float] = {}
 
 
 class _Flight:
@@ -62,7 +85,7 @@ _flights_lock = threading.Lock()
 _flights: dict[Hashable, _Flight] = {}
 
 
-def _bounded[T](key: Hashable, call: Callable[[], T]) -> T:
+def bounded[T](key: Hashable, call: Callable[[], T]) -> T:
     """Run *call*, giving up after ``PROBE_SECONDS`` as a client that hangs rather than
     refuses would otherwise hold the page for the HTTP client's whole timeout. The stuck
     call is left to end on its own, in a daemon thread. At most one call of each *key* is
@@ -78,7 +101,7 @@ def _bounded[T](key: Hashable, call: Callable[[], T]) -> T:
             ).start()
     left = flight.started + PROBE_SECONDS - time.monotonic()
     if left <= 0 or not flight.done.wait(left):
-        raise DownloadClientError(f"the download client did not answer in {PROBE_SECONDS:g}s")
+        raise DownloadSlowError(f"the download client did not answer in {PROBE_SECONDS:g}s")
     if flight.error is not None:
         raise flight.error
     return cast(T, flight.value)
@@ -87,7 +110,7 @@ def _bounded[T](key: Hashable, call: Callable[[], T]) -> T:
 def _fly(key: Hashable, flight: _Flight, call: Callable[[], object]) -> None:
     try:
         flight.value = call()
-    except BaseException as exc:  # handed to the callers by _bounded
+    except BaseException as exc:  # handed to the callers by bounded
         flight.error = exc
     finally:
         with _flights_lock:
@@ -96,94 +119,512 @@ def _fly(key: Hashable, flight: _Flight, call: Callable[[], object]) -> None:
         flight.done.set()
 
 
-def engine_problems(
+class Asked(NamedTuple):
+    """What the download client said; of its settings only these, as the rest holds its
+    passwords."""
+
+    answer: problems.NzbgetAnswer
+    paused: bool = False
+    post_paused: bool = False
+    history_days: int | None = None
+    categories: tuple[ClientCategory, ...] = ()
+    restricted: bool = False
+    renames: bool = False
+
+
+def client_rows(
+    conn: sqlite3.Connection, secret_key: str
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The download client in use, or the first saved one when none is on, and another one.
+    The one in use holds its ``password``, or ``unreadable`` when that cannot be opened."""
+    rows = config_store.list_clients(conn, secret_key)
+    if not rows:
+        return None, None
+    client = next((r for r in rows if r["enabled"]), rows[0])
+    second = next((r for r in rows if r["id"] != client["id"]), None)
+    if client["enabled"]:
+        try:
+            opened = config_store.get_client(conn, secret_key, client["id"], with_secret=True)
+            client["password"] = (opened or {}).get("password")
+        except (InvalidTag, CryptoInputError, ValueError):
+            client["unreadable"] = True
+    return client, second
+
+
+def ask(client: dict[str, Any] | None, paused: Callable[[], bool] | None = None) -> Asked:
+    """Ask the client in use whether it is paused, and once a minute at most for its
+    settings. *paused* is how a running engine learns of the pause; it raises as the client
+    does. With no *client* row there is only that to ask."""
+    if client is not None and client.get("unreadable"):
+        return Asked("password_unreadable")
+    try:
+        if client is None or not client["enabled"]:
+            return Asked("ok", paused() if paused else False)
+        asked = (client["id"], client["url"], client["username"])
+        box = nzbget.NzbgetClient(
+            nzbget.NzbgetConfig(client["url"], client["username"] or "", client["password"] or "")
+        )
+        # A running engine knows of the downloading alone.
+        downloading, post = (
+            (paused(), False) if paused else bounded(("downloading_status", *asked), box.pauses)
+        )
+        key = ("downloading_settings", *asked)
+        settings = read_cache.remembered(key, partial(bounded, key, box.settings))
+    except DownloadLoginError as exc:
+        return _failed("add_only" if exc.add_only else "login", exc)
+    except DownloadAddressError as exc:
+        return _failed(exc.what, exc)
+    except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
+        return _failed("silent", exc)
+    return Asked(
+        "ok",
+        downloading,
+        post,
+        settings.history_days,
+        settings.categories,
+        settings.restricted,
+        settings.renames,
+    )
+
+
+def _failed(answer: problems.NzbgetAnswer, exc: Exception) -> Asked:
+    # Its kind only: the reply it was made from can hold passwords.
+    logger.info("could not ask the download client: %s", type(exc).__name__)
+    return Asked(answer)
+
+
+class Library(NamedTuple):
+    """One kind of library as it was looked at."""
+
+    #: What new titles go to first, then the kind's other folders; empty when none is chosen.
+    folders: list[str]
+    #: The download client's category for the kind, and whether it is one someone typed.
+    category: str
+    own: bool
+    fact: problems.LibraryFacts
+
+
+class Found(NamedTuple):
+    """The problems, and what they were made from, for whoever shows more than the problems."""
+
+    #: The day expiry dates are counted from: today where the daily jobs run.
+    today: date
+    facts: problems.Facts
+    problems: list[problems.Problem]
+    #: The client in use, or the first saved; None when none is saved.
+    client: dict[str, Any] | None
+    second: dict[str, Any] | None
+    #: What the client in use said; None when none is switched on.
+    asked: Asked | None
+    #: What the last check of the client kept: ``ok_at`` and ``kinds``.
+    seen: dict[str, Any]
+    worked: bool
+    answered_at: datetime | None
+    #: Each saved indexer with its status, in the order they are asked.
+    indexers: list[tuple[dict[str, Any], IndexerStatus, problems.IndexerFacts]]
+    libraries: list[Library]
+    #: The download client's folder names: (its own, mediaman's).
+    mappings: list[tuple[str, str]]
+
+
+def find(
     conn: sqlite3.Connection,
     secret_key: str,
     delete_roots: list[str],
     *,
-    client_down: bool = False,
-) -> list[str]:
-    """Every problem found; empty when all is well. *delete_roots* are the folders mediaman
-    may delete from (``MEDIAMAN_DELETE_ROOTS``). With *client_down* the caller already names
-    a download client that does not answer, so its settings are not read."""
-    return [
-        *(_GAP_PROBLEMS[gap] for gap in download_gaps(conn)),
-        *_roots_outside(conn, delete_roots),
-        *([] if client_down else _history_dropped(conn, secret_key)),
-        *news_server.problems(conn),
-        *held_problems(conn),
-        *namesakes.problems(conn),
-        *plex_match.problems(conn),
-    ]
+    mode: str,
+    now: datetime,
+    started: bool = True,
+    paused: Callable[[], bool] | None = None,
+    read_at: datetime | None = None,
+) -> Found:
+    """Everything that stands in the way of a download, and what it was read from.
 
+    *delete_roots* are the folders mediaman may delete from. *started* is False when the
+    engine should be running and is not. A running engine gives *paused*, how it learns
+    whether the client is paused, and *read_at*, when it last read the client's queue.
+    """
+    from mediaman.domain.mail.indexer_expiry import local_today
 
-def client_paused(client: DownloadClient) -> bool | None:
-    """Whether the whole download client is paused, asked now; None when it does not answer."""
-    try:
-        # The call under way holds the client, so no other client has its id meanwhile.
-        return _bounded(("paused", id(client)), client.downloads_paused)
-    except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
-        logger.info("the download client did not answer: %s", exc)
-        return None
+    today = local_today(conn, now)
+    client, second = client_rows(conn, secret_key)
+    in_use = client if client is not None and client["enabled"] else None
+    asked = ask(client, paused) if paused is not None or in_use is not None else None
+    seen = kept_json(conn, f"client_seen:{client['id']}") if client else {}
+    checked_at = parse_iso_utc(seen.get("ok_at") or "")
 
+    def proven(what: str) -> tuple[datetime | None, bool]:
+        """When the client last answered since *what* changed, and whether it ever has."""
+        since = config_store.changed_at(conn, "client", client["id"], what) if client else ""
+        changed = parse_iso_utc(since)
+        times = [t for t in (checked_at, read_at) if t and (changed is None or t > changed)]
+        latest = max(times, default=None)
+        taken = client is not None and _has_taken(conn, client["id"], since)
+        return latest, latest is not None or taken
 
-def _roots_outside(conn: sqlite3.Connection, delete_roots: list[str]) -> list[str]:
-    paths = [r["path"] for r in list_root_folders(conn)]
-    if not paths:
-        return []
-    fix = "(MEDIAMAN_DELETE_ROOTS in your container settings)"
-    if not delete_roots:
-        return [
-            "mediaman has no folders it may delete from, so the engine cannot remove the old"
-            " file when it upgrades one and upgrades will stall. Add the folders that hold"
-            f" your library to the folders mediaman may delete from {fix}."
+    answered_at, worked = proven("changed")
+    _, login_worked = proven("login_changed")
+    indexers = _indexers(conn, secret_key, now, today)
+    mappings = (
+        [
+            (m["remote_prefix"], m["local_prefix"])
+            for m in config_store.list_path_mappings(conn, client["id"])
         ]
-    # A file in the root must be deletable, and the check refuses a delete root itself, so a
-    # child of the root is what is asked about.
-    outside = [
-        p for p in paths if not path_within_delete_roots(os.path.join(p, "file"), delete_roots)
-    ]
-    if not outside:
-        return []
-    one = len(outside) == 1
-    return [
-        f"mediaman may not delete from the root folder{'' if one else 's'} {', '.join(outside)},"
-        " so the engine cannot remove the old file when it upgrades one there and those"
-        f" upgrades will stall. Add {'it' if one else 'them'} to the folders mediaman may delete"
-        f" from {fix}."
-    ]
+        if client
+        else []
+    )
+    libraries, may_not_delete = _libraries(conn, client, asked, mappings, delete_roots)
+    notice = not_moved_over(conn) if mode == "on" else None
+    if notice and _kept(conn, "put_away:not_moved_over") == fingerprint(notice):
+        notice = None
+    facts = problems.Facts(
+        mode=mode,
+        now=now,
+        not_started=not started,
+        gaps=tuple(download_gaps(conn)),
+        indexers=tuple(fact for _, _, fact in indexers),
+        nzbget=None
+        if asked is None
+        else problems.NzbgetFacts(
+            asked.answer,
+            worked=worked,
+            login_worked=login_worked,
+            answered_at=answered_at,
+            paused=asked.paused,
+            post_paused=asked.post_paused,
+            history_days=asked.history_days,
+            renames=asked.renames,
+            news_server_down=bool(news_server.problems(conn)),
+        ),
+        second_client=second is not None,
+        libraries=tuple(library.fact for library in libraries),
+        plex=plex_is_configured(conn),
+        may_not_delete=tuple(may_not_delete),
+        not_moved_over=notice,
+    )
+    return Found(
+        today,
+        facts,
+        problems.judge(facts),
+        client,
+        second,
+        asked,
+        seen,
+        worked,
+        answered_at,
+        indexers,
+        libraries,
+        mappings,
+    )
 
 
-def _history_dropped(conn: sqlite3.Connection, secret_key: str) -> list[str]:
-    problems = []
-    for listed in config_store.list_clients(conn, secret_key):
-        if listed["kind"] != "nzbget" or not listed["enabled"]:
-            continue
-        name = listed["name"]
+def _has_taken(conn: sqlite3.Connection, client_id: int, since: str) -> bool:
+    """Whether the client took a download after *since*."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_grabs WHERE client_id = ? AND client_job_id IS NOT NULL"
+        " AND created_at > ? LIMIT 1",
+        (client_id, since),
+    ).fetchone()
+    return row is not None
+
+
+# === Indexers ===
+
+
+def _indexers(
+    conn: sqlite3.Connection, secret_key: str, now: datetime, today: date
+) -> list[tuple[dict[str, Any], IndexerStatus, problems.IndexerFacts]]:
+    kept = IndexerStatusService(DbStatusStore(lambda: conn), clock=lambda: now)
+    out = []
+    rows = config_store.list_indexers(conn, secret_key)
+    for row in sorted(rows, key=lambda r: (r["priority"], r["id"])):
+        indexer_id = row["id"]
         try:
-            row = config_store.get_client(conn, secret_key, listed["id"], with_secret=True)
+            opened = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
+            readable = bool(opened and opened.get("api_key"))
         except (InvalidTag, CryptoInputError, ValueError):
-            problems.append(f"The saved password of NZBGet {name} cannot be read; enter it again.")
-            continue
-        if row is None:  # removed meanwhile
-            continue
-        client = NzbgetClient(
-            NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
+            readable = False
+        status = kept.get(indexer_id)
+        failing = status.failure_count > 0
+        reason = status.last_failure_reason or "it failed"
+        expires = row["expires_on"]
+        # Worked at this address, and with this key.
+        worked, key_worked = (
+            _answered_since(conn, indexer_id, status.last_rss_at, what)
+            for what in ("changed", "login_changed")
         )
+        fact = problems.IndexerFacts(
+            id=indexer_id,
+            name=row["name"],
+            in_use=bool(row["enabled"] and (row["search_enabled"] or row["rss_enabled"])),
+            key_unreadable=not readable,
+            worked=worked,
+            key_worked=key_worked,
+            failure=failure_code(reason) if failing else None,
+            why=plain_failure(reason) if failing else "",
+            since=status.initial_failure if failing else None,
+            failed_last=status.most_recent_failure if failing else None,
+            until=status.disabled_until if failing else None,
+            used_up=kept.used_up(
+                indexer_id,
+                query_limit=row["daily_query_limit"],
+                grab_limit=row["daily_grab_limit"],
+            ),
+            days=(date.fromisoformat(expires) - today).days if expires else None,
+        )
+        out.append((row, status, fact))
+    return out
+
+
+def _answered_since(
+    conn: sqlite3.Connection, indexer_id: int, fed: datetime | None, what: str
+) -> bool:
+    """Whether the indexer has worked since *what* of it changed; *fed* is when its feed was
+    last read."""
+    since = config_store.changed_at(conn, "indexer", indexer_id, what)
+    changed = parse_iso_utc(since)
+    if fed is not None and (changed is None or fed > changed):
+        return True
+    return config_store.indexer_has_answered(conn, indexer_id, since)
+
+
+# === Libraries ===
+
+
+def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool]:
+    return (
+        os.path.isdir(path),
+        os.access(path, os.W_OK | os.X_OK),
+        delete_state(path, delete_roots) == "yes",
+    )
+
+
+def _looks(paths: list[str], delete_roots: list[str]) -> dict[str, tuple[bool, bool, bool] | None]:
+    """A look at each of *paths*; None for one whose disk has not answered a second look."""
+
+    def reader(path: str) -> tuple[bool, bool, bool]:
         try:
-            asked = ("keep_history_days", row["id"], row["url"], row["username"])
-            days = read_cache.remembered(asked, partial(_bounded, asked, client.keep_history_days))
-        except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
-            logger.info("could not read the history setting of NZBGet %s: %s", name, exc)
-            problems.append(
-                f"Could not read the history setting of NZBGet {name}; check that it is"
-                " running and its address and login are right."
+            return _look(delete_roots, path)
+        finally:
+            _unanswering.pop(path, None)  # answered, however late: the next wait starts over
+
+    started = time.monotonic()
+    ends = started + SECOND_LOOK_S
+    looks = _folder_reads.read_all(paths, reader)
+    late = [p for p in paths if looks[p] is None and p not in _unanswering]
+    while late and time.monotonic() < ends:
+        time.sleep(0.1)
+        looks.update(_folder_reads.read_all(late, reader))
+        late = [p for p in late if looks[p] is None]
+    for path in late:
+        _unanswering.setdefault(path, started)
+    for path in paths:
+        if looks[path] is not None:
+            _unanswering.pop(path, None)
+    return looks
+
+
+def _within(path: str, folders: Iterable[str]) -> bool:
+    path = os.path.normpath(path)
+    return any(
+        path != folder and os.path.commonpath([path, folder]) == folder
+        for folder in map(os.path.normpath, folders)
+    )
+
+
+def _libraries(
+    conn: sqlite3.Connection,
+    client: dict[str, Any] | None,
+    asked: Asked | None,
+    mappings: list[tuple[str, str]],
+    delete_roots: list[str],
+) -> tuple[list[Library], list[tuple[problems.Kind, str]]]:
+    """Each kind of library, and the folders mediaman may not delete from. Folders are only
+    looked at: none is made or written in."""
+    roots = list_root_folders(conn)
+    by_id = {r["id"]: r["path"] for r in roots}
+    settings = config_store.list_library_settings(conn)
+    folders: dict[str, list[str]] = {}
+    for kind in KINDS:
+        chosen = [
+            by_id[s["root_folder_id"]]
+            for s in settings
+            if s["kind"] == kind and s["root_folder_id"] in by_id
+        ]
+        # A title may be in another folder of the kind than new ones go to.
+        rest = [r["path"] for r in roots if r["kind"] == kind] if chosen else []
+        folders[kind] = list(dict.fromkeys([*chosen, *rest]))
+    names = {
+        kind: (client[f"category_{kind}"] if client else None) or DEFAULT_CATEGORIES[kind]
+        for kind in KINDS
+    }
+    answered = asked is not None and asked.answer == "ok" and client is not None
+    theirs = {c.name: c.dest_dir for c in asked.categories} if answered and asked else {}
+    mapper = PathMapper(mappings)
+    ours: dict[str, str] = {}
+    for kind in KINDS:
+        remote = theirs.get(names[kind], "")
+        if remote.strip():
+            # One that cannot be mapped is no folder of ours, and is told as unseen.
+            with contextlib.suppress(ValueError):
+                ours[kind] = mapper.map(remote)
+
+    every = [r["path"] for r in roots]
+    looks = _looks([*every, *ours.values()], delete_roots)
+
+    # A disk that does not answer in time leaves a folder unknown: neither there nor missing.
+    def gone(path: str) -> bool:
+        look = looks[path]
+        return look is not None and not look[0]
+
+    def there(path: str) -> bool:
+        look = looks[path]
+        return look is not None and look[0]
+
+    def shut_to_us(path: str) -> bool:
+        look = looks[path]
+        return look is not None and not look[1]
+
+    libraries = []
+    for kind in KINDS:
+        own = folders[kind]
+        trouble: problems.LibraryTrouble | None = None
+        path: str | None = None
+        dest = ours.get(kind)
+        if own:
+            if missing := [p for p in own if gone(p)]:
+                trouble, path = "folder_missing", missing[0]
+            elif answered and names[kind] not in theirs:
+                trouble = "category_missing"
+            # NZBGet makes a category's folder only when a download lands, so one that is not
+            # there yet is fine inside a library folder.
+            elif answered and (
+                dest is None
+                or (gone(dest) and not _within(dest, [p for p in every if not gone(p)]))
+            ):
+                trouble, path = "folder_unseen", theirs[names[kind]]
+            elif shut := [p for p in own if shut_to_us(p)]:
+                trouble, path = "not_writable", shut[0]
+            elif dest is not None and there(dest) and shut_to_us(dest):
+                trouble, path = "not_writable", dest
+            elif silent := [p for p in (*own, dest) if p is not None and looks[p] is None]:
+                # The one that has gone unanswered longest decides.
+                now = time.monotonic()
+                path = min(silent, key=lambda p: _unanswering.get(p, now))
+                long = now - _unanswering.get(path, now) >= SLOW_AFTER_S
+                trouble = "folder_slow" if long else "folder_checking"
+        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path)
+        typed = bool(client and client[f"category_{kind}"])
+        libraries.append(Library(own, names[kind], typed, fact))
+    may_not_delete = [
+        (r["kind"], r["path"])
+        for r in roots
+        if (look := looks.get(r["path"])) is not None and not look[2]
+    ]
+    return libraries, may_not_delete
+
+
+# === A check of the client ===
+
+
+def client_check(
+    conn: sqlite3.Connection, row: dict[str, Any], client_id: int
+) -> Callable[[], list[CheckResult]]:
+    """Read what the client has to be checked against, and give back the check, which asks it
+    and may run on a thread of its own. It makes a category's missing folder inside a library
+    folder, and tries a rename from each into its library folder."""
+    categories: dict[str, list[str]] = {}
+    results: list[CheckResult] = []
+    for kind, label in _KIND_WORDS.items():
+        category = row[f"category_{kind}"]
+        roots = _import_folders(conn, kind)
+        if not category:
+            # The default is used, which only matters where there is a library of the kind.
+            if not roots:
+                continue
+            category = DEFAULT_CATEGORIES[kind]
+        if not roots:
+            results.append(
+                CheckResult(
+                    Level.PROBLEM,
+                    f"No library folder is set for {label}, so category '{category}' "
+                    "cannot be checked. Add one in Settings, under Quality & Files.",
+                )
             )
-            continue
-        if days == 0:
-            problems.append(
-                f"NZBGet {name} has KeepHistory set to 0, so finished downloads vanish before"
-                " the engine can import them. Set it above 0 in NZBGet under Settings,"
-                " Incoming NZBs."
+        else:
+            known = categories.setdefault(category, [])
+            known += [r for r in roots if r not in known]
+    if not categories and not results:
+        results.append(
+            CheckResult(
+                Level.PROBLEM,
+                "No library folder is set, so no category can be checked. Add one in "
+                "Settings, under Quality & Files.",
             )
-    return problems
+        )
+    mappings = [
+        (m["remote_prefix"], m["local_prefix"])
+        for m in config_store.list_path_mappings(conn, client_id)
+    ]
+    config = nzbget.NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
+
+    def check() -> list[CheckResult]:
+        box = nzbget.NzbgetClient(config)
+        return [*checks.check_nzbget(box, categories, mappings), *results]
+
+    return check
+
+
+def _import_folders(conn: sqlite3.Connection, kind: str) -> list[str]:
+    """The folders the libraries of *kind* import into; with none chosen, the folders of
+    that kind."""
+    rows = (
+        conn.execute(
+            "SELECT DISTINCT r.path FROM engine_library_settings s"
+            " JOIN engine_root_folders r ON r.id = s.root_folder_id WHERE s.kind = ? ORDER BY r.id",
+            (kind,),
+        ).fetchall()
+        or conn.execute(
+            "SELECT path FROM engine_root_folders WHERE kind = ? ORDER BY id", (kind,)
+        ).fetchall()
+    )
+    return [r[0] for r in rows]
+
+
+# === Kept beside the settings ===
+
+
+def keep(conn: sqlite3.Connection, key: str, value: str) -> None:
+    with write_transaction(conn):
+        conn.execute("INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, value))
+
+
+def _kept(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
+    return None if row is None else row[0]
+
+
+def kept_json(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
+    try:
+        value = json.loads(_kept(conn, key) or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def fingerprint(text: str) -> str:
+    """What a notice put away is remembered by, so that other words show again."""
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def not_moved_over(conn: sqlite3.Connection) -> str | None:
+    """Why the rows kept by Sonarr and Radarr ids are not yet moved to the engine, when a
+    start could not move them; None once they are."""
+    if _kept(conn, rekey.REKEYED_KEY) is not None:
+        return None
+    said = " ".join(
+        f"Another-copy and language rows are not yet moved over from Sonarr and Radarr: {why}."
+        " Restart mediaman once that is done."
+        for why in rekey.problems(conn)
+    )
+    return said or None

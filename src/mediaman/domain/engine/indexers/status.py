@@ -67,6 +67,15 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _hold(retry_after: float | None) -> timedelta:
+    """How long a rate limit that asked for *retry_after* seconds holds an indexer."""
+    if retry_after is None or retry_after <= 0:
+        return _DEFAULT_RATE_LIMIT_HOLD
+    if retry_after < _MAX_RATE_LIMIT_HOLD.total_seconds():
+        return timedelta(seconds=retry_after)
+    return _MAX_RATE_LIMIT_HOLD  # also inf and nan
+
+
 class IndexerStatusService:
     def __init__(self, store: StatusStore, clock: Callable[[], datetime] = _utcnow) -> None:
         self._store = store
@@ -150,8 +159,10 @@ class IndexerStatusService:
             level = st.escalation_level
             initial = st.initial_failure
             escalate = True
+            if level == 0 or st.failure_count == 0:
+                initial = now  # the first failure of this outage
             if level == 0:
-                initial, level, escalate = now, 1, False
+                level, escalate = 1, False
             in_startup = self._started + _STARTUP_GRACE > now
             if escalate and not in_startup:
                 level = min(_MAX_LEVEL, level + 1)
@@ -186,13 +197,60 @@ class IndexerStatusService:
         negative one is held for an hour, as Prowlarr does, since a server that gave no
         time is not to be asked again at once.
         """
-        if retry_after is None or retry_after <= 0:
-            hold = _DEFAULT_RATE_LIMIT_HOLD
-        elif retry_after < _MAX_RATE_LIMIT_HOLD.total_seconds():
-            hold = timedelta(seconds=retry_after)
-        else:  # also inf and nan
-            hold = _MAX_RATE_LIMIT_HOLD
-        self.record_failure(indexer_id, "rate limited", minimum_backoff=hold)
+        self.record_failure(indexer_id, "rate limited", minimum_backoff=_hold(retry_after))
+
+    def answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """Count the query a check asked and keep how it went: *reason* is why it failed, as
+        a search keeps it, and None for a pass, which ends every failure and rest. A check of
+        an indexer already resting keeps what it said without making the rest longer, unless
+        the site itself asks for longer."""
+        self.record_query(indexer_id)
+        if reason is None:
+            self.clear(indexer_id)
+            return
+        limited = reason == "rate limited"
+        with self._lock:
+            now = self._clock()
+            st = self.get(indexer_id)
+            until = st.disabled_until
+            resting = until is not None and until > now
+            if until is not None and resting:
+                if limited:
+                    until = max(until, now + _hold(retry_after))
+                self._store.put(
+                    indexer_id,
+                    replace(
+                        st,
+                        most_recent_failure=now,
+                        last_failure_reason=reason,
+                        disabled_until=until,
+                    ),
+                )
+        if resting:
+            return
+        if limited:
+            self.record_rate_limited(indexer_id, retry_after)
+        else:
+            self.record_failure(indexer_id, reason)
+
+    def clear(self, indexer_id: int) -> None:
+        """Forget every failure and rest; the day's counts stay."""
+        with self._lock:
+            st = self.get(indexer_id)
+            self._store.put(
+                indexer_id,
+                replace(
+                    st,
+                    escalation_level=0,
+                    failure_count=0,
+                    initial_failure=None,
+                    most_recent_failure=None,
+                    disabled_until=None,
+                    last_failure_reason=None,
+                ),
+            )
 
     def record_query(self, indexer_id: int) -> None:
         with self._lock:
