@@ -252,7 +252,7 @@ Then, in Settings:
 
 mediaman replaces them, and Prowlarr. It copies your titles, what you still want, root folders, quality profiles and blocked releases, moving no file and only reading the apps. Add indexers and NZBGet yourself, and check the profiles: custom formats do not carry over. Before mediaman starts downloading, stop the apps searching and let NZBGet's queue empty.
 
-At first start, choose Import from Sonarr or Radarr on the setup step Bring your library. Later, from the command line, in a shell that has their keys:
+At first start, choose Import from Sonarr or Radarr on the setup step Bring your library. An install already set up that still has their addresses saved gets Bring the library in under Settings → Overview. Or from the command line, in a shell that has their keys:
 
 ```bash
 read -rs MEDIAMAN_MIGRATE_SONARR_KEY; export MEDIAMAN_MIGRATE_SONARR_KEY
@@ -329,11 +329,11 @@ mediaman deletes only inside the folders you name, as the container sees them, `
       MEDIAMAN_DELETE_ROOTS: /media/films:/media/tv
 ```
 
-`/`, `/media`, `/data`, `/mnt`, `/srv`, `/home` and system folders are refused as roots, and one refused root stops all eviction. Each library also needs its folder under Libraries & Paths; a library with none is never evicted from. Automatic eviction is a switch under Cleanup, on by default (changing it asks for your password).
+`/`, `/media`, `/data`, `/mnt`, `/srv`, `/home` and system folders are refused as roots, and one refused root stops all eviction. Each library also needs its folder under Libraries & Paths; a library with none is never evicted from. Automatic eviction is a switch under Cleanup, off until you turn it on (changing it asks for your password).
 
 | Setting, under Cleanup | Default | What it does |
 |---|---|---|
-| Automatic eviction | On | On or Off |
+| Automatic eviction | Off | On or Off |
 | Keep free on each disk | 20 GB | What a disk keeps free, plus room for what is arriving |
 | Most to evict in a day | 250 GB | Per disk. A download needing more waits; an admin can press Allow more today in the storage panel. Can be switched off. |
 | Only evict what can be downloaded again | On | Skips titles your indexers no longer have, or with a hand-picked copy |
@@ -404,6 +404,12 @@ To update, back up, then:
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+Upgrading from a version that worked through Sonarr and Radarr:
+
+- **Move your library in first** ([how](#moving-from-sonarr-or-radarr)). While their addresses are saved and nothing was brought in, mediaman deletes and evicts nothing. If you no longer use them, remove the addresses under Settings → Overview.
+- **NZBGet categories.** Add `mm-movies`, `mm-tv` and `mm-anime`, each with its folder ([Downloading](#downloading)).
+- **Eviction** stays on if it was running; otherwise it is off until you turn it on under Cleanup.
 
 There are no version numbers: `latest` is the newest build, and each one is also tagged with the date it was built (`2026.12.19`) and `sha-` with its full commit. To go back, set `image: ghcr.io/rossetv/mediaman:sha-<commit>`, put back both backup files from before the update, and run `docker compose up -d`.
 
@@ -505,7 +511,7 @@ With `HTTPS_PROXY` set, list Plex and NZBGet in `NO_PROXY`. SMTP connects direct
 | `MEDIAMAN_SECRET_KEY_PREVIOUS` | none | The old key, only while [changing the key](#change-the-key) |
 | `MEDIAMAN_SECRET_KEY_PREVIOUS_FILE` | none | A file holding the old key, in place of `MEDIAMAN_SECRET_KEY_PREVIOUS` |
 | `MEDIAMAN_DELETE_ROOTS` | none: nothing deleted | Folders mediaman may delete from, `:`-separated |
-| `MEDIAMAN_ENGINE` | `on` | Downloading. `off` switches downloads off; `shadow` is a dry run that records what it would grab. In both, the download engine evicts and deletes nothing |
+| `MEDIAMAN_ENGINE` | `on` | Downloading. `off` switches downloads off; `shadow` is a dry run that records what it would grab. In both, nothing at all is evicted or deleted, Delete on Watch included |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | `Secure`, `false` in the compose above | `false` allows signing in over plain http and turns HSTS off |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Reverse proxy addresses, comma-separated |
 | `REQUESTS_CA_BUNDLE` | the public CAs in the image | The CAs trusted for https to your services and the internet |
