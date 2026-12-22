@@ -12,7 +12,7 @@ def _notices(conn) -> list[tuple]:
 
 
 def test_a_season_asked_for_with_no_email_is_noted_for_the_asker(conn):
-    show = ShowIds(tmdb_id=7, tvdb_id=70, title="Glass Coast")
+    show = ShowIds(tmdb_id=7, tvdb_id=70, titles=("Glass Coast",))
 
     record_season(
         conn,

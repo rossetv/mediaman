@@ -9,7 +9,7 @@ from mediaman.web.repository.season_requests import ShowIds, season_refusals, se
 from tests.helpers.factories import insert_admin_user, insert_audit_log, insert_settings
 from tests.unit.web.watch.test_title_seasons import _fill, _page, _sonarr_season, _view
 
-SHOW = ShowIds(77, 5500, "Glass Coast")
+SHOW = ShowIds(77, 5500, ("Glass Coast",))
 
 
 def _removal(conn, season, *, media_item_id="502", action="deleted", actor=None, at="2026-01-01"):
