@@ -146,12 +146,15 @@ class Show:
         return {int(d[:4]) for d in dates if d and _YEAR.match(d)}
 
     def on_day(self, day: date) -> set[Place]:
-        """Its episodes that aired that day, or a day off it."""
-        aired = {place: _day(told.aired) for place, told in self.episodes.items()}
-        return {place for place, at in aired.items() if at and abs((at - day).days) <= 1}
+        """Its episodes that aired that day, or may have: a day off it where that is unsure."""
+        return {
+            place
+            for place, told in self.episodes.items()
+            if (at := _day(told.aired)) and abs((at - day).days) <= (0 if told.sure else 1)
+        }
 
     def night(self, day: date) -> frozenset[Place]:
-        """The one of its episodes that aired nearest that day, a day off it at most."""
+        """The one of ``on_day`` that aired nearest that day."""
         aired = {p: at for p in self.on_day(day) if (at := _day(self.episodes[p].aired))}
         nearest = min(aired, key=lambda p: (abs((aired[p] - day).days), p), default=None)
         return frozenset() if nearest is None else frozenset({nearest})
@@ -484,7 +487,7 @@ def runs_as(
     ours: Show,
     places: Collection[Place],
     other: Show,
-    theirs: Collection[Place] = (),
+    theirs: Collection[Place] | None = None,
     *,
     named: bool = False,
 ) -> Says:
@@ -495,7 +498,8 @@ def runs_as(
     One twice as long as an episode may hold the next one too. That is OTHER only where its name is
     the other show's as well (*named*). A film's length is known to the minute, so little tells it
     from another film's; one that is neither's, as another cut is, says nothing."""
-    expected, rival = ours.runs(places), other.runs(theirs or places)
+    there = places if theirs is None else theirs
+    expected, rival = ours.runs(places), other.runs(there)
     if not seconds or not expected or not rival:
         return Says.NOTHING
     minutes = seconds / 60
@@ -505,7 +509,7 @@ def runs_as(
                 return says
         return Says.NOTHING
     fits_ours = _SHORT <= minutes / expected <= _LONG
-    fits_other = fits(seconds, other, theirs or places)
+    fits_other = fits(seconds, other, there)
     if fits_ours == fits_other:
         return Says.NOTHING
     if fits_ours:

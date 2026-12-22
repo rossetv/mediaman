@@ -130,6 +130,19 @@ def test_a_file_goes_only_where_the_other_show_has_its_own_of_that_very_night(
         assert spared == [None, "it is the only copy the other show has"]
 
 
+@pytest.mark.parametrize(("sure", "state"), [(True, None), (False, namesakes.LACKS)])
+def test_a_night_the_other_show_was_not_on_is_no_reason_to_replace_a_file(world, sure, state):
+    world.add_ours()
+    world.add_other(LONG_THAT_NIGHT, sure=sure)
+    world.conn.execute("DELETE FROM engine_episodes WHERE id = ?", (world.new_eps[THEIRS - 1],))
+    world.conn.commit()
+    before = world.new_eps[THEIRS - 2]
+    world.file(world.new, [before], None, name="own.mkv")
+    file = world.file(world.old, [world.eps[OURS - 1]], _name())
+    world.look(minutes=60)
+    assert world.state_of(file) == state
+
+
 @pytest.mark.parametrize(
     ("titles", "release", "inside", "taken"),
     [
@@ -145,8 +158,20 @@ def test_a_file_goes_only_where_the_other_show_has_its_own_of_that_very_night(
             {OURS: "Ada Example", 7: "Bob Someone"},
             _name(), _name(rest="Bob.Someone"), False,
         ),
+        # The search has judged the very same words, and would fetch such a release again.
+        (
+            {OURS: "Ada Example", 7: "Bob Someone"},
+            _name(rest="Bob.Someone"), _name(rest="Bob.Someone", quality="720p"), True,
+        ),
+        (
+            {OURS: "Ada Example", 7: "Bob Someone"},
+            _name(rest="Cleo.Other"), _name(rest="Bob.Someone"), False,
+        ),
     ],
-    ids=["same-night", "another-night", "another-show", "one-of-two-guests", "another-guest"],
+    ids=[
+        "same-night", "another-night", "another-show", "one-of-two-guests", "another-guest",
+        "as-its-release", "not-as-its-release",
+    ],
 )  # fmt: skip
 def test_what_is_inside_a_release_of_a_night_has_to_be_that_night(
     world, titles, release, inside, taken

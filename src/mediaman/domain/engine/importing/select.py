@@ -30,7 +30,12 @@ from functools import cache, cached_property
 from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
-from mediaman.domain.engine.decide.dated import aired_then, gives_only_a_day, has_words
+from mediaman.domain.engine.decide.dated import (
+    aired_then,
+    gives_only_a_day,
+    has_words,
+    says_the_same,
+)
 from mediaman.domain.engine.decide.whose import (
     Place,
     Says,
@@ -736,7 +741,8 @@ class Videos:
         ):
             return Left(file, Reason.NOT_MAIN, f"its name says {said.title}", in_doubt=True)
         ids, parsed = self.episodes(file), self._series(file.path.stem)
-        if not ids:
+        # Words the release has too were judged when it was fetched.
+        if not ids or says_the_same(parsed, self._series(self._grab.release_title)):
             return None
         numbered = self.claim(file) is not None
         after = parsed.after.removesuffix(f"-{parsed.release_group}")

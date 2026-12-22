@@ -79,12 +79,25 @@ def aired_then(
 def has_words(after: str, titles: Sequence[str]) -> bool:
     """Whether the words before the tags in *after* stand together in one of *titles*, as one of
     two guests may in the title of a night with both."""
-    said = [word[1] for word in takewhile(lambda word: not _tag(word), _words(after))]
+    said = _said(after)
     for title in titles:
         own = [folded for _, folded in _words(title)]
         if any(own[at : at + len(said)] == said for at in range(len(own))):
             return True
     return False
+
+
+def _said(after: str) -> list[str]:
+    return [word[1] for word in takewhile(lambda word: not _tag(word), _words(after))]
+
+
+def says_the_same(one: ParsedSeries, other: ParsedSeries) -> bool:
+    """Whether two names give one day, and the same words before their tags."""
+    return (
+        one.air_date is not None
+        and one.air_date == other.air_date
+        and _said(one.after) == _said(other.after)
+    )
 
 
 def _run_on(text: str) -> str:
