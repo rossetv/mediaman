@@ -59,7 +59,13 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL, load_show, namesakes
+from mediaman.domain.engine.library.namesakes import (
+    ASKED,
+    NOT_THERE_SQL,
+    load_show,
+    marked,
+    namesakes,
+)
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import Kind, rank
@@ -293,6 +299,8 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             (grab_id,),
         ).fetchone()
         movie = store.get_movie(conn, row["title_id"])
+        file = None if movie is None else movie["file_id"]
+        there = file is not None and marked(conn, films=True).get(file) != ASKED
         return GrabMatch(
             grab_id,
             "movie",
@@ -303,7 +311,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             titles=titles,
             minutes=store.runtime_minutes(conn, "movie", row["title_id"]),
             years=frozenset([movie["year"]] if movie and movie["year"] else []),
-            filled=frozenset([movie["id"]] if movie and movie["file_id"] else []),
+            filled=frozenset([movie["id"]] if movie and there else []),
             picked=bool(row["picked"]),
         )
     episodes = conn.execute(

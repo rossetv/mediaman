@@ -182,7 +182,7 @@ class World:
         long as a dict of them says; what the library has runs *there*."""
         for name in files:
             path = self.job / name
-            path.write_bytes(b"new video " * 9)
+            path.write_bytes(f"new video|{tracking}|{name}|".encode().ljust(90, b"x"))
         film = self.unit.kind == "movie"
         grab = state.begin_grab(
             self.conn, tracking_id=tracking, kind=self.unit.kind,
@@ -195,9 +195,11 @@ class World:
         self.next: list[Unit] = []
 
         def read(path):
-            each = minutes.get(path.name) if isinstance(minutes, dict) else minutes
-            if path.name not in files:
+            # Told by what it holds, as it is read where it was placed too.
+            what, *whose = path.read_bytes().decode().split("|")
+            if what != "new video" or whose[0] != tracking:
                 return there and there * 60.0
+            each = minutes.get(whose[1]) if isinstance(minutes, dict) else minutes
             return each and each * 60.0
 
         done = Importer(
@@ -429,6 +431,8 @@ def test_the_shows_id_does_not_make_another_shows_release_its_own(world, name):
         ("Harbour.Lights.US.S01E01.1080p.WEB-DL.H.264-GRP", True),
         ("Harbor.Lights.S01E01.1080p.WEB-DL.H.264-GRP", False),
         ("Lights.S01E01.1080p.WEB-DL.H.264-GRP", False),
+        ("Harbours.Light.S01E01.1080p.WEB-DL.H.264-GRP", False),
+        ("BBC.Harbour.Lights.S01E01.1080p.WEB-DL.H.264-GRP", False),
     ],
 )
 def test_an_id_stands_in_for_a_name_nobody_knows_but_puts_no_file_at_risk(world, name, replaces):
@@ -436,6 +440,30 @@ def test_an_id_stands_in_for_a_name_nobody_knows_but_puts_no_file_at_risk(world,
     assert world.search(name) == [name]
     world.file(world.old, [world.eps[0]], RIGHT, quality="WEBDL-720p")
     assert world.search(name, reason="cutoff") == ([name] if replaces else [])
+
+
+@pytest.mark.parametrize("known", ["by its title", "by an alias"])
+def test_a_name_that_is_anothers_in_the_library_is_not_a_spin_offs_whatever_its_id_tag(
+    world, known
+):
+    if known == "by an alias":
+        store.add_alias(world.conn, "series", world.old, "The Pier", "tmdb")
+        world.conn.commit()
+    title = "The Pier Junior" if known == "by an alias" else "Harbour Lights Junior"
+    junior, _ = world.show(title, 903, 2020, 23, ("One",), "2020-02-21")
+    world.conn.commit()
+    world.unit, world.tags = Unit("tv", junior, 1), {"tvdbid": 7903}
+    name = f"{title.removesuffix(' Junior').replace(' ', '.')}.S01E01.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == [] == world.feed(name)
+    assert world.runner(name)[0].search_releases(TitleKey("tv", 903), 1) == ()
+
+
+def test_a_show_with_letters_for_a_name_may_be_posted_without_their_dots(world):
+    tide, _ = world.show("Maker's Agents of T.I.D.E.", 903, 2020, 23, ("One",), "2020-02-21")
+    world.conn.commit()
+    world.unit, world.tags = Unit("tv", tide, 1), {"tvdbid": 7903}
+    name = "Agents.of.TIDE.S01E01.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == [name]
 
 
 # --- A finished download ----------------------------------------------------
@@ -1078,6 +1106,28 @@ def test_a_file_that_comes_in_later_is_found_at_the_next_look(world):
     world.file(world.new, [world.new_eps[0]], None)
     world.file(world.old, [world.eps[0]], YEAR_AFTER)
     assert world.look() == 1
+
+
+def test_an_episode_fetched_in_doubt_is_marked_and_a_sure_copy_replaces_it_by_itself(world):
+    world.add_newer()
+    # Both shows run alike, but for the first episode of the newer one.
+    world.lengths(45, 45)
+    assert world.download(RIGHT_SILENT, "a.mkv", minutes=45)[0].result is Result.IMPORTED
+    file = store.get_episode(world.conn, world.eps[0])["file_id"]
+    assert world.state_of(file) == namesakes.TAKEN
+    [row] = namesakes.files_of_others(world.conn)
+    assert row["other_show"] == "Harbour Lights (2024)"
+    # No look takes the mark off, and what tells as little replaces nothing.
+    world.look(minutes=45)
+    assert world.state_of(file) == namesakes.TAKEN
+    assert world.search(SILENT, reason="cutoff") == []
+
+    worse = RIGHT.replace("1080p", "720p")
+    assert world.search(worse, reason="cutoff") == [worse]
+    done, _ = world.download(worse, "b.mkv", minutes=45, there=45, origin="upgrade", tracking="2")
+    assert done.result is Result.IMPORTED
+    assert store.get_episode_file(world.conn, file) is None
+    assert namesakes.marked(world.conn) == {}
 
 
 @pytest.mark.parametrize(

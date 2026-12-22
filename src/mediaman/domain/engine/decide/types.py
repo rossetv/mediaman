@@ -7,7 +7,7 @@ A movie has one slot, its title id; a show has one per episode, the episode's id
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -89,6 +89,10 @@ class TitleContext:
     #: The file each slot has, scored with ``merged.language_score``; a slot with no file, or
     #: with one that is another show's, is absent.
     standings: Mapping[int, Standing] = field(default_factory=dict)
+    #: How many downloads of the title wait for a person to say whether they are another title's.
+    in_doubt: int = 0
+    #: Whether a name, posted with that year or 0 for none, is exactly another library title's.
+    is_anothers: Callable[[Collection[str], int], bool] = lambda _names, _year: False
     #: Slots an active grab already covers.
     active: frozenset[int] = frozenset()
 

@@ -43,7 +43,7 @@ import logging
 import os
 import posixpath
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -59,9 +59,10 @@ from mediaman.domain.engine.clients.base import (
     JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide.profiles import file_quality
+from mediaman.domain.engine.decide.profiles import file_quality, quality_named
 from mediaman.domain.engine.decide.whose import (
     Says,
+    Show,
     film_name_of,
     fits,
     going_by,
@@ -563,8 +564,14 @@ class Importer:
     def _hold_kept(self, conn: sqlite3.Connection, done: ImportResult) -> None:
         """Hold a failed grab whose folder stays for a video, so that a person sees it."""
         if done.result is Result.FAILED and done.folder is Folder.KEPT and done.grab_id is not None:
-            reason = not_placed_reason(*why_kept(done.flagged))
-            state.hold_failed_grab(conn, done.grab_id, self._clock(), error=reason)
+            reason, now = not_placed_reason(*why_kept(done.flagged)), self._clock()
+            in_doubt = any(f.reason is Reason.WHOSE for f in done.flagged)
+            if state.hold_failed_grab(conn, done.grab_id, now, error=reason, in_doubt=in_doubt):
+                held = state.get_grab(conn, done.grab_id)
+                if held is not None and in_doubt:
+                    kept = state.kept_in_doubt(conn, held["kind"], held["title_id"])
+                    for old in kept[state.MOST_IN_DOUBT :]:
+                        state.drop_in_doubt(conn, old["id"], now)
 
     def _look_through(
         self,
@@ -822,9 +829,9 @@ class Importer:
         """How long the library's files of the episodes *ids*, or of the film, run together; 0
         when that cannot be read, None when it has none, or they hold other episodes too."""
         files = _old_files(conn, grab, ids)
-        if grab.kind == "tv" and any(
-            row is not None and row["other_show_state"] not in (None, namesakes.KEPT)
-            for row in (store.get_episode_file(conn, f) for f in files)
+        if any(
+            row is not None and _other_show_state(row) not in (None, namesakes.KEPT)
+            for row in (_file_row(conn, grab.kind, f) for f in files)
         ):
             return None  # another show's, or it may be: it says nothing of this one's length
         title = _title(conn, grab)
@@ -1043,8 +1050,8 @@ class Importer:
         """*chosen* as left out, where the title's file there is not to go for it: that file may no
         longer be replaced, or is a good one and nothing shows the new one to be this title's."""
         why = self._strange(conn, grab, ids, chosen.seconds)
-        if why or not grab.namesakes:
-            return Left(chosen.file, Reason.WHOSE, why) if why else None
+        if why:
+            return Left(chosen.file, Reason.WHOSE, why)
         fetched = state.get_grab(conn, grab.grab_id)
         upgrades = fetched is not None and fetched["origin"] == "upgrade"
         for file_id in _old_files(conn, grab, ids):
@@ -1070,26 +1077,33 @@ class Importer:
         """Why a video is not to take the place of a file, for a person, where its release goes by
         a name the title is not known by, and so was taken by the indexer's id alone: it has to
         run as the title does."""
-        parsed = _parsed(grab)
-        fold = film_name_of if grab.kind == "movie" else name_of
-        titles = {parsed.title, *(parsed.movie.alternative_titles if parsed.movie else ())}
-        if parsed.series and parsed.series.year:
-            titles |= {f"{parsed.title} {parsed.series.year}"}  # a title may end in a year
-        if (
-            parsed.unparsed
-            or not _old_files(conn, grab, ids)
-            or not {fold(t) for t in titles}.isdisjoint(map(fold, grab.titles))
-            or same_words(titles, grab.titles)
-        ):
+        if not _old_files(conn, grab, ids) or not _by_id_alone(grab):
             return None
-        each = [e.minutes for e in grab.episodes if e.id in ids] or [grab.minutes]
-        listed = sum(m * 60.0 for m in each if m) if all(each) else None
-        share = _NEAR_FILM if grab.kind == "movie" else _NEAR
-        for whole in (listed, self._library_length(conn, grab, ids)):
-            if seconds and whole and abs(seconds - whole) <= share * whole:
-                return None
+        if _runs_like(grab, seconds, _listed(grab, ids), self._library_length(conn, grab, ids)):
+            return None
         runs = f"it runs {round(seconds / 60)} minutes" if seconds else "its length is not known"
-        return f"its name says {parsed.title}, and {runs}"
+        return f"its name says {_parsed(grab).title}, and {runs}"
+
+    def _doubt(
+        self, conn: sqlite3.Connection, grab: GrabMatch, step: sqlite3.Row, ids: tuple[int, ...]
+    ) -> dict[str, str | None]:
+        """What the store keeps of the file of *step*, placed now, where it may be another title's
+        for all its names and its length say, and no person picked it: nothing else has looked at
+        whose a file is that replaces none."""
+        if _a_person_says(state.get_grab(conn, grab.grab_id)):
+            return {}
+        named = _by_id_alone(grab)
+        if not (named or grab.namesakes):
+            return {}
+        source, target = Path(step["source_path"]), Path(step["target_path"])
+        look = Videos([VideoFile(source, source.name, 0)], grab, lambda _path: self._read(target))
+        [file] = look.files
+        marked = {"other_show_state": namesakes.TAKEN}
+        if named and not _runs_like(grab, look.length(file), _listed(grab, ids)):
+            return {**marked, "other_show": None}
+        if grab.namesakes and look.unproved(file):
+            return {**marked, "other_show": _likeliest(grab).label}
+        return {}
 
     def _runs_unlike(
         self,
@@ -1430,7 +1444,7 @@ class Importer:
         if target:
             protected.add(target)
             # What goes with another show's file is of that show: it goes with it.
-            others = grab.kind == "tv" and row["other_show_state"] in namesakes.NOT_THERE
+            others = _other_show_state(row) in namesakes.NOT_THERE
             if aside and others:
                 _move_sidecars(target, aside)
             elif not (aside or others):
@@ -1463,7 +1477,7 @@ class Importer:
         except OSError as exc:
             raise _Hold(f"the placed file is gone: {exc}", fail=True) from None
         relative = posixpath.relpath(target, posixpath.join(title.root, title.row["path"]))
-        fields = _file_fields(conn, grab, size)
+        fields = {**_file_fields(conn, grab, size), **self._doubt(conn, grab, step, episode_ids)}
         try:
             if grab.kind == "movie":
                 if grab.movie_id is None:
@@ -1475,6 +1489,20 @@ class Importer:
                 store.record_episode_file(conn, episode_ids, relative, self._clock(), **fields)
         except store.TitleEvicted as exc:
             raise _Stop(str(exc)) from None
+        if "other_show_state" in fields:
+            return
+        # What waited for a person as it may be another title's is no better than this one.
+        kind: Kind = "movie" if grab.kind == "movie" else "tv"
+        slots = (grab.movie_id,) if grab.movie_id is not None else episode_ids
+        for kept in state.kept_in_doubt(conn, kind, grab.title_id, slots):
+            known = kept["quality_name"]
+            held = (
+                quality_named(known)
+                if known
+                else parse_release(kept["release_title"], kind).quality
+            )
+            if (rank(kind, held) or 0) <= (rank(kind, quality_named(fields["quality_name"])) or 0):
+                state.drop_in_doubt(conn, kept["id"], self._clock())
 
     def _check_live(
         self,
@@ -1877,14 +1905,44 @@ def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ..
     if _a_person_says(fetched):
         return None
     rows = [_file_row(conn, grab.kind, f) for f in _old_files(conn, grab, ids)]
-    if all(row is None or _other_show_state(row) is not None for row in rows):
+    if all(row is None or _other_show_state(row) not in (None, namesakes.TAKEN) for row in rows):
         return None
-    parsed = _parsed(grab)
-    among = grab.namesakes
+    noun = "film" if grab.kind == "movie" else "episode"
+    return f"nothing tells it from {_likeliest(grab).label}, and the {noun} has a file"
+
+
+def _likeliest(grab: GrabMatch) -> Show:
+    """The first of the other titles that the release of *grab* may be of by its name."""
+    parsed, among = _parsed(grab), grab.namesakes
     if grab.show is not None and not parsed.unparsed:
         among = going_by((parsed.title,), grab.show, among) or among
-    noun = "film" if grab.kind == "movie" else "episode"
-    return f"nothing tells it from {among[0].label}, and the {noun} has a file"
+    return among[0]
+
+
+def _by_id_alone(grab: GrabMatch) -> bool:
+    """Whether the release goes by a name the title is not known by, and so was taken by the id the
+    indexer tags it with."""
+    parsed = _parsed(grab)
+    fold = film_name_of if grab.kind == "movie" else name_of
+    titles = {parsed.title, *(parsed.movie.alternative_titles if parsed.movie else ())}
+    if parsed.series and parsed.series.year:
+        titles |= {f"{parsed.title} {parsed.series.year}"}  # a title may end in a year
+    return (
+        not parsed.unparsed
+        and {fold(t) for t in titles}.isdisjoint(map(fold, grab.titles))
+        and not same_words(titles, grab.titles)
+    )
+
+
+def _listed(grab: GrabMatch, ids: Collection[int]) -> float | None:
+    """How long the episodes *ids*, or the film, run by the source, in seconds."""
+    each = [e.minutes for e in grab.episodes if e.id in ids] or [grab.minutes]
+    return sum(m * 60.0 for m in each if m) if all(each) else None
+
+
+def _runs_like(grab: GrabMatch, seconds: float | None, *wholes: float | None) -> bool:
+    share = _NEAR_FILM if grab.kind == "movie" else _NEAR
+    return any(seconds and w and abs(seconds - w) <= share * w for w in wholes)
 
 
 def _a_person_says(fetched: sqlite3.Row | None) -> bool:
@@ -1894,8 +1952,9 @@ def _a_person_says(fetched: sqlite3.Row | None) -> bool:
 
 
 def _other_show_state(row: sqlite3.Row) -> str | None:
-    """What is known of a file that may be another show's; nothing is kept of a film's."""
-    return row["other_show_state"] if "other_show_state" in row.keys() else None  # noqa: SIM118
+    """What is known of a file that is, or may be, another title's."""
+    known: str | None = row["other_show_state"]
+    return known
 
 
 def _title(conn: sqlite3.Connection, grab: GrabMatch) -> _Title | None:
@@ -1992,11 +2051,13 @@ def _spared(
     conn: sqlite3.Connection, grab: GrabMatch, file_id: int, episode_ids: Sequence[int]
 ) -> str | None:
     """Why the title's file is not to go for what *grab* brings (namesakes.spared), or None. Only
-    asked where another title has its name."""
+    asked where another title has its name, or the file is marked."""
     row = _file_row(conn, grab.kind, file_id)
     fetched = state.get_grab(conn, grab.grab_id)
     path = _file_path(conn, grab.kind, file_id)
-    if not grab.namesakes or row is None or fetched is None or path is None:
+    if row is None or fetched is None or path is None:
+        return None
+    if not grab.namesakes and _other_show_state(row) is None:
         return None
     if row["imported_from_grab_id"] == grab.grab_id:
         return None  # what this import brought, recorded just before it was cut short

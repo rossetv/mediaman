@@ -281,7 +281,7 @@ def others(conn):
     series = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
     found = []
     for n, how in enumerate(
-        ("replace", "lacks", "length", "runs", "unsure", "double", "outside"), 1
+        ("replace", "lacks", "length", "runs", "unsure", "double", "outside", "taken"), 1
     ):
         episode = store.add_episode(conn, series, 1, n, title=f"Part {n}")
         file = store.add_episode_file(conn, [episode], f"{n}.mkv", NOW)
@@ -301,9 +301,9 @@ def test_an_admin_sees_which_files_are_another_shows_and_what_is_done(api, other
     assert rows[0]["reason"] == (
         "This is Harbour Lights (2024), not Harbour Lights. Looking for the right one."
     )
-    assert [r["asks"] for r in rows] == [False] + [True] * 6
+    assert [r["asks"] for r in rows] == [False] + [True] * 7
     # Each doubt is told apart.
-    assert len({r["reason"] for r in rows}) == 7
+    assert len({r["reason"] for r in rows}) == 8
 
 
 def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
@@ -318,3 +318,20 @@ def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
     assert [(r["file_id"], r["asks"]) for r in rows[:2]] == [(others[0], False), (lacks, False)]
     assert length not in {r["file_id"] for r in rows}
     assert api.post(f"/api/engine/other-shows/{length}", json={"replace": True}).status_code == 404
+
+
+def test_an_admin_sees_a_film_that_may_be_another_and_says_what_is_done(api, conn):
+    film = store.add_movie(conn, tmdb_id=2, title="Lantern", now=NOW, year=2019)
+    file = store.add_movie_file(
+        conn, film, "a.mkv", NOW, other_show="Lantern (2019, 92 minutes)", other_show_state="taken"
+    )
+    [row] = api.get("/api/engine/numbering-review").json()["others"]
+    assert (row["file_id"], row["film"], row["series_title"]) == (file, True, "Lantern (2019)")
+    assert row["asks"] and "another film of the same name" in row["reason"]
+
+    assert api.post(f"/api/engine/other-shows/{file}", json={"replace": True}).status_code == 404
+    assert api.post(f"/api/engine/other-films/{file}", json={"replace": True}).status_code == 200
+    [row] = api.get("/api/engine/numbering-review").json()["others"]
+    assert not row["asks"] and "Looking for the right one" in row["reason"]
+    assert api.post(f"/api/engine/other-films/{file}", json={"replace": False}).status_code == 200
+    assert api.get("/api/engine/numbering-review").json()["others"] == []

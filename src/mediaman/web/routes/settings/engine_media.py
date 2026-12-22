@@ -290,7 +290,7 @@ def remove_mapping(
 
 @router.get("/numbering-review")
 def list_numbering_review() -> JSONResponse:
-    """The episodes whose number is in doubt, and those whose file is another show's."""
+    """The episodes whose number is in doubt, and the files that are another title's, or may be."""
     from mediaman.domain.engine.library import namesakes, store
 
     conn = get_db()
@@ -337,7 +337,37 @@ def list_numbering_review() -> JSONResponse:
         }
         for row in namesakes.files_of_others(conn)
     ]
+    others += [
+        {
+            "file_id": row["file_id"],
+            "film": True,
+            "series_title": f"{row['title']} ({row['year']})" if row["year"] else row["title"],
+            "season_number": None,
+            "episode_number": None,
+            "title": None,
+            "reason": _whose_film(row),
+            "asks": row["other_show_state"] in namesakes.IN_DOUBT,
+        }
+        for row in namesakes.films_in_doubt(conn)
+    ]
     return respond_ok({"episodes": items, "others": others})
+
+
+def _whose_film(row: sqlite3.Row) -> str:
+    """What is known of a film's file that may be another film's, and what is being done about it."""
+    from mediaman.domain.engine.library import namesakes
+
+    if row["other_show_state"] == namesakes.TAKEN:
+        return f"{_maybe('film', row['other_show'])} Replace it, or keep it?"
+    if not row["wanted"]:
+        return "You asked to replace it, but this film isn’t wanted, so no copy is looked for."
+    return "Looking for the right one. It replaces this file once it is in."
+
+
+def _maybe(kind: str, other: str | None) -> str:
+    if other is None:
+        return f"This may be another {kind}: it was posted under a name this one isn’t known by."
+    return f"This may be another {kind} of the same name, {other}."
 
 
 def _whose_file(row: sqlite3.Row) -> str:
@@ -352,10 +382,11 @@ def _whose_file(row: sqlite3.Row) -> str:
         namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
         namesakes.UNSURE: f"Its name says {other}, and its length doesn’t tell.",
         namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",
+        namesakes.TAKEN: _maybe("show", other),
     }.get(row["other_show_state"])
     if doubt:
         return f"{doubt} Replace it, or keep it?"
-    known = f"This is {other}, not {show}."
+    known = f"This is {other}, not {show}." if other else f"This may not be {show}."
     if row["other_show_state"] == namesakes.LACKS:
         return f"{known} {other} has no file of this episode. Replace it, or keep it?"
     if not row["wanted"]:
@@ -372,13 +403,24 @@ class _Settle(BaseModel):
 def settle_other_show(
     file_id: int, body: _Settle, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
+    return _settled(file_id, body, admin, film=False)
+
+
+@router.post("/other-films/{file_id}")
+def settle_other_film(
+    file_id: int, body: _Settle, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    return _settled(file_id, body, admin, film=True)
+
+
+def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResponse:
     from mediaman.domain.engine.library import namesakes
 
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
     try:
-        namesakes.settle(get_db(), file_id, replace=body.replace)
+        namesakes.settle(get_db(), file_id, replace=body.replace, film=film)
     except LookupError:
         return respond_err("not_found", status=404, message="This file was dealt with already.")
     return respond_ok()

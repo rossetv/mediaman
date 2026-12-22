@@ -67,7 +67,8 @@ _ONSET = re.compile(
 )
 #: The number of an episode in its season: S01E01, 1x01.
 _EPISODE = re.compile(
-    r"(?<![a-z0-9])(?:s\d{1,2}[ ._-]?(?:e\d{1,3})+|\d{1,2}x\d{2,3})(?![a-z0-9])", re.IGNORECASE
+    r"(?<![a-z0-9])(?:s\d{1,2}[ ._-]?(?:e\d{1,3})+|\d{1,2}x(?!26[456])\d{2,3})(?![a-z0-9])",
+    re.IGNORECASE,
 )
 #: What a name says of who made or posted the file, and not of what it is.
 _NOTE = re.compile(

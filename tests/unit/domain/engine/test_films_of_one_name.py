@@ -10,12 +10,13 @@ import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import EngineError, GrabRefused, RejectionKind, TitleKey
+from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Folder, Result, is_not_placed
 from mediaman.domain.engine.library import namesakes, store
-from tests.unit.domain.engine.test_shows_of_one_name import ISO, World
+from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW, World
 
 KEY = TitleKey("movie", 801)
 SILENT = "Lantern.2019.2160p.WEB-DL.H.265-GRP"
@@ -192,6 +193,8 @@ def test_an_id_stands_in_for_a_name_that_contradicts_nothing(world, name):
         ("Lantern: The Long Night", 2012, "Lantern.3.The.Long.Night.2012"),
         ("Lantern Street", 2012, "Lantern.Street.2.2012"),
         ("Someone's Lantern Street", 2012, "Lantern.Street.2012"),
+        ("The Lantern Keepers", 2015, "The.Lantern.Keeper.2015"),
+        ("Ocean Lantern", 2004, "Oceans.Lantern.2004"),
     ],
 )
 def test_the_films_own_id_and_year_let_it_be_named_otherwise(world, title, year, name):
@@ -225,7 +228,26 @@ def test_a_film_that_has_a_season_in_its_name_is_found(world):
     assert world.search(name) == [name]
 
 
+@pytest.mark.parametrize(("year", "taken"), [(2019, False), (1982, True)])
+def test_a_name_that_is_another_films_in_the_library_is_that_films_whatever_its_id_tag(
+    world, year, taken
+):
+    world.other(title="Lantern Street", year=year)
+    world.film = world.add("Lantern Street Nights", 804, 2019, 100)
+    world.unit, world.tags["tmdbid"] = Unit("movie", world.film), 804
+    name = "Lantern.Street.2019.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == ([name] if taken else []) == world.feed(name)
+
+
 # --- A finished download ------------------------------------------------------
+
+
+@pytest.mark.parametrize("tags", ["DD5.1x264", "AAC2.0x265", "DTS5.1x265"])
+def test_a_file_whose_codec_follows_its_channels_is_no_episode(world, tags):
+    world.hold()
+    release = f"Lantern.2019.2160p.BluRay.{tags}-GRP"
+    done, _ = world.download(release, f"{release}.mkv", minutes=100, there=100, origin="upgrade")
+    assert done.result is Result.IMPORTED
 
 
 @pytest.mark.parametrize("how", ["in the library", "outside it", "by an alias"])
@@ -364,3 +386,134 @@ def test_a_film_with_no_folder_gets_one_with_its_year_and_id(world):
     assert world.download(SILENT, "a.mkv", minutes=100)[0].result is Result.IMPORTED
     folder = Path(store.get_title_path(world.conn, "movie", world.film))
     assert folder.name == "Lantern (2019) {tmdb-801}"
+
+
+# --- A film's only file, taken in doubt ---------------------------------------
+
+
+def _take_in_doubt(world, other=92, minutes=130, release=SILENT):
+    """The film has no file, and gets one that may be the other film."""
+    world.other(other)
+    assert world.download(release, "a.mkv", minutes=minutes)[0].result is Result.IMPORTED
+    return store.get_movie(world.conn, world.film)["file_id"]
+
+
+def _mark(world):
+    file = store.get_movie(world.conn, world.film)["file_id"]
+    return store.get_movie_file(world.conn, file)["other_show_state"]
+
+
+def _asked_about(world):
+    return [line for line in namesakes.problems(world.conn) if "Lantern" in line]
+
+
+def test_a_film_taken_in_doubt_is_put_before_a_person_until_they_keep_it(world):
+    file = _take_in_doubt(world)
+    [row] = namesakes.films_in_doubt(world.conn)
+    assert (row["file_id"], row["other_show"]) == (file, "Lantern (2019, 92 minutes)")
+    assert "may be another film" in _asked_about(world)[0]
+
+    namesakes.settle(world.conn, file, replace=False, film=True)
+    assert namesakes.films_in_doubt(world.conn) == [] == _asked_about(world)
+    assert world.search(HELD, reason="cutoff") == []
+
+
+def test_a_copy_that_is_surely_the_film_replaces_one_taken_in_doubt_by_itself(world):
+    _take_in_doubt(world, release=SILENT.replace("WEB-DL", "BluRay"))
+    # It is looked for though the file is at the cutoff, and taken though it is a worse copy.
+    assert [u.unit for u in planner.wanted_lists(world.conn, NOW).cutoff_unmet] == [world.unit]
+    assert world.search(HELD, reason="cutoff") == [HELD]
+    done, _ = world.download(
+        HELD, "b.mkv", minutes=100, there=130, origin="upgrade", tracking="second"
+    )
+    assert done.result is Result.IMPORTED
+    assert _mark(world) is None and namesakes.films_in_doubt(world.conn) == []
+
+
+def test_a_copy_in_doubt_does_not_replace_another_in_doubt(world):
+    _take_in_doubt(world, other=97, minutes=100)
+    better = SILENT.replace("WEB-DL", "BluRay")
+    assert world.search(better, reason="cutoff") == [] == world.feed(better)
+    done, _ = world.download(
+        better, "b.mkv", minutes=100, there=100, origin="upgrade", tracking="second"
+    )
+    assert done.result is Result.FAILED and done.folder is Folder.KEPT
+
+
+def test_a_film_a_person_has_replaced_is_looked_for_again_without_the_same_release(world):
+    file = _take_in_doubt(world, other=97, minutes=100)
+    namesakes.settle(world.conn, file, replace=True, film=True)
+    assert world.film in {s for u in planner.wanted_lists(world.conn, NOW).missing for s in u.slots}
+    assert world.search(SILENT) == []
+    better = SILENT.replace("WEB-DL", "BluRay")
+    assert world.search(better) == [better]
+    done, _ = world.download(better, "b.mkv", minutes=100, there=100, tracking="second")
+    assert done.result is Result.IMPORTED and _mark(world) == namesakes.TAKEN
+
+
+@pytest.mark.parametrize(("minutes", "mark"), [(100, None), (80, "taken"), (None, "taken")])
+def test_a_film_taken_by_its_id_alone_is_in_doubt_unless_it_runs_as_long(world, minutes, mark):
+    if minutes is None:  # nothing says how long the film is
+        world.conn.execute("UPDATE engine_movies SET runtime_minutes = NULL")
+        world.conn.commit()
+    name = "Laterne.2019.GERMAN.1080p.WEB-DL.H.264-GRP"
+    assert world.download(name, "a.mkv", minutes=minutes or 100)[0].result is Result.IMPORTED
+    assert _mark(world) == mark
+
+
+def test_a_release_a_person_picked_is_not_asked_about(world):
+    world.other(97)
+    done, _ = world.download(SILENT, "a.mkv", minutes=100, picked=True)
+    assert done.result is Result.IMPORTED and _mark(world) is None
+
+
+# --- Downloads kept for a person ----------------------------------------------
+
+
+def _wait(world, *names, minutes=130):
+    """A download of each of *names* waits for a person, as it may be the other film."""
+    for name in names:
+        done, _ = world.upgrade(name, minutes, tracking=name)
+        assert done.folder is Folder.KEPT
+
+
+def _waiting(world):
+    return [g["release_title"] for g in state.kept_in_doubt(world.conn, "movie", world.film)]
+
+
+FOUR = [SILENT.replace("GRP", f"GRP{n}") for n in range(4)]
+
+
+def test_at_most_three_downloads_of_a_title_wait_for_a_person_the_newest(world):
+    world.other()
+    world.hold()
+    _wait(world, *FOUR)
+    assert _waiting(world) == FOUR[:0:-1]
+    oldest = world.conn.execute("SELECT * FROM engine_grabs ORDER BY id").fetchone()
+    assert oldest["state"] == "cancelled"
+    assert world.held.exists()
+
+
+def test_while_three_wait_no_fourth_in_doubt_is_fetched(world):
+    world.other()
+    world.hold()
+    _wait(world, *FOUR[:2])
+    assert world.search(FOUR[3], reason="cutoff") == [FOUR[3]]
+    _wait(world, FOUR[2])
+    assert world.search(FOUR[3], reason="cutoff") == [] == world.feed(FOUR[3])
+
+
+@pytest.mark.parametrize(("sure", "left"), [("2160p", []), ("1080p", [SILENT])])
+def test_what_waits_goes_once_a_sure_copy_as_good_is_in(world, sure, left):
+    world.other()
+    world.hold(quality="HDTV-720p")
+    _wait(world, SILENT)
+    world.upgrade(HELD.replace("1080p", sure), 100, tracking="sure")
+    assert _mark(world) is None and _waiting(world) == left
+
+
+def test_what_waits_goes_once_a_person_keeps_the_file(world):
+    file = _take_in_doubt(world)
+    _wait(world, SILENT.replace("WEB-DL", "BluRay"))
+    namesakes.settle(world.conn, file, replace=False, film=True)
+    assert _waiting(world) == []

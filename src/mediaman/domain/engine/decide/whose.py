@@ -48,6 +48,7 @@ _EARLY = timedelta(days=2)
 
 _IN_BRACKETS = re.compile(r"\s*[(\[](?:(?:19|20)\d{2}|[A-Z]{2,3})[)\]]\s*$")
 _YEAR = re.compile(r"(?:19|20)\d{2}")
+_ACRONYM = re.compile(r"\b(?:[^\W\d_]\.){2,}(?:[^\W\d_]\b)?")
 _WORD = re.compile(r"[^\W_]+")
 #: The number of its part at the end of an episode's title.
 _PART = re.compile(
@@ -275,6 +276,11 @@ _SMALL = frozenset(
     | {"las", "una", "uno", "del", "von", "que"}
 )
 _COUNTRIES = frozenset({"us", "usa", "uk", "au", "nz", "ca"})
+#: Who a title is posted with the name of before it, and no other title by itself.
+_MAKERS = frozenset(
+    {"abc", "amazon", "amc", "bbc", "cbs", "dc", "dcs", "disney", "hbo", "hulu", "itv", "marvel"}
+    | {"marvels", "nbc", "netflix", "nhk", "pbs"}
+)
 _PACKS = frozenset(
     {"duology", "trilogy", "quadrilogy", "tetralogy", "anthology", "collection", "boxset"}
 )
@@ -305,7 +311,8 @@ _NUMBERS = {
 
 def _name_words(name: str) -> frozenset[str]:
     """The words of a title that tell it from others, its numbers as figures."""
-    words = frozenset(_NUMBERS.get(f, f) for _, f in _words(plain_name(name)))
+    whole = _ACRONYM.sub(lambda found: found[0].replace(".", "") + " ", plain_name(name))
+    words = frozenset(_NUMBERS.get(f, f) for _, f in _words(whole))
     return words - _COUNTRIES or words
 
 
@@ -320,12 +327,12 @@ _SPELLINGS = tuple(
 
 
 def _spelled(words: Iterable[str]) -> frozenset[str]:
-    """*words* with those spelled in two ways as one."""
+    """*words* with those spelled in two ways, or of one thing and several, as one."""
 
     def one(word: str) -> str:
         for pattern, other in _SPELLINGS if len(word) > 3 else ():
             word = pattern.sub(other, word)
-        return word
+        return re.sub(r"(?<=[^\Ws]{3})s$", "", word)
 
     return frozenset(map(one, words))
 
@@ -338,10 +345,11 @@ def same_words(titles: Iterable[str], names: Iterable[str]) -> bool:
 def names_another(title: str, names: Iterable[str], *, dated: bool, foreign: bool) -> bool:
     """Whether *title*, which a release tagged with a title's id goes by, is another's than the one
     known by *names*: a sequel, a pack, or a title that only has a word in common with it. Not one
-    spelled otherwise, or cut short, nor one that has nothing in common, which may be its name in
+    spelled otherwise, cut short, or with who made it before it, nor one that has nothing in common, which may be its name in
     another language; and with the title's year, which *dated* says the release has, not one with
     more words or a number after the name. *foreign* says that it is in another language."""
-    theirs, ours = _spelled(_name_words(title)), [_spelled(_name_words(n)) for n in names]
+    theirs = _name_words(title)
+    theirs, ours = _spelled(theirs - _MAKERS or theirs), [_spelled(_name_words(n)) for n in names]
     known = frozenset().union(*ours)
     if theirs & _PACKS - known:
         return True

@@ -160,6 +160,14 @@ def test_a_file_of_another_show_can_be_kept_and_one_in_doubt_replaced() -> None:
     ]
 
 
+def test_a_film_that_may_be_another_is_kept_apart_from_an_episode_of_the_same_file_number() -> None:
+    got = _run("otherFilms")
+    assert got["names"] == ["Example Show S1 E1", "Lantern (2019)"]
+    assert got["nav"] == "2 files to check"
+    assert got["left"] == ["Example Show S1 E1"] and got["errors"] == []
+    assert got["posted"] == [["POST", "/api/engine/other-films/1", {"replace": False}]]
+
+
 def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
     got = _run("pathsAdd")
     assert got["relative"]["posts"] == 0 and "slash" in got["relative"]["said"]

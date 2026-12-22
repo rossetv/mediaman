@@ -212,6 +212,21 @@ const scenarios = {
     return { before, after, left: buttons().length, posted: p.calls, errors: p.errors };
   },
 
+  async otherFilms() {
+    const row = (more) => ({ file_id: 1, title: null, reason: 'This may be another film.', asks: true, ...more });
+    const show = row({ series_title: 'Example Show', season_number: 1, episode_number: 1 });
+    const film = row({ film: true, series_title: 'Lantern (2019)', season_number: null, episode_number: null });
+    const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 2 } }, {
+      'GET /api/engine/numbering-review': { episodes: [], others: [show, film] },
+      'POST /api/engine/other-films/1': { ok: true },
+    });
+    const rows = () => p.top().querySelectorAll('.stxl-file');
+    const names = rows().map((li) => li.querySelector('.stxl-ep__n').textContent);
+    const nav = p.nav();
+    await p.press(rows()[1].querySelectorAll('button')[0]);
+    return { names, nav, left: rows().map((li) => li.querySelector('.stxl-ep__n').textContent), posted: p.calls, errors: p.errors };
+  },
+
   async doubtsSend() {
     const p = await doubts(two());
     const facts = p.text('small')[0];

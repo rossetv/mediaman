@@ -303,6 +303,21 @@ def test_a_new_show_that_plex_has_already_takes_the_folder_it_is_in(conn, librar
     assert _add(conn, SHOW, press=press).title.folder == "/media/tv/Harbour Lights"
 
 
+def test_a_film_plex_has_in_a_folder_with_its_marks_written_otherwise_stays_in_it(
+    conn, libraries, press
+):
+    tmdb = Tmdb()
+    tmdb.movies = {21: MovieInfo(tmdb_id=21, title="Lantern: Rising", year=2021)}
+    path = "/media/films/Lantern - Rising (2021)/film.mkv"
+    insert_media_item(conn, id="f1", media_type="movie", file_path=path)
+    conn.execute("UPDATE media_items SET tmdb_id = 21")
+    conn.commit()
+
+    added = _add(conn, FILM, press=press, tmdb=tmdb)
+
+    assert added.title.folder == "/media/films/Lantern - Rising (2021)"
+
+
 def test_a_new_show_added_for_some_seasons_wants_those_alone_and_none_added_later(
     conn, libraries, press
 ):

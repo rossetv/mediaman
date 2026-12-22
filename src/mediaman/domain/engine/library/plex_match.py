@@ -113,15 +113,10 @@ def _not_in_plex(conn: sqlite3.Connection, kind: str) -> list[sqlite3.Row]:
 def _files(conn: sqlite3.Connection, kind: str, where: str, value: int | None) -> dict[str, bool]:
     """The path of each file of the titles *where* finds, with whether the engine fetched it. One
     the engine itself holds to be another show's is left out."""
-    title, file, link, sure = (
-        ("engine_movies", "engine_movie_files", "movie_id", "")
+    title, file, link = (
+        ("engine_movies", "engine_movie_files", "movie_id")
         if kind == "movie"
-        else (
-            "engine_series",
-            "engine_episode_files",
-            "series_id",
-            " AND f.other_show_state IS NULL",
-        )
+        else ("engine_series", "engine_episode_files", "series_id")
     )
     return {
         posixpath.join(row["root"], row["folder"], row["relative_path"]): bool(row["fetched"])
@@ -130,7 +125,7 @@ def _files(conn: sqlite3.Connection, kind: str, where: str, value: int | None) -
             f" f.imported_from_grab_id IS NOT NULL AS fetched FROM {file} f"
             f" JOIN {title} t ON t.id = f.{link}"
             " JOIN engine_root_folders r ON r.id = t.root_folder_id"
-            f" WHERE t.path IS NOT NULL{sure} AND {where}",
+            f" WHERE t.path IS NOT NULL AND f.other_show_state IS NULL AND {where}",
             (value,),
         )
     }

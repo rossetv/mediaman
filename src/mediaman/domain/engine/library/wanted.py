@@ -13,7 +13,7 @@ import sqlite3
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
-from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL, TAKEN
 from mediaman.domain.engine.library.store import _table, show_evicted, unknown_quality_at_cutoff
 from mediaman.domain.engine.state import RESET_ATTEMPTS_SQL, own_transaction
 
@@ -69,6 +69,8 @@ def _needs_file(
 ) -> bool:
     if file_row is None:
         return True
+    if file_row["other_show_state"] == TAKEN:
+        return True
     if unknown_quality_at_cutoff(file_row):
         return False
     return below(file_row, profile)
@@ -122,7 +124,8 @@ def _wanted(
 
 def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[sqlite3.Row]:
     """Monitored episodes of monitored, non-evicted seasons with no file or a file below cutoff;
-    one that is another show's (``namesakes.NOT_THERE``) counts as none.
+    one that is another show's (``namesakes.NOT_THERE``) counts as none, and one that may be, taken
+    as the only one, is below it.
 
     Each row is the episode's, plus resolved_profile_id and resolved_overrides.
     """
@@ -144,7 +147,8 @@ def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list
 
 
 def wanted_movies(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[sqlite3.Row]:
-    """Monitored, non-evicted movies with no file or a file below cutoff.
+    """Monitored, non-evicted movies with no file or a file below cutoff; one a person has replaced
+    as another film's counts as none, and one that may be another's is below it.
 
     Each row is the movie's, plus resolved_profile_id and resolved_overrides.
     """
@@ -159,7 +163,8 @@ def wanted_movies(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[s
         "SELECT f.*"
         + _MOVIES_FROM
         + " JOIN engine_movie_files f ON f.id = m.file_id"
-        + _MOVIES_WHERE,
+        + _MOVIES_WHERE
+        + f" AND f.id NOT IN ({FILMS_NOT_THERE_SQL})",
         below_cutoff,
     )
 

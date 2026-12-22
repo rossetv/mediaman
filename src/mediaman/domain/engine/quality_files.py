@@ -303,12 +303,13 @@ def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
         f["file_id"]: f["other_show_state"] in namesakes.IN_DOUBT
         for f in namesakes.files_of_others(conn)
     }
+    films = [f["other_show_state"] in namesakes.IN_DOUBT for f in namesakes.films_in_doubt(conn)]
     return {
         "episodes": sum(r[1] for r in rows),
         "shows": [r[0] for r in rows[:3]],
         "show_count": len(rows),
-        "other_files": len(files),
-        "files_to_check": sum(files.values()),
+        "other_files": len(files) + len(films),
+        "files_to_check": sum(files.values()) + sum(films),
     }
 
 

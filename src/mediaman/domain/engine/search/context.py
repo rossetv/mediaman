@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import cast
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
@@ -121,6 +122,17 @@ def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleCont
         imdb_id=title["imdb_id"],
         original_language=title["original_language"],
         runtime_minutes=title["runtime_minutes"],
+        in_doubt=len(state.kept_in_doubt(conn, unit.kind, unit.title_id)),
+        is_anothers=namesakes.belongs_elsewhere(conn, alias_kind, unit.title_id),
+    )
+
+
+def _standing(file: sqlite3.Row, base: TitleContext) -> Standing:
+    mark = file["other_show_state"]
+    return replace(
+        file_standing(file, base.merged, base.original_language),
+        left_alone=mark not in (None, namesakes.TAKEN),
+        doubtful=mark == namesakes.TAKEN,
     )
 
 
@@ -148,8 +160,8 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
         file = conn.execute(
             "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
         ).fetchone()
-        if file is not None:
-            standings[slot] = file_standing(file, base.merged, base.original_language)
+        if file is not None and file["other_show_state"] != namesakes.ASKED:
+            standings[slot] = _standing(file, base)
     active = conn.execute(
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
     ).fetchone()
@@ -252,10 +264,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
             wanted.add(row["id"])
         file = files.get(row["file_id"])
         if file is not None and file["other_show_state"] not in namesakes.NOT_THERE:
-            standings[row["id"]] = replace(
-                file_standing(file, base.merged, base.original_language),
-                left_alone=file["other_show_state"] is not None,
-            )
+            standings[row["id"]] = _standing(file, base)
     return replace(
         base,
         tvdb_id=series["tvdb_id"],

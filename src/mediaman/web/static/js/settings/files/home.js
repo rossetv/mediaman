@@ -169,7 +169,7 @@
         ? shows.slice(0, 2).join(', ') + ' and ' + (doubts.show_count - 2) + ' others' : F.join(shows);
       out += askRow(F.plural(doubts.episodes, 'episode') + ' to check', F.esc(names));
     }
-    if (doubts.other_files) out += askRow(F.plural(doubts.other_files, 'file') + ' of another show', 'Two shows share a name');
+    if (doubts.other_files) out += askRow(F.plural(doubts.other_files, 'file') + ' of another title', 'Two titles share a name');
     return out ? '<div class="yo-group stxf-top">' + out + '</div>' : '';
   }
 

@@ -67,6 +67,8 @@ _FILE_FIELDS = (
     "release_group",
     "release_title",
     "imported_from_grab_id",
+    "other_show",
+    "other_show_state",
 )
 
 
@@ -221,6 +223,11 @@ def set_title_path(
             raise LookupError(f"no {kind} {title_id}")
 
 
+def _letters(folder: str) -> str:
+    """The letters and figures alone of a folder's name."""
+    return re.sub(r"[\W_]+", "", folded(folder))
+
+
 def free_folder(
     conn: sqlite3.Connection,
     kind: str,
@@ -234,7 +241,7 @@ def free_folder(
     """*folder*, which a new title is to get, with the title's year and then its id where another
     title, tracked or only in the library, has that folder already: two shows of one name would
     share their files' names too, and one's could take the place of the other's. A title the
-    library has in a folder of its name alone, as folders were named before, stays in it."""
+    library has in a folder of its name, however its marks are written, stays in it."""
     taken = [
         posixpath.join(row["root"], row["rel"])
         for table in ("engine_series", "engine_movies")
@@ -251,7 +258,7 @@ def free_folder(
         if row["file_path"]:
             (mine if own else taken).append(row["file_path"])
     # A disk may tell neither letter cases nor accents' spellings apart.
-    held, has = ([folded(posixpath.normpath(p)) + "/" for p in paths] for paths in (taken, mine))
+    held = [folded(posixpath.normpath(path)) + "/" for path in taken]
     root = conn.execute(
         "SELECT path FROM engine_root_folders WHERE id = ?", (root_folder_id,)
     ).fetchone()["path"]
@@ -259,12 +266,15 @@ def free_folder(
     base = folder.encode()[:200].decode(errors="ignore").rstrip(" .")
     dated = [f"{base} ({year})"] if year and not folder.endswith(f"({year})") else []
     named = folder.removesuffix(f" {{tmdb-{tmdb_id}}}")
-    before = [n for n in (named, named.removesuffix(f" ({year})")) if n != folder]
+    names = {_letters(named), _letters(named.removesuffix(f" ({year})"))} - {""}
+    above = posixpath.normpath(root) + "/"
+    has = (
+        posixpath.normpath(p).removeprefix(above).split("/") for p in mine if p.startswith(above)
+    )
+    before = sorted({path[0] for path in has if len(path) > 1 and _letters(path[0]) in names})
     for choice in (*before, folder, *dated):
         at = folded(posixpath.normpath(posixpath.join(root, choice))) + "/"
-        if any(path.startswith(at) for path in held):
-            continue
-        if choice not in before or any(path.startswith(at) for path in has):
+        if not any(path.startswith(at) for path in held):
             return choice
     return f"{base} {{tmdb-{tmdb_id}}}"
 

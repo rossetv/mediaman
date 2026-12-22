@@ -17,7 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -35,6 +35,9 @@ _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 OTHER_SHOW = "the download is of another show: "
 #: The same where it may be.
 MAYBE_OTHER_SHOW = "the download may be of another show: "
+#: The most downloads of a title kept for a person to say whether they are another title's: each
+#: takes the room of a film.
+MOST_IN_DOUBT = 3
 _BLOCKS_SQL = (
     f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
     f" AND COALESCE(reason, '') NOT LIKE '{MAYBE_OTHER_SHOW}%'))"
@@ -80,7 +83,7 @@ _GRAB_COLUMNS = frozenset(
     {
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
-        "revision_real", "priority", "requested_by", "asked", "picked",
+        "revision_real", "priority", "requested_by", "asked", "picked", "in_doubt",
     }
 )  # fmt: skip
 
@@ -410,21 +413,54 @@ def fail_sending_grab(
     return bool(moved)
 
 
-def hold_failed_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+def hold_failed_grab(
+    conn: sqlite3.Connection, grab_id: int, now: str, *, error: str, in_doubt: bool = False
+) -> bool:
     """Hold, as a fault of ours, a grab failed for its release that left a video a person should
     see. Its episodes or movie stay free for another release, and it keeps no size, as nothing of
-    it is still to arrive: no version of mediaman then makes room for it. False when the grab is
-    not a failed release."""
+    it is still to arrive: no version of mediaman then makes room for it. *in_doubt* says it is
+    kept as it may be another title's. False when the grab is not a failed release."""
     with own_transaction(conn):
         return (
             conn.execute(
                 "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?,"
-                " last_error = ?, our_fault = 1, size_bytes = NULL"
+                " last_error = ?, our_fault = 1, size_bytes = NULL, in_doubt = ?"
                 " WHERE id = ? AND state = 'failed' AND our_fault = 0",
-                (now, now, error, grab_id),
+                (now, now, error, int(in_doubt), grab_id),
             ).rowcount
             > 0
         )
+
+
+def kept_in_doubt(
+    conn: sqlite3.Connection, kind: str, title_id: int, slots: Collection[int] | None = None
+) -> list[sqlite3.Row]:
+    """The downloads of the title kept as they may be another title's, newest first; with *slots*,
+    those for nothing but these episodes, or this movie."""
+    rows = conn.execute(
+        "SELECT * FROM engine_grabs WHERE kind = ? AND title_id = ? AND state = 'held'"
+        " AND in_doubt = 1 ORDER BY id DESC",
+        (kind, title_id),
+    ).fetchall()
+    if slots is None:
+        return rows
+    return [row for row in rows if _grab_slots(conn, row["id"]) <= set(slots)]
+
+
+def _grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT COALESCE(episode_id, movie_id) FROM engine_grab_items WHERE grab_id = ?",
+            (grab_id,),
+        )
+    }
+
+
+def drop_in_doubt(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
+    """Let go a download kept in doubt that nobody needs any more; the watcher removes its folder."""
+    with contextlib.suppress(ValueError):  # a person let it go meanwhile
+        set_grab_state(conn, grab_id, "cancelled", now, error="no longer needed")
 
 
 def replaced_by(conn: sqlite3.Connection, grab_id: int) -> str | None:

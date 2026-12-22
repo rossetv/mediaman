@@ -39,7 +39,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -657,7 +657,8 @@ def _missing(
             + _MOVIES_FROM
             + _MOVIES_WHERE
             + ("" if title is None else " AND m.id = ?")
-            + " AND m.file_id IS NULL AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+            + f" AND (m.file_id IS NULL OR m.file_id IN ({FILMS_NOT_THERE_SQL}))"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
             " WHERE i.active = 1 AND i.movie_id = m.id)",
             one,
         ):
