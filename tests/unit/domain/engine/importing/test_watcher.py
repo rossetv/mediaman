@@ -31,6 +31,7 @@ from mediaman.domain.engine.importing.run import (
     folder_owners,
     is_not_placed,
     kept_folders,
+    not_placed_reason,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.select import Left, Reason, VideoFile
@@ -2236,3 +2237,57 @@ def test_the_record_of_kept_folders_keeps_what_an_earlier_process_wrote(
     client.down = False
     w.poll()
     assert set(kept_folders(conn)) == {str(earlier), str(away), str(lib[1])}
+
+
+def _kept_downloads(conn, lib, client, count, *, origin="press"):
+    """*count* downloads of one film, oldest first, each failed with a video nobody could place
+    and held for it, with its folder and history entry."""
+    movie = store.add_movie(conn, tmdb_id=21, title="Example Movie", now=NOW)
+    if origin == "upgrade":
+        store.add_movie_file(conn, movie, "film.mkv", NOW, quality_name="HDTV-720p")
+    copies = []
+    for n in range(count):
+        name = f"trk-part-{n}"
+        folder = _movie_job_folder(lib, name)
+        gid = state.begin_grab(
+            conn, tracking_id=name, kind="movie", title_id=movie, release_title=name,
+            origin=origin, now=EARLIER, movie_id=movie,
+        )  # fmt: skip
+        for step in ("completed", "importing", "failed"):
+            state.set_grab_state(conn, gid, step, EARLIER)
+        assert state.hold_failed_grab(conn, gid, EARLIER, error=not_placed_reason(5))
+        path = f"/downloads/.mediaman-incoming/mm-movies/{name}"
+        client.finished.append(_done(path, tracking=name, category="mm-movies", client_id=str(n)))
+        copies.append((gid, folder))
+    return copies
+
+
+def test_the_copy_kept_from_an_upgrade_nobody_asked_for_is_removed(conn, lib, client, make):
+    [(gid, folder)] = _kept_downloads(conn, lib, client, 1, origin="upgrade")
+
+    make().poll()
+
+    assert not folder.exists() and [j.tracking_id for j in client.removed] == ["trk-part-0"]
+    # A failed copy still, so that it goes on counting as one that could not be used.
+    grab = state.get_grab(conn, gid)
+    assert (grab["state"], grab["our_fault"], grab["state_since"]) == ("failed", 0, EARLIER)
+
+
+def test_of_the_copies_kept_for_a_title_only_the_newest_three_stay(conn, lib, client, make):
+    copies = _kept_downloads(conn, lib, client, 4)
+
+    make().poll()
+
+    assert [folder.exists() for _, folder in copies] == [False, True, True, True]
+    assert [_state(conn, gid) for gid, _ in copies] == ["failed", "held", "held", "held"]
+
+
+def test_a_kept_copy_whose_folder_another_download_shares_stays(conn, lib, client, make):
+    [(gid, folder)] = _kept_downloads(conn, lib, client, 1, origin="upgrade")
+    [own] = client.finished
+    client.finished.append(replace(own, tracking_id="other", client_id="99"))
+
+    make().poll()
+
+    assert folder.exists()
+    assert _state(conn, gid) == "held"

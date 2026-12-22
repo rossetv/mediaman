@@ -403,6 +403,21 @@ def hold_failed_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error:
         )
 
 
+def release_kept(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
+    """A grab held for its video, once that is removed: failed for its release again, from when
+    it was held, so that it still counts as a copy that could not be used."""
+    # Imported here: these write through this module.
+    from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs AS g SET state = 'failed', our_fault = 0, last_error = ?,"
+            f" updated_at = ? WHERE g.id = ? AND {KEPT_SQL}",
+            (NOTHING_TO_IMPORT, now, grab_id),
+        )
+
+
 def fail_release(
     conn: sqlite3.Connection,
     grab_id: int,

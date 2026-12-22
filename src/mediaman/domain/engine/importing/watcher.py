@@ -10,8 +10,10 @@ job goes to the injected import callable, and once its import is recorded and sa
 in the folder may be missed (run.Folder), the folder and the client's history entry are removed. A failed
 download blocklists its release and grabs the next one (engine.failures), and its folder and
 history entry are removed. A failed download that left a video nobody could place is held
-with its folder, for a person to drop. A job the client reports as deleted by hand cancels a
-grab not yet downloaded. A job the client merely lacks on every read for ``VANISHED_SECONDS``
+with its folder, for a person to drop; one an upgrade nobody asked for left is removed, and so
+are all but the newest ``KEPT_COPIES`` of a title.
+A job the client reports as deleted by hand cancels a grab not yet downloaded.
+A job the client merely lacks on every read for ``VANISHED_SECONDS``
 is no proof of that (its history may have expired while the engine was off, or the client
 restarted empty): its folder is looked for under the client's category folders, and imported
 when found, if the client keeps downloads still on their way elsewhere; otherwise the grab is
@@ -62,6 +64,7 @@ import os
 import sqlite3
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from datetime import UTC, datetime
@@ -88,6 +91,7 @@ from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
     CANNOT_READ,
     KEPT_FOLDERS,
+    KEPT_SQL,
     NOT_UNPACKED,
     Folder,
     ImportResult,
@@ -133,6 +137,8 @@ RETRY_SECONDS = 5.0
 MAX_RETRY_SECONDS = 600.0
 #: Seconds between two runs of the tidy callable.
 TIDY_SECONDS = 3600.0
+#: The most downloads of one title held for a video nobody could place.
+KEPT_COPIES = 3
 
 #: Why a grab whose job the client no longer lists, and whose folder is not found, is held.
 #: A grab held for it is still followed, and goes on if the client lists its job again.
@@ -201,6 +207,8 @@ class Watcher:
         self._missing: dict[str, float] = {}
         # Cancelled grabs whose job this process saw removed or gone, by tracking id.
         self._settled: set[str] = set()
+        # Kept downloads not to be kept that could not be removed, by tracking id.
+        self._stuck: set[str] = set()
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
         # How many imports of a grab have raised in a row, and when it may be handed over next.
@@ -257,6 +265,7 @@ class Watcher:
                 self._missing = {t: at for t, at in self._missing.items() if t in watched}
         self._retry_no_room(conn, found)
         self._reap()
+        self._drop_kept(conn)
         # A look through old folders may run long, and nothing waits for it.
         return busy > 0 or bool(self._pending.keys() - self._looking)
 
@@ -1188,6 +1197,55 @@ class Watcher:
             self._remove(job, "a stopped import")
             return
         self._hand_over_again(job)
+
+    def _drop_kept(self, conn: sqlite3.Connection) -> None:
+        """Remove the held downloads nobody is to look at: those left by an upgrade nobody asked
+        for of files there are, and of each title all but the newest KEPT_COPIES. Only a download
+        held for its video is one: what a library file came from never is."""
+        rows = conn.execute(
+            "SELECT g.*, g.origin = 'upgrade' AND g.asked = 0 AND NOT EXISTS ("
+            " SELECT 1 FROM engine_grab_items i LEFT JOIN engine_movies m ON m.id = i.movie_id"
+            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            " WHERE i.grab_id = g.id AND COALESCE(m.file_id, e.file_id) IS NULL) AS unasked"
+            f" FROM engine_grabs g WHERE {KEPT_SQL} ORDER BY g.id DESC"
+        ).fetchall()
+        newer: Counter[tuple[str, int]] = Counter()
+        drop = []
+        for grab in rows:
+            title = (grab["kind"], grab["title_id"])
+            if not grab["unasked"]:
+                newer[title] += 1
+            if grab["unasked"] or newer[title] > KEPT_COPIES:
+                drop.append(grab)
+        drop = [g for g in drop if g["tracking_id"] not in (self._stuck | self._pending.keys())]
+        client = self._client_for() if drop else None
+        if client is None:
+            return
+        try:
+            # The queue first: a job that finishes between the two reads is then in the history.
+            listed = client.queue() + client.history()
+            found = [
+                (g, _by_tracking(listed).get(g["tracking_id"]) or self._on_disk(g)) for g in drop
+            ]
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+            return
+        for grab, job in found:
+            folder = None if job is None else self._local(job)
+            done = None
+            if job is not None:
+                done = self._remove(job, "a kept download", (client, listed))
+                if done is None:
+                    return  # the client stopped answering: the next round tries again
+            removed = done in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE)
+            if not removed or (folder is not None and os.path.isdir(folder)):
+                self._stuck.add(grab["tracking_id"])
+                continue
+            _keep_folder(conn, folder or "", None)
+            state.release_kept(conn, grab["id"], _iso(self._clock()))
+            self._unjudged.pop(grab["tracking_id"], None)
+            logger.info("the download kept for %s was removed: %s", grab["release_title"],
+                        grab["last_error"])  # fmt: skip
 
     def _remove(
         self,
