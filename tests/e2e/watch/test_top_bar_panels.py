@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import pytest
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.library import GB
 
 pytestmark = pytest.mark.e2e
 
@@ -536,3 +538,56 @@ def test_top_bar_downloads_sheet_shut_by_turning_the_phone_gives_the_focus_back_
         )
     finally:
         page.context.close()
+
+
+_BAR = """() => Object.fromEntries(['.brand', '.space-meter', '.dl-chip', '.profile-btn'].map((sel) => {
+  const r = document.querySelector('.nav-glass ' + sel).getBoundingClientRect();
+  return [sel, [r.left, r.top, r.width, r.height]];
+}))"""
+
+
+@pytest.mark.parametrize("available", [5 * GB, 1200 * GB], ids=["5GB", "1.17TB"])
+@pytest.mark.parametrize("width", [320, 390, 1440])
+def test_top_bar_stands_still_as_the_storage_figures_come_and_downloads_opens_from_it(
+    browser: Any, watch_state: WatchApp, width: int, available: int
+) -> None:
+    phone = width < 700
+    context = browser.new_context(
+        viewport={"width": width, "height": 900}, is_mobile=phone, has_touch=phone
+    )
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    held: list[Any] = []
+    context.route("**/api/dashboard/stats*", held.append)
+    context.route(re.compile(r"/api/downloads$"), lambda route: route.fulfill(json=_LIST))
+    page = context.new_page()
+    try:
+        with page.expect_request("**/api/dashboard/stats*"):
+            page.goto(f"{watch_state.url}/")
+        page.wait_for_selector(".wbar.is-fit")
+        page.evaluate("() => document.fonts.ready")
+        before = page.evaluate(_BAR)
+        # Side by side in the bar, none over another or past its edge.
+        ends = [(left, left + wide) for left, _, wide, _ in before.values()]
+        assert all(a[1] <= b[0] + 0.5 for a, b in pairwise(ends)), before
+        assert ends[0][0] >= 0 and ends[-1][1] <= width, before
+
+        got = held[0].fetch()
+        body = got.json()
+        body["storage"]["available_bytes"] = available
+        held[0].fulfill(response=got, body=json.dumps(body))
+        page.wait_for_selector(".space-meter:not([aria-busy])")
+        capture.settle(page)
+        after = page.evaluate(_BAR)
+        for part, place in before.items():
+            assert after[part] == pytest.approx(place, abs=1), (part, before, after)
+
+        _open_downloads(page)
+        panel = page.evaluate(_RECT, ".dlp__panel")
+        if phone:
+            assert (panel["left"], panel["right"]) == (0, width)
+        else:
+            assert abs(panel["right"] - page.evaluate(_RECT, ".nav-end")["right"]) < 0.5
+    finally:
+        capture.close(page)
