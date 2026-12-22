@@ -16,7 +16,7 @@ Each item goes through the same two-phase, three-transaction layout, deliberatel
 2. The disk and the engine are read with no DB transaction held, since either may be slow and
    would block every other SQLite writer. The files of every item that will go are worked out
    there, once (``plan_removal``), and any failed check refuses with nothing written. A
-   delete-intent row names an item's files before its removal, so one cut short is finished
+   delete-intent row names each item’s files before the first goes, so one cut short is finished
    by the next start (``finish_delete``).
 3. Cleanup transaction: audit row and deleted-media identity, prune scheduled_actions, drop
    the media_items row, mark the intent complete.
@@ -34,6 +34,7 @@ import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -45,6 +46,7 @@ from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
     RemovalPlan,
@@ -270,16 +272,25 @@ def _work_out(
     return plan
 
 
+# Ends the ``target_id`` of the intents of a show deleted as a whole.
+_WHOLE_SHOW = ":whole"
+
+
 def _begin(
-    conn: sqlite3.Connection, plan: RemovalPlan, media_id: str, snapshot: MediaDeleteSnapshot
+    conn: sqlite3.Connection,
+    plan: RemovalPlan,
+    media_id: str,
+    snapshot: MediaDeleteSnapshot,
+    whole_show: bool,
 ) -> tuple[int, dict[str, IntentFile]]:
-    """Record the files about to go, unless something now forbids the delete; the intent's id
+    """Record the files that are to go, unless something now forbids the delete; the intent's id
     and those files, with what an earlier try that was cut short removed."""
     files = open_intent_files(conn, media_id)
     files |= {f.path: IntentFile(f.size_bytes, f.stamp) for f in plan.of(media_id)}
     movie = snapshot.media_type == "movie"
     target = f"{'movie' if movie else 'tv'}:{snapshot.tmdb_id or ''}:"
     target += "" if movie else str(snapshot.season_number)
+    target += _WHOLE_SHOW if whole_show and not movie else ""
     # One transaction, so a deletion pass cannot claim the item in between.
     with write_transaction(conn):
         _recheck(conn, media_id)
@@ -321,6 +332,7 @@ def _run_delete(
             allowed_roots=roots,
             protected_paths=plan.protected,
             sweep_sidecars_of=before,
+            note=partial(note_removal, conn),
             stamps={path: file.stamp for path, file in files.items()},
         )
         removed, failed = result.removed, dict(result.failed)
@@ -583,7 +595,50 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
             username=None,
             freed=freed,
         )
+        whole = intent["target_id"].endswith(_WHOLE_SHOW)
+        if whole and not _asked_since(conn, found[0][1], intent["started_at"]):
+            _stop_following(conn, engine, plan, found, True)
         return True
+
+
+def _asked_since(conn: sqlite3.Connection, show: MediaDeleteSnapshot, since: str) -> bool:
+    """Whether anything of the show has been asked for, or wanted on its page, after *since*."""
+    ids = {"tmdb": show.tmdb_id, "tvdb": show.tvdb_id, "title": show.title, "since": since}
+    row = conn.execute(
+        "SELECT 1 FROM user_download_requests WHERE media_type = 'tv' AND tmdb_id = :tmdb"
+        " AND requested_at > :since"
+        " UNION ALL SELECT 1 FROM download_notifications WHERE media_type = 'tv'"
+        " AND (tmdb_id = :tmdb OR tvdb_id = :tvdb) AND created_at > :since"
+        # One more ask of somebody whose request was open already has only its history line.
+        " UNION ALL SELECT 1 FROM audit_log WHERE action IN ('downloaded', 're_downloaded')"
+        " AND (media_item_id IN (:title, 'tvdb:' || :tvdb)"
+        " OR media_item_id LIKE 'tvdb:' || :tvdb || ':s%') AND created_at > :since"
+        # Switching a season on or off starts its count of failed searches again.
+        " UNION ALL SELECT 1 FROM engine_series s JOIN engine_seasons n ON n.series_id = s.id"
+        " JOIN engine_wanted_attempts a ON a.kind = 'tv' AND a.title_id = s.id"
+        " AND a.season_number = n.season_number WHERE (s.tmdb_id = :tmdb OR s.tvdb_id = :tvdb)"
+        " AND n.monitored = 1 AND a.reset_at > :since LIMIT 1",
+        ids,
+    ).fetchone()
+    return row is not None
+
+
+def _drop_unbegun(
+    conn: sqlite3.Connection,
+    plan: RemovalPlan,
+    begun: Mapping[str, tuple[int, Mapping[str, IntentFile]]],
+) -> None:
+    """Close the intents of items a delete that failed never came to, so that nothing removes
+    them later. One an earlier delete was cut short on stays open, to be finished."""
+    with conn:
+        conn.executemany(
+            "UPDATE delete_intents SET completed_at = ?, last_error = 'not begun' WHERE id = ?",
+            [
+                (now_utc().isoformat(), intent_id)
+                for each, (intent_id, files) in begun.items()
+                if files.keys() <= {f.path for f in plan.of(each)}
+            ],
+        )
 
 
 def _remove_bare_folders(removed: list[str], roots: list[str]) -> None:
@@ -1104,9 +1159,20 @@ def _delete_all(
         deleted: list[str] = []
         outcome = ""
         came: list[str] = []
+        # All of them before the first goes, so that a restart finishes every one.
+        begun: dict[str, tuple[int, dict[str, IntentFile]]] = {}
+        try:
+            for each, snapshot in found:
+                begun[each] = _begin(conn, removal, each, snapshot, plan.whole_show)
+        except Exception as exc:
+            _drop_unbegun(conn, removal, begun)
+            if isinstance(exc, DeleteRefused):
+                _about(exc, found, each)
+            raise
         for each, snapshot in found:
             try:
-                intent_id, files = _begin(conn, removal, each, snapshot)
+                _recheck(conn, each)
+                intent_id, files = begun.pop(each)
                 sent.append(each)
                 done = _run_delete(
                     conn,
@@ -1135,6 +1201,10 @@ def _delete_all(
                 )
                 refused.deleted = list(deleted)
                 _about(refused, found, each)
+                _drop_unbegun(conn, removal, begun)
+                raise
+            except Exception:
+                _drop_unbegun(conn, removal, begun)
                 raise
             deleted.append(each)
             outcome, came = done.message, came + done.came

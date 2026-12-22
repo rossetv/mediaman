@@ -18,5 +18,5 @@ def _declarations(selector: str) -> str:
 def test_the_off_chip_keeps_its_words_and_icon_in_the_text_colour_when_colours_are_forced() -> None:
     css = re.sub(r"/\*.*?\*/", "", SHEET.read_text(encoding="utf-8"), flags=re.S)
     forced = css.split("@media (forced-colors: active)")[1]
-    rule = ".space-meter--off .space-meter__free, .space-meter--off > .ico { color: ButtonText; }"
+    rule = ".space-meter--off > .space-meter__off { color: ButtonText; }"
     assert rule in forced

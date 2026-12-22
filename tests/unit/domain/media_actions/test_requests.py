@@ -27,7 +27,8 @@ from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.repository import asked
-from tests.helpers.factories import insert_audit_log
+from mediaman.web.repository.delete_intents import _record_delete_intent
+from tests.helpers.factories import insert_audit_log, insert_media_item
 
 _KEY = "a" * 64
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -328,7 +329,57 @@ def test_a_whole_show_of_which_only_deleted_seasons_are_missing_is_refused(conn,
     _deleted_by_hand(conn, 3)
     result = _show(conn, user="guest")
     assert (result.ok, result.status) == (False, 403)
+    fake.add_episodes(SHOW.tmdb_id, 4, [PAST])
     assert _wanted(fake) == {1}
+
+
+def test_a_viewers_ask_for_a_film_that_is_here_does_not_switch_it_back_on(conn, users, fake):
+    _add(conn)
+    _arrive(fake, FILM)
+    fake.set_wanted(FILM, False)
+    asked = []
+    fake.add_title = lambda *a, **k: asked.append(a)
+    assert _add(conn, user="guest").outcome == "already_there"
+    assert asked == []
+
+
+def test_a_viewers_ask_for_a_whole_show_leaves_alone_what_is_here_or_already_coming(
+    conn, users, fake
+):
+    fake.add_episodes(SHOW.tmdb_id, 4, [PAST])
+    fake.add_title(SHOW, frozenset({1, 2, 3}))
+    for season in (1, 2):
+        _arrive(fake, SHOW, EpisodeRef(season, 1))
+    fake.set_wanted(SHOW, False, frozenset({2}))
+    asked = []
+    add = fake.add_title
+    fake.add_title = lambda key, seasons, **k: asked.append(seasons) or add(key, seasons, **k)
+    assert _show(conn, user="guest").ok
+    # 1 is wanted and here, 2 is here and switched off, 3 is on its way.
+    assert asked == [frozenset({4})]
+    assert _wanted(fake) == {1, 3, 4}
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_what_is_being_deleted_is_not_said_to_be_here(conn, users, fake, kind):
+    media = FILM if kind == "movie" else SHOW
+    fake.add_title(media, None if kind == "movie" else frozenset({1}))
+    _arrive(fake, media, *(() if kind == "movie" else (EpisodeRef(1, 1),)))
+    insert_media_item(
+        conn, id="m1", title="Paper Lanterns", media_type="movie" if kind == "movie" else "tv_season",
+        season_number=None if kind == "movie" else 1, show_title="Salt Road",
+    )  # fmt: skip
+    conn.execute("UPDATE media_items SET tmdb_id = ?", (media.tmdb_id,))
+    conn.commit()
+    _record_delete_intent(conn, "m1", "engine", "x", {})
+
+    for user in ("guest", "boss"):
+        if kind == "movie":
+            result = _add(conn, user=user)
+        else:
+            result = _show(conn, SeasonPicks(search_seasons=[1]), user=user)
+        assert (result.outcome, result.status) == ("refused", 409)
+        assert "about to be deleted" in result.message
 
 
 @pytest.mark.parametrize("evicted", [False, True])

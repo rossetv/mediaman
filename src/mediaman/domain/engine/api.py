@@ -48,6 +48,19 @@ INDEXER_DOWN = "{name} can’t be used for now: {why}. It is tried again later."
 GOES_ON = "It goes on by itself after midnight UTC."
 #: The health line of an indexer at a daily limit, of ``{what}``: searches or downloads.
 DAILY_LIMIT = "{name} has used up its daily limit of {what}. " + GOES_ON
+#: The health line of the library folders, ``{folders}``, whose upgrades have stopped for want of
+#: room, and how it ends: it needs nobody either.
+ROOM_GOES_ON = (
+    "What is missing is still fetched, and better copies go on by themselves once there is room."
+)
+UPGRADES_WAIT = (
+    "Better copies for {folders} wait: a disk they go through has no more free than mediaman"
+    " keeps free. " + ROOM_GOES_ON
+)
+NOT_REMOVED = (
+    "{title} was stopped to make room for something wanted, but the download client still has it,"
+    " and its files still take up space. Remove it in the download client to get that space back."
+)
 #: What a download's ``attention`` says while it is held for want of room on its library disk;
 #: the engine imports it once there is room.
 NO_ROOM = "The library disk is full"
@@ -368,6 +381,8 @@ class Landing:
     title: str
     folder: str
     bytes: int
+    #: A better copy of files there that nobody asked for: no title goes for its room.
+    unasked: bool = False
 
 
 @dataclass(frozen=True)
@@ -379,6 +394,11 @@ class OldFile:
     bytes: int
     #: Why it may stay, or give no space back; "" where it goes.
     doubt: str = ""
+
+
+#: What became of a stopped download's files: the client has yet to remove them, has, or answers
+#: and does not.
+TakenOut = Literal["not yet", "gone", "refused"]
 
 
 @dataclass(frozen=True)
@@ -398,10 +418,31 @@ class DiskUse:
     passing: bool = False
     #: Some of what it has written cannot be seen, and is taken to be there already.
     guessed: bool = False
-    #: Passing, and not begun: nothing of it is there until its turn comes.
+    #: Not begun: nothing of it is there until its turn comes, after those before it.
     waits: bool = False
+    #: All of it is downloaded: it is being unpacked, or imported.
+    fetched: bool = False
     #: Of the disk of its library: the files it replaces, there until all of it is.
     replaces: tuple[OldFile, ...] = ()
+
+
+@dataclass(frozen=True)
+class Way:
+    """A disk a new download goes through, and what must be free there at once for one."""
+
+    #: A library root on the disk, or with *apart* another folder there.
+    folder: str
+    #: How many times its size lies there at once: twice where its archives lie beside what is
+    #: unpacked from them, or a finished download beside its copy.
+    times: int = 1
+    #: What a copy needs to spare.
+    margin: int = 0
+    #: None of it stays there: the title's library is on another disk.
+    passing: bool = False
+    #: Nobody tells whether the download client writes there.
+    unsure: bool = False
+    #: No library is on it.
+    apart: bool = False
 
 
 class RejectionKind(StrEnum):
@@ -623,9 +664,35 @@ class Engine(Protocol):
         space before this; what goes meanwhile is off ``leaving``, so for that read it after."""
         ...
 
-    def temp_disk(self) -> tuple[str, int] | None:
-        """A folder on the disk downloads are written to before they are finished elsewhere, and
-        the bytes still to come there of those begun; None where that is not known."""
+    def way_in(self, root: str, kind: str) -> tuple[Way, ...] | None:
+        """Each disk a new download for the library folder *root* goes through, that of *root*
+        first, but the one ``temp_room`` tells of; *kind* is its library's: movie, tv or anime.
+        None where it cannot be told."""
+        ...
+
+    def temp_room(self) -> int | None:
+        """What a new download may still take on the disk downloads are written to before they
+        are finished elsewhere, when it is none of the library's; None where that is not known,
+        0 where the disk does not answer."""
+        ...
+
+    def take_back(self, ref: str) -> bool:
+        """Stop a better copy nobody asked for that is not downloaded yet, so that its room is
+        there for something wanted; False when it is past that."""
+        ...
+
+    def taken_out(self, ref: str) -> TakenOut:
+        """Whether the download client has removed the files of the stopped download *ref*."""
+        ...
+
+    def client_known(self) -> bool:
+        """Whether the download client answers and has dealt with every download stopped before,
+        or none is set up."""
+        ...
+
+    def wishes(self) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
+        """The releases found for what is wanted that wait to be fetched for want of room
+        alone, each with what must be free on each library disk before it is."""
         ...
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:
@@ -725,6 +792,7 @@ class Engine(Protocol):
         wanted: bool,
         *,
         search: bool = True,
+        copies: bool = True,
     ) -> None:
         """A person's press. ``True`` wants these episodes and, unless *search* is False,
         searches at once, lifting what was stopped as ``set_wanted`` does. An episode is
@@ -733,6 +801,8 @@ class Engine(Protocol):
         season and show are marked wanted: only these become wanted. When the season was
         wanted, only these episodes' flags change. It raises ``Evicted``, changing nothing,
         when any is in an evicted season: only ``set_wanted(key, True, {season})`` clears that.
+        With *copies*, a stopped download that was to bring one of them may again replace the
+        files it was to replace beside: not for a viewer, whose press lifts no such stop.
         ``False`` stops searching for them and cancels a download only when every episode it
         covers is now unwanted. ValueError for a movie or an episode the show does not have."""
         ...

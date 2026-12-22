@@ -102,6 +102,7 @@ def test_a_stopped_disk_does_not_count_and_is_named():
     assert out["tv"] == "716 GBeviction stopped"
     assert out["disk"] == "20 GB free · eviction stopped"
     assert "did not rise after Dockside · Season 2 was evicted" in out["before"][0]
+    assert "something else may have used it" in out["before"][0]
     assert out["before"][0].endswith("Brightwater · Season 2 is waiting.Check the disk again")
 
 
@@ -579,6 +580,19 @@ def test_the_meter_says_the_figures_did_not_come_and_asks_again_until_they_do() 
     assert out["words"] == "1.17 TB available"
 
 
+def test_a_notice_is_read_again_when_its_words_change_and_never_for_figures_alone() -> None:
+    out = _plain("wordsMove")
+    for case, new_words in (("title", "Fixture 3 is waiting"), ("more", "2 arrived today")):
+        figures, words = out[case]
+        assert figures["same"] and figures["off"] and "790 GB" in figures["words"], figures
+        # the old node was hushed for its figures, so the new words stand in one that is not
+        assert new_words in words["words"] and not words["same"] and not words["off"], words
+    progress, words = out["making"]
+    assert progress["same"] and progress["sayOff"] == "off" and not progress["said"], progress
+    # a status that takes another's place is not read by itself: the standing region says it
+    assert "Making room for Fixture 3." in words["said"], words
+
+
 _MAKING = (
     "Making room for Brightwater · Season 2. The longest untouched titles on TV are evicted "
     "until it fits, with 100 GB still kept free."
@@ -601,6 +615,10 @@ _MAKING = (
 )
 def test_making_room_says_only_what_is_still_short(case: str, words: str) -> None:
     assert _plain("makingRoomWords")[case] == words
+
+
+def test_what_making_room_waits_for_is_one_sentence() -> None:
+    assert _plain("waitsForWords") == "Making room waits for NZBGet to answer."
 
 
 @pytest.mark.parametrize(

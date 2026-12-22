@@ -127,6 +127,28 @@ def _leaving(conn: sqlite3.Connection, show: ShowIds, *, begun: bool = False) ->
     return {row[0] for row in rows}
 
 
+def seasons_being_deleted(conn: sqlite3.Connection, show: ShowIds) -> set[int]:
+    """The seasons whose removal has begun, or waits to be finished: their files may be here still."""
+    return _leaving(conn, show, begun=True)
+
+
+def film_being_deleted(conn: sqlite3.Connection, tmdb_id: int) -> bool:
+    """Whether the film's removal has begun, or waits to be finished."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM media_items mi WHERE season_number IS NULL"
+            " AND (tmdb_id = ? OR last_tmdb_id = ?) AND ("
+            "EXISTS (SELECT 1 FROM scheduled_actions sa WHERE sa.media_item_id = mi.id"
+            " AND sa.action = 'scheduled_deletion' AND sa.token_used = 0"
+            " AND sa.delete_status = 'deleting')"
+            " OR EXISTS (SELECT 1 FROM delete_intents di WHERE di.media_item_id = mi.id"
+            " AND di.completed_at IS NULL AND di.last_error IS NULL))",
+            (tmdb_id, tmdb_id),
+        ).fetchone()
+        is not None
+    )
+
+
 def _last_deletions(conn: sqlite3.Connection, show: ShowIds) -> dict[int | None, int]:
     """The audit id of the latest deletion of each season; under None, one recorded without a
     season, which was of any of them."""

@@ -74,6 +74,12 @@ def test_a_swap_already_under_way_shows_its_steps_and_asks_for_nothing_again() -
     assert out["posts"] == 0 and out["back"] == 1 and out["waiting"] == 1
 
 
+def test_a_swap_given_up_on_says_why_and_offers_to_try_again() -> None:
+    shown = _run("gaveUp")
+    assert "No copy that came could be used." in shown["lines"]
+    assert shown["buttons"] == ["Try again", "Back"]
+
+
 def test_each_end_says_what_happened_and_only_offers_the_way_back() -> None:
     out = _run("end")
     said = {

@@ -956,6 +956,8 @@ scenarios.makingRoomWords = async () => ({
   keepsNothing: await shortNotice({ free_bytes: 5 * GB, keep_free_bytes: 0 }, {}),
 });
 
+scenarios.waitsForWords = () => shortNotice({}, { kind: 'waits', disk: undefined, say: 'Making room waits for NZBGet to answer.' });
+
 scenarios.waitingWords = async () => {
   const wait = (disk, notice, pane) => shortNotice(disk, { kind: 'waiting', tabs: ['storage', 'reclaimable'], ...notice }, pane);
   return {
@@ -1123,6 +1125,33 @@ scenarios.figuresMove = async () => {
   return {
     button: await moved({ ...base, kind: 'limit', need_bytes: 60 * GB, allow_gb: 250, next_bytes: 0, goes_on: true, left_bytes: 12 * GB }, '[data-act="allow"]', { need_bytes: 55 * GB }),
     link: await moved({ ...base, kind: 'waiting', need_bytes: 800 * GB }, '.space-notice a', { need_bytes: 790 * GB }),
+  };
+};
+
+// A notice's figures move, then its words: what a screen reader is given to read each time.
+scenarios.wordsMove = async () => {
+  const told = async (notice, ...changes) => {
+    const p = await page((s) => { s.stats.notices = [notice]; });
+    await p.open();
+    const steps = [];
+    let note = p.one('.space-notice');
+    for (const change of changes) {
+      change(p.server.stats);
+      await p.refresh();
+      const now = p.one('.space-notice');
+      const say = now.querySelector('.space-notice__say');
+      steps.push({ same: now === note, off: now.lastChild.getAttribute('aria-live') === 'off', said: p.text('#space-live'), words: p.notices('storage')[0], sayOff: say && say.getAttribute('aria-live') });
+      note = now;
+    }
+    return steps;
+  };
+  const is = (over) => (st) => { st.notices = [{ ...st.notices[0], ...over }]; };
+  const waiting = { kind: 'waiting', tabs: ['storage'], disk: '/media/tv', title: 'Fixture 2', need_bytes: 800 * GB };
+  const making = { kind: 'making_room', tabs: ['storage'], disk: '/media/tv', title: 'Fixture 2', need_bytes: 80 * GB, freed_bytes: 0, evicted: 0, since: '2026-12-12T12:00:00+00:00' };
+  return {
+    title: await told(waiting, is({ need_bytes: 790 * GB }), is({ title: 'Fixture 3' })),
+    more: await told(waiting, is({ need_bytes: 790 * GB }), (st) => { st.storage.kinds.tv.arrived_today = 2; }),
+    making: await told(making, is({ freed_bytes: 20 * GB, need_bytes: 60 * GB, evicted: 1 }), is({ title: 'Fixture 3' })),
   };
 };
 

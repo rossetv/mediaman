@@ -1,6 +1,7 @@
 """Another copy of a film or an episode whose file cannot play here, nor be converted: one press
 has the download engine fetch a copy that plays and swap it in, with the old file kept until the new one is in (``domain.media_actions.swap``). The press
-stands for the later swap too: a title for which no copy was found is looked at again every day.
+stands for the later swap too: a title for which no copy was found is looked at again every day,
+until as many copies as mediaman tries could not be used.
 
 Anyone signed in may press, for a title they can watch; the copy shows with their downloads.
 """
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, EpisodeRef
 from mediaman.domain.library.metadata.plex_watch import PlexItem
@@ -34,6 +36,8 @@ logger = logging.getLogger(__name__)
 _ENGINE_UNREACHABLE = (
     "The download engine couldn’t be read just now. Nothing changed; try again in a moment."
 )
+
+_STOPPED = "New copies of this were stopped, so only an admin can get another one."
 
 router = APIRouter()
 
@@ -110,8 +114,8 @@ def another_copy_state(
     request: Request, rating_key: str, username: str = Depends(get_current_user)
 ) -> Response:
     """Where the swap of the title is: ``step`` is looking, downloading, replacing, done,
-    waiting, retry, limit or not_in_arr, or null where one may be asked for: none was, or a
-    person stopped its download; a swap that is done of a title that has had the most
+    waiting, retry, limit or not_in_arr, or null where one may be asked for: none was, a
+    person stopped its download, or mediaman gave up on the copies that came (``gave_up``); a swap that is done of a title that has had the most
     replacements also has ``spent``;
     ``reason`` says it in a person's words; ``tried`` whether a swap was asked for. A press that
     waits behind a swap of the same file is told that swap's state. Plex is asked only of a
@@ -168,6 +172,11 @@ def get_another_copy(
         return respond_err("unreachable", status=502, message=_ENGINE_UNREACHABLE)
     if target is None:
         return _not_tracked(item)
+    admin = get_user_role(conn, username) == "admin"
+    pressed = {target.episode_id} if target.episode_id else set()
+    kind = target.key.kind
+    if not admin and swaps.copies_stopped(conn, kind, target.arr_id, pressed):
+        return _cannot(_STOPPED)
     if item.type == "movie":
         name, media_id = item.title, item.rating_key
     else:
@@ -195,6 +204,8 @@ def get_another_copy(
             if item.type == "movie"
             else EpisodeRef(cast(int, item.parent_index), cast(int, item.index))
         )
-        swaps.lift_stop(engine, target.key, episode)
+        # A viewer's press never switches a title back on.
+        if admin:
+            swaps.lift_stop(engine, target.key, episode)
         swaps.start(request.app.state.config.secret_key, rating_key)
     return respond_ok(swaps.state(swap))

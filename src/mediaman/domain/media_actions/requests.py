@@ -52,7 +52,7 @@ from mediaman.shared.time import now_iso, now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_api import record_redownload
-from mediaman.web.repository.season_requests import film_removed_by_hand
+from mediaman.web.repository.season_requests import film_being_deleted, film_removed_by_hand
 
 logger = logging.getLogger(__name__)
 
@@ -274,6 +274,14 @@ def removed_film_refusal(
     if not film_removed_by_hand(conn, tmdb_id):
         return None
     return f"'{title}' was deleted by an admin, so only an admin can bring it back."
+
+
+def leaving_film_refusal(conn: sqlite3.Connection, title: str, tmdb_id: int) -> str | None:
+    """Why nobody may ask for the film now: it is being deleted, though it may be here still.
+    None when it is not."""
+    if not film_being_deleted(conn, tmdb_id):
+        return None
+    return f"'{title}' is about to be deleted: keep it first."
 
 
 #: The titles being read for their first ask, by kind and TMDB id, once for each such ask.
@@ -626,6 +634,12 @@ def _engine_movie(
     key = TitleKey("movie", tmdb_id)
     if refused := removed_film_refusal(conn, engine, title, tmdb_id, role):
         return _no("refused", "removed", refused, 403)
+    if refused := leaving_film_refusal(conn, title, tmdb_id):
+        return _no("refused", "leaving", refused, 409)
+    state = engine.states([key]).get(key)
+    if role != "admin" and state is not None and state.status is TitleStatus.IN_LIBRARY:
+        # Asked of the engine, it would lift what an admin stopped of it.
+        return _already_there(conn, title, mark)
     with noted_while_read(conn, engine, "movie", tmdb_id, title, notify_email, actor, None):
         added = engine.add_title(key)
     outcome = added.outcome
@@ -729,7 +743,7 @@ def _engine_whole_show(
         return claimed(joined)
     if asked.kept_out:
         return _no("refused", "seasons", asked.kept_out, asked.status)
-    return claimed(_already_there(conn, title, mark, held_note(engine, key)))
+    return _already_there(conn, title, mark, held_note(engine, key))
 
 
 def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
@@ -893,7 +907,7 @@ def add_title(
         _release_download(user, tmdb_id, kind, token)
     there = not result.ok and result.outcome == "already_there"
     again = there and requested.took_back(conn, user, kind, tmdb_id) is not None
-    if result.ok or again or (ask_held and result.status == 409):
+    if result.ok or again or (ask_held and result.status == 409 and result.reason != "leaving"):
         try:
             requested.record_ask(
                 conn,

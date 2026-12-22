@@ -580,9 +580,11 @@
         var cant = !s ? 'Can’t load' : stats.show_storage && !unset ? 'Can’t read' : '';
         var words = cant || (unset ? 'Not set up' : 'Storage');
         if (cant || unset) b.classList.add('space-meter--off');
-        var free = el('span', 'space-meter__free', words);
-        if (cant) free.append(el('span', 'space-meter__word', ' storage'));
-        add(b, MM.dom.icon('i-hard-drive'), free);
+        var said = el('span', 'space-meter__say', words);
+        if (cant) said.append(el('span', 'space-meter__word', ' storage'));
+        // The words lie over the blank room the figures would fill, so nothing in the header moves.
+        add(b, el('span', 'space-meter__bar space-meter__blank'), el('span', 'space-meter__free space-meter__room space-meter__blank'),
+          add(el('span', 'space-meter__off'), MM.dom.icon('i-hard-drive'), said));
         b.setAttribute('aria-label', !s ? 'Storage: couldn’t load' : cant ? 'Storage: the disks can’t be read' : unset ? 'Storage, not set up' : words);
         return;
       }
@@ -1342,6 +1344,8 @@
             ? ' The longest untouched titles on ' + d + ' are evicted until it fits' + (keep ? ', with ' + nb(size(keep)) + ' still kept free' : '') + '.'
             : ' ' + d + ' has less free than the ' + nb(size(keep)) + ' it keeps, so the longest untouched titles are evicted.',
           progress: n };
+      case 'waits':
+        return { look: 'info', icon: 'i-clock', head: n.say };
       case 'waiting':
         var need = nb(size(n.need_bytes));
         if (where === 'reclaimable') {
@@ -1381,7 +1385,7 @@
       case 'stopped':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction has stopped on ' + d + '.',
           rest: n.reason === 'no_rise' || !n.reason
-            ? ' Its free space did not rise after ' + (title || 'a title') + ' was evicted, so mediaman stopped there.'
+            ? ' Its free space did not rise after ' + (title || 'a title') + ' was evicted, so mediaman stopped there; something else may have used it.'
             : ' Something went wrong evicting ' + (title || 'a title') + ', so mediaman stopped there.',
           more: 'A recycle bin or a snapshot may be holding the files.', also: waitingWords(n.waiting || []),
           act: ['check', 'Check the disk again'] };
@@ -1435,6 +1439,7 @@
     if (w.progress) {
       var sayLine = el('p', 'space-notice__say', progressWords(w.progress));
       sayLine.__said = sayLine.textContent;
+      sayLine.setAttribute('aria-live', 'off'); // figures alone, moving every few seconds
       var bar = el('div', 'space-prog');
       bar.setAttribute('role', 'progressbar');
       bar.setAttribute('aria-label', 'Room made so far');
@@ -1487,9 +1492,12 @@
     return out;
   }
 
-  /* The notice's words with its figures left out. */
-  function gist(w) {
-    return [w.look, w.head, w.rest, w.act && w.act[1], w.link && w.link[0]].join('|').replace(/<?\d+(\.\d+)?(\s[KMGTP]B)?/g, '#');
+  /* The notice's words with its figures left out, and whole the names *n* gives it to speak of:
+     a title can differ from another only in its digits. With no *n* its words never move. */
+  function gist(w, n) {
+    if (!n) return sigOf(w);
+    var names = [n.title, n.name, n.waiting, (n.files || []).map(function (f) { return [f.title, f.path]; })];
+    return sigOf(w).replace(/<?\d+(\.\d+)?(\s[KMGTP]B)?/g, '#') + JSON.stringify(names);
   }
 
   /* Only figures moved: they are written where they stand, so the control with the focus stays,
@@ -1532,15 +1540,17 @@
         if (box.__drawn) growIn(node);
       } else if (node.__sig !== sig) {
         var neu = noticeNode(x.key, x.w);
-        if (node.__gist === gist(x.w) && node.lastChild.children.length === neu.lastChild.children.length) {
+        if (node.__gist === gist(x.w, x.n) && node.lastChild.children.length === neu.lastChild.children.length) {
           patchNotice(node, neu);
         } else {
           swapNotice(node, neu);
           node = neu;
+          // A status that takes another's place goes unread; an alert that comes is read.
+          if (x.w.look !== 'warn') live.textContent = x.w.head + (x.w.rest || '');
         }
       }
       node.__sig = sig;
-      node.__gist = gist(x.w);
+      node.__gist = gist(x.w, x.n);
       if (x.w.progress) {
         say(node.querySelector('.space-notice__say'), progressWords(x.w.progress));
         node.querySelector('.space-prog > i').style.setProperty('--p', progressShare(x.w.progress));
