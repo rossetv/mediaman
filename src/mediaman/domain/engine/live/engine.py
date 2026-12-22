@@ -17,7 +17,7 @@ import logging
 import sqlite3
 import threading
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
@@ -157,8 +157,17 @@ class LiveEngine:
         speeds = watcher.speeds() if jobs and watcher is not None else {}
         return (*self._downloads(conn, jobs, speeds), *self._searching(conn))
 
-    def events(self, after: int = 0) -> tuple[api.Event, ...]:
-        return events.read_events(self._conn(), after, since=self._clock() - EVENTS_KEPT)
+    def events(
+        self,
+        after: int = 0,
+        *,
+        kinds: Collection[api.EventKind] | None = None,
+        since: datetime | None = None,
+    ) -> tuple[api.Event, ...]:
+        kept = self._clock() - EVENTS_KEPT
+        return events.read_events(
+            self._conn(), after, kinds=kinds, since=kept if since is None else max(since, kept)
+        )
 
     def calendar(self, start: date, end: date) -> tuple[api.CalendarEntry, ...]:
         return reads.calendar(self._conn(), start, end)

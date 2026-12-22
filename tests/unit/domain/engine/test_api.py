@@ -827,6 +827,21 @@ def test_events_after_a_seq_are_the_newer_ones_in_order(world):
     assert engine.events(after=second.seq) == ()
 
 
+def test_events_can_be_asked_for_by_kind_and_from_a_time(world):
+    engine, driver = world
+    _film_in_library(engine, driver)
+    grabbed, imported = engine.events()
+    driver.advance(timedelta(days=1))
+    driver.offer(_film("newer"))
+    engine.grab(_film("newer"), replace_existing=True)
+    newer = engine.events()[-1]
+
+    assert engine.events(kinds={EventKind.IMPORTED}) == (imported,)
+    assert engine.events(since=NOW + timedelta(days=1)) == (newer,)
+    assert engine.events(kinds={EventKind.GRABBED}, since=NOW) == (grabbed, newer)
+    assert engine.events(newer.seq, kinds={EventKind.GRABBED}) == ()
+
+
 def test_the_calendar_lists_wanted_episodes_in_range_and_not_evicted_ones(world):
     engine, _ = world
     engine.add_title(SHOW)

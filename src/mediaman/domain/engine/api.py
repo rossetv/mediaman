@@ -31,7 +31,7 @@ Rules every implementation keeps, and every caller may rely on:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -418,9 +418,16 @@ class Engine(Protocol):
         """Every download not yet imported, and every wanted title still being searched for."""
         ...
 
-    def events(self, after: int = 0) -> tuple[Event, ...]:
-        """Kept events (see ``EVENTS_KEPT``) with a ``seq`` above *after*, oldest first.
-        ``after=0`` gives every kept event, not every event since the start."""
+    def events(
+        self,
+        after: int = 0,
+        *,
+        kinds: Collection[EventKind] | None = None,
+        since: datetime | None = None,
+    ) -> tuple[Event, ...]:
+        """Kept events (see ``EVENTS_KEPT``) with a ``seq`` above *after*, oldest first; of
+        *kinds* alone and from *since* on, when given. ``after=0`` gives every kept event,
+        not every event since the start."""
         ...
 
     def calendar(self, start: date, end: date) -> tuple[CalendarEntry, ...]:

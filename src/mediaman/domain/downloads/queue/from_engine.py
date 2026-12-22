@@ -242,8 +242,8 @@ def _recent(
     last import; with the keys of them."""
     since, busy = now - RECENT, set(active)
     newest: dict[TitleKey, dict[str, object]] = {}
-    for event in reversed(engine.events()):
-        if event.kind is not EventKind.IMPORTED or event.at < since or event.key in busy:
+    for event in reversed(engine.events(kinds={EventKind.IMPORTED}, since=since)):
+        if event.key in busy:
             continue
         newest.setdefault(
             event.key,
