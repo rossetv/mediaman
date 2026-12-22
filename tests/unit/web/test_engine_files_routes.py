@@ -146,6 +146,11 @@ def test_a_save_refused_at_its_second_change_stores_nothing(api, conn, tmp_path)
             400, "no_folder", {"library": "2"},
         ),
         (
+            # normpath would read this as "/usr", a folder that is there
+            {"libraries": [{"plex_library_id": "2", "kind": "tv", "new_folder": "/usr/lib/.."}]},
+            400, "invalid_root", {"library": "2"},
+        ),
+        (
             {"libraries": [{"plex_library_id": "2", "kind": "tv", "root_folder_id": 77}]},
             404, "not_found", {"library": "2"},
         ),

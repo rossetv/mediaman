@@ -270,11 +270,23 @@ def _stock(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+# The episodes ``store.episodes_for_review`` lists.
+_IN_DOUBT = "numbering_review = 1 AND (file_id IS NOT NULL OR monitored = 1)"
+
+
+def episodes_to_check(conn: sqlite3.Connection) -> int:
+    """How many episodes wait for a person to settle their number."""
+    # rationale: the condition is a constant of this module.
+    query = f"SELECT COUNT(*) FROM engine_episodes WHERE {_IN_DOUBT}"  # nosec B608
+    return int(conn.execute(query).fetchone()[0])
+
+
 def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
+    # rationale: as above.
     rows = conn.execute(
-        "SELECT s.title, COUNT(*) FROM engine_episodes e JOIN engine_series s"
-        " ON s.id = e.series_id WHERE e.numbering_review = 1"
-        " AND (e.file_id IS NOT NULL OR e.monitored = 1) GROUP BY s.id ORDER BY s.id"
+        "SELECT s.title, d.episodes FROM (SELECT series_id, COUNT(*) AS episodes"  # nosec B608
+        f" FROM engine_episodes WHERE {_IN_DOUBT} GROUP BY series_id) d"
+        " JOIN engine_series s ON s.id = d.series_id ORDER BY s.id"
     ).fetchall()
     return {
         "episodes": sum(r[1] for r in rows),
@@ -339,7 +351,7 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
         ],
         "client": next(({"id": c["id"], "name": c["name"]} for c in clients if c["enabled"]), None),
         "doubts": _doubts(conn),
-        "turned_down": len(turned_down.recent(conn, now_utc())),
+        "turned_down": turned_down.count(conn, now_utc()),
     }
 
 
@@ -600,6 +612,13 @@ def save(
         path = entry.get("new_folder")
         if path is None:
             continue
+        # The words add_root_folder refuses it with; normpath below would resolve it first.
+        if ".." in path.split("/"):
+            raise Refused(
+                "invalid_root",
+                f"root folder must be an absolute path: {path!r}",
+                library=entry["plex_library_id"],
+            )
         if (
             not path.startswith("/")
             or any(ord(c) < 32 for c in path)
