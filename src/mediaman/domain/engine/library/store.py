@@ -1112,11 +1112,10 @@ def show_unplaced(
                 (NOT_PLACED, episode_id),
             )
         else:
-            # What is on disk, or has no air date to differ by, is left as it is.
+            # A flag there already lists it, with a reason of its own.
             conn.execute(
                 "UPDATE engine_episodes SET review_reason = ? WHERE series_id = ?"
-                " AND season_number = ? AND episode_number = ? AND numbering_review = 0"
-                " AND numbering_settled = 0 AND file_id IS NULL AND air_date_utc IS NOT NULL",
+                " AND season_number = ? AND episode_number = ? AND numbering_review = 0",
                 (CLAIMED, *place),
             )
 

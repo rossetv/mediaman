@@ -758,6 +758,26 @@ def test_a_new_episode_at_a_held_number_is_noted_on_that_episode_which_stays_wan
     assert _review(conn, series) == []
 
 
+@pytest.mark.parametrize("stored", ["on disk", "with no air date"])
+def test_a_new_episode_at_the_number_of_one_on_disk_or_undated_is_noted(conn, stored):
+    series, tmdb, sources = _frozen_listing(conn)
+    # The source lists another, later S01E02 and no longer the stored one.
+    first = _info(episodes=1).seasons[0].episodes[0]
+    other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc="2020-02-01")
+    tmdb.infos[1] = replace(tmdb.infos[1], seasons=(SeasonInfo(1, (first, other)),))
+    second = store.list_episodes(conn, series)[1]["id"]
+    if stored == "on disk":
+        store.add_episode_file(conn, second, "S01E02.mkv", LONG_AGO)
+    else:
+        conn.execute("UPDATE engine_episodes SET air_date_utc = NULL WHERE id = ?", (second,))
+        conn.commit()
+    before = store.get_episode(conn, second)
+    refresh_title(conn, "series", series, NOW, sources)
+    assert _review(conn, series) == [(1, 2, "Part 2")]
+    held = store.get_episode(conn, second)
+    assert (held["numbering_review"], held["file_id"]) == (0, before["file_id"])
+
+
 @pytest.mark.parametrize(
     "ids", [{"tvdb_episode_id": 502}, {"tmdb_episode_id": 102}], ids=["no TMDB id", "made anew"]
 )
@@ -778,18 +798,15 @@ def test_a_stored_episode_listed_under_other_ids_and_title_is_not_put_up(conn, i
 
 
 @pytest.mark.parametrize(
-    ("aired", "follows", "filed"),
-    [("2019-01-01", "all", False), ("2020-02-01", "none", False), ("2020-02-01", "all", True)],
-    ids=["an old one", "a show not followed", "at a number whose episode is on disk"],
+    ("aired", "follows"),
+    [("2019-01-01", "all"), ("2020-02-01", "none")],
+    ids=["an old one", "a show not followed"],
 )
 def test_nothing_is_put_up_for_an_episode_that_is_not_a_followed_shows_new_one(
-    conn, aired, follows, filed
+    conn, aired, follows
 ):
     other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc=aired)
     series, _, sources = _frozen_listing(conn, other, monitor_new=follows)
-    if filed:
-        second = store.list_episodes(conn, series)[1]["id"]
-        store.add_episode_file(conn, second, "S01E02.mkv", LONG_AGO)
     refresh_title(conn, "series", series, NOW, sources)
     assert _review(conn, series) == []
 
