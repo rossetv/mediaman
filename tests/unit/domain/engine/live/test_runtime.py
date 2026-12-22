@@ -481,6 +481,52 @@ def test_a_tmdb_token_saved_after_the_start_is_used_for_the_next_title_added(
     assert len(asked) == 2, "a cleared token is not used again"
 
 
+def test_a_title_added_while_a_new_tmdb_token_is_taken_up_waits_for_its_client(
+    conn, monkeypatch, tmp_path, stopped
+):
+    making, may_finish = threading.Event(), threading.Event()
+
+    class _Tmdb:
+        def __init__(self, token: str) -> None:
+            making.set()
+            assert may_finish.wait(5)
+
+        def movie(self, tmdb_id: int):
+            raise TmdbNotFoundError("no such film")
+
+    monkeypatch.setattr(runtime, "TmdbMetadataClient", _Tmdb)
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    parts = world.runtime.start()
+    assert parts is not None
+    engine = LiveEngine(parts, sources=world.runtime.sources, clock=lambda: NOW)
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('tmdb_read_token', 'made-up-token', 0, ?)",
+        (ISO,),
+    )
+    conn.commit()
+    raised: list[type] = []
+
+    def add() -> None:
+        try:
+            engine.add_title(TitleKey("movie", 5555))
+        except (UnknownTitle, EngineUnavailable) as exc:
+            raised.append(type(exc))
+
+    taking_up = threading.Thread(target=parts.reread_tmdb)
+    taking_up.start()
+    assert making.wait(5)
+    adding = threading.Thread(target=add)
+    adding.start()
+    adding.join(0.2)  # long enough to get through, were it not made to wait
+    may_finish.set()
+    taking_up.join(5)
+    adding.join(5)
+
+    assert raised == [UnknownTitle]
+
+
 @pytest.mark.parametrize("mode", ["shadow", "on"])
 def test_the_start_clears_what_an_engine_test_left_and_only_on_asks_the_client(
     conn, monkeypatch, tmp_path, stopped, mode

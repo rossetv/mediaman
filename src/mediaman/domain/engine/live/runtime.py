@@ -151,6 +151,8 @@ class Runtime:
         # The settings routes and the ticker both bring the indexers up to date.
         self._reload_lock = threading.Lock()
         self._tmdb_token = ""
+        # A title added and the refresh job both take up a newly saved TMDB token.
+        self._tmdb_lock = threading.Lock()
         #: The metadata clients, one set for the run: the refresh job and the facade share it.
         self.sources = RefreshSources(
             tmdb=None, tvmaze=TvmazeClient(), xem=XemClient(), anime=AnimeLists(data_dir)
@@ -363,12 +365,14 @@ class Runtime:
 
     def _read_tmdb(self, conn: sqlite3.Connection) -> None:
         """Make the TMDB client again when the saved token has changed; none once cleared."""
-        token = get_string_setting(
-            conn, "tmdb_read_token", secret_key=self._secret_key, default=""
-        ).strip()
-        if token != self._tmdb_token:
-            self._tmdb_token = token
-            self.sources.tmdb = TmdbMetadataClient(token) if token else None
+        # Held over the read too, so a caller never passes on a token whose client is not yet in.
+        with self._tmdb_lock:
+            token = get_string_setting(
+                conn, "tmdb_read_token", secret_key=self._secret_key, default=""
+            ).strip()
+            if token != self._tmdb_token:
+                self.sources.tmdb = TmdbMetadataClient(token) if token else None
+                self._tmdb_token = token
 
     def _retry_soon(self, unit: Unit) -> None:
         """Grab the next release for a failed download on a thread of its own, since the
