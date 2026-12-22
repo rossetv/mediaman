@@ -13,7 +13,7 @@ import json
 import sqlite3
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
@@ -22,10 +22,14 @@ from mediaman.shared.time import parse_iso_utc
 
 #: How a search's job is ranked against others waiting. A person's press goes first.
 PRIORITIES = {"press": 100, "new_episode": 50, "retry": 0, "cutoff": -50, "backlog": -50}
+#: The longest a sweep's search waits behind the backlog's: only one waits at a time, and a long
+#: backlog would else let an upgrade be searched for once in days.
+SWEEP_BEHIND_AT_MOST = timedelta(hours=6)
 #: Outcomes of a search closed when claimed, without running.
 EVICTED = "evicted"
 NOT_WANTED = "not_wanted"
-#: A sweep's search closed unrun: no upgrade would be sent for its title now.
+#: A sweep's search closed unrun: no upgrade would be sent for its title now, or an older
+#: sweep's search still waits.
 HELD_BACK = "held_back"
 #: Outcome of a search its process stopped part-way through.
 INTERRUPTED = "interrupted"
@@ -163,12 +167,14 @@ def claim_next(
     as a search, so the sweep comes back to it.
 
     Without *backlog* the searches of its rank wait, as the day has yet to come to their turn.
-    Even so one left waiting from before today (UTC) goes next after each search of a higher
-    rank, a person's aside: where the daily limits let few run, new episodes would else use
-    them up day after day. Of those of its rank the search for the unit *first* goes ahead.
+    With it, one left waiting from before today (UTC) goes next after each search of a higher
+    rank, a person's aside: new episodes would else keep it waiting day after day. Of those of
+    its rank a sweep's search that has waited ``SWEEP_BEHIND_AT_MOST`` goes ahead, then the
+    search for the unit *first*.
     """
+    at = datetime.fromisoformat(now)
     # Before the transaction: it reads disks.
-    passed_over = _passed_over(conn, datetime.fromisoformat(now))
+    passed_over = _passed_over(conn, at)
     with own_transaction(conn):
         while True:
             job: sqlite3.Row | None = conn.execute(
@@ -176,16 +182,18 @@ def claim_next(
                 " FROM engine_search_jobs WHERE started_at IS NOT NULL"
                 " ORDER BY started_at DESC, id DESC LIMIT 1) > :backlog) AS left_behind"
                 " FROM engine_search_jobs WHERE started_at IS NULL AND finished_at IS NULL"
-                " AND (:open OR priority > :backlog OR left_behind)"
-                " ORDER BY priority >= :press DESC, left_behind DESC,"
-                " priority DESC, (kind = :kind AND title_id = :title AND season_number IS :season)"
-                " DESC, created_at, id LIMIT 1",
+                " AND (:open OR priority > :backlog)"
+                " ORDER BY priority >= :press DESC, left_behind DESC, priority DESC,"
+                " (reason = 'cutoff' AND created_at < :overdue) DESC,"
+                " (kind = :kind AND title_id = :title AND season_number IS :season) DESC,"
+                " created_at, id LIMIT 1",
                 {
                     "kind": first and first.kind,
                     "title": first and first.title_id,
                     "season": first and _season_param(first),
                     "open": backlog,
                     "today": now[: len("YYYY-MM-DD")],
+                    "overdue": (at - SWEEP_BEHIND_AT_MOST).isoformat(),
                     "press": PRIORITIES["press"],
                     "backlog": PRIORITIES["backlog"],
                 },
@@ -207,6 +215,21 @@ def claim_next(
                 "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
                 (now, why, job["id"]),
             )
+
+
+def sweep_waits(conn: sqlite3.Connection, now: str) -> bool:
+    """Whether a sweep's search waits to run. Only the oldest is left waiting: any beside it are
+    closed unrun, as they would all run at once when the daily limits let them."""
+    with own_transaction(conn):
+        waiting = conn.execute(
+            "SELECT id FROM engine_search_jobs WHERE reason = 'cutoff' AND started_at IS NULL"
+            " AND finished_at IS NULL ORDER BY created_at, id"
+        ).fetchall()
+        conn.executemany(
+            "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?",
+            [(now, HELD_BACK, job["id"]) for job in waiting[1:]],
+        )
+    return bool(waiting)
 
 
 def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:

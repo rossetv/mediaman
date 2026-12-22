@@ -17,11 +17,12 @@ An indexer's health is settled once per search from all its answers, so one slow
 counted as failing once, not once per query. Searches nobody pressed for leave
 ``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for, as
 does a copy check, unless a download a person asked for is under way. The backlog and the sweep
-ask an indexer only while the day's queries are behind an even spread of that share over the day,
-so the feed and the new episodes find some at any hour. A search of the backlog made without an
-indexer that had none left is owed to it, and is brought forward once it has. A search a person
-asked for that the daily limits stopped says so; one nobody waits for keeps its place until an
-indexer may be asked. A search that finds nothing is no failure. In shadow mode nothing is grabbed.
+ask an indexer only while the day's queries are behind an even spread over the day of
+``BACKLOG_PACE`` of that share, so the feed and the new episodes find some at any hour. A search
+of the backlog made without an indexer that had none left is owed to it, and is brought forward
+once it has. A search a person asked for that the daily limits stopped says so; one nobody waits
+for keeps its place until an indexer may be asked. A search that finds nothing is no failure. In
+shadow mode nothing is grabbed.
 
 What the first answers leave with no release is asked for further (see ``further``) by a search
 a person waits for, and by one in a few of the others, as old posts seldom change. A press that
@@ -122,6 +123,9 @@ DEADLINE_S = 10.0
 CANDIDATES_KEPT = timedelta(hours=6)
 #: The share of an indexer's daily query limit searches nobody pressed for may use.
 AUTOMATIC_SHARE = 0.8
+#: The part of that share the backlog and the sweep are spread over the day. The rest is there
+#: for an evening's new episodes, which would else wait for the next day.
+BACKLOG_PACE = 0.85
 #: The least time a search a person waits for spends on what the first answers left out.
 FURTHER_S = 3.0
 #: Of this many searches of a title nobody waits for, the first two look further, and only the
@@ -144,7 +148,7 @@ _NOT_THIS_TITLE = frozenset(
 _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
-#: The searches that keep to an even spread of the automatic share over the day.
+#: The searches that keep to an even spread over the day.
 _SPREAD = frozenset({"backlog", "cutoff"})
 #: The grab origin of a search's reason; one replacing a file is stored as an upgrade.
 _ORIGINS = {"press": "press", "retry": "retry"}
@@ -1122,12 +1126,14 @@ class SearchRunner:
             return {s.id for s in searching}
 
     def _pace(self, slot: IndexerSlot) -> int | None:
-        """The queries an even spread of the automatic share has come to by this time of the
+        """The queries an even spread of the backlog's part has come to by this time of the
         (UTC) day."""
         limit = _queries(slot, pressed=False)
         now = self._clock().astimezone(UTC)
         day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        return None if limit is None else math.ceil(limit * ((now - day) / timedelta(days=1)))
+        if limit is None:
+            return None
+        return math.ceil(limit * BACKLOG_PACE * ((now - day) / timedelta(days=1)))
 
     def _out_of_turn(self) -> frozenset[int]:
         """The indexers a search of the backlog leaves be now, as they are ahead of the day's

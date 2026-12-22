@@ -317,6 +317,7 @@ _ANY_QUALITY = QualityProfile(
         ("[Grp] Example Show S02 [COMPLETE BLURAY AVC]", True),
         ("[Grp] Example Show S02 [BluRay 1080p AVC ISO]", True),
         ("[Grp] Example Show S02 [BDMV]", True),
+        ("[Grp] Example Show S02 [BDISO 1080p AVC]", True),
         ("Example.Show.S01.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-GRP", False),
         ("Example.Show.S01.1080p.BluRay.x264.DTS-HD.MA-GRP", False),
         ("Example.Show.S01.Complete.1080p.BluRay.10bit.DDP5.1-GRP", False),

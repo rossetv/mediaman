@@ -188,7 +188,11 @@ def test_the_cutoff_sweep_takes_one_an_hour_oldest_first_and_none_searched_this_
         conn.commit()
 
     assert planner.due_searches(conn, NOW) == [DueSearch(Unit("movie", movies[2]), "cutoff")]
-    search_state.enqueue(conn, Unit("movie", movies[2]), "cutoff", _iso(NOW))
+    job = search_state.enqueue(conn, Unit("movie", movies[2]), "cutoff", _iso(NOW))
+    # However long it waits, no other joins it: they would all run at once when they may.
+    assert planner.due_searches(conn, NOW + 61 * MINUTE) == []
+    conn.execute("UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (_iso(NOW), job))
+    conn.commit()
     assert planner.due_searches(conn, NOW + 59 * MINUTE) == []
     assert planner.due_searches(conn, NOW + 61 * MINUTE) == [
         DueSearch(Unit("movie", movies[1]), "cutoff")

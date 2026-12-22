@@ -419,7 +419,7 @@ def test_of_two_indexers_the_one_with_the_smaller_limit_is_asked_for_every_film_
     more, less = _ById(), _ById()
     world.start(more, less, limits=(50, 25))
 
-    world.run(days=5)
+    world.run(days=6)
 
     assert (len(set(more.films)), len(set(less.films))) == (60, 60)
 
@@ -473,6 +473,37 @@ def test_a_new_episode_is_found_at_once_at_any_hour_however_long_the_backlog(wor
     world.run(days=0.1)
 
     assert world.grabber.names == [EPISODE.format(n=1, g=1)]
+
+
+def test_an_evening_of_new_episodes_is_served_within_the_hour_beside_a_backlog(world):
+    airs = START.replace(day=3, hour=20)
+    names = [f"Example.Show.{n}.S01E01.1080p.WEB-DL.x264-GRP" for n in range(5)]
+    # Films with only bad copies, so that each of their searches costs several queries.
+    bad = [CAM.format(n=n, g=g) for n in range(25) for g in range(150)]
+
+    class _Evening(_Indexer):
+        def search(self, kind, *, ids, offset=0, **kw):
+            if "tvdbid" not in ids:
+                film = int(ids["imdbid"][2:])
+                return [self._item(p) for p in bad[150 * film :][offset : min(offset + 100, 150)]]
+            n = ids["tvdbid"] - 4000
+            posted = world.now >= airs + timedelta(minutes=40)
+            return [self._item(names[n])] if posted and not offset else []
+
+    world.films(25)
+    profile = world._profile("tv")
+    for n in range(5):
+        series = store.add_series(
+            world.conn, tmdb_id=900 + n, title=f"Example Show {n}", now=START.isoformat(),
+            tvdb_id=4000 + n, profile_id=profile,
+        )  # fmt: skip
+        store.add_episode(world.conn, series, 1, 1, air_date_utc=airs.isoformat())
+    world.start(_Evening(), limits=(100,))
+    world.now = airs - timedelta(hours=20)
+
+    world.run(days=21.25 / 24, step=timedelta(minutes=15))
+
+    assert set(names) <= set(world.grabber.names)
 
 
 def test_a_new_episode_waits_for_no_indexer_at_its_limit_that_its_season_was_owed_by(world):

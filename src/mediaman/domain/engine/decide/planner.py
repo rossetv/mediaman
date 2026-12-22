@@ -16,10 +16,10 @@ When a missing unit is searched:
 - weekly, once its failed downloads have reached the cap and it gave up;
 - weekly while a movie's release date is still to come, and again on that date.
 
-Cutoff-unmet units are searched by a sweep that takes at most one an hour, the ones searched
-longest ago first, and none searched within the last week. Indexers allow few queries a day,
-and a better copy posted from now on arrives by their feeds: the sweep only finds what was
-there before.
+Cutoff-unmet units are searched by a sweep that takes at most one an hour, and none while its
+last one still waits to run, the ones searched longest ago first, and none searched within the
+last week. Indexers allow few queries a day, and a better copy posted from now on arrives by
+their feeds: the sweep only finds what was there before.
 """
 
 from __future__ import annotations
@@ -237,13 +237,15 @@ def _missing_due(
 def _cutoff_due(
     conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
 ) -> list[DueSearch]:
+    if search_state.sweep_waits(conn, now.isoformat()):
+        return []
     since = now - timedelta(hours=1)
     recent = sum(
         1
         for (created,) in conn.execute(
             # One closed unstarted asked no indexer.
             "SELECT created_at FROM engine_search_jobs WHERE reason = 'cutoff' AND created_at > ?"
-            " AND (started_at IS NOT NULL OR finished_at IS NULL)",
+            " AND started_at IS NOT NULL",
             (since.isoformat(),),
         )
         if (t := parse_iso_utc(created)) is not None and t > since
