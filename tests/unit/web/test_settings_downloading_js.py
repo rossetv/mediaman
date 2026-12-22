@@ -178,3 +178,26 @@ def test_a_run_the_server_no_longer_knows_is_said_and_no_longer_asked_about(seen
     assert lost["title"] == "mediaman lost track of the test"
     assert lost["steps"] == 0
     assert lost["timers"] == 0
+
+
+def test_a_refused_add_of_categories_is_told_in_the_pages_words(seen) -> None:
+    busy = seen["refused"]["busy"]
+    assert busy["title"] == "NZBGet is downloading"
+    assert "Server words" not in busy["card"]
+    assert busy["buttons"] == ["Try again"]
+    assert busy["rows"] == []
+
+
+def test_a_refusal_is_gone_after_a_look_at_another_page(seen) -> None:
+    assert seen["refused"]["left"]["buttons"] == ["Add it for me", "Show me how"]
+
+
+def test_a_refusal_that_is_only_done_by_hand_leads_to_the_library(seen) -> None:
+    assert "Show TV" in seen["refused"]["byHand"]["buttons"]
+
+
+def test_a_refusal_outlasts_the_read_after_it_until_the_next_step_is_taken(seen) -> None:
+    refused = seen["refused"]
+    assert refused["paused"]["title"] == "Added, but NZBGet is paused"
+    assert refused["paused"]["rows"] == []
+    assert refused["resumed"]["title"] == "Ready to download"

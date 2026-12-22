@@ -7,7 +7,8 @@
  * not pass by itself leads the card, and the rest are its lines. The card is changed part by
  * part, so what is typed into its field stays while the rest of the page moves on.
  *
- * Load after core.js and words.js; fix.js and run.js are used once a view is drawn.
+ * Load after core.js and words.js; fix.js and run.js are used once a view is drawn, indexer.js
+ * once adding categories is refused.
  */
 (function () {
   'use strict';
@@ -30,6 +31,7 @@
   var busy = null; // {act, label, check}: the press under way
   var tried = {}; // problems a press of ours did not clear
   var said = null; // {key, text}: why a press on the lead failed
+  var cats = { refused: null }; // why the categories were not added, until the next step is taken
   var checked = null; // the read a check of everything answered with
   var allIndexers = false;
   var allHeld = false;
@@ -210,8 +212,24 @@
     };
   }
 
+  /* A refused add of categories takes the card's place, with what can be done next. */
+  function refusedCard(list) {
+    var a = D.sub.refusedAway(cats);
+    var resume = a.acts.some(function (act) { return act[0] === 'resume'; });
+    return {
+      key: a.key,
+      head: headHtml(null, a.title, a.text, said ? said.text : ''),
+      acts: a.acts,
+      // The card stands for the missing category, and for the pause where it offers Resume.
+      rows: rowsHtml(D.data, list.filter(function (p) {
+        return p.code !== 'category_missing' && !(resume && p.code === 'nzbget_paused');
+      }))
+    };
+  }
+
   function cardOf(data) {
     var all = problems(data);
+    if (cats.refused && D.sub.refused(cats)) return refusedCard(all);
     var need = all.filter(function (p) { return p.level !== 'wait'; });
     var waits = all.filter(function (p) { return p.level === 'wait'; });
     var card;
@@ -465,11 +483,14 @@
   function working(act, label, what, request, confirm, done) {
     var lead = problems(D.data).filter(function (p) { return p.level !== 'wait'; })[0];
     var key = lead ? keyOf(lead) : null;
+    var refusal = cats.refused;
     busy = { act: act, label: label, check: what };
     said = null;
     paint();
     request(confirm).then(function () {
       busy = null;
+      // The next step taken, the refusal shown before it has been read.
+      if (cats.refused === refusal) cats.refused = null;
       var stays = key && problems(D.data).some(function (p) { return keyOf(p) === key; });
       if (stays) tried[key] = true; else delete tried[key];
       if (done) done();
@@ -486,6 +507,18 @@
 
   function acting(request) {
     return function (confirm) { return D.act(request, confirm); };
+  }
+
+  function addCategories(act, kinds) {
+    cats.refused = null;
+    working(act, 'Adding…', null, acting(function () {
+      return MM.api.post(API + '/categories', { kinds: kinds }).catch(function (err) {
+        if (!err || String(err.error).indexOf('nzbget_') !== 0) throw err;
+        cats.refused = { code: err.error, message: err.data.message, kinds: kinds };
+        // Some are refused with the categories saved: null has the page read again.
+        return null;
+      });
+    }), words('Add the categories?'));
   }
 
   function check(arg, el) {
@@ -584,9 +617,7 @@
     } else if (verb === 'resume') {
       working(all, 'Resuming…', null, acting(function () { return MM.api.post(API + '/resume', {}); }), words('Resume NZBGet?'));
     } else if (verb === 'cats') {
-      working(all, 'Adding…', null, acting(function () {
-        return MM.api.post(API + '/categories', { kinds: arg.split(',') });
-      }), words('Add the categories?'));
+      addCategories(all, arg.split(','));
     } else if (verb === 'renew') {
       renew(Number(arg));
     } else if (verb === 'date') {
@@ -618,6 +649,8 @@
   document.addEventListener('mm:you-shown', function (e) {
     var d = e.detail || {};
     if (d.group !== 'settings') return;
+    // Seen to on another page, a refusal here would be out of date.
+    if (d.view !== BASE) cats.refused = null;
     D.run.show(d.view === BASE, d.view !== BASE && d.view.indexOf(BASE + '/') !== 0);
   });
   document.addEventListener('mm:you-hidden', function (e) {

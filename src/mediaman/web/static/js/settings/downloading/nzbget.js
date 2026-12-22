@@ -30,7 +30,7 @@
     v.lead = null;
     if (!client) return null;
     if (!client.enabled) return { key: 'off', tone: 'off', title: 'Switched off', text: ['Nothing is sent to it.'] };
-    if (S.refused(v)) return refused(v);
+    if (S.refused(v)) return S.refusedAway(v);
     var p = ofNzbget(D.data);
     if (p) {
       var a = S.fromProblem(v, p);
@@ -47,16 +47,6 @@
       text: [v.fresh ? 'Checked just now. The login is good' + (kept ? ' and ' + kept : '') + '.'
         : kept ? kept.charAt(0).toUpperCase() + kept.slice(1) + ', which mediaman needs.' : 'mediaman can reach it.']
     };
-  }
-
-  function refused(v) {
-    var a = S.refusedAnswer(v, ': each library’s page has the name and folder to copy.');
-    if (W.categories(v.refused.code).byHand) {
-      a.acts = a.acts.concat(v.refused.kinds.map(function (kind) {
-        return ['go:' + BASE + '/library-' + kind, 'Show ' + W.KINDS[kind], 'ghost'];
-      }));
-    }
-    return a;
   }
 
   function field(v, f) { return v.body.querySelector('[data-f="' + f + '"]'); }

@@ -1,6 +1,7 @@
 /**
  * settings/downloading/indexer.js — the view of one indexer and the one that adds one, and, as
- * D.sub, what the views below Downloading's first are made of.
+ * D.sub, what the views below Downloading's first are made of. The first takes from it only the
+ * answer to a refused add of categories.
  *
  * Such a view draws a [data-own] box, filled by S.paint(v) with what v.answer() gives: null, or
  * {key, tone, title, text, form, acts, side} (v.lead names the problem it shows). S.wire(v) sends
@@ -427,6 +428,17 @@
       text: [words.text, words.byHand ? 'Add ' + (kinds.length > 1 ? 'them' : 'it') + ' in NZBGet by hand' + byHand : ''],
       acts: words.next.map(function (next, i) { return buttons[next].concat(i ? 'ghost' : 'primary'); })
     };
+  };
+
+  /* The same away from a library's page: what must be done by hand leads to each one's. */
+  S.refusedAway = function (v) {
+    var a = S.refusedAnswer(v, ': each library’s page has the name and folder to copy.');
+    if (W.categories(v.refused.code).byHand) {
+      a.acts = a.acts.concat(v.refused.kinds.map(function (kind) {
+        return ['go:' + BASE + '/library-' + kind, 'Show ' + W.KINDS[kind], 'ghost'];
+      }));
+    }
+    return a;
   };
 
   /* A press that changes something, with its button spinning. Resolves true once done. */

@@ -9,7 +9,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/api.js', 'settings/views.js'].concat(
-  ['words', 'core', 'fix', 'run', 'home', 'connect'].map((n) => 'settings/downloading/' + n + '.js'),
+  ['words', 'core', 'fix', 'run', 'home', 'connect', 'indexer'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
 /* Enough of innerHTML for what the views write: tags, attributes and text. */
@@ -250,6 +250,38 @@ const scenarios = {
       ? { ok: false, error: 'rate_limited', message: 'Too many tests.', status: 429 } : undefined));
     await p.press('[data-act="check:all"]');
     return { toasts: p.seen.toasts, title: p.title(), pressable: p.$('[data-act="check:all"]').getAttribute('aria-disabled') };
+  },
+
+  async refused() {
+    const missing = body([problem('category_missing', { level: 'warn', kinds: ['tv'] })]);
+    const paused = body([problem('nzbget_paused')]);
+    let answer;
+    let after = missing;
+    const p = await page(missing, (method, url) => {
+      if (/\/categories$/.test(url)) return { ok: false, error: answer, message: 'Server words.', status: 502 };
+      return url.indexOf('/api/engine/downloading') === 0 ? after : undefined;
+    });
+    const shown = () => ({
+      title: p.title(), card: p.card().textContent, rows: p.texts('.dlg-also__t'),
+      buttons: Array.from(p.all('[data-now] .btn')).map((b) => b.textContent),
+    });
+    const add = async (code, read) => {
+      answer = code;
+      after = read || missing;
+      await p.press('[data-act="cats:tv"]');
+      return shown();
+    };
+    const out = { busy: await add('nzbget_busy') };
+    await p.show('settings/general');
+    await p.show('settings/downloading');
+    out.left = shown();
+    out.byHand = await add('nzbget_refused');
+    await p.press('[data-act="check:nzbget"]');
+    out.paused = await add('nzbget_left_paused', paused);
+    after = body([]);
+    await p.press('[data-act="resume"]');
+    out.resumed = shown();
+    return out;
   },
 
   async held() {
