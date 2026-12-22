@@ -18,7 +18,6 @@ from typing import Any
 
 from mediaman.platform.crypto import decrypt_value, encrypt_value
 from mediaman.platform.db import write_transaction
-from mediaman.platform.http.url_safety import leads_inside
 from mediaman.shared.time import parse_iso_utc
 
 PROFILE_KINDS = frozenset({"movie", "tv"})
@@ -302,7 +301,6 @@ def add_indexer(
     """Add an indexer, storing its api key encrypted; return its id."""
     _unknown(options, _INDEXER_FIELDS)
     fields = _prepare({"name": name, "base_url": base_url, **options})
-    fields["inside_address"] = leads_inside(base_url)
     cols = ", ".join([*fields, "api_key", "added_at"])
     marks = ", ".join("?" * (len(fields) + 2))
     # The ciphertext is bound to the row id, which exists only after the insert.
@@ -324,20 +322,14 @@ def update_indexer(
     api_key: str | None = None,
     **changes: Any,
 ) -> None:
-    """Change an indexer; without a new *api_key* the stored one is kept. Whether it is an
-    inside one is told afresh when its address is edited, or while that is not known yet."""
+    """Change an indexer; without a new *api_key* the stored one is kept. Whether an
+    edited address is an inside one is not known until a request is sent to it."""
     _unknown(changes, _INDEXER_FIELDS)
     fields = _prepare(changes)
     if "base_url" in fields:
-        old = _row(
-            conn, "SELECT base_url, inside_address FROM engine_indexers WHERE id = ?", indexer_id
-        )
-        edited = old is not None and old["base_url"] != fields["base_url"]
-        if edited or (old is not None and old["inside_address"] is None):
-            inside = leads_inside(fields["base_url"])
-            # A request may have settled the same address since the row was read.
-            if edited or inside is not None:
-                fields["inside_address"] = inside
+        old = _row(conn, "SELECT base_url FROM engine_indexers WHERE id = ?", indexer_id)
+        if old is not None and old["base_url"] != fields["base_url"]:
+            fields["inside_address"] = None
     with write_transaction(conn):
         _update(conn, "engine_indexers", indexer_id, fields)
         if api_key is not None:
