@@ -1,8 +1,9 @@
 /* The header's download chip, always there. Its ring is the next title to arrive, with how long; a
  * tick says one of this person's own is ready and not yet seen, "!" that an admin is needed or
- * downloads are out of order. A press opens the Downloads panel (panel.js), as every link to
- * /?dl=1 does. It also says when one of theirs becomes ready: a message, and a line in the profile
- * menu. What was seen is kept in this browser, by the download's key, while it is still ready.
+ * downloads are out of order, red where something stops them all. A press opens the Downloads panel
+ * (panel.js), as every link to /?dl=1 does. It also says when one of theirs becomes ready: a
+ * message, and a line in the profile menu. What was seen is kept in this browser, by the
+ * download's key, while it is still ready.
  *
  * Needs core/dom.js, downloading.js, ui-feedback.js, and say.js and panel.js beside it.
  */
@@ -114,7 +115,8 @@
     chip.classList.toggle('is-going', !!next);
     var share = !next ? 0 : there ? 100 : next.percent || 0;
     ring.style.setProperty('--dl-p', String(share));
-    chip.setAttribute('data-mark', off ? 'off' : needs ? 'needs' : fresh ? 'ready' : '');
+    var stopped = !state.lost && !!(state.chip && state.chip.stopped);
+    chip.setAttribute('data-mark', stopped ? 'stopped' : off ? 'off' : needs ? 'needs' : fresh ? 'ready' : '');
     if (word === was) return;
     var turned = !!was && !!word && /(min|h)$/.test(was) !== /(min|h)$/.test(word);
     was = word;

@@ -287,3 +287,16 @@ def test_a_time_that_is_not_todays_is_told_with_its_day(seen) -> None:
     assert "09:30" in today["indexer"] and "December" not in today["indexer"]
     assert "20 December" in earlier["indexer"] and "09:30" in earlier["indexer"]
     assert "20 December" not in today["nzbget"] and "20 December" in earlier["nzbget"]
+
+
+def test_a_retried_save_drops_what_the_failed_one_said(seen) -> None:
+    retried = seen["retried"]
+    assert retried["failed"]
+    assert retried["again"] == "" and "Saving" in retried["bar"]
+
+
+def test_a_given_up_check_names_every_folder_it_speaks_of(seen) -> None:
+    gave = seen["gaveUp"]
+    assert "/media/films" in gave["whole"] and "/media/tv" in gave["whole"]
+    # A library's own page speaks of its own folder alone.
+    assert "/media/tv" in gave["stopped"]["own"] and "/media/films" not in gave["stopped"]["own"]

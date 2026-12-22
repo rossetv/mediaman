@@ -469,6 +469,7 @@ const scenarios = {
       ready: at({ next: next(), needs: 0 }, { items: ready }),
       off: at({ next: next(), needs: 0 }, { outage: 'client' }),
       lost: at({ next: next(), needs: 0 }, { lost: true }),
+      stopped: at({ next: null, needs: 1, stopped: true }, { outage: 'client' }),
     };
   },
   // A press on the chip opens the panel and another shuts it; coming to it reads ahead.

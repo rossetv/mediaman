@@ -52,6 +52,17 @@ const scenarios = {
       engine: notes('engine', [], true),
     };
   },
+  grouped: () => {
+    const of = (stops, admin) => D.notes('', stops, admin, NOW).map((n) => [n.title, n.line, n.tone]);
+    return {
+      same: of(['no_folders', 'category_missing'], true),
+      mixed: of(['indexers_off', 'folder_missing'], true),
+      unset: of(['no_indexer'], true),
+      viewer: of(['find'], false),
+      outages: Object.fromEntries(['client', 'paused', 'news_server', 'engine', 'starting', 'unreached']
+        .map((code) => [code, D.outage(code, true, NOW).tone])),
+    };
+  },
   made: () => {
     const show = find('admin', 'tv-601');
     const searching = find('admin', 'movie-503');

@@ -11,9 +11,9 @@
  *                             where of several seasons one comes whole
  *   pill(item, outage, how)   {state, text, pct, live, play}: one button from Get it to Play;
  *                             with how.percent, "34% · 12 min left"
- *   outage(code, admin, asOf) {title, line, retry, link} of the note over the list
- *   notes(outage, stops, admin, asOf)  those notes: one for each cause that stops all downloading
- *                             (*stops*, problem codes), else the outage's own
+ *   outage(code, admin, asOf) {title, line, retry, link, tone} of the note over the list
+ *   notes(outage, stops, admin, asOf)  those notes: what stops all downloading (*stops*, problem
+ *                             codes), a note for each heading, else the outage's own
  *   gb(bytes)                 "4.4 GB"
  *   time(minutes)             "<1 min", "12 min", "1 h 5 min", "21 h"
  *
@@ -392,12 +392,16 @@
     folder_missing: [DOWNLOAD, 'A library folder is missing.'],
     folder_slow: [DOWNLOAD, 'The disks of your libraries are slow to answer.']
   };
+  // Not set up yet: nothing is wrong.
+  var UNSET = { no_nzbget: true, no_indexer: true, no_folders: true };
 
   D.notes = function (outage, stops, admin, asOf) {
     var cut = outage === 'unreached' || outage === 'signedout';
     if (cut || !stops || !stops.length) return outage ? [D.outage(outage, admin, asOf)] : [];
-    if (!admin) return [D.outage('unavailable', false, asOf)];
+    // A viewer is told of no cause: only what it means for them.
+    if (!admin) return [{ title: 'New titles can’t be found right now', line: 'What’s already on its way carries on.', retry: false, link: null, tone: 'bad' }];
     var out = [];
+    var under = {};
     var said = {};
     for (var i = 0; i < stops.length; i++) {
       // Each indexer has its own problem: together they are one cause.
@@ -405,24 +409,31 @@
       var words = STOPS[code] || [DOWNLOAD, 'mediaman says why in Settings.'];
       if (said[words[1]]) continue;
       said[words[1]] = true;
-      out.push({ title: words[0], line: words[1], retry: code === 'nzbget_down', link: { href: '/settings#setg-downloading', text: 'Settings' } });
+      var note = under[words[0]];
+      if (note) note.line += ' ' + words[1];
+      else {
+        note = under[words[0]] = { title: words[0], line: words[1], retry: false, link: { href: '/settings#setg-downloading', text: 'Settings' }, tone: 'off' };
+        out.push(note);
+      }
+      note.retry = note.retry || code === 'nzbget_down';
+      if (!UNSET[code]) note.tone = 'bad';
     }
     return out;
   };
 
   D.outage = function (code, admin, asOf) {
-    var out = function (title, text, retry, link) { return { title: title, line: text, retry: !!retry, link: link || null }; };
+    var out = function (title, text, retry, link, tone) { return { title: title, line: text, retry: !!retry, link: link || null, tone: tone || 'bad' }; };
     if (code === 'unreached') {
       var minutes = asOf ? Math.floor((Date.now() - asOf) / 60000) : 0;
       return out('Can’t reach mediaman', !asOf ? 'It tries again by itself.'
-        : minutes < 1 ? 'As it was a moment ago.' : 'As it was ' + duration(minutes) + ' ago.', true);
+        : minutes < 1 ? 'As it was a moment ago.' : 'As it was ' + duration(minutes) + ' ago.', true, null, 'care');
     }
-    if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' });
+    if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' }, 'care');
     if (!admin || code === 'unavailable') {
       return out('Downloads aren’t available right now', 'Nothing is lost. They go on once downloads are back.');
     }
     if (code === 'off') return out('Downloads are switched off on this server.', '');
-    if (code === 'starting') return out('Starting. A moment.', '');
+    if (code === 'starting') return out('Starting. A moment.', '', false, null, 'care');
     if (code === 'paused') {
       return out('The download program is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }

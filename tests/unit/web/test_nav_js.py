@@ -287,6 +287,8 @@ def test_the_chip_s_mark_says_what_wants_a_look_and_its_label_says_it_in_words()
     assert out["long"]["label"] == "Downloads, next one in 1 h 15 min, 1 needs you"
     assert (out["ready"]["mark"], out["ready"]["say"]) == ("ready", "Ready")
     assert out["ready"]["label"] == "Downloads, 1 ready to watch, next one in 12 min"
+    # Where nothing can download, the badge says so in its own colour, out of order or not.
+    assert out["stopped"]["mark"] == "stopped"
     # Out of order or out of reach, nothing is promised.
     for off in ("off", "lost"):
         assert (out[off]["mark"], out[off]["going"], out[off]["say"]) == ("off", False, ""), off

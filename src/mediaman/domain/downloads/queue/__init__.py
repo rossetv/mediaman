@@ -41,8 +41,9 @@ VIEWER_OUTAGE = "Downloads aren’t available"
 # What the queue names as not answering while the engine cannot be read.
 ENGINE_NAME = "the download engine"
 ENGINE_DOWN = "Can’t reach the download engine"
-# Of the engine's problems, those that leave nothing downloading, by their codes.
-_CLIENT_DOWN = frozenset(
+# Of the engine's problems, those that keep what is downloading from arriving, by their codes:
+# the client is out, or nothing can be filed.
+_HOLDING = frozenset(
     {
         "no_nzbget",
         "nzbget_off",
@@ -54,6 +55,13 @@ _CLIENT_DOWN = frozenset(
         "nzbget_no_history",
         "nzbget_paused",
         "nzbget_news_server",
+        "not_started",
+        "no_folders",
+        "category_missing",
+        "folder_unseen",
+        "not_writable",
+        "folder_missing",
+        "folder_slow",
     }
 )
 
@@ -116,9 +124,10 @@ def _engine_response(engine: Engine | None, why: str = "") -> DownloadsResponse:
         try:
             items, upcoming, recent, rate = engine_queue(engine, now_utc())
             found = engine.health().found
-            outage = " ".join(p.text for p in found if p.code in _CLIENT_DOWN)
+            stopping = [p for p in found if p.level in ("stop", "setup")]
+            outage = " ".join(p.text for p in stopping if p.code in _HOLDING)
             # A missing TMDB key stops only asking for new titles.
-            stops = [p.code for p in found if p.level in ("stop", "setup") and p.code != "no_tmdb"]
+            stops = [p.code for p in stopping if p.code != "no_tmdb"]
         except EngineError:
             logger.warning("Failed to read the download engine's queue", exc_info=True)
             return _engine_response(None, ENGINE_DOWN)

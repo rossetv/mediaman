@@ -121,6 +121,8 @@ _TOLD = {
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
+# The problems' codes for what is only still to be set up.
+_NOT_SET_UP = frozenset({"no_nzbget", "no_indexer", "no_folders"})
 # The same of a try for another copy that is over.
 _TRIED = (
     _TOLD
@@ -822,7 +824,7 @@ def _outage(response: DownloadsResponse) -> str:
 
     if news_server.PROBLEM in said:
         return "news_server"
-    # Whatever else the queue names leaves nothing downloading: see its ``_CLIENT_DOWN``.
+    # Whatever else the queue names keeps downloads from arriving: see its ``_HOLDING``.
     return "client" if said else ""
 
 
@@ -1095,8 +1097,8 @@ def answer(
     outage = found.outage if admin or not found.outage else "unavailable"
     stops: Sequence[str] = found.response.get("stops", ())
     if not admin:
-        # That something is stopped, never which.
-        stops = ["unavailable"] if stops and not outage else []
+        # Never which; with nothing held up, only that nothing new can be found.
+        stops = ["find"] if stops and not outage else []
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,
@@ -1134,12 +1136,14 @@ def glance(
     how many need an admin, and *username*'s own titles, at most twenty. *row* is the keys of
     the cards of their home page's row, in its order: those come first."""
     place = {key: n for n, key in enumerate(row)}
-    listed = items(conn, built(conn, secret_key), username, admin=admin)
+    found = built(conn, secret_key)
+    listed = items(conn, found, username, admin=admin)
     own = sorted(
         (i for i in listed if i["mine"] and i["group"] != "back"),
         key=lambda i: place.get(i["key"], len(place)),
     )
     way = [i for i in listed if i["group"] == "way"]
+    stops = found.response.get("stops", ()) if admin else ()
     # A stuck part puts a title under Needs you while the rest of it still moves. A better copy
     # is nothing anybody waits for.
     moving = [
@@ -1154,7 +1158,12 @@ def glance(
         "chip": {
             "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
             # A better copy that needs a person keeps its place in the background.
-            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) if admin else 0,
+            # What stops all downloading needs an admin too.
+            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) + bool(stops)
+            if admin
+            else 0,
+            # More than not being set up yet.
+            "stopped": any(code not in _NOT_SET_UP for code in stops),
         },
         "own": [
             {

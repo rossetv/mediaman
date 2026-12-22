@@ -206,7 +206,10 @@ def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck
 
     chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
 
-    assert chip == {"next": {"state": "downloading", "percent": 75, "minutes": 16}, "needs": 1}
+    assert (chip["next"], chip["needs"]) == (
+        {"state": "downloading", "percent": 75, "minutes": 16},
+        1,
+    )
 
 
 def test_what_a_person_played_is_looked_up_by_the_titles_listed(conn, people):
@@ -575,23 +578,58 @@ def test_a_news_server_that_gives_nothing_is_named_as_why_the_list_stands_still(
     assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "news_server"
 
 
-def test_what_stops_all_downloading_is_named_to_an_admin_and_to_a_viewer_only_as_being_so(
+def _troubled(fake, monkeypatch, *found) -> None:
+    monkeypatch.setattr(fake, "health", lambda: Health(tuple(p.text for p in found), found))
+
+
+NO_INDEXER = Problem("indexers_off", "stop", "find", "indexer", "None is on.")
+NO_FOLDER = Problem("folder_missing", "stop", "file", "folder", "A folder is gone.")
+
+
+def test_with_only_nothing_new_to_be_found_what_is_on_its_way_carries_on(
     conn, people, fake, monkeypatch
 ):
     _download(fake)
-    found = (
-        Problem("indexers_off", "stop", "find", "indexer", "None is on."),
-        Problem("folder_missing", "stop", "file", "folder", "A folder is gone."),
+    _troubled(
+        fake,
+        monkeypatch,
+        NO_INDEXER,
         Problem("indexer_key", "warn", "find", "indexer", "One refused its key."),
         Problem("no_tmdb", "setup", "find", "tmdb", "No key for TMDB."),
     )
-    monkeypatch.setattr(fake, "health", lambda: Health(tuple(p.text for p in found), found))
 
     admin = titles.answer(conn, KEY, "alex", admin=True)
     viewer = titles.answer(conn, KEY, "sam", admin=False)
 
-    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], None)
-    assert (viewer["stops"], viewer["outage"]) == (["unavailable"], None)
+    assert (admin["stops"], admin["outage"]) == (["indexers_off"], None)
+    assert (viewer["stops"], viewer["outage"]) == (["find"], None)
+    # The button in the header marks it, for who can put it right.
+    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+    assert (chip["needs"], chip["stopped"]) == (1, True)
+    chip = titles.glance(conn, KEY, "sam", admin=False)["chip"]
+    assert (chip["needs"], chip["stopped"]) == (0, False)
+
+
+def test_what_is_only_not_set_up_yet_is_marked_without_saying_something_broke(
+    conn, people, fake, monkeypatch
+):
+    _troubled(fake, monkeypatch, Problem("no_indexer", "setup", "find", "indexer", "None yet."))
+
+    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+
+    assert (chip["needs"], chip["stopped"]) == (1, False)
+
+
+def test_where_nothing_can_be_filed_no_time_to_go_is_told(conn, people, fake, monkeypatch):
+    _download(fake)
+    _troubled(fake, monkeypatch, NO_INDEXER, NO_FOLDER)
+
+    admin = titles.answer(conn, KEY, "alex", admin=True)
+    viewer = titles.answer(conn, KEY, "sam", admin=False)
+
+    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], "client")
+    assert (viewer["stops"], viewer["outage"]) == ([], "unavailable")
+    assert [item["minutes"] for item in admin["items"]] == [None]
 
 
 def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):

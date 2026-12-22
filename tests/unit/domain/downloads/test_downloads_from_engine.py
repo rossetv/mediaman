@@ -720,3 +720,13 @@ def test_on_whatever_stops_the_download_client_is_told_as_an_outage(conn, fake, 
     monkeypatch.setattr(fake, "health", lambda: health)
 
     assert build_downloads_response(conn)["outage"] == "In words of its own."
+
+
+@pytest.mark.parametrize(("level", "out"), [("stop", True), ("warn", False)])
+def test_on_a_folder_that_keeps_everything_from_arriving_is_told_as_an_outage(
+    conn, fake, monkeypatch, level, out
+):
+    problem = Problem("category_missing", level, "file", "folder", "No category.")
+    monkeypatch.setattr(fake, "health", lambda: Health((problem.text,), (problem,)))
+
+    assert build_downloads_response(conn)["outage"] == (problem.text if out else "")

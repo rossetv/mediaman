@@ -299,3 +299,16 @@ def test_the_worst_level_leads_and_decides_while_something_is_still_to_be_set_up
         ("may_not_delete", "warn"),
     ]
     assert state(facts, found) == "stop"
+
+
+@pytest.mark.parametrize("trouble", ["folder_checking", "folder_slow"])
+def test_disks_that_have_not_answered_are_each_named(trouble):
+    libraries = (
+        LibraryFacts("movie", "/media/films", trouble, "/media/films"),
+        LibraryFacts("tv", "/other/tv", trouble, "/other/tv"),
+    )
+
+    [problem] = judge(replace(FINE, libraries=libraries))
+
+    assert problem.folders == (("movie", "/media/films"), ("tv", "/other/tv"))
+    assert "/media/films" in problem.text and "/other/tv" in problem.text

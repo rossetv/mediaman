@@ -283,3 +283,25 @@ def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -
     assert notes["none"] == []
     assert [note[0] for note in notes["lost"]] == ["Can’t reach mediaman"]
     assert len(notes["engine"]) == 1
+
+
+def test_notes_under_one_heading_stand_as_one_and_are_red_only_where_nothing_can_download() -> None:
+    out = _run("grouped")
+    [[title, line, bad]] = out["same"]
+    assert "No library folder" in line and "category" in line and bad == "bad"
+    assert [note[0] for note in out["mixed"]] == [
+        "Nothing new can be found",
+        "Nothing can download",
+    ]
+    # What is only not set up yet is not red.
+    assert out["unset"][0][2] == "off"
+    [[title, line, _]] = out["viewer"]
+    assert "already on its way carries on" in line and "Downloads aren’t" not in title
+    assert out["outages"] == {
+        "client": "bad",
+        "paused": "bad",
+        "news_server": "bad",
+        "engine": "bad",
+        "starting": "care",
+        "unreached": "care",
+    }

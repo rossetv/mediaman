@@ -102,6 +102,13 @@
 
   function cap(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
 
+  /* Each folder of a problem once: TV and anime may share one. */
+  function foldersOf(p) {
+    var each = (p.folders || []).map(function (f) { return f[1]; })
+      .filter(function (path, i, all) { return all.indexOf(path) === i; });
+    return each.length ? each : p.path ? [p.path] : [];
+  }
+
   function indexerOf(p, data) {
     return (data.indexers || []).filter(function (i) { return i.id === p.id; })[0] || {};
   }
@@ -281,8 +288,8 @@
     nzbget_news_server: function () {
       return alone('NZBGet gets nothing from its news server',
         'The account may have ended, or the server refuses its login. mediaman goes on by itself once a download gets through.', {
-          todo: 'Check it in NZBGet under Settings, News-Servers.',
-          acts: [['visit', 'Open NZBGet', 'primary']]
+          todo: 'Check it in NZBGet under Settings, News-Servers. Once it is put right, check again and mediaman tries its downloads once more.',
+          acts: [check('nzbget', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
         });
     },
     nzbget_renames: function (p, data) {
@@ -399,24 +406,31 @@
     },
     folder_slow: function (p) {
       var folders = (p.kinds || []).length > 1 ? ' folders' : ' folder';
-      return folder(p, 'The disk of the ' + (kindsOf(p) || 'library') + folders + ' is slow to answer',
-        'mediaman could not look at ' + (p.path || 'it') + ' in time, so it can’t say whether files can go there.', {
-          todo: 'Check that the disk is connected and running. If it was asleep, check again in a moment.',
+      var paths = foldersOf(p);
+      var many = paths.length > 1;
+      return folder(p, (many ? 'The disks of the ' : 'The disk of the ') + (kindsOf(p) || 'library') + folders +
+        (many ? ' are' : ' is') + ' slow to answer',
+        'mediaman could not look at ' + (list(paths) || 'it') + ' in time, so it can’t say whether files can go there.', {
+          todo: many ? 'Check that the disks are connected and running. If they were asleep, check again in a moment.'
+            : 'Check that the disk is connected and running. If it was asleep, check again in a moment.',
           acts: [check('all', 'Check again')]
         });
     },
     folder_checking: function (p, data) {
       var folders = (p.kinds || []).length > 1 ? ' folders' : ' folder';
       var named = 'the ' + (kindsOf(p) || 'library') + folders;
+      var paths = foldersOf(p);
+      var many = paths.length > 1;
+      var where = list(paths) || 'it';
       // The page has stopped asking by itself.
       if (data.gaveUp) {
-        return folder(p, 'No answer yet from the disk of ' + named,
-          'mediaman stopped asking about ' + (p.path || 'it') + '. Check that the disk is connected and running.',
-          { acts: [check('all', 'Check again')] });
+        return folder(p, 'No answer yet from the ' + (many ? 'disks' : 'disk') + ' of ' + named,
+          'mediaman stopped asking about ' + where + '. Check that the ' + (many ? 'disks are' : 'disk is') +
+          ' connected and running.', { acts: [check('all', 'Check again')] });
       }
       return folder(p, 'Still checking ' + named,
-        'The disk has not answered for ' + (p.path || 'it') + ' yet. It may be waking up.',
-        { acts: [check('all', 'Check again')] });
+        (many ? 'The disks have' : 'The disk has') + ' not answered for ' + where + ' yet. ' +
+        (many ? 'They' : 'It') + ' may be waking up.', { acts: [check('all', 'Check again')] });
     },
     folder_missing: function (p) {
       return folder(p, 'A library folder is missing', 'mediaman can’t find ' + (p.path || 'it') + '.', {
@@ -426,10 +440,8 @@
     },
     may_not_delete: function (p) {
       var kinds = cap(kindsOf(p) || 'files');
-      // TV and anime may share one.
-      var each = (p.folders || []).map(function (f) { return f[1]; })
-        .filter(function (path, i, all) { return all.indexOf(path) === i; });
-      var paths = list(each) || p.path || 'the folder';
+      var each = foldersOf(p);
+      var paths = list(each) || 'the folder';
       return folder(p, kinds + ' can’t be replaced with better ones',
         'mediaman may add to ' + paths + ' but not delete from ' + (each.length > 1 ? 'them' : 'it') + ', so upgrades stop there.', {
           brief: 'mediaman may not delete from ' + paths + '.',

@@ -17,7 +17,7 @@ every article need not show in it. So a release is a dead upload when it fails s
 it was given back and an article has got through since.
 
 What is known is kept in the database: a restart in the middle neither blames a release nor
-sends more. Only the download watcher writes it.
+sends more. The download watcher writes it, and an admin's check of NZBGet (``look_again``).
 """
 
 from __future__ import annotations
@@ -44,6 +44,9 @@ PROBLEM = (
 )
 #: Why a download that failed meanwhile was set aside.
 SET_ASIDE = "NZBGet got nothing from its news server"
+#: The same once it is tried again on an admin's word: nothing got through, so it is no proof
+#: against its release.
+_LOOKED_AT = f"{SET_ASIDE}, which was looked at since"
 #: How long after the last download sent one more is tried, and how long with one still there.
 TRY_EVERY = timedelta(hours=1)
 TRY_BESIDE = timedelta(days=1)
@@ -105,13 +108,25 @@ def got_through(conn: sqlite3.Connection, *, now: str) -> None:
             _write(conn, None, [])
         return
     logger.info("NZBGet downloads from its news server again")
+    _send_again(conn, dead, now, SET_ASIDE)
+
+
+def look_again(conn: sqlite3.Connection, *, now: str) -> None:
+    """An admin has had NZBGet checked: forget the fault and try again what it held up. Should
+    the server still give nothing, the downloads tell so anew."""
+    down, dead = _read(conn)
+    if down is not None:
+        _send_again(conn, dead, now, _LOOKED_AT)
+
+
+def _send_again(conn: sqlite3.Connection, dead: Sequence[int], now: str, why: str) -> None:
     unsent = conn.execute(
         "SELECT kind, title_id, season_number, reason FROM engine_search_jobs"
         " WHERE outcome = ? AND id IN (SELECT MAX(id) FROM engine_search_jobs"
         " GROUP BY kind, title_id, season_number)",
         (NOT_SENT,),
     ).fetchall()
-    _give_back(conn, None, dead, now)
+    _give_back(conn, None, dead, now, why)
     # What a search found last and could not send is searched for again.
     for job in unsent:
         unit = Unit(job["kind"], job["title_id"], job["season_number"])
@@ -176,7 +191,13 @@ def _had_its_chance(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
     )
 
 
-def _give_back(conn: sqlite3.Connection, down: str | None, dead: Sequence[int], now: str) -> None:
+def _give_back(
+    conn: sqlite3.Connection,
+    down: str | None,
+    dead: Sequence[int],
+    now: str,
+    why: str = SET_ASIDE,
+) -> None:
     """Take the releases of the grabs *dead* off the blocklist, no longer count the failures
     that were counted, and have what they were for searched for again."""
     units: set[tuple[str, int, int]] = set()
@@ -199,7 +220,7 @@ def _give_back(conn: sqlite3.Connection, down: str | None, dead: Sequence[int], 
                 )
             conn.execute(
                 "UPDATE engine_grabs SET our_fault = 1, last_error = ? WHERE id = ?",
-                (SET_ASIDE, grab["id"]),
+                (why, grab["id"]),
             )
         _put(conn, down, [])
     for kind, title_id, season in sorted(units):

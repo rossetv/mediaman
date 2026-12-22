@@ -107,6 +107,7 @@ async function page(view, first, answer = () => undefined) {
       const sent = opts.body ? JSON.parse(opts.body) : null;
       seen.requests.push([opts.method, url].concat(sent ? [sent] : []));
       let got = answer(opts.method, url, sent);
+      if (got === 'never') return new Promise(() => {});
       if (got === undefined) got = url === '/api/engine/downloading' ? read : url === '/api/engine/path-mappings' ? { mappings: [] } : { ok: true };
       // Whatever answered with the whole page is what a later read gives.
       if (got.problems) read = got;
@@ -158,6 +159,7 @@ async function page(view, first, answer = () => undefined) {
     /* Runs what waits on a timer, once. */
     async tick() { timers.splice(0, timers.length, ...timers.map(() => null)).forEach((fn) => fn && fn()); await settle(); },
     bar: () => bar().textContent,
+    note: () => bar().querySelector('.stx-save__note').textContent,
     focused: () => doc.activeElement.getAttribute('data-f') || doc.activeElement.getAttribute('data-you-go') || doc.activeElement.textContent,
     writes: () => seen.requests.filter((r) => r[0] !== 'GET'),
   };
@@ -199,6 +201,21 @@ const scenarios = {
     return out;
   },
 
+  // A save that failed, pressed again: what the first try said is gone while the second is asked.
+  async retried() {
+    let tries = 0;
+    const p = await page(INDEXER_PAGE, body(), (method) => {
+      if (method !== 'PUT') return undefined;
+      tries += 1;
+      return tries === 1 ? { status: 500, error: 'x' } : 'never';
+    });
+    await p.type('name', 'Renamed');
+    await p.save();
+    const failed = p.note();
+    await p.save();
+    return { failed, again: p.note(), bar: p.bar() };
+  },
+
   async headings() {
     const spent = problem('indexer_used_up', { what: 'searches' });
     const p = await page(INDEXER_PAGE, body({ problems: [spent], indexers: [Object.assign({}, INDEXER, { state: 'indexer_used_up' })] }));
@@ -208,7 +225,8 @@ const scenarios = {
   // A folder still being checked is asked about for a minute, then left.
   async gaveUp() {
     const checking = body({
-      problems: [problem('folder_checking', { level: 'warn', kinds: ['tv'], path: '/media/tv' })],
+      problems: [problem('folder_checking', { level: 'warn', kinds: ['movie', 'tv'], path: '/media/films',
+        folders: [['movie', '/media/films'], ['tv', '/media/tv']] })],
       libraries: [Object.assign({}, LIBRARY, { state: 'folder_checking' })],
     });
     const p = await page(TV, checking);
@@ -219,7 +237,9 @@ const scenarios = {
     // A press on Check again starts the minute over.
     await p.press('[data-own] [data-act="check:all"]');
     await p.tick();
-    return { before, stopped, again: reads() - stopped.reads };
+    // Away from a library's own page, every folder the problem speaks of.
+    const whole = p.W.problem(checking.problems[0], { gaveUp: true }).text;
+    return { before, stopped, whole, again: reads() - stopped.reads };
   },
 
   async since() {

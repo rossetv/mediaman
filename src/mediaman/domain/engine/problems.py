@@ -543,6 +543,10 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
                 path = shared
             else:
                 apart = tuple(zip(kinds, theirs, strict=True))
+        looked = path
+        if code in ("folder_slow", "folder_checking") and len(group) > 1:
+            apart = tuple((lib.kind, lib.path or "") for lib in group)
+            looked = " and ".join(dict.fromkeys(folder for _, folder in apart))
         text = {
             "category_missing": f"NZBGet has no category for {words}. Add it in NZBGet under"
             " Settings, Categories.",
@@ -552,10 +556,10 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
             "folder_missing": f"mediaman cannot find {path}, so it cannot file {words} there."
             " Check the folder mounts.",
             "folder_slow": f"The disk of the {words} {folders} is slow to answer, so mediaman"
-            f" cannot look at {path}. Check that the disk is connected and running, then check"
+            f" cannot look at {looked}. Check that the disk is connected and running, then check"
             " again.",
             "folder_checking": f"mediaman is still checking the {words} {folders}: the disk"
-            f" has not answered for {path} yet.",
+            f" has not answered for {looked} yet.",
         }[code]
         stops = level
         if code == "folder_slow":

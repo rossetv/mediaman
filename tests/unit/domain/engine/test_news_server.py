@@ -182,6 +182,19 @@ def test_a_search_whose_find_could_not_be_sent_meanwhile_runs_again_once_an_arti
     assert waiting_units(world.conn) == {films["client_busy"]}
 
 
+def test_looked_at_again_what_was_set_aside_is_tried_and_the_fault_can_come_back(world):
+    first, second = world.dies("Alpha"), world.dies("Beta")
+
+    news_server.look_again(world.conn, now=world.now.isoformat())
+
+    assert not world.told() and world.may_send() and world.blocked() == set()
+    assert waiting_units(world.conn) == {_unit(world, first), _unit(world, second)}
+    # Nothing got through, so the same releases dying again still tell of the account.
+    world.dies("Alpha")
+    world.dies("Beta")
+    assert world.told()
+
+
 def test_a_download_that_finished_between_two_looks_shows_the_account_is_well(world):
     world.dies("Alpha")
     world.dies("Beta")
