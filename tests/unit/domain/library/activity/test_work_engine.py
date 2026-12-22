@@ -186,7 +186,9 @@ def test_a_used_up_daily_limit_is_told_as_needing_nobody(conn, fake, monkeypatch
 def test_a_problem_that_passes_by_itself_needs_nobody(conn, fake, monkeypatch):
     waiting = Problem("indexer_down", "wait", "find", "indexer", "Indexer A is away for now.")
     stuck = Problem("indexer_key", "warn", "find", "indexer", "Indexer B refused its key.")
-    health = Health((waiting.text, stuck.text), (waiting, stuck))
+    # Waits, and only a person ends it.
+    rows = Problem("not_moved_over", "wait", "file", "engine", "Rows are not moved over.")
+    health = Health((waiting.text, stuck.text, rows.text), (waiting, stuck, rows))
     monkeypatch.setattr(fake, "health", lambda: health)
 
-    assert [line["needs_you"] for line in _work(conn)["care"]] == [False, True]
+    assert [line["needs_you"] for line in _work(conn)["care"]] == [False, True, True]
