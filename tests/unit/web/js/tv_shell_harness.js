@@ -110,7 +110,7 @@ scenarios.tipColdOpens = async () => {
 // `old`: the TV had the earlier tip, and the arrows after it, kept as done.
 scenarios.longToast = async () => {
   const t = await opened();
-  t.win.TV.toast('It can’t be searched for yet: no indexer is set up (Settings > Indexers) and no download client is set up (Settings > Download clients).');
+  t.win.TV.toast('It can’t be searched for yet: no indexer is set up (Settings > Downloading) and no download client is set up (Settings > Downloading).');
   await t.step(6000);
   return t.appDoc.querySelector('.tvx-toast').className;
 };

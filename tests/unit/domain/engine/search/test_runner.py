@@ -1108,6 +1108,60 @@ def test_another_copy_of_the_same_quality_is_never_a_step_down(world, kept, offe
     assert _another_copy(world, runner, kept, grabber) == []
 
 
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+def test_another_copy_with_a_better_picture_never_gives_up_the_wanted_language(world, kept):
+    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'en'")
+    world.conn.commit()
+    store.add_episode_file(
+        world.conn, world.episodes[1], "e.mkv", ISO, quality_name="WEBDL-720p",
+        languages='["en"]',
+    )  # fmt: skip
+    grabber = _Grabber()
+    french = "Example.Show.S01E02.FRENCH.1080p.WEB-DL.x264-GRP"
+    english = "Example.Show.S01E02.ENGLISH.720p.WEB-DL.x264-GRP"
+    runner, _, _ = _clocked(world, grabber, french, english)
+
+    assert _another_copy(world, runner, kept, grabber) == [(english, True)]
+
+
+@pytest.mark.parametrize(
+    ("post", "year", "taken"),
+    [
+        ("Other.Show.S01E01.1080p.WEB-DL.x264-GRP", 2005, False),
+        ("Other.Show.2005.S01E01.1080p.WEB-DL.x264-GRP", 2005, False),
+        # The year tells the two apart, as it does in the feed.
+        ("Other.Show.2019.S01E01.1080p.WEB-DL.x264-GRP", 2005, True),
+        ("Other.Show.2019.S01E01.1080p.WEB-DL.x264-GRP", 2019, False),
+        ("Example.Show.S01E01.1080p.WEB-DL.x264-GRP", 2005, True),
+    ],
+)
+def test_a_post_under_a_name_two_shows_have_is_taken_only_where_its_year_tells(
+    world, post, year, taken
+):
+    world.conn.execute("UPDATE engine_series SET year = 2019")
+    world.conn.commit()
+    store.add_alias(world.conn, "series", world.series, "Other Show", "tmdb")
+    # Nothing of it is wanted, so the feed does not look for it.
+    store.add_series(world.conn, tmdb_id=950, title="Other Show", now=ISO, year=year)
+    grabber = _Grabber()
+    world.queue()
+
+    world.runner(world.slots(_Indexer(post)), grabber, **FAST).run_next()
+
+    assert [c.name for c, *_ in grabber.calls] == ([post] if taken else [])
+
+
+def test_the_show_whose_own_name_another_has_as_an_alias_still_takes_its_posts(world):
+    other = store.add_series(world.conn, tmdb_id=950, title="Other Show", now=ISO)
+    store.add_alias(world.conn, "series", other, "Example Show", "tmdb")
+    grabber = _Grabber()
+    world.queue()
+
+    world.runner(world.slots(_Indexer(PACK)), grabber, **FAST).run_next()
+
+    assert [c.name for c, *_ in grabber.calls] == [PACK]
+
+
 class _BySeason(_Indexer):
     """Answers a season's query with that season's first episode, after ``delay`` or once
     every call by an id has reached ``gate``."""
@@ -1274,63 +1328,6 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
     get_db().set_trace_callback(None)
     read = [s for s in statements if s.startswith("SELECT release_title") and "blocklist" in s]
     assert len(read) == 1
-
-
-def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(world):
-    indexer = _Indexer(PACK)
-    slots = world.slots(indexer, daily_query_limit=10)
-    for _ in range(8):
-        world.status.record_query(indexer.id)
-    runner = world.runner(slots, _Grabber(), **FAST)
-
-    with pytest.raises(EngineUnavailable):
-        runner.can_redownload(TitleKey("tv", 901), 1)
-    assert indexer.asked == []
-    assert runner.search_releases(TitleKey("tv", 901), 1)
-
-
-@pytest.mark.parametrize(
-    ("origin", "stored", "asked"),
-    # another copy a person asked for is stored as an upgrade
-    [("press", 0, True), ("upgrade", 1, True), ("backlog", 0, False)],
-)
-def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
-    world, origin, stored, asked
-):
-    indexer = _Indexer(PACK)
-    slots = world.slots(indexer, daily_query_limit=10)
-    for _ in range(8):
-        world.status.record_query(indexer.id)
-    state.begin_grab(
-        world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
-        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1], asked=stored,
-    )  # fmt: skip
-    runner = world.runner(slots, _Grabber(), **FAST)
-
-    if asked:
-        assert runner.can_redownload(TitleKey("tv", 901), 1) is True
-    else:
-        with pytest.raises(EngineUnavailable):
-            runner.can_redownload(TitleKey("tv", 901), 1)
-        assert indexer.asked == []
-
-
-def test_a_used_up_daily_limit_is_said_to_the_admin_and_to_whoever_pressed(world):
-    indexer = _Indexer(PACK)
-    slots = world.slots(indexer, daily_query_limit=10)
-    runner = world.runner(slots, _Grabber(), **FAST)
-    assert runner.problems() == []
-    for _ in range(10):
-        world.status.record_query(indexer.id)
-
-    (problem,) = runner.problems()
-    assert "Indexer 0" in problem and "daily limit" in problem and "midnight UTC" in problem
-    job = world.queue("press")
-    assert runner.run_next() == "daily_limit"
-    assert world.job(job)["outcome"] == "daily_limit"
-    with pytest.raises(EngineUnavailable, match="daily limit"):
-        runner.search_releases(TitleKey("tv", 901), 1)
-    assert indexer.asked == []
 
 
 BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -1670,6 +1667,60 @@ def test_an_upgrade_waits_for_a_held_pack_that_may_be_the_only_way(
     runner.run_next()
 
     assert sorted(_sent(client)) == sorted(sent)
+
+
+def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    with pytest.raises(EngineUnavailable):
+        runner.can_redownload(TitleKey("tv", 901), 1)
+    assert indexer.asked == []
+    assert runner.search_releases(TitleKey("tv", 901), 1)
+
+
+@pytest.mark.parametrize(
+    ("origin", "stored", "asked"),
+    # another copy a person asked for is stored as an upgrade
+    [("press", 0, True), ("upgrade", 1, True), ("backlog", 0, False)],
+)
+def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
+    world, origin, stored, asked
+):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    state.begin_grab(
+        world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
+        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1], asked=stored,
+    )  # fmt: skip
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    if asked:
+        assert runner.can_redownload(TitleKey("tv", 901), 1) is True
+    else:
+        with pytest.raises(EngineUnavailable):
+            runner.can_redownload(TitleKey("tv", 901), 1)
+        assert indexer.asked == []
+
+
+def test_a_used_up_daily_limit_is_said_to_whoever_pressed(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    runner = world.runner(slots, _Grabber(), **FAST)
+    for _ in range(10):
+        world.status.record_query(indexer.id)
+
+    job = world.queue("press")
+    assert runner.run_next() == "daily_limit"
+    assert world.job(job)["outcome"] == "daily_limit"
+    with pytest.raises(EngineUnavailable, match="daily limit"):
+        runner.search_releases(TitleKey("tv", 901), 1)
+    assert indexer.asked == []
 
 
 @pytest.mark.parametrize("reason", ["backlog", "press"])

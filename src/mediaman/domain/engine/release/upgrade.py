@@ -36,6 +36,15 @@ class Standing:
     language_open: bool = False
 
 
+def gives_up_language(current: Standing, score: int) -> bool:
+    """Whether the file holds the preferred language and a release of this language score does
+    not, or the file may hold it and the release is known not to."""
+    # Only a release known to hold the preferred language scores this high.
+    return current.score >= PREFERRED_LANGUAGE_SCORE > score or (
+        current.language_open and score < 0
+    )
+
+
 def is_upgrade(
     profile: QualityProfile,
     current: Standing | None,
@@ -51,11 +60,7 @@ def is_upgrade(
     candidate_rank = profile.rank(candidate.quality)
     if current_rank is None or current.quality == q.UNKNOWN or candidate_rank is None:
         return False
-    # Only a release known to hold the preferred language scores this high.
-    if current.score >= PREFERRED_LANGUAGE_SCORE > candidate.score:
-        return False
-    # A file that may hold it is not traded for a release that scores as known not to.
-    if current.language_open and candidate.score < 0:
+    if gives_up_language(current, candidate.score):
         return False
     # With upgrades off the profile's minimum is the cutoff: a file below it still climbs to it.
     cutoff_rank = profile.cutoff_rank if profile.upgrades_allowed else profile.min_rank

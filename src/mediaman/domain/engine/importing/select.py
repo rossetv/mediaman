@@ -30,6 +30,8 @@ from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.dated import aired_then, gives_only_a_day
+from mediaman.domain.engine.decide.reading import Reading, read_series, scene_season
+from mediaman.domain.engine.decide.types import Episode as ShowEpisode
 from mediaman.domain.engine.decide.whose import (
     Place,
     Says,
@@ -176,6 +178,9 @@ class GrabMatch:
     #: what tells their episodes apart.
     namesakes: tuple[Show, ...] = ()
     show: Show | None = None
+    #: The show's own title, and every episode it has, which a season said by a name is read in.
+    name: str = ""
+    show_episodes: tuple[ShowEpisode, ...] = ()
     #: What is known of every episode of the show, for a file named by the day it aired.
     told: Mapping[Place, Told] = field(default_factory=dict, compare=False)
     #: Whether the show's releases are named by it.
@@ -304,9 +309,9 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         "SELECT id, series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
     others, show = namesakes(conn, row["title_id"]), load_show(conn, row["title_id"])
-    daily = series is not None and airs_daily(
-        conn, series, store.list_episodes(conn, row["title_id"])
-    )
+    rows = store.list_episodes(conn, row["title_id"])
+    daily = series is not None and airs_daily(conn, series, rows)
+    grabbed = {e["id"] for e in episodes}
     return GrabMatch(
         grab_id,
         "tv",
@@ -337,6 +342,20 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         told=show.episodes if show else {},
         by_date=series is not None and posted_by_date(conn, series, daily=daily),
         daily=daily,
+        name=show.title if show else "",
+        show_episodes=tuple(
+            ShowEpisode(
+                id=e["id"],
+                season=e["season_number"],
+                number=e["episode_number"],
+                absolute=e["absolute_number"],
+                scene_season=e["scene_season"],
+                scene_number=e["scene_episode"],
+                scene_absolute=e["scene_absolute"],
+            )
+            for e in rows
+            if e["gone_from_source_at"] is None or e["id"] in grabbed
+        ),
     )
 
 
@@ -511,8 +530,9 @@ class Videos:
         self.files, self._grab, self._elsewhere = files, grab, elsewhere
         self._kind: Kind = "movie" if grab.kind == "movie" else "tv"
         release = parse_release(grab.release_title, self._kind, grab.series_type).series
+        held = None if release is None else self._read_as(release).series
         #: The release is a season's, whatever number of its episodes the grab is for.
-        self.is_pack = release is not None and (release.is_full_season or release.is_multi_season)
+        self.is_pack = held is not None and (held.is_full_season or held.is_multi_season)
         self._read = read
         self._read_already: dict[Path, float | NotAVideo | None] = {}
         self.whole = cache(self._whole)
@@ -520,7 +540,8 @@ class Videos:
         self.claim = cache(self._claim_of)
         self.whose = cache(self._whose_of)
         self._parsed = cache(self._parse)
-        self._series = cache(lambda name: parse_series(name, grab.series_type))
+        self._reading = cache(self._read_name)
+        self._series = cache(lambda name: self._reading(name).series)
 
     def _length_of(self, path: Path) -> float | None:
         if path not in self._read_already:
@@ -616,11 +637,56 @@ class Videos:
         return runs_as(self.length(file), ours, mine, other, theirs, named=named)
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
-        """The grab's episodes the file's name gives (see _claim); None for a film's."""
+        """The grab's episodes the file's name gives (see _claim); None for a film's.
+
+        A season said beside an anime's number is read as the search reads it, among all the
+        show's episodes."""
         if self._kind == "movie":
             return None
-        parsed = parse_series(Path(file.path.name).stem, self._grab.series_type)
-        return self._aired_claim(parsed) if parsed.air_date else _claim(parsed, self._grab.episodes)
+        read = self._reading(Path(file.path.name).stem)
+        series = read.series
+        if series.air_date:
+            return self._aired_claim(series)
+        if not (
+            self._grab.series_type == "anime"
+            and read.season is not None
+            and series.absolute_episodes
+            # "105 (S02E05)" gives the season's number apart.
+            and (not series.seasons or series.episodes == series.absolute_episodes)
+        ):
+            return _claim(series, self._grab.episodes)
+        if read.unsure:
+            # A special is none of the episodes, though the grab holds only one.
+            return Reason.NOT_IN_GRAB if series.is_special else self._settled(read.season)
+        ids = read.episode_ids
+        if ids and set(ids) <= {e.id for e in self._grab.episodes}:
+            return ids
+        return Reason.NOT_IN_GRAB
+
+    def _read_name(self, name: str) -> Reading:
+        return self._read_as(parse_series(name, self._grab.series_type))
+
+    def _read_as(self, series: ParsedSeries) -> Reading:
+        return read_series(
+            series,
+            names=(self._grab.name,),
+            aliases=self._grab.titles,
+            episodes=self._grab.show_episodes,
+            anime=self._grab.series_type == "anime",
+        )
+
+    def _settled(self, season: int) -> tuple[int, ...] | Reason:
+        """What a file whose number says too little holds: the grab's one episode, where it is
+        of the season the name says and the download has one video to be it."""
+        episodes = self._grab.episodes
+        held = {e.id for e in episodes}
+        if not any(scene_season(e) == season for e in self._grab.show_episodes if e.id in held):
+            return Reason.NOT_IN_GRAB
+        videos = [f.size for f in self.files if _named_aside(f) is None]
+        largest = max(videos, default=0)
+        if len(episodes) == 1 and sum(size * 3 >= largest for size in videos) == 1:
+            return (episodes[0].id,)
+        return Reason.AMBIGUOUS
 
     def _aired_claim(self, parsed: ParsedSeries) -> tuple[int, ...] | Reason | None:
         """The same for a name that gives the day it aired. A file that says no more than the day

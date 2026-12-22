@@ -14,6 +14,7 @@ from mediaman.domain.engine.indexers.newznab import (
     NewznabIndexerError,
     NewznabItem,
     NewznabNotNzbError,
+    NewznabRateLimitedError,
     NewznabRedirectRefusedError,
 )
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -157,3 +158,46 @@ def test_no_other_copy_is_tried_once_the_fetch_has_run_out_of_time() -> None:
     with pytest.raises(EngineUnavailable, match="no time left"):
         fetch_first(release, sources, _status(), _Pacer(), clock=lambda: now[0])
     assert second.links == []
+
+
+def _resting() -> IndexerStatusService:
+    status = _status()
+    status.record_rate_limited(1, None)
+    return status
+
+
+def test_a_release_a_person_picked_is_fetched_from_a_resting_indexer_which_goes_on_resting() -> (
+    None
+):
+    status, source = _resting(), _Source(NZB, NZB)
+    with pytest.raises(EngineUnavailable):
+        fetch_first(_candidate(1), _slots(a=source), status, _Pacer())
+    assert source.links == []
+
+    fetched = fetch_first(_candidate(1), _slots(a=source), status, _Pacer(), picked=True)
+
+    assert fetched.nzb == NZB
+    # Its searches may still be refused.
+    assert status.is_blocked(1) and status.get(1).grab_count == 1
+
+
+def test_a_picked_release_a_resting_indexer_refuses_is_told_and_rests_it_no_longer() -> None:
+    status = _resting()
+    before = status.get(1)
+    refusal = NewznabRateLimitedError("request limit reached")
+
+    with pytest.raises(EngineUnavailable, match="A did not hand over .* request limit is used up"):
+        fetch_first(_candidate(1), _slots(a=_Source(refusal)), status, _Pacer(), picked=True)
+
+    assert status.get(1) == before
+
+
+def test_a_picked_release_keeps_to_the_daily_limit_of_downloads_set_for_the_indexer() -> None:
+    status, source = _status(), _Source(NZB)
+    status.record_grab(1)
+    slots = {1: replace(_slots(a=source)[1], daily_grab_limit=1)}
+
+    with pytest.raises(EngineUnavailable, match="A has used up its daily limit of downloads"):
+        fetch_first(_candidate(1), slots, status, _Pacer(), picked=True)
+
+    assert source.links == []
