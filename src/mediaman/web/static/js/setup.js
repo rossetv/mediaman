@@ -419,7 +419,8 @@
     if (!btn) return;
     var lbl = $('.btn-label', btn);
     if (!lbl.getAttribute('data-base')) lbl.setAttribute('data-base', lbl.textContent);
-    var text = single ? 'Save' : lbl.getAttribute('data-base'), can = true;
+    /* The library step on its own has nothing to save: the import saved what it brought. */
+    var text = single ? (name === 'source' ? 'Done' : 'Save') : lbl.getAttribute('data-base'), can = true;
     if (name === 'plex') can = Boolean(S.plex);
     if (name === 'libraries') can = S.libsState === 'ready' && chosenIds().length > 0;
     if (name === 'source') can = S.src.done || Boolean(S.sourceMarker);

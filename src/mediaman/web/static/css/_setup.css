@@ -235,6 +235,7 @@ a.su-link { text-decoration: none; }
 .su-src-other { margin-left: -10px; color: var(--t2); }
 .su-src-h { font: 600 17px/1.3 var(--font-display); letter-spacing: -.015em; margin: 0 0 6px; }
 .su-src-h:focus { outline: none; }
+.su-src-top[hidden] + .su-src-h, .su-src-h:first-child { margin-top: 16px; }
 .su-src-keys { margin: 0 0 14px; }
 .su-src-set { margin: 0 0 4px; padding: 0; border: 0; min-width: 0; }
 .su-src-set > legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--t2); }

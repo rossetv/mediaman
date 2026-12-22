@@ -512,3 +512,4 @@ def test_once_setup_is_finished_the_library_step_takes_no_more_starts(fresh) -> 
     page.wait_for_selector('.su-src-card[data-src="arr"]')
     cards = page.locator(".su-src-card").evaluate_all("cards => cards.map(c => c.dataset.src)")
     assert cards == ["arr"]
+    assert page.locator(f"{STEP} button.su-next .btn-label").inner_text() == "Done"
