@@ -36,7 +36,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing import cleanup
-from mediaman.domain.engine.importing.run import unfinished_titles
+from mediaman.domain.engine.importing.run import is_not_placed, unfinished_titles
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
@@ -206,12 +206,17 @@ def _remove_jobs(
             )
 
 
-def _download(conn: sqlite3.Connection, ref: str) -> sqlite3.Row:
-    """The grab with this ref, if it can still be stopped."""
+def _download(conn: sqlite3.Connection, ref: str, *, kept: bool = False) -> sqlite3.Row:
+    """The grab with this ref, if it can still be stopped; *kept* asks for one kept only for a
+    video nobody could place, which is no download any more."""
     row: sqlite3.Row | None = conn.execute(
         "SELECT * FROM engine_grabs WHERE tracking_id = ? ORDER BY id DESC LIMIT 1", (ref,)
     ).fetchone()
-    if row is None or row["state"] in _FINISHED:
+    if (
+        row is None
+        or row["state"] in _FINISHED
+        or is_not_placed(row["state"], row["last_error"]) is not kept
+    ):
         raise UnknownDownload(f"no download {ref}")
     if row["state"] == "importing":
         raise AlreadyImporting(f"{ref} is being imported")
@@ -235,6 +240,24 @@ def cancel(
     )
     if left:
         raise AlreadyImporting(f"{ref} is being imported")
+
+
+def remove_kept(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    ref: str,
+    *,
+    now: datetime,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> None:
+    """Drop this kept download with its folder. Where the client lists it no more, the watcher
+    removes the folder."""
+    _require_on(mode)
+    row = _download(conn, ref, kept=True)
+    _stop_grabs(
+        conn, [row["id"]], now.isoformat(), "removed by request", client=client, mapper=mapper
+    )
 
 
 def retry(

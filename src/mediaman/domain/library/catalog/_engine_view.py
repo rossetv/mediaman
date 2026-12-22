@@ -35,11 +35,13 @@ from mediaman.shared.title_states import (
 
 from ._view import DownloadView
 
-_COMING_IN = (
-    QueueStatus.DOWNLOADING,
-    QueueStatus.QUEUED,
-    QueueStatus.PAUSED,
-    QueueStatus.IMPORTING,
+#: What the queue may bring of a title or season, the most telling first.
+_BROUGHT: tuple[Status, ...] = (
+    "downloading",
+    "needs_attention",
+    "waiting_for_space",
+    "queued",
+    "asked",
 )
 
 
@@ -89,6 +91,7 @@ class EngineView(DownloadView):
     engine: Engine
     _states: dict[TitleKey, TitleState | None] = field(default_factory=dict)
     _queue: list[tuple[QueueItem, ...]] = field(default_factory=list)
+    _by_title: dict[TitleKey, list[QueueItem]] = field(default_factory=dict)
     # The kinds ("movie", "tv") a read of the engine failed for: a title missing then may still
     # be tracked.
     _unread: set[str] = field(default_factory=set)
@@ -129,11 +132,13 @@ class EngineView(DownloadView):
             except (EngineError, sqlite3.Error):
                 self._unread.update(("movie", "tv"))
                 self._queue.append(())
+            for item in self._queue[0]:
+                self._by_title.setdefault(item.key, []).append(item)
         return self._queue[0]
 
     def _items(self, kind: str, tmdb_id: int) -> list[QueueItem]:
-        key = _key(kind, tmdb_id)
-        return [item for item in self.queue() if item.key == key and not item.kept_only]
+        self.queue()
+        return self._by_title.get(_key(kind, tmdb_id), [])
 
     def state(self, kind: str, tmdb_id: int) -> tuple[str | None, int | None]:
         found = self.title_state(kind, tmdb_id)
@@ -165,14 +170,25 @@ class EngineView(DownloadView):
         items = [i for i in self._items(kind, tmdb_id) if i.status is not QueueStatus.SEARCHING]
         return bool(items) and all(i.status is QueueStatus.QUEUED for i in items)
 
-    def only_looked_for(self, kind: str, tmdb_id: int, season: int | None = None) -> bool:
-        """Whether all the queue has of the title, or of its season, is a search for a copy."""
+    def brought(self, kind: str, tmdb_id: int, season: int | None = None) -> Status | None:
+        """What the queue brings of the title, or of its season, by the most telling of its
+        items; ``asked`` where a copy is only looked for, None where nothing is on its way."""
         items = [
             i
             for i in self._items(kind, tmdb_id)
             if season is None or any(e.season == season for e in i.episodes)
         ]
-        return bool(items) and all(i.status is QueueStatus.SEARCHING for i in items)
+        found = {self._told(item) for item in items}
+        return next((status for status in _BROUGHT if status in found), None)
+
+    def _told(self, item: QueueItem) -> Status:
+        if item.status is QueueStatus.SEARCHING:
+            return "asked"
+        if item.status is QueueStatus.QUEUED:
+            return "queued"
+        if item.status is QueueStatus.NEEDS_ATTENTION:
+            return "waiting_for_space" if self._waits_for_room(item) else "needs_attention"
+        return "downloading"
 
     def queue_progress(self, kind: str, tmdb_id: int) -> int | None:
         found = self.title_state(kind, tmdb_id)
@@ -218,10 +234,11 @@ class EngineView(DownloadView):
             found = self.title_state("tv", tmdb_id) if tmdb_id else None
         if found is None or tmdb_id is None:
             return None
-        in_queue = self._season_queue(tmdb_id)
         states = {
             s.number: PageSeasonState(
-                _season_status(s, in_queue.get(s.number), air_dates.get(s.number)),
+                _season_status(
+                    s, self.brought("tv", tmdb_id, s.number), air_dates.get(s.number)
+                ),
                 s.wanted and not s.stopped,
             )
             for s in found.seasons
@@ -229,28 +246,11 @@ class EngineView(DownloadView):
         wanted = frozenset(s.number for s in found.seasons if s.wanted)
         return ShowSeasons(states, wanted)
 
-    def _season_queue(self, tmdb_id: int) -> dict[int, Status]:
-        """What the queue brings of each season of the show."""
-        found: dict[int, Status] = {}
-        for item in self._items("tv", tmdb_id):
-            for number in {e.season for e in item.episodes}:
-                if item.status is QueueStatus.QUEUED:
-                    found.setdefault(number, "queued")
-                elif item.status is QueueStatus.NEEDS_ATTENTION and not self._waits_for_room(item):
-                    if found.get(number) != "downloading":
-                        found[number] = "needs_attention"
-                elif item.status is QueueStatus.NEEDS_ATTENTION:
-                    if found.get(number) not in ("downloading", "needs_attention"):
-                        found[number] = "waiting_for_space"
-                elif item.status in _COMING_IN:
-                    found[number] = "downloading"
-        return found
-
 
 def _season_status(season: SeasonState, in_queue: Status | None, air_date: str | None) -> Status:
     if season_held(season):
         return "held"
-    if in_queue is not None:
+    if in_queue is not None and in_queue != "asked":
         return in_queue
     if season.with_file:
         return "partly_held"

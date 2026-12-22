@@ -2965,9 +2965,7 @@
     }
     var held = k.state === 'needs_attention';
     // The row may not list it yet, or ever, being somebody else's: the last poll said what it knew.
-    // One queued and looked for has not stopped, whatever else of it waits for an admin.
-    var sought = k.state === 'queued' && lookedFor(cur, ['searching', 'stuck']);
-    var trouble = inFlight(k) && !sought ? troubleOf(cur) || (held ? k.trouble || { unknown: true } : null) : null;
+    var trouble = inFlight(k) ? troubleOf(cur) || (held ? k.trouble || { unknown: true } : null) : null;
     if (trouble) {
       // Nothing to press: a line of how it stands, where the in-progress states have a pill.
       var status = statusLine(window.MM.downloading.label.needs_attention, 'i-triangle-exclamation', 'ttl__status--warn');

@@ -33,13 +33,16 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
-from mediaman.domain.engine.importing.run import is_not_placed
+from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
 # A grab in one of the others still holds its episodes or movie.
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _ACTIVE_MARKS = ", ".join("?" for _ in _ACTIVE)
+#: Of ``engine_grabs`` g, bound to ``_ACTIVE``: a download something is still to come of, so not
+#: one kept only for a video nobody could place.
+LIVE_SQL = f"g.state IN ({_ACTIVE_MARKS}) AND NOT {KEPT_SQL}"
 #: Whether an episode has aired by the time bound to its ``?``, as ``planner.aired_at`` counts
 #: it: a bare date from the end of that day, a timestamp from that moment.
 _AIRED = (
@@ -227,20 +230,16 @@ def states(
 def _grabs_of(
     conn: sqlite3.Connection, kind: Kind, title_ids: list[int], remaining: Mapping[str, int]
 ) -> dict[int, list[tuple[str, int, int]]]:
-    """Per title, its active downloads as (state, size, bytes left); one kept only for a video
-    nobody could place says nothing of how the title stands."""
+    """Per title, its active downloads as (state, size, bytes left)."""
     out: dict[int, list[tuple[str, int, int]]] = defaultdict(list)
     for chunk in chunks(title_ids):
         marks = ", ".join("?" for _ in chunk)
         rows = conn.execute(
-            "SELECT title_id, tracking_id, state, last_error, COALESCE(size_bytes, 0) AS size "
-            f"FROM engine_grabs WHERE kind = ? AND title_id IN ({marks}) "
-            f"AND state IN ({_ACTIVE_MARKS})",
+            "SELECT g.title_id, g.tracking_id, g.state, COALESCE(g.size_bytes, 0) AS size "
+            f"FROM engine_grabs g WHERE g.kind = ? AND g.title_id IN ({marks}) AND {LIVE_SQL}",
             (kind, *chunk, *_ACTIVE),
         ).fetchall()
         for r in rows:
-            if is_not_placed(r["state"], r["last_error"]):
-                continue
             left = min(max(remaining.get(r["tracking_id"], r["size"]), 0), r["size"])
             out[r["title_id"]].append((r["state"], r["size"], left))
     return defaultdict(list, out)
@@ -404,7 +403,7 @@ def landing_by_disk(conn: sqlite3.Connection) -> dict[str, tuple[Landing, ...]]:
             "SELECT g.tracking_id, g.title_id, g.size_bytes, t.tmdb_id, t.title, "
             f"r.path AS root, t.path AS rel FROM engine_grabs g JOIN {_TABLE[kind]} t "
             "ON t.id = g.title_id JOIN engine_root_folders r ON r.id = t.root_folder_id "
-            f"WHERE g.kind = ? AND g.state IN ({_ACTIVE_MARKS}) ORDER BY g.id",
+            f"WHERE g.kind = ? AND {LIVE_SQL} ORDER BY g.id",
             (kind, *_ACTIVE),
         ).fetchall()
         for r in rows:

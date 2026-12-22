@@ -119,6 +119,10 @@ def is_not_placed(grab_state: str, last_error: str | None) -> bool:
     return grab_state == "held" and str(last_error).startswith(NOT_PLACED)
 
 
+#: ``is_not_placed`` of a row of ``engine_grabs`` named g.
+KEPT_SQL = f"(g.state = 'held' AND COALESCE(g.last_error, '') LIKE '{NOT_PLACED}%')"
+
+
 def not_placed_reason(video_bytes: int) -> str:
     return f"{NOT_PLACED} ({format_bytes(video_bytes)})"
 

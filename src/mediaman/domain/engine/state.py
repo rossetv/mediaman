@@ -761,6 +761,10 @@ def _grab_event(conn: sqlite3.Connection, kind: str, grab_id: int, now: str) -> 
         conn, "SELECT 1 FROM engine_events WHERE grab_id = ? AND kind = 'grabbed'", grab_id
     ):
         return  # a held grab sent again
+    if kind == "cancelled" and _one(
+        conn, "SELECT 1 FROM engine_events WHERE grab_id = ? AND kind = 'failed'", grab_id
+    ):
+        return  # over since it failed; only what was kept of it goes
     replaced = kind == "imported" and bool(
         _one(
             conn,

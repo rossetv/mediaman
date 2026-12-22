@@ -1,5 +1,6 @@
 /* What the download pill opens (nav.js): the downloads, grouped as Ready, Downloading, Importing,
- * Needs attention, Waiting to download and Finished, then Coming up from the calendar. An admin
+ * Needs attention, Waiting to download, Finished and, for an admin, those kept
+ * because nobody could place their video, then Coming up from the calendar. An admin
  * sees everybody's, with who asked; a viewer only their own. While open it reads /api/downloads
  * every few seconds and Coming up once. While shut it reads both ahead, and /api/downloads again
  * whenever the pill's downloads change, so that it opens drawn in its final shape at once.
@@ -121,9 +122,10 @@
     var state = item.state;
     if (state === 'ready' && item.playable === false) return ['importing', item.line || 'In your library soon', ''];
     if (state === 'ready') return ['ready', item.line || 'Ready to watch', ''];
+    if (item.kept) return ['kept', item.attention, item.stopped];
     // A try for another copy that is over: nothing waits on it.
     if (item.finished) return ['finished', item.other_copy, item.other_copy_hint || ''];
-    if ((state === 'needs_attention' || item.held_for_room) && searchingSoon(item)) return ['attention', item.removes ? 'Removing' : LOOKING, admin ? item.attention || '' : '', '', true];
+    if ((state === 'needs_attention' || item.held_for_room) && searchingSoon(item)) return ['attention', LOOKING, admin ? item.attention || '' : '', '', true];
     if (state === 'needs_attention') {
       if (admin) return ['attention', item.attention || LABEL.needs_attention, item.attention_hint || item.stopped || ''];
       return item.held_for_room ? ['attention', NO_ROOM, item.stopped || ''] : ['attention', ADMIN_FIX, ''];
@@ -150,7 +152,7 @@
   /* One held for want of room may be swapped for another copy, or stopped, whether or not it is
      waited for. */
   function canTryAgain(item) {
-    var stuck = item.held_for_room || (item.state === 'needs_attention' && !!item.stopped);
+    var stuck = item.kept || item.held_for_room || (item.state === 'needs_attention' && !!item.stopped);
     return admin && !!stuck && !!item.id && !searchingSoon(item);
   }
   // Abandon stops a search, so it is offered on what is searched for, and what is held for room.
@@ -237,14 +239,15 @@
       go.appendChild(icon('i-play'));
     }
     if (canTryAgain(item)) {
-      var redo = act('again', item.removes ? 'i-trash' : 'i-rotate-right', '', '');
+      var redo = act('again', item.kept ? 'i-trash' : 'i-rotate-right', '', '');
       redo.setAttribute('data-title', title);
-      if (item.removes) redo.setAttribute('data-removes', '');
+      if (item.kept) redo.setAttribute('data-removes', '');
       question(redo, armed === String(item.id));
       redo.addEventListener('click', function () {
         if (armed === String(item.id)) {
           disarm();
-          tryAgain(item);
+          if (item.kept) send(item, 'remove', 'Couldn’t remove it. Try again.', 'Removed the download of ' + title);
+          else tryAgain(item);
           return;
         }
         disarm();
@@ -255,7 +258,7 @@
       // Safari would move the focus to the panel as it is pressed again, which lets the question go.
       redo.addEventListener('mousedown', function (e) { if (armed === String(item.id)) e.preventDefault(); });
     }
-    if (item.finished && admin) act('clear', 'i-xmark', 'Clear ' + title, 'Clear').addEventListener('click', function () { clear(item); });
+    if (item.finished && admin) act('clear', 'i-xmark', 'Clear ' + title, 'Clear').addEventListener('click', function () { send(item, 'clear', 'Couldn’t clear it. Try again.'); });
     if (canAbandon(item)) {
       var word = item.held_for_room ? 'Stop' : 'Abandon';
       var stop = act('abandon', 'i-xmark', word + ' ' + title, word);
@@ -300,11 +303,11 @@
     function redraw() { drawn = ''; draw(); }
     sending[id] = true;
     redraw();
-    window.MM.api.post('/api/downloads/' + encodeURIComponent(id) + '/try-again', {}).then(function (done) {
+    window.MM.api.post('/api/downloads/' + encodeURIComponent(id) + '/try-again', {}).then(function () {
       delete sending[id];
       again[id] = true;
       redraw();
-      window.UIFeedback.toast((done && done.removed ? 'Removed the download of ' : 'Looking for another copy of ') + title, { variant: 'success' });
+      window.UIFeedback.toast('Looking for another copy of ' + title, { variant: 'success' });
       window.clearTimeout(timer);
       ask();
     }, function (err) {
@@ -314,12 +317,14 @@
     });
   }
 
-  function clear(item) {
-    window.MM.api.post('/api/downloads/' + encodeURIComponent(String(item.id)) + '/clear', {}).then(function () {
+  /* Has the server do *what* with a row nothing comes of any more, which goes with it. */
+  function send(item, what, sorry, said) {
+    window.MM.api.post('/api/downloads/' + encodeURIComponent(String(item.id)) + '/' + what, {}).then(function () {
+      if (said) window.UIFeedback.toast(said, { variant: 'success' });
       window.clearTimeout(timer);
       ask();
     }, function (err) {
-      window.UIFeedback.error(window.MM.api.messageOf(err, 'Couldn’t clear it. Try again.'));
+      window.UIFeedback.error(window.MM.api.messageOf(err, sorry));
     });
   }
 
@@ -430,16 +435,16 @@
     list.textContent = '';
     if (answer && answer.outage) list.appendChild(el('p', 'dl-pop__note', answer.outage));
     else if (failed) list.appendChild(el('p', 'dl-pop__note', 'Can’t check downloads right now.'));
-    var groups = { ready: [], downloading: [], importing: [], attention: [], waiting: [], finished: [] };
+    var groups = { ready: [], downloading: [], importing: [], attention: [], waiting: [], finished: [], kept: [] };
     // Ready lists only the reader's own, an admin's too: those the pill announces.
     var mine = done ? done.items.filter(function (i) { return i.mine === true; }) : [];
-    itemsOf(answer || {}).concat(mine).forEach(function (item) {
+    itemsOf(answer || {}).concat(mine, (page && page.kept) || []).forEach(function (item) {
       var say = sayOf(item);
       if (say) groups[say[0]].push([item, say]);
     });
     var rate = admin && page && page.rate > 0 ? window.MM.dom.rate(page.rate) : '';
     var any = false;
-    [['ready', 'Ready'], ['downloading', 'Downloading', rate], ['importing', 'Importing'], ['attention', LABEL.needs_attention], ['waiting', 'Waiting to download'], ['finished', 'Finished']].forEach(function (g) {
+    [['ready', 'Ready'], ['downloading', 'Downloading', rate], ['importing', 'Importing'], ['attention', LABEL.needs_attention], ['waiting', 'Waiting to download'], ['finished', 'Finished'], ['kept', 'Couldn’t be placed']].forEach(function (g) {
       var rows = groups[g[0]];
       if (!rows.length) return;
       any = true;

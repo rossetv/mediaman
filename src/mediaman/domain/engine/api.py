@@ -252,9 +252,6 @@ class QueueItem:
     #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
     #: the last search found a release the disk has no room for.
     attention: str = ""
-    #: A failed download held only so a person sees the video it keeps: nothing more comes of
-    #: it, and it holds its title up in nothing.
-    kept_only: bool = False
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0
@@ -509,6 +506,17 @@ class Engine(Protocol):
 
     def queue(self) -> tuple[QueueItem, ...]:
         """Every download not yet imported, and every wanted title still being searched for."""
+        ...
+
+    def kept_downloads(self) -> tuple[QueueItem, ...]:
+        """The failed downloads kept only for a video nobody could place, for an admin to look
+        at; ``attention`` says so. Nothing more comes of one, so ``queue``, ``states`` and
+        ``landing_by_disk`` leave them out."""
+        ...
+
+    def remove_kept(self, ref: str) -> None:
+        """Drop this kept download with its folder, and nothing else: nothing is searched for,
+        blocked or stopped for it. Raises ``UnknownDownload``."""
         ...
 
     def events(

@@ -217,16 +217,30 @@ def _step_of(e: lib.Evicted, view: DownloadView | None) -> tuple[AgainStep, int 
         return again_step(e.asked, None, None)
     if e.season_number is None:
         state, pct = view.state("movie", e.tmdb_id) if e.tmdb_id else (None, None)
-        return _looked_for(again_step(e.asked, state, pct), view, "movie", e.tmdb_id)
+        asked = e.asked and not _tracked(view, "movie", e.tmdb_id)
+        return _looked_for(again_step(asked, state, pct), view, "movie", e.tmdb_id)
     seasons = view.show_seasons(e.tmdb_id, e.tvdb_id, {})
     held = seasons.states.get(e.season_number) if seasons else None
     status = held.status if held else None
+    if held and status == "partly_held" and not held.asked:
+        status = "held"  # what came is all that is coming
     tmdb_id = _show_tmdb_id(e, view)
     # The show's own state says nothing of the percent where another season is on disk.
     pct = None
     if status == "downloading" and tmdb_id and isinstance(view, EngineView):
         pct = view.queue_progress("tv", tmdb_id)
-    return _looked_for(again_step(e.asked, status, pct), view, "tv", tmdb_id, e.season_number)
+    asked = e.asked and not _tracked(view, "tv", tmdb_id)
+    return _looked_for(again_step(asked, status, pct), view, "tv", tmdb_id, e.season_number)
+
+
+def _tracked(view: DownloadView, kind: str, tmdb_id: int | None) -> bool:
+    """Whether the engine holds the title: it then knows whether the title is still wanted, which
+    having been asked for since does not say."""
+    return bool(
+        tmdb_id
+        and isinstance(view, EngineView)
+        and view.title_state(kind, tmdb_id) is not None
+    )
 
 
 def _looked_for(
@@ -241,7 +255,7 @@ def _looked_for(
         step[0] == "queued"
         and tmdb_id
         and isinstance(view, EngineView)
-        and view.only_looked_for(kind, tmdb_id, season)
+        and view.brought(kind, tmdb_id, season) == "asked"
     ):
         return "searching", None
     return step

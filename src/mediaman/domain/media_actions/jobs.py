@@ -26,7 +26,7 @@ from mediaman.domain.downloads.queue import (
     build_downloads_response,
     downloads_subtitle,
 )
-from mediaman.domain.downloads.queue.from_engine import key_of, ref_of
+from mediaman.domain.downloads.queue.from_engine import ID_PREFIX, kept_cards, key_of, ref_of
 from mediaman.domain.engine.api import (
     AlreadyImporting,
     Engine,
@@ -580,17 +580,35 @@ def resume_item(item: dict[str, object]) -> None:
 
 def retry_item(item: dict[str, object]) -> str:
     """Have the engine drop the download of *item*, which needs a person or is held for want of
-    room, and fetch another copy: "retried", or "removed" where that only removed it. Raises
-    not_retryable otherwise."""
+    room, and fetch another copy; returns its ref. Raises not_retryable otherwise."""
     if item.get("state") != "needs_attention" and not item.get("held_for_room"):
         raise JobError("not_retryable", "It isn’t stuck. Reload.")
+    ref = ref_of(item)
     try:
-        fetched = _engine().retry(ref_of(item))
+        _engine().retry(ref)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     finally:
         forget_built()
-    return "removed" if item.get("removes") and fetched is None else "retried"
+    return ref
+
+
+def kept_rows() -> list[dict[str, object]]:
+    """A row for each failed download kept for a video nobody could place, for an admin alone;
+    none while the engine cannot be asked."""
+    try:
+        return kept_cards(running_engine())
+    except EngineError:
+        return []
+
+
+def remove_kept(dl_id: str) -> None:
+    """Drop the download *dl_id*, kept for a video nobody could place, with its folder. Raises
+    gone when it is no longer kept."""
+    try:
+        _engine().remove_kept(dl_id.removeprefix(ID_PREFIX))
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
 
 
 def retry(
@@ -609,6 +627,6 @@ def retry(
         resume_item(item)
         logger.info("downloads.resumed dl_id=%s by=%s via=%s", item["id"], user, via)
         return {"action": "resumed"}
-    done = retry_item(item)
-    logger.info("downloads.try_again dl_id=%s by=%s via=%s", item["id"], user, via)
-    return {"action": done}
+    ref = retry_item(item)
+    logger.info("downloads.try_again ref=%s by=%s via=%s", ref, user, via)
+    return {"action": "retried"}

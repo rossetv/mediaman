@@ -336,8 +336,10 @@ def test_a_try_for_another_copy_that_is_over_is_not_counted_as_waiting_and_can_b
     assert out["after"] == ["Waiting to download1"]
 
 
-def test_a_download_that_trying_again_only_removes_says_remove() -> None:
-    out = _run("removes")
-    assert out["acts"] == ["Remove Tengine:t1"]
-    assert out["posted"] == [["/api/downloads/engine%3At1/try-again", {}]]
+def test_a_kept_download_stands_apart_with_remove_as_its_one_action() -> None:
+    out = _run("kept")
+    assert _heads(out["groups"]) == ["Waiting to download1", "Couldn’t be placed1"]
+    assert out["groups"][1]["rows"][0]["acts"] == ["Remove Tengine:t1"]
+    assert out["posted"] == [["/api/downloads/engine%3At1/remove", {}]]
+    assert out["after"] == ["Waiting to download1"]
     assert "Removed the download of Tengine:t1" in json.dumps(out["toasts"])

@@ -41,7 +41,6 @@ def engine_status(
         for item in engine.queue()
         if item.key == key
         and item.status is not QueueStatus.SEARCHING
-        and not item.kept_only
         and (season_number is None or any(e.season == season_number for e in item.episodes))
     ]
     title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)

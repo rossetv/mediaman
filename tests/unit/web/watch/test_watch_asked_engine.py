@@ -166,3 +166,46 @@ def test_a_partly_stopped_season_is_never_ready_without_how_many_episodes_are(
     card = _by_title(aoife)["Harbour Lights"]
 
     assert (card["state"], card.get("ready_note")) == (state, note)
+
+
+@pytest.mark.parametrize("season", [1, None], ids=["season", "whole-show"])
+@pytest.mark.parametrize(
+    ("of_the_rest", "said"),
+    [
+        ("searched for", ("queued", None)),
+        ("downloading", ("downloading", "downloading")),
+        ("held", ("downloading", "needs_attention")),
+        ("in", ("ready", None)),
+    ],
+    ids=["searched-for", "downloading", "held", "all-in"],
+)
+def test_with_some_episodes_to_watch_and_more_coming_the_row_says_how_the_rest_stands(
+    conn, aoife, fake, season, of_the_rest, said
+):
+    show = TitleKey("tv", 700)
+    fake.know_show(
+        700, "Harbour Lights", tvdb_id=7000, seasons={1: [NOW.date() - timedelta(9)] * 2}
+    )
+    fake.add_title(show)
+    for n in (1, 2):
+        release = Release(
+            show, f"e{n}", 1, "Indexer A", f"e{n}", "WEBDL-1080p", 100, 1,
+            episodes=(EpisodeRef(1, n),),
+        )  # fmt: skip
+        if n == 2 and of_the_rest == "searched for":
+            break
+        fake.offer(release)
+        ref = fake.grab(release)
+        if n == 1 or of_the_rest == "in":
+            fake.finish(ref)
+        elif of_the_rest == "held":
+            fake.hold(ref, "NZBGet did not unpack this download")
+        else:
+            fake.progress(ref, 40)
+    _season(conn, "s1", "show1", 1, "Harbour Lights", 7000, episodes=("e1",))
+    _ask(conn, "Harbour Lights", 700, tvdb_id=7000, season_number=season)
+
+    card = _by_title(aoife)["Harbour Lights"]
+
+    assert (card["state"], card["download_state"]) == said
+    assert card["held_ref"] == "show-show1"

@@ -35,7 +35,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing.run import is_not_placed
+from mediaman.domain.engine.importing.run import KEPT_SQL
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
@@ -205,7 +205,17 @@ class LiveEngine:
         jobs = self._jobs()
         watcher = self._parts.watcher
         speeds = watcher.speeds() if jobs and watcher is not None else {}
-        return (*self._downloads(conn, jobs, speeds), *self._searching(conn))
+        rows = conn.execute(
+            f"SELECT g.* FROM engine_grabs g WHERE {reads.LIVE_SQL} ORDER BY g.id", _ACTIVE
+        ).fetchall()
+        return (*self._downloads(conn, rows, jobs, speeds), *self._searching(conn))
+
+    def kept_downloads(self) -> tuple[QueueItem, ...]:
+        conn = self._conn()
+        rows = conn.execute(
+            f"SELECT g.* FROM engine_grabs g WHERE {KEPT_SQL} ORDER BY g.id"
+        ).fetchall()
+        return tuple(self._downloads(conn, rows, {}, {}))
 
     def events(
         self,
@@ -326,6 +336,16 @@ class LiveEngine:
 
     def cancel(self, ref: str) -> None:
         actions.cancel(
+            self._conn(),
+            self._parts.mode,
+            ref,
+            now=self._clock(),
+            client=self._client(),
+            mapper=self._parts.mapper,
+        )
+
+    def remove_kept(self, ref: str) -> None:
+        actions.remove_kept(
             self._conn(),
             self._parts.mode,
             ref,
@@ -463,13 +483,10 @@ class LiveEngine:
     def _downloads(
         self,
         conn: sqlite3.Connection,
+        grabs: Sequence[sqlite3.Row],
         jobs: Mapping[str, DownloadJob],
         speeds: Mapping[str, int],
     ) -> list[QueueItem]:
-        grabs = conn.execute(
-            f"SELECT * FROM engine_grabs WHERE state IN ({_marks(_ACTIVE)}) ORDER BY id",
-            _ACTIVE,
-        ).fetchall()
         if not grabs:
             return []
         episodes: dict[int, list[tuple[EpisodeRef, str]]] = defaultdict(list)
@@ -508,7 +525,6 @@ class LiveEngine:
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
                     attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
-                    kept_only=is_not_placed(g["state"], g["last_error"]),
                 )
             )
         return items

@@ -279,18 +279,19 @@ const scenarios = {
     await settle();
     return { groups, posted: p.posted, after: p.groups().map((g) => g.head) };
   },
-  // A download that trying again only removes says so on its button and in what it answers.
-  async removes() {
-    const kept = item('engine:t1', 'needs_attention', { asked_by: [], stopped: 'Removing it deletes the video', removes: true });
-    const p = page({ answers: { '/api/downloads': { hero: null, queue: [kept], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } } });
-    p.win.MM.api.post = (url, body) => { p.posted.push([url, body]); return Promise.resolve({ ok: true, removed: true }); };
+  // A failed download kept for its video stands apart from what needs attention, with Remove alone.
+  async kept() {
+    const waits = item('6', 'queued', { mine: false, asked_by: [] });
+    let kept = [item('engine:t1', 'needs_attention', { kept: true, attention: 'mediaman couldn’t place the video', stopped: 'Removing it deletes the video' })];
+    const p = page({ answers: { '/api/downloads': () => ({ hero: null, queue: [waits], kept, upcoming: [], outage: '' }), '/api/downloads/coming-up': { items: [] } } });
+    p.win.MM.api.post = (url, body) => { p.posted.push([url, body]); kept = []; return Promise.resolve({ ok: true }); };
     p.open(true);
     await settle();
-    const acts = p.groups()[0].rows[0].acts;
+    const groups = p.groups();
     click(p.doc, p.list.querySelector('[data-act="again"]'));
     click(p.doc, p.list.querySelector('[data-act="again"]'));
     await settle();
-    return { acts, posted: p.posted, toasts: p.toasts };
+    return { groups, posted: p.posted, toasts: p.toasts, after: p.groups().map((g) => g.head) };
   },
   // The page's own mark outlasts an answer asked for before the press, but not the next one.
   async tryAgainNotTaken() {

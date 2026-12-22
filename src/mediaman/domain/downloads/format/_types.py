@@ -69,6 +69,3 @@ class DownloadItem(TypedDict):
     space: NotRequired[str]
     # Of one the engine holds for want of room: another copy of it may be asked for, or it stopped.
     held_for_room: NotRequired[bool]
-    # Of one kept only for a video nobody could place, with nothing else to come: trying it
-    # again only removes it.
-    removes: NotRequired[bool]

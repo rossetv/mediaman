@@ -476,7 +476,7 @@ def test_on_try_again_has_the_engine_fetch_another_copy_of_one_that_needs_a_pers
     assert card["state"] == "needs_attention" and card["stopped"] == TRY_ANOTHER
     assert card["attention_hint"] == ""
 
-    assert jobs.retry_item(card) == "retried"
+    assert jobs.retry_item(card) == ref
 
     (again,) = [q for q in fake.queue() if q.key == FILM]
     assert again.ref != ref and again.release_name == "Ember.Coast.Other.1080p"
