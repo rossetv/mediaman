@@ -751,6 +751,7 @@ def test_a_play_that_is_left_shows_at_once_with_all_a_remote_needs() -> None:
         "audio_id": None,
         "audio_tracks": [],
         "next": {"rating_key": "102", "label": "S1 · E5 — Windfall"},
+        "missing": None,
         "previous": None,
         "upnext_in_s": None,
         "still_in_s": None,
@@ -902,6 +903,12 @@ def test_the_old_streams_end_is_no_end_while_another_is_on_its_way() -> None:
     assert (out["posts"], out["state"], out["ended"]) == (["/api/cast/stream"], "loading", [])
 
 
+def test_a_chromecast_does_not_go_on_by_itself_across_a_missing_episode() -> None:
+    out = _run("upnext")
+    assert out["gap"]["now"] == ["upnext", None, None, "101"]
+    assert out["gap"]["loads"] == out["cancelled"]["loads"]
+
+
 def test_the_next_episode_begins_by_itself_with_no_player_open() -> None:
     out = _run("upnext")["counted"]
     assert out["counted"] == ["upnext", 10, None, "101"]
@@ -918,6 +925,17 @@ def test_a_cancelled_count_waits_for_a_press() -> None:
     out = _run("upnext")["cancelled"]
     assert out["cancelled"] == out["still"] == ["upnext", None, None, "101"]
     assert (out["loads"], out["pressed"]) == (1, 2)
+
+
+def test_a_pause_holds_a_chromecast_s_count() -> None:
+    out = _run("upnext")
+    assert out["paused"]["now"] == ["upnext", None, None, "101"]
+    assert out["paused"]["loads"] == out["cancelled"]["loads"]
+
+
+@pytest.mark.parametrize("how", ["gapAtEnd", "gapAfter"])
+def test_where_nothing_follows_a_missing_episode_the_end_says_which(how) -> None:
+    assert _run("upnext")[how] == ["ended", "Episode 102 isn’t here."]
 
 
 def test_without_autoplay_nothing_counts_and_a_stop_ends_it_with_its_end_saved() -> None:
