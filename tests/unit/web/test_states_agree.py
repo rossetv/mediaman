@@ -24,6 +24,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
+from mediaman.web.routes.downloads_act import router as act_router
 from mediaman.web.routes.watch import asked_api, catalog_api
 from tests.helpers.factories import insert_admin_user, insert_download_notification
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
@@ -236,7 +237,7 @@ def pages(app_factory, conn, home, amy):
     """A client of the web's pages as the admin, and as amy, whose request it is."""
     insert_admin_user(conn, username="alex", role="admin")
     web = app_factory(
-        catalog_api.router, asked_api.router, downloads_router, conn=conn
+        catalog_api.router, asked_api.router, downloads_router, act_router, conn=conn
     )  # fmt: skip
 
     def client(name: str) -> TestClient:

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.web.routes.downloads import router as downloads_router
+from mediaman.web.routes.downloads_act import router as downloads_router
 
 FILM = TitleKey("movie", 501)
 _URL = f"/api/downloads/engine:search-movie-{FILM.tmdb_id}/abandon"

@@ -19,7 +19,7 @@ from mediaman.web.mcp.caller import current_caller
 from mediaman.web.mcp.registry import ok, page_of, plural, refusal, tool
 from mediaman.web.mcp.tools import _shared
 from mediaman.web.routes._ids import TMDB_ID_MAX
-from mediaman.web.routes.downloads import _ITEM_ACTION_LIMITER
+from mediaman.web.routes.downloads_act import _ITEM_ACTION_LIMITER
 
 _CANCEL = "cancel_download"
 

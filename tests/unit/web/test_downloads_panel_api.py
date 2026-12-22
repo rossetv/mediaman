@@ -16,6 +16,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.media_actions import jobs
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
+from mediaman.web.routes.downloads_act import router as act_router
 from tests.helpers.factories import insert_admin_user
 
 NOW = datetime(2026, 11, 30, 12, tzinfo=UTC)
@@ -61,7 +62,7 @@ def _client(app_factory, conn, me: str) -> TestClient:
 
 
 def downloads_app(app_factory, conn):
-    return app_factory(downloads_router, conn=conn)
+    return app_factory(downloads_router, act_router, conn=conn)
 
 
 def _downloads(app_factory, conn, me: str) -> dict:
@@ -153,7 +154,7 @@ def test_the_queue_is_built_once_for_calls_within_a_few_seconds_and_again_after_
         assert build.call_count == 1 and first["queue"] == second["queue"]
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         monkeypatch.setattr(current, "_published", [MagicMock()])
-        with patch("mediaman.web.routes.downloads._lookup_dl_item", return_value={}):
+        with patch("mediaman.web.routes.downloads_act._lookup_dl_item", return_value={}):
             assert client.post("/api/downloads/radarr:B%232/resume", json={}).status_code == 200
         client.get("/api/downloads")
     assert build.call_count == 2
@@ -263,7 +264,7 @@ def test_a_build_begun_before_an_action_is_not_held_after_it(app_factory, conn, 
         if len(builds) > 1:
             return _payload()
         # The action lands while this first poll is still asking Radarr.
-        with patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=None):
+        with patch("mediaman.web.routes.downloads_act._lookup_dl_item", return_value=None):
             client.post("/api/downloads/radarr:B%232/resume", json={})
         return stale
 
@@ -285,8 +286,8 @@ def test_a_resume_that_failed_still_drops_the_held_queue(app_factory, conn, monk
         client.get("/api/downloads")
         refused = jobs.JobError("failed", "The download engine didn’t take it. Try again.")
         with (
-            patch("mediaman.web.routes.downloads._lookup_dl_item", return_value={}),
-            patch("mediaman.web.routes.downloads.jobs.resume_item", side_effect=refused),
+            patch("mediaman.web.routes.downloads_act._lookup_dl_item", return_value={}),
+            patch("mediaman.web.routes.downloads_act.jobs.resume_item", side_effect=refused),
         ):
             assert client.post("/api/downloads/radarr:B%232/resume", json={}).status_code == 502
         client.get("/api/downloads")
@@ -300,7 +301,7 @@ def test_a_try_again_that_was_refused_still_drops_the_held_queue(app_factory, co
         "mediaman.web.routes.downloads.build_downloads_response", side_effect=_payload
     ) as build:
         client.get("/api/downloads")
-        with patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=None):
+        with patch("mediaman.web.routes.downloads_act._lookup_dl_item", return_value=None):
             assert client.post("/api/downloads/radarr:B%232/try-again", json={}).status_code == 404
         client.get("/api/downloads")
     assert build.call_count == 2
@@ -330,8 +331,8 @@ def test_try_again_hands_the_engine_the_item_looked_up(app_factory, conn):
     admin = _client(app_factory, conn, "alex")
     item = {"id": "engine:dl-1"}
     with (
-        patch("mediaman.web.routes.downloads._lookup_dl_item", return_value=item),
-        patch("mediaman.web.routes.downloads.jobs.retry_item", return_value="dl-1") as retried,
+        patch("mediaman.web.routes.downloads_act._lookup_dl_item", return_value=item),
+        patch("mediaman.web.routes.downloads_act.jobs.retry_item", return_value="dl-1") as retried,
     ):
         assert admin.post("/api/downloads/engine:dl-1/try-again", json={}).status_code == 200
 

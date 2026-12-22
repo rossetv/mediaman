@@ -19,6 +19,7 @@ from mediaman.domain.library.catalog import clear_library_index
 from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
+from mediaman.web.routes.downloads_act import router as act_router
 from mediaman.web.routes.downloads_strip import router as strip_router
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -60,7 +61,7 @@ def admin(app_factory, conn):
         " VALUES ('alex', 'x', 'admin', '2026-01-01')"
     )
     conn.commit()
-    client = TestClient(app_factory(downloads_router, strip_router, conn=conn))
+    client = TestClient(app_factory(downloads_router, act_router, strip_router, conn=conn))
     client.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "alex"))
     return client
 

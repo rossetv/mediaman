@@ -33,5 +33,17 @@
   {"key": "movie-503", "group": "looking", "state": "searching", "kind": "film", "title": "Glass Orchard", "href": "/movie/glass-orchard-503", "poster_url": "/api/poster/503?w=120", "percent": null, "minutes": null, "season": null, "episode": null, "ready": 0, "of": 0, "play": null, "mine": true, "can": ["forget"], "told": "none_found", "looking": false, "since": "2026-03-03T08:00:00+00:00"},
   {"key": "movie-516", "group": "looking", "state": "given_up", "kind": "film", "title": "A Map of Rain", "href": "/movie/a-map-of-rain-516", "poster_url": "/api/poster/516?w=120", "percent": null, "minutes": null, "season": null, "episode": null, "ready": 0, "of": 0, "play": null, "mine": true, "can": ["forget"], "told": "failed", "looking": false, "since": "2026-01-05T08:00:00+00:00"},
   {"key": "movie-517", "group": "coming", "state": "coming", "kind": "film", "title": "Quiet Engines", "href": "/movie/quiet-engines-517", "poster_url": "/api/poster/517?w=120", "percent": null, "minutes": null, "season": null, "episode": null, "ready": 0, "of": 0, "play": null, "mine": true, "can": ["forget"], "day": "2026-04-02"}
- ]}
+ ]},
+"strip": {"chip": {"next": {"state": "downloading", "percent": 63, "minutes": 12}, "needs": 2}, "own": [
+  {"key": "movie-512", "state": "downloading", "percent": 63, "minutes": 12, "fill": 63, "ready": 0, "of": 0, "day": null, "looking": false, "play": null},
+  {"key": "tv-605", "state": "stuck", "percent": null, "minutes": null, "fill": 0, "ready": 0, "of": 0, "day": null, "looking": false, "play": null},
+  {"key": "movie-510", "state": "ready", "percent": 100, "minutes": null, "fill": 100, "ready": 0, "of": 0, "day": null, "looking": false, "play": "/watch/play/7001?resume=1"}
+ ]},
+"status": {
+ "show": {"id": "sonarr:Small Hours", "title": "Small Hours", "kind": "show", "media_type": "series", "poster_url": "", "state": "downloading", "state_label": "Downloading", "progress": 38, "eta": "~9 min remaining", "minutes_left": 9, "size_done": "740.0 MB", "size_total": "1.9 GB", "season": 1, "episode": null, "ready": 3, "of": 8, "setup": "", "episodes": [{"n": 1, "name": "Night Bus", "state": "ready"}, {"n": 4, "name": "Static", "state": "moving"}, {"n": 5, "name": "Milk Round", "state": "waits"}]},
+ "searching": {"id": "radarr:Paper Lanterns", "title": "Paper Lanterns", "kind": "film", "media_type": "movie", "poster_url": "", "state": "searching", "state_label": "Looking for a copy", "progress": 0, "eta": "", "minutes_left": null, "size_done": "", "size_total": "", "season": null, "episode": null, "ready": 0, "of": 0, "setup": "", "episodes": null, "looking": true},
+ "stuck": {"id": "radarr:Paper Lanterns", "title": "Paper Lanterns", "kind": "film", "media_type": "movie", "poster_url": "", "state": "needs_attention", "state_label": "Needs attention", "progress": 0, "eta": "", "minutes_left": null, "size_done": "", "size_total": "", "season": null, "episode": null, "ready": 0, "of": 0, "setup": "", "episodes": null, "stuck": "room"},
+ "coming": {"id": "radarr:Paper Lanterns", "title": "Paper Lanterns", "kind": "film", "media_type": "movie", "poster_url": "", "state": "coming", "state_label": "", "progress": 0, "eta": "", "minutes_left": null, "size_done": "", "size_total": "", "season": null, "episode": null, "ready": 0, "of": 0, "setup": "", "episodes": null, "day": "2026-04-02"},
+ "arriving": {"id": "radarr:Paper Lanterns", "title": "Paper Lanterns", "kind": "film", "media_type": "movie", "poster_url": "", "state": "almost_ready", "state_label": "In your library soon", "progress": 100, "eta": "", "minutes_left": null, "size_done": "", "size_total": "", "season": null, "episode": null, "ready": 0, "of": 0, "setup": "", "episodes": null, "arriving": true}
+ }
 }
