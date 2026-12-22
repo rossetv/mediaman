@@ -3,7 +3,8 @@
  *
  * Reads /api/setup/state and lists each setup step with its state. A step still to do, or
  * skipped, links to /setup/<step>?single=1, which sets it up on its own and comes back
- * (the engine's download client, to Settings' Download clients).
+ * (the download client, to Settings' Download clients, where the page has that section). It is
+ * read again as Overview is shown and as a download client or an indexer is saved or removed.
  * A step done says what is connected: from the card's data-on-* values, and from Plex for
  * the server's and the libraries' names. Overview's item in the section list carries the
  * count of steps still open. The card stays hidden for anyone the answer holds no progress
@@ -31,13 +32,15 @@
     account: ['Your account', 'Who signs in and looks after mediaman.'],
     plex: ['Plex', 'Where your films and shows are.'],
     libraries: ['Libraries', 'Which of them mediaman looks after.'],
-    apps: ['Download apps', 'Radarr, Sonarr or NZBGet, to fetch what people ask for.'],
+    apps: ['Download client', 'NZBGet, to fetch what people ask for.'],
     email: ['Email', 'The weekly email, and word that a download is ready.'],
     address: ['Web address', 'The address links in emails and on TVs point to.']
   };
 
-  /* With the engine on, the download step is its own client, set up in Settings. */
-  var ENGINE_APPS = ['Download client', 'NZBGet, to fetch what people ask for.'];
+  /* "All set" said in this page stays said however often the list is read again. */
+  var saidAllSet = false;
+  var reading = false;
+  var plexNames = null;
 
   function stored(write) {
     try {
@@ -74,6 +77,7 @@
         .map(function (l) { return l.title; });
       return names.length ? list(names) : ids.length ? ids.length + (ids.length === 1 ? ' library' : ' libraries') : '';
     }
+    if (name === 'apps') return 'NZBGet';
     if (name === 'email') return on('email') ? 'Sends with ' + on('email') : '';
     return on(name);
   }
@@ -101,12 +105,13 @@
     var done = steps.filter(function (s) { return s.state === 'done'; }).length;
     var allSet = steps.length > 0 && done === steps.length;
     badge(steps.length - done);
-    if (!steps.length || (allSet && stored())) {
+    if (!steps.length || (allSet && !saidAllSet && stored())) {
       card.hidden = true;
       return;
     }
     // A step undone later brings the card back, and "All set" is said again once it is done.
     stored(allSet);
+    saidAllSet = allSet;
     var el = MM.dom.el;
     var count = card.querySelector('[data-setup-count]');
     card.querySelector('[data-setup-title]').textContent = allSet ? 'All set' : 'Finish setting up';
@@ -119,13 +124,13 @@
     rows.textContent = '';
     rows.hidden = allSet;
     steps.forEach(function (s) {
-      var engine = s.name === 'apps' && card.hasAttribute('data-engine');
-      var words = engine ? ENGINE_APPS : STEPS[s.name];
+      var toClients = s.name === 'apps' && card.hasAttribute('data-clients');
+      var words = STEPS[s.name];
       var ok = s.state === 'done';
       var end = ok
         ? el('span', 'setup-card-tick', [MM.dom.icon('i-check'), 'Done'])
         : el('a', 'btn btn--primary btn--sm', 'Set up',
-            { href: engine ? '#setg-clients' : '/setup/' + s.name + '?single=1', 'aria-label': 'Set up ' + words[0] });
+            { href: toClients ? '#setg-clients' : '/setup/' + s.name + '?single=1', 'aria-label': 'Set up ' + words[0] });
       var line = ok ? connected(card, s.name, plex) || words[1] : s.state === 'skipped' ? 'Skipped. ' + words[1] : words[1];
       rows.appendChild(el('li', 'setup-card-row' + (ok ? ' is-done' : ''), [
         tile(card, s.name),
@@ -141,21 +146,30 @@
 
   function mount() {
     var card = document.querySelector('[data-setup-checklist]');
-    if (!card) return;
+    if (!card || reading) return;
+    reading = true;
     MM.api.get('/api/setup/state').then(function (state) {
+      reading = false;
       var progress = state && state.progress;
-      render(card, progress);
+      render(card, progress, plexNames);
       var named = ((progress && progress.steps) || []).some(function (s) {
         return (s.name === 'plex' || s.name === 'libraries') && s.state === 'done';
       });
       // The server's and the libraries' names are Plex's: asked for only while the card shows them.
-      if (!named || card.hidden || card.querySelector('[data-setup-steps]').hidden) return;
+      if (plexNames || !named || card.hidden || card.querySelector('[data-setup-steps]').hidden) return;
       MM.api.get('/api/plex/libraries').then(function (r) {
-        if (r && Array.isArray(r.libraries) && r.libraries.length) render(card, progress, r);
+        if (!r || !Array.isArray(r.libraries) || !r.libraries.length) return;
+        plexNames = r;
+        render(card, progress, r);
       }, function () {});
-    }, function () { card.hidden = true; });
+    }, function () { reading = false; card.hidden = true; });
   }
 
   MM.settings.setupChecklist = { render: render, mount: mount };
+  document.addEventListener('mm:you-shown', function (e) {
+    var d = e.detail || {};
+    if (d.group === 'settings' && (d.view === 'settings' || d.view === 'settings/overview')) mount();
+  });
+  document.addEventListener('mm:records-changed', mount);
   mount();
 })();

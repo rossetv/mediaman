@@ -34,8 +34,6 @@ from pydantic import Field
 from starlette.responses import Response
 
 from mediaman.bootstrap.scan_jobs import SCHEDULE_SETTING_KEYS, reschedule_scan_jobs
-from mediaman.domain import arr_or_engine
-from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.ai import claude
 from mediaman.domain.ai import client as openai_client
 from mediaman.domain.ai.call import PROVIDER_NAMES, get_provider
@@ -43,6 +41,8 @@ from mediaman.domain.ai.models import current_model
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
+from mediaman.domain.engine.current import DOWNLOADS_OFF
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db
@@ -343,10 +343,6 @@ def _unreadable_paths(sent: dict[str, object]) -> list[dict[str, object]]:
     return refused
 
 
-#: Each service's URL setting and key setting: one pair set is enough to download a title again.
-_ARR_KEYS = (("radarr_url", "radarr_api_key"), ("sonarr_url", "sonarr_api_key"))
-
-
 def _set_after(conn: sqlite3.Connection, body_dict: dict[str, object], key: str) -> bool:
     """Whether *key* would hold a value once *body_dict* is saved.
 
@@ -362,14 +358,6 @@ def _set_after(conn: sqlite3.Connection, body_dict: dict[str, object], key: str)
             return _set_after(conn, {}, key)
         return value != SECRET_CLEAR_SENTINEL
     return bool(value)
-
-
-def _arr_set_after(conn: sqlite3.Connection, body_dict: dict[str, object]) -> bool:
-    """Whether Radarr or Sonarr would have a URL and a key once *body_dict* is saved."""
-    return any(
-        _set_after(conn, body_dict, url) and _set_after(conn, body_dict, key)
-        for url, key in _ARR_KEYS
-    )
 
 
 def _switch_without_key(conn: sqlite3.Connection, body_dict: dict[str, object]) -> str | None:
@@ -414,22 +402,16 @@ def api_update_settings(
     if url_err is not None:
         return url_err
 
-    if (
-        body_dict.get("evict_only_recoverable") is True
-        and not arr_or_engine.engine_on()
-        and not _arr_set_after(conn, body_dict)
-    ):
+    if body_dict.get("evict_only_recoverable") is True and engine_mode() != "on":
         return respond_err(
-            "arr_not_configured",
+            "downloads_off",
             status=422,
-            message="Only evict what can be downloaded again needs Radarr or Sonarr. "
-            "Set one up first.",
+            message=DOWNLOADS_OFF,
             detail=[
                 {
                     "loc": ["body", "evict_only_recoverable"],
-                    "msg": "Radarr or Sonarr is not set up",
-                    "text": "Only evict what can be downloaded again needs Radarr or Sonarr. "
-                    "Set one up first.",
+                    "msg": "downloads are switched off",
+                    "text": DOWNLOADS_OFF,
                 }
             ],
         )
@@ -720,7 +702,6 @@ def api_plex_libraries(
         # RequestException can escape (confirmed in plex.py:334,368).
         # Removing this catch would surface transport errors as 500s.
         _requests.RequestException,
-        ArrError,
         ConfigDecryptError,
         # a wrong or expired token surfaces as plexapi's Unauthorized
         PlexApiException,

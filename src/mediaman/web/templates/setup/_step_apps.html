@@ -1,40 +1,39 @@
-{# 4 · Download apps: one step, three folded rows, each optional. Settings' service rows. #}
-{% set apps = [
-  ("radarr", "Radarr", "Films", fields.radarr, ["radarr_url", "radarr_api_key"]),
-  ("sonarr", "Sonarr", "TV shows", fields.sonarr, ["sonarr_url", "sonarr_api_key"]),
-  ("nzbget", "NZBGet", "Downloads", fields.nzbget, ["nzbget_url"]),
-] %}
+{# 4 · Downloads: the download client, saved as Settings → Download clients saves it (setup.js).
+   The categories are the ones mediaman sends releases to. #}
+{% set client = [[
+  {"kind": "text", "id": "client_url", "label": "Address", "placeholder": "http://192.168.1.20:6789",
+   "setup": {"address": True, "hint": "Use the machine’s address, not localhost: inside mediaman, localhost means mediaman itself."}},
+  {"kind": "text", "id": "client_username", "label": "User", "placeholder": "nzbget"},
+  {"kind": "secret", "id": "client_password", "label": "Password", "name": "NZBGet password", "placeholder": "NZBGet password"},
+]] %}
 <form class="su-step" data-step="apps" data-optional novalidate hidden>
   <div class="su-body">
-    <h1 class="su-title">Add your download apps</h1>
-    <p class="su-lede">So people can ask for films and shows. You can skip this; mediaman still plays everything in Plex.</p>
+    <h1 class="su-title">Downloads</h1>
+    <p class="su-lede">mediaman downloads with NZBGet, so people can ask for films and shows. You can skip this; mediaman still plays everything in Plex.</p>
 
     <div class="su-apps">
-      {% for app, name, sub, rows, ids in apps %}
-      <div class="intg-card is-collapsed su-app" data-app="{{ app }}">
-        <div class="intg-card-hd" data-fold>
-          <span class="glyph gy-{{ app }}" aria-hidden="true"><svg class="logo"><use href="#logo-{{ app }}"/></svg></span>
+      <div class="intg-card su-app" data-app="nzbget">
+        <div class="intg-card-hd">
+          <span class="glyph gy-nzbget" aria-hidden="true"><svg class="logo"><use href="#logo-nzbget"/></svg></span>
           <div class="hd-main">
-            <div class="h-info"><h3><button type="button" class="intg-fold" aria-expanded="false" aria-controls="app-bd-{{ app }}">{{ name }}</button></h3><div class="sub">{{ sub }}</div></div>
-            <div class="hd-actions"><span class="su-state" data-state="none"></span><svg class="ico intg-chev" aria-hidden="true"><use href="#i-chevron-down"/></svg></div>
+            <div class="h-info"><h3>NZBGet</h3><div class="sub">Download client</div></div>
+            <div class="hd-actions"><span class="su-state" data-state="none"></span></div>
           </div>
         </div>
-        <div class="intg-card-bd" id="app-bd-{{ app }}" hidden><div class="setg-fold-inner">
-          {% for id in ids %}{{ fields.setup_field(rows, id) }}{% endfor %}
-          {% if app == "nzbget" %}
+        <div class="intg-card-bd"><div class="setg-fold-inner">
+          {{ fields.setup_field(client, "client_url") }}
           <div class="su-pair">
-            {{ fields.setup_field(rows, "nzbget_username") }}
-            {{ fields.setup_field(rows, "nzbget_password") }}
+            {{ fields.setup_field(client, "client_username") }}
+            {{ fields.setup_field(client, "client_password") }}
           </div>
           <p class="su-hint su-hint--pair">In NZBGet, Settings → Security: ControlUsername and ControlPassword.</p>
-          {% endif %}
-          <div class="su-check" data-svc="{{ app }}">
-            <button type="button" class="btn-test su-check-btn"><span class="btn-label">Check</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Checking…</span></button>
+          <p class="su-hint su-hint--pair">Under Settings → Categories there, add <code>mm-movies</code>, <code>mm-tv</code> and, for anime, <code>mm-anime</code>, each with a folder inside its library, such as <code>/media/films/.mediaman-incoming/mm-movies</code>.</p>
+          <div class="su-check" data-svc="nzbget">
+            <button type="button" class="btn-test su-check-btn"><span class="btn-label">Save and check</span><span class="btn-busy" aria-hidden="true"><span class="btn-spinner"></span>Checking…</span></button>
             <div class="su-res" role="status"></div>
           </div>
         </div></div>
       </div>
-      {% endfor %}
     </div>
   </div>
   <div class="su-acts">

@@ -8,22 +8,15 @@
      Each step's row takes its tile from data-setup-tiles, and a done step says what is connected from
      the data-on-* values; Plex's name and the libraries' names come from Plex. #}
   {% set s = settings or {} %}
-  {# As the eviction run reads it: a trial run saved by an earlier version is off, and a mode that is unset or unknown is on only with the engine on, or Radarr or Sonarr. #}
-  {% set has_arr = engine_on or (s.get('radarr_url') and s.get('radarr_api_key'))
-                   or (s.get('sonarr_url') and s.get('sonarr_api_key')) %}
+  {# As the eviction run reads it: a trial run saved by an earlier version is off, and a mode that is unset or unknown is on. #}
   {% set eviction_mode = (s.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
   {% if eviction_mode == 'trial' %}{% set eviction_mode = 'off' %}{% endif %}
-  {% if eviction_mode not in ('on', 'off') %}{% set eviction_mode = 'on' if has_arr else 'off' %}{% endif %}
-  {% set app_names = [] %}
-  {% for key, name in [("radarr", "Radarr"), ("sonarr", "Sonarr"), ("nzbget", "NZBGet")] if s.get(key ~ "_url") %}{% set _ = app_names.append(name) %}{% endfor %}
-  {# With the engine on the step is its download client alone. #}
-  {% if engine_on %}{% set app_names = ["NZBGet"] %}{% endif %}
+  {% if eviction_mode not in ('on', 'off') %}{% set eviction_mode = 'on' %}{% endif %}
   <section class="setup-card" data-setup-checklist hidden aria-labelledby="setup-card-title"
-           {% if engine_on %}data-engine{% endif %}
+           {% if engine_settings %}data-clients{% endif %}
            data-on-user="{{ username or '' }}"
            data-on-plex-url="{{ s.get('plex_url') or '' }}"
            data-on-libraries='{{ (plex_libraries_selected or [])|tojson }}'
-           data-on-apps="{{ (app_names[:-1]|join(', ') ~ ' and ' ~ app_names[-1]) if app_names|length > 1 else (app_names|first or '') }}"
            data-on-email="{{ {'ses': 'Amazon SES', 'smtp': 'SMTP'}.get(s.get('mail_provider') or 'mailgun', 'Mailgun') }}"
            data-on-address="{{ s.get('base_url') or '' }}">
     <div class="setup-card-hd">
@@ -38,7 +31,7 @@
       <span data-tile="account"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-user") }}</span></span>
       <span data-tile="plex">{{ c.logo_tile("plex") }}</span>
       <span data-tile="libraries"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-film") }}</span></span>
-      <span data-tile="apps">{{ c.logo_tile("nzbget" if engine_on else "radarr") }}</span>
+      <span data-tile="apps">{{ c.logo_tile("nzbget") }}</span>
       <span data-tile="email">{{ c.logo_tile("email", "mailgun" if ((settings.get("mail_provider") if settings else "") or "mailgun") == "mailgun" else "email") }}</span>
       <span data-tile="address"><span class="glyph setup-card-plain" aria-hidden="true">{{ c.icon("i-globe") }}</span></span>
     </div>
@@ -92,11 +85,9 @@
     </div>
     <ul class="ov-services-grid">
       {% for id, name in [
-        ('plex', 'Plex'), ('radarr', 'Radarr'), ('sonarr', 'Sonarr'), ('nzbget', 'NZBGet'), ('email', 'Email'),
-        ('tmdb', 'TMDB'), ('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker'),
+        ('plex', 'Plex'), ('email', 'Email'), ('tmdb', 'TMDB'), ('omdb', 'OMDb'), ('ai', 'AI'), ('docker', 'Docker'),
       ] %}
-      {% set unused = engine_on and id in ('radarr', 'sonarr') %}
-      <li data-ov-service="{{ id }}"{% if unused %} data-unused hidden{% endif %}>
+      <li data-ov-service="{{ id }}">
         <a class="ov-svc" href="#intg-{{ id }}">
           {{ c.logo_tile(id, mail_mark if id == 'email' else none) }}
           <span class="nm">{{ name }}</span>

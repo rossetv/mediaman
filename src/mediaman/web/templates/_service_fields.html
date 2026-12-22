@@ -25,59 +25,6 @@
   ],
 ] %}
 
-{% set _local = "Use the machine’s address, not localhost: inside mediaman, localhost means mediaman itself." %}
-
-{% set sonarr = [
-  [
-    {"kind": "text", "id": "sonarr_url", "label": "Sonarr URL",
-     "sub": "Used by mediaman to reach Sonarr.",
-     "placeholder": "http://sonarr:8989",
-     "setup": {"label": "Address", "placeholder": "http://192.168.1.20:8989", "address": True, "hint": _local}},
-    {"kind": "text", "id": "sonarr_public_url", "label": "Public URL",
-     "sub": "External URL for “View in Sonarr” links.",
-     "placeholder": "https://sonarr.example.com", "optional": True},
-  ],
-  [
-    {"kind": "secret", "id": "sonarr_api_key", "label": "API key",
-     "placeholder": "Sonarr API key",
-     "setup": {"name": "Sonarr API key", "hint": "In Sonarr, Settings → General → API Key."}},
-  ],
-] %}
-
-{% set radarr = [
-  [
-    {"kind": "text", "id": "radarr_url", "label": "Radarr URL",
-     "sub": "Used by mediaman to reach Radarr.",
-     "placeholder": "http://radarr:7878",
-     "setup": {"label": "Address", "placeholder": "http://192.168.1.20:7878", "address": True, "hint": _local}},
-    {"kind": "text", "id": "radarr_public_url", "label": "Public URL",
-     "sub": "External URL for “View in Radarr” links.",
-     "placeholder": "https://radarr.example.com", "optional": True},
-  ],
-  [
-    {"kind": "secret", "id": "radarr_api_key", "label": "API key",
-     "placeholder": "Radarr API key",
-     "setup": {"name": "Radarr API key", "hint": "In Radarr, Settings → General → API Key."}},
-  ],
-] %}
-
-{% set nzbget = [
-  [
-    {"kind": "text", "id": "nzbget_url", "label": "NZBGet URL",
-     "sub": "Used by mediaman to reach NZBGet.",
-     "placeholder": "http://nzbget:6789",
-     "setup": {"label": "Address", "placeholder": "http://192.168.1.20:6789", "address": True, "hint": _local}},
-  ],
-  [
-    {"kind": "text", "id": "nzbget_username", "label": "Username",
-     "placeholder": "nzbget",
-     "setup": {"label": "User"}},
-    {"kind": "secret", "id": "nzbget_password", "label": "Password",
-     "placeholder": "NZBGet password",
-     "setup": {"name": "NZBGet password"}},
-  ],
-] %}
-
 {% set email = [
   [
     {"kind": "cards", "id": "mail_provider", "label": "Provider", "name": "Email provider",

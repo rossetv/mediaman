@@ -9,7 +9,6 @@ import json
 import sqlite3
 from typing import Literal, TypedDict
 
-from mediaman.domain import arr_or_engine
 from mediaman.domain.mail.provider import REQUIRED_SETTINGS, chosen_provider
 from mediaman.domain.setup import guard
 
@@ -44,8 +43,8 @@ def _json(value: str | None) -> object:
         return None
 
 
-def _engine_client(conn: sqlite3.Connection) -> bool:
-    """Whether the engine has a download client switched on."""
+def _download_client(conn: sqlite3.Connection) -> bool:
+    """Whether a download client is switched on."""
     return (
         conn.execute("SELECT 1 FROM engine_download_clients WHERE enabled = 1").fetchone()
         is not None
@@ -64,13 +63,7 @@ def _done(conn: sqlite3.Connection, step: str, saved: dict[str, str], has_users:
         libraries = _json(saved.get("plex_libraries"))
         return isinstance(libraries, list) and bool(libraries)
     if step == "apps":
-        if arr_or_engine.engine_on():
-            return _engine_client(conn)
-        return (
-            has("radarr_url", "radarr_api_key")
-            or has("sonarr_url", "sonarr_api_key")
-            or has("nzbget_url")
-        )
+        return _download_client(conn)
     if step == "email":
         return has(*REQUIRED_SETTINGS[chosen_provider(saved.get("mail_provider"))])
     return has("base_url")

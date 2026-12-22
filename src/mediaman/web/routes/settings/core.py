@@ -25,12 +25,6 @@ _URL_LABELS: dict[str, str] = {
     "base_url": "Base URL",
     "plex_url": "Plex URL",
     "plex_public_url": "Plex Public URL",
-    "sonarr_url": "Sonarr URL",
-    "sonarr_public_url": "Sonarr Public URL",
-    "radarr_url": "Radarr URL",
-    "radarr_public_url": "Radarr Public URL",
-    "nzbget_url": "NZBGet URL",
-    "nzbget_public_url": "NZBGet Public URL",
     "docker_proxy_url": "Docker proxy URL",
 }
 

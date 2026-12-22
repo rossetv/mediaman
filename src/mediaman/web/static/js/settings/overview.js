@@ -8,14 +8,13 @@
  *     (#ov-storage-*) and the strip above Cleanup's settings (#set-now), at the same times. Solid is
  *     what stays, hatched is reclaimable, and free is an empty track. The strip is drawn with the
  *     storage panel's own bar and swatches (_watch_space.css), as the panel can open over it.
- *   - Keep Cleanup's side line to the switch, and its "only what can be downloaded again"
- *     switch off while neither Radarr nor Sonarr is entered.
+ *   - Keep Cleanup's side line to the switch.
  *   - Paint each service's tile (#ov-status) as its check answers, and the line above them.
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
  *   MM.settings.integrations.summary (settings/integrations.js) — the line above the services
- *   MM.settings.savebar.isEdited, MM.settings.savebar.markDirty
+ *   MM.settings.savebar.isEdited
  *
  * Exposes:
  *   MM.settings.overview.init({ boot })
@@ -328,48 +327,6 @@
     if (shownStorage) paintNow(shownStorage);
   }
 
-  // Whether Radarr or Sonarr has both its address and its key entered on the page.
-  // With the download engine on there is always somewhere to ask, whatever the Radarr and Sonarr fields hold.
-  function arrEntered() {
-    var tog = document.querySelector('[data-toggle][data-target="evict_only_recoverable"]');
-    if (tog && tog.getAttribute('data-engine-on') === 'true') return true;
-    function has(id) { var node = document.getElementById(id); return !!node && node.value.trim() !== ''; }
-    return (has('radarr_url') && has('radarr_api_key')) || (has('sonarr_url') && has('sonarr_api_key'));
-  }
-
-  // A row's words, as its control gives them for Radarr or Sonarr being entered or not.
-  function sayRow(control, entered) {
-    var row = control && control.closest('.setg-row');
-    var sub = row && row.querySelector('.setg-row-sub');
-    var words = control && control.getAttribute(entered ? 'data-sub-arr' : 'data-sub-noarr');
-    if (sub && words) sub.textContent = words;
-  }
-
-  // Only what can be downloaded again needs somewhere to ask: with none entered it is off and stays off.
-  function paintRecoverable(edited) {
-    var tog = document.querySelector('[data-toggle][data-target="evict_only_recoverable"]');
-    var input = document.getElementById('evict_only_recoverable');
-    if (!tog || !input) return;
-    var entered = arrEntered();
-    sayRow(tog, entered);
-    sayRow(document.querySelector('[data-toggle][data-target="eviction_mode"]'), entered);
-    tog.setAttribute('aria-disabled', entered ? 'false' : 'true');
-    if (!entered && tog.classList.contains('on')) {
-      tog.classList.remove('on');
-      tog.setAttribute('aria-checked', 'false');
-      input.value = 'false';
-      if (edited && MM.settings.savebar) MM.settings.savebar.markDirty();
-    }
-  }
-
-  function wireCleanup() {
-    ['radarr_url', 'radarr_api_key', 'sonarr_url', 'sonarr_api_key'].forEach(function (id) {
-      var node = document.getElementById(id);
-      if (node) node.addEventListener('input', function () { paintRecoverable(true); });
-    });
-    paintSideLine();
-  }
-
   // A field changed since the last save was sent shows something else than the server has.
   function refreshOverviewHero(sent) {
     var saved = {};
@@ -388,7 +345,7 @@
     setSchedule((opts && opts.boot) || {});
     paintSchedule();
     paintStorage();
-    wireCleanup();
+    paintSideLine();
   }
 
   /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red.

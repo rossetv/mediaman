@@ -1,4 +1,4 @@
-"""The real mediaman app on 127.0.0.1, with Plex, TMDB and Radarr answered by fakes in-process.
+"""The real mediaman app on 127.0.0.1, with Plex and TMDB answered by fakes in-process.
 
 Run as ``python -m tests.e2e.server <data dir> <port>``. Before it serves, it seeds a library and
 two people, and writes ``people.json`` (each person's session token) to the data dir. Any attempt
@@ -26,11 +26,9 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 
 PLEX = "http://plex.test:32400"
-RADARR = "http://radarr.test:7878"
 # Each fake's host and the address it is looked up at: never connected to, as the fakes answer.
 FAKE_HOSTS = {
     "plex.test": "10.0.0.2",
-    "radarr.test": "10.0.0.3",
     "api.themoviedb.org": "93.184.215.14",
     "image.tmdb.org": "93.184.215.14",
 }
@@ -219,13 +217,6 @@ def _install_fakes(log: Path) -> None:
             if parts.path == "/transcode/sessions":
                 return _answer(200, json.dumps({"MediaContainer": {"size": 0}}), "application/json")
             return _plex(parts.path, query)
-        if parts.netloc == "radarr.test:7878":
-            paged = parts.path == "/api/v3/queue"
-            return _answer(
-                200,
-                '{"page": 1, "totalRecords": 0, "records": []}' if paged else "[]",
-                "application/json",
-            )
         if parts.hostname == "image.tmdb.org":
             return _answer(200, _jpeg(342, 513), "image/jpeg")
         if parts.hostname == "api.themoviedb.org":
@@ -266,12 +257,10 @@ def _seed(data_dir: Path, secret_key: str) -> dict[str, str]:
     settings = {
         "plex_url": PLEX,
         "plex_libraries": '["1", "2"]',
-        "radarr_url": RADARR,
     }
     secrets = {
         "plex_token": "plex-e2e",
         "tmdb_read_token": "tmdb-e2e",
-        "radarr_api_key": "radarr-e2e",
     }
     for key, value in settings.items():
         conn.execute(

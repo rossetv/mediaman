@@ -18,7 +18,6 @@ from fastapi.responses import JSONResponse
 from plexapi.exceptions import PlexApiException
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
@@ -269,7 +268,6 @@ _PLEX_FAILURES = (
     SafeHTTPError,
     SSRFRefused,
     _requests.RequestException,
-    ArrError,
     ConfigDecryptError,
     PlexApiException,
     ValueError,

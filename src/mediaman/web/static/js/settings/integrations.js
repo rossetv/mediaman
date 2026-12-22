@@ -180,9 +180,6 @@
      set up, quietly, and is never counted as a problem. */
   var AUTO_CHECKS = [
     { service: 'plex',    name: 'Plex',   fields: ['plex_url', 'plex_token'] },
-    { service: 'sonarr',  name: 'Sonarr', fields: ['sonarr_url', 'sonarr_api_key'] },
-    { service: 'radarr',  name: 'Radarr', fields: ['radarr_url', 'radarr_api_key'] },
-    { service: 'nzbget',  name: 'NZBGet', fields: ['nzbget_url'], also: ['nzbget_username', 'nzbget_password'] },
     { service: 'docker',  name: 'Docker', fields: ['docker_proxy_url'], optional: true },
     { service: 'email',   name: 'Email',  fields: mailCheckFields, also: MAIL_KEYS },
     { service: 'ai',      name: 'AI',     fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider, optional: true },
@@ -198,8 +195,8 @@
   var standing = {};
 
   /* How the services stand, in one line, for the overview and the section list alike:
-     "All 9 services connected", "7 connected · 2 not set up", or a problem first, by name when it is
-     the only one: "Radarr not answering · 8 of 9 connected". A needed service left unset is a
+     "All 6 services connected", "4 connected · 2 not set up", or a problem first, by name when it is
+     the only one: "TMDB not answering · 5 of 6 connected". A needed service left unset is a
      problem; an optional one is only not set up. */
   function summary() {
     var total = AUTO_CHECKS.length;
@@ -650,15 +647,6 @@
 
     init: function () {
       var self = MM.settings.integrations;
-
-      // A service the page marks unused (the engine replaces it) is not checked, counted or shown;
-      // its fields stay in the page, so a save keeps what is stored.
-      document.querySelectorAll('[data-unused]').forEach(function (tile) {
-        var service = tile.getAttribute('data-ov-service');
-        AUTO_CHECKS = AUTO_CHECKS.filter(function (c) { return c.service !== service; });
-        var card = document.getElementById('intg-' + service);
-        if (card) card.hidden = true;
-      });
 
       // An answer that already holds the service's name as a whole word is not given it twice.
       function said(btn, label) {

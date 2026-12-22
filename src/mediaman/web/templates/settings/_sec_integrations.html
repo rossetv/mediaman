@@ -11,18 +11,6 @@
       "Media server connection for library scanning and watch history.",
       fields=fields.plex, settings=settings) }}
 
-  {{ c.service_card("sonarr", "Sonarr",
-      "TV show management — used for unmonitoring and re-downloading.",
-      fields=fields.sonarr, settings=settings) }}
-
-  {{ c.service_card("radarr", "Radarr",
-      "Movie management — used for unmonitoring and re-downloading.",
-      fields=fields.radarr, settings=settings) }}
-
-  {{ c.service_card("nzbget", "NZBGet",
-      "Download client for re-downloading deleted media.",
-      fields=fields.nzbget, settings=settings) }}
-
   {{ c.service_card("docker", "Docker",
       "Optional. Each app’s CPU and memory on Activity, through a read-only socket proxy.",
       fields=[

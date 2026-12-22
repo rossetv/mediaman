@@ -23,7 +23,6 @@ from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 
 from mediaman.domain.ai.claude import clear_refusal as clear_claude_refusal
 from mediaman.domain.ai.client import clear_refusal as clear_openai_refusal
-from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.library.metadata.omdb import clear_refusal
 from mediaman.domain.mail.provider import (
     MAIL_SETTING_KEYS,
@@ -54,7 +53,7 @@ _TMDB_CONFIG_URL = "https://api.themoviedb.org/3/configuration"
 _OMDB_TEST_URL = "https://www.omdbapi.com/"
 
 #: Per-tester upper bound on time spent in a single tester() call.  An
-#: unreachable Plex / Sonarr / mail server must not pin the request thread
+#: unreachable Plex or mail server must not pin the request thread
 #: indefinitely — without this cap, a 35 s underlying timeout was
 #: observable when chained with retries and reverse-proxy buffering.
 TESTER_TIMEOUT_SECONDS = 15.0
@@ -85,9 +84,6 @@ TESTERS: dict[str, Callable[[dict[str, object]], JSONResponse]] = {}
 #: triggering one tester does NOT decrypt every other secret in the DB.
 SERVICE_TESTER_KEYS: dict[str, set[str]] = {
     "plex": {"plex_url", "plex_token"},
-    "sonarr": {"sonarr_url", "sonarr_api_key"},
-    "radarr": {"radarr_url", "radarr_api_key"},
-    "nzbget": {"nzbget_url", "nzbget_username", "nzbget_password"},
     "docker": {"docker_proxy_url"},
     "email": set(MAIL_SETTING_KEYS),
     "openai": {"openai_api_key"},
@@ -186,8 +182,6 @@ def _test_connection_service(
         if isinstance(exc, _requests.Timeout):
             return _failure("timeout", _TIMED_OUT)
         return _failure("connection_refused", _UNREACHABLE)
-    except NzbgetError:
-        return _failure("bad_reply", _BAD_REPLY)
     return JSONResponse({"ok": True})
 
 
@@ -274,45 +268,6 @@ def is_not_plex_reply(exc: Exception) -> bool:
 def _not_plex(exc: Exception) -> JSONResponse:
     logger.warning("settings.test_plex not a Plex server: %s", type(exc).__name__)
     return _failure("not_plex", "No Plex server answered at this address.")
-
-
-@_register("sonarr")
-def test_sonarr(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.domain.acquisition.base import ArrClient
-    from mediaman.domain.acquisition.spec import SONARR_SPEC
-
-    return _test_connection_service(
-        settings,
-        required_keys={"url": "sonarr_url", "api_key": "sonarr_api_key"},
-        required_msg="Sonarr URL and API key are required",
-        make_client=lambda v: ArrClient(SONARR_SPEC, v["url"], v["api_key"]),
-    )
-
-
-@_register("radarr")
-def test_radarr(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.domain.acquisition.base import ArrClient
-    from mediaman.domain.acquisition.spec import RADARR_SPEC
-
-    return _test_connection_service(
-        settings,
-        required_keys={"url": "radarr_url", "api_key": "radarr_api_key"},
-        required_msg="Radarr URL and API key are required",
-        make_client=lambda v: ArrClient(RADARR_SPEC, v["url"], v["api_key"]),
-    )
-
-
-@_register("nzbget")
-def test_nzbget(settings: dict[str, object]) -> JSONResponse:
-    from mediaman.domain.downloads.nzbget import NzbgetClient
-
-    return _test_connection_service(
-        settings,
-        required_keys={"url": "nzbget_url"},
-        required_msg="NZBGet URL is required",
-        optional_keys={"username": "nzbget_username", "password": "nzbget_password"},
-        make_client=lambda v: NzbgetClient(v["url"], v["username"], v["password"]),
-    )
 
 
 @_register("docker")

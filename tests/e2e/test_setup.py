@@ -124,23 +124,25 @@ def test_a_fresh_install_is_set_up_from_the_code_to_the_app(fresh) -> None:
     page.click('.su-src-card[data-src="empty"]')
     _at(page, "apps")
 
-    page.click('[data-app="radarr"] .intg-fold')
-    page.fill("#radarr_url", "http://radarr.test:7878")
-    page.fill("#radarr_api_key", "radarr-e2e")
-    page.click('[data-svc="radarr"] .su-check-btn')
-    page.wait_for_selector('[data-svc="radarr"] .su-res:not(:empty)')
-    assert page.locator('[data-svc="radarr"] .su-res').inner_text().strip() != ""
-    page.click(f"{STEP} [data-skip]")
+    page.fill("#client_url", "http://nzbget.test:6789")
+    page.fill("#client_username", "nzbget")
+    page.fill("#client_password", "nzbget-e2e")
+    page.click('[data-svc="nzbget"] .su-check-btn')
+    page.wait_for_selector('[data-svc="nzbget"] .su-res:not(:empty)')
+    page.click(f'{STEP} button[type="submit"]')
     _at(page, "email")
     page.click(f"{STEP} [data-skip]")
     _at(page, "address")
     page.click(f"{STEP} [data-skip]")
     _at(page, "done")
 
-    # What was typed and kept is saved; the app that was checked and skipped is not.
+    # What was typed is saved: NZBGet as the download client, its password never answered.
     saved = page.request.get(f"{app.url}/api/settings").json()
     assert saved["plex_url"] == "http://plex.test:32400"
-    assert not saved.get("radarr_url")
+    clients = page.request.get(f"{app.url}/api/engine/clients").json()["clients"]
+    assert [(c["url"], c["category_tv"], c["has_password"]) for c in clients] == [
+        ("http://nzbget.test:6789", "mm-tv", True)
+    ]
     with page.expect_navigation(url=f"{app.url}/"):
         page.click(f'{STEP} button[type="submit"]')
     assert urlsplit(page.url).path == "/"

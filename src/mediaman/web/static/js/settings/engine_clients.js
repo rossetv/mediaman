@@ -56,11 +56,13 @@
     return span;
   }
 
-  function category(kind, label) {
+  // *name* is the category releases of this kind are sent to NZBGet in.
+  function category(kind, label, name) {
     return {
       name: 'category_' + kind,
       label: label + ' category',
-      placeholder: 'e.g. ' + label.toLowerCase(),
+      placeholder: name,
+      initial: kind === 'anime' ? '' : name,
       read: read.text(''),
     };
   }
@@ -100,7 +102,7 @@
           sub: function (c) { return c && c.has_password ? 'Leave blank to keep the saved password.' : ''; },
           read: read.secret('') },
       ],
-      [category('movie', 'Movies'), category('tv', 'TV'), category('anime', 'Anime')],
+      [category('movie', 'Movies', 'mm-movies'), category('tv', 'TV', 'mm-tv'), category('anime', 'Anime', 'mm-anime')],
       [
         { name: 'priority_user', label: 'Priority for requests', options: PRIORITIES, initial: 0,
           sub: 'What someone asked for.', read: read.chosen },
