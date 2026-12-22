@@ -18,7 +18,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, wait
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -68,7 +68,6 @@ _KINDS = ("movie", "tv", "anime")
 #: How long one indexer is waited for by a check, and how long the whole check takes at most.
 _INDEXER_S = 10.0
 _CHECK_S = 25.0
-_CHECK_AT_ONCE = 4
 #: Held while NZBGet's categories are being added.
 _adding = threading.Lock()
 #: The reasons categories were not added under which NZBGet's settings are as they were.
@@ -117,8 +116,13 @@ def downloading(request: Request) -> JSONResponse:
 
 @router.post("/downloading/check")
 def check(request: Request, body: _Check, admin: str = Depends(get_current_admin)) -> Response:
-    """Ask NZBGet, the indexers, or both, keep what was found and answer as the read does,
-    with ``checked`` naming what was asked."""
+    """Ask NZBGet, the indexers, or both, keep what was found and answer as the read does.
+
+    ``checked`` names what was asked and answered for, ``unchecked`` what was not: an indexer
+    that asked to be left alone, or one the check did not get to. ``failed`` holds the problem,
+    shaped as those of ``problems``, of each of them that does not work, whatever its level and
+    whether or not it is switched on.
+    """
     refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many tests.")
     if refused is not None:
         return refused
@@ -128,12 +132,14 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     conn = get_db()
     secret_key = request.app.state.config.secret_key
     slots: list[tuple[IndexerSlot, list[int]]] = []
+    wanted: list[int] = []
     if body.what != "nzbget":
-        slots = _to_ask(conn, secret_key, body.id if body.what == "indexer" else None)
-        if body.what == "indexer" and not slots:
-            row = conn.execute("SELECT 1 FROM engine_indexers WHERE id = ?", (body.id,)).fetchone()
+        wanted, slots = _to_ask(conn, secret_key, body.id if body.what == "indexer" else None)
+        if body.what == "indexer" and not wanted:
+            row = conn.execute("SELECT id FROM engine_indexers WHERE id = ?", (body.id,)).fetchone()
             if row is None:
                 return not_found()
+            wanted = [row["id"]]  # one with no key to ask it with
     client = None
     if body.what != "indexer":
         client, _ = health_check.client_rows(conn, secret_key)
@@ -144,7 +150,11 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     asked, results, outcomes = _ask_all(client, check_client, slots)
 
     _record(getattr(request.app.state, "engine", None), outcomes)
-    checked = [f"indexer-{outcome.indexer_id}" for outcome in outcomes]
+    answered = {outcome.indexer_id for outcome in outcomes}
+    checked = [f"indexer-{indexer_id}" for indexer_id in wanted if indexer_id in answered]
+    unchecked = [f"indexer-{indexer_id}" for indexer_id in wanted if indexer_id not in answered]
+    if client is not None and asked is None:
+        unchecked.insert(0, "nzbget")
     if asked is not None and client is not None:
         checked.insert(0, "nzbget")
         if asked.answer == "ok":
@@ -160,7 +170,9 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
                     if (client[f"category_{kind}"] or DEFAULT_CATEGORIES[kind]) in copied
                 }
             health_check.keep(conn, key, json.dumps({"ok_at": _iso(now_utc()), "kinds": slow}))
-    return respond_ok({**_body(request), "checked": checked})
+    body_now, found = _read(request)
+    failed = [_problem_json(p) for p in _failed(found, wanted, asked)]
+    return respond_ok({**body_now, "checked": checked, "unchecked": unchecked, "failed": failed})
 
 
 @router.post("/downloading/put-away")
@@ -321,6 +333,11 @@ def use_client(
 
 def _body(request: Request) -> dict[str, Any]:
     """The whole answer."""
+    return _read(request)[0]
+
+
+def _read(request: Request) -> tuple[dict[str, Any], Found]:
+    """The whole answer, and what it was made from."""
     from mediaman.domain.engine import health_check, problems, test_run
     from mediaman.domain.mail import indexer_expiry
 
@@ -342,7 +359,7 @@ def _body(request: Request) -> dict[str, Any]:
     )
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     run = test_run.current()
-    return {
+    answer = {
         "mode": mode,
         "state": problems.state(found.facts, found.problems),
         "now": _iso(now),
@@ -363,6 +380,32 @@ def _body(request: Request) -> dict[str, Any]:
         "last_run": _last_run(conn),
         "suggest": None if run is not None else _suggestion(conn),
     }
+    return answer, found
+
+
+def _failed(found: Found, wanted: Sequence[int], asked: Asked | None) -> list[Problem]:
+    """The problem of each thing a check wanted to ask that does not work."""
+    from mediaman.domain.engine import problems
+
+    facts = found.facts
+    failed = []
+    if asked is not None:
+        client = problems.NzbgetFacts(
+            asked.answer,
+            worked=found.worked,
+            answered_at=found.answered_at,
+            paused=asked.paused,
+            post_paused=asked.post_paused,
+            history_days=asked.history_days,
+        )
+        failed += problems.judge(problems.Facts(facts.mode, facts.now, nzbget=client))
+    for indexer in facts.indexers:
+        if indexer.id not in wanted:
+            continue
+        # On its own, so that neither a switch nor a limit of the day hides how it answered.
+        alone = replace(indexer, in_use=True, used_up=None, days=None)
+        failed += problems.judge(problems.Facts(facts.mode, facts.now, indexers=(alone,)))
+    return failed
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -583,16 +626,23 @@ def _suggestion(conn: sqlite3.Connection) -> dict[str, str] | None:
 
 def _to_ask(
     conn: sqlite3.Connection, secret_key: str, only: int | None
-) -> list[tuple[IndexerSlot, list[int]]]:
-    """The indexers a check asks, each with its categories: *only* that one, else every one in
-    use with something of today's limit left. One whose key cannot be opened is not asked."""
+) -> tuple[list[int], list[tuple[IndexerSlot, list[int]]]]:
+    """The indexers a check is about, *only* that one or else every one in use with something of
+    today's limit left, and those of them it asks, each with its categories. One that asked to
+    be left alone for longer, or whose key cannot be opened, is not asked."""
     from mediaman.domain.engine import config_store
-    from mediaman.domain.engine.indexers.newznab import NewznabClient, NewznabConfig
+    from mediaman.domain.engine.indexers.newznab import (
+        NewznabClient,
+        NewznabConfig,
+        failure_code,
+    )
     from mediaman.domain.engine.indexers.search import IndexerSlot
     from mediaman.domain.engine.indexers.status import IndexerStatusService
     from mediaman.domain.engine.live.config import DbStatusStore
 
     kept = IndexerStatusService(DbStatusStore(lambda: conn))
+    now = now_utc()
+    wanted: list[int] = []
     out = []
     for row in config_store.list_indexers(conn, secret_key):
         if only is None:
@@ -607,6 +657,14 @@ def _to_ask(
             ):
                 continue
         elif row["id"] != only:
+            continue
+        wanted.append(row["id"])
+        status = kept.get(row["id"])
+        if (
+            status.disabled_until is not None
+            and status.disabled_until > now
+            and failure_code(status.last_failure_reason or "") == "limited"
+        ):
             continue
         try:
             opened = config_store.get_indexer(conn, secret_key, row["id"], with_secret=True)
@@ -623,7 +681,7 @@ def _to_ask(
         )
         slot = IndexerSlot(id=opened["id"], name=opened["name"], client=NewznabClient(config))
         out.append((slot, opened["categories"]))
-    return out
+    return wanted, out
 
 
 def _ask_indexer(slot: IndexerSlot, categories: list[int]) -> IndexerOutcome:
@@ -653,12 +711,11 @@ def _ask_all(
     check_client: Callable[[], list[CheckResult]] | None,
     slots: list[tuple[IndexerSlot, list[int]]],
 ) -> tuple[Asked | None, list[CheckResult], list[IndexerOutcome]]:
-    """Ask them all, a few at once, and give up on what has not answered in time."""
+    """Ask them all at once, as a search does, and give up on what has not answered in time."""
     from mediaman.domain.engine import health_check, read_cache
     from mediaman.domain.engine.daemon_pool import DaemonPool
-    from mediaman.domain.engine.indexers.search import UNSENT
 
-    pool = DaemonPool(_CHECK_AT_ONCE, "downloading-check")
+    pool = DaemonPool(len(slots) + 2, "downloading-check")
     try:
         answer: Future[Asked] | None = None
         results: Future[list[CheckResult]] | None = None
@@ -681,7 +738,9 @@ def _ask_all(
     return (
         answer.result() if answer is not None and answer in done else None,
         checked,
-        [outcome for outcome in outcomes if outcome.error != UNSENT],
+        # A skipped one says nothing of the indexer: not sent in time, cut off by the
+        # search's own deadline, or without a search it could run.
+        [outcome for outcome in outcomes if outcome.status != "skipped"],
     )
 
 

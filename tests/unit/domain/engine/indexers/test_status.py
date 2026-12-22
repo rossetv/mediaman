@@ -240,3 +240,29 @@ def test_a_new_outage_does_not_take_the_start_of_one_long_over(
     svc.record_failure(1, "timeout")
 
     assert svc.get(1).initial_failure == clock()
+
+
+def test_checks_pressed_while_an_indexer_rests_do_not_lengthen_the_rest(
+    svc: IndexerStatusService, clock: Clock
+) -> None:
+    svc.answered(1, "timeout")
+    rest = svc.get(1).disabled_until
+
+    for _ in range(4):
+        clock.advance(seconds=10)
+        svc.answered(1, "timeout")
+
+    assert svc.get(1).disabled_until == rest
+    assert svc.get(1).query_count == 5
+
+
+def test_a_rate_limit_met_while_it_rests_holds_it_as_long_as_the_site_asks(
+    svc: IndexerStatusService, clock: Clock
+) -> None:
+    svc.answered(1, "timeout")
+
+    svc.answered(1, "rate limited", 7200)
+
+    assert svc.get(1).disabled_until == clock() + timedelta(seconds=7200)
+    svc.answered(1, "rate limited", 60)
+    assert svc.get(1).disabled_until == clock() + timedelta(seconds=7200)

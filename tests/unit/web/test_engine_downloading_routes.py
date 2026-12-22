@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store, health_check, read_cache, state
 from mediaman.domain.engine.clients import checks, nzbget_setup
+from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.config import DbStatusStore
@@ -491,6 +492,52 @@ def test_a_check_leaves_out_an_indexer_that_is_used_up_or_switched_off(
     _indexer(conn, secret_key, "off.example", enabled=False)
     _check(api)
     assert [host for host in net.asked if "." in host] == ["one.example", "one.example"]
+
+
+def test_an_indexer_that_asked_to_be_left_alone_is_not_asked_and_says_until_when(
+    api, working, conn, net
+):
+    IndexerStatusService(DbStatusStore(lambda: conn)).record_rate_limited(working["indexer"], 7200)
+    body = _check(api, what="indexer", id=working["indexer"])
+    assert "one.example" not in net.asked
+    assert body["unchecked"] == [f"indexer-{working['indexer']}"]
+    [failed] = body["failed"]
+    assert failed["code"] == "indexer_limited" and failed["until"] > body["now"]
+
+
+@pytest.mark.parametrize(
+    "why", ["cut off by the search's deadline", "search not supported by this indexer"]
+)
+def test_an_ask_that_was_skipped_is_not_kept_as_the_indexers_failure(
+    api, working, conn, monkeypatch, why
+):
+    def skipped(slot, categories):
+        return IndexerOutcome(slot.id, slot.name, "skipped", error=why)
+
+    monkeypatch.setattr(engine_downloading, "_ask_indexer", skipped)
+    body = _check(api, what="indexer", id=working["indexer"])
+    assert body["unchecked"] == [f"indexer-{working['indexer']}"] and body["checked"] == []
+    kept = config_store.get_indexer_status(conn, working["indexer"])
+    assert (kept["failure_count"], kept["query_count"]) == (0, 0)
+
+
+def test_a_check_of_everything_gets_round_to_every_silent_indexer(
+    api, working, conn, secret_key, net, monkeypatch
+):
+    monkeypatch.setattr(engine_downloading, "_INDEXER_S", 0.5)
+    monkeypatch.setattr(engine_downloading, "_CHECK_S", 1.2)
+    for n in range(11):
+        _indexer(conn, secret_key, f"silent{n}.example")
+        net.hanging.add(f"silent{n}.example")
+    body = _check(api)
+    assert (len(body["checked"]), body["unchecked"]) == (13, [])
+
+
+def test_what_a_check_did_not_get_to_is_named(api, working, net, monkeypatch):
+    monkeypatch.setattr(engine_downloading, "_CHECK_S", 0.1)
+    net.hanging.add("one.example")
+    body = _check(api)
+    assert body["unchecked"] == [f"indexer-{working['indexer']}"]
 
 
 def test_one_indexer_that_hangs_does_not_hold_the_others(
