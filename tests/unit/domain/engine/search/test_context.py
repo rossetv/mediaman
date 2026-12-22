@@ -209,3 +209,17 @@ def test_an_unlisted_episode_nobody_has_or_wants_holds_no_season_pack_back(conn)
     there = {e.id for e in ctx.episodes}
     # The filed one and the wanted one stay; the unwanted one with no file does not.
     assert {ep[1, 1], ep[1, 2], ep[2, 2]} <= there and ep[1, 3] not in there
+
+
+def test_an_unlisted_episode_with_no_air_date_does_not_count_a_season_as_unaired(conn):
+    sid, ep = _show(conn, profile_id=_profile(conn))
+    conn.execute(
+        "UPDATE engine_episodes SET air_date_utc = NULL, gone_from_source_at = ? WHERE id = ?",
+        (ISO, ep[1, 3]),
+    )
+    conn.commit()
+
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+
+    assert ep[1, 3] in ctx.wanted and all(e.aired for e in ctx.episodes if e.season == 1)
+    assert ep[1, 3] not in aired_ids(conn, ctx.unit, NOW)

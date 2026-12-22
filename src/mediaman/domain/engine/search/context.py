@@ -216,7 +216,11 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
                 scene_season=row["scene_season"],
                 scene_number=row["scene_episode"],
                 scene_absolute=row["scene_absolute"],
-                aired=aired is not None and aired <= now + AIRS_SOON,
+                # One the source lacks and never dated holds no pack back: it may never
+                # be dated.
+                aired=row["gone_from_source_at"] is not None
+                if aired is None
+                else aired <= now + AIRS_SOON,
             )
         )
         if evicted_season:
