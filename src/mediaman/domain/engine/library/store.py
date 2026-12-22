@@ -318,6 +318,11 @@ def show_evicted(conn: sqlite3.Connection, series_id: int) -> bool:
     )
 
 
+#: In engine_meta, each season of which some episodes alone were wanted while it was off: the
+#: prefix, the series' id and the season's number. None listed later is wanted for that.
+ALONE = "episodes_alone:"
+
+
 def add_season(
     conn: sqlite3.Connection,
     series_id: int,
@@ -1200,11 +1205,19 @@ def refresh_episodes(
             "UPDATE engine_episodes SET review_reason = ? WHERE series_id = ? AND review_reason = ?",
             (_WAS_HELD, series_id, _HELD),
         )
-        # Of a show whose later seasons nobody wants, a season of which all that is not here is
-        # wanted still is as it grows.
-        unwanted = {r["season_number"] for r in rows if not (r["monitored"] or r["file_id"])}
+        # Of a show whose later seasons nobody wants, a season wanted to its last episode still is
+        # as it grows, but where only some episodes of it were asked for.
+        unwanted = {r["season_number"] for r in rows if not r["monitored"]}
         wanted_whole = {
-            s["season_number"] for s in get_seasons(conn, series_id) if s["monitored"]
+            s["season_number"]
+            for s in get_seasons(conn, series_id)
+            if s["monitored"]
+            and _one(
+                conn,
+                "SELECT 1 FROM engine_meta WHERE key = ?",
+                f"{ALONE}{series_id}:{s['season_number']}",
+            )
+            is None
         } & ({r["season_number"] for r in rows} - unwanted)
         for ep in new:
             season = ep["season_number"]

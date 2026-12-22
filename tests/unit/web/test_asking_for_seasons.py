@@ -11,12 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.media_actions import requests as media_requests
+from mediaman.domain.media_actions import swap
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.platform.crypto import generate_download_token
 from mediaman.shared.deleted_media import record_deleted_media
@@ -29,22 +30,26 @@ from tests.unit.web.test_downloads_presses import client, fake  # noqa: F401
 SHOW = TitleKey("tv", 601)
 AIRED = "2025-01-01T00:00:00+00:00"
 STAMP = "2026-03-01T12:00:00+00:00"
+LOW = "WEBDL-720p"
 
 
 @dataclass(frozen=True)
 class Season:
-    """How the season of three episodes stands. Another copy of each file is stopped."""
+    """How the season stands. Another copy of each file is stopped, but for a show from Sonarr."""
 
     files: tuple[int, ...] = ()
+    listed: int = 3
     #: The last episode is still to air.
     airing: bool = False
-    #: Episodes a person stopped, of a season that is on.
+    #: Episodes switched off one by one, of a season that is on.
     stopped: tuple[int, ...] = ()
     off: bool = False
+    #: This episode alone was then wanted, on the title page.
+    alone: int = 0
     #: The show is unwanted as a whole, its seasons as they were: brought over from Sonarr so.
     unmonitored: bool = False
     evicted: bool = False
-    #: Its number waits for a check.
+    #: This episode's number waits for a check.
     checked: int = 0
 
 
@@ -56,96 +61,129 @@ STANDS = {
     "here, one to air": AIRING,
     "here, the one to air stopped": replace(AIRING, stopped=(3,)),
     "here, one waits for a check": Season((1, 2), checked=3),
+    "here, off": replace(HERE, off=True),
+    "here, off, one listed": Season((1,), listed=1, off=True),
+    "here, each switched off": replace(HERE, stopped=(1, 2, 3)),
+    "here, from Sonarr unwanted": replace(HERE, unmonitored=True),
     "part here, the rest on its way": PART,
     "part here, one stopped": replace(PART, stopped=(2,)),
+    "part here, each switched off": replace(PART, stopped=(1, 2, 3)),
     "part here, off": replace(PART, off=True),
+    "part here, off, one wanted alone": replace(PART, off=True, alone=2),
     "part here, from Sonarr unwanted": replace(PART, unmonitored=True),
-    "here, off": replace(HERE, off=True),
-    "here, from Sonarr unwanted": replace(HERE, unmonitored=True),
+    "all but one here, off": Season((1, 2), off=True),
     "on its way": Season(),
     "off": Season(off=True),
+    "off, one listed": Season(listed=1, off=True),
     "off, none aired yet": Season(airing=True, off=True),
     "from Sonarr unwanted": Season(unmonitored=True),
     "evicted": Season(evicted=True),
 }
 
-# What is wanted of episodes 1 to 3 after; whether the stops of the files' copies stay; whether
-# an episode listed later is wanted, though nobody follows the show unless the ask does.
+# What is wanted after; the files another copy may take the place of; and whether an episode
+# listed later is wanted, though nobody follows the show unless the ask does.
+Result = tuple[tuple[int, ...], tuple[int, ...], bool]
 ALL, NONE = (1, 2, 3), ()
-Result = tuple[tuple[int, ...], bool, bool]
 
-# Of a season alone, by a viewer. The rows an ask leaves as they are say so by being the same for
-# everybody, in SAME.
-SAME: dict[str, Result] = {
-    "here": (ALL, True, True),
-    "here, one to air": (ALL, True, True),
-    "here, one waits for a check": (ALL, True, True),
-    "part here, the rest on its way": (ALL, True, True),
-    "here, off": (NONE, True, False),
-    "here, from Sonarr unwanted": (NONE, True, False),
-    "on its way": (ALL, True, True),
+# By a viewer: what is here is never replaced, whoever stopped or switched it off.
+VIEWER: dict[str, Result] = {
+    "here": (ALL, NONE, True),
+    "here, one to air": (ALL, NONE, True),
+    "here, the one to air stopped": (ALL, NONE, True),
+    "here, one waits for a check": (ALL, NONE, True),
+    "here, off": (NONE, NONE, False),
+    "here, off, one listed": (NONE, NONE, False),
+    "here, each switched off": (NONE, NONE, False),
+    "here, from Sonarr unwanted": (NONE, NONE, False),
+    "part here, the rest on its way": (ALL, NONE, True),
+    "part here, one stopped": (ALL, NONE, True),
+    "part here, each switched off": (ALL, NONE, True),
+    "part here, off": (ALL, NONE, True),
+    "part here, off, one wanted alone": (ALL, NONE, True),
+    "part here, from Sonarr unwanted": (ALL, NONE, True),
+    "all but one here, off": (ALL, NONE, True),
+    "on its way": (ALL, NONE, True),
+    "off": (ALL, NONE, True),
+    "off, one listed": ((1,), NONE, True),
+    "off, none aired yet": (ALL, NONE, True),
+    "from Sonarr unwanted": (ALL, NONE, True),
+    "evicted": (ALL, NONE, True),
 }
-VIEWER: dict[str, Result] = SAME | {
-    "here, the one to air stopped": (ALL, True, True),
-    "part here, one stopped": (ALL, True, True),
-    "part here, off": ((2, 3), True, True),
-    "part here, from Sonarr unwanted": ((2, 3), True, True),
-    "off": (ALL, True, True),
-    "off, none aired yet": (ALL, True, True),
-    "from Sonarr unwanted": (ALL, True, True),
-    "evicted": (ALL, True, True),
-}
-# An admin's ask for a season that is part here is for all of it: it lifts what was stopped.
+# An admin's ask for a season that is off is for all of it: it lifts what was stopped.
 ADMIN = VIEWER | {
-    "part here, off": (ALL, False, True),
-    "part here, from Sonarr unwanted": (ALL, False, True),
+    "part here, off": (ALL, (1,), True),
+    "part here, from Sonarr unwanted": (ALL, (1,), True),
+    "all but one here, off": (ALL, (1, 2), True),
 }
-# An admin's ask for the whole show lifts the stops wherever it changes or goes on with anything.
-ADMIN_WHOLE = ADMIN | {
-    "here, the one to air stopped": (ALL, False, True),
-    "part here, the rest on its way": (ALL, False, True),
-    "part here, one stopped": (ALL, False, True),
+
+
+def _all_of(stands: str) -> Result:
+    """All of the season, with the stops of its copies lifted."""
+    season = STANDS[stands]
+    return tuple(range(1, season.listed + 1)), season.files, True
+
+
+# Nothing of a show like this can be brought by asking for all of it.
+NOTHING_TO_BRING = {
+    "here",
+    "here, one to air",
+    "here, one waits for a check",
+    "here, off",
+    "here, off, one listed",
+    "here, each switched off",
+    "here, from Sonarr unwanted",
 }
-# The link of a season asks for all of it again, as an admin.
-ADMIN_LINK = ADMIN | {
-    "here, the one to air stopped": (ALL, False, True),
-    "part here, the rest on its way": (ALL, False, True),
-    "part here, one stopped": (ALL, False, True),
-}
-# The first episode with no file, alone, on the title page.
+# An admin's ask for the whole show, or by the link of a season, is for all of it.
+ADMIN_ALL = {s: VIEWER[s] if s in NOTHING_TO_BRING else _all_of(s) for s in STANDS}
+# A season that is on, with nothing of it wanted, counts as on its way: the show is followed then,
+# as it is where a season beside this one is missing, and what is on grows.
+VIEWER_WHOLE = VIEWER | {"here, each switched off": (NONE, NONE, True)}
+ADMIN_WHOLE = ADMIN_ALL | {"here, each switched off": _all_of("here, each switched off")}
+ADMIN_OF_TWO = {s: _all_of(s) for s in STANDS}
+# The first episode that is neither here nor wanted, alone, on the title page.
 EPISODE: dict[str, Result] = {
-    "here, the one to air stopped": (ALL, True, True),
-    "part here, one stopped": (ALL, True, True),
-    "part here, off": ((2,), True, False),
-    "part here, from Sonarr unwanted": ((2,), True, False),
-    "off": ((1,), True, False),
-    "off, none aired yet": ((1,), True, False),
-    "from Sonarr unwanted": ((1,), True, False),
+    "here, the one to air stopped": (ALL, NONE, True),
+    "part here, one stopped": (ALL, NONE, True),
+    "part here, each switched off": ((2,), NONE, False),
+    "part here, off": ((2,), NONE, False),
+    "part here, off, one wanted alone": ((2, 3), NONE, False),
+    "part here, from Sonarr unwanted": ((2,), NONE, False),
+    "all but one here, off": ((3,), NONE, False),
+    "off": ((1,), NONE, False),
+    "off, one listed": ((1,), NONE, False),
+    "off, none aired yet": ((1,), NONE, False),
+    "from Sonarr unwanted": ((1,), NONE, False),
+}
+# An admin's press for another copy of the first episode.
+COPY: dict[str, Result] = {
+    "here": (ALL, (1,), True),
+    "here, one to air": (ALL, (1,), True),
+    "here, off": ((1,), (1,), False),
+    "here, off, one listed": ((1,), (1,), False),
+    "here, each switched off": ((1,), (1,), False),
+    "here, from Sonarr unwanted": ((1,), (1,), False),
+    "part here, off": ((1,), (1,), False),
+    "part here, from Sonarr unwanted": ((1,), (1,), False),
 }
 TABLE = {
     ("sam", "season"): VIEWER,
-    ("sam", "whole"): VIEWER,
-    ("sam", "whole link"): VIEWER,
+    ("sam", "whole"): VIEWER_WHOLE,
+    ("sam", "whole of two"): VIEWER_WHOLE,
+    ("sam", "whole link"): VIEWER_WHOLE,
     ("sam", "season link"): VIEWER,
     ("alex", "season"): ADMIN,
     ("alex", "whole"): ADMIN_WHOLE,
+    ("alex", "whole of two"): ADMIN_OF_TWO,
     ("alex", "whole link"): ADMIN_WHOLE,
-    ("alex", "season link"): ADMIN_LINK,
+    ("alex", "season link"): ADMIN_ALL,
     ("alex", "episode"): EPISODE,
+    ("alex", "another copy"): COPY,
 }
 CELLS = [
     pytest.param(name, ask, stands, result, id=f"{name}: {ask}, {stands}")
     for (name, ask), results in TABLE.items()
     for stands, result in results.items()
 ]
-#: Nothing of a show like this can be brought by asking for all of it.
-NOTHING_TO_BRING = {
-    "here",
-    "here, one to air",
-    "here, one waits for a check",
-    "here, off",
-    "here, from Sonarr unwanted",
-}
 
 
 @pytest.fixture
@@ -169,17 +207,17 @@ def engine(fake, client, conn, tmp_path, monkeypatch) -> LiveEngine:  # noqa: F8
 
 def _air(season: Season, number: int) -> str:
     later = (now_utc() + timedelta(days=5)).isoformat()
-    return later if season.airing and number == 3 else AIRED
+    return later if season.airing and number == season.listed else AIRED
 
 
 def _add(conn, engine: LiveEngine, number: int, season: Season) -> None:
-    for n in ALL:
+    for n in range(1, season.listed + 1):
         episode = store.add_episode(
             conn, 1, number, n, monitored=int(n not in season.stopped),
             air_date_utc=_air(season, n), tmdb_episode_id=number * 100 + n,
         )  # fmt: skip
         if n in season.files:
-            store.add_episode_file(conn, episode, f"{number}x{n}.mkv", STAMP)
+            store.add_episode_file(conn, episode, f"{number}x{n}.mkv", STAMP, quality_name=LOW)
         if n == season.checked:
             conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (episode,))
     conn.execute("UPDATE engine_seasons SET monitored = 1 WHERE season_number = ?", (number,))
@@ -190,8 +228,11 @@ def _add(conn, engine: LiveEngine, number: int, season: Season) -> None:
         engine.set_wanted(SHOW, False, frozenset({number}))
     if season.evicted:
         engine.forget_files(SHOW, number)
-    conn.execute("UPDATE engine_episode_files SET upgrades_stopped = 1")
-    conn.commit()
+    if not season.unmonitored:
+        conn.execute("UPDATE engine_episode_files SET upgrades_stopped = 1")
+        conn.commit()
+    if season.alone:
+        engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(number, season.alone)}), True)
 
 
 def _ask(conn, engine, app_factory, secret_key, name: str, ask: str) -> int:
@@ -199,6 +240,9 @@ def _ask(conn, engine, app_factory, secret_key, name: str, ask: str) -> int:
     if ask == "episode":
         first = next(e.episode for e in engine.episodes(SHOW, 1) if not (e.has_file or e.wanted))
         engine.set_episodes_wanted(SHOW, frozenset({first}), True)
+        return 200
+    if ask == "another copy":
+        swap.lift_stop(engine, SHOW, EpisodeRef(1, 1))
         return 200
     if "link" not in ask:
         picks = SeasonPicks(search_seasons=[1] if ask == "season" else None)
@@ -227,6 +271,12 @@ def _wanted(engine: LiveEngine, season: int) -> tuple[int, ...]:
     return tuple(e.episode.number for e in engine.episodes(SHOW, season) if e.wanted)
 
 
+def _replaceable(conn) -> tuple[int, ...]:
+    """The episodes of season 1 with a file the engine would fetch another copy of by itself."""
+    rows = wanted.wanted_episodes(conn, lambda file, profile: True)
+    return tuple(r["episode_number"] for r in rows if r["file_id"] and r["season_number"] == 1)
+
+
 def _one_more_is_listed(conn) -> None:
     """The source lists an episode more of season 1."""
     listed = [
@@ -238,7 +288,7 @@ def _one_more_is_listed(conn) -> None:
         }
         for e in store.list_episodes(conn, 1)
     ]
-    more = {"tmdb_episode_id": 104, "season_number": 1, "episode_number": 4, "air_date_utc": AIRED}
+    more = {"tmdb_episode_id": 199, "season_number": 1, "episode_number": 9, "air_date_utc": AIRED}
     store.refresh_episodes(conn, 1, [*listed, more], STAMP)
 
 
@@ -249,27 +299,23 @@ def test_an_ask_brings_what_it_is_for_and_nothing_else(
     season = STANDS[stands]
     _add(conn, engine, 1, season)
     whole = "whole" in ask
-    if not whole:  # one nobody asked for
-        _add(conn, engine, 2, Season((1,), off=not season.unmonitored))
-    before = _wanted(engine, 1)
+    if ask == "whole of two":
+        _add(conn, engine, 2, Season(off=not season.unmonitored, unmonitored=season.unmonitored))
+    elif not whole:  # one nobody asks for
+        _add(conn, engine, 2, replace(PART, off=not season.unmonitored))
 
     status = _ask(conn, engine, app_factory, secret_key, name, ask)
 
-    wanted, stops_stay, later = result
-    assert _wanted(engine, 1) == wanted
-    files = "SELECT upgrades_stopped FROM engine_episode_files WHERE relative_path LIKE '1x%'"
-    assert {r[0] for r in conn.execute(files)} <= {int(stops_stay)}
-    if whole:
-        (follows,) = conn.execute("SELECT monitor_new FROM engine_series").fetchone()
-        assert (status, follows) == (
-            (409, "none") if stands in NOTHING_TO_BRING else (200, "all")
-        ) or (stands in ON_ITS_WAY and follows == "all")
-        if status == 409 and follows == "none":
-            assert wanted == before
+    brought, may_be_replaced, later = result
+    assert _wanted(engine, 1) == brought
+    assert _replaceable(conn) == may_be_replaced
+    if not whole:
+        assert _wanted(engine, 2) == NONE
     else:
-        assert _wanted(engine, 2) == ()
+        (follows,) = conn.execute("SELECT monitor_new FROM engine_series").fetchone()
+        nothing = ask != "whole of two" and stands in NOTHING_TO_BRING - {"here, each switched off"}
+        assert follows == ("none" if nothing else "all")
+        assert status == 409 or not nothing
+        assert ask != "whole of two" or _wanted(engine, 2) == ALL
     _one_more_is_listed(conn)
-    assert (4 in _wanted(engine, 1)) is later
-
-
-ON_ITS_WAY = {"part here, the rest on its way", "on its way"}
+    assert (9 in _wanted(engine, 1)) is later

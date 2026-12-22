@@ -223,12 +223,12 @@ def add_to_engine_show(
 
 
 def want_missing(engine: Engine, key: TitleKey, seasons: frozenset[int]) -> None:
-    """Want, for a viewer, what is missing of *seasons*, some of which is here: that stays as
-    it is, switched off or its other copies stopped by an admin."""
+    """Want, for a viewer, what is missing of *seasons*, some of which is here: that is not
+    replaced where an admin switched it off or stopped another copy."""
     missing = frozenset(
         e.episode for number in seasons for e in engine.episodes(key, number) if not e.has_file
     )
-    engine.set_episodes_wanted(key, missing, True, copies=False)
+    engine.set_episodes_wanted(key, missing, True, copies=False, for_season=True)
 
 
 def _stopped_episodes(engine: Engine, key: TitleKey, season: SeasonState) -> frozenset[EpisodeRef]:
@@ -294,7 +294,7 @@ def _want_season(
         if season.evicted:
             engine.set_wanted(key, True, seasons)
         elif stopped:
-            engine.set_episodes_wanted(key, stopped, True, copies=is_admin)
+            engine.set_episodes_wanted(key, stopped, True, copies=is_admin, for_season=True)
         elif season.with_file and not is_admin:
             want_missing(engine, key, seasons)
         else:
