@@ -559,7 +559,7 @@
       out += F.row('Episodes to get', fetched, '<select class="inp" aria-label="Episodes to get" data-get>' +
         '<option value="all">Every one</option><option value="future">Only new ones</option><option value="none">None</option></select>');
     } else {
-      out += F.row('Get films when they are added', fetched, F.tog('get', entry.monitor_new !== 'none', 'Get films when they are added'));
+      out += F.row('Get films when they are added', fetched, F.tog('get', follows(entry, false) !== 'none', 'Get films when they are added'));
     }
     if (out !== v.where) {
       v.where = out;
@@ -586,9 +586,9 @@
     }
     if (shows) {
       F.setSeg(rest.querySelector('[data-seg="kind"]'), entry.kind);
-      rest.querySelector('[data-get]').value = entry.monitor_new || 'all';
+      rest.querySelector('[data-get]').value = follows(entry, true);
     } else {
-      F.setTog(rest.querySelector('[data-tog="get"]'), entry.monitor_new !== 'none');
+      F.setTog(rest.querySelector('[data-tog="get"]'), follows(entry, false) !== 'none');
     }
     var has = was && F.data.stock.some(function (row) { return String(row.library) === id && row.files; });
     v.body.querySelector('[data-stay]').textContent = !has ? ''
@@ -858,7 +858,13 @@
     }
   });
 
+  /* What a library's titles are fetched: its own choice, else what saving it will set. */
+  function follows(entry, shows) {
+    return entry.monitor_new || (F.data.follow_new ? (shows ? 'future' : 'none') : 'all');
+  }
+
   F.rules = {
+    follows: follows,
     users: users,
     named: named,
     label: label,

@@ -42,3 +42,7 @@ def test_a_part_that_is_connected_tells_the_page_and_its_row_shuts():
 
 def test_a_button_held_off_at_work_gets_the_keyboard_back_unless_the_person_moved_on():
     assert _out()["focus"] == {"lost": True, "movedOn": False}
+
+
+def test_with_its_first_button_off_a_stage_hands_the_keyboard_to_the_rows_heading():
+    assert _out()["offButton"] is True

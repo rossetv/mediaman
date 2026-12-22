@@ -8,7 +8,7 @@ const { load } = require('./setup_dom');
 const { state: STATE } = JSON.parse(fs.readFileSync(path.join(__dirname, 'setup_fixtures.json'), 'utf8'));
 const nzbget = (problems) => ({ nzbget: { id: 1 }, indexers: [{ id: 1, name: 'Example Indexer' }], problems });
 const down = (code, about) => ({ code, level: 'stop', about, text: code });
-const made = (more) => ({ ...STATE.ready_for_a_title, delete: { state: 'ok', line: null }, email: null, address: null, hidden: [], ...more });
+const made = (more) => ({ ...STATE.ready_for_a_title, finished: true, delete: { state: 'ok', line: null }, email: null, address: null, hidden: [], ...more });
 
 function words() {
   const { MM } = load(['setup/state.js', 'setup/ui.js', 'setup/overview.js']);
@@ -32,7 +32,16 @@ async function open(over = {}, d = nzbget([])) {
   const page = load([
     'setup/state.js', 'setup/ui.js',
     (win) => {
-      win.UIFeedback = { toast: (said, o) => toasts.push({ said, ...o }), error: () => {} };
+      win.UIFeedback = {
+        toast: (said, o) => {
+          const node = win.document.createElement('div');
+          node.innerHTML = o && o.action ? '<button class="ui-toast__action">Undo</button>' : '';
+          win.document.body.appendChild(node);
+          toasts.push({ said, node, ...o });
+          return node;
+        },
+        error: () => {},
+      };
       for (const name of ['plex', 'tmdb', 'library', 'nzbget', 'indexer']) {
         win.MM.setup.part(name, { start: () => 'ask', stages: { ask: (body) => { bodies[name] = body; return { html: '' }; } } });
       }
@@ -87,11 +96,17 @@ async function putOff() {
   const t = await open({ delete: { state: 'some', line: 'MEDIAMAN_DELETE_ROOTS: /media/films' } });
   await t.press(t.row('delete'));
   const line = t.q('#fs-row-delete code').textContent;
-  await t.press(t.q('#fs-row-delete [data-hide]'));
+  const hide = t.q('#fs-row-delete [data-hide]');
+  hide.focus();
+  await t.press(hide);
   const gone = t.card('more');
+  const onUndo = t.doc.activeElement === t.toasts[0].node.querySelector('button');
+  /* As the toast does: it goes, then does what it was asked. */
+  t.toasts[0].node.remove();
+  t.doc.body.focus();
   await t.toasts[0].action.onClick();
   await t.settle();
-  return { line, gone, back: t.card('more'), sent: t.puts() };
+  return { line, gone, back: t.card('more'), sent: t.puts(), onUndo, onRow: t.doc.activeElement === t.row('delete') };
 }
 
 async function webAddress() {
@@ -106,6 +121,11 @@ async function webAddress() {
   return { refused, sent: t.puts(), more: t.card('more'), open: t.openRows() };
 }
 
+async function unfinished() {
+  const t = await open({ finished: false });
+  return { answer: t.q('.ov-answer').hidden, dot: t.q('.conn-dot').className };
+}
+
 async function addressed() {
   const t = await open();
   await t.emit('settings/overview/email');
@@ -115,7 +135,7 @@ async function addressed() {
   return { first, link, then: t.openRows() };
 }
 
-const scenarios = { words: async () => words(), cards, putOff, webAddress, addressed };
+const scenarios = { words: async () => words(), cards, putOff, webAddress, unfinished, addressed };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

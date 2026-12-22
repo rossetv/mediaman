@@ -51,11 +51,9 @@ _KINDS = ("movie", "tv", "anime")
 _KIND_OF_PLEX_TYPE = {"movie": "movie", "show": "tv"}
 #: What a library first set up here follows by itself: new episodes of shows and no films, so
 #: that reading it in fetches nothing it already holds and nothing old.
-_FOLLOWED = {"movie": "none", "tv": "future", "anime": "future"}
 _SYNCED_KEY = "setup_synced_plex_libraries"
 _LOCATIONS_KEY = "setup_plex_locations"
 #: The libraries the last reading into the engine held.
-_READ_KEY = "setup_read_libraries"
 _TITLE_TABLES = ("engine_series", "engine_movies")
 
 
@@ -113,7 +111,7 @@ def _remember_locations(conn: sqlite3.Connection, sections: list[Any]) -> None:
 def unread_libraries(conn: sqlite3.Connection) -> set[str]:
     """The ticked libraries with a folder that the last reading did not hold; none where
     nothing has been read."""
-    read = get_setting(conn, _READ_KEY, default=None)
+    read = get_setting(conn, config_store.READ_LIBRARIES_KEY, default=None)
     if not isinstance(read, list):
         return set()
     foldered = {
@@ -122,23 +120,6 @@ def unread_libraries(conn: sqlite3.Connection) -> set[str]:
         if lib["root_folder_id"] is not None
     }
     return (foldered & set(chosen_libraries(conn))) - {str(v) for v in read}
-
-
-def _follow_new_only(conn: sqlite3.Connection) -> None:
-    """A library turned on since the last reading is followed as one set up now: reading it in
-    sets off no fetching of old episodes or better copies."""
-    unread = unread_libraries(conn)
-    for lib in config_store.list_library_settings(conn):
-        if lib["plex_library_id"] in unread and lib["monitor_new"] == "all":
-            config_store.set_library_settings(
-                conn,
-                lib["plex_library_id"],
-                kind=lib["kind"],
-                profile_id=lib["profile_id"],
-                root_folder_id=lib["root_folder_id"],
-                series_type_default=lib["series_type_default"],
-                monitor_new=_FOLLOWED[lib["kind"]],
-            )
 
 
 def _posix(folders: list[str]) -> list[str]:
@@ -338,7 +319,7 @@ def _set_up(conn: sqlite3.Connection, checked: list[tuple[str, str, str]]) -> No
                 if kind == "anime"
                 else "standard"
             ),
-            monitor_new=current.get("monitor_new", _FOLLOWED[kind]),
+            monitor_new=current.get("monitor_new", config_store.FOLLOWS_NEW[kind]),
         )
 
 
@@ -667,7 +648,6 @@ def run(
     sections = plex.get_libraries()
     _remember_locations(conn, sections)
     ensure_scanned(conn, plex, progress)
-    _follow_new_only(conn)
     libraries = config_store.list_library_settings(conn)
     total = len(libraries)
     rootless = sum(1 for lib in libraries if lib["root_folder_id"] is None)
@@ -682,6 +662,6 @@ def run(
     )
     read = [lib["plex_library_id"] for lib in libraries if lib["root_folder_id"] is not None]
     with write_transaction(conn):
-        store_setting(conn, _READ_KEY, json.dumps(read))
+        store_setting(conn, config_store.READ_LIBRARIES_KEY, json.dumps(read))
     progress("adopt", total, total)
     return _summary(conn, adopted)

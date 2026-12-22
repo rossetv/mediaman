@@ -5,7 +5,6 @@
  *
  * Requires: setup/ui.js, downloads/say.js.
  *
- *   MM.setup.lookFirst(ctx)   sets a waiting first title off at once, after a part is connected
  *   ctx.first                 {phase, title} of the title being watched, for the page's heading
  */
 (function () {
@@ -14,7 +13,7 @@
   var setup = MM.setup, ui = setup.ui, esc = ui.esc;
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
   var HEAD = 'What would you like to watch first?';
-  var NEEDED = { client: 'NZBGet', indexer: 'an indexer' };
+  var NEEDED = { nzbget: 'NZBGet', indexer: 'an indexer' };
   var POINTS = [['search', 'Found'], ['download', 'Downloaded'], ['file', 'Filed'], ['ready', 'In Plex']];
   var AT = { waits: -1, search: 0, none: 0, download: 1, stuck: 1, file: 2, ready: 4 };
   var BAR = { waits: 0, search: 0.04, none: 0.04, stuck: 0.2, file: 0.5, ready: 1 };
@@ -22,20 +21,19 @@
   var NOTHING = ['none_found', 'none_taken', 'none_better', 'no_space', 'daily_limit', 'unavailable', 'failed'];
   var MOVING_MS = 5000, IDLE_MS = 30000, TYPING_MS = 300, STALLED_MS = 180000, SHOWN = 6;
 
-  function missing(state) {
-    return ((state.progress && state.progress.missing) || []).filter(function (m) { return NEEDED[m]; });
+  /* The parts downloading still needs: never entered, or saved and not working. */
+  function missing(ctx) {
+    return setup.partsOf(ctx.state, ctx.downloading, ctx.job).missing.filter(function (m) { return NEEDED[m]; });
+  }
+
+  /* Whether what the title needs was never entered at all. */
+  function unentered(state) {
+    return ((state.progress && state.progress.missing) || []).some(function (m) { return m === 'client' || m === 'indexer'; });
   }
 
   function press(key, what, body) {
     return MM.api.post('/api/downloads/' + encodeURIComponent(key) + '/' + what, body || {});
   }
-
-  setup.lookFirst = function (ctx) {
-    var first = ctx.state.first;
-    /* With something still missing the server goes on holding it. A look that is refused changes
-       nothing: the search runs by itself within a few minutes. */
-    if (first) press(first.key, 'look').catch(function () {});
-  };
 
   function choosing(ctx) {
     var s = ctx.state;
@@ -90,7 +88,9 @@
           var going = job && (job.state === 'running' || job.state === 'applying');
           /* The read that follows saving the libraries is lost with a restart, and nothing else
              would read them: it is asked for again. */
-          if (!asked && ctx.job && !going && !ctx.job.elsewhere && !ctx.state.library.read && ctx.state.plex.state === 'ok') {
+          /* A move that waits to be applied, or still holds its keys, reads them itself. */
+          var waits = job && (job.state === 'ready' || job.held);
+          if (!asked && ctx.job && !going && !waits && !ctx.job.elsewhere && !ctx.state.library.read && ctx.state.plex.state === 'ok') {
             asked = true;
             scan().then(function () { return ctx.reload(); }, function (err) {
               if (!live() || !err || err.error !== 'reauth_required') return;
@@ -247,10 +247,13 @@
   /* ── Watching it come ── */
 
   /* Where the title is, and what to say of it. */
-  function look(state, item, outage, note) {
+  function look(ctx, item, outage, note) {
     var D = MM.downloads;
-    var waiting = missing(state);
-    if (waiting.length) {
+    var waiting = missing(ctx);
+    /* One under way is told as Downloads tells it; and where Downloads says why nothing moves,
+       those words stand, unless something was never entered. */
+    var under = !!item && (item.group === 'needs' || ['downloading', 'almost_ready', 'ready'].indexOf(item.state) > -1);
+    if (waiting.length && !under && (!outage || unentered(ctx.state))) {
       return { at: 'waits', say: 'Starts once you’ve connected ' + waiting.map(function (m) { return NEEDED[m]; }).join(' and ') + '.' };
     }
     var told = outage && D.outage(outage, true);
@@ -289,7 +292,7 @@
     var item = null, outage, note = '', shownActs = '', stalled = 0, turn = 0, waits = null;
 
     function moving() {
-      if (!item) return !missing(ctx.state).length;
+      if (!item) return !missing(ctx).length;
       return ['downloading', 'almost_ready', 'waiting_for_space'].indexOf(item.state) > -1 || !!item.looking;
     }
 
@@ -325,7 +328,7 @@
     }
 
     function paint() {
-      var now = look(ctx.state, item, outage, note);
+      var now = look(ctx, item, outage, note);
       var percent = (item && item.percent) || 0;
       var i = AT[now.at];
       ui.text(sub, mine.kind === 'movie' ? 'Film' + (mine.year ? ', ' + mine.year : '')
@@ -413,7 +416,7 @@
     /* A part connected or lost elsewhere on the page changes what is waited for. */
     body.watch(function (now) {
       if (now.state.mode !== 'on') { body.go('none'); return; }
-      var held = missing(now.state).join();
+      var held = missing(now).join();
       var changed = held !== waits;
       waits = held;
       paint();

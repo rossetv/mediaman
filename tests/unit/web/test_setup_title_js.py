@@ -49,7 +49,7 @@ def test_a_show_picked_before_downloads_are_connected_waits_and_then_goes():
         ]
     ]
     assert out["stage"] == "track"
-    assert out["early"]["say"] == "Starts once you’ve connected an indexer and NZBGet."
+    assert out["early"]["say"] == "Starts once you’ve connected NZBGet and an indexer."
     assert out["early"]["points"] == ["", "", "", ""]
     assert out["after"]["say"] == "38% · 9 min left"
     assert out["after"]["points"] == ["ok", "now", "", ""]
@@ -109,4 +109,8 @@ def test_a_search_that_is_not_answered_takes_the_last_searchs_words_away():
 
 
 def test_a_library_never_read_is_read_again_so_that_the_first_title_can_be_chosen():
-    assert _out()["scanLost"] == {"started": 1, "button": "Read my library"}
+    assert _out()["scanLost"] == {"moving": [0, 0], "started": 1, "button": "Read my library"}
+
+
+def test_a_waiting_title_names_what_is_saved_and_does_not_work_too():
+    assert _out()["refusedLogin"] == "Starts once you’ve connected NZBGet and an indexer."

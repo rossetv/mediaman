@@ -19,7 +19,7 @@ async function open(state, answers = {}) {
     state: { admin: true, mode: 'on', plex: { state: 'none' }, tmdb: true, kinds: ['movie', 'tv'], first: null, library: { read: true }, progress: { missing: [] }, ...state },
     downloads: listed([]),
   };
-  const page = load(['setup/ui.js', 'setup/title.js'], {
+  const page = load(['setup/state.js', 'setup/ui.js', 'setup/title.js'], {
     'GET /api/setup/state': () => ({ ...world.state }),
     'GET /api/engine/downloading': null,
     'GET /api/setup/import': { job: null },
@@ -109,6 +109,15 @@ async function pickedEarly() {
   return { ...out, after: t.shows() };
 }
 
+// The login is saved and refused: NZBGet is as much to be connected as the indexer never entered.
+async function refusedLogin() {
+  const t = await open({ first: FIRST, progress: { missing: ['indexer'] } }, {
+    'GET /api/engine/downloading': { nzbget: { id: 1 }, indexers: [], problems: [{ code: 'nzbget_login', level: 'stop', about: 'nzbget' }] },
+  });
+  await t.reload();
+  return t.shows().say;
+}
+
 async function watched() {
   const t = await open({ first: FIRST });
   const at = async (downloads) => {
@@ -167,7 +176,14 @@ async function scanLost() {
   // A read that needs the password again is asked for by a button instead.
   const refused = await open({ library: { read: false }, plex: { state: 'ok' } }, { 'POST /api/setup/import/plex/scan': { fail: { error: 'reauth_required', status: 403 } } });
   await refused.reload();
-  return { started, button: refused.q('[data-scan]') && refused.q('[data-scan]').textContent };
+  // A move that waits to be applied, or still holds its keys, is not to be taken over.
+  const moving = [];
+  for (const job of [{ kind: 'arr', state: 'ready' }, { kind: 'arr', state: 'failed', held: true }]) {
+    const w = await open({ library: { read: false }, plex: { state: 'ok' } }, { 'GET /api/setup/import': { job }, 'POST /api/setup/import/plex/scan': { id: 'j1' } });
+    await w.reload();
+    moving.push(w.calls.filter((c) => c[1] === '/api/setup/import/plex/scan').length);
+  }
+  return { moving, started, button: refused.q('[data-scan]') && refused.q('[data-scan]').textContent };
 }
 
 async function notYet() {
@@ -184,7 +200,7 @@ async function notYet() {
 
 (async () => {
   const out = {};
-  for (const run of [suggestions, searched, searchUnanswered, scanLost, pickedEarly, watched, failed, nothingArrives, notYet]) {
+  for (const run of [suggestions, searched, searchUnanswered, scanLost, refusedLogin, pickedEarly, watched, failed, nothingArrives, notYet]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

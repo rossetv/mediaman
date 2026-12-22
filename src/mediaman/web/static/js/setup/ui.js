@@ -183,6 +183,8 @@
     return function () { delete drafts[key]; };
   }
 
+  function unrefuse(form) { Array.prototype.forEach.call(form.querySelectorAll('.fs-fld'), clear); }
+
   document.addEventListener('input', function (e) {
     var box = e.target.closest && e.target.closest('.fs-fld');
     if (box) clear(box);
@@ -286,6 +288,14 @@
     return state === 'running' || state === 'applying';
   }
 
+  /* Sets a waiting first title off at once, after a part is connected. */
+  setup.lookFirst = function (ctx) {
+    var first = ctx.state.first;
+    /* With something still missing the server goes on holding it. A look that is refused changes
+       nothing: the search runs by itself within a few minutes. */
+    if (first) MM.api.post('/api/downloads/' + encodeURIComponent(first.key) + '/look', {}).catch(function () {});
+  };
+
   setup.context = function (place) {
     var watchers = [], asked = 0, timer = 0;
     var ctx = {
@@ -388,6 +398,8 @@
       (view.acts ? '<div class="fs-acts">' + view.acts + '</div>' : '');
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      /* What the last send refused may be true no longer. */
+      unrefuse(form);
       if (view.submit) view.submit(form, form.querySelector('[type="submit"]'));
     });
     var held = this.box.contains(document.activeElement);
@@ -441,8 +453,12 @@
     form = form || this.box.lastElementChild;
     if (!form) return;
     var fields = fine() ? Array.prototype.slice.call(form.querySelectorAll('.inp')) : [];
-    var to = fields.filter(function (i) { return !i.value; })[0] || fields[0] || form.querySelector('[data-first]') ||
-      form.querySelector('.btn--primary') || form.querySelector('button:not([data-all])') || form.querySelector('a');
+    var first = [fields.filter(function (i) { return !i.value; })[0], fields[0], form.querySelector('[data-first]'),
+      form.querySelector('.btn--primary')].concat(Array.prototype.slice.call(form.querySelectorAll('button:not([data-all])')),
+      form.querySelector('a'));
+    /* A button that is off takes no focus; with nothing to take it, the row's own words do. */
+    var row = this.box.closest('.fs-item');
+    var to = first.filter(function (x) { return x && !x.disabled; })[0] || (row && row.querySelector('.fs-item__hd'));
     if (to) to.focus({ preventScroll: true });
   };
 

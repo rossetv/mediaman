@@ -59,6 +59,17 @@ const { load } = require('./setup_dom');
   row.shut();
   out.shut = { open: row.isOpen(), expanded: row.hd.getAttribute('aria-expanded') };
 
+  // With its one button off, what is drawn takes nothing: the row's own words do.
+  MM.setup.part('library', {
+    start: () => 'off',
+    stages: { off: () => ({ acts: '<button type="submit" class="btn btn--primary" disabled>Bring it over</button>' }) },
+  });
+  const held = new MM.setup.Row({ name: 'library', onPress() {} });
+  doc.body.appendChild(held.el);
+  held.open(ctx, {});
+  held.body.focus();
+  out.offButton = doc.activeElement === held.hd;
+
   // Held off, a button loses the keyboard, and the question asked meanwhile cannot give it back.
   const back = (moveTo) => {
     const button = doc.createElement('button');

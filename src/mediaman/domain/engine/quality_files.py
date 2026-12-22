@@ -326,6 +326,12 @@ def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _plex_was_read(conn: sqlite3.Connection) -> bool:
+    """Whether setup has read Plex into the library, after which a library newly set up
+    follows only what is new."""
+    return get_setting(conn, config_store.READ_LIBRARIES_KEY, default=None) is not None
+
+
 def read(conn: sqlite3.Connection) -> dict[str, Any]:
     """Everything the page shows that is kept on this machine."""
     settings = config_store.list_library_settings(conn)
@@ -354,6 +360,8 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
         if s["root_folder_id"] is not None:
             first.setdefault(s["kind"], s["plex_library_id"])
     return {
+        # What a library nobody chose for will follow once saved.
+        "follow_new": _plex_was_read(conn),
         "qualities": {kind: qualities(kind) for kind in ("tv", "movie")},
         "profiles": _profiles(conn, settings),
         "libraries": [
@@ -589,7 +597,9 @@ class _Save:
             series_type_default=entry.get("series_type_default")
             or (current["series_type_default"] if same_kind else None)
             or ("anime" if kind == "anime" else "standard"),
-            monitor_new=entry.get("monitor_new") or current.get("monitor_new", "all"),
+            monitor_new=entry.get("monitor_new")
+            or current.get("monitor_new")
+            or (config_store.FOLLOWS_NEW[kind] if _plex_was_read(self.conn) else "all"),
         )
 
     def delete_left_rules(self) -> None:

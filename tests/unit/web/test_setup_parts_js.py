@@ -274,7 +274,7 @@ def test_a_move_names_the_titles_that_came_without_some_files():
 
 
 def test_the_focus_of_a_result_goes_to_its_way_on_not_into_a_folded_list():
-    assert _out()["focusOfALongResult"] == {"on": "Bring over from Sonarr too"}
+    assert _out()["focusOfALongResult"] == {"on": "Continue"}
 
 
 def test_what_was_typed_for_plex_tmdb_or_the_apps_is_still_there_after_another_row():
@@ -315,3 +315,26 @@ def test_a_library_switched_on_since_the_last_reading_is_offered_to_be_read():
         assert "hasn’t been read" in seen["words"]
         assert "only new episodes" in seen["words"]
         assert (seen["button"], seen["sent"]) == ("Read it from Plex", 1)
+
+
+def test_a_move_that_brought_everything_goes_on_to_the_next_part_by_itself():
+    seen = _out()["moveEnded"]["clean"]
+    assert seen["done"] and seen["done"][0][0] == "library"
+    assert "Sonarr" in seen["done"][0][1]
+
+
+def test_a_move_that_left_titles_behind_is_read_first_and_has_the_way_on_in_hand():
+    seen = _out()["moveEnded"]["leftBehind"]
+    assert (seen["done"], seen["stage"], seen["focused"]) == ([], "moved", "Continue")
+    assert seen["then"] == [["library", None]]
+
+
+def test_a_move_of_one_app_stays_to_offer_the_other():
+    seen = _out()["moveEnded"]["oneApp"]
+    assert (seen["done"], seen["stage"]) == ([], "moved")
+
+
+def test_a_second_try_takes_the_first_ones_refusal_off_its_field():
+    seen = _out()["secondTry"]
+    assert (seen["first"], seen["then"]) == ([True, False], [False, True])
+    assert seen["address"] == ""

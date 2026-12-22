@@ -71,3 +71,12 @@ def test_a_library_that_can_no_longer_be_read_has_no_row_and_one_still_to_read_w
     assert all("library" not in seen["closed"][card] for card in ("left", "on", "more"))
     assert "library" in seen["unread"]["more"]
     assert seen["unread"]["line"] == "A library is still to be read"
+
+
+def test_the_keyboard_goes_to_undo_and_from_there_to_the_row_that_came_back():
+    seen = _out()["putOff"]
+    assert (seen["onUndo"], seen["onRow"]) == (True, True)
+
+
+def test_before_setup_is_finished_no_line_over_the_rows_says_it_is_ready():
+    assert _out()["unfinished"] == {"answer": True, "dot": "conn-dot off"}

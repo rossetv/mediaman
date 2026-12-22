@@ -388,7 +388,7 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     try:
         from mediaman.web.routes import setup_import
 
-        setup_import.read_if_owed(app, "mediaman", "")
+        setup_import.read_at_start(app)
     # rationale: startup must not fail for it; the Overview still offers the reading.
     except Exception:
         logger.exception("the owed reading of Plex did not start")

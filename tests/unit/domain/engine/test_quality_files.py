@@ -297,3 +297,30 @@ def test_the_files_of_another_show_are_counted_and_those_a_person_decides_on(con
     doubts = quality_files.read(conn)["doubts"]
 
     assert (doubts["other_files"], doubts["files_to_check"]) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    ("read", "sent", "follows"),
+    [
+        (False, None, "all"),
+        (True, None, "future"),
+        (True, "all", "all"),
+    ],
+)
+def test_a_new_library_nobody_chose_for_follows_only_new_episodes_once_plex_was_read(
+    conn, tmp_path, read, sent, follows
+):
+    if read:
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('setup_read_libraries', '[]', 0, ?)",
+            (NOW,),
+        )
+    entry = {"plex_library_id": "1", "kind": "tv", "new_folder": str(tmp_path)}
+    if sent:
+        entry["monitor_new"] = sent
+
+    quality_files.save(conn, [], [entry], names={}, now=NOW)
+
+    assert config_store.get_library_settings(conn, "1")["monitor_new"] == follows
+    assert quality_files.read(conn)["follow_new"] is read

@@ -137,3 +137,7 @@ def test_a_news_server_fault_stands_at_its_own_check_and_a_folder_fault_asks_for
     for code in ("nzbget_news_server", "nzbget_no_news"):
         assert out[code] == ["ok", "bad", "ok", "ok"], code
     assert out["folder"] == ["Check its libraries"]
+
+
+def test_a_folder_put_right_in_nzbget_can_be_checked_without_typing_one():
+    assert _out()["otherNames"]["acts"] == ["Save and check", "Check again"]

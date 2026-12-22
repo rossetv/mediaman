@@ -137,6 +137,20 @@ const scenarios = {
     return { refused, saved: t.sent('PUT', '/api/settings'), tokenLeft: field.value, stage: t.stage() };
   },
 
+  async secondTry() {
+    const t = await open('plex', {
+      state: 'nothing_connected',
+      open: { stage: 'hand' },
+      answers: { 'POST /api/settings/test/plex': inTurn(refusal('connection_refused', 'No.'), refusal('auth_failed', 'No.')) },
+    });
+    await t.type('addr', '192.168.1.20:3240');
+    await t.type('tok', 'not-the-token');
+    await t.submit();
+    const first = [t.invalid('addr'), t.invalid('tok')];
+    await t.submit();
+    return { first, then: [t.invalid('addr'), t.invalid('tok')], address: t.help('addr') };
+  },
+
   async lostFolder() {
     const t = await open('plex', {
       state: 'plex_no_folders',
@@ -512,6 +526,28 @@ const scenarios = {
       job: { job: { id: 'j1', kind: 'plex', state: 'done', phase: '', done: 1, total: 1, summary: { owed, owed_total: 1, skipped: [], skipped_total: 0 }, error: null }, elsewhere: null },
     });
     return { later: later.words(), now: now.words() };
+  },
+
+  async moveEnded() {
+    const out = {};
+    const summary = (more) => ({ series: 86, movies: 1240, wanted: 0, profiles: [], roots: [], notes: [], notes_total: 0, skipped: [], skipped_total: 0, partial: [], partial_total: 0, ...more });
+    for (const [name, more, apps] of [['clean', {}], ['leftBehind', { skipped: [{ title: 'Shed Stories', reason: 'it has no folder' }], skipped_total: 1 }], ['oneApp', {}, ['radarr']]]) {
+      const job = { job: { id: 'j1', kind: 'arr', state: 'applying', phase: '', done: 0, total: 0, summary: null, error: null }, elsewhere: null };
+      const library = { ...fixtures.state.library_moved.library, more: [], unfound: 0, unread: 0, open: true };
+      if (apps) library.apps = apps;
+      const t = await open('library', { state: 'library_moved', over: { library, finished: false }, job });
+      Object.assign(job.job, { state: 'done', summary: summary(more) });
+      await t.ctx.reload();
+      await t.tick();
+      await t.tick();
+      const focused = t.page.doc.activeElement.textContent;
+      out[name] = { done: t.done.slice(), stage: t.stage(), focused: t.done.length ? null : focused };
+      if (!t.done.length) {
+        await t.press('[data-continue]');
+        out[name].then = t.done;
+      }
+    }
+    return out;
   },
 
   async switchedOn() {

@@ -163,9 +163,30 @@
       body.after(0, function () {
         var bad = stage === 'checking' && next === 'failed' && !usedSaved && refusal(ctx.job.job.error);
         if (bad) move(body, 'form', { bad: bad, dropped: true });
+        else if (stage === 'moving' && next === 'moved' && allCame(ctx)) body.done('Your library is here. You can stop ' + (appNames(ctx.state.library).join(' and ') || 'Sonarr and Radarr') + ' now.');
         else move(body, next);
       });
     });
+  }
+
+  /* A move that left nothing to read about or to do. */
+  function allCame(ctx) {
+    var sum = ctx.job.job.summary, library = ctx.state.library;
+    /* With one app of the two still to bring, the offer of it is something to read. */
+    var oneLeft = library.open && appNames(library).length === 1;
+    return !!sum && !sum.skipped_total && !sum.partial_total && !(sum.notes || []).length &&
+      !more(library) && !unfound(library) && !library.unread && !oneLeft;
+  }
+
+  /* The way on from what the library came to, on the setup page: it opens the next part. */
+  function onward(ctx, somethingElse) {
+    if (ctx.place !== 'setup') return '';
+    return other('Continue', 'data-continue', somethingElse ? 'ghost' : 'primary');
+  }
+
+  function wireOnward(body, form) {
+    var btn = form.querySelector('[data-continue]');
+    if (btn) btn.addEventListener('click', function () { body.done(); });
   }
 
   /* The field a failed check is about, where the server's words name the app. */
@@ -571,8 +592,9 @@
     var sum = job && job.kind === 'arr' && job.state === 'done' && job.summary;
     var names = appNames(library);
     var view = {
-      acts: (unfound(library) ? main('Read it again') : library.unread ? main('Read it from Plex') : '') + theOtherApp(library),
-      wire: function (el) { wireBring(body, el); },
+      acts: (unfound(library) ? main('Read it again') : library.unread ? main('Read it from Plex') : '') +
+        onward(body.ctx, unfound(library) || library.unread) + theOtherApp(library),
+      wire: function (el) { wireBring(body, el); wireOnward(body, el); },
       submit: function (el, btn) { read(body, el, btn); },
     };
     if (!sum) {
@@ -615,8 +637,9 @@
         partly(sum) + specials(sum.specials) + stillToRead(sum) + (owed ? notFound(library) + readWarning(body.ctx) : '') +
         (nothing ? ui.msg('What to check', 'That your Plex libraries hold films or shows, that the disk they’re on is there, and that Plex and mediaman see the same folders.', 'warn') : '') + notRead(library) + LINE,
       acts: (owed || unfound(library) || nothing ? main('Read it again') : library.unread ? main('Read it from Plex') : '') +
+        onward(body.ctx, owed || unfound(library) || nothing || library.unread) +
         (library.open ? other(more(library) ? 'Bring in the rest' : 'Bring over from Sonarr or Radarr', 'data-bring', 'secondary') : ''),
-      wire: function (el) { wireBring(body, el); },
+      wire: function (el) { wireBring(body, el); wireOnward(body, el); },
       submit: function (el, btn) { read(body, el, btn); },
     };
   }

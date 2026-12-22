@@ -251,7 +251,7 @@
     } else if (sign && SIGN_IN[sign.code]) {
       acts = '<button type="button" class="btn btn--primary btn--lg" data-go="ask">Change the login</button>' + again;
     } else if (!sign && unseen) {
-      acts = primary('Save and check');
+      acts = primary('Save and check') + again;
     } else if (!sign && can) {
       press = ['Adding…', 'Add the categories?', function () { return MM.api.post(API + '/categories', { kinds: kinds }); }];
       acts = primary('Set it up for me') + again;

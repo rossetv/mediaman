@@ -178,7 +178,11 @@
       var s = ctx.state;
       var parts = setup.partsOf(s, ctx.downloading, ctx.job, { libraries: ctx.libraries, tmdb: ctx.tmdb, busy: ctx.busy });
       var said = answer(parts, s);
-      box.querySelector('.conn-dot').className = 'conn-dot ' + said[0];
+      /* Until setup is finished the card above says what waits for it, and nothing here says
+         more. */
+      var unfinished = !s.finished;
+      box.querySelector('.ov-answer').hidden = unfinished;
+      box.querySelector('.conn-dot').className = 'conn-dot ' + (unfinished ? 'off' : said[0]);
       ui.text(box.querySelector('[data-answer]'), said[1]);
       var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
       ORDER.forEach(function (name) {
@@ -227,7 +231,15 @@
       var list = (ctx.state.hidden || []).filter(function (n) { return n !== name; });
       if (put) list.push(name);
       return MM.api.put('/api/settings', { overview_hidden: list }).then(ctx.reload).then(function () {
-        if (put) window.UIFeedback.toast('Taken off the list', { action: { label: 'Undo', onClick: function () { return hide(name, false); } } });
+        /* The pressed button went with its row, or with the toast: the keyboard goes to Undo,
+           and from there to the row that came back. */
+        if (!put) {
+          if (rows[name]) rows[name].hd.focus({ preventScroll: true });
+          return;
+        }
+        var told = window.UIFeedback.toast('Taken off the list', { action: { label: 'Undo', onClick: function () { return hide(name, false); } } });
+        var undo = told && told.querySelector('.ui-toast__action');
+        if (undo) undo.focus({ preventScroll: true });
       }, function (err) { window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER)); });
     }
 

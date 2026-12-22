@@ -113,6 +113,19 @@ const scenarios = {
     return out;
   },
 
+  // What may not be deleted from has a row of its own on Overview.
+  async permission() {
+    const may = problem('may_not_delete', 'warn', 'folder', { kinds: ['movie'], path: '/media/films' });
+    const flaky = problem('nzbget_renames', 'warn', 'nzbget');
+    const out = {};
+    for (const [name, problems] of [['alone', [may]], ['beside', [may, flaky]]]) {
+      const p = page(() => read('care', problems), 'ok');
+      await p.open('settings/overview');
+      out[name] = p.line() && p.line()[1];
+    }
+    return out;
+  },
+
   // Overview's line under the answer over its rows.
   async besideTheAnswer() {
     const out = {};

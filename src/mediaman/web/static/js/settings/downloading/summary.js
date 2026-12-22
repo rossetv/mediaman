@@ -58,6 +58,8 @@
   function line(data, all) {
     var row = document.querySelector('[data-ov-downloading]');
     if (!row) return;
+    // What may not be deleted from has a row of its own, "Permission to delete".
+    all = all.filter(function (x) { return x.code !== 'may_not_delete'; });
     var p = all[0];
     // Where the answer over Overview's rows already says something is wrong, or is still to
     // come, a second line would say it twice.

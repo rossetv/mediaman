@@ -1576,7 +1576,7 @@ def _read_once(conn, tmp_path, monkeypatch, *, source="plex"):
     return plex
 
 
-def test_a_library_switched_on_after_setup_can_be_read_and_only_new_episodes_follow(
+def test_a_library_switched_on_after_setup_can_be_read_and_keeps_what_was_chosen_for_it(
     client_for, conn, tmp_path, monkeypatch
 ):
     _read_once(conn, tmp_path, monkeypatch)
@@ -1596,10 +1596,9 @@ def test_a_library_switched_on_after_setup_can_be_read_and_only_new_episodes_fol
         library: config_store.get_library_settings(conn, library)["monitor_new"]
         for library in ("1", "2")
     }
-    # The library read before keeps what it has; the new one fetches nothing old.
-    assert follows == {"1": "all", "2": "none"}
+    assert follows == {"1": "all", "2": "all"}
     monitored = dict(conn.execute("SELECT title, monitored FROM engine_movies"))
-    assert monitored["Film 2"] == 0
+    assert monitored["Film 2"] == 1
 
 
 def test_a_reading_that_found_nothing_can_be_run_again_until_something_is_there(
@@ -1637,6 +1636,7 @@ def test_a_reading_still_owed_starts_by_itself(
         plex_url="http://plex.example",
         plex_token="t",
         plex_libraries='["1", "2"]',
+        tmdb_read_token="t",
         setup_source=source,
     )
     if finished:
@@ -1676,7 +1676,7 @@ def test_a_start_reads_what_is_still_owed(app, monkeypatch):
     from mediaman import app as app_module
 
     asked = []
-    monkeypatch.setattr(setup_import, "read_if_owed", lambda app, actor, ip: asked.append(actor))
+    monkeypatch.setattr(setup_import, "read_at_start", lambda app: asked.append(app))
     monkeypatch.setattr(app_module.threading, "Thread", lambda **_: _NoThread())
     app.state.config = type("Config", (), {"secret_key": "a" * 64})()
 
@@ -1688,3 +1688,87 @@ def test_a_start_reads_what_is_still_owed(app, monkeypatch):
 class _NoThread:
     def start(self) -> None:
         pass
+
+
+def _owed(conn, tmp_path, monkeypatch, **more):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    plex = _two_film_libraries(conn, tmp_path)
+    insert_settings(
+        conn,
+        plex_url="http://plex.example",
+        plex_token="t",
+        plex_libraries='["1", "2"]',
+        setup_source="plex_pending",
+        **more,
+    )
+    _finish_setup(conn)
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: None)
+
+
+def test_an_owed_reading_waits_for_the_tmdb_token(app, conn, tmp_path, monkeypatch):
+    _owed(conn, tmp_path, monkeypatch)
+    monkeypatch.setattr(setup_import, "_start", lambda *a: pytest.fail("a reading started"))
+
+    assert setup_import.read_if_owed(app, "amy", "") is None
+
+
+@pytest.mark.parametrize(("failures", "tries"), [(0, 1), (2, 3), (9, 4)])
+def test_a_reading_at_a_start_is_tried_again_a_few_times_while_plex_is_not_up(
+    app, conn, tmp_path, monkeypatch, failures, tries
+):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    ran = []
+
+    def run(job, *_args):
+        ran.append(job)
+        if len(ran) <= failures:
+            setup_import._fail(job, setup_import._PLEX_UNREADABLE)
+        else:
+            job.state = "done"
+        setup_import._end(job)
+
+    monkeypatch.setattr(setup_import, "_run_plex", run)
+    monkeypatch.setattr(setup_import, "_start", lambda work, *args: work(*args))
+    monkeypatch.setattr(setup_import, "_AGAIN_AFTER", (0, 0, 0))
+
+    setup_import._read_at_start(app)
+
+    assert len(ran) == tries
+
+
+def test_a_reading_mediaman_started_is_the_admins_own_and_not_another_sign_ins(
+    app, client_for, conn, tmp_path, monkeypatch
+):
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    monkeypatch.setattr(setup_import, "_start", lambda *a: None)
+    job = setup_import.read_if_owed(app, "mediaman", "")
+    client = client_for()
+
+    told = client.get("/api/setup/import").json()
+
+    assert (told["job"]["id"], told["elsewhere"]) == (job.id, None)
+    assert client.get(f"/api/setup/import/{job.id}").json()["state"] == "running"
+    setup_import._end(job)
+    job.state = "done"
+
+
+@pytest.mark.parametrize("state", ["ready", "held"])
+def test_no_scan_takes_the_place_of_a_move_that_waits_to_be_applied(
+    client_for, conn, monkeypatch, state
+):
+    insert_settings(conn, plex_url="http://plex.example", plex_token="t")
+    monkeypatch.setattr(setup_import, "_start", lambda *a: None)
+    monkeypatch.setattr(setup_import, "plex_connector", lambda *a: object())
+    client = client_for()
+    move = _job(_start_arr(client))
+    move.state = "ready" if state == "ready" else "failed"
+    move.held = state == "held"
+
+    resp = client.post("/api/setup/import/plex/scan")
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "busy")
+    assert client.get("/api/setup/import").json()["job"]["id"] == move.id
+    assert not move.stop
+    move.state, move.held = "done", False
+    setup_import._end(move)

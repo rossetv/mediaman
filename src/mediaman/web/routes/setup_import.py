@@ -181,6 +181,11 @@ def _keep_locked(session: str, job: _Job) -> str | None:
         return "too_many_requests"
     if not _START_LIMITER.check(job.username):
         return "too_many_requests"
+    # A move that waits to be applied, or still holds its keys, is not to be scanned over.
+    if job.kind == "scan" and any(
+        j.kind == "arr" and not j.stop and (j.state == "ready" or j.held) for j in _jobs.values()
+    ):
+        return "busy"
     before = _jobs.get(session)
     if before is not None:
         before.ask_to_stop()
@@ -194,11 +199,15 @@ def _keep(session: str, job: _Job) -> str | None:
 
 
 def _find(session: str, username: str, job_id: str | None = None) -> _Job | None:
+    """The job of *session* that *username* started, else one mediaman started by itself, which
+    is every admin's; one of those at work comes before an ended one of the session's."""
     with _jobs_lock:
-        job = _jobs.get(session)
-    if job is None or job.username != username or (job_id is not None and job.id != job_id):
-        return None
-    return job
+        mine, own = _jobs.get(session), _jobs.get(_session(None))
+    if mine is not None and mine.username != username:
+        mine = None
+    found = [job for job in (mine, own) if job is not None and job_id in (None, job.id)]
+    at_work = [job for job in found if _in_the_way(job)]
+    return next(iter(at_work or found), None)
 
 
 def _end(job: _Job) -> None:
@@ -572,24 +581,53 @@ def start_reading(app: FastAPI, admin: str, session: str | None, ip: str) -> str
     return job.id
 
 
-def read_if_owed(app: FastAPI, actor: str, ip: str) -> None:
-    """Start the reading of Plex that setup, now finished, still owes: at a start, as a restart
-    cuts one short, and once TMDB is connected. Only the database is read here; the reading is
-    a job of its own. A move that waits to be applied is left to wait."""
+def read_if_owed(app: FastAPI, actor: str, ip: str) -> _Job | None:
+    """Start the reading of Plex that setup, now finished, still owes, once TMDB is connected:
+    at a start, as a restart cuts one short, and when the token is saved. Only the database is
+    read here; the reading is a job of its own, which every admin sees as theirs. A move that
+    waits to be applied is left to wait. The job, or None where none started."""
     if engine_mode() == "off":
-        return
+        return None
     from mediaman.domain.setup import state
 
     conn = get_db()
-    if not read_progress(conn)["finished"] or get_string_setting(conn, SOURCE_KEY) != PENDING:
-        return
-    if not state.reading_due(conn, PENDING):
-        return
+    progress = read_progress(conn)
+    if not progress["finished"] or "tmdb" in progress["missing"]:
+        return None
+    if get_string_setting(conn, SOURCE_KEY) != PENDING or not state.reading_due(conn, PENDING):
+        return None
     with _jobs_lock:
         waiting = any(j.kind == "arr" and j.state in ("running", "ready") for j in _jobs.values())
         if waiting or _busy_now():
-            return
-    start_reading(app, actor, None, ip)
+            return None
+    job_id = start_reading(app, actor, None, ip)
+    return None if job_id is None else _find(_session(None), actor, job_id)
+
+
+#: How long a reading started with mediaman waits before each further try where it failed: after
+#: a host restarts, Plex may come up later than mediaman does.
+_AGAIN_AFTER = (30.0, 120.0, 600.0)
+
+
+def read_at_start(app: FastAPI) -> None:
+    """Start the owed reading beside the start, which is not held up for it."""
+    threading.Thread(target=_read_at_start, args=(app,), name="owed-reading", daemon=True).start()
+
+
+def _read_at_start(app: FastAPI) -> None:
+    try:
+        for wait in (0.0, *_AGAIN_AFTER):
+            time.sleep(wait)
+            job = read_if_owed(app, "mediaman", "")
+            if job is None:
+                return
+            while job.ended_at is None:
+                time.sleep(1.0)
+            if job.state != "failed":
+                return
+    # rationale: nothing waits on this thread; the Overview still offers the reading.
+    except Exception:
+        logger.exception("the owed reading of Plex did not start")
 
 
 def forget_readings() -> None:
@@ -770,7 +808,7 @@ def current_import(
             (
                 {"kind": j.kind, "state": j.state}
                 for k, j in _jobs.items()
-                if k != session and _in_the_way(j)
+                if k not in (session, _session(None)) and _in_the_way(j)
             ),
             None,
         )

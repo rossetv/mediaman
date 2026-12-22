@@ -280,8 +280,8 @@
     },
     nzbget_no_news: function () {
       return alone('NZBGet has no news server yet',
-        'Without one it has nowhere to download from. Get an account with a Usenet provider, then enter its details in NZBGet.', {
-          todo: 'Enter them in NZBGet under Settings, News-Servers.',
+        'Without one it has nowhere to download from. Get an account with a Usenet provider.', {
+          todo: 'Then enter its details in NZBGet under Settings, News-Servers.',
           acts: [['visit', 'Open NZBGet', 'primary'], check('nzbget', 'Check again')]
         });
     },

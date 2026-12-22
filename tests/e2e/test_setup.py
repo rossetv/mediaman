@@ -5,7 +5,9 @@ opens the row its address names. plex.tv, Radarr, Sonarr and NZBGet are the stan
 
 from __future__ import annotations
 
+import contextlib
 import re
+import sqlite3
 from collections.abc import Iterator
 from urllib.parse import urlsplit
 
@@ -139,17 +141,81 @@ def test_an_open_row_stays_open_over_a_reload_and_back_shuts_it(fresh) -> None:
     assert urlsplit(page.url).path == "/setup"
 
 
-def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None:
-    for app, page in _open(browser, tmp_path, "usual"):
+def _overview(
+    browser, tmp_path, state: str = "usual"
+) -> Iterator[tuple[WatchApp, object, list[str]]]:
+    """Settings' Overview, signed in, with what its scripts throw."""
+    for app, page in _open(browser, tmp_path, state):
+        thrown: list[str] = []
+        page.on("pageerror", lambda error, thrown=thrown: thrown.append(str(error)))
         page.goto(f"{app.url}/login")
         page.fill('[name="username"]', "amy")
         page.fill('[name="password"]', app.people["amy"]["password"])
         page.press('[name="password"]', "Enter")
-        page.wait_for_url(f"{app.url}/")
+        page.wait_for_url(lambda url: urlsplit(url).path != "/login")
+        yield app, page, thrown
+        assert thrown == []
 
+
+def test_the_overview_opens_the_row_its_address_names(browser, tmp_path) -> None:
+    for app, page, _ in _overview(browser, tmp_path):
         page.goto(f"{app.url}/settings/overview/email")
 
         page.wait_for_selector('[aria-controls="fs-row-email"][aria-expanded="true"]')
         assert page.locator("[data-ov-setup] [data-answer]").inner_text() != ""
         page.click('#fs-row-email a[href="#intg-email"]')
         page.wait_for_url(f"{app.url}/settings/integrations/email")
+
+
+def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) -> None:
+    for app, page, _ in _overview(browser, tmp_path):
+        # The check would look the indexer's name up, which the stand-in does not answer.
+        page.route(
+            "**/api/engine/downloading/check",
+            lambda route, _, app=app, page=page: route.fulfill(
+                json=page.request.get(f"{app.url}/api/engine/downloading").json()
+            ),
+        )
+        page.goto(f"{app.url}/settings/overview/indexer")
+        page.click('#fs-row-indexer [data-go="ask"]')
+        page.fill('#fs-row-indexer [name="address"]', "http://indexer.test/second")
+        page.fill('#fs-row-indexer [name="key"]', "k")
+
+        page.click("#fs-row-indexer button[type=submit]")
+
+        page.wait_for_selector(".ui-toast:has-text('works')", timeout=20000)
+        page.wait_for_selector('[aria-controls="fs-row-indexer"][aria-expanded="false"]')
+
+
+def test_a_folder_fault_of_downloads_leads_to_the_plex_row(browser, tmp_path) -> None:
+    for app, page, _ in _overview(browser, tmp_path):
+        page.goto(f"{app.url}/settings/overview/nzbget")
+
+        page.click("#fs-row-nzbget [data-plex]")
+
+        page.wait_for_selector('[aria-controls="fs-row-plex"][aria-expanded="true"]')
+
+
+def test_putting_a_row_off_and_undoing_it_keeps_the_keyboard(browser, tmp_path) -> None:
+    for app, page, _ in _overview(browser, tmp_path):
+        page.goto(f"{app.url}/settings/overview/address")
+        hide = page.locator("#fs-row-address [data-hide]")
+        hide.focus()
+
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".ui-toast__action:focus")
+        page.keyboard.press("Enter")
+
+        page.wait_for_selector('[aria-controls="fs-row-address"]:focus')
+
+
+def test_before_setup_is_finished_the_overview_says_one_thing(browser, tmp_path) -> None:
+    for app, page, _ in _overview(browser, tmp_path):
+        with contextlib.closing(sqlite3.connect(app.data / "mediaman.db")) as db, db:
+            db.execute("DELETE FROM settings WHERE key = 'setup_finished'")
+        page.goto(f"{app.url}/settings/overview")
+
+        page.wait_for_selector('[data-ov-setup] [aria-controls="fs-row-plex"]')
+        assert page.locator("#waiting-card-title").is_visible()
+        assert page.locator("[data-ov-setup] [data-answer]").is_hidden()
+        assert page.locator("[data-ov-downloading]").is_hidden()

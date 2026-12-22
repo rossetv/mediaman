@@ -128,10 +128,11 @@ async function otherNames() {
   t.field('path').value = 'films';
   await t.submit();
   const bare = t.help('path');
+  const acts = t.words();
   t.field('path').value = '/media/films';
   await t.submit();
   await t.run();
-  return { bare, posts: t.sent('POST'), under: t.help('path'), notes: t.notes };
+  return { bare, acts, posts: t.sent('POST'), under: t.help('path'), notes: t.notes };
 }
 
 const saved = (more) => ({ id: 3, name: 'Example', base_url: 'https://indexer.example', api_path: '/api', enabled: true, has_key: true, line: ['ok', ''], ...more });
