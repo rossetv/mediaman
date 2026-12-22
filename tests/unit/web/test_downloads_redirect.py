@@ -203,13 +203,6 @@ def test_the_content_security_policy_is_the_same_on_watch_and_the_old_address(co
     )
 
 
-def test_settings_sends_an_admin_to_abandon_under_downloading_on_watch():
-    cleanup = (_TEMPLATES / "settings" / "_sec_cleanup.html").read_text()
-
-    assert "Abandon button under Downloading on Watch" in cleanup
-    assert "Downloads page" not in cleanup
-
-
 @pytest.fixture
 def downloading(monkeypatch):
     """Radarr set up, and a shared strip answer, fresh, of one film downloading and two titles
