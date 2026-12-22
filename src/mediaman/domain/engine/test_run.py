@@ -3,7 +3,8 @@
 The run finds the smallest release of a title the admin names that is under SIZE_CAP, sends it
 to NZBGet in its own category, waits for the download, places its video in a fresh folder of
 its own outside every library, then removes the NZBGet job, the folder it made and, when it is
-plainly the test's own, NZBGet's download folder.
+plainly the test's own, NZBGet's download folder. An upload NZBGet cannot finish is cleared away
+and the next smallest release tried, TRIES in all.
 
 It writes no database row: whatever it needs from the database is read beforehand and handed
 in as a ``Setup``, the indexers are asked with no status store, and the NZB is fetched without
@@ -45,7 +46,13 @@ from mediaman.domain.engine.importing.select import (
 )
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.indexers.newznab import NewznabError, SearchKind
-from mediaman.domain.engine.indexers.search import IndexerSlot, SearchHit, SearchRequest, search_all
+from mediaman.domain.engine.indexers.search import (
+    IndexerSlot,
+    SearchHit,
+    SearchRequest,
+    SearchResult,
+    search_all,
+)
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
@@ -59,6 +66,10 @@ CATEGORY = "mm-test"
 FOLDER_PREFIX = "engine-test-"
 #: The largest release a test may fetch.
 SIZE_CAP = 200 * 1024 * 1024
+#: How many releases a run tries while each upload turns out damaged.
+TRIES = 3
+#: The episodes a show is searched by when its name alone finds nothing small enough.
+_EARLY_EPISODES = ((1, 1), (1, 2), (2, 1))
 #: How long a whole run may take before it gives up.
 RUN_TIMEOUT_S = 30 * 60
 #: How often NZBGet is asked how the download is going.
@@ -68,6 +79,8 @@ _KEPT = 5
 
 StepState = Literal["pending", "running", "ok", "problem"]
 Kind = Literal["movie", "tv"]
+#: What became of NZBGet's download folder; "unseen" when mediaman cannot tell.
+Folder = Literal["removed", "gone", "left", "unseen"]
 
 FIND, SEND, DOWNLOAD, IMPORT, CLEAN = range(5)
 _STEP_NAMES = (
@@ -113,6 +126,10 @@ class _Stop(Exception):
     """A step met a problem its text already says; the run goes on to clean up."""
 
 
+class _Damaged(Exception):
+    """NZBGet could not finish the download: the upload is at fault, so another may work."""
+
+
 def _real(path: str) -> str:
     return os.path.realpath(path)
 
@@ -149,19 +166,26 @@ def _titles_match(hit: SearchHit, title: str, kind: Kind) -> bool:
     return normalise(title) in offered
 
 
-def pick_release(hits: Sequence[SearchHit], title: str, kind: Kind) -> SearchHit | None:
-    """The smallest release of *title* whose size is known and under SIZE_CAP; on a tie the
-    preferred indexer's."""
+def pick_releases(hits: Sequence[SearchHit], title: str, kind: Kind) -> list[SearchHit]:
+    """Up to TRIES releases of *title* whose size is known and under SIZE_CAP, smallest first
+    and on a tie the preferred indexer's. A name comes once: it is likely the same upload."""
     fit = [
         h
         for h in hits
         if h.item.size and 0 < h.item.size <= SIZE_CAP and _titles_match(h, title, kind)
     ]
-    return min(fit, key=lambda h: (h.item.size or 0, h.priority), default=None)
+    by_name: dict[str, SearchHit] = {}
+    for hit in sorted(fit, key=lambda h: (h.item.size or 0, h.priority)):
+        by_name.setdefault(hit.item.title.casefold(), hit)
+    return list(by_name.values())[:TRIES]
 
 
 def _mb(size: int) -> str:
     return f"{max(size, 0) / (1024 * 1024):.0f} MB"
+
+
+def _named(hit: SearchHit) -> str:
+    return f"{hit.item.title} ({_mb(hit.item.size or 0)})"
 
 
 class TestRun:
@@ -187,9 +211,14 @@ class TestRun:
         self._timeout_min = round(timeout_s / 60)
         self._lock = threading.Lock()
         self._tracking = f"{CATEGORY}-{self.run_id}"
+        self._sends = 0
         self._sent = False
         self._job: DownloadJob | None = None
         self._folder: str | None = None
+        # What cleaning up after every try has to tell.
+        self._removed: dict[str, str] = {}
+        self._problems: dict[str, None] = {}
+        self._notes: dict[str, None] = {}
 
     # --- what the page reads ---
 
@@ -216,10 +245,7 @@ class TestRun:
 
     def run(self) -> None:
         try:
-            hit = self._find()
-            self._send(hit)
-            local = self._download()
-            self._import(local)
+            self._try(self._find())
         except _Stop:
             pass
         except Exception:
@@ -240,7 +266,42 @@ class TestRun:
             with self._lock:
                 self.finished = True
 
-    def _find(self) -> SearchHit:
+    def _try(self, hits: list[SearchHit]) -> None:
+        for n, hit in enumerate(hits):
+            if n:
+                which = "first upload was damaged" if n == 1 else "second upload was damaged too"
+                self._set(FIND, "ok", f"The {which}, trying another: {_named(hit)}")
+            self._send(hit)
+            try:
+                local = self._download()
+            except _Damaged:
+                if n + 1 == len(hits):
+                    tried = (
+                        f"All {len(hits)} uploads tried were damaged."
+                        if n
+                        else "The upload was damaged, and no other small release was found."
+                    )
+                    raise self._fail(
+                        DOWNLOAD,
+                        f"{tried} Dead uploads are common, so another title may work.",
+                    ) from None
+                if self._clock() >= self._ends:
+                    raise self._fail(
+                        DOWNLOAD,
+                        "The upload was damaged, and there was no time to try another within "
+                        f"{self._timeout_min} minutes.",
+                    ) from None
+                self._set(DOWNLOAD, "pending")
+                self._clean_nzbget()
+                self._sent = False
+                continue
+            self._import(local)
+            return
+
+    def _search(self, request: SearchRequest) -> SearchResult:
+        return search_all(list(self.setup.indexers), request, deadline_s=30.0, per_indexer_s=25.0)
+
+    def _find(self) -> list[SearchHit]:
         s = self.setup
         self._set(FIND, "running", "Searching the indexers…")
         work = _real(s.work_dir)
@@ -253,21 +314,29 @@ class TestRun:
         self._sweep_leftovers()
         if not s.indexers:
             raise self._fail(FIND, "No indexer is set up for searching. Add one under Indexers.")
-        request = SearchRequest(
-            SearchKind.MOVIE if s.kind == "movie" else SearchKind.TV, query=s.title
-        )
-        result = search_all(list(s.indexers), request, deadline_s=30.0, per_indexer_s=25.0)
+        kind = SearchKind.MOVIE if s.kind == "movie" else SearchKind.TV
+        result = self._search(SearchRequest(kind, query=s.title))
         if not any(o.status == "ok" for o in result.outcomes):
             raise self._fail(FIND, "No indexer answered the search. Test them under Indexers.")
-        hit = pick_release(result.hits, s.title, s.kind)
-        if hit is None:
+        hits = result.hits
+        picks = pick_releases(hits, s.title, s.kind)
+        if not picks and s.kind == "tv":
+            # An indexer answers a bare name with its newest releases only, which may all be large.
+            self._set(FIND, "running", "Searching for a few early episodes…")
+            for season, episode in _EARLY_EPISODES:
+                one = SearchRequest(kind, query=s.title, season=season, episode=episode)
+                hits += self._search(one).hits
+                picks = pick_releases(hits, s.title, s.kind)
+                if len(picks) == TRIES:
+                    break
+        if not picks:
             raise self._fail(
                 FIND,
                 f"No release of “{s.title}” under {_mb(SIZE_CAP)} was found. "
                 "Try a title with small releases, such as a short TV episode.",
             )
-        self._set(FIND, "ok", f"{hit.item.title} ({_mb(hit.item.size or 0)})")
-        return hit
+        self._set(FIND, "ok", _named(picks[0]))
+        return picks
 
     def _send(self, hit: SearchHit) -> None:
         self._set(SEND, "running", "Fetching the release…")
@@ -277,6 +346,9 @@ class TestRun:
         except (NewznabError, SafeHTTPError, OSError):
             logger.warning("the engine test could not fetch the NZB", exc_info=True)
             raise self._fail(SEND, f"{slot.name} did not hand over the release.") from None
+        # A name of its own for each try, so a job that could not be removed is not taken for it.
+        self._sends += 1
+        self._tracking = f"{CATEGORY}-{self.run_id}-{self._sends}"
         try:
             self.setup.client.add_nzb(nzb, hit.item.title, CATEGORY, 0, self._tracking)
         except DownloadNoAnswerError:
@@ -325,7 +397,7 @@ class TestRun:
         if job.status is JobStatus.DELETED:
             raise self._fail(DOWNLOAD, "The download was deleted in NZBGet before it finished.")
         if job.status is JobStatus.FAILED:
-            raise self._fail(DOWNLOAD, "NZBGet could not finish the download; it may be damaged.")
+            raise _Damaged
         if not job.output_path:
             raise self._fail(DOWNLOAD, "NZBGet did not say where it put the download.")
         try:
@@ -385,13 +457,7 @@ class TestRun:
                 if job.category == CATEGORY and job.tracking_id not in owned:
                     client.remove(job)
                     if job.in_history and job.output_path:
-                        try:
-                            self._remove_download(job)
-                        except OSError:
-                            logger.warning(
-                                "the engine test could not clear a leftover download folder",
-                                exc_info=True,
-                            )
+                        self._remove_download(job)
                     logger.info("the engine test removed an NZBGet job an earlier run left")
         except DownloadClientError:
             logger.warning("the engine test could not clear NZBGet of earlier jobs", exc_info=True)
@@ -412,87 +478,94 @@ class TestRun:
 
     def _clean(self) -> None:
         self._set(CLEAN, "running", "Cleaning up…")
-        done: list[str] = []
-        problems: list[str] = []
         if self._folder is not None:
             try:
                 shutil.rmtree(self._folder)
-                done.append("the test folder")
+                self._removed["test"] = "the test folder"
             except FileNotFoundError:
-                done.append("the test folder")
+                self._removed["test"] = "the test folder"
             except OSError:
                 logger.warning("the engine test folder was not removed", exc_info=True)
-                problems.append("The test folder could not be removed.")
+                self._problems["The test folder could not be removed."] = None
         if self._sent:
-            self._clean_nzbget(done, problems)
-        if problems:
-            self._set(CLEAN, "problem", " ".join(problems))
-        elif done:
-            self._set(
-                CLEAN,
-                "ok",
-                "Removed "
-                + ", ".join(done[:-1])
-                + (" and " if len(done) > 1 else "")
-                + done[-1]
-                + ".",
-            )
-        else:
-            self._set(CLEAN, "ok", "Nothing was left to remove.")
+            self._clean_nzbget()
+        if self._problems:
+            self._set(CLEAN, "problem", " ".join([*self._problems, *self._notes]))
+            return
+        done = list(self._removed.values())
+        said = list(self._notes)
+        if done:
+            listed = ", ".join(done[:-1]) + (" and " if len(done) > 1 else "") + done[-1]
+            said.insert(0, f"Removed {listed}.")
+        elif not said:
+            said = ["Nothing was left to remove."]
+        self._set(CLEAN, "ok", " ".join(said))
 
-    def _clean_nzbget(self, done: list[str], problems: list[str]) -> None:
+    def _clean_nzbget(self) -> None:
         try:
             job = self._find_job()
             if job is not None:
                 self.setup.client.remove(job)
-                done.append("the NZBGet job")
+                self._removed["job"] = (
+                    "the NZBGet jobs" if "job" in self._removed else "the NZBGet job"
+                )
         except DownloadClientError:
             logger.warning("the engine test job was not removed", exc_info=True)
-            problems.append(
+            self._problems[
                 f"The NZBGet job could not be removed; delete it in the {CATEGORY} category."
-            )
+            ] = None
             return
         if job is None or not job.in_history or not job.output_path:
             return
-        removed = self._remove_download(job)
-        if removed is True:
-            done.append("NZBGet's download folder")
-        elif removed is False:
-            problems.append(
+        folder = self._remove_download(job)
+        if folder == "removed":
+            self._removed["folder"] = "NZBGet's download folder"
+        elif folder == "left":
+            self._problems[
                 "NZBGet's copy of the download was not removed, as mediaman could not be sure "
-                f"its folder holds nothing else. Delete it in the {CATEGORY} category's folder."
-            )
+                "its folder holds nothing else. Delete it by hand, in NZBGet's download or "
+                "intermediate folder."
+            ] = None
+        elif folder == "unseen":
+            self._notes[
+                "mediaman cannot see NZBGet's folder for the download, so it cannot tell "
+                "whether anything is left there."
+            ] = None
 
-    def _remove_download(self, job: DownloadJob) -> bool | None:
+    def _remove_download(self, job: DownloadJob) -> Folder:
         """Remove the job's folder only when it is plainly the test's own: a real folder named
-        for the job, under SIZE_CAP in all, and in no library but a library's incoming folder.
-        True when removed, None when it is not there, False when it was left."""
+        for the job, under SIZE_CAP in all, and in no library but a library's incoming folder."""
         try:
             local = self.setup.mapper.map(cast(str, job.output_path))
         except ValueError:
-            return False
+            return "unseen"
         path = Path(local)
-        if not path.is_absolute() or ".." in path.parts or path.name != job.name:
-            return False
-        if not os.path.lexists(local):
-            return None
-        # With no library folder known, nothing says the folder is not one.
-        if not self.setup.roots or path.is_symlink() or not path.is_dir():
-            return False
-        if not self._outside_libraries(local):
-            return False
-        total = 0
-        for folder, _dirs, files in os.walk(local, followlinks=False):
-            for name in files:
-                total += os.lstat(os.path.join(folder, name)).st_size
-            if total > SIZE_CAP * 1.25:
-                return False
+        if not path.is_absolute() or ".." in path.parts:
+            return "unseen"
         try:
+            os.lstat(local)
+        except FileNotFoundError:
+            # Surely gone only when what held it is there: else the path may not be mapped.
+            return "gone" if os.path.isdir(path.parent) else "unseen"
+        except OSError:
+            return "unseen"
+        # With no library folder known, nothing says the folder is not one.
+        if path.name != job.name or not self.setup.roots or path.is_symlink() or not path.is_dir():
+            return "left"
+        if not self._outside_libraries(local):
+            return "left"
+        try:
+            total = 0
+            for folder, _dirs, files in os.walk(local, followlinks=False):
+                for name in files:
+                    total += os.lstat(os.path.join(folder, name)).st_size
+                if total > SIZE_CAP * 1.25:
+                    return "left"
             shutil.rmtree(local)
         except OSError:
             logger.warning("the engine test download folder was not removed", exc_info=True)
-            return False
-        return True
+            return "left" if os.path.lexists(local) else "gone"
+        return "removed"
 
     def _outside_libraries(self, path: str) -> bool:
         real = _real(path)

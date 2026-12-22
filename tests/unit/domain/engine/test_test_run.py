@@ -14,7 +14,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import sample
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot, SearchHit
-from mediaman.domain.engine.test_run import SIZE_CAP, Setup, TestRun, pick_release
+from mediaman.domain.engine.test_run import SIZE_CAP, Setup, TestRun, pick_releases
 
 MB = 1024 * 1024
 SECRET = "apikey-0123456789"
@@ -52,31 +52,38 @@ class _Indexer:
 class _Nzbget:
     """Plays NZBGet: a job sent is in the history at once, its folder at *folder*."""
 
-    def __init__(self, folder, *, finish=True, total=40 * MB, status=JobStatus.COMPLETED):
+    def __init__(self, folder, *, finish=True, total=40 * MB, status=JobStatus.COMPLETED, dead=()):
         self.folder, self.finish, self.total, self.status = folder, finish, total, status
+        #: Release names whose upload is damaged: NZBGet fails them and keeps no folder.
+        self.dead = set(dead)
         self.tracking = None
+        self.added = []
         self.removed = []
 
     def add_nzb(self, content, name, category, priority, tracking_id):
         assert category == test_run.CATEGORY
         self.tracking, self.name = tracking_id, name
+        self.added.append(name)
         return "7"
 
     def _job(self, in_history):
+        folder, status = Path(self.folder), self.status
+        if self.name in self.dead:
+            folder, status = folder.parent / f"{self.name}.#7", JobStatus.FAILED
         return DownloadJob(
             client_id="7",
             tracking_id=self.tracking,
-            name=Path(self.folder).name,
-            status=self.status if in_history else JobStatus.DOWNLOADING,
+            name=self.name if self.name in self.dead else folder.name,
+            status=status if in_history else JobStatus.DOWNLOADING,
             category=test_run.CATEGORY,
             total_bytes=self.total,
             remaining_bytes=0 if in_history else self.total,
             in_history=in_history,
-            output_path=str(self.folder) if in_history else None,
+            output_path=str(folder) if in_history else None,
         )
 
     def _gone(self):
-        return self.tracking is None or self.removed
+        return self.tracking is None or self.tracking in [j.tracking_id for j in self.removed]
 
     def history(self):
         return [] if self._gone() or not self.finish else [self._job(True)]
@@ -135,7 +142,7 @@ def _hit(title, size, priority=25):
     return SearchHit(item=_item(title, size), indexer_id=1, priority=priority)
 
 
-def test_the_pick_is_the_smallest_release_of_the_title_that_is_under_the_cap():
+def test_the_picks_are_the_smallest_releases_of_the_title_that_are_under_the_cap():
     hits = [
         _hit("Example.Show.S01E02.1080p.WEB.h264-GRP", 90 * MB),
         _hit(SMALL, 30 * MB),
@@ -144,8 +151,10 @@ def test_the_pick_is_the_smallest_release_of_the_title_that_is_under_the_cap():
         _hit("Example.Show.S01E03.720p.WEB.h264-GRP", None),
         _hit("Example.Show.S01E04.720p.WEB.h264-GRP", 0),
     ]
-    assert pick_release(hits, "Example Show", "tv").item.title == SMALL
-    assert pick_release(hits[3:], "Example Show", "tv") is None
+    hits.append(_hit(SMALL.lower(), 31 * MB))
+    picked = [h.item.title for h in pick_releases(hits, "Example Show", "tv")]
+    assert picked == [SMALL, "Example.Show.S01E02.1080p.WEB.h264-GRP"]
+    assert pick_releases(hits[3:-1], "Example Show", "tv") == []
 
 
 def test_a_run_imports_into_its_own_folder_then_removes_the_job_and_every_folder(
@@ -223,15 +232,94 @@ def test_with_no_library_folder_known_the_download_folder_is_left(download, work
 
 
 def test_a_failed_download_whose_folder_is_gone_cleans_up_without_a_problem(download, work):
-    client = _Nzbget(download, status=JobStatus.FAILED)
-    for f in download.iterdir():
-        f.unlink()
-    download.rmdir()
+    client = _Nzbget(download, dead=[SMALL])
     run = TestRun(_setup(client, work))
     run.run()
 
-    assert _states(run)[test_run.CLEAN] == "ok", _texts(run)
+    step = run.status()["steps"][test_run.CLEAN]
+    assert step == {"name": "Clean up", "state": "ok", "text": "Removed the NZBGet job."}
     assert client.removed
+
+
+def test_a_folder_mediaman_cannot_see_is_called_neither_there_nor_gone(tmp_path, work):
+    run = TestRun(_setup(_Nzbget(tmp_path / "unmapped" / "mm-test" / SMALL), work))
+    run.run()
+
+    step = run.status()["steps"][test_run.CLEAN]
+    assert step["state"] == "ok" and "cannot tell" in step["text"], step
+    assert "Nothing was left" not in step["text"]
+
+
+def _releases(*sizes):
+    return [_item(f"Example.Show.S01E0{n}.720p.WEB.h264-GRP", n * MB) for n in sizes]
+
+
+def test_a_damaged_upload_is_cleaned_up_and_the_next_release_is_tried(download, work):
+    items = _releases(1, 2)
+    client = _Nzbget(download, dead=[items[0].title])
+    run = TestRun(_setup(client, work, items=items))
+    run.run()
+
+    assert _states(run) == ["ok"] * 5, _texts(run)
+    assert client.added == [items[0].title, items[1].title]
+    assert len({j.tracking_id for j in client.removed}) == 2
+    found = run.status()["steps"][test_run.FIND]["text"]
+    assert "The first upload was damaged, trying another" in found and items[1].title in found
+
+
+def test_after_three_damaged_uploads_the_run_says_another_title_may_work(download, work):
+    items = _releases(1, 2, 3, 4)
+    client = _Nzbget(download, dead=[i.title for i in items])
+    run = TestRun(_setup(client, work, items=items))
+    run.run()
+
+    assert client.added == [i.title for i in items[:3]]
+    assert len(client.removed) == 3
+    assert _states(run) == ["ok", "ok", "problem", "pending", "ok"], _texts(run)
+    assert "another title may work" in run.status()["steps"][test_run.DOWNLOAD]["text"]
+
+
+def test_no_other_release_is_sent_once_the_time_is_up(download, work):
+    items = _releases(1, 2)
+    now = [0.0]
+
+    class _SlowToFail(_Nzbget):
+        def add_nzb(self, *a):
+            now[0] += 100
+            return super().add_nzb(*a)
+
+    client = _SlowToFail(download, dead=[items[0].title])
+    run = TestRun(_setup(client, work, items=items), clock=lambda: now[0], timeout_s=60)
+    run.run()
+
+    assert client.added == [items[0].title]
+    assert "1 minutes" in run.status()["steps"][test_run.DOWNLOAD]["text"]
+
+
+class _ByEpisode(_Indexer):
+    """The newest results for a bare title are all too big; an episode's own are not."""
+
+    def __init__(self, small_at):
+        super().__init__()
+        self.small_at, self.asked = small_at, []
+
+    def search(self, kind, *, season=None, episode=None, **_kw):
+        self.asked.append((season, episode))
+        return [_item(SMALL, 50 * MB if (season, episode) == self.small_at else SIZE_CAP * 2)]
+
+
+@pytest.mark.parametrize("small_at", [(1, 2), (9, 9)])
+def test_a_show_with_nothing_small_by_its_title_is_searched_by_a_few_early_episodes(
+    download, work, small_at
+):
+    indexer = _ByEpisode(small_at)
+    client = _Nzbget(download)
+    setup = replace(_setup(client, work), indexers=[IndexerSlot(id=1, name="x", client=indexer)])
+    run = TestRun(setup)
+    run.run()
+
+    assert indexer.asked[0] == (None, None) and len(indexer.asked) <= 4
+    assert client.added == ([SMALL] if small_at == (1, 2) else []), _texts(run)
 
 
 def test_a_download_that_never_finishes_times_out_and_is_removed_from_the_queue(download, work):
