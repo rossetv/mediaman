@@ -18,6 +18,13 @@ PROFILE = {
 }  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def _no_profiles_yet(conn):
+    """Without the two a new database starts with: these tests are of what is added."""
+    conn.execute("DELETE FROM engine_quality_profiles")
+    conn.commit()
+
+
 @pytest.fixture
 def api(app_factory, authed_client, conn, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")

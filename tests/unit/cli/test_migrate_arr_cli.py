@@ -501,7 +501,8 @@ def test_the_real_adopters_run_end_to_end_on_a_fresh_database(
         "engine_blocklist",
     ) == {
         "engine_root_folders": 2,
-        "engine_quality_profiles": 2,
+        # The two a new database starts with, and the two the apps gave.
+        "engine_quality_profiles": 4,
         "engine_series": 2,
         "engine_episodes": 1,
         "engine_movies": 1,
@@ -547,7 +548,8 @@ def test_apply_refuses_before_any_write_when_a_root_titles_use_is_not_on_disk(
 
     assert _counts(data_dir, "engine_root_folders", "engine_quality_profiles") == {
         "engine_root_folders": 0,
-        "engine_quality_profiles": 0,
+        # Only the two a new database starts with.
+        "engine_quality_profiles": 2,
     }
     err = capsys.readouterr().err
     assert str(tmp_path / "movies") in err and str(tmp_path / "tv") not in err

@@ -123,7 +123,9 @@ def test_a_profile_is_read_from_the_stored_row(conn):
         [LIBRARY[c] for c in columns],
     )
     conn.commit()
-    row = conn.execute("SELECT * FROM engine_quality_profiles").fetchone()
+    row = conn.execute(
+        "SELECT * FROM engine_quality_profiles WHERE name = ?", (LIBRARY["name"],)
+    ).fetchone()
     base, merged = base_and_merged(row, None, None)
     assert base == merged
     assert (base.cutoff, base.refused_terms, base.max_mb_per_minute) == (

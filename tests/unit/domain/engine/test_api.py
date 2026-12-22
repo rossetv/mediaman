@@ -274,6 +274,8 @@ class LiveWorld:
 
     def _library_setup(self) -> None:
         stamp = NOW.isoformat()
+        # The ids below are the ones the two a new database starts with would hold.
+        self.conn.execute("DELETE FROM engine_quality_profiles")
         for profile_id, name, kind in (
             (1, "Films", "movie"),
             (2, "Shows", "tv"),
