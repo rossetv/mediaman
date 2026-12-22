@@ -218,20 +218,29 @@ def test_a_grab_is_recorded_then_appended_with_its_category_priority_and_trackin
 
 
 @pytest.mark.parametrize(
-    ("origin", "replace_existing", "priority"),
+    ("origin", "replace_existing", "asked", "priority"),
     [
-        ("rss", False, 50),
-        ("rss", True, -50),
-        ("backlog", False, -50),
-        ("upgrade", True, -50),
-        ("retry", False, 0),
-        ("press", True, 100),
+        ("rss", False, False, 50),
+        ("rss", True, False, -50),
+        ("backlog", False, False, -50),
+        ("upgrade", True, False, -50),
+        ("retry", False, False, 0),
+        ("press", True, False, 100),
+        # What a person waits for goes ahead, whatever brought it: the next release after theirs
+        # failed, another copy, the rest of a press.
+        ("retry", False, True, 100),
+        ("retry", True, True, 100),
+        ("backlog", False, True, 100),
     ],
 )
-def test_the_priority_follows_why_it_was_taken(world, origin, replace_existing, priority):
+def test_the_priority_follows_why_it_was_taken(world, origin, replace_existing, asked, priority):
     ctx = world.tv()
     world.grabber().grab(
-        Verdict(world.release(ctx)), ctx, origin=origin, replace_existing=replace_existing
+        Verdict(world.release(ctx)),
+        ctx,
+        origin=origin,
+        replace_existing=replace_existing,
+        asked=asked,
     )
     assert world.client.adds[0][3] == priority
 
