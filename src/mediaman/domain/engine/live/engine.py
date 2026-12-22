@@ -342,6 +342,11 @@ class LiveEngine:
         if job is None or job.status is not JobStatus.PAUSED or resumed:
             return False
         try:
+            # The job is read again: the saved client may since be another NZBGet, on which
+            # the last read's job number is someone else's.
+            job = next((j for j in client.queue() if j.tracking_id == ref), None)
+            if job is None:
+                return False
             client.resume(job)
         except DownloadClientError as exc:
             raise EngineUnavailable(f"the download client did not resume it: {exc}") from exc

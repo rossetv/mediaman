@@ -300,6 +300,29 @@ def test_a_download_on_its_way_is_followed_to_the_clients_new_address(
     world.wait_for(lambda: ("downloading", world.client_id, tracking) in _grabs(conn))
 
 
+def test_resume_never_touches_a_job_of_the_same_number_on_another_nzbget(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    parts = world.runtime.start()
+    assert parts is not None and parts.watcher is not None
+    world.wait_for(lambda: "queued" in [g[0] for g in _grabs(conn)])
+    tracking = next(g[2] for g in _grabs(conn) if g[0] == "queued")
+    world.client.jobs = [DownloadJob("77", tracking, E01, JobStatus.PAUSED, "mm-tv", 2, 1, False)]
+    parts.watcher.wake()
+    engine = LiveEngine(parts, clock=lambda: datetime.now(UTC))
+    world.wait_for(lambda: "paused" in [i.status.value for i in engine.queue()])
+    parts.watcher.stop()  # its last read stays the old client's
+
+    world.clients[MOVED] = other = _Client()
+    other.jobs = [DownloadJob("77", "not-ours", "x", JobStatus.PAUSED, "mm-tv", 2, 1, False)]
+    config_store.update_client(conn, "k" * 64, world.client_id, url=MOVED)
+
+    assert engine.resume(tracking) is False
+    assert "resume" not in other.calls
+
+
 def test_an_indexer_added_in_the_settings_after_the_start_is_searched_without_a_restart(
     conn, monkeypatch, tmp_path, stopped
 ):

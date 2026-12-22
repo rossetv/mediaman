@@ -768,6 +768,8 @@ class Watcher:
         if client is None:
             return None
         try:
+            if not self._may_remove(client, job, what):
+                return None
             root = next((c.dest_dir for c in client.categories() if c.name == job.category), None)
             if not job.client_id and self._sharer(client, job) is not cleanup.Sharer.NOBODY:
                 logger.info("the folder of %s was kept: %s", what, cleanup.SHARED)
@@ -795,6 +797,21 @@ class Watcher:
             logger.warning("the job of %s was kept: %s", what, done.detail)
         return done.outcome
 
+    def _may_remove(self, client: DownloadClient, job: DownloadJob, what: str) -> bool:
+        """Whether the client's entry under the job's number is this grab's own, as the saved
+        client may since point at another NZBGet, which numbers its jobs itself. A job found
+        on disk has no number. Logs why not. Raises DownloadClientError."""
+        # The queue first: a job that finishes between the two reads is then in the history.
+        if not job.client_id or any(
+            e.client_id == job.client_id and e.tracking_id == job.tracking_id is not None
+            for e in client.queue() + client.history()
+        ):
+            return True
+        logger.warning(
+            "%s was left alone: the download client's entry %s is not it", what, job.client_id
+        )
+        return False
+
     def _sharer(self, client: DownloadClient, job: DownloadJob) -> cleanup.Sharer:
         """Who else has files in the job's folder. Raises DownloadClientError."""
         titles = unfinished_titles(self._connect(), but=job.tracking_id)
@@ -809,6 +826,8 @@ class Watcher:
         if not bad or client is None or job.output_path is None:
             return
         try:
+            if not self._may_remove(client, job, "an imported download's bad file"):
+                return
             root = next((c.dest_dir for c in client.categories() if c.name == job.category), None)
             if root is None or self._sharer(client, job) is not cleanup.Sharer.NOBODY:
                 return

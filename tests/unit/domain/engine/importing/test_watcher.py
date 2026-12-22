@@ -785,6 +785,23 @@ def test_an_imported_job_loses_its_folder_and_its_history_entry(conn, lib, clien
     assert [j.tracking_id for j in client.removed] == ["trk-1"]
 
 
+def test_a_job_of_the_same_number_on_another_nzbget_is_never_removed(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    saved = [client]
+    w = _handed_over(conn, client, imports, lambda: make(client_for=lambda: saved[0]))
+    other = _Client()
+    other.finished = [_done("/downloads/elsewhere/Another.Show", tracking="trk-other")]
+    saved[0] = other
+
+    _imported(imports)
+    w.poll()
+
+    assert other.removed == [] and client.removed == []
+    assert folder.exists()
+
+
 def test_a_job_with_files_left_for_a_person_keeps_its_folder_and_history(
     conn, lib, client, imports, make
 ):
