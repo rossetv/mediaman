@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from mediaman.platform.idle_pool import IdlePool
 
 if TYPE_CHECKING:
+    from apscheduler.events import JobEvent
     from apscheduler.executors.base import BaseExecutor
     from apscheduler.schedulers.background import BackgroundScheduler
     from apscheduler.triggers.cron import CronTrigger
@@ -163,6 +164,19 @@ def _scheduled_since(conn: sqlite3.Connection, schedule: str, now: datetime) -> 
     return now
 
 
+def _catch_up_a_dropped_run(
+    scheduler: BackgroundScheduler, scan_fn: Callable[[], None], event: JobEvent
+) -> None:
+    """Look for the weekly run again when APScheduler drops it, or the catch-up of it, as too
+    late: the host slept through it."""
+    if event.job_id not in ("weekly_scan", _CATCH_UP_JOB):
+        return
+    now = datetime.now(UTC)
+    with _scheduler_lock:
+        if _scheduler is scheduler:
+            _add_catch_up_job(scheduler, scan_fn, now, not_before=now + _CATCH_UP_AFTER_A_START)
+
+
 def _missed_weekly_run(
     conn: sqlite3.Connection, trigger: CronTrigger, now: datetime
 ) -> datetime | None:
@@ -174,7 +188,7 @@ def _missed_weekly_run(
     if due > now or trigger.get_next_fire_time(None, now) - now <= _NEXT_RUN_IS_SOON:
         return None
     finished = conn.execute(
-        "SELECT 1 FROM scan_runs WHERE status IN ('done', 'skipped') AND finished_at >= ? LIMIT 1",
+        "SELECT 1 FROM scan_runs WHERE status = 'done' AND finished_at >= ? LIMIT 1",
         (due.astimezone(UTC).isoformat(),),
     ).fetchone()
     return None if finished else due
@@ -636,6 +650,7 @@ def start_scheduler(
     # rationale: every job must be registered inside one ``_scheduler_lock``
     # acquisition — the ``_register_*`` helpers are invoked while the lock is
     # still held so there is never a window where only some jobs exist.
+    from apscheduler.events import EVENT_JOB_MISSED
     from apscheduler.schedulers.background import BackgroundScheduler
 
     global _scheduler
@@ -651,6 +666,9 @@ def start_scheduler(
                 "default": _job_executor(4, "scheduler"),
                 _FAST_EXECUTOR: _job_executor(2, "scheduler-fast"),
             }
+        )
+        _scheduler.add_listener(
+            functools.partial(_catch_up_a_dropped_run, _scheduler, scan_fn), EVENT_JOB_MISSED
         )
         _register_scan_jobs(
             _scheduler,

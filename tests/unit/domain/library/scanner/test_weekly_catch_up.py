@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from apscheduler.events import EVENT_JOB_MISSED, JobExecutionEvent
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from mediaman.domain.library.scanner import scheduler as sched
@@ -68,6 +69,11 @@ class _App:
         """Whether a run is put off until later."""
         return sched._scheduler.get_job("catch_up_weekly_run").trigger.run_date > _Clock.at
 
+    def missed(self, job_id: str) -> None:
+        """Drop a run of the job as too late, as APScheduler does after its host slept."""
+        event = JobExecutionEvent(EVENT_JOB_MISSED, job_id, "default", _MONDAY)
+        sched._scheduler._dispatch_event(event)
+
     def _run_catch_up(self) -> None:
         sched._scheduler.get_job("catch_up_weekly_run").func()
 
@@ -89,7 +95,7 @@ def _used_before(app: _App) -> None:
     app.finished(_MONDAY - timedelta(days=7) + timedelta(minutes=5))
 
 
-@pytest.mark.parametrize("left_behind", [None, "running", "error"])
+@pytest.mark.parametrize("left_behind", [None, "running", "error", "skipped"])
 def test_a_run_lost_to_a_restart_is_run_ten_minutes_after_the_start(app, left_behind):
     _used_before(app)
     if left_behind:
@@ -171,3 +177,19 @@ def test_a_new_scan_day_is_owed_only_from_when_it_was_saved(app):
     app.later(back + timedelta(minutes=10))
 
     assert app.scans == [back + timedelta(minutes=10)]
+
+
+@pytest.mark.parametrize("dropped", ["weekly_scan", "catch_up_weekly_run"])
+def test_a_run_the_host_slept_through_is_run_once_it_wakes(app, dropped):
+    _used_before(app)
+    app.start(_MONDAY - timedelta(hours=1))
+    woke = _MONDAY + timedelta(hours=3)
+    _Clock.at = woke
+    sched._scheduler.remove_job("catch_up_weekly_run")  # it ran at the start, so it is gone
+
+    app.missed(dropped)
+    app._run_catch_up()
+    assert app.scans == []  # time first for Plex to come up after the sleep
+    app.later(woke + timedelta(minutes=10))
+
+    assert app.scans == [woke + timedelta(minutes=10)]
