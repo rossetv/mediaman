@@ -102,7 +102,17 @@
 .dlg-held { min-height: 65px; text-decoration: none; }
 .dlg-poster { flex: none; align-self: flex-start; width: 30px; height: 45px; border-radius: 5px; }
 
+/* Before the first read */
+.dlg-now .skel { background: var(--s4); }
+.dlg-sk-t { width: 210px; height: 21px; margin: 2px 0; }
+.dlg-sk-p { width: min(280px, 90%); margin-top: 13px; }
+.dlg-sk-b { width: 158px; height: 40px; }
+.dlg-sk-b2 { width: 104px; }
+.dlg-sk-n { width: 130px; }
+.dlg-sk-s { width: 190px; }
+
 @media (max-width: 699.98px), (pointer: coarse) {
+  .dlg-sk-b { height: 44px; }
   .dlg-fix__line .inp, .dlg-try__row .inp, .dlg .btn { min-height: 44px; }
   .setg-pg .dlg-try .aio-seg { height: 46px; }
   .setg-pg .dlg .inp-reveal { min-width: 44px; min-height: 44px; }

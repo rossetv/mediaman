@@ -253,7 +253,7 @@
     var fresh = before !== card.key;
     if (fresh) {
       now.setAttribute('data-key', card.key);
-      now.innerHTML = '<div class="dlg-now__in' + (before && before !== 'loading' ? ' fade-in' : '') + '"><div class="dlg-now__top">' +
+      now.innerHTML = '<div class="dlg-now__in' + (before ? ' fade-in' : '') + '"><div class="dlg-now__top">' +
         routeHtml() + '<div class="dlg-now__txt"><div data-head></div><div data-fix></div></div></div>' +
         '<div data-more></div><div data-acts></div><div data-rows></div></div>';
       if (card.fix) part('fix').appendChild(D.fix(card.fix));
@@ -361,10 +361,28 @@
       }).join(''));
   }
 
+  function block(v, inside) {
+    return '<div class="setg-block dlg">' + D.head(v, 'Where new films and shows come from.') + inside + '</div>';
+  }
+
   /* The card and the groups are filled in place, so each is changed without the other. */
   function shell(v) {
-    return '<div class="setg-block dlg">' + D.head(v, 'Where new films and shows come from.') +
-      '<div class="dlg-now" data-now></div><div data-groups></div><p class="sr-only" role="status" data-say></p></div>';
+    return block(v, '<div class="dlg-now" data-now></div><div data-groups></div><p class="sr-only" role="status" data-say></p>');
+  }
+
+  /* Until the first read: the card and the groups as they will stand. */
+  function waiting(v) {
+    var mark = '<span class="skel dlg-mk"></span>';
+    var line = '<span class="dlg-ln"></span>';
+    var row = '<div class="yo-row dlg-row stx-skel"><span class="skel yo-row__ico"></span><span class="yo-row__label">' +
+      '<span class="skel skel--line dlg-sk-n"></span><span class="skel skel--line dlg-sk-s"></span></span></div>';
+    var card = '<div class="dlg-now"><div class="dlg-now__in"><div class="dlg-now__top"><div class="dlg-route" aria-hidden="true">' +
+      mark + line + mark + line + mark + '</div><div class="dlg-now__txt"><span class="skel skel--line dlg-sk-t"></span>' +
+      '<span class="skel skel--line dlg-sk-p"></span></div></div><div class="dlg-acts"><span class="skel skel--pill dlg-sk-b"></span>' +
+      '<span class="skel skel--pill dlg-sk-b dlg-sk-b2"></span></div></div></div>';
+    return block(v, card + [['Found on', 3], ['Downloaded by', 1], ['Filed into', 3]].map(function (g) {
+      return '<h3 class="yo-group__head">' + g[0] + '</h3><div class="yo-group" aria-busy="true">' + row.repeat(g[1]) + '</div>';
+    }).join('') + '<span class="sr-only" role="status">Loading</span>');
   }
 
   function paint(take) {
@@ -581,10 +599,13 @@
   /* ── The view ── */
 
   D.register('home', {
+    waiting: waiting,
     draw: function (v) {
+      var waited = !!v.body.querySelector('[aria-busy]');
       view = v;
       D.run.changed = function () { paint(); };
       v.body.innerHTML = shell(v);
+      if (waited) ['now', 'groups'].forEach(function (name) { part(name).classList.add('fade-in'); });
       v.body.addEventListener('click', function (e) {
         var el = e.target.closest('[data-act]');
         if (el && el.getAttribute('aria-disabled') !== 'true') press(el);
