@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable
 
 from mediaman.domain.engine.decide.profiles import is_below_cutoff
+from mediaman.domain.engine.decide.specs import year_fits
 from mediaman.domain.engine.decide.types import Episode, TitleContext
 from mediaman.domain.engine.indexers.newznab import SearchKind
 from mediaman.domain.engine.indexers.search import SearchRequest
@@ -41,7 +42,18 @@ def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode
 
 def movie_query(ctx: TitleContext) -> SearchRequest:
     name = _name(ctx)
-    text = f"{name} {ctx.year}" if name and ctx.year else name
+    text = name
+    # A text query names one year at most, so a film that may be posted a year off is asked for
+    # by its name alone.
+    if (
+        name
+        and ctx.year
+        and not any(
+            year_fits(year, ctx.year, ctx.release_years, ctx.namesake_years)
+            for year in (ctx.year - 1, ctx.year + 1)
+        )
+    ):
+        text = f"{name} {ctx.year}"
     return SearchRequest(SearchKind.MOVIE, ids=_ids(ctx, ("imdbid", "tmdbid")), query=text or None)
 
 

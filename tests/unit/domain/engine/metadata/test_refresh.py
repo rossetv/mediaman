@@ -685,3 +685,11 @@ def test_recent_episodes_are_read_through_the_air_date_index(conn):
     query = next(s for s in seen if "FROM engine_episodes" in s)
     plan = " ".join(str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + query))
     assert "idx_engine_episodes_air_date" in plan
+
+
+def test_a_movie_refresh_keeps_the_years_it_was_released_in(conn):
+    movie = _movie(conn)
+    tmdb = FakeTmdb(conn)
+    tmdb.movies[500] = MovieInfo(500, "Film 500", release_years=(2014, 2015))
+    refresh_title(conn, "movie", movie, NOW, _sources(conn, tmdb=tmdb))
+    assert store.get_movie(conn, movie)["release_years"] == "2014,2015"

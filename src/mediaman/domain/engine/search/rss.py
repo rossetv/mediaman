@@ -38,7 +38,7 @@ from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import evaluate
+from mediaman.domain.engine.decide.specs import evaluate, year_fits
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
@@ -64,6 +64,7 @@ from mediaman.domain.engine.search.context import (
     aired_ids,
     holds_unaired,
     load_context,
+    release_years,
 )
 from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
@@ -189,6 +190,8 @@ class _Name:
     #: Set when the name is an alias; ``season`` then ties it to one season, or None for all.
     alias: str | None = None
     season: int | None = None
+    #: A film's, the years of its release dates.
+    release_years: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -246,16 +249,21 @@ class _Titles:
         self._ids: dict[tuple[Kind, str, int | str], set[int]] = {}
         self._names: dict[tuple[Kind, str], set[_Name]] = {}
         years: dict[tuple[Kind, int], int | None] = {}
+        released: dict[tuple[Kind, int], frozenset[int]] = {}
         for kind, table in _TABLES.items():
             for row in conn.execute(f"SELECT * FROM {table}"):
                 if row["id"] not in wanted[kind]:
                     continue
                 years[kind, row["id"]] = row["year"]
+                released[kind, row["id"]] = (
+                    release_years(row["release_years"]) if kind == "movie" else frozenset()
+                )
                 for field, column in _ID_COLUMNS[kind]:
                     value = _imdb(row[column]) if field == "imdb" else row[column]
                     if value:
                         self._ids.setdefault((kind, field, value), set()).add(row["id"])
-                self._add(_Name(kind, row["id"], row["year"]), {*_keys(kind, row["title"])})
+                name = _Name(kind, row["id"], row["year"], release_years=released[kind, row["id"]])
+                self._add(name, {*_keys(kind, row["title"])})
         for row in conn.execute(
             "SELECT kind, title_id, alias, alias_normalised, season_number"
             " FROM engine_title_aliases"
@@ -264,7 +272,7 @@ class _Titles:
             if row["title_id"] in wanted[kind]:
                 name = _Name(
                     kind, row["title_id"], years[kind, row["title_id"]], row["alias"],
-                    row["season_number"],
+                    row["season_number"], released[kind, row["title_id"]],
                 )  # fmt: skip
                 self._add(name, {row["alias_normalised"], *_keys(kind, row["alias"])})
 
@@ -303,12 +311,17 @@ class _Titles:
         lookups = {k for t in titles for k in _keys(kind, t)}
         if year >= _EARLIEST_YEAR:
             lookups |= {f"{k}{year}" for k in lookups}
-        named = {
+        found = {
             n
             for k in lookups
             for n in self._names.get((kind, k), ())
-            if (year < _EARLIEST_YEAR or n.year is None or n.year == year)
-            and (n.season is None or n.season == season)
+            if n.season is None or n.season == season
+        }
+        named = {n for n in found if year < _EARLIEST_YEAR or n.year is None or n.year == year}
+        # No title of that year: a film may be posted a year off. Its namesakes are for the
+        # decision to rule out.
+        named = named or {
+            n for n in found if n.year and year_fits(year, n.year, n.release_years, frozenset())
         }
         if len({n.title_id for n in named}) != 1:
             return None

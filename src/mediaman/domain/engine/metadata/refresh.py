@@ -523,8 +523,16 @@ def _write_movie(conn: sqlite3.Connection, movie_id: int, info: MovieInfo, stamp
     conn.execute(
         "UPDATE engine_movies SET imdb_id = COALESCE(imdb_id, ?), year = COALESCE(year, ?),"
         " original_language = COALESCE(original_language, ?), last_refreshed_at = ?,"
-        " release_date = COALESCE(?, release_date) WHERE id = ?",
-        (info.imdb_id, info.year, info.original_language, stamp, _release_date(info), movie_id),
+        " release_date = COALESCE(?, release_date), release_years = ? WHERE id = ?",
+        (
+            info.imdb_id,
+            info.year,
+            info.original_language,
+            stamp,
+            _release_date(info),
+            ",".join(map(str, info.release_years)),
+            movie_id,
+        ),
     )
     store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
     _take_name(conn, "movie", row, info.title)
