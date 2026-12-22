@@ -20,6 +20,7 @@ import logging
 import re
 import socket
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -62,6 +63,12 @@ NZB_READ_TIMEOUT_S = 3.0
 NZB_TIMEOUT_S = 6.0
 
 _NS_NEWZNAB = "{http://www.newznab.com/DTD/2010/feeds/attributes/}"
+
+#: How long capabilities that search by no id are trusted: an indexer that is half up can answer
+#: that way for a while.
+_POOR_CAPS_KEPT_S = 3600.0
+#: How long a search waits for them to be asked for again.
+_CAPS_AGAIN_TIMEOUT_S = 2.0
 
 _TV_CATEGORIES = (5000, 5010, 5020, 5030, 5040, 5045, 5050, 5060, 5090)
 _MOVIE_CATEGORIES = (2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080)
@@ -158,6 +165,15 @@ class NewznabItem:
     imdbid: str | None
     tmdbid: int | None
     tvmazeid: int | None
+
+
+class NewznabPage(list[NewznabItem]):
+    """The posts of one answer to a search."""
+
+    #: Where the next page starts; None when this one is the last.
+    next_offset: int | None = None
+    #: Whether one of the title's ids was asked for, not its name.
+    by_id: bool = False
 
 
 def _int(value: str | None) -> int | None:
@@ -360,6 +376,7 @@ class NewznabClient:
         *,
         http: SafeHTTPClient | None = None,
         note_inside: Callable[[bool], None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """*note_inside* is told, once, whether an address not known yet is an inside one."""
         self._config = config
@@ -368,25 +385,48 @@ class NewznabClient:
             inside_address=config.inside_address,
             note_inside=note_inside,
         )
+        self._clock = clock
         self._caps: NewznabCaps | None = None
+        #: When to ask for the capabilities again; None while they are good.
+        self._caps_again: float | None = None
         self._caps_lock = threading.Lock()
 
+    def _caps_due(self) -> bool:
+        return self._caps_again is not None and self._clock() >= self._caps_again
+
     def caps(self, *, timeout: float | None = None) -> NewznabCaps:
-        if self._caps is None:
+        if self._caps is None or self._caps_due():
             # A search sends its queries at once: one of them asks, and the rest wait for it.
             if not self._caps_lock.acquire(timeout=-1 if timeout is None else timeout):
                 raise NewznabIndexerError(
                     f"{self._config.name}: no answer from the indexer (timed out)", 0
                 )
             try:
-                if self._caps is None:
-                    answer = self._get_answer({"t": "caps"}, timeout, max_bytes=_XML_MAX_BYTES)
-                    root = _parse_xml(answer)
-                    self._raise_if_error(root)
-                    self._caps = _parse_caps(root)
+                if self._caps is None or self._caps_due():
+                    caps = self._ask_caps(self._caps, timeout)
+                    poor = caps.tv_search.isdisjoint(_TV_ID_ORDER) or caps.movie_search.isdisjoint(
+                        _MOVIE_ID_ORDER
+                    )
+                    self._caps = caps
+                    self._caps_again = self._clock() + _POOR_CAPS_KEPT_S if poor else None
             finally:
                 self._caps_lock.release()
         return self._caps
+
+    def _ask_caps(self, known: NewznabCaps | None, timeout: float | None) -> NewznabCaps:
+        """The capabilities the indexer gives now, or *known* when it gives none."""
+        if known is None:
+            return self._read_caps(timeout)
+        try:
+            return self._read_caps(_CAPS_AGAIN_TIMEOUT_S)
+        except (NewznabError, SafeHTTPRateLimited):
+            return known
+
+    def _read_caps(self, timeout: float | None) -> NewznabCaps:
+        answer = self._get_answer({"t": "caps"}, timeout, max_bytes=_XML_MAX_BYTES)
+        root = _parse_xml(answer)
+        self._raise_if_error(root)
+        return _parse_caps(root)
 
     def search(
         self,
@@ -394,15 +434,16 @@ class NewznabClient:
         *,
         ids: dict[str, int | str] | None = None,
         season: int | None = None,
-        episode: int | None = None,
+        episode: int | str | None = None,
         query: str | None = None,
         categories: list[int] | None = None,
         offset: int = 0,
         limit: int = 100,
         timeout: float | None = None,
-    ) -> list[NewznabItem]:
-        """Search the indexer. *timeout* is the longest to wait on each HTTP call (the read
-        timeout, which a server dripping bytes can outlast)."""
+    ) -> NewznabPage:
+        """Search the indexer. An episode of a show posted by date is asked for by the year, as
+        *season*, and the day ("12/01"), as *episode*. *timeout* is the longest to wait on each
+        HTTP call (the read timeout, which a server dripping bytes can outlast)."""
         caps = self.caps(timeout=timeout)
         ids = {k: v for k, v in (ids or {}).items() if v not in (None, "", 0)}
         movie = kind is SearchKind.MOVIE
@@ -423,7 +464,12 @@ class NewznabClient:
         elif query:
             params["t"] = "search"
             params["q"] = query
-            if not movie and season is not None:
+            if isinstance(episode, str):
+                params["q"] += f" {season} {episode.replace('/', ' ')}"
+            elif episode is None and (season or 0) >= 1900:
+                # The year of a show posted by date.
+                params["q"] += f" {season}"
+            elif not movie and season is not None:
                 params["q"] += f" S{season:02d}" + (
                     f"E{episode:02d}" if episode is not None else ""
                 )
@@ -437,7 +483,9 @@ class NewznabClient:
             if episode is not None and "ep" in mode:
                 params["ep"] = str(episode)
 
-        return self._items(params, kind, categories, offset, limit, timeout)
+        page = self._items(params, kind, categories, offset, limit, timeout)
+        page.by_id = usable is not None
+        return page
 
     def rss(
         self, categories: list[int] | None = None, *, limit: int = 100, offset: int = 0
@@ -471,7 +519,7 @@ class NewznabClient:
         offset: int,
         limit: int,
         timeout: float | None = None,
-    ) -> list[NewznabItem]:
+    ) -> NewznabPage:
         if categories is None:
             categories = list(
                 {
@@ -487,12 +535,19 @@ class NewznabClient:
             "limit": str(limit),
             "extended": "1",
         }
-        return self._parse_items(self._get_answer(params, timeout))
+        page, received, total = self._parse_items(self._get_answer(params, timeout))
+        # Some indexers send fewer than were asked for and say how many there are in all.
+        read = offset + received
+        if received and (received >= limit or (total or 0) > read):
+            page.next_offset = read
+        return page
 
-    def _parse_items(self, body: bytes) -> list[NewznabItem]:
+    def _parse_items(self, body: bytes) -> tuple[NewznabPage, int, int | None]:
         """The posts of an answer, each freed once it is read: at most ``_MAX_ITEMS``, and of
-        a longer answer than ``_XML_MAX_BYTES`` those that are whole within it."""
-        items: list[NewznabItem] = []
+        a longer answer than ``_XML_MAX_BYTES`` those that are whole within it. With them, how
+        many the answer held there, the ones not kept too, and how many it says there are."""
+        items = NewznabPage()
+        received, total = 0, None
         try:
             parse = SafeET.iterparse(io.BytesIO(body[:_XML_MAX_BYTES]), events=("start", "end"))
             _, root = next(parse)
@@ -502,22 +557,25 @@ class NewznabClient:
                 depth += 1 if event == "start" else -1
                 if depth > _MAX_DEPTH:
                     raise NewznabIndexerError("unreadable response (nested too deep)")
+                if event == "start" and el.tag == f"{_NS_NEWZNAB}response":
+                    total = _int(el.get("total"))
                 if event == "end" and el.tag == "item":
-                    items.append(self._parse_item(el))
+                    received += 1
+                    if len(items) < _MAX_ITEMS:
+                        items.append(self._parse_item(el))
                     el.clear()
-                    if len(items) == _MAX_ITEMS:
-                        break
         except (ParseError, DefusedXmlException, ValueError) as exc:
             # Cut at the limit, an answer ends part way through its document.
             cut = isinstance(exc, ParseError) and len(body) > _XML_MAX_BYTES
-            if not (cut and items):
+            # Nor does what follows the last post kept cost the ones kept.
+            if not (items and (cut or len(items) == _MAX_ITEMS)):
                 raise _unreadable(exc) from None
             logger.warning(
                 "indexer %s: answer cut at the size limit, %d posts read",
                 self._config.name,
                 len(items),
             )
-        return items
+        return items, received, total
 
     def _get_answer(
         self, params: dict[str, str], timeout: float | None, *, max_bytes: int | None = None

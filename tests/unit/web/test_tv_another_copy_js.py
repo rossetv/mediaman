@@ -167,5 +167,11 @@ def test_the_tv_says_the_swap_in_the_words_of_the_card_on_a_phone() -> None:
     assert [words for words in said if words not in tv] == []
 
 
+def test_the_tv_says_why_a_swap_was_given_up_on_and_offers_to_try_again() -> None:
+    out = _run("anotherCopyGaveUp")
+    assert "No copy that came could be used." in out["says"]
+    assert out["buttons"] == ["Try again", "Back"]
+
+
 def test_a_swap_whose_download_a_person_stopped_is_offered_again() -> None:
     assert _run("anotherCopyStopped")["buttons"] == ["Try again", "Back"]

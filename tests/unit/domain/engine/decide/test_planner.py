@@ -8,10 +8,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import current, state
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.planner import DueSearch, next_search_at
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store, wanted
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -39,8 +40,10 @@ def _movie(conn, n, *, quality=None, **fields):
     return mid
 
 
-def _on_a_readable_disk(conn, tmp_path):
-    """The sweep leaves a title be whose disk it cannot read."""
+def _on_a_readable_disk(conn, tmp_path, monkeypatch):
+    """The sweep leaves a title be whose disk it cannot read, or while no engine runs to say
+    which disks a download goes through."""
+    monkeypatch.setattr(current, "engine", lambda: FakeEngine(now=NOW))
     root = store.add_root_folder(conn, "movie", str(tmp_path), _iso(NOW))
     conn.execute("UPDATE engine_movies SET root_folder_id = ?, path = title", (root,))
     conn.commit()
@@ -162,12 +165,21 @@ def test_due_searches_wait_for_the_first_step_after_airing_and_skip_queued_units
     assert DueSearch(just_aired, "new_episode") in planner.due_searches(conn, NOW + 5 * MINUTE)
 
 
+def test_a_new_episode_does_not_wait_for_its_seasons_turn_in_the_backlog(conn):
+    unit = _episode(conn, 801, timedelta(minutes=20))
+    search_state.enqueue(conn, unit, "backlog", _iso(NOW - timedelta(days=2)))
+    assert planner.due_searches(conn, NOW) == [DueSearch(unit, "new_episode")]
+
+    search_state.enqueue(conn, unit, "new_episode", _iso(NOW))
+    assert planner.due_searches(conn, NOW) == []
+
+
 def test_the_cutoff_sweep_takes_one_an_hour_oldest_first_and_none_searched_this_week(
-    conn, tmp_path
+    conn, tmp_path, monkeypatch
 ):
     profile = _profile(conn, "movie", "Bluray-1080p")
     movies = [_movie(conn, n, quality="HDTV-720p", profile_id=profile) for n in range(3)]
-    _on_a_readable_disk(conn, tmp_path)
+    _on_a_readable_disk(conn, tmp_path, monkeypatch)
     for movie, ago in ((movies[0], timedelta(days=2)), (movies[1], timedelta(days=8)),
                        (movies[2], timedelta(days=9))):  # fmt: skip
         job = search_state.enqueue(conn, Unit("movie", movie), "cutoff", _iso(NOW - ago))
@@ -179,17 +191,23 @@ def test_the_cutoff_sweep_takes_one_an_hour_oldest_first_and_none_searched_this_
         conn.commit()
 
     assert planner.due_searches(conn, NOW) == [DueSearch(Unit("movie", movies[2]), "cutoff")]
-    search_state.enqueue(conn, Unit("movie", movies[2]), "cutoff", _iso(NOW))
+    job = search_state.enqueue(conn, Unit("movie", movies[2]), "cutoff", _iso(NOW))
+    # However long it waits, no other joins it: they would all run at once when they may.
+    assert planner.due_searches(conn, NOW + 61 * MINUTE) == []
+    conn.execute("UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (_iso(NOW), job))
+    conn.commit()
     assert planner.due_searches(conn, NOW + 59 * MINUTE) == []
     assert planner.due_searches(conn, NOW + 61 * MINUTE) == [
         DueSearch(Unit("movie", movies[1]), "cutoff")
     ]
 
 
-def test_a_cutoff_unmet_unit_is_swept_again_only_a_week_after_its_last_search(conn, tmp_path):
+def test_a_cutoff_unmet_unit_is_swept_again_only_a_week_after_its_last_search(
+    conn, tmp_path, monkeypatch
+):
     profile = _profile(conn, "movie", "Bluray-1080p")
     unit = Unit("movie", _movie(conn, 1, quality="HDTV-720p", profile_id=profile))
-    _on_a_readable_disk(conn, tmp_path)
+    _on_a_readable_disk(conn, tmp_path, monkeypatch)
     job = search_state.enqueue(conn, unit, "cutoff", _iso(NOW - timedelta(hours=2)))
     conn.execute(
         "UPDATE engine_search_jobs SET started_at = created_at, finished_at = created_at"

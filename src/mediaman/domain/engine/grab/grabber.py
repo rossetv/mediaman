@@ -265,6 +265,10 @@ class Grabber:
             if untold := _held_untold(conn, unit, candidate):
                 raise NamesNoEpisode(untold)
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
+        if origin != "press" and failures.deleted_by_hand(
+            conn, unit.kind, unit.title_id, candidate.name
+        ):
+            raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
         if blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
@@ -322,6 +326,8 @@ class Grabber:
                 )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
+        if not limited:
+            allowance.make_way(conn, self._clock())
 
         gone: list[Candidate] = []
         try:

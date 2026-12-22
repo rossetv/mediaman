@@ -106,10 +106,13 @@ def test_a_progress_that_raises_ends_the_copy_and_leaves_no_temp(paths, other_di
     def stop(_done, _total):
         raise RuntimeError("stopped")
 
+    noted = []
     with pytest.raises(RuntimeError):
-        transfer(str(src), str(dest), progress=stop)
+        transfer(str(src), str(dest), progress=stop, note=lambda *file: noted.append(file))
     assert src.exists() and not dest.exists()
     assert _leftovers(dest.parent) == []
+    [(part, size)] = noted
+    assert os.path.dirname(part) == str(dest.parent) and size == 1000
 
 
 def test_a_copy_without_room_writes_nothing(paths, other_disk, monkeypatch):

@@ -18,6 +18,7 @@ from mediaman.domain.engine.importing.transfer import Failed, Failure
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.library import store
 from mediaman.platform.db.connection import _configure_connection
+from mediaman.platform.storage import disk_reads
 
 _WAIT = 5
 
@@ -112,6 +113,49 @@ def test_a_look_through_a_finished_folder_holds_up_no_import_of_its_disk(importe
     importer.open("a1")
     assert imported.result(_WAIT).detail == "a1" and not look.done()
     importer.open("a-look")
+
+
+def test_a_disk_that_hangs_holds_up_neither_the_hand_over_nor_another_disks_imports(
+    importer, workers, monkeypatch
+):
+    answers, waited_out = threading.Event(), []
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+
+    def disk_key(root):
+        if root == "/disk-a" and not answers.wait(_WAIT):
+            waited_out.append(root)
+        return root
+
+    monkeypatch.setattr(disks, "disk_key", disk_key)
+    workers.start()
+    try:
+        workers.hand_over(_job("a1"), "/in/a1")
+        b1 = workers.hand_over(_job("b1"), "/in/b1")
+        importer.open("b1")
+        assert b1.result(_WAIT).detail == "b1"
+        assert not waited_out
+    finally:
+        answers.set()
+
+
+def test_the_tidy_runs_apart_and_not_again_while_one_hangs(importer, workers):
+    answers, tidied = threading.Event(), []
+
+    def sweep_leftovers():
+        tidied.append(threading.current_thread())
+        answers.wait(_WAIT)
+
+    importer.sweep_leftovers = sweep_leftovers
+    workers.start()
+    try:
+        workers.tidy()
+        workers.tidy()
+        a1 = workers.hand_over(_job("a1"), "/in/a1")
+        importer.open("a1")
+        assert a1.result(_WAIT).detail == "a1"
+        assert len(tidied) == 1 and tidied[0] is not threading.current_thread()
+    finally:
+        answers.set()
 
 
 def test_unfinished_imports_are_resumed_on_their_disk(importer, workers):

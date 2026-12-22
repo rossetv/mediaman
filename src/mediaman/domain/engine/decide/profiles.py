@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from mediaman.domain.engine.release import quality as q
+from mediaman.domain.engine.release.language import MULTI, UNKNOWN
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.profile import QualityProfile
 from mediaman.domain.engine.release.upgrade import Standing
 
@@ -137,11 +139,23 @@ def file_quality(file_row: Row) -> q.Quality:
     return quality_named(file_row["quality_name"])
 
 
+def _languages(file_row: Row, kind: q.Kind) -> list[str]:
+    """The file's languages as stored; where those do not say which they are, as the name of
+    the release it came from reads now, if that says more."""
+    stored: list[str] = json.loads(file_row["languages"] or "[]")
+    name = file_row["release_title"]
+    if name and (MULTI in stored or UNKNOWN in stored):
+        read = parse_release(name, kind).languages
+        if read != [UNKNOWN]:
+            return read
+    return stored
+
+
 def file_standing(
     file_row: Row, profile: QualityProfile, original_language: str | None = None
 ) -> Standing:
     """The file as ``is_upgrade`` compares it, scored with ``profile``'s language rules."""
-    languages = json.loads(file_row["languages"] or "[]")
+    languages = _languages(file_row, profile.kind)
     return Standing(
         quality=file_quality(file_row),
         revision=q.Revision(
@@ -150,6 +164,7 @@ def file_standing(
         score=profile.language_score(languages, original_language),
         release_group=file_row["release_group"],
         release_name=file_row["release_title"],
+        language_open=profile.leaves_open(languages, original_language),
     )
 
 

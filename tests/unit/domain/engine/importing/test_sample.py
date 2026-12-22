@@ -278,3 +278,42 @@ def test_an_ffmpeg_that_takes_too_long_is_left_unclear(monkeypatch, tmp_path):
     monkeypatch.setattr(sample, "find_ffmpeg", lambda: "/usr/local/bin/ffmpeg")
     monkeypatch.setattr(sample.subprocess, "run", run)
     assert detect_sample(_zeros(tmp_path / "a.mp4"), 45) is SampleResult.INDETERMINATE
+
+
+_MB = 1 << 20
+_EBML = b"\x1a\x45\xdf\xa3\x84mkv!\x18\x53\x80\x67\x01"
+_FTYP = (16).to_bytes(4, "big") + b"ftypisom\0\0\0\0"
+
+
+@pytest.mark.parametrize(
+    ("name", "head", "says", "whole"),
+    [
+        ("a.mkv", _EBML, (8 * _MB).to_bytes(7, "big"), False),
+        ("a.mkv", _EBML, (4 * _MB).to_bytes(7, "big"), True),
+        # Written live: no length was known.
+        ("a.mkv", _EBML, b"\xff" * 7, True),
+        ("a.mp4", _FTYP, (8 * _MB).to_bytes(4, "big") + b"mdat", False),
+        ("a.mp4", _FTYP, b"\0\0\0\1mdat" + (8 * _MB).to_bytes(8, "big"), False),
+        ("a.mp4", _FTYP, (4 * _MB).to_bytes(4, "big") + b"mdat", True),
+        # Something put after its end is no part of it.
+        ("a.mp4", _FTYP + (16).to_bytes(4, "big") + b"moovmmmmmmmm", b"TAG \0word", True),
+        # To the end of the file, however long that is.
+        ("a.mp4", _FTYP, b"\0\0\0\0mdat", True),
+        ("a.ts", b"\x47", b"@\0", True),
+    ],
+)
+def test_a_file_shorter_than_its_own_header_says_is_no_whole_video(
+    tmp_path, monkeypatch, name, head, says, whole
+):
+    monkeypatch.setattr(sample, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(sample, "_ask", lambda _ffmpeg, _path: 3000.0)
+    path = tmp_path / name
+    with path.open("wb") as file:
+        file.write(head + says)
+        file.truncate(4 * _MB + len(head + says))
+
+    if whole:
+        assert sample.read_runtime(path) == 3000.0
+    else:
+        with pytest.raises(sample.CutShort):
+            sample.read_runtime(path)

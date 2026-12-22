@@ -36,7 +36,9 @@ class EpisodeInfo:
     """One episode as a source numbers it.
 
     air_date_utc is an ISO 8601 string or None: a bare date when the source gives no time of
-    day, else a time in UTC. runtime_minutes is the episode's own length, None when unknown.
+    day, else a time in UTC. aired_on is the night it belongs to where it was shown, as TVmaze gives
+    it, which that time may not fall on; after_midnight says it started in the small hours, when
+    TMDB may date it the day after that night. runtime_minutes is the episode's own length, None when unknown.
     """
 
     season_number: int
@@ -50,6 +52,8 @@ class EpisodeInfo:
     scene_episode: int | None = None
     scene_absolute: int | None = None
     runtime_minutes: int | None = None
+    aired_on: str | None = None
+    after_midnight: bool = False
 
     def __post_init__(self) -> None:
         # Season 0 holds specials; episode numbers start at 1.
@@ -95,6 +99,8 @@ class SeriesInfo:
     runtime_minutes: int | None = None
     seasons: tuple[SeasonInfo, ...] = ()
     alt_titles: tuple[AltTitle, ...] = ()
+    #: News or a talk show, whose episodes are posted by the day they aired.
+    by_date: bool = False
 
     def __post_init__(self) -> None:
         _positive(

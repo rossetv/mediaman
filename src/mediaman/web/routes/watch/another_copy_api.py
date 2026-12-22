@@ -1,6 +1,7 @@
 """Another copy of a film or an episode whose file cannot play here, nor be converted: one press
 has the download engine fetch a copy that plays and swap it in, with the old file kept until the new one is in (``domain.media_actions.swap``). The press
-stands for the later swap too: a title for which no copy was found is looked at again every day.
+stands for the later swap too: a title for which no copy was found is looked at again every day,
+until as many copies as mediaman tries could not be used.
 
 Anyone signed in may press, for a title they can watch; the copy shows with their downloads.
 """
@@ -110,8 +111,8 @@ def another_copy_state(
     request: Request, rating_key: str, username: str = Depends(get_current_user)
 ) -> Response:
     """Where the swap of the title is: ``step`` is looking, downloading, replacing, done,
-    waiting, retry, limit or not_in_arr, or null where one may be asked for: none was, or a
-    person stopped its download; a swap that is done of a title that has had the most
+    waiting, retry, limit or not_in_arr, or null where one may be asked for: none was, a
+    person stopped its download, or mediaman gave up on the copies that came (``gave_up``); a swap that is done of a title that has had the most
     replacements also has ``spent``;
     ``reason`` says it in a person's words; ``tried`` whether a swap was asked for. A press that
     waits behind a swap of the same file is told that swap's state. Plex is asked only of a

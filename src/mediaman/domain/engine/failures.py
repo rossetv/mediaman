@@ -7,8 +7,9 @@
 * Ours (no space, a move or permission error, a path mapping, an unmounted root folder): the
   grab is held with the reason and the admin is told; nothing is blocklisted or counted.
 * A job the download client reports as deleted by hand: the grab is cancelled; nothing is
-  blocklisted or counted. A job that is merely gone from the client is no proof of that,
-  and its grab is held instead (importing.watcher).
+  blocklisted or counted. Only a person asking takes that release again, and the next search
+  waits as after one that took nothing. A job that is merely gone from the client is no proof
+  of a deletion, and its grab is held instead (importing.watcher).
 
 After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is grabbed in the
 failed one's place, the planner searches it only weekly, and its requesters are owed the
@@ -50,6 +51,8 @@ DELETED_BY_HAND = "the download was deleted in the download client"
 NO_VIDEO = "the download holds no video to import"
 #: Why a grab whose files are no video failed.
 NOT_A_VIDEO = "the download holds no readable video"
+#: Why a grab failed whose file was cut short, as NZBGet does when it moves one to a full disk.
+CUT_SHORT = "the download's file was cut short as the disk was full"
 #: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
 SKIPPED = "NZBGet skipped it as one it had before"
 #: Why a grab failed whose download's videos are not what it is for, or only a part of it.
@@ -97,12 +100,15 @@ def release_failed(
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return None
+    # Cut short once is the disk's doing; again, it was posted so.
+    blamed = reason != CUT_SHORT or _cut_short_before(conn, grab)
     gave_up = state.fail_release(
-        conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab)
+        conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab) if blamed else ()
     )
     if gave_up is None:
         return None
-    logger.info("the download of %s failed and was blocklisted: %s", grab["release_title"], reason)
+    done = "failed and was blocklisted" if blamed else "failed"
+    logger.info("the download of %s %s: %s", grab["release_title"], done, reason)
     if gave_up:
         _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
     grab_next(conn, grab_id, now=now, next_release=next_release)
@@ -114,6 +120,17 @@ def release_failed(
             "flagging the failed download of %s as retrying failed", grab["release_title"]
         )
     return gave_up
+
+
+def _cut_short_before(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND release_title = ?"
+            " AND id != ? AND last_error = ? LIMIT 1",
+            (grab["kind"], grab["title_id"], grab["release_title"], grab["id"], CUT_SHORT),
+        ).fetchone()
+        is not None
+    )
 
 
 def one_name(count: int) -> str:
@@ -181,9 +198,36 @@ def hold(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bo
 
 def job_deleted(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
     """The download client reports the grab's job as deleted by hand: cancel the grab, with nothing
-    blocklisted or counted, so what it was for is searched for again. False when the grab is
-    past downloading (or finished), and then it is left as it is."""
-    return state.cancel_grab(conn, grab_id, now, error=DELETED_BY_HAND)
+    blocklisted or counted, so what it was for stays wanted. False when the grab is past
+    downloading (or finished), and then it is left as it is."""
+    if not state.cancel_grab(conn, grab_id, now, error=DELETED_BY_HAND):
+        return False
+    for kind, title_id, season in state.grab_units(conn, grab_id):
+        # Recorded as a search: the wait before the next one runs from the last.
+        job_id = state.open_search_job(
+            conn,
+            kind,
+            title_id,
+            "backlog",
+            now,
+            season_number=None if kind == "movie" else season,
+        )
+        state.finish_search_job(conn, job_id, "deleted_by_hand", now)
+    return True
+
+
+def deleted_by_hand(conn: sqlite3.Connection, kind: str, title_id: int, release: str) -> bool:
+    """Whether the title's latest download of *release* was deleted by hand in the client."""
+    key = name_key(release)
+    rows = conn.execute(
+        "SELECT release_title, state, last_error FROM engine_grabs"
+        " WHERE kind = ? AND title_id = ? ORDER BY id DESC",
+        (kind, title_id),
+    )
+    for name, how, error in rows:
+        if name_key(name) == key:
+            return bool(how == "cancelled" and error == DELETED_BY_HAND)
+    return False
 
 
 def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:

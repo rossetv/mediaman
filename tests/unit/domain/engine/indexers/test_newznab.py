@@ -74,6 +74,82 @@ def test_caps_cached_per_client() -> None:
     assert http.get.call_count == 1
 
 
+_BAD_CAPS = b"<html><body>Down for maintenance</body></html>"
+
+
+def test_an_answer_with_no_search_by_id_is_not_kept_for_good() -> None:
+    now = [0.0]
+    http = MagicMock()
+    http.get.side_effect = [
+        _resp(b)
+        for b in (_BAD_CAPS, _fix("results.xml"), _fix("results.xml"), _fix("caps.xml"),
+                  _fix("results.xml"))
+    ]  # fmt: skip
+    c = NewznabClient(
+        NewznabConfig("https://indexer.example.invalid", KEY, "Example", 4),
+        http=http,
+        clock=lambda: now[0],
+    )
+    ask = {"ids": {"tvdbid": 1}, "query": "Show"}
+
+    # Meanwhile the search goes by the name, and the indexer is not asked each time.
+    c.search(SearchKind.TV, **ask)
+    c.search(SearchKind.TV, **ask)
+    assert _params(http)["q"] == "Show"
+    now[0] = 3600.0
+    c.search(SearchKind.TV, **ask)
+
+    assert _params(http)["tvdbid"] == "1"
+
+
+def test_capabilities_that_cannot_be_asked_for_again_stay_as_they_were() -> None:
+    now = [0.0]
+    http = MagicMock()
+    http.get.side_effect = [
+        _resp(_fix("caps_minimal.xml")),
+        SafeHTTPError(500, "", "https://indexer.example.invalid"),
+        _resp(_fix("results.xml")),
+    ]
+    c = NewznabClient(
+        NewznabConfig("https://indexer.example.invalid", KEY, "Example", 4),
+        http=http,
+        clock=lambda: now[0],
+    )
+    c.caps()
+    now[0] = 3600.0
+
+    assert len(c.search(SearchKind.TV, query="Show")) == 2
+
+
+@pytest.mark.parametrize(
+    ("total", "limit", "next_offset"),
+    [(176, 100, 52), (52, 100, None), (52, 2, 52), (None, 100, None), (None, 2, 52)],
+)
+def test_a_page_says_where_the_next_starts_even_when_the_indexer_sends_short_ones(
+    total: int | None, limit: int, next_offset: int | None
+) -> None:
+    body = _fix("results.xml").decode()
+    said = "" if total is None else (
+        '<n:response xmlns:n="http://www.newznab.com/DTD/2010/feeds/attributes/"'
+        f' offset="50" total="{total}"/>'
+    )  # fmt: skip
+    c, _ = _client(_fix("caps.xml"), body.replace("<item>", said + "<item>", 1))
+
+    page = c.search(SearchKind.TV, ids={"tvdbid": 1}, offset=50, limit=limit)
+
+    assert (len(page), page.next_offset, page.by_id) == (2, next_offset, True)
+
+
+def test_the_next_page_starts_after_every_post_received_not_only_those_kept() -> None:
+    body = _fix("results.xml").decode()
+    post = body[body.index("<item>") : body.index("</item>") + len("</item>")]
+    c, _ = _client(_fix("caps.xml"), body.replace(post, post * 400, 1))
+
+    page = c.search(SearchKind.TV, ids={"tvdbid": 1})
+
+    assert (len(page), page.next_offset) == (300, 401)
+
+
 def test_tv_search_uses_only_supported_ids_and_strips_tt() -> None:
     c, http = _client(_fix("caps.xml"), _fix("results.xml"))
     items = c.search(
@@ -89,6 +165,25 @@ def test_tv_search_uses_only_supported_ids_and_strips_tt() -> None:
     assert p["season"] == "1" and p["ep"] == "2"
     assert "5030" in p["cat"].split(",")
     assert len(items) == 2
+
+
+@pytest.mark.parametrize(
+    ("caps", "sent"),
+    [
+        ("caps.xml", {"t": "tvsearch", "tvdbid": "1", "season": "2026", "ep": "12/01"}),
+        ("caps_minimal.xml", {"t": "search", "q": "Show 2026 12 01"}),
+    ],
+)
+def test_an_episode_is_asked_for_by_its_year_and_day(caps, sent) -> None:
+    c, http = _client(_fix(caps), _fix("results.xml"))
+    c.search(SearchKind.TV, ids={"tvdbid": 1}, query="Show", season=2026, episode="12/01")
+    assert sent.items() <= _params(http).items()
+
+
+def test_a_year_of_dated_posts_is_asked_for_in_words_as_the_year() -> None:
+    c, http = _client(_fix("caps_minimal.xml"), _fix("results.xml"))
+    c.search(SearchKind.TV, query="Show", season=2026)
+    assert _params(http)["q"] == "Show 2026"
 
 
 def test_imdb_only_is_sent_without_tt_prefix() -> None:
