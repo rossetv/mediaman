@@ -319,6 +319,23 @@ def test_without_a_running_engine_the_pass_evicts_nothing(conn, root, full_disk,
     assert path.exists()
 
 
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_with_downloads_off_the_pass_lets_its_notices_go_but_a_stopped_disk_stays(
+    conn, full_disk, monkeypatch, mode
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    for disk, kind in (("one", "waiting"), ("two", "stopped")):
+        conn.execute(
+            "INSERT INTO eviction_notices (disk_key, kind, updated_at) VALUES (?, ?, '2026-01-01')",
+            (disk, kind),
+        )
+    conn.commit()
+
+    assert _pass(conn)
+
+    assert [r[0] for r in conn.execute("SELECT kind FROM eviction_notices")] == ["stopped"]
+
+
 def test_a_pass_evicts_through_the_engine_until_the_disk_has_room(conn, root, full_disk, fake):
     (path,) = _fetch(fake, _release(FILM))
     full_disk[path] = 10 * GB
