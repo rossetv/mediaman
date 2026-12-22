@@ -20,7 +20,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.failures import UNREAD_RUNTIME
-from mediaman.domain.engine.importing import run, select
+from mediaman.domain.engine.importing import run, select, watcher
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -370,6 +370,11 @@ def test_the_sweep_keeps_the_old_file_of_a_failed_import_whose_title_is_not_evic
     assert _current(conn, eps[0])["id"] == old
 
 
+def _two_long(path):
+    """An old file runs as long as one episode, a new one as two."""
+    return 3000.0 if path.name.startswith("old") else 6000.0
+
+
 def test_a_multi_episode_file_replaces_both_old_files(conn, lib, show):
     root, job = lib
     _, eps = show
@@ -377,7 +382,7 @@ def test_a_multi_episode_file_replaces_both_old_files(conn, lib, show):
     release = "Example.Show.S01E01E02.1080p.WEB-DL.x264-GRP"
     _video(job / f"{release}.mkv")
     gid = _grab(conn, eps, release=release)
-    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _importer(conn, read=_two_long).import_job(_job(), str(job)).result is Result.IMPORTED
     new = _current(conn, eps[0])
     assert _current(conn, eps[1])["id"] == new["id"]
     assert [p.name for p in (root / "Example Show" / "Season 1").iterdir()] == [
@@ -475,7 +480,7 @@ def _reads(by_name):
     """A runtime reader: seconds, None for unclear, or "bad" for a file that is no video."""
 
     def read(path):
-        found = by_name[path.name]
+        found = by_name.get(path.name)
         if found == "bad":
             raise NotAVideo(path)
         return found
@@ -1346,10 +1351,10 @@ def test_a_crash_before_the_delete_only_steps_are_written_leaves_no_old_file(con
     gid = _grab(conn, eps, release=release)
     _abort_step_insert(conn, "NEW.target_path IS NULL")
     with pytest.raises(sqlite3.IntegrityError):
-        _importer(conn).import_job(_job(), str(job))
+        _importer(conn, read=_two_long).import_job(_job(), str(job))
     _allow_step_insert(conn)
-    _importer(conn).resume(gid)
-    _importer(conn).import_job(_job(), str(job))
+    _importer(conn, read=_two_long).resume(gid)
+    _importer(conn, read=_two_long).import_job(_job(), str(job))
     new = _current(conn, eps[0])
     assert [p.name for p in (root / "Example Show" / "Season 1").iterdir()] == [
         Path(new["relative_path"]).name
@@ -1718,6 +1723,217 @@ def test_half_an_episode_is_never_filed_as_the_episode_and_its_folder_stays(
     assert _current(conn, eps[0]) is None and not result.folder_removable
     grab = state.get_grab(conn, gid)
     assert is_not_placed(grab["state"], grab["last_error"]) and "): " in grab["last_error"]
+
+
+@pytest.fixture
+def lengths():
+    """The minutes of each file by its size, whatever its name, and what reads them."""
+    known = {}
+
+    def read(path):
+        minutes = known[path.stat().st_size]
+        return None if minutes is None else minutes * 60.0
+
+    return known, read
+
+
+@pytest.mark.parametrize(
+    ("name", "minutes", "taken"),
+    [
+        ("a8f3k2.mkv", 42.5, True),
+        ("a8f3k2.mkv", 40, False),
+        ("a8f3k2.mkv", 21, False),
+        ("Example.Show.S01E01.1of2.mkv", 42, False),
+    ],
+)
+def test_an_upgrade_as_long_as_the_library_file_is_whole_though_the_stored_runtime_is_wrong(
+    conn, lib, show, lengths, name, minutes, taken
+):
+    root, job = lib
+    _, eps = show
+    known, read = lengths
+    known |= {9: 42, 100: minutes}
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    conn.execute("UPDATE engine_episodes SET title = NULL")
+    conn.commit()
+    _video(job / name, b"x" * 100)
+    _grab(conn, [eps[0]])
+    result = _importer(conn, read=read, minutes=88).import_job(_job(), str(job))
+    assert result.result is (Result.IMPORTED if taken else Result.FAILED)
+    assert (_current(conn, eps[0])["id"] != old) is taken
+
+
+def test_a_short_upgrade_is_not_judged_while_the_library_file_is_away(conn, lib, show, lengths):
+    root, job = lib
+    _, eps = show
+    known, read = lengths
+    known |= {9: 42, 100: 42}
+    _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / "a8f3k2.mkv", b"x" * 100)
+    gid = _grab(conn, [eps[0]])
+    for name in ("Other Show", "Example Show"):
+        (root / name).rename(root.parent / name)
+    result = _importer(conn, read=read, minutes=88).import_job(_job(), str(job))
+    assert result.result is Result.HELD and "not mounted" in result.detail
+    assert state.get_grab(conn, gid)["state"] == "held"
+
+
+def _short_one(conn, lib, ep, read, release, tracking, name, size):
+    """Imports a release of one file of *size*, its folder kept as the watcher records it."""
+    folder = lib[0] / ".mediaman-incoming" / "mm-tv" / tracking
+    names = [name] if isinstance(name, str) else name
+    for n, one in enumerate(names):
+        _video(folder / one, b"x" * (size + n))
+    gid = _grab(conn, [ep], release=release, tracking=tracking)
+    result = _importer(conn, read=read, minutes=120).import_job(_job(tracking), str(folder))
+    if result.folder is run.Folder.KEPT:
+        watcher._keep_folder(conn, str(folder), {"videos": [], "bytes": size, "by": [tracking]})
+    return gid, folder, result.result
+
+
+@pytest.mark.parametrize(
+    ("release", "name", "size", "minutes", "taken"),
+    [
+        ("Example.Show.S01E01.720p.WEB-DL-OTHER", "b.mkv", 200, 41.5, True),
+        ("Example.Show.S01E01.720p.WEB-DL-OTHER", "b.mkv", 200, 39, False),
+        ("Example.Show.S01E01.720p.WEB-DL-GRP", "b.mkv", 200, 42, False),
+        ("Example.Show.S01E01.720p.WEB-DL", "b.mkv", 200, 42, False),
+        # The first group's file under another name, and the same bytes.
+        ("Example.Show.S01E01.720p.WEB-DL-OTHER", "Example.Show.S01E01-GRP.mkv", 200, 42, False),
+        ("Example.Show.S01E01.720p.WEB-DL-OTHER", "b.mkv", 100, 42, False),
+        ("Example.Show.S01E01.720p.WEB-DL-OTHER", "Example.Show.S01E01.cd1.mkv", 200, 42, False),
+        # Two of one length may be two halves.
+        ("Example.Show.S01E01.720p.WEB-DL-OTHER", ["b.mkv", "c.mkv"], 200, 42, False),
+    ],
+)
+def test_a_second_video_of_one_length_by_another_group_is_whole_and_no_other_is(
+    conn, lib, show, lengths, release, name, size, minutes, taken
+):
+    _, eps = show
+    known, read = lengths
+    known |= {100: 42, 200: minutes, 201: minutes}
+    conn.execute("UPDATE engine_episodes SET title = NULL")
+    conn.commit()
+    first = ("Example.Show.S01E01.1080p.WEB-DL-GRP", "trk-a", "a.mkv", 100)
+    held, folder, result = _short_one(conn, lib, eps[0], read, *first)
+    assert result is Result.FAILED
+    result = _short_one(conn, lib, eps[0], read, release, "trk-b", name, size)[2]
+    assert result is (Result.IMPORTED if taken else Result.FAILED)
+    assert (_current(conn, eps[0]) is not None) is taken
+    # The first stays where a person sees it.
+    grab = state.get_grab(conn, held)
+    assert is_not_placed(grab["state"], grab["last_error"]) and (folder / "a.mkv").exists()
+
+
+@pytest.mark.parametrize(("first", "library"), [("cd1.mkv", None), (["a.mkv", "b.mkv"], None),
+                                                ("a.mkv", 110), ("a.mkv", "unread")])  # fmt: skip
+def test_two_halves_of_one_length_are_no_whole_where_anything_says_they_are_halves(
+    conn, lib, show, lengths, first, library
+):
+    root, _job_folder = lib
+    _, eps = show
+    known, read = lengths
+    known |= {100: 55, 101: 55, 200: 55, 9: None if library == "unread" else library}
+    if library is not None:
+        old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _short_one(conn, lib, eps[0], read, "Example.Show.S01E01.1080p.WEB-DL-GRP", "trk-a", first, 100)
+    second = ("Example.Show.S01E01.1080p.WEB-DL-OTHER", "trk-b", "d.mkv", 200)
+    assert _short_one(conn, lib, eps[0], read, *second)[2] is Result.FAILED
+    assert library is None or _current(conn, eps[0])["id"] == old
+
+
+@pytest.mark.parametrize(
+    ("runtime", "library", "files"),
+    [
+        # Discs of a longer cut than the stored runtime is of.
+        (179, 179, {"Example.Film.Disc.1.mkv": (90, 106), "Example.Film.Disc.2.mkv": (110, 129)}),
+        (179, 179, {"Example.Film.cd2.mkv": (110, 129)}),
+        (179, 179, {"vid1.mkv": (90, 106), "vid2.mkv": (110, 129)}),
+        # No runtime is known, but the library's file tells.
+        (None, 100, {"a8f3k2.mkv": (90, 3)}),
+        (None, 100, {"a8f3k2.mkv": (90, 64)}),
+        (None, 100, {"Example.Film.cd2.mkv": (90, 70)}),
+    ],
+)
+def test_a_part_that_runs_long_or_against_no_known_runtime_never_replaces_the_film(
+    conn, library_film, lengths, runtime, library, files
+):
+    movie, old, job = library_film
+    read = _download(job, files)
+    old.write_bytes(b"x" * 15)
+    _grab(conn, movie=movie, release="Example.Film.2020.1080p.WEB-DL-GRP")
+
+    def reads(path):
+        return library * 60.0 if path == old else read(path)
+
+    result = _importer(conn, read=reads, minutes=runtime).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and not result.folder_removable
+    assert _film_now(conn, movie) == old and old.exists()
+    [(why,)] = conn.execute("SELECT last_error FROM engine_grabs").fetchall()
+    assert "it runs " in why
+
+
+@pytest.mark.parametrize(
+    ("runtime", "files"),
+    [
+        (100, {"film.mkv": (900, 100), "Film.Making.Of.1080p.BluRay.mkv": (100, 68)}),
+        (100, {"Film.720p.mkv": (900, 100), "Film.Documentary.1080p.mkv": (100, 68)}),
+        (None, {"film.mkv": (900, 100), "Film.Making.Of.1080p.BluRay.mkv": (100, 68)}),
+        (100, {"film.mkv": (900, 100), "Film.Making.Of.1080p.mkv": (100, 97)}),
+        (140, {"film.mkv": (900, 100), "Film.Making.Of.1080p.BluRay.mkv": (100, 95)}),
+    ],
+)
+def test_an_extra_whose_name_states_a_better_quality_is_not_the_film(
+    conn, library_film, runtime, files
+):
+    movie, _old, job = library_film
+    read = _download(job, files)
+    _grab(conn, movie=movie, release="Example.Film.2020.1080p.WEB-DL-GRP")
+    result = _importer(conn, read=read, minutes=runtime).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED
+    assert _film_now(conn, movie).stat().st_size == 900 * 1024 * 1024
+    assert not result.folder_removable
+
+
+def test_a_part_of_an_episode_that_runs_most_of_its_slot_is_not_the_episode(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    conn.execute("UPDATE engine_episodes SET title = 'Pilot'")
+    conn.commit()
+    files = {"Example.Show.S01E01.Part.1.mkv": (90, 42), "Example.Show.S01E01.Part.2.mkv": (90, 40)}
+    read = _download(job, files)
+    _grab(conn, [eps[0]])
+    result = _importer(conn, read=read, minutes=60).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and _current(conn, eps[0]) is None
+
+
+def test_a_library_file_of_two_episodes_says_nothing_of_how_long_one_runs(conn, lib, show):
+    root, job = lib
+    _, eps = show
+    _old_file(conn, root, eps, "Season 1/both.mkv")
+    read = _download(job, {"Example.Show.S01E01.mkv": (90, 44)})
+    _grab(conn, [eps[0]])
+    result = _importer(
+        conn, read=lambda path: 5280.0 if path.name == "both.mkv" else read(path)
+    ).import_job(_job(), str(job))
+    assert result.result is Result.IMPORTED
+
+
+def test_what_a_download_left_of_an_episode_it_gave_is_no_second_video_of_it(
+    conn, lib, show, lengths
+):
+    root, _job_folder = lib
+    _, eps = show
+    known, read = lengths
+    known |= {300: 110, 301: 55, 200: 55}
+    names = ["Example.Show.S01E01.mkv", "Example.Show.S01E01.PROPER.mkv"]
+    first = ("Example.Show.S01E01.1080p.WEB-DL-GRP", "trk-a", names, 300)
+    assert _short_one(conn, lib, eps[0], read, *first)[2] is Result.IMPORTED
+    (root / "Example Show" / _current(conn, eps[0])["relative_path"]).unlink()
+    conn.execute("UPDATE engine_episodes SET file_id = NULL")
+    conn.commit()
+    second = ("Example.Show.S01E01.1080p.WEB-DL-OTHER", "trk-b", "d.mkv", 200)
+    assert _short_one(conn, lib, eps[0], read, *second)[2] is Result.FAILED
 
 
 def test_a_language_and_its_channels_are_no_part_of_an_episode(conn, lib, show):

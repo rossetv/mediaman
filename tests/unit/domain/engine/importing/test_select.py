@@ -357,9 +357,7 @@ def test_a_file_only_its_size_can_judge_is_held_to_what_its_release_says_it_is(
 @pytest.mark.parametrize(
     "name",
     [
-        "Example.Film.2020.1of2.mkv",
-        "CD1/a8f3k2.mkv",
-        "Example.Film.2020.Part.1.mkv",
+        "Example.Film.2020.DUAL.PT5.1.mkv",
         "a8f3k2.mkv",
         "movie-interview.mkv",
         "Sample/movie.mkv",
@@ -368,12 +366,18 @@ def test_a_file_only_its_size_can_judge_is_held_to_what_its_release_says_it_is(
 )
 @pytest.mark.parametrize(("minutes", "whole"), [(100, True), (66, True), (64, False), (50, False)])
 def test_a_film_is_told_from_a_part_of_it_by_how_long_it_runs_not_by_its_name(name, minutes, whole):
-    files = {name: (1000, minutes), "other.mkv": (900, 20)}
+    files = {name: (1000, minutes), "other.mkv": (300, 20)}
     taken, selection = _taken(files, _film(minutes=100))
     assert taken == ({name} if whole else set())
     if not whole:
         details = {left.file.relative: left.detail for left in selection.flagged}
         assert details[name] == f"it runs {minutes} of 100 minutes"
+
+
+@pytest.mark.parametrize("name", ["Film.1of2.mkv", "CD1/a8f3k2.mkv", "Film.Part.1.mkv"])
+@pytest.mark.parametrize(("minutes", "whole"), [(100, True), (91, True), (89, False)])
+def test_a_part_number_counts_until_a_film_runs_nearly_its_runtime(name, minutes, whole):
+    assert _taken({name: (1000, minutes)}, _film(minutes=100))[0] == ({name} if whole else set())
 
 
 def test_each_episode_is_held_to_its_own_runtime_and_a_double_to_both():

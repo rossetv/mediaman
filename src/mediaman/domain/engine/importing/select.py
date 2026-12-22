@@ -5,10 +5,10 @@ added the job. Names are never trusted for this: two releases can share one, and
 else added has no tracking id at all.
 
 Choosing the files is a pure decision over the files found and how long they run. A video is
-the whole of a film or episode when it runs about as long as that does, whatever its name says,
-and is never taken for it when it does not (Videos.whole). Its name is read only where no length
-can tell, and then any doubt leaves it for a person: half a film filed as the film would replace
-a whole one.
+the whole of a film or episode when it runs nearly as long as that does, whatever its name says,
+and never when it runs far shorter, unless what is known of that is wrong (Videos.whole). In
+between, and where no length can tell, its name and the files beside it count too, and any doubt
+leaves it for a person: half a film filed as the film would replace a whole one.
 
 The extras rules are adapted from Sonarr (https://github.com/Sonarr/Sonarr),
 MediaFiles/DiskScanService.cs, Copyright (c) Team Sonarr, GPL-3.0.
@@ -53,6 +53,10 @@ MAX_ENTRIES = 5000
 #: The share of a film's or episode's runtime that a video of the whole of it runs at least. An
 #: episode's runtime is often its slot with the adverts, 60 minutes for 42; a half runs near 50%.
 WHOLE = 0.65
+#: The share from which a video is the whole whatever its name says.
+SURE = 0.9
+#: How near each other the lengths of two videos of the same thing are.
+AGREES = 0.97
 
 _SKIPPED_FOLDERS = frozenset({"@eadir", "plex versions"})
 _EXTRAS_FOLDER = re.compile(
@@ -432,14 +436,34 @@ def same_size(one: int, other: int) -> bool:
 # === How long each runs ===
 
 
+@dataclass(frozen=True)
+class Elsewhere:
+    """How long the same film, or the same episodes, run elsewhere, in seconds."""
+
+    #: In the library, by the episodes; None when it has none, or that cannot be told.
+    library: Callable[[tuple[int, ...]], float | None] = lambda _ids: None
+    #: In the library and in other downloads, for a file and the episodes it is taken to hold.
+    lengths: Callable[[VideoFile, tuple[int, ...]], Iterable[float]] = lambda _file, _ids: ()
+
+
+NOWHERE = Elsewhere()
+
+
 class Videos:
     """The videos *files* of the download of *grab*, each read once, and what each may be."""
 
-    def __init__(self, files: Sequence[VideoFile], grab: GrabMatch, read: RuntimeReader) -> None:
-        self.files, self._grab = files, grab
+    def __init__(
+        self,
+        files: Sequence[VideoFile],
+        grab: GrabMatch,
+        read: RuntimeReader,
+        elsewhere: Elsewhere = NOWHERE,
+    ) -> None:
+        self.files, self._grab, self._elsewhere = files, grab, elsewhere
         self._kind: Kind = "movie" if grab.kind == "movie" else "tv"
         self._read = read
         self._read_already: dict[Path, float | NotAVideo | None] = {}
+        self.whole = cache(self._whole)
         self.check = cache(self._check)
         self.claim = cache(self._claim_of)
         self._parsed = cache(self._parse)
@@ -486,20 +510,74 @@ class Videos:
         known = [minutes for minutes in each if minutes]
         return sum(known) if known and len(known) == len(each) else None
 
-    def whole(self, file: VideoFile) -> bool | None:
-        """Whether *file* runs as long as the whole of what it is taken to hold; None when no
-        runtime is known, or the file's length cannot be read."""
-        minutes, length = self._minutes(file), self.length(file)
-        return length >= WHOLE * 60 * minutes if minutes and length else None
+    def _whole(self, file: VideoFile) -> bool | None:
+        """Whether *file* runs as long as the whole of what it is taken to hold; None when nothing
+        says how long that runs, or the file's length cannot be read.
+
+        One that runs nearly the runtime is, whatever its name says. One that only runs most of it
+        is unless something shows it to be a part (_may_be_whole): an episode without its adverts,
+        or a disc of a longer cut. The stored runtime may be wrong, so a shorter one that runs as
+        long as the same thing does elsewhere is held to that alone."""
+        expected, length = self._expected(file), self.length(file)
+        if not expected or not length:
+            return None
+        if length >= SURE * expected:
+            return True
+        ids = self.episodes(file)
+        return self._may_be_whole(file) and (
+            length >= WHOLE * expected
+            or any(
+                min(length, other) >= AGREES * max(length, other)
+                for other in self._elsewhere.lengths(file, ids)
+            )
+        )
+
+    def _expected(self, file: VideoFile) -> float | None:
+        """How long the whole of what *file* is taken to hold runs, in seconds: by the stored
+        runtime, or else by the library's file of it."""
+        if minutes := self._minutes(file):
+            return minutes * 60.0
+        ids = self.episodes(file)
+        return self._elsewhere.library(ids) if ids or self._kind == "movie" else None
+
+    def _may_be_whole(self, file: VideoFile) -> bool:
+        """Whether nothing in the download shows a file whose length can be read to be a part: a
+        part number no title has, or another video of the same thing that is far longer, or not
+        far smaller, which may be its other half unless this is a later posting of it."""
+        length, ids = self.length(file) or 0, self.episodes(file)
+
+        def against(other: VideoFile) -> bool:
+            if self.episodes(other) != ids or copy_name(other) == copy_name(file):
+                return False
+            return length < WHOLE * (self.length(other) or 0) or (
+                other.size * 3 >= file.size
+                and not self._parsed(other).revision < self._parsed(file).revision
+            )
+
+        return not self._numbers_a_part(file) and not any(map(against, self.files))
+
+    def lone_short(self, file: VideoFile) -> bool:
+        """Whether *file* is left for its length alone, so that another of its length would show
+        the stored runtime to be wrong."""
+        return (
+            self.whole(file) is False
+            and self.check(file) is not SampleResult.SAMPLE
+            and self.aside(file) is None
+            and self._may_be_whole(file)
+        )
 
     def short(self, file: VideoFile) -> str:
         """How *file* falls short of the whole, for a person; empty when nothing says it does."""
         if self.whole(file) is not False:
             return ""
-        return f"it runs {round((self.length(file) or 0) / 60)} of {self._minutes(file)} minutes"
+        length, expected = self.length(file) or 0, self._expected(file) or 0
+        part = ", so it may be only a part" if length >= WHOLE * expected else ""
+        return f"it runs {round(length / 60)} of {round(expected / 60)} minutes{part}"
 
     def _check(self, file: VideoFile) -> SampleResult:
         """Whether *file* runs too short to be anything the grab is for, or is no video."""
+        if self.whole(file):
+            return SampleResult.NOT_SAMPLE
         ids = self.episodes(file)
         episodes = [e for e in self._grab.episodes if e.id in ids] or self._grab.episodes
         known = [e.minutes for e in episodes if e.minutes]
@@ -549,13 +627,15 @@ class Videos:
 
     def _worth(self, file: VideoFile) -> tuple[object, ...]:
         """What orders videos that are each the whole: one that names its episode, then the later
-        posting, one not in a folder of extras, the better quality and the larger."""
+        posting, one not in a folder of extras, the better quality, by the release's name where
+        its own says none, and the larger."""
         parsed = self._parsed(file)
+        release = parse_release(self._grab.release_title, self._kind)
         return (
             self.claim(file) is not None,
             parsed.revision,
             not _EXTRAS_FOLDER.search(file.relative),
-            rank(self._kind, parsed.quality) or 0,
+            rank(self._kind, parsed.quality) or rank(self._kind, release.quality) or 0,
             file.size,
         )
 
@@ -724,7 +804,11 @@ def _grouped(
 
 
 def select_files(
-    files: Sequence[VideoFile], grab: GrabMatch, *, read: RuntimeReader = read_runtime
+    files: Sequence[VideoFile],
+    grab: GrabMatch,
+    *,
+    read: RuntimeReader = read_runtime,
+    elsewhere: Elsewhere = NOWHERE,
 ) -> Selection:
     """Which of a finished job's *files* to import, and the episodes or movie each holds.
 
@@ -739,7 +823,7 @@ def select_files(
     When nothing is chosen, the samples and extras are flagged too, so a job never ends
     with nothing imported and nothing to look at.
     """
-    videos = Videos(files, grab, read)
+    videos = Videos(files, grab, read, elsewhere)
     skipped: list[Left] = []
     flagged: list[Left] = []
     kept: list[VideoFile] = []

@@ -35,12 +35,13 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import json
 import logging
 import os
 import posixpath
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -54,9 +55,16 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
 from mediaman.domain.engine.failures import NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME
 from mediaman.domain.engine.importing import cleanup, disks, naming
-from mediaman.domain.engine.importing.sample import RuntimeReader, SampleResult, read_runtime
+from mediaman.domain.engine.importing.sample import (
+    NotAVideo,
+    RuntimeReader,
+    SampleResult,
+    read_runtime,
+)
 from mediaman.domain.engine.importing.select import (
+    AGREES,
     SMALL_BYTES,
+    Elsewhere,
     GrabMatch,
     JobTooLarge,
     Left,
@@ -571,7 +579,12 @@ class Importer:
         moved = {f.path: Path(taken[str(f.path)]) for f in imported}
         for file in videos:
             moved.pop(file.path, None)
-        look = Videos(beside, grab, lambda path: self._read(moved.get(path, path)))
+        look = Videos(
+            beside,
+            grab,
+            lambda path: self._read(moved.get(path, path)),
+            self._elsewhere(conn, grab),
+        )
         bad = [f.size for f in videos if look.unread(f) is Reason.NOT_A_VIDEO]
         small = 0.0 if taken else _small_beside(bad)
         covered = _coverage(conn, grab, imported, look)
@@ -720,6 +733,83 @@ class Importer:
         except OSError as exc:
             logger.warning("could not put the old file %s back at %s: %s", aside, target, exc)
 
+    # --- how long the same thing runs elsewhere --------------------------------
+
+    def _elsewhere(self, conn: sqlite3.Connection, grab: GrabMatch) -> Elsewhere:
+        """How long what *grab* is for runs in the library, and in the downloads of other groups
+        kept because of their length. Those may be parts too, so they never speak against a longer
+        file in the library, nor where that one cannot be read."""
+        library = functools.cache(functools.partial(self._library_length, conn, grab))
+        kept = functools.cache(lambda: list(self._kept_short(conn, grab)))
+
+        def lengths(file: VideoFile, ids: tuple[int, ...]) -> Iterator[float]:
+            had = library(ids)
+            if had:
+                yield had
+            elif _old_files(conn, grab, ids):
+                return
+            groups = _groups(grab, file)
+            for other, held, length, by in kept():
+                # The same bytes are the same upload, whoever posted them.
+                apart = groups and by and groups.isdisjoint(by) and other.size != file.size
+                if held == ids and apart and length >= AGREES * (had or 0):
+                    yield length
+
+        return Elsewhere(library, lengths)
+
+    def _library_length(
+        self, conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ...]
+    ) -> float | None:
+        """How long the library's files of the episodes *ids*, or of the film, run together; None
+        when it has none, they cannot be read, or they hold other episodes too."""
+        files = _old_files(conn, grab, ids)
+        title = _title(conn, grab)
+        if files and title is not None and not _mounted(title.root):
+            raise _Hold(f"the root folder {title.root} is not mounted")
+        if grab.kind == "tv":
+            marks = ", ".join("?" for _ in files)
+            held = conn.execute(f"SELECT id FROM engine_episodes WHERE file_id IN ({marks})", files)
+            if {r[0] for r in held} != set(ids):
+                return None
+        total = 0.0
+        for file_id in files:
+            path = _file_path(conn, grab.kind, file_id)
+            try:
+                length = self._read(Path(path)) if path and _plain_file(path) else None
+            except NotAVideo:
+                length = None
+            if not length:
+                return None
+            total += length
+        return total or None
+
+    def _kept_short(
+        self, conn: sqlite3.Connection, grab: GrabMatch
+    ) -> Iterator[tuple[VideoFile, tuple[int, ...], float, frozenset[str]]]:
+        """Each video of *grab*'s title that another download's folder is kept for because of its
+        length, with the episodes it holds, how long it runs and who posted it."""
+        for folder, kept in kept_folders(conn).items():
+            for tracking in kept.get("by", ()):
+                other = find_grab(conn, _tracking(tracking))
+                if (
+                    other is None
+                    or other.grab_id == grab.grab_id
+                    or (other.kind, other.title_id) != (grab.kind, grab.title_id)
+                ):
+                    continue
+                taken = [s["source_path"] for s in _steps(conn, other.grab_id)
+                         if s["target_path"] and s["step"] in _RECORDED]  # fmt: skip
+                # What is left of a film or episode the download gave is not it.
+                had = list(_items(other, taken).values())
+                try:
+                    look = Videos(video_files(Path(folder)), other, self._read)
+                except (JobTooLarge, UnsafeJobPath, OSError):
+                    continue
+                for file in look.files:
+                    ids, length = look.episodes(file), look.length(file)
+                    if length and ids not in had and look.lone_short(file):
+                        yield file, ids, length, _groups(other, file)
+
     # --- planning -------------------------------------------------------------
 
     def _plan(
@@ -740,7 +830,9 @@ class Importer:
             raise _NothingToImport(str(exc), ()) from None
         except (JobTooLarge, OSError) as exc:
             raise _Hold(f"{CANNOT_READ}: {exc}") from None
-        selection = select_files(files, grab, read=self._read)
+        selection = select_files(
+            files, grab, read=self._read, elsewhere=self._elsewhere(conn, grab)
+        )
         # What a live step covers is not planned again: after a crash the folder holds only
         # what is left, and the smaller file left of a movie would pass for its main file.
         mains = [r["source_path"] for r in live if r["target_path"] is not None]
@@ -1492,6 +1584,12 @@ def _items(grab: GrabMatch, sources: Sequence[str]) -> dict[str, tuple[int, ...]
     return {str(f.path): videos.episodes(f) for f in files}
 
 
+def _groups(grab: GrabMatch, file: VideoFile) -> frozenset[str]:
+    """The groups the release of *grab* and its *file* name."""
+    named = (_parsed(grab).release_group, _parsed_name(grab, file.path.name).release_group)
+    return frozenset(group.casefold() for group in named if group)
+
+
 def _old_files(
     conn: sqlite3.Connection, grab: GrabMatch, episode_ids: tuple[int, ...]
 ) -> list[int]:
@@ -1625,7 +1723,11 @@ def _coverage(
 
 
 def _parsed(grab: GrabMatch) -> ParsedRelease:
-    return parse_release(grab.release_title, "movie" if grab.kind == "movie" else "tv")
+    return _parsed_name(grab, grab.release_title)
+
+
+def _parsed_name(grab: GrabMatch, name: str) -> ParsedRelease:
+    return parse_release(name, "movie" if grab.kind == "movie" else "tv")
 
 
 def _file_fields(conn: sqlite3.Connection, grab: GrabMatch, size: int) -> dict[str, Any]:
