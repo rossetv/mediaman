@@ -223,12 +223,12 @@ def test_the_overview_shows_every_service_s_logo_and_links_to_its_row() -> None:
 @pytest.mark.parametrize(
     ("saved", "listed"),
     [
-        ({}, False),
+        ({}, True),
         ({"eviction_mode": "off"}, True),
         ({"eviction_mode": "trial"}, True),
         ({"eviction_mode": "on"}, False),
         ({"eviction_mode": '"ON"'}, False),
-        ({"eviction_mode": "soon"}, False),
+        ({"eviction_mode": "soon"}, True),
     ],
 )
 def test_extras_offers_to_turn_on_cleanup_only_when_eviction_is_effectively_off_by(saved, listed):

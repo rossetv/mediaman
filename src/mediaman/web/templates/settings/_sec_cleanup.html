@@ -1,10 +1,9 @@
 {# Cleanup — when a title is evicted, and the figures it works from. #}
 {% import "_components.html" as c %}
 
-{# As the eviction run reads it: a trial run saved by an earlier version is off, and a mode that is unset or unknown is on. #}
+{# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
 {% set mode = (settings.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
-{% if mode == 'trial' %}{% set mode = 'off' %}{% endif %}
-{% if mode not in ('on', 'off') %}{% set mode = 'on' %}{% endif %}
+{% if mode != 'on' %}{% set mode = 'off' %}{% endif %}
 {% set no = (False, 'false', 'False', 0, '0') %}
 {% set limit_on = settings.get('daily_limit_on', True) not in no %}
 {% set recoverable = settings.get('evict_only_recoverable', True) not in no %}

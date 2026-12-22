@@ -359,13 +359,14 @@ def test_cleanup_offers_the_stored_choices_and_the_defaults_for_the_rest() -> No
     assert 'value="true"' in _tag(html, "input", id="daily_limit_on")
 
 
-def test_a_mode_nothing_knows_is_shown_as_the_eviction_run_reads_it() -> None:
-    for saved in ("soon", "", None):
+def test_with_no_eviction_mode_stored_the_page_shows_it_off() -> None:
+    for saved in (None, "", "soon"):
         html = _cleanup(eviction_mode=saved)
-        assert 'value="on"' in _tag(html, "input", id="eviction_mode")
-        assert 'aria-checked="true"' in _tag(html, "span", **{"data-target": "eviction_mode"})
-    # a mode that is known stays as saved, quoted or not
-    assert 'value="off"' in _tag(_cleanup(eviction_mode='"OFF"'), "input", id="eviction_mode")
+        assert 'value="off"' in _tag(html, "input", id="eviction_mode")
+        assert 'aria-checked="false"' in _tag(html, "span", **{"data-target": "eviction_mode"})
+        assert 'href="#setg-cleanup"' in _extras(settings={"eviction_mode": saved})
+    # a mode that is on stays as saved, quoted or not
+    assert 'value="on"' in _tag(_cleanup(eviction_mode='"ON"'), "input", id="eviction_mode")
 
 
 def test_a_mode_saved_as_a_trial_run_is_shown_as_off() -> None:
@@ -402,7 +403,7 @@ def _extras(**context: object) -> str:
 
 
 def test_the_overview_offers_cleanup_only_while_eviction_is_off() -> None:
-    assert 'href="#setg-cleanup"' not in _extras(settings={})
+    assert 'href="#setg-cleanup"' not in _extras(settings={"eviction_mode": "on"})
     assert 'href="#setg-cleanup"' in _extras(settings={"eviction_mode": "off"})
 
 

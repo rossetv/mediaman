@@ -8,10 +8,8 @@
      Each step's row takes its tile from data-setup-tiles, and a done step says what is connected from
      the data-on-* values; Plex's name and the libraries' names come from Plex. #}
   {% set s = settings or {} %}
-  {# As the eviction run reads it: a trial run saved by an earlier version is off, and a mode that is unset or unknown is on. #}
+  {# As the eviction run reads it: eviction deletes files, so a mode that is unset or unknown is off. #}
   {% set eviction_mode = (s.get('eviction_mode') or '')|string|trim|trim('"')|lower %}
-  {% if eviction_mode == 'trial' %}{% set eviction_mode = 'off' %}{% endif %}
-  {% if eviction_mode not in ('on', 'off') %}{% set eviction_mode = 'on' %}{% endif %}
   <section class="setup-card" data-setup-checklist hidden aria-labelledby="setup-card-title"
            {% if engine_settings %}data-clients{% endif %}
            data-on-user="{{ username or '' }}"
@@ -105,7 +103,7 @@
   {% set has_paths = paths is mapping and (paths.values() | select('mapping') | map(attribute='path') | map('string') | map('trim') | select | list | length) > 0 %}
   {% set extras = [
     ('i-folder-tree', 'Library folders', 'Lets mediaman see how full each disk is.', '#setg-libraries', 'Add', has_paths),
-    ('i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', eviction_mode != 'off'),
+    ('i-trash-can', 'Cleanup', 'Makes room on a full disk by evicting what nobody watches.', '#setg-cleanup', 'Turn on', eviction_mode == 'on'),
   ] | rejectattr(5) | list %}
   {% if extras %}
   <section class="ov-extras" aria-labelledby="ov-extras-h">

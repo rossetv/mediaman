@@ -149,10 +149,10 @@ def test_extras_list_only_what_is_not_set_up_yet() -> None:
 
 
 def test_extras_go_once_everything_in_them_is_set_up() -> None:
-    # An unset eviction mode is on, so Cleanup is offered only once it is turned off.
     paths = {"disk_thresholds": {"1": {"path": "/media/films"}}}
-    assert "ov-extras" not in _overview(paths)
-    assert "Turn on Cleanup" in _overview({**paths, "eviction_mode": "off"})
+    # An unset eviction mode is off, so Cleanup is still offered.
+    assert "Turn on Cleanup" in _overview(paths)
+    assert "ov-extras" not in _overview({**paths, "eviction_mode": "on"})
 
 
 def test_the_card_links_to_download_clients_only_where_settings_has_them() -> None:
