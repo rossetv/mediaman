@@ -14,32 +14,65 @@ def _saved(conn):
     insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
 
 
-def _title_brought_across(conn):
-    conn.execute(
-        "INSERT INTO arr_id_map (service, arr_kind, arr_id, engine_id)"
-        " VALUES ('sonarr', 'series', 1, 1)"
-    )
+def _saved_both(conn):
+    _saved(conn)
+    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+
+
+def _rows(conn, *apps):
+    for app, kind in (("sonarr", "series"), ("radarr", "movie")):
+        if app in apps:
+            conn.execute(
+                "INSERT INTO arr_id_map (service, arr_kind, arr_id, engine_id) VALUES (?, ?, 1, 1)",
+                (app, kind),
+            )
     conn.commit()
 
 
-def _move(conn, **detail):
-    security_event(conn, event="migrate.arr_applied", actor="cli", detail=detail)
+def _line(conn, event="migrate.arr_applied", **detail):
+    security_event(conn, event=event, actor="cli", detail=detail)
+
+
+_SHOWS = {"series": {"adopted": 3, "skipped": 0, "unresolved": 0}}
+_FILMS = {"movie": {"adopted": 0, "skipped": 2, "unresolved": 1}}
+
+
+def _shows(conn):
+    _line(conn, **_SHOWS)
+
+
+def _films(conn):
+    _line(conn, **_FILMS)
+
+
+def _cut_off(conn):
+    _line(conn, event="migrate.arr_started", apps=["sonarr", "radarr"])
 
 
 @pytest.mark.parametrize(
     ("steps", "waiting"),
     [
+        # Nothing saved, and saved with nothing brought in.
         ([], False),
         ([_saved], True),
-        ([_saved, _title_brought_across], False),
-        ([_saved, _move], False),
-        ([_saved, _title_brought_across, lambda c: _move(c, failed=True)], True),
-        ([_saved, _move, lambda c: _move(c, failed=True)], False),
+        # Each app saved needs its own titles brought in.
+        ([_saved_both, _shows, lambda c: _rows(c, "sonarr")], True),
+        ([_saved_both, _shows, _films, lambda c: _rows(c, "sonarr", "radarr")], False),
+        ([_saved_both, lambda c: _line(c, **_SHOWS, **_FILMS)], False),
+        # An import that lists the apps it read counts one that held nothing.
+        ([_saved_both, lambda c: _line(c, apps=["sonarr", "radarr"])], False),
+        # An older import whose audit line was lost.
+        ([_saved_both, lambda c: _rows(c, "sonarr", "radarr")], False),
+        ([_saved_both, lambda c: _rows(c, "sonarr")], True),
+        # One cut off, or one that failed part-way, is no move.
+        ([_saved_both, _cut_off, lambda c: _rows(c, "sonarr", "radarr")], True),
+        ([_saved, lambda c: _rows(c, "sonarr"), lambda c: _line(c, failed=True, **_SHOWS)], True),
+        # A later try that stops takes nothing back.
+        ([_saved_both, _shows, _films, _cut_off], False),
+        ([_saved_both, _shows, _films, lambda c: _line(c, failed=True)], False),
     ],
 )
-def test_the_library_is_waiting_only_while_an_app_is_saved_and_no_move_finished(
-    conn, steps, waiting
-):
+def test_the_library_is_waiting_while_an_app_still_saved_was_not_brought_in(conn, steps, waiting):
     for step in steps:
         step(conn)
 
