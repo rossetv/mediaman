@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mediaman.domain.downloads.space import Space
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
@@ -1639,3 +1640,18 @@ def test_a_disk_that_cannot_be_trusted_keeps_the_pass_in_full(conn, disk, monkey
     _pass(conn, sessions=sessions, now=LATER)
 
     assert read == ["sessions"]
+
+
+def test_a_download_behind_a_title_bigger_than_the_daily_limit_is_not_told_as_waiting(
+    conn, disk, monkeypatch
+):
+    insert_settings(conn, daily_limit_gb="10")
+    _incoming(monkeypatch, str(disk.root), Landing("Big", GB, key="movie:9"))
+    first = _movie(conn, disk, "first", days_untouched=300, size_gb=20)
+
+    _pass(conn)
+
+    assert os.path.exists(first)
+    notice = _notice(conn, str(disk.root))
+    assert (notice["kind"], notice["need_bytes"]) == ("limit", 20 * GB)
+    assert not Space(conn, disk.engine).waits(TitleKey("movie", 9), "Big", "ref")

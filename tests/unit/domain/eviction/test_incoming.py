@@ -119,3 +119,24 @@ def test_bytes_room_was_made_for_stay_reserved_until_the_download_has_written_th
     assert passed(61 * GB, a, b).reserved == 41 * GB
     # 21 GB of A is copied in: only what is left of it stays reserved, not counted twice.
     assert passed(40 * GB, a, b).reserved == 20 * GB
+
+
+@pytest.mark.parametrize("how", ["asked for again", "gone from the queue"])
+def test_a_download_that_gives_up_its_room_takes_its_bytes_out_of_the_reserve(how):
+    a, b = _landing("a", bytes_=40 * GB, title="A"), _landing("b", bytes_=20 * GB, title="B")
+    c = _landing("c", bytes_=GB, title="C")
+
+    def passed(free, *landings):
+        disk = LibraryDisk("/media/movies", ("1",), ("/media/movies",), 8000 * GB, free, True)
+        return _foresee(*landings, disks=[disk]).by_disk["/media/movies"]
+
+    incoming.room_made_for("/media/movies", 80 * GB, passed(80 * GB, a, b).landings)
+
+    # 35 GB of A has been copied in since, so 5 GB of it is still to write.
+    if how == "asked for again":
+        incoming.ask_again(["b"])
+        report = passed(45 * GB, a, b)
+    else:
+        report = passed(45 * GB, a, c)
+
+    assert report.reserved == 5 * GB

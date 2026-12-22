@@ -14,7 +14,7 @@ what the disk's fall in free space shows it has written.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -145,7 +145,7 @@ def foresee_engine(
                     Landing(item.title, item.bytes, item.ref, notice_key(item.key))
                 )
     for gone in [d for d in _room_made if d not in queued]:
-        del _room_made[gone]
+        _let_go(gone)
     return _report(landings, cannot, disks)
 
 
@@ -197,11 +197,23 @@ def room_made_for(disk_key: str, free: int, landings: Sequence[Landing]) -> None
     _reserve[disk_key] = _Reserve(free, still + sum(landing.bytes for landing in new))
 
 
-def ask_again(download_ids: Iterable[str]) -> None:
+def ask_again(download_ids: Iterable[str], *, but_on: Collection[str] = ()) -> None:
     """Let room be asked for again for *download_ids*, whose import found none: what was made
-    was too small, or has been taken. A pass evicts only what free space is still short of."""
+    was too small, or has been taken. A pass evicts only what free space is still short of.
+    Those whose room was made on a disk in *but_on* are left as they are."""
     for download_id in download_ids:
-        _room_made.pop(download_id, None)
+        made = _room_made.get(download_id)
+        if made is not None and made[0] not in but_on:
+            _let_go(download_id)
+
+
+def _let_go(download_id: str) -> None:
+    """Forget the room made for a download, and take its bytes out of what is reserved.
+    Which download wrote what cannot be told, so all of them go: with too little reserved a
+    pass evicts less, never the same bytes twice."""
+    disk_key, size = _room_made.pop(download_id)
+    if reserve := _reserve.get(disk_key):
+        reserve.left = max(reserve.left - size, 0)
 
 
 def forget_room_made() -> None:

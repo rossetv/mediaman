@@ -19,6 +19,7 @@ from mediaman.domain.eviction.copies import CopyResult, check_ahead, check_now
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import GB, line_for
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.platform.storage import deletion as storage_deletion
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -397,3 +398,35 @@ def test_room_is_made_again_once_for_a_download_whose_import_found_none(
 
     evicted = conn.execute("SELECT media_item_id FROM audit_log WHERE action = 'evicted'")
     assert [r[0] for r in evicted] == ["older"]
+
+
+@pytest.mark.parametrize(("where", "evicted"), [("this disk", []), ("another disk", ["older"])])
+def test_an_unfinished_eviction_holds_back_asking_again_on_its_own_disk_alone(
+    conn, root, full_disk, fake, monkeypatch, where, evicted
+):
+    conn.execute("UPDATE settings SET value = '10' WHERE key = 'keep_free_gb'")
+    other = root.parent / "other"
+    other.mkdir()
+    disks = [_disk(root, 15 * GB), LibraryDisk(str(other), ("2",), (str(other),), 100, 100, True)]
+    monkeypatch.setattr(run, "library_disks", lambda conn: disks)
+    (path,) = _fetch(fake, _release(FILM))
+    full_disk[path] = 10 * GB
+    _movie(conn, "older", path, tmdb_id=FILM.tmdb_id, days=300)
+    stuck = root if where == "this disk" else other
+    insert_media_item(
+        conn, id="stuck", plex_rating_key="stuck", plex_library_id=2,
+        file_path=f"{stuck}/stuck.mkv",
+    )  # fmt: skip
+    schedule_eviction(conn, "stuck", "for:Something", NOW.isoformat())
+    conn.commit()
+    fake.add_title(OTHER)
+    release = _release(OTHER, guid="held")
+    fake.offer(release)
+    ref = fake.grab(release)
+    incoming.room_made_for(str(root), 25 * GB, [incoming.Landing("Paper Lanterns", 10 * GB, ref)])
+    fake.hold(ref, "no_room: 9 bytes needed, 1 free")
+
+    assert _pass(conn)
+
+    rows = conn.execute("SELECT media_item_id FROM audit_log WHERE action = 'evicted'")
+    assert [r[0] for r in rows] == evicted

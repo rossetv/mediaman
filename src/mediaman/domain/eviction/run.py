@@ -545,16 +545,22 @@ def _named(candidate: Candidate) -> str:
 
 
 def _held_json(
-    plan: _Plan, free: int, named: Landing | None, *, with_landings: bool = False
+    plan: _Plan,
+    free: int,
+    named: Landing | None,
+    *,
+    with_landings: bool = False,
+    at_least: int = 0,
 ) -> str | None:
     """The downloads the disk leaves waiting or held by the limit, but the one its notice names;
-    with *with_landings*, those room was to be made for too."""
+    with *with_landings*, those room was to be made for too. *at_least* is the least any of
+    them is told to need."""
     held = [
         {
             "title": landing.title,
             "key": landing.key,
             "kind": kind,
-            "need": plan.short_for(landing, free),
+            "need": max(plan.short_for(landing, free), at_least),
         }
         for kind, landings in (
             ("waiting", plan.landings + plan.waiting if with_landings else plan.waiting),
@@ -650,6 +656,8 @@ def _make_room(
     plan = _plan(disk, free, cfg, incoming, sum(c.size_bytes for c in evictable), left)
     short_at_start = plan.need - free
     by_limit = False
+    # The size of a title no day's limit lets go by itself, when the line stops at one.
+    over_limit = 0
     for place, candidate in enumerate(evictable):
         while plan.landings and not room.covers(place, plan.need - free):
             plan.waiting.append(plan.landings.pop())
@@ -659,6 +667,8 @@ def _make_room(
             continue
         if left is not None and candidate.size_bytes > left:
             by_limit = True
+            if candidate.size_bytes > cfg.daily_limit_gb * GB:
+                over_limit = candidate.size_bytes
             break
         if run.all_held(disk):
             logger.warning("eviction: the deletion pass would hold every title on %s now", key)
@@ -766,7 +776,8 @@ def _make_room(
     if free < plan.need:
         kind = "limit" if by_limit else "waiting"
         action = "eviction_limit" if by_limit else "eviction_waiting"
-        need = plan.need - free
+        # No less than such a title: what is over a day's limit is not told as on its way.
+        need = max(plan.need - free, over_limit)
         _set_notice(
             conn,
             key,
@@ -776,7 +787,7 @@ def _make_room(
             for_title=plan.for_title,
             for_key=plan.for_key,
             reclaimable=reclaimable,
-            held=_held_json(plan, free, plan.named),
+            held=_held_json(plan, free, plan.named, at_least=over_limit),
         )
         _audit_change(
             conn,
@@ -928,6 +939,18 @@ def _nothing_to_do(
     )
 
 
+def _evicting_on(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> set[str]:
+    """The disks with an eviction unfinished; all of *disks* when one cannot be placed."""
+    found: set[str] = set()
+    for action_id in fetch_eviction_ids(conn):
+        row = fetch_deletion(conn, action_id)
+        disk = disk_of_path(row.file_path or "", list(disks)) if row else None
+        if disk is None:
+            return {d.disk_key for d in disks}
+        found.add(disk.disk_key)
+    return found
+
+
 def _one_pass(
     conn: sqlite3.Connection,
     now: datetime,
@@ -947,9 +970,9 @@ def _one_pass(
     try:
         engine = current.engine()
         queue: Sequence[QueueItem] = engine.queue()
-        # Not while an eviction is unfinished: what it frees is not there to be read yet.
-        if not fetch_eviction_ids(conn):
-            ask_again(q.ref for q in queue if q.attention == NO_ROOM)
+        held = (q.ref for q in queue if q.attention == NO_ROOM)
+        # Not on a disk with an unfinished eviction: what it frees is not there to be read yet.
+        ask_again(held, but_on=_evicting_on(conn, disks))
         report = foresee_engine(engine.landing_by_disk(), disks)
     except EngineUnavailable as exc:
         logger.info("eviction: evicting nothing: %s", exc)
