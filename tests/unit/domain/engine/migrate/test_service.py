@@ -14,7 +14,8 @@ import time
 import pytest
 import requests
 
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine import state
+from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.reroot import RootMapRefused
 from mediaman.domain.engine.migrate.service import ArrTarget
@@ -44,10 +45,15 @@ _QUALITY = {"quality": {"name": "Bluray-1080p"}}
 
 def _on_disk(root, folder: str, name: str) -> str:
     """*name*, also put in the title's folder where the root folder is there."""
+    return _put(root, folder, name)
+
+
+def _put(root, folder: str, name: str) -> str:
     if os.path.isdir(root):
         path = os.path.join(root, folder, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w").close()
+        with open(path, "wb") as f:
+            f.write(b"x")  # the size the apps list
     return name
 
 
@@ -646,3 +652,104 @@ def test_a_folder_that_holds_none_of_the_titles_files_is_not_taken_for_theirs(
     )
 
     assert service.unseen_roots(summary) == [wrong]
+
+
+def _locked(db: str) -> bool:
+    """Whether another writer is kept out."""
+    with contextlib.closing(sqlite3.connect(db, timeout=0.05)) as other:
+        try:
+            other.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError:
+            return True
+        other.rollback()
+        return False
+
+
+def test_no_disk_is_looked_at_while_the_database_is_held(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 2), FakeRadarr(movies, 2, with_files=2))
+    db = _database(tmp_path)
+    held: list[bool] = []
+
+    class Looked(on_disk._Look):
+        def _run(self):
+            held.append(_locked(db))
+            super()._run()
+
+    monkeypatch.setattr(on_disk, "_Look", Looked)
+    conn = open_thread_connection(db)
+    # One the engine has without its file, which takes it.
+    root = store.add_root_folder(conn, "movie", str(movies), "2026")
+    store.add_movie(conn, tmdb_id=2001, title="Asked", now="2026", root_folder_id=root, path="A")
+    conn.commit()
+    conn.close()
+
+    _apply(db, SONARR, RADARR)
+
+    assert len(held) > 2 and not any(held)
+    assert _query(db, "SELECT COUNT(*) FROM engine_movies WHERE file_id IS NOT NULL") == [(2,)]
+
+
+def test_a_disk_that_stops_answering_ends_the_move_and_keeps_what_came(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 2), FakeRadarr(movies, 2, with_files=2))
+    db = _database(tmp_path)
+    real, back = on_disk._size, threading.Event()
+    monkeypatch.setattr(
+        on_disk, "_size", lambda path: real(path) if str(tv) in path else back.wait(10) and None
+    )
+    monkeypatch.setattr(on_disk, "LOOK_SECONDS", 0.2)
+
+    with pytest.raises(service.MigrationError, match="does not answer"):
+        _apply(db, SONARR, RADARR)
+    back.set()
+
+    assert not _locked(db)
+    assert _query(db, "SELECT COUNT(*) FROM engine_series") == [(2,)]
+
+
+def test_a_film_asked_for_while_the_move_runs_takes_its_file_and_its_download_is_stopped(
+    tmp_path, monkeypatch
+):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 5, with_files=5))
+    db = _database(tmp_path)
+    monkeypatch.setattr(service, "BATCH_TITLES", 1)
+    grabs: list[int] = []
+
+    def asked_meanwhile(_seconds):
+        if grabs:
+            return
+        with contextlib.closing(open_thread_connection(db)) as other:
+            film = store.add_movie(other, tmdb_id=2005, title="Asked", now="2026")
+            other.commit()
+            grabs.append(
+                state.begin_grab(
+                    other, tracking_id="t", kind="movie", title_id=film, release_title="R",
+                    origin="press", now="2026", movie_id=film,
+                )
+            )  # fmt: skip
+
+    monkeypatch.setattr(time, "sleep", asked_meanwhile)
+
+    _apply(db, None, RADARR)
+
+    assert _query(db, "SELECT COUNT(*) FROM engine_movies WHERE file_id IS NULL") == [(0,)]
+    assert _query(db, "SELECT state FROM engine_grabs") == [("cancelled",)]
+
+
+def test_the_files_missing_on_disk_are_each_left_out_and_listed(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 10, with_files=10))
+    db = _database(tmp_path)
+    here = lambda root, folder, name: (  # noqa: E731
+        _put(root, folder, name) if folder == "Example Film 1" else name
+    )
+    monkeypatch.setitem(globals(), "_on_disk", here)
+
+    tried = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+    came = _apply(db, None, RADARR)
+
+    assert service.unseen_roots(tried) == []  # one of them is there: it is the right folder
+    assert tried["skipped_total"] == came["skipped_total"] == 9
+    assert _query(db, "SELECT COUNT(*), COUNT(file_id) FROM engine_movies") == [(1, 1)]

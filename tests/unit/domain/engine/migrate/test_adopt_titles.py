@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 
 import pytest
 
@@ -11,6 +12,7 @@ from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbError, TmdbRateLimitedError
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate.adopt_titles import (
+    FilesOnDisk,
     adopt_titles,
     find_tmdb_ids,
     missing_root_folders,
@@ -623,7 +625,7 @@ def test_each_root_folder_not_on_disk_is_named_with_how_many_titles_go_in_it(con
         ],
     }
 
-    assert missing_root_folders(conn, data) == {
+    assert missing_root_folders(conn, data, {str(tmp_path / "anime")}) == {
         str(tmp_path / "empty"): 0,
         str(tmp_path / "movies"): 2,
     }
@@ -1020,9 +1022,13 @@ def on_disk(conn, tmp_path):
     return found
 
 
+def _disk(tmp_path):
+    return FilesOnDisk({f"{tmp_path}/{name}" for name in ("anime", "movies")})
+
+
 def _their_movie(tmp_path):
     film = _movie(path=f"{tmp_path}/movies/Quiet Orchard (2018)", hasFile=True, movieFileId=601)
-    return _data(series=[], movies=[film], movie_files=[_movie_file()])
+    return _data(series=[], movies=[film], movie_files=[_movie_file(size=1)])
 
 
 def _asked_film(conn, root):
@@ -1043,9 +1049,14 @@ def test_a_film_asked_for_before_the_move_takes_radarrs_file_and_its_download_is
     )  # fmt: skip
     data = _their_movie(tmp_path)
 
-    adopt_titles(conn, data, FakeReport(), NOW)
+    @contextmanager
+    def idle():
+        conn.commit()
+        yield
+
+    adopt_titles(conn, data, FakeReport(), NOW, disk=_disk(tmp_path), idle=idle)
     conn.commit()
-    adopt_titles(conn, data, FakeReport(), NOW)
+    adopt_titles(conn, data, FakeReport(), NOW, disk=_disk(tmp_path), idle=idle)
 
     row = store.get_movie(conn, film)
     assert (row["path"], row["monitored"]) == ("Quiet Orchard (2018)", 1)
@@ -1058,7 +1069,7 @@ def test_a_file_radarr_lists_that_is_not_on_disk_is_not_recorded(conn, on_disk, 
     film = _asked_film(conn, on_disk["movie"][0])
     on_disk["movie"][1].unlink()
 
-    adopt_titles(conn, _their_movie(tmp_path), FakeReport(), NOW)
+    adopt_titles(conn, _their_movie(tmp_path), FakeReport(), NOW, disk=_disk(tmp_path))
 
     row = store.get_movie(conn, film)
     assert (row["file_id"], row["path"]) == (None, "Orchard")
@@ -1081,7 +1092,10 @@ def test_a_season_asked_for_before_the_move_takes_sonarrs_files_by_air_date_and_
     conn.commit()
     series = _series(path=f"{tmp_path}/anime/Harbour Lights (2019)")
 
-    adopt_titles(conn, _data([series], _episodes(), [_episode_file()]), FakeReport(), NOW)
+    adopt_titles(
+        conn, _data([series], _episodes(), [_episode_file(size=1)]), FakeReport(), NOW,
+        disk=_disk(tmp_path),
+    )  # fmt: skip
 
     held = [
         (e["season_number"], e["episode_number"], e["file_id"] is not None, e["monitored"])
@@ -1089,3 +1103,61 @@ def test_a_season_asked_for_before_the_move_takes_sonarrs_files_by_air_date_and_
     ]
     assert held == [(1, 1, True, 0), (1, 2, False, 0), (2, 1, True, 1)]
     assert store.get_series(conn, show)["path"] == "Harbour Lights (2019)"
+
+
+def test_a_film_radarr_does_not_want_is_not_improved_for_having_been_asked_for(
+    conn, on_disk, tmp_path
+):
+    film = _asked_film(conn, on_disk["movie"][0])
+    data = _their_movie(tmp_path)
+    data["radarr_movies"][0]["monitored"] = False
+
+    adopt_titles(conn, data, FakeReport(), NOW, disk=_disk(tmp_path))
+
+    row = store.get_movie(conn, film)
+    assert (row["file_id"] is not None, row["monitored"]) == (True, 0)
+
+
+@pytest.mark.parametrize("wrong", ["gone", "another size"])
+def test_a_film_whose_file_is_not_as_radarr_lists_it_is_left_out_and_said(
+    conn, on_disk, tmp_path, wrong
+):
+    data = _their_movie(tmp_path)
+    if wrong == "gone":
+        on_disk["movie"][1].unlink()
+    else:
+        on_disk["movie"][1].write_bytes(b"another copy")
+    report = FakeReport()
+    default = _quality_profile(conn, "Example Default")
+
+    disk = _disk(tmp_path)
+    adopt_titles(
+        conn, data, report, NOW, disk=disk, profiles={"radarr": {None: default}, "sonarr": {}}
+    )
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
+    assert any("Quiet Orchard" in line and "file is not" in line for line in report.lines)
+    assert disk.lost.total() == 1 and disk.found.total() == 0
+
+
+def test_an_episode_whose_file_is_not_on_disk_is_not_wanted_and_the_show_still_comes(
+    conn, on_disk, tmp_path
+):
+    default = _quality_profile(conn, "Example Default")
+    episodes = [*_episodes(), {"id": 104, "seasonNumber": 1, "episodeNumber": 3,
+                               "monitored": True, "episodeFileId": 502}]  # fmt: skip
+    files = [_episode_file(size=1), _episode_file(id=502, relativePath="Season 01/gone.mkv")]
+    series = _series(path=f"{tmp_path}/anime/Harbour Lights (2019)")
+    report = FakeReport()
+
+    adopt_titles(
+        conn, _data([series], episodes, files), report, NOW, disk=_disk(tmp_path),
+        profiles={"sonarr": {None: default}, "radarr": {}},
+    )  # fmt: skip
+
+    held = conn.execute(
+        "SELECT episode_number, file_id IS NOT NULL, monitored FROM engine_episodes"
+        " WHERE season_number = 1 ORDER BY 1"
+    ).fetchall()
+    assert [tuple(e) for e in held] == [(1, 1, 1), (2, 1, 1), (3, 0, 0)]
+    assert [line.split(":")[0] for line in report.lines] == ["files left out"]

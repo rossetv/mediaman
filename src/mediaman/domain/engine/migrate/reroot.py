@@ -17,12 +17,12 @@ kept may not be given another folder of mediaman's.
 from __future__ import annotations
 
 import json
-import os
 import posixpath
 import sqlite3
-from collections.abc import Iterable, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from typing import Any
 
+from mediaman.domain.engine.library import on_disk
 from mediaman.platform.db import write_transaction
 
 RootMap = list[tuple[str, str]]
@@ -87,18 +87,37 @@ def _arr_paths(data: MutableMapping[str, Any]) -> Iterable[tuple[dict[str, Any],
             yield title, "rootFolderPath"
 
 
+def folders_to_look_at(
+    conn: sqlite3.Connection, pairs: RootMap, data: Mapping[str, Any] | None = None
+) -> set[str]:
+    """Every folder a run with *pairs* asks the disk about: the engine's root folders, the
+    apps', and mediaman's names for both. For the caller to look at before it writes, as a disk
+    that hangs would else hold the database's write lock."""
+    kept = remembered_root_map(conn) if data is not None else []
+    whole = sorted({**dict(kept), **dict(pairs)}.items(), key=lambda p: len(p[0]), reverse=True)
+    paths = {row[0] for row in conn.execute("SELECT path FROM engine_root_folders")}
+    for app in ("sonarr", "radarr"):
+        for folder in (data or {}).get(f"{app}_rootfolders") or []:
+            if isinstance(path := folder.get("path"), str) and path.startswith("/"):
+                paths.add(posixpath.normpath(path))
+    mapped = {map_path(path, some) for path in paths for some in (whole, pairs)}
+    return paths | mapped | {ours for _, ours in whole}
+
+
 def apply_root_map(
     conn: sqlite3.Connection,
     pairs: RootMap,
     data: MutableMapping[str, Any] | None = None,
     kept: RootMap | None = None,
+    here: Mapping[str, bool] | None = None,
 ) -> list[tuple[str, str]]:
     """Rename the engine's root folders on *conn*, and the folders in *data* (raw arr JSON
     as ``migrate`` reads it) in place, by *pairs*; returns each root folder renamed, as
     (old, new). Joins the caller's transaction.
 
     *kept* is the part of *pairs* an earlier run used: the root folders were renamed by it
-    then, so it renames only *data* now, and nothing need be under it.
+    then, so it renames only *data* now, and nothing need be under it. *here* is what
+    ``on_disk.folders`` found of ``folders_to_look_at``; looked for now when not given.
 
     Raises:
         RootMapRefused, changing nothing: a prefix matches no root folder and nothing in
@@ -108,12 +127,14 @@ def apply_root_map(
     if not pairs:
         return []
     new_pairs = [pair for pair in pairs if pair not in (kept or [])]
+    if here is None:
+        here = on_disk.folders(folders_to_look_at(conn, pairs, data))
     with write_transaction(conn):
         every_root = [
             (row["id"], row["path"])
             for row in conn.execute("SELECT id, path FROM engine_root_folders ORDER BY path")
         ]
-        ours = _named_by_us(conn, every_root, data, kept or [])
+        ours = _named_by_us(conn, every_root, data, kept or [], here)
         found = [
             (obj, name, value)
             for obj, name in _arr_paths(data or {})
@@ -129,7 +150,7 @@ def apply_root_map(
                 f"Nothing is under {', '.join(unused)}: no root folder of the engine's"
                 " and nothing the apps list. Check the folder, or whether it was renamed already."
             )
-        if bad := [folder for _, folder in new_pairs if not _writable(folder)]:
+        if bad := [folder for _, folder in new_pairs if not here.get(folder)]:
             raise RootMapRefused(
                 f"{', '.join(bad)} is not a folder mediaman can see and write."
                 " Check the path and the container's mounts."
@@ -139,7 +160,7 @@ def apply_root_map(
             for root_id, path in every_root
         ]
         moved = [(root_id, path, new) for root_id, path, new in renamed if new != path]
-        if missing := [new for *_, new in moved if not _writable(new)]:
+        if missing := [new for *_, new in moved if not here.get(new)]:
             raise RootMapRefused(
                 f"{', '.join(missing)} is not a folder mediaman can see and write."
                 " Check the path and the container's mounts."
@@ -164,6 +185,7 @@ def _named_by_us(
     roots: list[tuple[int, str]],
     data: MutableMapping[str, Any] | None,
     kept: RootMap,
+    here: Mapping[str, bool],
 ) -> set[int]:
     """The root folders already under mediaman's own name, which a map for the apps' folders
     must not rename: those an earlier map led to, and, in a run that reads the apps, a folder
@@ -189,13 +211,9 @@ def _named_by_us(
             )
             if data.get(f"{app}_rootfolders")
         )
-        if not theirs and os.path.isdir(path):
+        if not theirs and path in here:
             ours.add(root_id)
     return ours
-
-
-def _writable(path: str) -> bool:
-    return os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK)
 
 
 def _refuse_overlaps(paths: list[str]) -> None:

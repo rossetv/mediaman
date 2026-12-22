@@ -45,6 +45,7 @@ from typing import NoReturn
 
 from mediaman.config import ConfigError, load_config
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.library import on_disk
 from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError
 from mediaman.domain.engine.migrate.rekey import ENGINE_ON, RekeyRefused, undo_rekey
 from mediaman.domain.engine.migrate.report import MigrationReport
@@ -52,6 +53,7 @@ from mediaman.domain.engine.migrate.reroot import (
     RootMap,
     RootMapRefused,
     apply_root_map,
+    folders_to_look_at,
     parse_root_map,
     rename_kept_root_map,
 )
@@ -156,8 +158,9 @@ def _reroot_only(db_path: Path, pairs: RootMap, *, apply: bool) -> None:
     """Rename the engine's root folders already adopted, reading no app."""
     with _open(db_path, apply=apply) as conn:
         try:
+            here = on_disk.folders(folders_to_look_at(conn, pairs))
             with write_transaction(conn):
-                moved = apply_root_map(conn, pairs)
+                moved = apply_root_map(conn, pairs, here=here)
                 rename_kept_root_map(conn, pairs)
                 if apply:
                     security_event_or_raise(

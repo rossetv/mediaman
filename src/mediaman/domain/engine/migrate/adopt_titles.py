@@ -17,11 +17,12 @@ included.
 from __future__ import annotations
 
 import json
-import os
 import posixpath
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from dataclasses import dataclass
 from functools import partial
 from typing import Any, Protocol
 
@@ -31,9 +32,10 @@ from mediaman.domain.engine.adopt_plex import (
     episodes_lacking_files,
     match_episode,
     movie_lacks_file,
+    record_file,
     stop_downloads,
 )
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.engine.metadata.tmdb import (
     TmdbAuthError,
     TmdbError,
@@ -91,6 +93,7 @@ def adopt_titles(
     checkpoint: Callable[[], None] | None = None,
     idle: Callable[[], AbstractContextManager[None]] = nullcontext,
     refresh: bool = False,
+    disk: FilesOnDisk | None = None,
 ) -> None:
     """Adopt every Sonarr series and Radarr movie in *data* (raw v3 JSON) into the engine.
 
@@ -103,8 +106,11 @@ def adopt_titles(
     arr profile is not its library's keeps its own. Joins the caller's transaction, never
     commits; *checkpoint* is called before each title, where the caller may commit; *idle*
     returns a context manager that is entered around each group's arr reads. With
-    *refresh*, a title already adopted is refreshed rather than skipped.
+    *refresh*, a title already adopted is refreshed rather than skipped. The files under the
+    root folders *disk* names are looked for on disk there too, and one that is not where its
+    app says is left out; files elsewhere are taken on the app's word.
     """
+    disk = disk or FilesOnDisk()
     profiles = profiles or {}
     # Rows left by an earlier run whose engine rows are gone would point at reused ids.
     with write_transaction(conn):
@@ -117,21 +123,22 @@ def adopt_titles(
         # Read from the arr with the caller's write released, so a slow app cannot hold it.
         with idle():
             lacking = (
-                {} if refresh else _lacking_files(conn, "sonarr", "series", group, listed, now)
+                set() if refresh else _lacking_files(conn, "sonarr", "series", group, listed, now)
             )
             loaded = {
                 s["id"]: (episodes.get(s["id"]) or [], files.get(s["id"]) or [])
                 for s in group
                 if s.get("id") in lacking or _to_read(conn, "sonarr", "series", s, refresh)
             }
-            for series in group:
-                if (tracked := lacking.get(series.get("id"))) is not None:
-                    fits = _episodes_to_fill(conn, tracked, series, *loaded[series["id"]])
-                    stop_downloads(conn, now, episode_ids=[e for _, ids in fits for e in ids])
+            looked = disk.look(
+                conn, "series", [(s, loaded[s["id"]][1]) for s in group if s.get("id") in loaded]
+            )
+        waiting: list[_Fill] = []
         for series in group:
             if checkpoint is not None:
                 checkpoint()
-            arr = loaded.pop(series.get("id"), ([], []))
+            read = series.get("id") in loaded
+            arr = (*loaded.pop(series.get("id"), ([], [])), looked)
             _adopt_one(
                 conn,
                 report,
@@ -143,10 +150,15 @@ def adopt_titles(
                     _adopt_series, conn, series, *arr, now, tmdb_ids, profiles.get("sonarr") or {}
                 ),
                 partial(_refresh_series, conn, series, *arr, now) if refresh else None,
-                partial(_fill_series, conn, series, *arr, now)
-                if series.get("id") in lacking
+                _Fill(
+                    partial(_fill_series, conn, series, *arr, now),
+                    partial(_stop_episodes, conn, series, *arr, now),
+                    waiting,
+                )
+                if read and not refresh
                 else None,
             )
+        _fill_waiting(conn, report, waiting, idle)
     # Movie files come as a list, or as an object read page by page that answers ``get``.
     movie_files: Any = data.get("radarr_moviefiles") or {}
     if isinstance(movie_files, list):
@@ -155,21 +167,26 @@ def adopt_titles(
     listed = {m.get("id") for m in movies}
     for group in _groups(movies):
         with idle():
-            lacking = {} if refresh else _lacking_files(conn, "radarr", "movie", group, listed, now)
+            lacking = (
+                set() if refresh else _lacking_files(conn, "radarr", "movie", group, listed, now)
+            )
             found = {
                 m["id"]: movie_files.get(m["id"]) or m.get("movieFile")
                 for m in group
                 if m.get("id") in lacking or _to_read(conn, "radarr", "movie", m, refresh)
             }
-            for movie in group:
-                if (tracked := lacking.get(movie.get("id"))) is not None and _movie_on_disk(
-                    conn, movie, found[movie["id"]]
-                ):
-                    stop_downloads(conn, now, movie_id=tracked)
+            looked = disk.look(
+                conn,
+                "movie",
+                [(m, [f]) for m in group if (f := found.get(m.get("id"))) is not None],
+            )
+        waiting = []
         for movie in group:
             if checkpoint is not None:
                 checkpoint()
+            read = movie.get("id") in found
             movie_file = found.pop(movie.get("id"), None)
+            missing = None if movie_file is None else looked.get(id(movie_file))
             _adopt_one(
                 conn,
                 report,
@@ -177,12 +194,114 @@ def adopt_titles(
                 "movie",
                 movie,
                 listed,
-                partial(_adopt_movie, conn, movie, movie_file, now, profiles.get("radarr") or {}),
-                partial(_refresh_movie, conn, movie, movie_file, now) if refresh else None,
-                partial(_fill_movie, conn, movie, movie_file, now)
-                if movie.get("id") in lacking
+                partial(
+                    _adopt_movie,
+                    conn,
+                    movie,
+                    movie_file,
+                    missing,
+                    now,
+                    profiles.get("radarr") or {},
+                ),
+                partial(_refresh_movie, conn, movie, movie_file, missing, now) if refresh else None,
+                _Fill(
+                    partial(_fill_movie, conn, movie, movie_file, missing, now),
+                    partial(_stop_movie, conn, missing, now),
+                    waiting,
+                )
+                if read and not refresh
                 else None,
             )
+        _fill_waiting(conn, report, waiting, idle)
+
+
+class FilesOnDisk:
+    """The files the apps list, looked for on disk: *roots* are the root folders this process
+    sees, and *found* and *lost* count, by root folder, those there and not."""
+
+    def __init__(self, roots: Collection[str] = ()) -> None:
+        self.roots = roots
+        self.found: Counter[str] = Counter()
+        self.lost: Counter[str] = Counter()
+
+    def look(
+        self,
+        conn: sqlite3.Connection,
+        kind: str,
+        titles: Iterable[tuple[Mapping[str, Any], list[Any]]],
+    ) -> _Looked:
+        """Look for the titles' files. Raises DiskSilent for a disk that does not answer."""
+        roots = {
+            row["id"]: row["path"]
+            for row in conn.execute("SELECT id, path FROM engine_root_folders")
+            if row["path"] in self.roots
+        }
+        sizes: dict[str, dict[str, int]] = {}
+        files_at: dict[str, list[Any]] = {}
+        for title, files in titles:
+            try:
+                root_id, folder = _location(conn, kind, title)
+            except _Unresolved:
+                continue
+            if root_id not in roots:
+                continue
+            for f in files:
+                if (name := _text(f.get("relativePath"))) is None:
+                    continue
+                path = posixpath.join(roots[root_id], folder, name)
+                sizes.setdefault(roots[root_id], {})[path] = _positive(f.get("size")) or 0
+                files_at.setdefault(path, []).append(f)
+        looked: _Looked = {}
+        for root, wanted in sizes.items():
+            wrong = on_disk.unusable(root, wanted)
+            self.lost[root] += len(wrong)
+            self.found[root] += len(wanted) - len(wrong)
+            looked.update((id(f), wrong.get(path, "")) for path in wanted for f in files_at[path])
+        return looked
+
+
+# Of each arr file looked for, by its record's identity: why it is not the one the app lists,
+# empty when it is. A file not looked for is not in it.
+_Looked = dict[int, str]
+
+
+@dataclass
+class _Fill:
+    """How a title the engine has takes the arr's files: at once, or once its downloads are
+    stopped, which only a caller with no write open can do."""
+
+    fill: Callable[..., None]
+    stop: Callable[..., None]
+    waiting: list[_Fill]
+    engine_id: int = 0
+    kind: str = ""
+    name: str = ""
+
+
+def _fill_waiting(
+    conn: sqlite3.Connection,
+    report: Report,
+    waiting: list[_Fill],
+    idle: Callable[[], AbstractContextManager[None]],
+) -> None:
+    """Stop the downloads of titles whose files are here after all, then give them those."""
+    if not waiting:
+        return
+    with idle():
+        for each in waiting:
+            each.stop(engine_id=each.engine_id)
+    for each in waiting:
+        _whole(conn, report, each.kind, each.name, partial(each.fill, engine_id=each.engine_id))
+
+
+def _downloading(conn: sqlite3.Connection, kind: str, engine_id: int) -> bool:
+    if kind == "movie":
+        return movie_lacks_file(conn, engine_id, idle=False) and not movie_lacks_file(
+            conn, engine_id
+        )
+    return episodes_lacking_files(conn, engine_id, idle=False) != episodes_lacking_files(
+        conn, engine_id
+    )
 
 
 def _groups(titles: list[Any]) -> Iterator[list[Any]]:
@@ -210,7 +329,7 @@ def _adopt_one(
     listed: set[Any],
     adopt: Callable[[Report], None],
     refresh: Callable[..., None] | None = None,
-    fill: Callable[..., None] | None = None,
+    fill: _Fill | None = None,
 ) -> None:
     arr_id = _positive(record.get("id"))
     name = _name(record)
@@ -231,7 +350,12 @@ def _adopt_one(
         if refresh is not None:
             _whole(conn, report, f"{kind} refreshed", name, partial(refresh, engine_id=engine_id))
         elif fill is not None:
-            _whole(conn, report, f"{kind} files", name, partial(fill, engine_id=engine_id))
+            if _downloading(conn, kind, engine_id):
+                fill.engine_id, fill.kind, fill.name = engine_id, f"{kind} files", name
+                fill.waiting.append(fill)
+            else:
+                write = partial(fill.fill, engine_id=engine_id)
+                _whole(conn, report, f"{kind} files", name, write)
         return
     _whole(conn, report, kind, name, adopt)
 
@@ -320,11 +444,10 @@ def _lacking_files(
     group: list[Any],
     listed: set[Any],
     now: str,
-) -> dict[Any, int]:
-    """The arr titles of *group* the engine already has but may lack files of, by arr id with
-    the engine's: one met for the first time with any file missing, and one adopted before that
+) -> set[int]:
+    """The arr ids of *group*'s titles the engine already has but may lack files of: one met for the first time with any file missing, and one adopted before that
     still wants something, which the arr may have fetched since."""
-    lacking: dict[Any, int] = {}
+    lacking: set[int] = set()
     for record in group:
         arr_id = _positive(record.get("id"))
         if arr_id is None:
@@ -342,7 +465,7 @@ def _lacking_files(
             gaps = episodes_lacking_files(conn, known, idle=False)
             lacks = bool(gaps) and (first or bool(gaps & _wanted_episodes(conn, known, now)))
         if lacks:
-            lacking[arr_id] = known
+            lacking.add(arr_id)
     return lacking
 
 
@@ -357,42 +480,48 @@ def _wanted_episodes(conn: sqlite3.Connection, series_id: int, now: str) -> set[
     return {row[0] for row in rows}
 
 
-def _on_disk(conn: sqlite3.Connection, root_id: int, folder: str, name: str | None) -> bool:
-    row = conn.execute("SELECT path FROM engine_root_folders WHERE id = ?", (root_id,)).fetchone()
-    return name is not None and os.path.isfile(posixpath.join(row["path"], folder, name))
+def _stop_movie(conn: sqlite3.Connection, missing: str | None, now: str, *, engine_id: int) -> None:
+    if missing == "":
+        stop_downloads(conn, now, movie_id=engine_id)
 
 
-def _movie_on_disk(
-    conn: sqlite3.Connection, movie: Mapping[str, Any], movie_file: Mapping[str, Any] | None
-) -> bool:
-    """Whether the file Radarr lists for the movie is on disk where Radarr says."""
-    if movie_file is None:
-        return False
-    try:
-        root_id, folder = _location(conn, "movie", movie)
-    except _Unresolved:
-        return False
-    return _on_disk(conn, root_id, folder, _text(movie_file.get("relativePath")))
+def _stop_episodes(
+    conn: sqlite3.Connection,
+    series: Mapping[str, Any],
+    episodes: list[dict[str, Any]],
+    files: list[dict[str, Any]],
+    looked: _Looked,
+    now: str,
+    *,
+    engine_id: int,
+) -> None:
+    fits = _episodes_to_fill(conn, engine_id, series, episodes, files, looked)
+    stop_downloads(conn, now, episode_ids=[e for _, held, _ in fits for e in held])
 
 
 def _fill_movie(
     conn: sqlite3.Connection,
     movie: Mapping[str, Any],
     movie_file: Mapping[str, Any] | None,
+    missing: str | None,
     now: str,
     report: Report,
     *,
     engine_id: int,
 ) -> None:
-    """Give a movie the engine has with no file the one Radarr has, in Radarr's folder."""
+    """Give a movie the engine has with no file the one Radarr has, in Radarr's folder. It is
+    improved from then on only where Radarr would."""
     if (
         movie_file is None
-        or not _movie_on_disk(conn, movie, movie_file)
         or not movie_lacks_file(conn, engine_id)
         or being_imported(conn, "movie", engine_id)
     ):
         return
+    if missing != "":
+        raise _Unresolved(f"its file {missing or 'was not looked for on disk'}")
     _relocate(conn, "movie", movie, engine_id)
+    if not movie.get("monitored"):
+        conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (engine_id,))
     engine_file = store.add_movie_file(
         conn,
         engine_id,
@@ -411,10 +540,12 @@ def _episodes_to_fill(
     series: Mapping[str, Any],
     episodes: list[dict[str, Any]],
     files: list[dict[str, Any]],
+    looked: _Looked,
     *,
     idle: bool = False,
-) -> list[tuple[dict[str, Any], list[int]]]:
-    """Each file Sonarr has on disk for episodes the engine has with no file, with those.
+) -> list[tuple[dict[str, Any], list[int], list[int]]]:
+    """Each file Sonarr has on disk for episodes the engine has with no file, with those, and
+    which of them Sonarr does not want.
 
     An episode is told by the id map, else by its number where the air dates agree, as the
     engine may number the series otherwise. A series with files keeps its folder, so only what
@@ -433,6 +564,7 @@ def _episodes_to_fill(
     dated = {e["id"]: d for e in rows if (d := air_day(e["air_date_utc"])) is not None}
     lacking = episodes_lacking_files(conn, engine_id, idle=idle)
     by_file: dict[int, list[int]] = {}
+    unwanted: set[int] = set()
     for ep in episodes:
         season, file_id = _number(ep.get("seasonNumber")), _positive(ep.get("episodeFileId"))
         if season is None or file_id is None:
@@ -446,10 +578,12 @@ def _episodes_to_fill(
         if known in lacking:
             lacking.discard(known)
             by_file.setdefault(file_id, []).append(known)
+            if not ep.get("monitored"):
+                unwanted.add(known)
     return [
-        (f, by_file[f["id"]])
+        (f, held, [e for e in held if e in unwanted])
         for f in files
-        if f.get("id") in by_file and _on_disk(conn, root_id, folder, _text(f.get("relativePath")))
+        if looked.get(id(f)) == "" and (held := by_file.get(f.get("id") or 0))
     ]
 
 
@@ -458,25 +592,29 @@ def _fill_series(
     series: Mapping[str, Any],
     episodes: list[dict[str, Any]],
     files: list[dict[str, Any]],
+    looked: _Looked,
     now: str,
     report: Report,
     *,
     engine_id: int,
 ) -> None:
-    """Give the episodes of a series the engine has with no file the ones Sonarr has."""
-    fits = _episodes_to_fill(conn, engine_id, series, episodes, files, idle=True)
+    """Give the episodes of a series the engine has with no file the ones Sonarr has. They are
+    improved from then on only where Sonarr would."""
+    fits = _episodes_to_fill(conn, engine_id, series, episodes, files, looked, idle=True)
     if not fits or being_imported(conn, "tv", engine_id):
         return
     _relocate(conn, "series", series, engine_id)
-    for f, held in fits:
-        engine_file = store.add_episode_file(
+    for f, held, unwanted in fits:
+        engine_file = record_file(
             conn,
+            engine_id,
             held,
             _text(f.get("relativePath")) or "",
             _time(f.get("dateAdded")) or now,
             **_file_fields(report, f, "tv"),
         )
         id_map.record(conn, "sonarr", "episodefile", f["id"], engine_file)
+        store.set_episodes_monitored(conn, unwanted, False)
         report.adopted("episodefile")
 
 
@@ -536,6 +674,7 @@ def _adopt_series(
     series: Mapping[str, Any],
     episodes: list[dict[str, Any]],
     files: list[dict[str, Any]],
+    looked: _Looked,
     now: str,
     tmdb_ids: Mapping[int, int | str] | None,
     profiles: Mapping[Any, int],
@@ -600,6 +739,8 @@ def _adopt_series(
             by_file.setdefault(file_id, []).append(engine_episode)
 
     listed: set[int] = set()
+    left_out: list[str] = []
+    recorded = False
     for f in files:
         file_id = _positive(f.get("id"))
         if file_id is None:
@@ -611,6 +752,12 @@ def _adopt_series(
                 "episodefile", f"{_name(series)}: {f.get('relativePath')} has no episode"
             )
             continue
+        if missing_file := looked.get(id(f)):
+            # Not wanted either: fetched again, it might be a second copy of one that is here.
+            left_out.append(missing_file)
+            store.set_episodes_monitored(conn, held, False)
+            continue
+        recorded = True
         fields = _file_fields(report, f, "tv")
         engine_file = store.add_episode_file(
             conn,
@@ -624,6 +771,16 @@ def _adopt_series(
     if missing := sorted(by_file.keys() - listed):
         # Adopted without it, its episodes would be wanted and fetched again.
         raise _Unresolved(f"Sonarr did not list the episode files {missing} its episodes name")
+    if left_out:
+        n = len(left_out)
+        if not recorded:
+            raise _Unresolved(f"none of its files is as Sonarr lists it; the first {left_out[0]}")
+        files_were = "1 file was" if n == 1 else f"{n} files were"
+        report.unresolved(
+            "files left out",
+            f"{_name(series)}: {files_were} left out and will not be fetched again"
+            f" (the first {left_out[0]})",
+        )
 
 
 def _seasons(series: Mapping[str, Any], episodes: list[dict[str, Any]]) -> dict[int, bool]:
@@ -646,6 +803,7 @@ def _refresh_series(
     series: Mapping[str, Any],
     episodes: list[dict[str, Any]],
     files: list[dict[str, Any]],
+    looked: _Looked,
     now: str,
     report: Report,
     *,
@@ -656,7 +814,10 @@ def _refresh_series(
     episode it no longer lists is no longer wanted, and a file it no longer lists is dropped.
     Its folder follows Sonarr's, renamed or moved to another root folder. Its numbering is
     Sonarr's from now on (frozen), as an adopted series's is, even where the engine or Plex
-    added it: another source would renumber the episodes away from their files."""
+    added it: another source would renumber the episodes away from their files. One with a file
+    that is not on disk as Sonarr lists it is left as it was."""
+    if missing_file := next((why for f in files if (why := looked.get(id(f)))), None):
+        raise _Unresolved(f"a file of it {missing_file}")
     conn.execute(
         "UPDATE engine_series SET monitored = ?, numbering_source = 'frozen' WHERE id = ?",
         (int(bool(series.get("monitored"))), engine_id),
@@ -949,6 +1110,7 @@ def _adopt_movie(
     conn: sqlite3.Connection,
     movie: Mapping[str, Any],
     movie_file: Mapping[str, Any] | None,
+    missing: str | None,
     now: str,
     profiles: Mapping[Any, int],
     report: Report,
@@ -957,6 +1119,9 @@ def _adopt_movie(
     if tmdb_id is None:
         raise _LeftOut("no TMDB id")
     root_id, relative = _location(conn, "movie", movie)
+    if missing:
+        # Left out whole: in the library without it, the movie would be fetched again.
+        raise _Unresolved(f"its file {missing}")
     if conn.execute("SELECT 1 FROM engine_movies WHERE tmdb_id = ?", (tmdb_id,)).fetchone():
         raise _LeftOut(
             f"TMDB id {tmdb_id} is already another movie in the engine; its file was not copied"
@@ -1003,6 +1168,7 @@ def _refresh_movie(
     conn: sqlite3.Connection,
     movie: Mapping[str, Any],
     movie_file: Mapping[str, Any] | None,
+    missing: str | None,
     now: str,
     report: Report,
     *,
@@ -1011,6 +1177,8 @@ def _refresh_movie(
     """Make the adopted movie *engine_id* what Radarr holds now: monitored or not, and its
     file. The file keeps its engine row while Radarr lists the same one. Its folder follows
     Radarr's, renamed or moved to another root folder."""
+    if missing:
+        raise _Unresolved(f"its file {missing}")
     conn.execute(
         "UPDATE engine_movies SET monitored = ?, file_id = NULL WHERE id = ?",
         (int(bool(movie.get("monitored"))), engine_id),
@@ -1092,9 +1260,11 @@ def _relocate(
     )
 
 
-def missing_root_folders(conn: sqlite3.Connection, data: Mapping[str, Any]) -> dict[str, int]:
-    """Each engine root folder that is not a folder here, as this process sees the disk,
-    with how many titles in *data* it holds."""
+def missing_root_folders(
+    conn: sqlite3.Connection, data: Mapping[str, Any], here: Collection[str]
+) -> dict[str, int]:
+    """Each engine root folder that is not *here*, among the folders this process sees on
+    disk, with how many titles in *data* it holds."""
     held: dict[int, int] = {}
     for kind, key in (("series", "sonarr_series"), ("movie", "radarr_movies")):
         for title in data.get(key) or []:
@@ -1106,7 +1276,7 @@ def missing_root_folders(conn: sqlite3.Connection, data: Mapping[str, Any]) -> d
     return {
         row["path"]: held.get(row["id"], 0)
         for row in conn.execute("SELECT id, path FROM engine_root_folders ORDER BY path")
-        if not os.path.isdir(row["path"])
+        if row["path"] not in here
     }
 
 
