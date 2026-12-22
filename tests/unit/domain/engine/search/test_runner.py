@@ -915,7 +915,7 @@ def test_another_copy_of_a_file_already_there_is_still_a_replacement_when_search
     grabber = _Grabber()
     runner, _, _ = _clocked(world, grabber, PACK)
 
-    runner.retry_next(Unit("tv", world.series, 1), True)
+    runner.retry_next(Unit("tv", world.series, 1), frozenset(world.episodes))
 
     assert world.finished(_retry_job(world)["id"])
     assert [(c.name, replacing) for c, _, replacing in grabber.calls] == [(PACK, True)]
@@ -930,6 +930,49 @@ def test_results_kept_six_hours_are_let_go_by_a_tick_with_nothing_to_search(worl
     assert runner.run_next() is None
 
     assert not runner._kept
+
+
+def _another_copy(world, runner, kept: bool, grabber) -> list[tuple[str, bool]]:
+    """Ask for another copy of episode 2's failed download, from kept results or by a queued
+    search, and return what was grabbed for it as (name, replacing)."""
+    if kept:
+        world.queue()
+        runner.run_next()
+    before = len(grabber.calls)
+    runner.retry_next(Unit("tv", world.series, 1), frozenset({world.episodes[1]}))
+    if not kept:
+        assert world.finished(_retry_job(world)["id"])
+    return [(c.name, replacing) for c, _, replacing in grabber.calls[before:]]
+
+
+def _season_files(world, *qualities: str) -> None:
+    for n, (episode, quality) in enumerate(zip(world.episodes, qualities, strict=True)):
+        store.add_episode_file(world.conn, episode, f"e{n}.mkv", ISO, quality_name=quality)
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+def test_another_copy_never_replaces_a_file_with_a_worse_one(world, kept):
+    _season_files(world, "Bluray-1080p", "WEBDL-720p")
+    grabber = _Grabber()
+    runner, _, _ = _clocked(world, grabber, E01, E02, "Example.Show.S01.720p.HDTV.x264-GRP")
+
+    assert _another_copy(world, runner, kept, grabber) == []
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["kept results", "queued search"])
+def test_another_copy_replaces_only_the_episode_whose_download_failed(world, kept):
+    _season_files(world, "WEBDL-720p", "WEBDL-720p")
+    grabber = _Grabber()
+    runner, _, _ = _clocked(
+        world,
+        grabber,
+        "Example.Show.S01E01.720p.WEB-DL.x264-GRP",
+        "Example.Show.S01E02.720p.WEB-DL.x264-GRP",
+    )
+
+    assert _another_copy(world, runner, kept, grabber) == [
+        ("Example.Show.S01E02.720p.WEB-DL.x264-GRP", True)
+    ]
 
 
 class _BySeason(_Indexer):

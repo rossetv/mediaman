@@ -78,6 +78,7 @@ from mediaman.domain.engine.indexers.search import (
     search_many,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -159,10 +160,10 @@ class SearchRunner:
         self._pending_lock = threading.Lock()
         #: The units whose download a person asked for, for when it fails.
         self._asked: set[Unit] = set()
-        #: Queued retry searches a person waits for, and those replacing files; the job rows
-        #: have no place for either.
+        #: Queued retry searches a person waits for, and what each may replace the files of;
+        #: the job rows have no place for either.
         self._asked_jobs: set[int] = set()
-        self._replacing_jobs: set[int] = set()
+        self._replacing_jobs: dict[int, frozenset[int]] = {}
         self._asked_lock = threading.Lock()
         #: What recent searches found, by title, oldest title first, for ``retry_next``.
         self._kept: OrderedDict[tuple[str, int], list[tuple[datetime, list[SearchHit]]]] = (
@@ -268,9 +269,8 @@ class SearchRunner:
         unit = Unit(job["kind"], job["title_id"], job["season_number"])
         with self._asked_lock:
             asked = job["id"] in self._asked_jobs or job["reason"] == "press"
-            replacing = job["id"] in self._replacing_jobs
+            replacing = self._replacing_jobs.pop(job["id"], frozenset())
             self._asked_jobs.discard(job["id"])
-            self._replacing_jobs.discard(job["id"])
         try:
             ctx = load_context(conn, unit, now)
         except UnknownTitle:
@@ -284,8 +284,10 @@ class SearchRunner:
                 return search_state.EVICTED if ctx.evicted else search_state.NOT_WANTED
             requests = [movie_query(ctx)]
         else:
-            # A replacement is searched for whatever files are there.
-            looked = replace(ctx, standings={}) if replacing else ctx
+            # What is being replaced is searched for whatever file is there.
+            looked = replace(
+                ctx, standings={s: f for s, f in ctx.standings.items() if s not in replacing}
+            )
             episodes = searched_episodes(looked, aired)
             if not episodes:
                 return "nothing_wanted"
@@ -305,7 +307,7 @@ class SearchRunner:
             (
                 v.candidate
                 for v in verdicts
-                if _takeable(v, replace_existing=replacing)
+                if self._may_take(conn, v, ctx, aired, replacing)
                 and not stopped & set(_slots(v.candidate, ctx))
             ),
             ctx,
@@ -321,14 +323,7 @@ class SearchRunner:
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="search", now=now)
             return "shadow"
-        return self._grab(
-            ranked,
-            ctx,
-            job["reason"],
-            job["requested_by"],
-            replace_existing=replacing,
-            asked=asked,
-        )
+        return self._grab(ranked, ctx, job["reason"], job["requested_by"], asked=asked)
 
     def _grab(
         self,
@@ -337,12 +332,11 @@ class SearchRunner:
         reason: str,
         requested_by: int | None,
         *,
-        replace_existing: bool = False,
         asked: bool,
     ) -> str:
         """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
         the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``.
-        With *replace_existing* every pick takes the place of the files there."""
+        A pick takes the place of any file there is for what it holds."""
         origin = _ORIGINS.get(reason, "backlog")
         ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
@@ -371,7 +365,7 @@ class SearchRunner:
                         Verdict(pick),
                         ctx,
                         origin=origin,
-                        replace_existing=replace_existing or any(s in ctx.standings for s in slots),
+                        replace_existing=any(s in ctx.standings for s in slots),
                         requested_by=requested_by,
                     )
                 except (GrabRefused, ReleaseGone) as exc:
@@ -396,14 +390,16 @@ class SearchRunner:
             return "grabbed"
         return "unavailable" if unavailable else "grab_failed"
 
-    def retry_next(self, unit: Unit, replace_existing: bool = False, *, asked: bool = True) -> str:
+    def retry_next(
+        self, unit: Unit, replacing: frozenset[int] = frozenset(), *, asked: bool = True
+    ) -> str:
         """Grab the next release for *unit*, whose download failed, from what searches found in
         the last ``CANDIDATES_KEPT``, each judged again now (the failed one is blocklisted by
         then); when none is taken, queue a retry search. Returns how it ended.
 
-        With *replace_existing* the download was a replacement, and so is the next: a release
-        refused only for the files there is taken, to take their place. *asked* says a person
-        asked for another copy; without it the download failed by itself, and the search
+        *replacing* holds the episode ids (or the movie id) of a download that was replacing
+        files, and so does the next: for those a release no better than the file is taken too,
+        unless its quality is lower. *asked* says a person asked for another copy; without it the download failed by itself, and the search
         starts at once only when a person had asked for that download."""
         with self._asked_lock:
             asked = asked or bool({unit, Unit(unit.kind, unit.title_id, None)} & self._asked)
@@ -412,9 +408,7 @@ class SearchRunner:
         hits = self._kept_hits(unit, now)
         outcome = "none_kept"
         if hits:
-            outcome = self._retry(
-                conn, unit, hits, now, replace_existing=replace_existing, asked=asked
-            )
+            outcome = self._retry(conn, unit, hits, now, replacing=replacing, asked=asked)
             if outcome in ("grabbed", "shadow"):
                 return outcome
         # Held over the queueing too, so whoever claims the job finds what goes with it.
@@ -422,8 +416,10 @@ class SearchRunner:
             job_id = search_state.enqueue(conn, unit, "retry", now.isoformat())
             if asked:
                 self._asked_jobs.add(job_id)
-            if replace_existing:
-                self._replacing_jobs.add(job_id)
+            if replacing:
+                self._replacing_jobs[job_id] = replacing | self._replacing_jobs.get(
+                    job_id, frozenset()
+                )
         if asked:
             self._start_now(job_id)
         return outcome
@@ -435,7 +431,7 @@ class SearchRunner:
         hits: list[SearchHit],
         now: datetime,
         *,
-        replace_existing: bool,
+        replacing: frozenset[int],
         asked: bool,
     ) -> str:
         try:
@@ -444,17 +440,18 @@ class SearchRunner:
             return "unknown_title"
         except NoProfile:
             return "no_profile"
-        if replace_existing:
+        if replacing:
             # A replacement is never the release the files there came from.
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
-        verdicts = self._judge(conn, hits, ctx, aired_ids(conn, unit, now))
+        aired = aired_ids(conn, unit, now)
+        verdicts = self._judge(conn, hits, ctx, aired)
         stopped = _given_up_slots(conn, ctx)
         ranked = rank(
             (
                 v.candidate
                 for v in verdicts
-                if _takeable(v, replace_existing=replace_existing)
+                if self._may_take(conn, v, ctx, aired, replacing)
                 and not stopped & set(_slots(v.candidate, ctx))
             ),
             ctx,
@@ -467,9 +464,32 @@ class SearchRunner:
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="retry", now=now)
             return "shadow"
-        return self._grab(
-            ranked, ctx, "retry", None, replace_existing=replace_existing, asked=asked
-        )
+        return self._grab(ranked, ctx, "retry", None, asked=asked)
+
+    def _may_take(
+        self,
+        conn: sqlite3.Connection,
+        verdict: Verdict,
+        ctx: TitleContext,
+        aired: frozenset[int],
+        replacing: frozenset[int],
+    ) -> bool:
+        """Whether the engine grabs the verdict's release: by the normal rules, where the
+        files of *replacing* count as absent unless the release is of a lower quality than
+        them. A file whose quality cannot be ranked stays."""
+        if verdict.accepted:
+            return True
+        offered = ctx.merged.rank(verdict.candidate.quality)
+        kept = {}
+        for slot, file in ctx.standings.items():
+            there = None if file.quality == UNKNOWN else ctx.merged.rank(file.quality)
+            if slot not in replacing or offered is None or there is None or offered < there:
+                kept[slot] = file
+        if len(kept) == len(ctx.standings):
+            return False
+        ctx = replace(ctx, standings=kept)
+        free = free_bytes_for(conn, ctx.unit)
+        return self._verdict(conn, verdict.candidate, ctx, aired, free).accepted
 
     def _keep(self, unit: Unit, hits: list[SearchHit], now: datetime) -> None:
         """Keep what a search found for its title, each release once: its latest finding."""
