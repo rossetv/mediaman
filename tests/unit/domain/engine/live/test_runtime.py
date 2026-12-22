@@ -23,7 +23,7 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import config, runtime
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
@@ -288,13 +288,8 @@ def test_a_client_saved_after_the_start_gets_the_next_grab_without_a_restart(
     assert "add_nzb" not in world.client.calls
 
 
-def test_what_a_killed_copy_left_is_gone_before_anything_is_copied(
-    conn, monkeypatch, tmp_path, stopped
-):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    part = world.root / "Existing Film (2010)" / ".mediaman-part-abcd1234"
-    part.write_bytes(b"x")
+def _killed_copy(conn, folder: Path) -> None:
+    """Record an import whose copy into *folder* was cut short."""
     film = conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 902").fetchone()[0]
     grab = state.begin_grab(
         conn, tracking_id="t", kind="movie", title_id=film, movie_id=film, release_title="r",
@@ -304,9 +299,19 @@ def test_what_a_killed_copy_left_is_gone_before_anything_is_copied(
     conn.execute(
         "INSERT INTO engine_import_steps (grab_id, source_path, target_path, step, updated_at)"
         " VALUES (?, '/gone/film.mkv', ?, 'failed', ?)",
-        (grab, str(part.with_name("film.mkv")), "2999-01-01T00:00:00+00:00"),
+        (grab, str(folder / "film.mkv"), "2999-01-01T00:00:00+00:00"),
     )
     conn.commit()
+
+
+def test_what_a_killed_copy_left_is_gone_before_anything_is_copied(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    part = world.root / "Existing Film (2010)" / ".mediaman-part-abcd1234"
+    part.write_bytes(b"x")
+    _killed_copy(conn, part.parent)
     there = []
     start = runtime.ImportWorkers.start
     monkeypatch.setattr(
@@ -877,3 +882,67 @@ def test_the_files_the_library_holds_are_looked_over_as_the_engine_starts(
 
     assert world.runtime.start() is not None
     world.wait_for(lambda: store.get_episode_file(conn, wrong)["other_show_state"] == "unsure")
+
+
+def test_the_engine_starts_and_sends_while_a_librarys_disk_hangs(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    hung = tmp_path / "hung"
+    (hung / "Film").mkdir(parents=True)
+    store.add_root_folder(conn, "movie", str(hung), ISO)
+    _killed_copy(conn, hung / "Film")
+    answers = threading.Event()
+
+    def hangs(real):
+        def call(path, *args, **kwargs):
+            if isinstance(path, str) and path.startswith(str(hung)):
+                answers.wait()
+            return real(path, *args, **kwargs)
+
+        return call
+
+    for name in ("open", "scandir", "stat"):
+        monkeypatch.setattr(os, name, hangs(getattr(os, name)))
+    monkeypatch.setattr(runtime, "SWEEP_WAIT_S", 0.05)
+    parts = []
+    start = threading.Thread(target=lambda: parts.append(world.runtime.start()), daemon=True)
+    try:
+        start.start()
+        start.join(WAIT)
+        assert parts and parts[0] is not None
+        world.wait_for(lambda: "add_nzb" in world.client.calls)
+    finally:
+        answers.set()
+        start.join(WAIT)
+        presence._looks.reset()
+
+
+def test_a_sweep_that_ends_late_leaves_the_copies_begun_since(conn, monkeypatch, tmp_path, stopped):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    folder = world.root / "Existing Film (2010)"
+    old = folder / ".mediaman-part-abcd1234"
+    old.write_bytes(b"x")
+    os.utime(old, (time.time() - 60,) * 2)
+    _killed_copy(conn, folder)
+    answers, real = threading.Event(), runtime.cleanup.sweep_temp
+    swept = threading.Event()
+
+    def slow(*args):
+        answers.wait(WAIT)
+        gone = real(*args)
+        swept.set()
+        return gone
+
+    monkeypatch.setattr(runtime.cleanup, "sweep_temp", slow)
+    monkeypatch.setattr(runtime, "SWEEP_WAIT_S", 0.05)
+
+    assert world.runtime.start() is not None
+    new = folder / ".mediaman-part-efgh5678"
+    new.write_bytes(b"x")
+    answers.set()
+    assert swept.wait(WAIT)
+
+    assert (old.exists(), new.exists()) == (False, True)

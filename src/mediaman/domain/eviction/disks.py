@@ -12,10 +12,11 @@ from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
+from mediaman.domain.engine.library import presence
+from mediaman.domain.engine.library.presence import has_titles as has_titles
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
-from mediaman.shared.evicted import not_evicted
 from mediaman.shared.settings_reader import get_setting
 
 logger = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ class _Reading(NamedTuple):
     free: int
     device: Hashable
     real: str
-    empty: bool = False
+    look: presence.Look
 
 
 _reads: DiskReads[_Reading | str] = DiskReads(16)
@@ -192,18 +193,17 @@ def _read(folder: str) -> _Reading | str:
     if not os.path.isdir(folder):
         return "the folder is missing"
     try:
-        with os.scandir(folder) as entries:
-            empty = next(entries, None) is None
+        look = presence.look(folder)
     except OSError:
         return "the folder cannot be read"
     try:
         usage = shutil.disk_usage(folder)
-        device, real = _device(folder), os.path.realpath(folder)
+        device = _device(folder)
     except OSError:
         return "the disk cannot be read"
     if usage.total <= 0:
         return "the disk cannot be read"
-    return _Reading(usage.total, usage.free, device, real, empty)
+    return _Reading(usage.total, usage.free, device, look.real, look)
 
 
 def _mount_table() -> list[tuple[str, str, str]]:
@@ -256,27 +256,13 @@ def _usage(path: str) -> tuple[int, int]:
     return usage.total, usage.free
 
 
-def has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
-    """Whether mediaman records a title still there, not evicted, stored in any of *folders*."""
-    for folder in set(folders):
-        base = folder.rstrip("/")
-        found = conn.execute(
-            "SELECT 1 FROM media_items WHERE (file_path = ? OR substr(file_path, 1, ?) = ?) "
-            f"AND {not_evicted()} LIMIT 1",
-            (folder, len(base) + 1, base + "/"),
-        ).fetchone()
-        if found:
-            return True
-    return False
-
-
 def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     """The disks the ticked libraries' folders are on, read now.
 
     Folders share an entry when they are on one device or mounted source and read alike;
     two drives of one size can hold the same free space, so the readings alone do not
-    join them. A folder that is missing or cannot be read, or is empty while titles are still
-    recorded in it, is an untrusted disk of its own. A disk on a pooled filesystem is marked ``pooled``.
+    join them. A folder that is missing or cannot be read, or whose disk is away
+    (``presence``), is an untrusted disk of its own. A disk on a pooled filesystem is marked ``pooled``.
     """
     groups: list[tuple[_Reading, list[str]]] = []
     out: list[LibraryDisk] = []
@@ -287,7 +273,7 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
     # emptied: the records can, for a title eviction took is marked as evicted while an
     # unplugged drive's titles are still there. The folder may be a link to where they are recorded.
     for folder, found in list(readings.items()):
-        if isinstance(found, _Reading) and found.empty and has_titles(conn, folder, found.real):
+        if isinstance(found, _Reading) and presence.is_away(conn, folder, found.look):
             readings[folder] = "the folder is empty"
     for folder in sorted(folders):
         reading = readings[folder] or NO_ANSWER

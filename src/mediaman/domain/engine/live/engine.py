@@ -36,7 +36,7 @@ from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import KEPT_SQL
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
@@ -266,6 +266,12 @@ class LiveEngine:
             problems.append(api.CLIENT_PAUSED)
         if self._parts.mode == "on":
             problems.extend(_not_rekeyed(conn))
+            # One already told of, as a folder that is missing, is not told of twice.
+            problems.extend(
+                presence.AWAY.format(folder=folder)
+                for folder in presence.away(conn)
+                if not any(folder in said for said in problems)
+            )
         return api.Health((*problems, *self._parts.runner.problems()))
 
     def _paused(self, client: DownloadClient) -> bool | None:

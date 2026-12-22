@@ -11,11 +11,12 @@ nothing (finished downloads would vanish before they could be imported).
 The indexers are read again when the settings say they changed, and now and then besides.
 
 ``Runtime.start`` reaches the network (the client's ``KeepHistory``), so it runs on a thread of
-its own. ``Runtime.stop`` tells every part to stop at once and waits for them all against one
-deadline; some parts wait on their threads without a limit, so each stop runs on a daemon
-thread of its own. A stop asked for while the start is still going leaves the start to start
-nothing more. Every engine thread is a daemon, so a part still busy at the deadline ends with
-the process, and what it left half done is taken up again at the next start.
+its own. It never waits for a disk: one that hangs or fails holds up only its own library.
+``Runtime.stop`` tells every part to stop at once and waits for them all against one deadline;
+some parts wait on their threads without a limit, so each stop runs on a daemon thread of its
+own. A stop asked for while the start is still going leaves the start to start nothing more.
+Every engine thread is a daemon, so a part still busy at the deadline ends with the process,
+and what it left half done is taken up again at the next start.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import cast
 
 from mediaman.domain.engine import given_up_mail, test_run
@@ -38,13 +39,14 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.gate import EngineMode, engine_mode
 from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import namesakes, presence
 from mediaman.domain.engine.live import actions, events, ticker
 from mediaman.domain.engine.live.config import (
     DbStatusStore,
@@ -75,9 +77,12 @@ SEARCH_EVERY_S = 60.0
 QUEUE_EVERY_S = 300.0
 REFRESH_EVERY_S = 300.0
 SETTINGS_EVERY_S = 300.0
+LIBRARIES_EVERY_S = 300.0
 PRUNE_EVERY_S = 3600.0
 #: The anime list fetches itself only when a week old, so a daily ask is enough.
 ANIME_LIST_EVERY_S = 86400.0
+#: How long the start waits for what a killed copy left to be removed.
+SWEEP_WAIT_S = 2.0
 
 
 def _nothing() -> None:
@@ -139,6 +144,8 @@ class Runtime:
         self._clock = clock
         self._lock = threading.Lock()
         self._stopping = False
+        #: The start raised: another run may go better.
+        self.failed = False
         #: How to stop each part started so far.
         self._stops: list[Callable[[], object]] = []
         self._retries: DaemonPool | None = None
@@ -171,6 +178,7 @@ class Runtime:
             parts = None
         except Exception:
             logger.exception("the engine could not start; mediaman runs on without it")
+            self.failed = True
             parts = None
         with self._lock:
             if parts is not None and not self._stopping:
@@ -249,14 +257,12 @@ class Runtime:
             )
             resumed = workers.resume_all()
             watcher.adopt(resumed)
-            importer.sweep_copies()
+            self._sweep_copies()
             self._launch(workers.start, workers.stop)
             self._launch(watcher.start, watcher.stop)
             self._launch(scanner.start, scanner.stop)
             self._launch(grabber.start, lambda: grabber.stop(timeout=2))
             given_up_mail.send_owed(conn)
-            for root in store.list_root_folders(conn):
-                mark_root(root["path"])
 
         sender = (
             grabber
@@ -290,6 +296,13 @@ class Runtime:
             daemon=True,
         )
         self._launch(leftovers.start, lambda: None)
+        if mode == "on":
+            # Before any search: it says which libraries are there.
+            self.ticker.register(
+                "libraries",
+                LIBRARIES_EVERY_S,
+                lambda: presence.note_seen(self._connect(), mark_root),
+            )
         self._register_jobs(runner, reload_indexers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
         return RuntimeParts(
@@ -305,6 +318,21 @@ class Runtime:
             reload_indexers=reload_indexers,
             reread_tmdb=lambda: self._read_tmdb(self._connect()),
         )
+
+    def _sweep_copies(self) -> None:
+        """Remove what killed copies left before any copy runs, or, on a disk slow to answer,
+        after: so only files last written before now go, never one a copy has begun since."""
+        # The sweep takes files over MIN_TEMP_AGE old; at that age from now, all of those are.
+        then = (now_utc() + timedelta(seconds=cleanup.MIN_TEMP_AGE)).isoformat()
+        importer = Importer(self._connect, clock=lambda: then)
+        sweep = threading.Thread(
+            target=importer.sweep_copies,
+            args=(cleanup.MIN_TEMP_AGE,),
+            name="engine-copy-sweep",
+            daemon=True,
+        )
+        sweep.start()
+        sweep.join(SWEEP_WAIT_S)
 
     def _check_stop(self) -> None:
         with self._lock:

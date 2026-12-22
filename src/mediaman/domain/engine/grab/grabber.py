@@ -15,6 +15,10 @@ anything is written or fetched. One still waiting after ``WAITING_LIMIT`` is fai
 unless the client is known to have it. A grab cancelled while it is sent or waits is not sent
 again, and a send of it that landed is taken back out of the client.
 
+That limit counts only while the client answers and the library's disk is there: until then a
+grab keeps its NZB for up to ``KEPT_FOR``, so its release is not fetched again and again. Nothing
+is taken or sent for a library whose disk is away.
+
 The waiting grabs live in memory only: after a restart, a grab still in ``sending`` must be
 looked for by its tracking id in the client, and failed as ours when the client lacks it.
 """
@@ -52,6 +56,7 @@ from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.library import presence
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import now_utc
@@ -71,13 +76,22 @@ LOW_PRIORITY = -50
 RESEND_INTERVAL_S = 30.0
 #: The most grabs that wait for the client at once; one more is refused instead.
 WAITING_CAP = 100
+#: No other grab is taken either once the NZBs that wait are this large together.
+WAITING_BYTES = 64 * 1024**2
 #: A grab the client has not taken in this long is failed.
 WAITING_LIMIT = timedelta(hours=1)
+#: How long a grab waits for a client that does not answer, or for its library's disk. What was
+#: posted may be taken down in time, so an older NZB is not worth sending.
+KEPT_FOR = timedelta(days=7)
 
 
 class WaitingFull(EngineUnavailable):
     """Too many grabs wait for the download client: no other release can be taken now, so a
     caller walking a list of picks stops instead of trying the next."""
+
+
+class LibraryAway(WaitingFull):
+    """The disk of the title's library is away: nothing is taken for it until it is back."""
 
 
 class HeldBack(GrabRefused):
@@ -157,6 +171,10 @@ class Grabber:
         self._waiting: dict[int, _Waiting] = {}
         #: Waiting grabs the client is known to hold, which only their state write is owed.
         self._in_client: set[int] = set()
+        #: When each waiting grab last could not be tried, its client or library's disk away.
+        self._untried: dict[int, datetime] = {}
+        #: The client gave no answer when last asked what it holds.
+        self._silent = False
         self._lock = threading.Lock()
         #: Held from the look at whether an upgrade may be sent until its grab is written.
         self._record_lock = threading.Lock()
@@ -210,7 +228,8 @@ class Grabber:
         *only_way* says nothing else brought what is missing of it.
         A grab the client could not take yet is returned too: it waits for the client.
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
-        last as ``WaitingFull`` when too many grabs already wait for the client.
+        last as ``WaitingFull`` when too many grabs already wait for the client, or as
+        ``LibraryAway``.
         """
         if origin == "upgrade" and not replace_existing:
             raise ValueError("an upgrade grab replaces a file: pass replace_existing")
@@ -234,8 +253,11 @@ class Grabber:
 
         with self._lock:
             full = len(self._waiting) >= WAITING_CAP
+            full = full or sum(len(w.nzb) for w in self._waiting.values()) >= WAITING_BYTES
         if full:
             raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
+        if folder := presence.library_away(conn, unit.kind, unit.title_id):
+            raise LibraryAway(presence.AWAY.format(folder=folder))
 
         asked = asked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
@@ -324,6 +346,7 @@ class Grabber:
         if not waiting:
             return
         conn = self._connect()
+        self._silent = False
         for w in waiting:
             try:
                 self._resend(conn, w)
@@ -344,10 +367,15 @@ class Grabber:
         if row is None or row["state"] != "sending":
             self._forget(w)
             return
-        self._hand_over(conn, w)
+        now = self._clock()
+        away = presence.library_away(conn, row["kind"], row["title_id"]) is not None
+        if not (away or self._silent):  # one client that gives no answer is asked once a round
+            self._hand_over(conn, w)
         with self._lock:
             expirable = w.grab_id in self._waiting and w.grab_id not in self._in_client
-        if expirable and self._clock() - w.since >= WAITING_LIMIT:
+        if (away or self._silent) and now - w.since < KEPT_FOR:
+            self._untried[w.grab_id] = now
+        elif expirable and now - self._untried.get(w.grab_id, w.since) >= WAITING_LIMIT:
             self._forget(w)
             self._fail(
                 conn, w.grab_id, "the download client did not take it in time", our_fault=True
@@ -460,7 +488,10 @@ class Grabber:
     def _find(self, tracking_id: str, client: DownloadClient) -> DownloadJob | None:
         """The client's job for the grab, in its queue or history; raises
         ``DownloadClientError`` when the client cannot tell."""
-        for job in (*client.queue(), *client.history()):
+        self._silent = True
+        jobs = (*client.queue(), *client.history())
+        self._silent = False
+        for job in jobs:
             if job.tracking_id == tracking_id:
                 return job
         return None
@@ -469,6 +500,7 @@ class Grabber:
         with self._lock:
             self._waiting.pop(w.grab_id, None)
             self._in_client.discard(w.grab_id)
+            self._untried.pop(w.grab_id, None)
 
     def _fail(self, conn: sqlite3.Connection, grab_id: int, error: str, *, our_fault: bool) -> None:
         # Only while sending: the watcher may already follow the grab in the client.

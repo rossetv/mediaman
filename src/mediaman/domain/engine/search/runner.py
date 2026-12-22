@@ -257,8 +257,11 @@ class SearchRunner:
 
     def run_job(self, job_id: int) -> str | None:
         """Run the search *job_id* and return how it ended; None when it no longer waits,
-        because another thread took it or it was closed."""
+        because another thread took it or it was closed, or while its library's disk is away:
+        it then goes on waiting."""
         conn = self._connect()
+        if job_id in search_state.held_for_library(conn):
+            return None
         now = self._clock()
         job = _claim(conn, job_id, now.isoformat())
         return None if job is None else self._execute(conn, job, now)

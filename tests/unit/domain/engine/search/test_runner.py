@@ -38,6 +38,7 @@ from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
+from tests.helpers.factories import insert_media_item
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -1596,3 +1597,23 @@ def test_an_upgrade_waits_for_a_held_pack_that_may_be_the_only_way(
     runner.run_next()
 
     assert sorted(_sent(client)) == sorted(sent)
+
+
+@pytest.mark.parametrize("reason", ["backlog", "press"])
+def test_a_search_for_a_library_whose_disk_is_away_waits_and_runs_once_it_is_back(
+    world, tmp_path, reason
+):
+    library = tmp_path / "tv"
+    (library / ".mediaman-incoming").mkdir(parents=True)
+    root = store.add_root_folder(world.conn, "tv", str(library), ISO)
+    store.set_title_path(world.conn, "series", world.series, root, "Example Show")
+    insert_media_item(world.conn, id="t", file_path=f"{library}/Example Show/s01e03.mkv")
+    indexer, grabber = _Indexer(PACK), _Grabber()
+    runner = world.runner(world.slots(indexer), grabber, **FAST)
+    job = world.queue(reason)
+
+    assert (runner.run_job(job), runner.run_next()) == (None, None)
+    assert indexer.asked == [] and world.job(job)["finished_at"] is None
+
+    (library / "Example Show").mkdir()
+    assert runner.run_next() == "grabbed"

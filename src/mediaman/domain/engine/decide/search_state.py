@@ -15,6 +15,7 @@ from datetime import datetime
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.library import presence
 from mediaman.domain.engine.state import SEARCH_REASONS, own_transaction
 from mediaman.shared.time import parse_iso_utc
 
@@ -146,20 +147,36 @@ def _passed_over(conn: sqlite3.Connection, now: datetime) -> set[Unit]:
     return {unit for unit in map(_unit, waiting) if passes_over(unit)}
 
 
+def held_for_library(conn: sqlite3.Connection) -> list[int]:
+    """The waiting searches for titles whose library's disk is away: they wait for it."""
+    waiting = conn.execute(
+        "SELECT j.id, r.path FROM engine_search_jobs j"
+        " LEFT JOIN engine_movies m ON j.kind = 'movie' AND m.id = j.title_id"
+        " LEFT JOIN engine_series s ON j.kind = 'tv' AND s.id = j.title_id"
+        " JOIN engine_root_folders r ON r.id = COALESCE(m.root_folder_id, s.root_folder_id)"
+        " WHERE j.started_at IS NULL AND j.finished_at IS NULL"
+    ).fetchall()
+    away = presence.away(conn) if waiting else []
+    return [r["id"] for r in waiting if r["path"] in away]
+
+
 def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
     """Start the waiting search that ranks first and return its job row; None when none waits.
 
     Searches for what is evicted or no longer wanted are closed on the way, unstarted, as is
     the sweep's for a title no upgrade would be sent for now: one closed unrun does not count
-    as a search, so the sweep comes back to it.
+    as a search, so the sweep comes back to it. One for a library whose disk is away waits.
     """
-    # Before the transaction: it reads disks.
+    # Before the transaction: they read disks.
     passed_over = _passed_over(conn, datetime.fromisoformat(now))
+    held = held_for_library(conn)
     with own_transaction(conn):
         while True:
             job: sqlite3.Row | None = conn.execute(
                 "SELECT * FROM engine_search_jobs WHERE started_at IS NULL"
-                " AND finished_at IS NULL ORDER BY priority DESC, created_at, id LIMIT 1"
+                f" AND finished_at IS NULL AND id NOT IN ({', '.join('?' for _ in held)})"
+                " ORDER BY priority DESC, created_at, id LIMIT 1",
+                held,
             ).fetchone()
             if job is None:
                 return None
