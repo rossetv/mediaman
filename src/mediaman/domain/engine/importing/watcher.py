@@ -156,6 +156,8 @@ SENDING_GRACE = 120.0
 VANISHED_SECONDS = 60.0
 #: Wait before a failed import is handed over again, doubled by each further failure, up to a cap.
 RETRY_SECONDS = 5.0
+#: Wait before an import that waits for someone to stop watching is handed over again.
+WATCHED_SECONDS = 60.0
 MAX_RETRY_SECONDS = 600.0
 #: The longest a round waits for a download's files to go.
 REMOVE_SECONDS = 2.0
@@ -282,7 +284,8 @@ class Watcher:
         self._stuck: set[str] = set()
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
-        # How many imports of a grab have raised in a row, and when it may be handed over next.
+        # How many imports of a grab have raised in a row, none for one that waits for someone to
+        # stop watching, and when it may be handed over next.
         self._failed: dict[str, tuple[int, float]] = {}
         # The free space of a grab's folder when it was last tried again for want of room.
         self._tried_at_free: dict[int, int] = {}
@@ -1837,6 +1840,9 @@ class Watcher:
             self._failed.pop(tracking, None)
             result = future.result()
             self._unjudged.pop(tracking, None)
+            if result.result is Result.WATCHED:
+                self._failed[tracking] = (0, self._clock() + WATCHED_SECONDS)
+                continue
             if result.result is Result.HELD and job.output_path is not None:
                 self._held_jobs[tracking] = job
             if not job.client_id and job.output_path is None:

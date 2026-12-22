@@ -66,11 +66,12 @@ from mediaman.domain.engine.restart import mark_switched_on, reconcile
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.scheduler import bring_library_sync_forward
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
-from mediaman.shared.settings_reader import get_string_setting
+from mediaman.shared.settings_reader import get_string_setting, plex_is_configured
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
@@ -276,6 +277,7 @@ class Runtime:
                 renamed_alike=lambda job: (
                     None if (client := client_for()) is None else client.renamed_alike(job)
                 ),
+                playing=self._playing,
             )
             workers = ImportWorkers(importer)
             watcher = Watcher(
@@ -370,6 +372,13 @@ class Runtime:
             reload_indexers=reload_indexers,
             indexer_status=status,
             reread_tmdb=lambda: self._read_tmdb(self._connect()),
+        )
+
+    def _playing(self, conn: sqlite3.Connection) -> PlayingNow:
+        """What plays now. Nothing plays on a Plex that is not set up."""
+        configured = plex_is_configured(conn)
+        return playing_now(
+            conn, lambda: plex_sessions(conn, self._secret_key) if configured else []
         )
 
     def _sweep_copies(self) -> None:

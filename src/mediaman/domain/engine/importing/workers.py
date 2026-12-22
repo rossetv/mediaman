@@ -54,7 +54,11 @@ class ImportWorkers:
     def __init__(self, importer: Importer, transfers: disks.DiskQueues | None = None) -> None:
         self._importer = importer
         self._transfers = transfers or disks.DiskQueues(
-            functools.partial(transfer, note=lambda *part: importer.note_removal(*part))
+            functools.partial(
+                transfer,
+                note=lambda *part: importer.note_removal(*part),
+                in_use=lambda target: importer.in_use(target),
+            )
         )
         self._lock = threading.Lock()
         self._pools: dict[object, DaemonPool] = {}

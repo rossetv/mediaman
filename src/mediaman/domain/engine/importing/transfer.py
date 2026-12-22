@@ -56,6 +56,8 @@ class Failure(StrEnum):
     #: not mounted it would land on the wrong disk.
     TARGET_FOLDER_MISSING = "target_folder_missing"
     IO_ERROR = "io_error"
+    #: Someone watches the old file the new one would take the name of: it stays as it is.
+    IN_USE = "in_use"
     #: The two are on different disks and the caller asked for no copy: nothing was moved.
     NEEDS_COPY = "needs_copy"
 
@@ -86,6 +88,7 @@ def transfer(
     copy: bool = True,
     aside: str | None = None,
     note: Note | None = None,
+    in_use: Callable[[str], bool] | None = None,
 ) -> Outcome:
     """Move *src* to *dest*, or with *keep_source* hard-link it there, falling back to a
     checked copy when the two are on different disks, or to NEEDS_COPY without *copy*.
@@ -93,7 +96,8 @@ def transfer(
     the copy and takes the temp file with it. With *aside*, a plain file at *dest* is the
     old file the new one replaces: it is moved to *aside* only just before the new file
     takes its name, and back if the new file does not. *note* is told the part of a failed copy
-    and its size just before it is removed."""
+    and its size just before it is removed. *in_use* is asked, once a copy is made, whether the old
+    file at *dest* is watched; one that is stays, and the copy goes."""
     try:
         source = os.lstat(src)
         if not stat.S_ISREG(source.st_mode):
@@ -115,7 +119,7 @@ def transfer(
                 raise
             if not copy:
                 return Failed(Failure.NEEDS_COPY, src)
-            return _copy(src, source, dest, progress, aside, note)
+            return _copy(src, source, dest, progress, aside, note, in_use)
         _sync_folder(os.path.dirname(dest))
         return Placed("linked" if keep_source else "renamed")
     except OSError as exc:
@@ -222,6 +226,7 @@ def _copy(
     progress: Progress | None,
     aside: str | None,
     note: Note | None,
+    in_use: Callable[[str], bool] | None,
 ) -> Outcome:
     folder = os.path.dirname(dest)
     room = os.statvfs(folder)
@@ -251,6 +256,8 @@ def _copy(
                 return Failed(Failure.VERIFY_FAILED, "the source changed during the copy")
             if not same_content(src, temp):
                 return Failed(Failure.VERIFY_FAILED, "the copy does not match the source")
+            if in_use is not None and os.path.lexists(dest) and in_use(dest):
+                return Failed(Failure.IN_USE, dest)
             try:
                 moved = _move_aside(dest, aside)
             except FileExistsError:

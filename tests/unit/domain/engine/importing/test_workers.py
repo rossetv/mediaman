@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import errno
+import itertools
 import os
 import sqlite3
 import threading
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -17,8 +19,10 @@ from mediaman.domain.engine.importing.run import Importer, ImportResult, Result
 from mediaman.domain.engine.importing.transfer import Failed, Failure
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.library import store
+from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.platform.db.connection import _configure_connection
 from mediaman.platform.storage import disk_reads
+from tests.helpers.factories import insert_media_item
 
 _WAIT = 5
 
@@ -383,6 +387,37 @@ def test_a_same_name_upgrade_keeps_the_old_file_at_its_name_until_the_copy_is_ma
         assert [p.name for p in old.parent.iterdir()] == [old.name]
     finally:
         copier.gate.set()
+        workers.stop()
+
+
+def test_a_film_someone_began_to_watch_as_its_better_copy_was_copied_stays_till_they_stop(
+    connect, film
+):
+    grab, folder, old, new = film
+    insert_media_item(connect(), id="f1", media_type="movie", file_path=str(old))
+    watched = iter([False, True])
+    hours = itertools.count()
+
+    def playing(_conn):
+        on = frozenset({"f1"} if next(watched, False) else ())
+        return PlayingNow(on, frozenset(), True, on)
+
+    importer = Importer(
+        connect,
+        clock=lambda: (datetime.fromisoformat(_NOW) + timedelta(hours=next(hours))).isoformat(),
+        read=lambda _p: 3000.0,
+        playing=playing,
+    )
+    workers = ImportWorkers(importer)
+    workers.start()
+    try:
+        first = workers.hand_over(_job("trk-film"), str(folder)).result(_WAIT)
+        assert first.result is Result.WATCHED and old.read_bytes() == b"old film"
+        # What was copied does not take the room meanwhile.
+        assert [p.name for p in old.parent.iterdir()] == [old.name]
+        again = workers.hand_over(_job("trk-film"), str(folder)).result(_WAIT)
+        assert again.result is Result.IMPORTED and old.read_bytes() == new
+    finally:
         workers.stop()
 
 

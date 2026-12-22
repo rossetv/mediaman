@@ -24,6 +24,8 @@ class PlayingNow:
     show_keys: frozenset[str]
     #: False when Plex's sessions could not be read, so what plays there is not known.
     readable: bool
+    #: Plex's own keys of what plays: each movie or episode, and its season where Plex gave it.
+    keys: frozenset[str] = frozenset()
 
 
 def plex_sessions(conn: sqlite3.Connection, secret_key: str) -> list[PlexSession]:
@@ -103,4 +105,4 @@ def playing_now(
             media_ids.add(row["id"])
             if row["show_rating_key"]:
                 show_keys.add(row["show_rating_key"])
-    return PlayingNow(frozenset(media_ids), frozenset(show_keys), readable)
+    return PlayingNow(frozenset(media_ids), frozenset(show_keys), readable, frozenset(keys))
