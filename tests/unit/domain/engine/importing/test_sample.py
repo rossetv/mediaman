@@ -148,15 +148,62 @@ def test_a_fault_that_may_not_be_the_files_is_left_unclear(monkeypatch, tmp_path
     assert detect_sample(_zeros(tmp_path / "a.mp4"), 45) is SampleResult.INDETERMINATE
 
 
+_AVI = b"RIFF\x00\x00\x00\x00AVI LIST"
+_ASF = bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c")
+_MB = 1024 * 1024
+
+
+def _sized(path: Path, head: bytes, size: int) -> Path:
+    with path.open("wb") as file:
+        file.write(head)
+        file.truncate(size)
+    return path
+
+
 @pytest.mark.parametrize(
     ("name", "head"),
-    [("a.avi", b""), ("a.mp4", b"RIFF\x00\x00\x00\x00AVI "), ("a.mkv", b"\x00\x00\x01\xba")],
+    [
+        ("a.avi", _AVI),
+        ("a.wmv", _ASF),
+        ("a.ogm", b"OggS\x00"),
+        ("a.mpg", b"\x00\x00\x01\xba"),
+        ("a.rmvb", b".RMF"),
+        ("a.mp4", _AVI),
+    ],
 )
-def test_a_kind_of_file_the_bundled_ffmpeg_cannot_open_is_left_unclear(
+def test_a_kind_of_file_the_bundled_ffmpeg_cannot_open_is_judged_by_its_size(
     monkeypatch, tmp_path, name, head
 ):
     _ffmpeg_says(monkeypatch, _refused(_INVALID), returncode=183)
-    assert detect_sample(_zeros(tmp_path / name, head), 45) is SampleResult.INDETERMINATE
+    path = _sized(tmp_path / name, head, 71 * _MB)
+    assert detect_sample(path, 45) is SampleResult.NOT_SAMPLE
+    assert detect_sample(path, 45, full_hd=True) is SampleResult.SAMPLE
+    assert detect_sample(path, None) is SampleResult.NOT_SAMPLE
+    _sized(path, head, 69 * _MB)
+    assert detect_sample(path, 45) is SampleResult.SAMPLE
+
+
+def test_a_short_episode_is_not_a_sample_for_being_small(monkeypatch, tmp_path):
+    _ffmpeg_says(monkeypatch, _refused(_INVALID), returncode=183)
+    path = _sized(tmp_path / "a.avi", _AVI, 40 * _MB)
+    assert detect_sample(path, 22) is SampleResult.NOT_SAMPLE
+
+
+@pytest.mark.parametrize("name", ["a.avi", "a.wmv", "a.flv"])
+@pytest.mark.parametrize("head", [b"", b"RIFF\x00\x00\x00\x00WAVE"])
+def test_such_a_file_without_its_containers_signature_is_left_unclear(
+    monkeypatch, tmp_path, name, head
+):
+    _ffmpeg_says(monkeypatch, _refused(_INVALID), returncode=183)
+    path = _sized(tmp_path / name, head, 200 * _MB)
+    assert detect_sample(path, 45) is SampleResult.INDETERMINATE
+    assert detect_sample(path, None) is SampleResult.UNCHECKED
+
+
+def test_flash_video_is_never_a_sample(monkeypatch, tmp_path):
+    _ffmpeg_says(monkeypatch, _refused(_INVALID), returncode=183)
+    path = _sized(tmp_path / "a.flv", b"FLV\x01", 1 * _MB)
+    assert detect_sample(path, 45) is SampleResult.NOT_SAMPLE
 
 
 def test_an_empty_file_or_one_that_has_gone_is_left_unclear(monkeypatch, tmp_path):

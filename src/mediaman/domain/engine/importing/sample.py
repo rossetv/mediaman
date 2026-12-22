@@ -8,11 +8,16 @@ The runtime comes from ``ffmpeg -i``, which prints the container's duration; the
 ffprobe here. A file whose runtime cannot be read is neither a sample nor not one: the caller
 leaves it for a person rather than guess. Only when ffmpeg read the file and says it holds
 nothing it can open is the file no video.
+
+The bundled ffmpeg opens Matroska, MP4 and MPEG-TS only. A file that begins as another video
+container does is judged by its size, as Sonarr did where it could not read a runtime. The
+size is scaled to the title's own runtime here, so a short episode is not taken for a sample.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 from collections.abc import Callable
@@ -36,10 +41,17 @@ _REFUSED = re.compile(
 )
 # The bundled ffmpeg opens only these containers, and refuses any other in the same words.
 _JUDGED = frozenset({".mkv", ".webm", ".mp4", ".m4v", ".mov"})
-# How the others begin (AVI, ASF, FLV, Ogg, MPEG-PS, RealMedia), whatever the file is named.
-_OTHER_CONTAINERS = (
-    b"RIFF", b"\x30\x26\xb2\x75", b"FLV", b"OggS", b"\x00\x00\x01\xba", b".RMF",
-)  # fmt: skip
+# How the others begin, whatever the file is named: AVI, ASF, FLV, Ogg, MPEG-PS and MPEG
+# video, and RealMedia.
+_OTHER_CONTAINERS = re.compile(
+    rb"RIFF.{4}AVI |\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c"
+    rb"|FLV\x01|OggS|\x00\x00\x01[\xb3\xba]|\.RMF",
+    re.DOTALL,
+)
+# Below this a file whose runtime cannot be read is a sample, of a title whose sample would
+# run under _SIZED_RUNTIME_S; twice it in 1080p and up.
+_SAMPLE_BYTES = 70 * 1024 * 1024
+_SIZED_RUNTIME_S = 600
 # Flash video often reports no runtime, so it is never taken for a sample.
 _NO_CHECK = frozenset({".flv"})
 
@@ -95,7 +107,7 @@ def _can_be_judged(path: Path) -> bool:
     try:
         with path.open("rb", buffering=0) as file:
             head = file.read(16)
-            if not head or head.startswith(_OTHER_CONTAINERS):
+            if not head or _OTHER_CONTAINERS.match(head):
                 return False
             while file.read(1024 * 1024):
                 pass
@@ -103,6 +115,18 @@ def _can_be_judged(path: Path) -> bool:
         logger.warning("%s could not be read to its end: %s", path, exc)
         return False
     return True
+
+
+def _other_container_size(path: Path) -> int | None:
+    """The size of the file at *path* when it begins as a video container the bundled ffmpeg
+    cannot open; None for any other file, and for one that cannot be read."""
+    try:
+        with path.open("rb", buffering=0) as file:
+            if _OTHER_CONTAINERS.match(file.read(16)) is None:
+                return None
+            return os.fstat(file.fileno()).st_size
+    except OSError:
+        return None
 
 
 def minimum_runtime_s(expected_min: int) -> int:
@@ -121,27 +145,31 @@ def detect_sample(
     expected_min: int | None,
     *,
     special: bool = False,
+    full_hd: bool = False,
     read: RuntimeReader = read_runtime,
 ) -> SampleResult:
     """Whether the file at *path* is a sample of a title that runs *expected_min* minutes.
 
     A special is never taken for one: specials run any length. An *expected_min* of None, or
     of 0 or less, means the runtime is not known: nothing is guessed, and no file is one. The
-    file is opened all the same, since one that is no video is not to be imported.
+    file is opened all the same, since one that is no video is not to be imported. *full_hd*
+    says the release is 1080p or more, which only a file judged by its size needs.
     """
-    if path.suffix.lower() in _NO_CHECK:
-        return SampleResult.NOT_SAMPLE
     floor = None
     if not special and expected_min is not None and expected_min > 0:
         floor = minimum_runtime_s(expected_min)
+    flash = path.suffix.lower() in _NO_CHECK
     try:
         runtime = read(path)
     except NotAVideo:
         logger.warning("%s is not a video ffmpeg can open", path)
         return SampleResult.NOT_A_VIDEO
-    if runtime is None:
+    if runtime is not None:
+        short = floor is not None and runtime < floor
+    elif (size := _other_container_size(path)) is not None:
+        limit = _SAMPLE_BYTES * (2 if full_hd else 1)
+        short = floor is not None and size < limit * floor / _SIZED_RUNTIME_S
+    else:
         logger.warning("The runtime of %s could not be read", path)
         return SampleResult.UNCHECKED if floor is None else SampleResult.INDETERMINATE
-    if floor is not None and runtime < floor:
-        return SampleResult.SAMPLE
-    return SampleResult.NOT_SAMPLE
+    return SampleResult.SAMPLE if short and not flash else SampleResult.NOT_SAMPLE

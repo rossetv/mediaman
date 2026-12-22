@@ -33,6 +33,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
+from mediaman.domain.engine.release.parsed import parse_release
 
 VIDEO_EXTENSIONS = frozenset(
     {
@@ -406,6 +407,12 @@ def select_files(
     unread: dict[Path, Reason] = {}
     unchecked: set[Path] = set()
     special = grab.kind == "tv" and all(e.season == 0 for e in grab.episodes)
+    full_hd = (
+        parse_release(
+            grab.release_title, "movie" if grab.kind == "movie" else "tv"
+        ).quality.resolution
+        >= 1080
+    )
     for file in files:
         if _is_named_sample(file, files):
             skipped.append(Left(file, Reason.SAMPLE))
@@ -413,7 +420,7 @@ def select_files(
         if _is_extra(file):
             skipped.append(Left(file, Reason.EXTRA))
             continue
-        result = detect_sample(file.path, runtime_min, special=special, read=read)
+        result = detect_sample(file.path, runtime_min, special=special, full_hd=full_hd, read=read)
         if result is SampleResult.SAMPLE:
             skipped.append(Left(file, Reason.SAMPLE))
             continue
