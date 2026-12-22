@@ -41,7 +41,6 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownTitle,
 )
-from mediaman.domain.engine.decide import search_state
 from mediaman.domain.library.metadata.plex_stream import get_stream_manager
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItem, SubtitleFound
 from mediaman.domain.media_actions import swap as swaps
@@ -260,6 +259,7 @@ def _engine_reader(
         return _nothing_read
     episodes = {row_id: ref for ref, row_id in ids.episodes.items()}
     space = Space(conn, engine)
+    from mediaman.domain.engine.decide import search_state
 
     def read(copy: Asked) -> tuple[str, int | None, int | None] | None:
         if copy.arr_id != ids.title:

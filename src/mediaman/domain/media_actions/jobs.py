@@ -26,7 +26,6 @@ from mediaman.domain.downloads.queue import (
     downloads_subtitle,
 )
 from mediaman.domain.downloads.queue.from_engine import key_of, ref_of
-from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
     AlreadyImporting,
     Engine,
@@ -39,7 +38,6 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.domain.engine.current import engine as running_engine
-from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc
@@ -91,6 +89,8 @@ _NOTHING_BETTER = frozenset({"none_found", "none_taken", "nothing_wanted", "not_
 def _other_copy(conn: sqlite3.Connection, key: TitleKey, *, replacing: bool = False) -> str:
     """What a row says of a try for another copy of the title: ``looking``, words for one that
     brought none, or "" for nothing to say."""
+    from mediaman.domain.engine.decide import search_state
+
     found = search_state.other_copy(conn, key.kind, key.tmdb_id) or ""
     if found == "looking":
         return found
@@ -106,6 +106,8 @@ def other_copy_rows(
     has none for it: with no file missing, the queue lists nothing of it."""
     if engine_mode() != "on":
         return []
+    from mediaman.domain.engine import state
+
     listed = {key_of(i) for i in items}
     rows = []
     since = (now_utc() - _SAID_FOR).isoformat()

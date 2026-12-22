@@ -29,7 +29,6 @@ from mediaman.domain.engine.api import (
     TitleKey,
     UnknownTitle,
 )
-from mediaman.domain.engine.config_store import list_library_settings
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions.seasons import (
@@ -274,6 +273,8 @@ def add_show_to_engine(
 
 
 def _anime_library_set_up(conn: sqlite3.Connection) -> bool:
+    from mediaman.domain.engine.config_store import list_library_settings
+
     return any(
         lib["kind"] == "anime" and lib["root_folder_id"] is not None
         for lib in list_library_settings(conn)
