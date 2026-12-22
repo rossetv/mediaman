@@ -7,7 +7,8 @@ Order, first difference wins: quality, revision, language (Dolby Vision breaks a
 count (a season pack outranks any other release, then a standard show prefers fewer episodes and
 an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
 then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
-A release that may be another show's of the same name comes after all that are not.
+A release that may be another show's of the same name comes after all that are not; one that only
+the indexer's id says is the title's comes after those as good that say so themselves, a pack too.
 Deliberate differences: torrent comparisons are gone, and one post that several indexers carry
 is merged first, so it is one candidate with the others as fallbacks.
 """
@@ -103,6 +104,9 @@ def _merge(group: list[Candidate]) -> Candidate:
 def _key(
     c: Candidate, ctx: TitleContext, numbers: dict[int, tuple[int, int]], now: datetime
 ) -> tuple[int | float | tuple[int, int], ...]:
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import by_id_alone
+
     quality = ctx.merged.rank(c.quality)
     score = ctx.merged.ranking_score(list(c.languages), c.dolby_vision, ctx.original_language)
     lowest = min((numbers.get(i, (0, 0)) for i in c.episode_ids), default=(0, 0))
@@ -116,6 +120,7 @@ def _key(
         -c.revision.real,
         -c.revision.version,
         -score,
+        bool(c.whose.among) or by_id_alone(c, ctx),
         not c.season_pack,
         -count if ctx.series_type == "anime" else count,
         lowest,

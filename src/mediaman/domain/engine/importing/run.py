@@ -68,6 +68,7 @@ from mediaman.domain.engine.decide.whose import (
     fits,
     going_by,
     name_of,
+    places_in,
     runs_as,
     same_words,
     whose_film,
@@ -1134,10 +1135,12 @@ class Importer:
         if not there:
             if not listed or _near(seconds, listed):
                 return None
+            named = [series] if (series := _parsed(grab).series) else []
             if WHOLE * listed <= seconds < listed and not any(
-                fits(seconds, other, places)
-                and abs(seconds - (other.runs(places) or 0) * 60) < listed - seconds
+                fits(seconds, other, at)
+                and abs(seconds - (other.runs(at) or 0) * 60) < listed - seconds
                 for other in grab.namesakes
+                for at in [places_in(other, named, places)]
             ):
                 return None
             return (

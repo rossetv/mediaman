@@ -491,7 +491,7 @@ _ANIME = [
     ("[GRP] Sora no Uta - 05 [BD 1080p HEVC FLAC]", "A5", "S1E5"),
     ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][Multi-Subs]", "A5", "S1E5"),
     ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][ENGDUB]", "A5 [en]", "S1E5"),
-    ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][Dual Audio]", "A5 [multi]", "S1E5"),
+    ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][Dual Audio]", "A5 [multi,en]", "S1E5"),
     ("Sora no Uta - 05 [1080p][WEB-DL]", "A5", "S1E5"),
     ("[GRP] Sora no Uta - 01-12 [1080p][WEB-DL][Batch]", "A1+2+3+4+5+6+7+8+9+10+11+12", "S1"),
     ("[GRP] Sora no Uta S2 - 05 [1080p][WEB-DL]", "S2 E5 A5", "S2E5"),

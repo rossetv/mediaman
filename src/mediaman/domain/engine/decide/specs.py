@@ -6,7 +6,7 @@ Copyright (c) Team Sonarr and Team Radarr, GPL-3.0. Kept: raw disk, the profile'
 hardcoded subtitles, 3D, extras,
 refused terms, Dolby Vision, language and size, sample, title and episode match, season packs,
 monitored, queue, upgrade, same-group repacks, blocklist and free space. Left out: torrent,
-delay, daily-series and indexer-flag checks. Deliberate differences: an overlap with an active
+delay and indexer-flag checks. Deliberate differences: an overlap with an active
 grab refuses even an upgrade (one grab per episode at a time), and the checks are pure, so
 the blocklist and the free space come in from the caller.
 
@@ -30,6 +30,7 @@ from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.engine.state import MOST_IN_DOUBT
 
@@ -43,8 +44,8 @@ _EARLIEST_YEAR = 1800
 _RAW_DISC = (
     re.compile(r"dis[ck][-_. ]\d+[-_. ](?:(?:480|720|1080|2160)[ip][-_. ])?Blu-?ray", re.I),
     re.compile(r"(?:(?:480|720|1080|2160)[ip]|)[-_. ]full[-_. ]Blu-?ray", re.I),
-    re.compile(r"\d?x?M?DVD-?[R59](?:[ ._]|$)", re.I),
-    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
+    re.compile(r"\d?x?M?DVD-?[R59](?![a-z\d])", re.I),
+    re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BD[-_. ]?ISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
 )
 
 #: What numbers an episode, wherever it stands, and a season, after a year.
@@ -123,6 +124,11 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
 
 def _tagged(candidate: Candidate, ctx: TitleContext) -> bool | None:
     return ids_agree(candidate.item, ctx.unit.kind, ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
+
+
+def by_id_alone(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether nothing but the id the indexer tags the release with says that it is the title's."""
+    return bool(_tagged(candidate, ctx)) and not _name_known(candidate, ctx)
 
 
 def _is_an_episode(candidate: Candidate, ctx: TitleContext) -> bool:
@@ -248,8 +254,12 @@ def _profile_rejection(
     series = candidate.parsed.series
     special = series is not None and series.is_special
     runtime = None
-    if ctx.runtime_minutes and not special:
-        runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
+    if not special:
+        # Each episode's own length, else the show's: a double-length finale is twice the size.
+        places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+        runtime = ctx.show.runs(places) if ctx.show else None
+        if runtime is None and ctx.runtime_minutes:
+            runtime = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
     return profile.rejection(
         candidate.parsed.name,
         candidate.quality,
@@ -262,7 +272,14 @@ def _profile_rejection(
 
 
 def _raw_disc(candidate: Candidate) -> list[Refusal]:
-    if any(rx.search(candidate.name) for rx in _RAW_DISC):
+    series = candidate.parsed.series
+    # A disc holds several episodes, so one that is named alone is a file, however it is tagged.
+    several = series is not None and not (
+        series.episodes or series.absolute_episodes or series.part or series.air_date
+    )
+    if any(rx.search(candidate.name) for rx in _RAW_DISC) or (
+        several and is_show_disc(candidate.name)
+    ):
         return [Refusal(_PROFILE, "it is a raw Blu-ray or DVD disc", Reason.PROFILE)]
     return []
 
@@ -341,6 +358,8 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "it may be another title, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:
             text = "it is not in the preferred language, as the file already there is"
+        elif current.language_open and offered.score < 0:
+            text = "it is not in the preferred language, as the file already there may be"
         elif (
             offered.revision.is_repack
             and offered.quality == current.quality
@@ -357,6 +376,8 @@ def _as_good(profile: QualityProfile, current: Standing, offered: Standing) -> b
     there, new = profile.rank(current.quality), profile.rank(offered.quality)
     if current.quality == UNKNOWN or there is None or new is None:
         return False
+    if current.language_open and offered.score < 0:
+        return False
     return (new, offered.score) >= (there, current.score) and offered.score >= current.score
 
 
@@ -371,14 +392,16 @@ def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release may be a namesake's as well as this title's, and the length of the video
     would not show it to be the namesake's, or is this title's by the indexer's id alone: no file
     is given up for one. While enough wait for a person already, a length is not waited for."""
-    if _tagged(candidate, ctx) and not _name_known(candidate, ctx):
+    if by_id_alone(candidate, ctx):
         return True
     if ctx.show is None or not candidate.whose.among:
         return False
     if all(ctx.in_doubt.get(s, 0) >= MOST_IN_DOUBT for s in _slots(candidate, ctx)):
         return True
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
-    return not length_would_tell(ctx.show, places, candidate.whose.among)
+    series = candidate.parsed.series
+    aired = series.air_date if series else None
+    return not length_would_tell(ctx.show, places, candidate.whose.among, aired)
 
 
 def _same_group(a: Standing, b: Standing) -> bool:

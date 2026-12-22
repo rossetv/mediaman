@@ -269,6 +269,10 @@ class Grabber:
             raise GrabRefused("; ".join(r.text for r in verdict.rejections))
         if not picked and in_doubt(candidate, ctx):
             raise GrabRefused(f"{candidate.name}: it may be another title's than the file there")
+        if origin != "press" and failures.deleted_by_hand(
+            conn, unit.kind, unit.title_id, candidate.name
+        ):
+            raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
         if blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(

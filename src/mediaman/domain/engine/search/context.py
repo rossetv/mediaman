@@ -13,6 +13,7 @@ from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
 from mediaman.domain.engine.library import namesakes
+from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
 from mediaman.domain.engine.library.store import NOT_PLACED
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.series_type import SeriesType
@@ -217,6 +218,8 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         " ORDER BY season_number, episode_number, id",
         (unit.title_id,),
     ).fetchall()
+    daily = airs_daily(conn, series, rows)
+    by_date = posted_by_date(conn, series, daily=daily)
     episodes: list[Episode] = []
     wanted: set[int] = set()
     evicted: set[int] = set()
@@ -261,6 +264,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
                 aired=row["gone_from_source_at"] is not None
                 if aired is None
                 else aired <= now + AIRS_SOON,
+                asked_days=asked_days(row) if by_date else (),
             )
         )
         if evicted_season:
@@ -276,6 +280,7 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         base,
         tvdb_id=series["tvdb_id"],
         show=namesakes.show_of(series, rows, base.aliases),
+        daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),
         # The first season is numbered alike by the sources and by releases. A frozen series

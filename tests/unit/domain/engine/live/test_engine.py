@@ -232,6 +232,23 @@ def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_i
     assert sorted(i.searches for i in items) == [1, 1, 1, 2]
 
 
+def test_a_search_the_daily_limits_stopped_counts_as_none_in_the_queue_and_is_told(conn):
+    (film, _), _ = _missing_titles(conn, 2)
+    unit = Unit("movie", film)
+    _searched(conn, unit, _at(50), started=_at(49), finished=_at(48))
+    _searched(conn, unit, _at(10), started=_at(10), finished=_at(9))
+    conn.execute(
+        "UPDATE engine_search_jobs SET outcome = 'daily_limit' WHERE created_at = ?", (_at(10),)
+    )
+    conn.commit()
+
+    items = _on_engine(conn).queue()
+
+    (item,) = [i for i in items if i.key.tmdb_id == 600]
+    assert (item.searches, item.last_searched_at.isoformat()) == (1, _at(49))
+    assert item.outcome == "daily_limit"
+
+
 def test_the_queue_reads_the_searches_in_as_many_statements_however_many_are_missing(tmp_path):
     from mediaman.platform.db import init_db
 
@@ -627,7 +644,16 @@ def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
     )  # fmt: skip
     state.set_grab_state(conn, grab, "failed", stamp)
     assert state.hold_failed_grab(conn, grab, stamp, error="its name says", in_doubt=True)
+    # The daily limits stopped the search since: none was made, and the copy still waits.
+    later = (NOW + timedelta(minutes=1)).isoformat()
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at, started_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'backlog', -50, ?, ?, ?, 'daily_limit')",
+        (films[0], later, later, later),
+    )
+    conn.commit()
     engine = _on(conn, _Client(), _Watcher(None))
+    assert {q.searches for q in engine.queue() if q.status is QueueStatus.SEARCHING} == {0}
 
     waiting = {q.title: q.attention for q in engine.queue() if q.status is QueueStatus.SEARCHING}
     assert waiting == {"Film 1": MAYBE_ANOTHER, "Film 2": ""}

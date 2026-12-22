@@ -255,6 +255,20 @@ def test_a_release_that_proves_itself_goes_before_a_better_one_that_does_not(wor
     assert world.search(SILENT, RIGHT) == [RIGHT]
 
 
+def test_an_episode_that_proves_itself_goes_before_a_season_that_does_not(world):
+    world.add_newer()
+    assert world.search(SILENT_PACK, RIGHT) == [RIGHT]
+
+
+@pytest.mark.parametrize(("quality", "taken"), [("1080p", "episode"), ("2160p", "season")])
+def test_an_episode_by_the_shows_name_goes_before_a_season_as_good_known_by_its_id_alone(
+    world, quality, taken
+):
+    world.tags = {"tvdbid": 7901}
+    season = f"BBC.Harbour.Lights.S01.{quality}.WEB-DL.x264-GRP"
+    assert world.search(season, RIGHT) == [RIGHT if taken == "episode" else season]
+
+
 def test_a_name_that_tells_nothing_is_still_taken_where_nothing_better_is_offered(world):
     world.add_newer()
     assert world.search(RIGHT_SILENT) == [RIGHT_SILENT]
@@ -1140,6 +1154,26 @@ def test_an_episode_fetched_in_doubt_is_marked_and_a_sure_copy_replaces_it_by_it
     assert done.result is Result.IMPORTED
     assert store.get_episode_file(world.conn, file) is None
     assert namesakes.marked(world.conn) == {}
+
+
+@pytest.mark.parametrize(
+    ("languages", "replaced"),
+    [('["multi"]', False), ('["multi", "es"]', False), ('["de"]', True), ('["en"]', False)],
+)
+def test_a_doubtful_file_that_may_hold_the_wanted_language_goes_for_none_known_to_lack_it(
+    world, languages, replaced
+):
+    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'en'")
+    world.conn.execute("UPDATE engine_series SET original_language = 'ja'")
+    file = _library_file(world, 1, None)
+    world.conn.execute(
+        "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2024)',"
+        " other_show_state = 'taken', languages = ? WHERE id = ?",
+        (languages, file),
+    )
+    world.conn.commit()
+    german = RIGHT.replace("1080p", "GERMAN.1080p")
+    assert world.search(german, reason="cutoff") == ([german] if replaced else [])
 
 
 def _doubted(world, *numbers):

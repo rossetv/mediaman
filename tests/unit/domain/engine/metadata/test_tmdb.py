@@ -122,6 +122,16 @@ def test_a_series_comes_back_with_every_season_and_episode() -> None:
     assert [a.title for a in series.alt_titles] == ["Lights of the Harbour", "Hafenlichter"]
 
 
+@pytest.mark.parametrize(
+    ("kind", "by_date"),
+    [("Talk Show", True), ("News", True), ("Scripted", False), ("Reality", False), (None, False)],
+)
+def test_talk_shows_and_news_are_posted_by_date(kind, by_date) -> None:
+    route = _series_route({1: 1})
+    client, _ = _client(lambda path, params: {**route(path, params), "type": kind})
+    assert client.series(42).by_date is by_date
+
+
 def test_seasons_are_fetched_in_batches_within_the_append_limit() -> None:
     client, http = _client(_series_route(dict.fromkeys(range(0, 25), 1)))
     series = client.series(42)

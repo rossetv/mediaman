@@ -73,6 +73,8 @@ class Told:
     #: The day it aired, as an ISO 8601 date or time.
     aired: str | None = None
     minutes: int | None = None
+    #: Whether that is the very day where it was shown, and not one that may be a day off.
+    sure: bool = True
 
 
 @dataclass(frozen=True)
@@ -143,6 +145,17 @@ class Show:
         dates = (told.aired for (season, _), told in self.episodes.items() if season in seasons)
         return {int(d[:4]) for d in dates if d and _YEAR.match(d)}
 
+    def on_day(self, day: date) -> set[Place]:
+        """Its episodes that aired that day, or a day off it."""
+        aired = {place: _day(told.aired) for place, told in self.episodes.items()}
+        return {place for place, at in aired.items() if at and abs((at - day).days) <= 1}
+
+    def night(self, day: date) -> frozenset[Place]:
+        """The one of its episodes that aired nearest that day, a day off it at most."""
+        aired = {p: at for p in self.on_day(day) if (at := _day(self.episodes[p].aired))}
+        nearest = min(aired, key=lambda p: (abs((aired[p] - day).days), p), default=None)
+        return frozenset() if nearest is None else frozenset({nearest})
+
     def may_have(
         self,
         places: Collection[Place],
@@ -203,6 +216,19 @@ def going_by(names: Collection[str], ours: Show, others: Iterable[Show]) -> tupl
     return tuple(o for o in others if not known or o.goes_by(names))
 
 
+def places_in(
+    other: Show, names: Iterable[ParsedSeries], places: Collection[Place]
+) -> Collection[Place]:
+    """Where *other* has what the first of *names* that says so gives, by its numbers or by the day
+    it aired; at *places*, where this show has it, when none does."""
+    for parsed in names:
+        if numbered := {(s, n) for s in parsed.seasons for n in parsed.episodes}:
+            return numbered
+        if parsed.air_date and other.episodes:
+            return other.night(parsed.air_date)
+    return places
+
+
 #: Who a year or a title in a name may be of: this show, the namesake at that place less one, or
 #: no show known by the name.
 _OURS, _NO_ONE = 0, -1
@@ -228,9 +254,19 @@ def whose_name(
     seasons = set(parsed.seasons) | {season for season, _ in places}
     # A namesake is numbered as the name says, this show as its episodes were found.
     numbered = {(s, n) for s in parsed.seasons for n in parsed.episodes} or set(places)
-    here = tuple(n for n in namesakes if n.may_have(numbered if single else (), seasons, day))
+    aired = parsed.air_date
+
+    def there(other: Show) -> set[Place]:
+        return other.on_day(aired) if aired else numbered
+
+    here = tuple(
+        n
+        for n in namesakes
+        if not (aired and n.episodes and not there(n))
+        and n.may_have(there(n) if single else (), seasons, day)
+    )
     shows = [ours, *here]
-    keys = [ours._keys(places), *(n._keys(numbered) for n in here)] if single else []
+    keys = [ours._keys(places), *(n._keys(there(n)) for n in here)] if single else []
     by_title, end, start = _by_title(words, keys)
     if single and not by_title and not end and _mostly(words, ours, places):
         by_title = {_OURS}
@@ -495,13 +531,17 @@ def twice(seconds: float | None, ours: Show, places: Collection[Place]) -> bool:
     return _TWICE[0] <= seconds / 60 / expected <= _TWICE[1]
 
 
-def length_would_tell(ours: Show, places: Collection[Place], others: Iterable[Show]) -> bool:
+def length_would_tell(
+    ours: Show, places: Collection[Place], others: Iterable[Show], aired: date | None = None
+) -> bool:
     """Whether a video of any of *others* would be known for one by how long it runs, whichever of
-    the episodes at *places* it were taken for, or for the film."""
+    the episodes at *places* it were taken for, or for the film. One named by the day it *aired*
+    is any of what the other aired then."""
     return all(
-        runs_as((other.runs([place]) or 0) * 60.0, ours, [place], other) is Says.OTHER
+        runs_as((other.runs([there]) or 0) * 60.0, ours, [place], other, [there]) is Says.OTHER
         for other in others
         for place in ([(1, 1)] if ours.film else places)
+        for there in (aired and other.on_day(aired)) or [place]
     )
 
 

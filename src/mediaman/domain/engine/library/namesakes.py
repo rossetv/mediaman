@@ -37,6 +37,7 @@ from mediaman.domain.engine.decide.whose import (
     fits,
     going_by,
     name_of,
+    places_in,
     runs_as,
     twice,
     whose_name,
@@ -142,7 +143,9 @@ def show_of(
         place = (e["season_number"], e["episode_number"])
         # A number the source dropped and gave again: the episode it lists now wins.
         if place not in told or e["gone_from_source_at"] is None:
-            told[place] = Told(e["title"], e["air_date_utc"], e["runtime_minutes"])
+            day = e["aired_on"]
+            aired = day or e["air_date_utc"]
+            told[place] = Told(e["title"], aired, e["runtime_minutes"], sure=day is not None)
     return Show(
         title=series["title"],
         year=series["year"],
@@ -331,14 +334,18 @@ class _File:
     path: Path
     ours: Show
     places: frozenset[Place]
-    #: Where a namesake has what the names give.
-    theirs: frozenset[Place]
+    #: What its release and its own name say, in the order they are gone by.
+    names: tuple[ParsedSeries, ...]
     #: The show a name says it is of; None where none says any.
     named: Show | None
     #: The shows it may be of where no name says so.
     among: tuple[Show, ...]
     #: Whether its release name proves it this show's.
     proved: bool
+
+    def theirs(self, other: Show) -> Collection[Place]:
+        """Where *other* has what the names give."""
+        return places_in(other, self.names, self.places)
 
 
 def look_over(
@@ -405,11 +412,14 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
             continue
         places = frozenset(at)
         named, proved = None, False
-        release = parse_series(row["release_title"] or "", series["series_type"])
+        release, own = _said_by(row, series["series_type"])
         # A file nobody knows the release of is named by this show's title when it is filed.
         by = ours.title if release.unparsed else release.title
-        among = tuple(o for o in going_by((by,), ours, others) if o.may_have(places))
-        own = parse_series(posixpath.basename(row["relative_path"]), series["series_type"])
+        among = tuple(
+            o
+            for o in going_by((by,), ours, others)
+            if o.may_have(o.night(release.air_date) if release.air_date else places)
+        )
         if not release.unparsed:
             said = whose_name(release, ours, places, others)
             named = said.other if said.says is Says.OTHER else None
@@ -428,7 +438,7 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
             # Its episode's title was not known when it came in.
             _note(conn, file_id, None, None)
         path = Path(folder, row["relative_path"])
-        file = _File(row, path, ours, places, _numbers(release, own, places), named, among, proved)
+        file = _File(row, path, ours, places, (release, own), named, among, proved)
         if named is not None or any(_differ(file, other) for other in among):
             found.append(file)
         elif row["other_show_state"] not in (None, TAKEN):
@@ -436,21 +446,13 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
     return found
 
 
-def _numbers(
-    release: ParsedSeries, own: ParsedSeries, places: frozenset[Place]
-) -> frozenset[Place]:
-    for parsed in (release, own):
-        if given := frozenset((s, n) for s in parsed.seasons for n in parsed.episodes):
-            return given
-    return places
-
-
 def _differ(file: _File, other: Show) -> bool:
     """Whether the other show's episode runs so differently that a length would tell."""
-    theirs = (other.runs(file.theirs) or 0) * 60.0
-    return runs_as(
-        theirs, file.ours, file.places, other, file.theirs, named=True
-    ) is Says.OTHER or twice(theirs, file.ours, file.places)
+    there = file.theirs(other)
+    theirs = (other.runs(there) or 0) * 60.0
+    return runs_as(theirs, file.ours, file.places, other, there, named=True) is Says.OTHER or twice(
+        theirs, file.ours, file.places
+    )
 
 
 def _read_lengths(
@@ -496,12 +498,12 @@ def _judge(conn: sqlite3.Connection, file: _File, length: float) -> tuple[Show |
     """The other show a file of that *length* is of, or may be, and what is done about it."""
 
     def by_length(other: Show, *, named: bool) -> Says:
-        return runs_as(length, file.ours, file.places, other, file.theirs, named=named)
+        return runs_as(length, file.ours, file.places, other, file.theirs(other), named=named)
 
     def known(other: Show) -> tuple[Show, str]:
         if other.series_id is None:
             return other, OUTSIDE
-        own = has_its_own(conn, other, file.theirs, file.path)
+        own = _has_that_itself(conn, other, file.names, file.places, file.path)
         return other, REPLACE if own else LACKS
 
     if file.named is not None:
@@ -514,7 +516,7 @@ def _judge(conn: sqlite3.Connection, file: _File, length: float) -> tuple[Show |
             return (other, RUNS) if file.proved else known(other)
     if not file.proved and twice(length, file.ours, file.places):
         for other in file.among:
-            if fits(length, other, file.theirs):
+            if fits(length, other, file.theirs(other)):
                 return other, DOUBLE
     return None, None
 
@@ -544,6 +546,29 @@ def has_its_own(
     return held.issuperset(places)
 
 
+def _has_that_itself(
+    conn: sqlite3.Connection,
+    other: Show,
+    names: Sequence[ParsedSeries],
+    places: Collection[Place],
+    path: str | Path,
+) -> bool:
+    """``has_its_own`` of what the *names* of a file, this show's at *places*, give. By a day that
+    may be one off nobody can tell which episode the other show is to have."""
+    there = places_in(other, names, places)
+    by_day = next((n.air_date for n in names if n.air_date or n.episodes), None)
+    if by_day and not all(other.episodes.get(p, Told(sure=False)).sure for p in there):
+        return False
+    return has_its_own(conn, other, there, path)
+
+
+def _said_by(row: sqlite3.Row, series_type: str) -> tuple[ParsedSeries, ParsedSeries]:
+    """What the release of the file of *row* and its own name say."""
+    names = (row["release_title"] or "", posixpath.basename(row["relative_path"]))
+    release, own = (parse_series(name, series_type) for name in names)
+    return release, own
+
+
 def spared(
     conn: sqlite3.Connection,
     row: sqlite3.Row,
@@ -561,9 +586,10 @@ def spared(
     if state in (ASKED, AGAIN, TAKEN):
         return None
     if state == REPLACE:
-        others = namesakes(conn, row["series_id"])
+        others, series = namesakes(conn, row["series_id"]), store.get_series(conn, row["series_id"])
         other = next((o for o in others if o.label == row["other_show"]), None)
-        if other is not None and has_its_own(conn, other, places, path):
+        names = _said_by(row, series["series_type"] if series else "standard")
+        if other is not None and _has_that_itself(conn, other, names, places, path):
             return None
         return "it is the only copy the other show has"
     if upgrades and asked:

@@ -23,19 +23,22 @@ import re
 import sqlite3
 import stat
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cache, cached_property
 from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.decide.dated import aired_then, gives_only_a_day, has_words
 from mediaman.domain.engine.decide.whose import (
     Place,
     Says,
     Show,
+    Told,
     Whose,
     fits,
+    places_in,
     runs_as,
     same_words,
     twice,
@@ -59,6 +62,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library.dated import airs_daily, posted_by_date
 from mediaman.domain.engine.library.namesakes import (
     NOT_THERE,
     NOT_THERE_SQL,
@@ -196,6 +200,12 @@ class GrabMatch:
     filled: frozenset[int] = frozenset()
     #: A person picked this very release, and so said that it is the title's.
     picked: bool = False
+    #: What is known of every episode of the show, for a file named by the day it aired.
+    told: Mapping[Place, Told] = field(default_factory=dict, compare=False)
+    #: Whether the show's releases are named by it.
+    by_date: bool = False
+    #: Whether it is news, a talk show or on most days of the week.
+    daily: bool = False
 
 
 @dataclass(frozen=True)
@@ -326,7 +336,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         (grab_id,),
     ).fetchall()
     series = conn.execute(
-        "SELECT series_type, year FROM engine_series WHERE id = ?", (row["title_id"],)
+        "SELECT id, series_type, year FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
     season = conn.execute(
         "SELECT id, season_number, episode_number, title, air_date_utc FROM engine_episodes"
@@ -338,7 +348,10 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     dates = [e["air_date_utc"] or "" for e in season]
     aired = {int(date[:4]) for date in dates if date[:4].isdigit()}
     began = {series["year"]} if series and series["year"] else set()
-    others = namesakes(conn, row["title_id"])
+    others, show = namesakes(conn, row["title_id"]), load_show(conn, row["title_id"])
+    daily = series is not None and airs_daily(
+        conn, series, store.list_episodes(conn, row["title_id"])
+    )
     return GrabMatch(
         grab_id,
         "tv",
@@ -365,7 +378,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         series_type="standard" if series is None else series["series_type"],
         titles=titles,
         namesakes=others,
-        show=load_show(conn, row["title_id"]) if others else None,
+        show=show if others else None,
         season=tuple(
             Episode(e["id"], e["season_number"], e["episode_number"], title=e["title"])
             for e in season
@@ -374,6 +387,9 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         years=frozenset(began | aired if began else ()),
         filled=frozenset(e["id"] for e in episodes if e["filled"]),
         picked=bool(row["picked"]),
+        told=show.episodes if show else {},
+        by_date=series is not None and posted_by_date(conn, series, daily=daily),
+        daily=daily,
     )
 
 
@@ -596,7 +612,7 @@ class Videos:
                 continue
             if self._runs_as(file, ours, other) is Says.OTHER:
                 return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
-            mine, theirs = self._places(file)
+            mine, theirs = self._places(file, other)
             if twice(self.length(file), ours, mine) and fits(self.length(file), other, theirs):
                 why = f"{runs}, so it may hold two episodes, or be {other.label}"
                 return Left(file, Reason.TWICE, why)
@@ -610,17 +626,16 @@ class Videos:
             self._runs_as(file, ours, other) is Says.OURS for other in said.among
         )
 
-    def _places(self, file: VideoFile) -> tuple[list[Place], set[Place]]:
-        """Where the episodes *file* is taken to hold are in the show, and where a namesake has
+    def _places(self, file: VideoFile, other: Show) -> tuple[list[Place], Collection[Place]]:
+        """Where the episodes *file* is taken to hold are in the show, and where *other* has
         those the names give. One that is none of the grab's is where its own name says; where that
         says nothing it may be any episode, and its length tells nothing."""
-        own, release = (
-            {(s, n) for s in parsed.seasons for n in parsed.episodes}
-            for parsed in (self._series(file.path.name), self._series(self._grab.release_title))
-        )
+        own, release = self._series(file.path.name), self._series(self._grab.release_title)
         ids = self.episodes(file)
-        mine = [(e.season, e.number) for e in self._grab.episodes if e.id in ids] or list(own)
-        return mine, own or release or set(mine)
+        mine = [(e.season, e.number) for e in self._grab.episodes if e.id in ids] or [
+            (s, n) for s in own.seasons for n in own.episodes
+        ]
+        return mine, places_in(other, (own, release), mine)
 
     def _whose_of(self, file: VideoFile) -> Whose:
         ours, others = self._grab.show, self._grab.namesakes
@@ -640,7 +655,7 @@ class Videos:
         return said
 
     def _runs_as(self, file: VideoFile, ours: Show, other: Show, *, named: bool = False) -> Says:
-        mine, theirs = self._places(file)
+        mine, theirs = self._places(file, other)
         return runs_as(self.length(file), ours, mine, other, theirs, named=named)
 
     # --- Whether it is what was asked for ---
@@ -725,6 +740,9 @@ class Videos:
             return None
         numbered = self.claim(file) is not None
         after = parsed.after.removesuffix(f"-{parsed.release_group}")
+        held = [e.title or "" for e in self._grab.episodes if e.id in ids]
+        if parsed.air_date and has_words(after, held):
+            return None  # one of a night's guests, who may have had another night alone
         named = titled_as(
             (after, parsed.title) if numbered else (file.path.stem,),
             {e.id: e.title for e in self._grab.season},
@@ -760,7 +778,26 @@ class Videos:
         if self._kind == "movie":
             return None
         parsed = parse_series(Path(file.path.name).stem, self._grab.series_type)
-        return _claim(parsed, self._grab.episodes)
+        return self._aired_claim(parsed) if parsed.air_date else _claim(parsed, self._grab.episodes)
+
+    def _aired_claim(self, parsed: ParsedSeries) -> tuple[int, ...] | Reason | None:
+        """The same for a name that gives the day it aired. A file that says no more than the day
+        its release does is what the release was taken for, as is one of several episodes of that
+        day. A day on which nothing aired names no episode, unless the release is named by its day
+        too, which then is another."""
+        day = self._series(self._grab.release_title).air_date
+        alone = day is not None and len(self._grab.episodes) == 1
+        if alone and parsed.air_date == day and gives_only_a_day(parsed):
+            return (self._grab.episodes[0].id,)
+        found = aired_then(
+            parsed, self._grab.told, by_date=self._grab.by_date, daily=self._grab.daily
+        )
+        ours = tuple(e.id for e in self._grab.episodes if (e.season, e.number) in found)
+        if ours and (len(found) == 1 or alone):
+            return ours
+        if ours:
+            return Reason.AMBIGUOUS
+        return Reason.NOT_IN_GRAB if found or day else None
 
     def episodes(self, file: VideoFile) -> tuple[int, ...]:
         """The episodes the file is taken to hold: those its name gives, or the one episode of
