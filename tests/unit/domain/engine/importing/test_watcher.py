@@ -439,6 +439,17 @@ def test_a_refused_download_waits_for_a_grab_of_its_name_only_once_its_files_can
     assert folder.exists() is kept
 
 
+def test_a_refused_download_does_not_wait_for_a_grab_whose_job_of_its_name_has_not_begun(
+    conn, lib, client, make
+):
+    _, folder = lib
+    client.finished = [_refused_grab(conn)]
+    _ended_grab(conn, "Example.Show", 12, "queued")
+    client.queued = [_job("Example.Show", client_id="2", name="Example.Show", remaining_bytes=100)]
+    make().poll()
+    assert not folder.exists()
+
+
 def test_the_next_release_of_the_same_name_is_imported_after_the_bad_one_is_removed(
     conn, lib, client, make
 ):
