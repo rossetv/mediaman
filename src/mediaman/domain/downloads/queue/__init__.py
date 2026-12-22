@@ -15,7 +15,6 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     CLIENT_NOT_ANSWERING,
     CLIENT_PAUSED,
-    NO_ROOM,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -138,10 +137,7 @@ def build_downloads_response(conn: sqlite3.Connection, *, hints: bool = True) ->
     hero = response["hero"]
     cards = cast("list[DownloadItem]", [*([hero] if hero else []), *response["queue"]])
     space = Space(conn, engine, hints=hints)
-    # A notice names a title: beside a download held for room it tells nothing of one that moves.
-    short = {key_of(card) for card in cards if card["attention"] == NO_ROOM}
     for card in cards:
-        if card["state"] != "downloading" or key_of(card) not in short:
-            space.mark(card, key_of(card), [ref_of(card)])
+        space.mark(card, key_of(card), [ref_of(card)])
     label_films(conn, engine, [*cards, *cast("list[DownloadItem]", response["upcoming"])])
     return response

@@ -93,8 +93,8 @@ def _past(n: int) -> list[date | None]:
     return [NOW.date() - timedelta(days=30 + i) for i in range(n)]
 
 
-def _fill(engine: FakeEngine) -> str:
-    """A film downloading, a show two of whose seasons are searched for, a film not out yet and
+def _fill(engine: FakeEngine, *, queued: bool = False) -> str:
+    """A film downloading, or *queued*, a show two of whose seasons are searched for, a film not out yet and
     a film imported at NOW; the clock then at LATER. Returns the film's download's ref."""
     engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
     engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9502, seasons={1: _past(2), 2: _past(1)})
@@ -106,7 +106,8 @@ def _fill(engine: FakeEngine) -> str:
     engine.offer(_release(DONE, "Dry.Harbour.1080p"))
     engine.run_searches()
     refs = {q.key: q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING}
-    engine.progress(refs[FILM], 600, bytes_per_second=50)
+    if not queued:
+        engine.progress(refs[FILM], 600, bytes_per_second=50)
     engine.finish(refs[DONE])
     engine.advance(LATER - NOW)
     return refs[FILM]
@@ -307,8 +308,18 @@ def test_a_disk_eviction_stopped_on_is_not_mistaken_for_another_of_its_folders_n
     assert _card(build_downloads_response(conn), FILM)["state"] == "needs_attention"
 
 
-def test_a_download_the_evictor_is_making_room_for_says_so(conn, fake):
+@pytest.mark.parametrize("kind", ["making_room", "limit"])
+def test_a_film_being_downloaded_says_so_whatever_room_is_made(conn, fake, kind):
     _fill(fake)
+    _notice(conn, kind)
+
+    card, item = _film_on_the_page_and_row(conn)
+
+    assert (card["state"], card.get("space"), item.space) == ("downloading", None, "")
+
+
+def test_a_download_the_evictor_is_making_room_for_says_so(conn, fake):
+    _fill(fake, queued=True)
     _notice(conn, "making_room")
 
     card, item = _film_on_the_page_and_row(conn)
@@ -424,7 +435,7 @@ def test_stopping_a_held_episode_stops_that_episode_alone(conn, fake):
     ],
 )
 def test_a_notice_marks_the_title_it_is_for_by_kind_and_id(conn, fake, title, key, space):
-    _fill(fake)
+    _fill(fake, queued=True)
     _notice(conn, "making_room", title=title)
     conn.execute("UPDATE eviction_notices SET for_key = ?", (key,))
     conn.commit()
@@ -433,7 +444,7 @@ def test_a_notice_marks_the_title_it_is_for_by_kind_and_id(conn, fake, title, ke
 
 
 def test_a_download_the_notice_lists_as_waiting_is_matched_by_its_key_too(conn, fake):
-    _fill(fake)
+    _fill(fake, queued=True)
     listed = {"title": "Ember Coast", "key": "movie:999", "kind": "limit", "need": 1}
     _notice(conn, "waiting", title="")
     conn.execute("UPDATE eviction_notices SET held = ?", (json.dumps([listed]),))

@@ -36,6 +36,7 @@ from mediaman.domain.eviction.line import (
     left_today,
 )
 from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.eviction.removed import WAITS_FOR
 from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.media_actions.swap import held_apart
@@ -81,6 +82,7 @@ _BOTH_TABS = ("storage", "reclaimable")
 _NOTICE_TABS = {
     "making_room": _BOTH_TABS,
     "waiting": _BOTH_TABS,
+    "waits": _BOTH_TABS,
     "off": _BOTH_TABS,
     "downloads_off": _BOTH_TABS,
     "not_moved_in": _BOTH_TABS,
@@ -419,7 +421,7 @@ def _disk_notices(
             )
         elif state == "waiting" and n:
             out.append(_notice_dict("waiting", disk=key, title=title, need_bytes=need))
-        elif state == "making_room" and n:
+        elif state == "making_room" and n and n.detail not in WAITS_FOR:
             count, freed = fetch_evicted_progress(conn, n.detail or "", n.updated_at or "")
             out.append(
                 _notice_dict(
@@ -451,6 +453,9 @@ def _notices(
         out = _disk_notices(conn, st, cfg, rows) if st else []
         if st and cfg.mode != "off" and (libraries := libraries_without_folder(conn)):
             out.append(_notice_dict("no_folder", libraries=libraries))
+        # One is enough: a client that is silent removes nothing either.
+        if said := [words for wait, words in WAITS_FOR.items() if wait in {n.detail for n in rows}]:
+            out.append(_notice_dict("waits", say=said[0]))
         for n in rows:
             if n.kind == "cannot_tell":
                 out.append(_notice_dict("cannot_tell", title=n.for_title, detail=n.detail))
