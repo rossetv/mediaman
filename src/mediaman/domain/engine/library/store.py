@@ -886,6 +886,19 @@ def _given(ep: Mapping[str, Any], names: Iterable[str]) -> dict[str, Any]:
     return {f: ep[f] for f in names if ep.get(f) is not None}
 
 
+def held_episodes(conn: sqlite3.Connection, series_id: int) -> set[int]:
+    """The series' episodes a download is under way for, or waits to be imported."""
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT i.episode_id FROM engine_grab_items i"
+            " JOIN engine_episodes e ON e.id = i.episode_id"
+            " WHERE i.active = 1 AND e.series_id = ?",
+            (series_id,),
+        )
+    }
+
+
 def refresh_episodes(
     conn: sqlite3.Connection,
     series_id: int,
@@ -902,9 +915,9 @@ def refresh_episodes(
 
     Numbers (season, episode, absolute, scene) of an episode with a file never change,
     and a moved one is flagged numbering_review. A frozen series' numbers never change
-    at all, but for one the plan marks ``renumbers``, whose number was a guess and which has
-    no file; only titles and air dates follow the source, and its refresh never deletes
-    an episode. An item whose ids match no row of a frozen series is added only when it
+    at all, but for those the plan marks ``renumbers``, which have no file and no download
+    under way (where one has by now, none of them moves); only titles and air dates follow
+    the source, and its refresh never deletes an episode. An item whose ids match no row of a frozen series is added only when it
     is marked ``frozen_new`` (plan_refresh marks a new episode that follows the stored
     ones) and no row holds its number; otherwise it only flags the row at its number.
     A flag a refresh set is cleared by a later refresh that resolves it, one set
@@ -954,15 +967,7 @@ def refresh_episodes(
         }
         rows = list_episodes(conn, series_id)
         pairs, new, ambiguous = _match_episodes(rows, items)
-        held = {
-            r[0]
-            for r in conn.execute(
-                "SELECT i.episode_id FROM engine_grab_items i"
-                " JOIN engine_episodes e ON e.id = i.episode_id"
-                " WHERE i.active = 1 AND e.series_id = ?",
-                (series_id,),
-            )
-        }
+        held = held_episodes(conn, series_id)
         replaced = _pair_reissued(rows, pairs, new, ambiguous, held)
         for blank, filed in replaced:
             conn.execute("DELETE FROM engine_episodes WHERE id = ?", (blank["id"],))
@@ -973,6 +978,13 @@ def refresh_episodes(
                 conn.execute(
                     "UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (filed["id"],)
                 )
+        # The plan gives a number that is freed to another: all of them move, or none does.
+        renumbers = not any(
+            ep.get("renumbers")
+            and _place(row) != (ep["season_number"], ep["episode_number"])
+            and (row["file_id"] is not None or row["id"] in held)
+            for row, ep in pairs
+        )
         gone = {blank["id"] for blank, _ in replaced}
         rows = [row for row in rows if row["id"] not in gone]
         seen = {row["id"] for row, _ in pairs} | ambiguous
@@ -993,8 +1005,7 @@ def refresh_episodes(
             if frozen:
                 # Filling in an id it lacks renumbers nothing, and ties it on later refreshes.
                 sets |= {k: v for k, v in _given(ep, _ID_FIELDS).items() if row[k] is None}
-                if ep.get("renumbers") and row["file_id"] is None and row["id"] not in held:
-                    # Only a guess is ever put right.
+                if renumbers and ep.get("renumbers"):
                     sets |= {"season_number": season, "episode_number": number}
                     add_season(conn, series_id, season, series["monitor_new"] != "none", now=now)
                     renumbered = moved

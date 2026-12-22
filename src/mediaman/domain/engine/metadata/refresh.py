@@ -382,6 +382,7 @@ def _read_series(
         xem=xem,
         absolute_group=absolute_group,
         stored=stored,
+        downloading=store.held_episodes(conn, row["id"]) if stored else (),
         tvdb_ids=tvdb_ids,
         anime_entries=_anime_entries(sources, row["tmdb_id"]) if anime else (),
     )

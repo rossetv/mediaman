@@ -40,7 +40,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -56,6 +56,8 @@ _GROUP_SOURCE = re.compile(r"tmdb_group:[A-Za-z0-9]+")
 _AIR_DATE_SLACK_DAYS = 1
 # A season numbered this or later is a year.
 _FIRST_YEAR = 1900
+# How many of the nights stored last show how a source numbers a show stored by the year.
+_LATEST = 10
 # A title that says nothing about which episode it is, compared after normalise_alias.
 _PLACEHOLDER_TITLE = re.compile(r"(episode|ep|chapter)?\d*|tba|tbd|untitled")
 
@@ -95,6 +97,7 @@ def plan_refresh(
     stored: Iterable[sqlite3.Row | Mapping[str, Any]] = (),
     tvdb_ids: Mapping[Place, int | None] | None = None,
     anime_entries: Sequence[AnimeEntry] = (),
+    downloading: Collection[int] = (),
 ) -> RefreshPlan:
     """Number *tmdb*'s episodes as *numbering_source* says.
 
@@ -103,6 +106,8 @@ def plan_refresh(
     episode number, None where TMDB has none. A frozen series needs them for each
     episode whose tmdb id no stored row holds yet: one not fetched is tied to a stored
     episode by title and air date only, and is never added as a new episode.
+    downloading holds the ids of the stored episodes a download is under way for, whose
+    numbers stay.
 
     group is the episode group a ``tmdb_group:<id>`` source names, and is needed then;
     tvmaze is TVmaze's seasons. absolute_group is TMDB's absolute episode group, if the
@@ -150,6 +155,7 @@ def plan_refresh(
             absolute_group if anime else None,
             unfetched,
             nights=tvmaze is not None,
+            downloading=downloading,
         )
     episodes = _episodes(tmdb.seasons)
     unplaced: list[EpisodeInfo] = []
@@ -454,6 +460,7 @@ def _plan_frozen(
     unfetched: set[Place],
     *,
     nights: bool,
+    downloading: Collection[int],
 ) -> RefreshPlan:
     """scene is given for anime only; unfetched holds the places of the episodes whose
     TVDB id was not fetched; nights says TVmaze was asked for the nights they aired. A new
@@ -462,9 +469,17 @@ def _plan_frozen(
     TMDB numbers by the season, are numbered by _nights_by_year."""
     rows = list(stored)
     by_year = scene is None and _is_stored_by_year(rows, tmdb)
-    # Those whose number was a guess get the right one once it is known.
-    guessed = {r["id"] for r in rows if by_year and tvmaze is not None and _is_a_guess(r)}
+    # Those nothing relies on yet are numbered anew, as TVmaze may since have put one right.
+    loose = {
+        r["id"]
+        for r in rows
+        if by_year and tvmaze is not None and r["id"] not in downloading and _is_loose(r)
+    }
     nightly: list[tuple[EpisodeInfo, Any]] = []
+    since = max(
+        ((r["aired_on"] or r["air_date_utc"] or "")[:10] for r in _stored_before(rows) if by_year),
+        default="",
+    )
     by_id: dict[tuple[str, int | None], list[Any]] = {}
     by_title: dict[str, list[Any]] = {}
     for row in rows:
@@ -491,7 +506,7 @@ def _plan_frozen(
         if not found:
             left.append(ep)
             continue
-        if len(found) == 1 and found[0]["id"] in guessed:
+        if len(found) == 1 and found[0]["id"] in loose and _night(ep) >= since:
             used.add(found[0]["id"])
             nightly.append((ep, found[0]))
             continue
@@ -550,15 +565,19 @@ def _plan_frozen(
             if doubt is not None:
                 item["dispute"] = doubt
             items.append(item)
-        elif by_year and ep.season_number > 0 and (ep.tmdb_episode_id or ep.tvdb_episode_id):
+        elif (
+            by_year
+            and ep.season_number > 0
+            and (ep.tmdb_episode_id or ep.tvdb_episode_id)
+            and _night(ep) >= (since or "0")
+        ):
             nightly.append((ep, None))
         else:
             unmatched.append(ep)
     if nightly:
-        kept = [r for r in rows if r["id"] not in guessed]
-        added, older = _nights_by_year(nightly, kept, aired, tvmaze)
-        items += added
-        unmatched += older
+        moving = {row["id"] for _, row in nightly if row is not None}
+        kept = [r for r in rows if r["id"] not in moving]
+        items += _nights_by_year(nightly, kept, aired, tvmaze)
     return RefreshPlan(
         episodes=tuple(items),
         disputes=(),
@@ -578,16 +597,26 @@ def _is_stored_by_year(rows: Sequence[Any], tmdb: SeriesInfo) -> bool:
     )
 
 
-def _is_a_guess(row: Any) -> bool:
-    """Whether a stored episode's number is one _nights_by_year gave for want of TVmaze's, which
-    nothing relies on yet and no person has settled."""
+def _is_loose(row: Any) -> bool:
+    """Whether a stored episode's number is one a refresh gave it, which no file has and no person
+    has settled or flagged."""
     return bool(
         row["season_number"]
-        and row["source_disputed"]
-        and row["review_set_by_refresh"]
+        and row["source_disputed"] is not None
         and row["file_id"] is None
         and not row["numbering_settled"]
+        and (row["review_set_by_refresh"] or not row["numbering_review"])
     )
+
+
+def _stored_before(rows: Sequence[Any]) -> list[Any]:
+    """The regular episodes stored before the engine had the show: a refresh gives a verdict on
+    each it adds, and those have none."""
+    return [r for r in rows if r["season_number"] and r["source_disputed"] is None] or list(rows)
+
+
+def _night(ep: EpisodeInfo) -> str:
+    return (ep.aired_on or ep.air_date_utc or "")[:10]
 
 
 def _nights_by_year(
@@ -595,18 +624,16 @@ def _nights_by_year(
     rows: Sequence[Any],
     aired: Mapping[Place, str],
     tvmaze: Sequence[SeasonInfo] | None,
-) -> tuple[list[dict[str, Any]], list[EpisodeInfo]]:
-    """Items for the new nights of a show stored by the year, and the episodes that are not new.
+) -> list[dict[str, Any]]:
+    """Items for the new nights of a show stored by the year.
 
-    *nightly* holds each with its stored row, where one has a guessed number. A night gets the
-    number TVmaze gives the episode of that night, provided it comes after the last one stored
-    before the engine had the show, and TVmaze numbers that season's nights as they are stored.
-    Any other is disputed, under the next number of its year that is no other night's.
+    *nightly* holds each with its stored row, where one is stored that is numbered anew. A night
+    gets the number TVmaze gives the episode of that night, provided it comes after the last one
+    stored before the engine had the show, and TVmaze numbers the latest of those as they are
+    stored. Any other is disputed, under the next number of its year that is no other night's.
     """
-    # A refresh gives a verdict on each episode it adds; those from before have none.
-    first = [r for r in rows if r["season_number"] and r["source_disputed"] is None] or rows
+    first = _stored_before(rows)
     last = max(_place_of(r) for r in first)
-    until = max((_night_of(r, aired) for r in first), default="")
     listed = _episodes(tvmaze or (), regular=True)
     numbered = {_place(e): e for e in listed}
     by_night: dict[str | None, list[EpisodeInfo]] = {}
@@ -614,25 +641,36 @@ def _nights_by_year(
         by_night.setdefault(e.aired_on, []).append(e)
     of_ours = Counter([*aired.values(), *(ep.aired_on for ep, _ in nightly)])
 
-    def agrees(season: int) -> bool:
-        season = season if any(r["season_number"] == season for r in first) else last[0]
-        nights = {p: night for p, night in aired.items() if p[0] == season and p <= last}
-        return bool(nights) and all(
-            place in numbered and numbered[place].aired_on == night
-            for place, night in nights.items()
+    titles = {_place_of(r): normalise_alias(r["title"] or "") for r in first}
+
+    def same_as_stored(place: Place) -> bool:
+        theirs = numbered.get(place)
+        return theirs is not None and (
+            theirs.aired_on == aired[place]
+            or (bool(t := _title(theirs)) and t == titles.get(place))
         )
+
+    def agrees(season: int) -> bool:
+        """Whether TVmaze numbers as the latest stored nights of the season are. One it lacks, or
+        has on another day, does not decide, unless its count may have slipped since."""
+        season = season if any(r["season_number"] == season for r in first) else last[0]
+        latest = sorted(p for p in aired if p[0] == season and p <= last)[-_LATEST:]
+        if not latest:
+            return False
+        others = [p for p in latest if not same_as_stored(p)]
+        if len(others) > (1 if len(latest) >= _LATEST / 2 else 0):
+            return False
+        end = latest[-1]
+        slipped = aired[end] in by_night or (
+            end in numbered and (numbered[end].aired_on or "") > aired[end]
+        )
+        return end not in others or not slipped
 
     taken = {_place_of(r) for r in rows}
     seasons = {season for season, _ in taken}
     items: list[dict[str, Any]] = []
-    older: list[EpisodeInfo] = []
-    for ep, row in sorted(
-        nightly, key=lambda n: (n[0].aired_on or n[0].air_date_utc or "", _place(n[0]))
-    ):
-        night = ep.aired_on or (ep.air_date_utc or "")[:10]
-        if not night or night < until:
-            older.append(ep)
-            continue
+    for ep, row in sorted(nightly, key=lambda n: (_night(n[0]), _place(n[0]))):
+        night = _night(ep)
         same = by_night.get(ep.aired_on, []) if ep.aired_on else []
         if len(same) > 1 or of_ours[ep.aired_on] > 1:
             same = [e for e in same if _title(e) and _title(e) == _title(ep)]
@@ -682,11 +720,7 @@ def _nights_by_year(
                      "tvdb_episode_id": row["tvdb_episode_id"] or ep.tvdb_episode_id,
                      "renumbers": True}  # fmt: skip
         items.append(item)
-    return items, older
-
-
-def _night_of(row: Any, aired: Mapping[Place, str]) -> str:
-    return aired.get(_place_of(row)) or (row["aired_on"] or row["air_date_utc"] or "")[:10]
+    return items
 
 
 def _unconfirmed(ep: EpisodeInfo, theirs: _Theirs | None, place: Place | None = None) -> str | None:

@@ -8,6 +8,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.numbering import plan_refresh
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
@@ -31,6 +32,9 @@ class _Show:
         self.unfetched: set[int] = set()
         #: How much higher TVmaze numbers than what is stored.
         self.off = 0
+        #: What TVmaze lacks though its numbers go on past it, and what TMDB dates otherwise.
+        self.skipped: set[tuple[date, str]] = set()
+        self.dated: dict[tuple[date, str], date] = {}
         self.id = store.add_series(
             conn, tmdb_id=1, title="Made Up Tonight", now=NOW, numbering_source="frozen",
             tvdb_id=4242, **fields,
@@ -39,7 +43,7 @@ class _Show:
     def tmdb(self) -> SeriesInfo:
         eps = tuple(
             EpisodeInfo(12, n, title=title, tmdb_episode_id=self._id(night, title),
-                        air_date_utc=str(night))
+                        air_date_utc=str(self.dated.get((night, title), night)))
             for n, (night, title) in enumerate(self.ours, 1)
         )  # fmt: skip
         extra = tuple(
@@ -65,7 +69,11 @@ class _Show:
                     air_date_utc=f"{night + DAY}T04:35:00+00:00",
                 )
             )  # fmt: skip
-        return tuple(SeasonInfo(year, tuple(eps)) for year, eps in years.items())
+        lacked = {title for _, title in self.skipped}
+        return tuple(
+            SeasonInfo(year, tuple(e for e in eps if e.title not in lacked))
+            for year, eps in years.items()
+        )
 
     def adopt(self, count: int) -> None:
         """Take the first nights as they were stored elsewhere, by the year."""
@@ -79,18 +87,22 @@ class _Show:
         self.conn.commit()
 
     def refresh(self, *, answers: bool = True):
+        plan = self.plan(answers=answers)
+        store.refresh_episodes(self.conn, self.id, plan.episodes, NOW)
+        return plan
+
+    def plan(self, *, answers: bool = True):
         tmdb = self.tmdb()
         fetched = {
             (s.season_number, e.episode_number): None
             for s in tmdb.seasons for e in s.episodes
             if e.tmdb_episode_id not in self.unfetched
         }  # fmt: skip
-        plan = plan_refresh(
+        return plan_refresh(
             tmdb, "frozen", tvmaze=self.tvmaze() if answers else None, tvdb_ids=fetched,
             stored=store.list_episodes(self.conn, self.id),
+            downloading=store.held_episodes(self.conn, self.id),
         )  # fmt: skip
-        store.refresh_episodes(self.conn, self.id, plan.episodes, NOW)
-        return plan
 
     def rows(self) -> dict[tuple[date, str], tuple[int, int, bool]]:
         """Each regular row's place and whether it is up for review, by its night and title."""
@@ -240,10 +252,7 @@ def test_a_night_with_a_file_or_that_a_person_settled_keeps_its_number(show):
     assert [rows[r["id"]]["episode_number"] for r in (filed, settled)] == [9, 10]
 
 
-def test_what_is_left_out_is_told_in_one_line_for_a_show(show, caplog):
-    show.adopt(8)
-    show.specials = [show.ours[9][0], show.ours[12][0]]
-
+def _refresh_from_the_sources(show) -> None:
     class Tmdb:
         def series(self, _id):
             return show.tmdb()
@@ -261,10 +270,121 @@ def test_what_is_left_out_is_told_in_one_line_for_a_show(show, caplog):
         def episodes(self, _id):
             return show.tvmaze()
 
+    sources = RefreshSources(tmdb=Tmdb(), tvmaze=Tvmaze())
+    assert refresh_title(show.conn, "series", show.id, NOW, sources) is not None
+
+
+def test_what_is_left_out_is_told_in_one_line_for_a_show(show, caplog):
+    show.adopt(8)
+    show.specials = [show.ours[9][0], show.ours[12][0]]
+
     with caplog.at_level(logging.INFO, "mediaman.domain.engine.metadata.refresh"):
-        refresh_title(
-            show.conn, "series", show.id, NOW, RefreshSources(tmdb=Tmdb(), tvmaze=Tvmaze())
-        )
+        _refresh_from_the_sources(show)
     [line] = [r.getMessage() for r in caplog.records if "left out" in r.getMessage()]
     assert "2 " in line and "Made Up Tonight" in line
     assert show.rows() == show.expected()
+
+
+FRIDAY, MONDAY = date(2026, 12, 11), date(2026, 12, 14)
+
+
+def _on_mondays_number(show) -> list[tuple[str, bool]]:
+    """The nights at the number Monday's was downloaded under, and whether they are in review."""
+    return [
+        (r["aired_on"], bool(r["numbering_review"]))
+        for r in store.list_episodes(show.conn, show.id)
+        if (r["season_number"], r["episode_number"]) == (2026, 9)
+    ]
+
+
+@pytest.mark.parametrize("upto", ["sending", "completed", "held"])
+def test_the_number_of_a_night_being_downloaded_is_given_to_no_other(show, upto):
+    """TVmaze lacks the Friday at first, so the Monday after it is numbered as the Friday is."""
+    show.adopt(8)
+    everything = show.theirs
+    show.theirs = [of for of in everything if of[0] != FRIDAY]
+    show.ours = [of for of in show.ours if of[0] <= date(2026, 12, 18)]
+    show.refresh()
+    [monday] = [r for r in store.list_episodes(show.conn, show.id) if r["aired_on"] == str(MONDAY)]
+    assert (monday["episode_number"], monday["numbering_review"]) == (9, 0)
+    grab = state.begin_grab(
+        show.conn, tracking_id="t", kind="tv", title_id=show.id, release_title="x",
+        origin="backlog", now=NOW, episode_ids=[monday["id"]],
+    )  # fmt: skip
+    if upto != "sending":
+        state.set_grab_state(show.conn, grab, upto, NOW)
+
+    show.theirs = everything
+    for _ in range(3):
+        _refresh_from_the_sources(show)
+        assert [night for night, _ in _on_mondays_number(show)] == [str(MONDAY)]
+    if upto != "completed":
+        state.set_grab_state(show.conn, grab, "completed", NOW)
+    state.set_grab_state(show.conn, grab, "importing", NOW)
+    store.add_episode_file(show.conn, monday["id"], "monday.mkv", NOW)
+    state.set_grab_state(show.conn, grab, "imported", NOW)
+    show.refresh()
+    assert [night for night, _ in _on_mondays_number(show)] == [str(MONDAY)]
+    assert show.rows()[FRIDAY, "Guest 345"][2]
+
+
+def test_a_download_begun_while_a_refresh_reads_keeps_its_number(show):
+    show.adopt(8)
+    everything = show.theirs
+    show.theirs = [of for of in everything if of[0] != FRIDAY]
+    show.refresh()
+    [monday] = [r for r in store.list_episodes(show.conn, show.id) if r["aired_on"] == str(MONDAY)]
+    show.theirs = everything
+    plan = show.plan()
+    state.begin_grab(
+        show.conn, tracking_id="t", kind="tv", title_id=show.id, release_title="x",
+        origin="backlog", now=NOW, episode_ids=[monday["id"]],
+    )  # fmt: skip
+    store.refresh_episodes(show.conn, show.id, plan.episodes, NOW)
+    for _ in range(2):
+        assert [night for night, _ in _on_mondays_number(show)] == [str(MONDAY)]
+        places = [row[:2] for row in show.rows().values()]
+        assert len(places) == len(set(places))
+        show.refresh()
+
+
+def test_a_night_numbered_as_its_neighbour_is_put_right_once_the_neighbour_is_listed(show):
+    """One night apart is no slip of the clocks for a show on every night."""
+    show.adopt(8)
+    everything = show.theirs
+    show.theirs = [of for of in everything if of[0] != date(2026, 12, 15)]
+    show.refresh()
+    show.theirs = everything
+    show.refresh()
+    assert show.rows() == show.expected()
+
+
+@pytest.mark.parametrize("bad", ["lacked", "a day late"])
+@pytest.mark.parametrize("at", [3, 14, 19], ids=["long ago", "lately", "the last"])
+def test_one_stored_night_the_sources_differ_on_keeps_no_new_one_back(show, bad, at):
+    show.adopt(20)
+    night, title = show.ours[at]
+    expected = {of: row for of, row in show.expected().items() if of not in show.ours[:20]}
+    if bad == "lacked":
+        show.skipped = {(night, title)}
+    else:
+        show.dated = {(night, title): night + DAY}
+    show.refresh()
+    rows = show.rows()
+    assert {of: rows[of] for of in expected} == expected
+
+
+@pytest.mark.parametrize("extra", [True, False], ids=["one more", "one fewer"])
+@pytest.mark.parametrize("at", [12, 18, 19])
+def test_where_tvmaze_counts_one_night_more_or_fewer_no_new_one_gets_anothers_number(
+    show, extra, at
+):
+    show.adopt(20)
+    right = {of: row[:2] for of, row in show.expected().items()}
+    if extra:
+        show.theirs.insert(at, (show.ours[at][0] - DAY, "Extra"))
+    else:
+        del show.theirs[at]
+    show.refresh()
+    rows = show.rows()
+    assert all(rows[of][2] or rows[of][:2] == right[of] for of in show.ours[20:])
