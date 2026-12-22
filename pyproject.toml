@@ -112,9 +112,6 @@ mediaman = [
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
-faulthandler_timeout = 180
-log_cli = true
-log_cli_level = "WARNING"
 pythonpath = ["src"]
 testpaths = ["tests"]
 markers = [
