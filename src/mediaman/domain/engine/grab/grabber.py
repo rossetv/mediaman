@@ -108,7 +108,12 @@ class WaitingFull(EngineUnavailable):
 
 
 class HeldBack(GrabRefused):
-    """The allowance does not let this upgrade be sent now."""
+    """The allowance does not let this upgrade, or right copy of another show's file, be sent now;
+    *for_room* where only room is wanting."""
+
+    def __init__(self, message: str, *, for_room: bool = False) -> None:
+        super().__init__(message)
+        self.for_room = for_room
 
 
 class SendTo(Protocol):
@@ -240,8 +245,8 @@ class Grabber:
         ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
-        replaces files is refused (``HeldBack``) while the allowance holds it back.
-        *only_way* says nothing else brought what is missing of it.
+        replaces files, be they another show's, is refused (``HeldBack``) while the allowance
+        holds it back. *only_way* says nothing else brought what is missing of it.
         A *picked* release is asked for however many of the title's are gone.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
@@ -284,18 +289,28 @@ class Grabber:
 
         asked = asked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
-        limited = replace_existing and not asked and any(s in ctx.standings for s in slots)
+        upgrades = replace_existing and any(s in ctx.standings for s in slots)
+        others = allowance.with_another_shows_file(conn, candidate.episode_ids)
+        fills = any(s not in ctx.standings and s not in others for s in slots)
+        limited = not asked and (upgrades or (bool(others) and not fills))
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
             # Only these take turns: a person's grab never waits on a disk that hangs.
             with self._record_lock if limited else contextlib.nullcontext():
                 if limited:
-                    why = allowance.held_back(
-                        conn, unit, slots, candidate.size_bytes, self._clock(), only_way=only_way
+                    size = candidate.size_bytes
+                    why = (
+                        allowance.held_back(
+                            conn, unit, slots, size, self._clock(), only_way=only_way and fills
+                        )
+                        if upgrades
+                        else allowance.short_of_room(conn, unit, size)
                     )
                     if why:
-                        raise HeldBack(f"{candidate.name}: {why}")
+                        raise HeldBack(
+                            f"{candidate.name}: {why}", for_room=why == allowance.NO_SPARE_ROOM
+                        )
                 grab_id = state.begin_grab(
                     conn,
                     tracking_id=tracking_id,

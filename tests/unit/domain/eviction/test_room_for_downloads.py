@@ -17,14 +17,17 @@ import pytest
 
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import current, state
+from mediaman.domain.engine.api import NO_ROOM as DISK_FULL
 from mediaman.domain.engine.api import TitleKey, Way
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide import search_state, specs
+from mediaman.domain.engine.decide import planner, search_state, specs
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.failures import UNREAD_RUNTIME
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import NOT_PLACED, Importer
 from mediaman.domain.engine.importing.watcher import (
     MISSING,
@@ -1597,6 +1600,108 @@ def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room
     film = store.add_movie(world.conn, tmdb_id=555, title="Other", now=ISO)
     store.set_title_path(world.conn, "movie", film, world.root[world.library], "Other")
     assert allowance._rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
+
+
+class _RightCopies(_Indexer):
+    """Offers a 5-unit copy of the one episode, and says how often it was fetched."""
+
+    fetched = 0
+
+    def search(self, kind, **_):
+        name = "Quiet.Engines.S01E01.1080p.WEB-DL.H.264-GRP"
+        return [replace(item, title=name) for item in super().search(kind)]
+
+    def fetch_nzb(self, url):
+        self.fetched += 1
+        return b"<nzb/>"
+
+
+class _Sent:
+    """The download client as the grabber sends to it."""
+
+    def __init__(self, world: World) -> None:
+        self.world = world
+
+    def add_nzb(self, content, name, category, priority, tracking_id):
+        size = 5 * UNIT
+        self.world.jobs[tracking_id] = DownloadJob(
+            client_id="1", tracking_id=tracking_id, name=name, status=JobStatus.DOWNLOADING,
+            category=category, total_bytes=size, remaining_bytes=size, in_history=False,
+        )  # fmt: skip
+        return "1"
+
+
+@pytest.mark.parametrize("spare", [0, 3, 8])
+def test_the_right_copy_of_another_shows_file_waits_for_room_and_is_fetched_once(
+    world, search, monkeypatch, spare
+):
+    """Fetched into the room that is kept free, it would be stopped before a title goes, and
+    fetched again."""
+    for _ in range(12):
+        world.title()
+    conn = world.conn
+    profile = conn.execute(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES ('Shows', 'tv', 'HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p')"
+    ).lastrowid
+    show = store.add_series(conn, tmdb_id=900, title="Quiet Engines", now=ISO, profile_id=profile)
+    conn.execute(
+        "UPDATE engine_series SET root_folder_id = ?, path = 'Quiet Engines'",
+        (world.root[world.library],),
+    )
+    conn.commit()
+    aired = (NOW - timedelta(days=400)).isoformat()
+    [episode] = [{"tmdb_episode_id": 1, "season_number": 1, "episode_number": 1}]
+    store.refresh_episodes(conn, show, [{**episode, "air_date_utc": aired}], ISO)
+    [held] = store.list_episodes(conn, show)
+    store.record_episode_file(conn, (held["id"],), "wrong.mkv", ISO, size_bytes=UNIT)
+    world.listed(world.library / "Quiet Engines" / "wrong.mkv", 1)
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+    # Only the show is looked for.
+    conn.execute("UPDATE engine_movies SET monitored = 0")
+    # Alone, the space that is kept free would do for it.
+    conn.execute("UPDATE settings SET value = '10' WHERE key = 'keep_free_gb'")
+    conn.commit()
+    world.set_free(10 + spare)
+    status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+    indexer = _RightCopies(5)
+    slots = [IndexerSlot(id=1, name="one", client=indexer)]
+    grabber = Grabber(
+        _Sent(world), {1: slots[0]}, status, clock=lambda: world.now,
+        categories={"tv": "mm-movies"}, pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
+    )  # fmt: skip
+    runner = SearchRunner(slots, status, grabber, clock=lambda: world.now)
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
+        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    engine = LiveEngine(parts, clock=lambda: world.now)
+    searched = 0
+
+    def go_on(hours: int) -> None:
+        nonlocal searched
+        for _ in range(hours * 12):
+            world.now += timedelta(minutes=5)
+            for due in planner.due_searches(conn, world.now):
+                searched += 1
+                runner.run_job(
+                    search_state.enqueue(conn, due.unit, due.reason, world.now.isoformat())
+                )
+            assert world.evicts() == 0
+
+    runner.start()
+    try:
+        go_on(4)
+        assert indexer.fetched == (spare > 5)
+        assert searched <= 6
+        if spare < 5:
+            [row] = [q for q in engine.queue() if q.title == "Quiet Engines"]
+            assert row.attention == DISK_FULL
+            world.set_free(18)
+            go_on(9)
+    finally:
+        runner.stop()
+    assert indexer.fetched == 1 and list(_states(world).values()) == ["queued"]
 
 
 def _stopped(world, *, archives: Path | None = None, library: Path | None = None) -> Path:

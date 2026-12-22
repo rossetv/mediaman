@@ -409,7 +409,7 @@ class SearchRunner:
         origin = _ORIGINS.get(reason, "backlog")
         ends = self._clock() + timedelta(seconds=GRAB_BUDGET_S) if reason == "press" else None
         grabbed = 0
-        unavailable = False
+        unavailable = no_room = False
         free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
         left = list(ranked)
@@ -471,6 +471,9 @@ class SearchRunner:
                     logger.info("%s was not taken: %s", pick.name, exc)
                     if missing and not only_way:
                         held.append(pick)
+                    # The right copy of another show's file: its row says that it waits for room.
+                    elif missing and exc.for_room:
+                        no_room = True
                     continue
                 except (GrabRefused, ReleaseGone) as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)
@@ -494,7 +497,9 @@ class SearchRunner:
                     free -= pick.size_bytes
         if grabbed:
             return "grabbed"
-        return "not_fetched" if unavailable else "grab_failed"
+        if unavailable:
+            return "not_fetched"
+        return search_state.NO_SPACE if no_room else "grab_failed"
 
     def retry_next(
         self, unit: Unit, replacing: frozenset[int] = frozenset(), *, asked: bool = True
