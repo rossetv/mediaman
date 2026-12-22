@@ -1126,6 +1126,33 @@ scenarios.figuresMove = async () => {
   };
 };
 
+// A notice's figures move, then its words: what a screen reader is given to read each time.
+scenarios.wordsMove = async () => {
+  const told = async (notice, ...changes) => {
+    const p = await page((s) => { s.stats.notices = [notice]; });
+    await p.open();
+    const steps = [];
+    let note = p.one('.space-notice');
+    for (const change of changes) {
+      change(p.server.stats);
+      await p.refresh();
+      const now = p.one('.space-notice');
+      const say = now.querySelector('.space-notice__say');
+      steps.push({ same: now === note, off: now.lastChild.getAttribute('aria-live') === 'off', said: p.text('#space-live'), words: p.notices('storage')[0], sayOff: say && say.getAttribute('aria-live') });
+      note = now;
+    }
+    return steps;
+  };
+  const is = (over) => (st) => { st.notices = [{ ...st.notices[0], ...over }]; };
+  const waiting = { kind: 'waiting', tabs: ['storage'], disk: '/media/tv', title: 'Fixture 2', need_bytes: 800 * GB };
+  const making = { kind: 'making_room', tabs: ['storage'], disk: '/media/tv', title: 'Fixture 2', need_bytes: 80 * GB, freed_bytes: 0, evicted: 0, since: '2026-12-12T12:00:00+00:00' };
+  return {
+    title: await told(waiting, is({ need_bytes: 790 * GB }), is({ title: 'Fixture 3' })),
+    more: await told(waiting, is({ need_bytes: 790 * GB }), (st) => { st.storage.kinds.tv.arrived_today = 2; }),
+    making: await told(making, is({ freed_bytes: 20 * GB, need_bytes: 60 * GB, evicted: 1 }), is({ title: 'Fixture 3' })),
+  };
+};
+
 const name = process.argv[2];
 if (!scenarios[name]) { console.error('unknown scenario ' + name); process.exit(2); }
 scenarios[name]().then((out) => console.log(JSON.stringify(out)), (err) => { console.error(err.stack); process.exit(1); });

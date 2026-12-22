@@ -580,6 +580,19 @@ def test_the_meter_says_the_figures_did_not_come_and_asks_again_until_they_do() 
     assert out["words"] == "1.17 TB available"
 
 
+def test_a_notice_is_read_again_when_its_words_change_and_never_for_figures_alone() -> None:
+    out = _plain("wordsMove")
+    for case, new_words in (("title", "Fixture 3 is waiting"), ("more", "2 arrived today")):
+        figures, words = out[case]
+        assert figures["same"] and figures["off"] and "790 GB" in figures["words"], figures
+        # the old node was hushed for its figures, so the new words stand in one that is not
+        assert new_words in words["words"] and not words["same"] and not words["off"], words
+    progress, words = out["making"]
+    assert progress["same"] and progress["sayOff"] == "off" and not progress["said"], progress
+    # a status that takes another's place is not read by itself: the standing region says it
+    assert "Making room for Fixture 3." in words["said"], words
+
+
 _MAKING = (
     "Making room for Brightwater · Season 2. The longest untouched titles on TV are evicted "
     "until it fits, with 100 GB still kept free."
