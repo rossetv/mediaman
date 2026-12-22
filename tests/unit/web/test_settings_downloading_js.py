@@ -1,0 +1,180 @@
+"""Settings, Downloading's first view: what the card says for what the server found, what its
+field sends and keeps, and how a real download is followed.
+
+The real scripts run under node against a small fake DOM.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from mediaman.domain.engine.problems import CODES
+
+HARNESS = Path(__file__).parent / "js" / "settings_downloading_harness.js"
+
+
+@pytest.fixture(scope="module")
+def seen():
+    result = subprocess.run(
+        ["node", str(HARNESS)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "TZ": "UTC"},
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_page_has_words_for_every_code_the_server_gives(seen) -> None:
+    assert set(seen["words"]["codes"]) == set(CODES)
+
+
+def test_a_code_the_page_does_not_know_shows_the_servers_words(seen) -> None:
+    card = seen["verdicts"]["unknown"]
+    assert "The disk is wearing out." in card["card"]
+    assert "Ready to download" not in card["card"]
+
+
+def test_a_verdict_that_is_not_ready_is_never_drawn_as_ready(seen) -> None:
+    assert "Ready to download" not in seen["verdicts"]["unsaid"]["card"]
+
+
+def test_the_first_problem_leads_the_card_and_every_other_one_is_a_line(seen) -> None:
+    several = seen["verdicts"]["several"]
+    assert several["title"] == "NZBGet isn’t answering"
+    assert "It last answered at 13:04" in several["card"]
+    assert several["rows"][0] == "Example Indexer refuses your key"
+    assert several["rows"][1].startswith("Example Indexer isn’t answering")
+
+
+def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None:
+    waiting = seen["verdicts"]["waiting"]
+    assert waiting["title"] == "Ready to download"
+    assert len(waiting["rows"]) == 1
+
+
+def test_a_last_real_download_that_failed_is_said(seen) -> None:
+    assert "18 December, didn’t work" in seen["verdicts"]["failedRun"]["card"]
+
+
+def test_a_refused_key_stays_in_its_field_with_the_reason(seen) -> None:
+    refused = seen["key"]["no"]
+    assert refused["value"] == "wrong-key"
+    assert refused["invalid"] == "true"
+    assert "Refused again" in refused["help"]
+    assert seen["key"]["sent"] == [
+        ["PUT", "/api/engine/indexers/1", {"api_key": "wrong-key"}],
+        ["POST", "/api/engine/downloading/check", {"what": "indexer", "id": 1}],
+    ]
+
+
+def test_an_accepted_key_leaves_the_page(seen) -> None:
+    key = seen["key"]
+    assert key["left"] == ""
+    assert key["field"] is False
+    assert key["title"] == "Ready to download"
+
+
+def test_a_save_whose_check_did_not_run_does_not_call_the_key_refused(seen) -> None:
+    unchecked = seen["unchecked"]
+    assert unchecked["writes"] == ["PUT", "POST"]
+    assert unchecked["field"]["value"] == "a-new-key"
+    assert "couldn’t be checked" in unchecked["field"]["help"]
+    assert "Refused" not in unchecked["field"]["help"]
+
+
+def test_a_fresh_read_keeps_what_is_being_typed(seen) -> None:
+    assert seen["reread"]["field"]["value"] == "half-typ"
+
+
+def test_a_pasted_api_address_is_saved_as_its_parts(seen) -> None:
+    assert seen["address"]["pasted"][2] == {
+        "base_url": "https://other.example",
+        "api_path": "/nab/api",
+        "api_key": "abc123",
+    }
+
+
+def test_an_address_with_a_path_of_its_own_is_saved_whole(seen) -> None:
+    assert seen["address"]["behind"][2] == {"base_url": "https://home.example/indexer"}
+
+
+def test_an_address_with_a_query_that_is_no_key_is_not_sent(seen) -> None:
+    assert seen["address"]["bad"]["writes"] == []
+    assert seen["address"]["bad"]["field"]["invalid"] == "true"
+
+
+def test_a_run_going_when_the_page_opens_is_followed_only_while_it_is_on_show(seen) -> None:
+    picked = seen["picked"]
+    assert picked["running"]["busy"] == ["Download it"]
+    assert picked["running"]["timers"] == 1
+    assert picked["away"] == 0
+    assert picked["back"] == ["Import it into a test folder"]
+
+
+def test_a_run_that_ends_is_told_and_the_page_is_read_again(seen) -> None:
+    picked = seen["picked"]
+    assert "all work" in picked["end"]
+    assert picked["timers"] == 0
+    assert picked["reread"] is True
+
+
+def test_a_real_download_starts_with_the_suggested_title(seen) -> None:
+    assert seen["start"]["offered"] == "Harbour Lights"
+    assert seen["start"]["sent"][2] == {"title": "Harbour Lights", "kind": "tv"}
+
+
+def test_renewing_from_29_february_gives_the_28th_and_undo_sends_the_old_date(seen) -> None:
+    assert [put[2] for put in seen["renew"]["puts"]] == [
+        {"expires_on": "2029-02-28"},
+        {"expires_on": "2028-02-29"},
+    ]
+    assert seen["renew"]["said"] == "Paid until 28 February 2029."
+
+
+def test_a_check_refused_as_too_many_says_so_and_can_be_pressed_again(seen) -> None:
+    throttled = seen["throttled"]
+    assert throttled["toasts"] == ["Too many tests."]
+    assert throttled["title"] == "Ready to download"
+    assert throttled["pressable"] is None
+
+
+def test_a_resume_that_does_not_take_points_to_nzbget(seen) -> None:
+    resume = seen["resume"]
+    assert "still paused" in resume["card"]
+    assert resume["link"] == "http://nzbget.example:6789"
+    assert resume["resume"] is False
+
+
+def test_held_titles_are_named_with_why_and_lead_to_downloads(seen) -> None:
+    show, film = seen["held"]
+    assert show[0] == film[0] == "/downloads"
+    assert "Harbour Lights" in show[1]
+    assert "S6 · E1, E4 and 3 more" in show[1]
+    assert "The disk was full" in show[1]
+    assert "The Long Tide" in film[1]
+
+
+def test_a_refused_start_says_why_and_leaves_no_steps_of_the_run_before(seen) -> None:
+    refused = seen["refusedStart"]
+    assert refused["before"] == {
+        "title": "NZBGet got nothing from its news server",
+        "steps": 5,
+    }
+    assert refused["asked"] is True
+    assert refused["steps"] == 0
+    assert refused["help"] == "No download client is turned on."
+
+
+def test_a_run_the_server_no_longer_knows_is_said_and_no_longer_asked_about(seen) -> None:
+    lost = seen["lost"]
+    assert lost["title"] == "mediaman lost track of the test"
+    assert lost["steps"] == 0
+    assert lost["timers"] == 0

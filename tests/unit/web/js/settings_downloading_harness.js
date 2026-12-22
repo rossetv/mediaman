@@ -1,0 +1,302 @@
+// Runs Settings, Downloading's first view (the card, its fix and a real download) on the real
+// frame of views and the real fetch wrapper against the small fake DOM, and prints every
+// scenario's outcome as one JSON object. Usage: node settings_downloading_harness.js
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const SCRIPTS = ['core/api.js', 'settings/views.js'].concat(
+  ['words', 'core', 'fix', 'run', 'home'].map((n) => 'settings/downloading/' + n + '.js'),
+);
+
+/* Enough of innerHTML for what the views write: tags, attributes and text. */
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+const plain = (text) => text.replace(/&(amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]);
+function parse(doc, into, html) {
+  const open = [into];
+  const re = /<\/([\w-]+)>|<([\w-]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
+  let m;
+  while ((m = re.exec(html))) {
+    if (m[1]) open.pop();
+    else if (m[5]) open[open.length - 1].appendChild(doc.createTextNode(plain(m[5])));
+    else {
+      const node = doc.createElement(m[2]);
+      (m[3].match(/[\w-]+(?:="[^"]*")?/g) || []).forEach((a) => {
+        const [, k, v] = /^([\w-]+)(?:="([^"]*)")?$/.exec(a);
+        node.setAttribute(k, plain(v || ''));
+      });
+      open[open.length - 1].appendChild(node);
+      if (!m[4] && !/^(input|br|img)$/.test(m[2])) open.push(node);
+    }
+  }
+}
+Object.defineProperty(Node.prototype, 'innerHTML', { set(html) { this.textContent = ''; parse(this.ownerDocument, this, String(html)); } });
+
+const NOW = '2026-12-22T13:12:00+00:00';
+const INDEXER = {
+  id: 1, name: 'Example Indexer', base_url: 'https://indexer.example', api_path: '/api', priority: 10,
+  rss_enabled: true, search_enabled: true, enabled: true, has_key: true, expires_on: '2027-11-03', expires_in: 316,
+  daily_query_limit: 1000, daily_grab_limit: 100, state: 'ok', searched_at: '2026-12-22T13:04:00+00:00', read_at: '2026-12-22T12:58:00+00:00',
+};
+const CLIENT = {
+  id: 1, url: 'http://nzbget.example:6789', username: 'mediaman', enabled: true, state: 'ok',
+  answered_at: NOW, under_way: 0, can_add_categories: true,
+};
+
+function problem(code, more) {
+  const about = /^nzbget/.test(code) ? 'nzbget' : /^indexer_/.test(code) ? 'indexer' : 'library';
+  return Object.assign({
+    code, level: 'stop', at: { nzbget: 'get', indexer: 'find', library: 'file' }[about], about,
+    id: about === 'indexer' ? 1 : null, name: about === 'indexer' ? 'Example Indexer' : null, kinds: [], worked: true,
+    since: null, until: null, what: null, path: null, days: null, text: 'Server words for ' + code + '.',
+  }, more);
+}
+
+function body(problems, more) {
+  const need = problems.filter((p) => p.level !== 'wait')[0];
+  return Object.assign({
+    ok: true, mode: 'on', state: !need ? 'ready' : need.level === 'warn' ? 'care' : need.level, now: NOW, today: '2026-12-22',
+    email: true, problems, indexers: [INDEXER], nzbget: CLIENT, second: null,
+    libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'ok' }], held: [], run: null,
+    last_run: { at: NOW, ok: true }, suggest: { title: 'Harbour Lights', kind: 'tv' },
+  }, more);
+}
+
+const STEPS = ['Find a small release', 'Send it to NZBGet', 'Download it', 'Import it into a test folder', 'Clean up'];
+function testRun(done, more) {
+  return Object.assign({
+    run_id: 'r1', title: 'Harbour Lights', kind: 'tv', running: done < 5,
+    steps: STEPS.map((name, i) => ({ name, state: i < done ? 'ok' : i === done ? 'running' : 'pending', text: '' })),
+  }, more);
+}
+
+/* A Downloading page on *first*; `answer(method, url, body)` gives what each later request gets. */
+async function page(first, answer = () => undefined) {
+  const doc = makeDocument();
+  doc.body.appendChild(build(doc, ['div', { class: 'setg-pg', 'data-stx': '' },
+    ['div', { class: 'stx__body' },
+      ['section', { class: 'stx-sec', 'data-sec': 'downloading', 'data-title': 'Downloading' }, ['div', { 'data-downloading': '' }]]]]));
+  doc.body.appendChild(build(doc, ['div', { id: 'setg-downloading-bar' }, ['button', { 'data-save': '' }], ['button', { 'data-discard': '' }]]));
+  const seen = { requests: [], toasts: [], opened: [], asked: [] };
+  const timers = [];
+  let read = first;
+  const ctx = {
+    document: doc, console, URL, URLSearchParams,
+    CustomEvent: class { constructor(type) { this.type = type; } },
+    location: { pathname: '/', search: '', href: 'http://app.example/', origin: 'http://app.example' },
+    addEventListener() {}, removeEventListener() {},
+    setTimeout: (fn) => timers.push(fn), clearTimeout: (id) => { if (id) timers[id - 1] = null; },
+    matchMedia: () => ({ matches: false }), requestAnimationFrame: (fn) => fn(),
+    fetch: (url, opts) => {
+      const sent = opts.body ? JSON.parse(opts.body) : null;
+      seen.requests.push([opts.method, url].concat(sent ? [sent] : []));
+      let got = answer(opts.method, url, sent);
+      if (got === undefined) got = url === '/api/engine/downloading' ? read : { ok: true };
+      // Whatever answered with the whole page is what a later read gives.
+      if (got.problems) read = got;
+      const status = got.status || 200;
+      return Promise.resolve({ ok: status < 400, status, redirected: false, json: () => Promise.resolve(got) });
+    },
+  };
+  ctx.window = ctx;
+  doc.dispatchEvent = () => {};
+  ctx.UIFeedback = {
+    error: (m) => seen.toasts.push(m),
+    toast: (m, how) => seen.toasts.push({ message: m, action: how.action }),
+    confirm: () => Promise.resolve(true),
+  };
+  ctx.MM = {
+    reauth: { run: (fn, words) => { seen.asked.push(words && words.title); return fn(); } },
+    you: { go: (to) => seen.opened.push(to), retitle() {}, up() {} },
+    settings: {},
+  };
+  vm.createContext(ctx);
+  SCRIPTS.forEach((s) => vm.runInContext(fs.readFileSync(path.join(JS, s), 'utf8'), ctx, { filename: s }));
+  const D = ctx.MM.settings.downloading;
+  D.init();
+  const show = async (view) => { fire(doc, doc.body, 'mm:none'); (doc.listeners['mm:you-shown'] || []).forEach((fn) => fn({ detail: { group: 'settings', view } })); await settle(); };
+  await show('settings/downloading');
+
+  const $ = (s) => doc.querySelector(s);
+  const all = (s) => doc.querySelectorAll(s);
+  const card = () => $('[data-now]');
+  const texts = (s) => Array.from(all(s)).map((n) => n.textContent);
+  return {
+    D, W: ctx.MM.settings.downloadingWords, doc, seen, show, $, all, card, texts,
+    title: () => card().querySelector('.dlg-now__t').textContent,
+    async press(sel) { click(doc, $(sel)); await settle(); },
+    async type(value) { const i = $('.dlg-fix .inp'); i.value = value; fire(doc, i, 'input'); },
+    async submit(sel = '.dlg-fix') { fire(doc, $(sel), 'submit'); await settle(); },
+    /* Runs what waits on a timer, once. */
+    async tick() { timers.splice(0, timers.length, ...timers.map(() => null)).forEach((fn) => fn && fn()); await settle(); },
+    waiting: () => timers.filter(Boolean).length,
+    field: () => { const i = $('.dlg-fix .inp'); return i && { value: i.value, invalid: i.getAttribute('aria-invalid'), help: $('.dlg-fix .fld-sub').textContent }; },
+    writes: () => seen.requests.filter((r) => r[0] !== 'GET'),
+  };
+}
+
+const scenarios = {
+  async words() {
+    const p = await page(body([]));
+    return { codes: p.W.codes, runCodes: p.W.runCodes };
+  },
+
+  async verdicts() {
+    const out = {};
+    for (const [name, data] of Object.entries({
+      unknown: body([problem('brand_new', { text: 'The disk is wearing out.' })]),
+      unsaid: body([], { state: 'stop' }),
+      several: body([problem('nzbget_down', { since: '2026-12-22T13:04:00+00:00' }),
+        problem('indexer_key', { level: 'warn' }), problem('indexer_down', { level: 'wait' })]),
+      waiting: body([problem('indexer_down', { level: 'wait' })]),
+      failedRun: body([], { last_run: { at: '2026-12-18T09:00:00+00:00', ok: false } }),
+    })) {
+      const p = await page(data);
+      out[name] = { title: p.title(), card: p.card().textContent, rows: p.texts('.dlg-also__t') };
+    }
+    return out;
+  },
+
+  async key() {
+    const refused = body([problem('indexer_key')]);
+    let accept = false;
+    const p = await page(refused, (method, url) => (/\/check$/.test(url) ? (accept ? body([]) : refused) : undefined));
+    await p.type('wrong-key');
+    await p.submit();
+    const no = p.field();
+    const sent = p.writes();
+    accept = true;
+    const input = p.$('.dlg-fix .inp');
+    await p.type('right-key');
+    await p.submit();
+    return { no, sent, left: input.value, field: !!p.$('.dlg-fix'), title: p.title(), asked: p.seen.asked };
+  },
+
+  async unchecked() {
+    const p = await page(body([problem('indexer_key')]), (method, url) => (/\/check$/.test(url)
+      ? { ok: false, message: 'Too many tests.', status: 429 } : undefined));
+    await p.type('a-new-key');
+    await p.submit();
+    return { field: p.field(), writes: p.writes().map((r) => r[0]) };
+  },
+
+  async reread() {
+    const p = await page(body([problem('indexer_key')]));
+    await p.type('half-typ');
+    p.D.reload();
+    await settle();
+    return { field: p.field() };
+  },
+
+  async address() {
+    const never = (more) => body([problem('indexer_never', more)], { indexers: [Object.assign({}, INDEXER, more && more.row)] });
+    const pasted = await page(never(), (m, url) => (/\/check$/.test(url) ? body([]) : undefined));
+    await pasted.type('https://other.example/nab/api?apikey=abc123');
+    await pasted.submit();
+    const behind = await page(never(), (m, url) => (/\/check$/.test(url) ? body([]) : undefined));
+    await behind.type('https://home.example/indexer');
+    await behind.submit();
+    const bad = await page(never());
+    await bad.type('https://indexer.example?t=caps');
+    await bad.submit();
+    return { pasted: pasted.writes()[0], behind: behind.writes()[0], bad: { writes: bad.writes(), field: bad.field() } };
+  },
+
+  async picked() {
+    let done = 2;
+    const finished = () => testRun(5, { seconds: 160 });
+    const p = await page(body([], { run: testRun(2) }), (method, url) => (/test-run\/r1$/.test(url)
+      ? { ok: true, run: done < 5 ? testRun(done) : finished() } : undefined));
+    const running = { title: p.title(), busy: p.texts('.dlg-step.is-busy .dlg-step__n'), timers: p.waiting() };
+    await p.show('settings/general');
+    const away = p.waiting();
+    done = 3;
+    await p.show('settings/downloading');
+    const back = p.texts('.dlg-step.is-busy .dlg-step__n');
+    done = 5;
+    const reads = p.seen.requests.filter((r) => r[1] === '/api/engine/downloading').length;
+    await p.tick();
+    return {
+      running, away, back, end: p.title(), timers: p.waiting(),
+      reread: p.seen.requests.filter((r) => r[1] === '/api/engine/downloading').length > reads,
+    };
+  },
+
+  async start() {
+    const p = await page(body([]), (method, url) => (method === 'POST' && /test-run$/.test(url)
+      ? { ok: true, run: testRun(0), status: 202 } : undefined));
+    await p.press('[data-act="test"]');
+    const offered = p.$('#dlg-try-title').value;
+    await p.submit('.dlg-try');
+    return { offered, sent: p.writes()[0], title: p.title() };
+  },
+
+  async renew() {
+    const row = Object.assign({}, INDEXER, { expires_on: '2028-02-29', expires_in: 9 });
+    const due = body([problem('indexer_expiring', { level: 'warn', days: 9 })], { indexers: [row], today: '2028-02-20' });
+    const p = await page(due, (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
+    await p.press('[data-act="renew:1"]');
+    const toast = p.seen.toasts[0];
+    toast.action.onClick();
+    await settle();
+    return { puts: p.writes(), said: toast.message, undo: toast.action.label };
+  },
+
+  async throttled() {
+    const p = await page(body([]), (method, url) => (/\/check$/.test(url)
+      ? { ok: false, error: 'rate_limited', message: 'Too many tests.', status: 429 } : undefined));
+    await p.press('[data-act="check:all"]');
+    return { toasts: p.seen.toasts, title: p.title(), pressable: p.$('[data-act="check:all"]').getAttribute('aria-disabled') };
+  },
+
+  async held() {
+    const p = await page(body([], { held: [
+      { kind: 'tv', title: 'Harbour Lights', episodes: ['S06E01', 'S06E04', 'S06E06', 'S06E09', 'S06E12'], reason: 'The disk was full' },
+      { kind: 'movie', title: 'The Long Tide', episodes: [], reason: 'mediaman could not see the finished file' },
+    ] }));
+    return Array.from(p.all('.dlg-held')).map((a) => [a.getAttribute('href'), a.textContent]);
+  },
+
+  async refusedStart() {
+    let asked = false;
+    const failedRun = testRun(2, { running: false, code: 'news_server' });
+    failedRun.steps[2].state = 'problem';
+    const p = await page(body([], { run: testRun(2) }), (method, url) => {
+      if (/test-run\/r1$/.test(url)) return { ok: true, run: failedRun };
+      if (method === 'POST' && /test-run$/.test(url)) {
+        asked = true;
+        return { ok: false, error: 'not_ready', message: 'No download client is turned on.', status: 422 };
+      }
+      return undefined;
+    });
+    await p.tick();
+    const before = { title: p.title(), steps: p.all('.dlg-step').length };
+    await p.press('[data-act="test"]');
+    await p.submit('.dlg-try');
+    return { before, asked, steps: p.all('.dlg-step').length, help: p.$('.dlg-try .fld-sub').textContent };
+  },
+
+  async lost() {
+    const p = await page(body([], { run: testRun(2) }), (method, url) => (/test-run\/r1$/.test(url)
+      ? { ok: false, error: 'not_found', status: 404 } : undefined));
+    await p.tick();
+    return { title: p.title(), steps: p.all('.dlg-step').length, timers: p.waiting() };
+  },
+
+  async resume() {
+    const paused = body([problem('nzbget_paused')]);
+    const p = await page(paused, (method, url) => (/\/resume$/.test(url) ? paused : undefined));
+    await p.press('[data-act="resume"]');
+    const link = p.$('[data-now] a');
+    return { card: p.card().textContent, link: link && link.getAttribute('href'), resume: !!p.$('[data-act="resume"]') };
+  },
+};
+
+(async () => {
+  const out = {};
+  for (const [name, run] of Object.entries(scenarios)) out[name] = await run();
+  process.stdout.write(JSON.stringify(out));
+})().catch((e) => { process.stderr.write(String(e && e.stack)); process.exit(1); });
