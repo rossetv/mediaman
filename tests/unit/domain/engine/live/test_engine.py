@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.downloads.queue.from_engine import engine_queue
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
     UNNAMED_PACKS,
     EngineUnavailable,
@@ -612,21 +612,22 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
     assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]
 
 
-def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so_once(conn):
+def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn):
     show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=NOW.isoformat())
-    for season in (1, 2):
+    ends = ["none_taken", search_state.UNNAMED_PACKS, "none_found"]
+    for season, outcome in enumerate(ends, 1):
         store.add_season(conn, show, season)
         store.add_episode(conn, show, season, 1, air_date_utc=_at(500))
-    for n in range(3):
-        state.add_blocklist(
-            conn, "tv", show, f"Harbour.Lights.S02.1080p.WEB-DL-GRP{n}", _at(n), guid=f"g{n}",
-            reason=failures.UNNAMED,
-        )  # fmt: skip
+        job = search_state.enqueue(conn, Unit("tv", show, season), "backlog", _at(2))
+        conn.execute("UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (_at(2), job))
+        conn.commit()
+        state.finish_search_job(conn, job, outcome, _at(1))
     engine = _on(conn, _Client(), _Watcher(None))
 
     assert [(q.episodes[0].season, q.attention) for q in engine.queue()] == [
         (1, ""),
         (2, UNNAMED_PACKS),
+        (3, ""),
     ]
     told = [p for p in engine.health().problems if "names" in p]
     assert len(told) == 1 and "Harbour Lights, season 2" in told[0]

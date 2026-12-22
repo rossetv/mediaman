@@ -366,15 +366,18 @@ class SearchRunner:
         if not verdicts:
             return "none_found"
         if not ranked:
-            return _none_taken(verdicts)
+            return _none_taken(conn, ctx, verdicts)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
             shadow.record(conn, picks, ranked, ctx, origin="search", now=now)
             return "shadow"
-        return self._grab(
+        ended = self._grab(
             ranked, ctx, job["reason"], job["requested_by"], asked=asked, chosen=chosen
         )
+        if ended == "grab_failed" and _only_unnamed_packs(conn, ctx, verdicts):
+            return search_state.UNNAMED_PACKS
+        return ended
 
     def _grab(
         self,
@@ -596,7 +599,7 @@ class SearchRunner:
             now=now,
         )
         if not ranked:
-            return _none_taken(verdicts)
+            return _none_taken(conn, ctx, verdicts)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
@@ -1075,13 +1078,44 @@ def _hit_key(hit: SearchHit) -> tuple[int, str]:
     return hit.indexer_id, hit.item.guid
 
 
-def _none_taken(verdicts: Iterable[Verdict]) -> str:
+def _none_taken(conn: sqlite3.Connection, ctx: TitleContext, verdicts: list[Verdict]) -> str:
     """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
-    one out."""
+    one out, ``UNNAMED_PACKS`` when there was nothing else."""
     full = any(
         v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections) for v in verdicts
     )
-    return search_state.NO_SPACE if full else "none_taken"
+    if full:
+        return search_state.NO_SPACE
+    only = _only_unnamed_packs(conn, ctx, verdicts)
+    return search_state.UNNAMED_PACKS if only else "none_taken"
+
+
+def _only_unnamed_packs(
+    conn: sqlite3.Connection, ctx: TitleContext, verdicts: list[Verdict]
+) -> bool:
+    """Whether all that *verdicts* have of what the show misses are packs left out as their
+    videos' names say no episode. One downloaded, and held for them, is told of by itself."""
+    if ctx.unit.kind == "movie":
+        return False
+    missing = ctx.wanted - ctx.evicted - ctx.active - ctx.standings.keys()
+    found = {
+        v.candidate.guid
+        for v in verdicts
+        if not missing.isdisjoint(v.candidate.episode_ids)
+        and not any(r.reason in _NOT_THIS_TITLE for r in v.rejections)
+    }
+    held = {
+        row["guid"]: row["held"]
+        for row in conn.execute(
+            "SELECT b.guid, b.reason, EXISTS (SELECT 1 FROM engine_grabs g"
+            "  WHERE g.guid = b.guid AND g.state = 'held') AS held"
+            " FROM engine_blocklist b WHERE b.kind = 'tv' AND b.title_id = ?"
+            " AND b.guid IS NOT NULL AND b.reason IS NOT NULL",
+            (ctx.unit.title_id,),
+        )
+        if failures.cannot_tell(row["reason"])
+    }
+    return found <= held.keys() and any(not held[guid] for guid in found)
 
 
 def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:

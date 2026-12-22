@@ -71,6 +71,7 @@ def forget_built() -> None:
 _NO_COPY = {
     "none_found": "No other copy found yet",
     "none_taken": "No other copy found yet",
+    "unnamed_packs": "No other copy found yet",
     "no_space": "A copy was found, but there’s no room on the disk for it",
     "grab_failed": "Another copy couldn’t be fetched yet",
     "unavailable": "No indexer could be searched: not answering, or at its daily limit",
@@ -86,7 +87,9 @@ _SAID_FOR = timedelta(hours=24)
 
 
 #: How a search ends that found nothing to take the place of the file there.
-_NOTHING_BETTER = frozenset({"none_found", "none_taken", "nothing_wanted", "not_wanted"})
+_NOTHING_BETTER = frozenset(
+    {"none_found", "none_taken", "unnamed_packs", "nothing_wanted", "not_wanted"}
+)
 
 
 #: What a viewer reads while NZBGet's news server holds the copy up.

@@ -22,7 +22,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api, failures
+from mediaman.domain.engine import api
 from mediaman.domain.engine.api import (
     EVENTS_KEPT,
     NO_ROOM,
@@ -49,7 +49,6 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.reasons import plain_reason
-from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import GRAB_STATES, own_transaction
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -72,7 +71,7 @@ FOLDERS_KEPT_S = 300.0
 NO_FOLDERS_KEPT_S = 60.0
 #: The outcomes of a search that looked and took nothing. One that could not look is made
 #: again at the next press, as is one whose download is gone: cancelled, say.
-_LOOKED = ("none_found", "grab_failed")
+_LOOKED = ("none_found", "grab_failed", search_state.UNNAMED_PACKS)
 
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
@@ -290,7 +289,7 @@ class LiveEngine:
             problems.extend(
                 f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
                 f"{i.attention[1:]}. mediaman goes on looking for others."
-                for i in (self._searching(conn) if _seasons_of_unnamed_packs(conn) else ())
+                for i in (self._searching(conn) if _found_unnamed_packs(conn) else ())
                 if i.attention == UNNAMED_PACKS and i.episodes
             )
         return api.Health((*problems, *self._parts.runner.problems()))
@@ -583,7 +582,6 @@ class LiveEngine:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
         progresses = _progress(conn, list(missing))
-        unnamed = _seasons_of_unnamed_packs(conn)
         items = []
         for unit, held in missing.items():
             found = titles.get((unit.kind, unit.title_id))
@@ -606,7 +604,7 @@ class LiveEngine:
                     attention=NO_ROOM
                     if progress.no_space
                     else UNNAMED_PACKS
-                    if (unit.title_id, unit.season) in unnamed
+                    if progress.unnamed_packs
                     else "",
                 )
             )
@@ -614,21 +612,13 @@ class LiveEngine:
         return items
 
 
-def _seasons_of_unnamed_packs(conn: sqlite3.Connection) -> set[tuple[int, int | None]]:
-    """The seasons, by their show's id, a pack of which was not sent as its videos' names say no
-    episode. One that was downloaded, and is held for them, is told of by itself."""
-    rows = conn.execute(
-        "SELECT b.title_id, b.release_title FROM engine_blocklist b WHERE b.kind = 'tv'"
-        " AND b.reason = ? AND NOT EXISTS (SELECT 1 FROM engine_grabs g"
-        " WHERE g.guid = b.guid AND g.state = 'held')",
-        (failures.UNNAMED,),
-    ).fetchall()
-    return {
-        (row["title_id"], season)
-        for row in rows
-        if (series := parse_release(row["release_title"], "tv").series) is not None
-        for season in series.seasons
-    }
+def _found_unnamed_packs(conn: sqlite3.Connection) -> bool:
+    """Whether any search ended so, before each season is looked at for it."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_search_jobs WHERE outcome = ? LIMIT 1",
+        (search_state.UNNAMED_PACKS,),
+    ).fetchone()
+    return row is not None
 
 
 def _search_stands(conn: sqlite3.Connection, unit: Unit, now: datetime) -> bool:
@@ -637,7 +627,7 @@ def _search_stands(conn: sqlite3.Connection, unit: Unit, now: datetime) -> bool:
         "SELECT 1 FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
         " AND reason = 'press' AND (finished_at IS NULL"
-        " OR (finished_at > ? AND outcome IN (?, ?)))",
+        " OR (finished_at > ? AND outcome IN (?, ?, ?)))",
         (
             unit.kind,
             unit.title_id,
@@ -753,11 +743,13 @@ def _progress_of(
                 started.append(ran)
             if job["finished_at"] is not None:
                 ended.append((job["finished_at"], job["outcome"]))
+        last = max(ended, default=("", ""))[1]
         found[unit] = search_state.SearchProgress(
             searching_since=min(asked, default=None),
             searches=len(started),
             last_searched_at=max(started, default=None),
-            no_space=max(ended, default=("", ""))[1] == search_state.NO_SPACE,
+            no_space=last == search_state.NO_SPACE,
+            unnamed_packs=last == search_state.UNNAMED_PACKS,
         )
     return found
 

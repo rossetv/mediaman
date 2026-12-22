@@ -37,6 +37,8 @@ MAX_INTERRUPTIONS = 3
 
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
+#: How a search ends that found, of what is missing, only packs left out for their videos' names.
+UNNAMED_PACKS = "unnamed_packs"
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,8 @@ class SearchProgress:
     last_searched_at: datetime | None = None
     #: The latest to finish found a release that only lacked room on the disk.
     no_space: bool = False
+    #: The latest to finish found only packs left out for their videos' names.
+    unnamed_packs: bool = False
 
 
 def _season_param(unit: Unit) -> int | None:

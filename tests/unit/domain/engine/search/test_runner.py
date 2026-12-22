@@ -39,6 +39,9 @@ from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 
+from ..grab.test_nzb_names import HASHES
+from ..grab.test_nzb_names import _nzb as scrambled_nzb
+
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
 KEY = "not-a-real-key-4242"
@@ -1734,3 +1737,55 @@ def test_a_film_whose_second_ask_fails_is_not_said_to_have_nothing(world):
     job = search_state.enqueue(world.conn, film, "backlog", ISO)
 
     assert runner.run_job(job) == "unavailable"
+
+
+BATCH = "[GRP] Example Show (01-02) [Batch][WEB-DL 1080p]"
+CAM = "Example.Show.S01E01.HDCAM.x264-GRP"
+
+
+def _offering_scrambled(world, *offers):
+    """A search of *offers*, whose every NZB lists videos under scrambled names."""
+
+    class _Scrambled(_Indexer):
+        def fetch_nzb(self, url: str) -> bytes:
+            return scrambled_nzb(*(f"{name}.mkv" for name in HASHES))
+
+    world.conn.execute("UPDATE engine_series SET series_type = 'anime'")
+    world.conn.execute("UPDATE engine_episodes SET absolute_number = episode_number")
+    world.conn.commit()
+    slots = world.slots(_Scrambled(*offers))
+    pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
+    grabber = Grabber(
+        _Client(), {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW
+    )
+    runner = world.runner(slots, grabber, **FAST)
+
+    def search() -> str:
+        world.queue()
+        return runner.run_next()
+
+    return search
+
+
+@pytest.mark.parametrize(
+    ("offers", "ends"),
+    [
+        ([PACK], search_state.UNNAMED_PACKS),
+        ([BATCH], search_state.UNNAMED_PACKS),  # names no season
+        ([PACK, CAM], "none_taken"),
+        ([PACK, "Another.Show.S01E01.1080p.WEB-DL.x264-GRP"], search_state.UNNAMED_PACKS),
+    ],
+    ids=["pack", "batch", "another release too", "another show's too"],
+)
+def test_a_search_says_when_all_it_found_are_packs_whose_videos_say_no_episode(world, offers, ends):
+    search = _offering_scrambled(world, *offers)
+    # The second search finds them on the blocklist.
+    assert (search(), search()) == ("grab_failed" if ends == "none_taken" else ends, ends)
+
+
+def test_a_search_leaves_a_pack_held_for_its_videos_names_to_be_told_of_by_itself(world):
+    search = _offering_scrambled(world, PACK)
+    assert search() == search_state.UNNAMED_PACKS
+    world.conn.execute("UPDATE engine_grabs SET state = 'held'")
+    world.conn.commit()
+    assert search() == "none_taken"
