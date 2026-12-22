@@ -32,7 +32,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
@@ -50,6 +50,7 @@ from mediaman.domain.eviction.disks import (
     frees_now,
     has_titles,
     library_disks,
+    remember_disks,
 )
 from mediaman.domain.eviction.incoming import (
     CannotTell,
@@ -577,10 +578,10 @@ class _Pass:
         for candidate in candidates:
             # Lined up only to be asked about, and by itself, as it would go.
             action_id = schedule_eviction(conn, candidate.media_item_id, "", now_iso())
-            would = executor.would_remove(action_id)
+            row = executor.may_remove(action_id)
             conn.rollback()
-            if would is not None and executor.disk_lets_go(*would):
-                found[candidate.media_item_id] = would[1]
+            if row is not None and (goes := executor.would_remove(row)):
+                found[candidate.media_item_id] = goes
         return found
 
     def all_held(self, disk: LibraryDisk) -> bool:
@@ -1170,7 +1171,9 @@ def _note_cannot_tell(conn: sqlite3.Connection, cannot: Sequence[CannotTell]) ->
         _clear_notice(conn, CANNOT_TELL_KEY)
         return
     detail = "; ".join(f"{c.title}: {c.reason}" for c in cannot)
-    _set_notice(conn, CANNOT_TELL_KEY, "cannot_tell", detail, for_title=cannot[0].title)
+    # Each by itself too, for Activity to ask an admin about those they can put right.
+    each = json.dumps([asdict(c) for c in cannot])
+    _set_notice(conn, CANNOT_TELL_KEY, "cannot_tell", detail, for_title=cannot[0].title, held=each)
 
 
 def _prune(conn: sqlite3.Connection, now: datetime) -> None:
@@ -1230,6 +1233,7 @@ def _one_pass(
         _clear_notices_but_stopped(conn)
         return
     disks = library_disks(conn)
+    remember_disks(conn, disks)
     try:
         engine = current.engine()
         wishes = engine.wishes()

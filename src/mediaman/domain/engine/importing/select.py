@@ -16,6 +16,7 @@ MediaFiles/DiskScanService.cs, Copyright (c) Team Sonarr, GPL-3.0.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sqlite3
@@ -494,6 +495,9 @@ class Videos:
     ) -> None:
         self.files, self._grab, self._elsewhere = files, grab, elsewhere
         self._kind: Kind = "movie" if grab.kind == "movie" else "tv"
+        release = parse_release(grab.release_title, self._kind, grab.series_type).series
+        #: The release is a season's, whatever number of its episodes the grab is for.
+        self.is_pack = release is not None and (release.is_full_season or release.is_multi_season)
         self._read = read
         self._read_already: dict[Path, float | NotAVideo | None] = {}
         self.whole = cache(self._whole)
@@ -526,7 +530,8 @@ class Videos:
     def other_show(self, file: VideoFile) -> Left | None:
         """*file* as left out, when it is another show's of the same name or may well be: by its
         own name or, where that says nothing, by the release's, and by how long it runs. A length
-        alone says nothing while another video in the download runs as this show's does."""
+        alone says nothing while another video, of an episode of the grab, runs as this show's
+        does."""
         ours = self._grab.show
         if ours is None:
             return None
@@ -542,8 +547,9 @@ class Videos:
                 f"but {runs}, as this does" if by_length is Says.OURS else "and nothing else tells"
             )
             return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
+        beside = [f for f in self.files if f != file and self.episodes(f)]
         for other in said.among:
-            if any(self._runs_as(f, ours, other) is Says.OURS for f in self.files if f != file):
+            if any(self._runs_as(f, ours, other) is Says.OURS for f in beside):
                 continue
             if self._runs_as(file, ours, other) is Says.OTHER:
                 return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
@@ -563,19 +569,22 @@ class Videos:
 
     def _places(self, file: VideoFile) -> tuple[list[Place], set[Place]]:
         """Where the episodes *file* is taken to hold are in the show, and where a namesake has
-        those the names give."""
+        those the names give. One that is none of the grab's is where its own name says; where that
+        says nothing it may be any episode, and its length tells nothing."""
+        own, release = (
+            {(s, n) for s in parsed.seasons for n in parsed.episodes}
+            for parsed in (self._series(file.path.name), self._series(self._grab.release_title))
+        )
         ids = self.episodes(file)
-        mine = [(e.season, e.number) for e in self._grab.episodes if not ids or e.id in ids]
-        for parsed in (self._series(file.path.name), self._series(self._grab.release_title)):
-            if theirs := {(s, n) for s in parsed.seasons for n in parsed.episodes}:
-                return mine, theirs
-        return mine, set(mine)
+        mine = [(e.season, e.number) for e in self._grab.episodes if e.id in ids] or list(own)
+        return mine, own or release or set(mine)
 
     def _whose_of(self, file: VideoFile) -> Whose:
         ours, others = self._grab.show, self._grab.namesakes
         if ours is None:
             return Whose()
-        places = self._places(file)[0]
+        ids = self.episodes(file)
+        places = [(e.season, e.number) for e in self._grab.episodes if not ids or e.id in ids]
         release = self._series(self._grab.release_title)
         said = Whose(Says.NOTHING, among=others)
         if not release.unparsed:
@@ -600,11 +609,22 @@ class Videos:
 
     def episodes(self, file: VideoFile) -> tuple[int, ...]:
         """The episodes the file is taken to hold: those its name gives, or the one episode of
-        the grab where it names none. Empty for a film's, and when that cannot be told."""
+        the grab where it names none, unless it is one of several such of a season's pack. Empty
+        for a film's, and when that cannot be told."""
         claim = self.claim(file)
-        if claim is None and len(self._grab.episodes) == 1:
+        if claim is None and len(self._grab.episodes) == 1 and not self._one_of_many():
             return (self._grab.episodes[0].id,)
         return claim if isinstance(claim, tuple) else ()
+
+    @functools.cached_property
+    def _unnamed(self) -> int:
+        """How many videos name no episode, but for those far smaller than the largest."""
+        found = {copy_name(f): f.size for f in self.files if self.claim(f) is None}
+        largest = max(found.values(), default=0)
+        return sum(size * 3 >= largest for size in found.values())
+
+    def _one_of_many(self) -> bool:
+        return self.is_pack and self._unnamed > 1
 
     def _minutes(self, file: VideoFile) -> int | None:
         """How long the film, or all the episodes the file is taken to hold, run together."""
@@ -916,7 +936,9 @@ def _grouped(
         if ids := videos.episodes(file):
             groups[ids].append(file)
         else:
-            flagged.append(Left(file, claim if isinstance(claim, Reason) else Reason.UNPARSED))
+            unread = videos.unread(file) if claim is None else None
+            why = unread if unread is Reason.NOT_A_VIDEO else Reason.UNPARSED
+            flagged.append(Left(file, claim if isinstance(claim, Reason) else why))
     if len(grab.episodes) == 1 and groups:
         # The largest names other episodes and none names this one: the job is for another.
         [fits] = groups.values()

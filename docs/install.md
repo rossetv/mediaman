@@ -239,18 +239,17 @@ In NZBGet:
 - **KeepHistory** above 0, and unpacking on.
 - **Categories.** `mm-movies`, `mm-tv` and, for anime, `mm-anime`, or your own names given on the download client, each with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/mm-movies`.
 
-NZBGet and mediaman see the library folders under the same paths, and user 1000 can write in them and in what NZBGet puts there. Downloads are then renamed into place, not copied. If NZBGet must see them elsewhere, add a path mapping under Settings, Media management.
+NZBGet and mediaman see the library folders under the same paths, and user 1000 can write in them and in what NZBGet puts there. Downloads are then renamed into place, not copied. If NZBGet must see them elsewhere, give both paths under Settings → Quality & Files → Finished downloads.
 
 Then, in Settings:
 
 1. **Download clients**: add NZBGet with its categories and press Test, unless you already did on the setup step Downloads. The storage panel's Activity tab reads it too.
 2. **Indexers**: add each Newznab indexer's URL and API key. Priority 1 is searched first. Type an expiry date and mediaman emails the admins 30, 14 and 7 days before it, once [email is set up](#email).
-3. **Media management**: add a root folder for movies, TV and anime.
-4. **Quality profiles**: a profile sets the worst and best quality worth having and where upgrades stop, and optionally language, size and refused words. Give each Plex library a profile and a root folder; nothing downloads without both.
+3. **Quality & Files**: open each Plex library and set the folder its new titles go in, the lowest and highest quality worth having, and where upgrades stop. Language, file sizes and refused words are optional. Nothing downloads for a library until it is set up.
 
 ## Moving from Sonarr or Radarr
 
-mediaman replaces them, and Prowlarr. It copies your titles, what you still want, root folders, quality profiles and blocked releases, moving no file and only reading the apps. Add indexers and NZBGet yourself, and check the profiles: custom formats do not carry over. Before mediaman starts downloading, stop the apps searching and let NZBGet's queue empty.
+mediaman replaces them, and Prowlarr. It copies your titles, what you still want, root folders, quality profiles and blocked releases, moving no file and only reading the apps. Add indexers and NZBGet yourself, and check the quality rules under Quality & Files: custom formats do not carry over. Before mediaman starts downloading, stop the apps searching and let NZBGet's queue empty.
 
 At first start, choose Import from Sonarr or Radarr on the setup step Bring your library. An install already set up that still has their addresses saved gets Bring the library in under Settings → Overview. Or from the command line, in a shell that has their keys:
 
@@ -537,7 +536,7 @@ With `HTTPS_PROXY` set, list Plex and NZBGet in `NO_PROXY`. SMTP connects direct
 | Signing in brings the sign-in page back | The cookie needs https: see [Sign in](#sign-in) |
 | Every request is refused | `MEDIAMAN_ALLOWED_HOSTS` does not hold the name you use |
 | `/readyz` answers 503 | The key is not this database's, or the scheduler has not started |
-| Nothing downloads | No TMDB token, indexer or NZBGet (press their Test buttons), or a library without a profile and root folder |
+| Nothing downloads | No TMDB token, indexer or NZBGet (press their Test buttons), or a library not set up under Quality & Files |
 | Nothing is evicted | `MEDIAMAN_DELETE_ROOTS` unset; no library folder under Libraries & Paths; a folder refused (the log says which); Automatic eviction Off; or no title can be downloaded again |
 | The video stalls behind a proxy | It buffers: see [Https](#https-and-a-reverse-proxy) |
 | One person's wrong passwords stop every device signing in, and the log says every client comes from one address | All devices arrive as that address. If it is your proxy, put it in `MEDIAMAN_TRUSTED_PROXIES`; with no proxy and a container on a bridge network, run it with `network_mode: host` |

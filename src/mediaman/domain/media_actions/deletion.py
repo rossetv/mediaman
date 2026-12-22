@@ -14,13 +14,15 @@ Each item goes through the same two-phase, three-transaction layout, deliberatel
 
 1. Snapshot transaction: read the media row and capture identifiers, then release the lock.
 2. The disk and the engine are read with no DB transaction held, since either may be slow and
-   would block every other SQLite writer. Any failed check refuses with nothing written. A
-   delete-intent row is persisted before the removal so a crash between it and the cleanup can
-   be reconciled.
+   would block every other SQLite writer. The files of every item that will go are worked out
+   there, once (``plan_removal``), and any failed check refuses with nothing written. A
+   delete-intent row names an item's files before its removal, so one cut short is finished
+   by the next start (``finish_delete``).
 3. Cleanup transaction: audit row and deleted-media identity, prune scheduled_actions, drop
    the media_items row, mark the intent complete.
 
-Items are deleted in turn; a failure stops the rest and names the ids already deleted.
+Items are deleted in turn; a failure stops the rest and names the ids already deleted. What
+went of an item that failed half way is taken off its row and off the engine's record.
 """
 
 from __future__ import annotations
@@ -28,9 +30,12 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from collections.abc import Callable
-from dataclasses import dataclass
+import re
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, replace
+from datetime import timedelta
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -39,42 +44,54 @@ if TYPE_CHECKING:
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, MediaFile
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.removed import note_removal
-from mediaman.domain.library.scanner.deletions import (
-    EngineItem,
-    read_engine_removal,
-    why_not_deletable,
+from mediaman.domain.library.scanner.removal import (
+    RemovalItem,
+    RemovalPlan,
+    RemovalRefused,
+    came_meanwhile,
+    came_text,
+    forget_gone,
+    plan_removal,
 )
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
-from mediaman.domain.library.scanner.repository.scheduled_actions import (
-    fetch_tracked_paths_in_folders,
-)
+from mediaman.domain.library.scanner.repository.scheduled_actions import is_latest_audit
+from mediaman.platform.db import write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import (
     DeletionRefused,
     delete_tracked_files,
     remove_empty_folders,
+    same_file,
+    saw_it_go,
     still_on_disk,
     unavailable_folder,
 )
 from mediaman.shared.arr_move import MOVE_IN_FIRST, library_still_in_arr
+from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import plex_is_configured
+from mediaman.shared.time import now_utc
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.repository.delete_intents import (
+    IntentFile,
     _confirm_delete_intent,
     _fail_delete_intent,
     _record_delete_intent,
+    deleting,
+    intent_files,
+    open_intent_files,
 )
 from mediaman.web.repository.library_api import (
     DeletionRunning,
     Kept,
     MediaDeleteSnapshot,
     NotFound,
+    deleted_before,
     finalise_delete_in_tx,
-    other_item_uses_paths,
     recheck_deletable,
+    record_files_left,
     snapshot_media_for_delete,
 )
 
@@ -101,7 +118,9 @@ MAX_SEASONS = 200
 
 
 class DeleteRefused(Exception):
-    """A delete was refused or did not finish; *deleted* lists the ids already deleted."""
+    """A delete was refused or did not finish; *deleted* lists the ids already deleted. *title*
+    is the one it is about, where it is about one: *message* leaves it to be named by whoever
+    tells it."""
 
     def __init__(
         self,
@@ -117,11 +136,33 @@ class DeleteRefused(Exception):
         self.error = error
         self.extra = extra or {}
         self.deleted: list[str] = []
+        self.title = ""
+
+
+def _about(
+    refused: DeleteRefused, found: list[tuple[str, MediaDeleteSnapshot]], media_id: str
+) -> DeleteRefused:
+    """*refused* with the title of *media_id*, and with its season said where several go."""
+    snapshot = dict(found)[media_id]
+    refused.title = snapshot.title
+    number = snapshot.season_number
+    if len(found) > 1 and number is not None:
+        season = f"Season {number}" if number else "Specials"
+        refused.message = f"{season}: {refused.message}"
+    return refused
 
 
 def _kept() -> DeleteRefused:
     return DeleteRefused(
         "This item is kept, so it cannot be deleted. Remove its keep first.", error="kept"
+    )
+
+
+def _not_there(conn: sqlite3.Connection, media_id: str) -> DeleteRefused:
+    if deleted_before(conn, media_id):
+        return DeleteRefused("It is already deleted.", error="already_deleted")
+    return DeleteRefused(
+        "This item is no longer in the library. Refresh the page.", error="not_in_library"
     )
 
 
@@ -131,9 +172,7 @@ def _recheck(conn: sqlite3.Connection, media_id: str) -> None:
     except Kept as exc:
         raise _kept() from exc
     except NotFound as exc:
-        raise DeleteRefused(
-            "This item is no longer in the library. Refresh the page.", error="not_in_library"
-        ) from exc
+        raise _not_there(conn, media_id) from exc
     except DeletionRunning as exc:
         raise DeleteRefused(_DELETION_RUNNING_MESSAGE) from exc
 
@@ -152,191 +191,402 @@ def _tracked_paths(snapshot: MediaDeleteSnapshot) -> list[str]:
     ]
 
 
-def _on_disk(paths: list[str]) -> list[str]:
-    return [path for path in paths if os.path.lexists(path)]
-
-
-def _still_on_disk(paths: list[str]) -> list[str]:
-    return still_on_disk(paths, wait_seconds=_LOCAL_GONE_WAIT_SECONDS)
-
-
 def _unconfirmed(message: str) -> DeleteRefused:
     return DeleteRefused(message, error="delete_unconfirmed")
 
 
 _LOCAL_GONE_WAIT_SECONDS = 5.0
 
-_ENGINE_FILES_LEFT_MESSAGE = (
-    "A file of this {what} is still on disk, so mediaman did not book it as deleted. "
-    "Press Delete again, or the next library scan will update it."
-)
+
+def _what(snapshot: MediaDeleteSnapshot) -> str:
+    return "movie" if snapshot.media_type == "movie" else "season"
 
 
-def _run_delete(
-    engine: Engine,
-    snapshot: MediaDeleteSnapshot,
-    *,
+def _work_out(
     conn: sqlite3.Connection,
-    media_id: str,
-    username: str,
-    sent: list[str],
-) -> tuple[int, str | DeleteRefused]:
-    """Remove the movie's or season's files from the delete folders: the files Plex lists, and
-    those the engine holds of it that Plex does not. Then have the engine forget it.
+    engine: Engine,
+    found: list[tuple[str, MediaDeleteSnapshot]],
+    roots: list[str],
+    recorded: Collection[str] = (),
+) -> RemovalPlan:
+    """Every file that goes with *found*, worked out before the first goes.
 
-    Every path is checked before anything is removed, so a refusal changes nothing. A file
-    that fails to go keeps the title in the engine, so the next press removes it and forgets
-    the title then. A file that also holds an episode of another season stays, and the season
-    is deleted without it. A file another item tracks stays. A title the engine does not hold,
-    or holds in another folder, has only Plex's files removed. *media_id* joins *sent* once its
-    delete intent is written.
-
-    Returns (intent_id, success message) or (intent_id, error response).
+    The files Plex lists, and those the engine holds of the title that Plex does not. A title
+    the engine does not hold, or holds in another folder, has only Plex's files removed.
+    *recorded* are the files a delete that was cut short was to remove.
 
     Raises:
-        DeleteRefused: when a check failed before anything was changed.
+        DeleteRefused: when a check failed; nothing was changed.
     """
-    title = snapshot.title
-    movie = snapshot.media_type == "movie"
-    what = "movie" if movie else "season"
-    season = None if movie else snapshot.season_number
-    if not movie and season is None:
-        raise DeleteRefused("mediaman does not know this season’s number; nothing was deleted")
-    roots = read_delete_allowed_roots_setting(conn)
     if not roots:
         raise DeleteRefused(
             "No delete folders are set in Settings, so mediaman cannot remove files; "
             "nothing was deleted"
         )
-    tracked = _tracked_paths(snapshot)
-    if not tracked:
-        raise DeleteRefused(
-            f"mediaman does not know this {what}’s files yet; the next library scan records "
-            "them. Nothing was deleted"
+    items = []
+    for each, snapshot in found:
+        movie = snapshot.media_type == "movie"
+        if not movie and snapshot.season_number is None:
+            why = "mediaman does not know this season’s number; nothing was deleted"
+            raise _about(DeleteRefused(why), found, each)
+        tracked = _tracked_paths(snapshot)
+        if not tracked:
+            why = (
+                f"mediaman does not know this {_what(snapshot)}’s files yet; the next library "
+                "scan records them. Nothing was deleted"
+            )
+            raise _about(DeleteRefused(why), found, each)
+        season = None if movie else snapshot.season_number
+        items.append(
+            RemovalItem(
+                each, movie, snapshot.tmdb_id, snapshot.tvdb_id, season, tracked, tuple(recorded)
+            )
         )
-    if other_item_uses_paths(conn, media_id, tracked):
-        raise DeleteRefused(f"Another library item uses files of this {what}; nothing was deleted")
-    item = EngineItem(movie, snapshot.tmdb_id, snapshot.tvdb_id, season, tracked)
+    removed = {path for each, _ in found for path in open_intent_files(conn, each)}
     try:
-        found = read_engine_removal(engine, [item])
+        plan = plan_removal(conn, engine, items, roots, removed=removed)
     except EngineUnavailable as exc:
         raise DeleteRefused(str(exc), status=503, error="engine_starting") from exc
     except EngineError as exc:
         raise DeleteRefused(
-            f"The download engine could not be asked about this {what}; nothing was deleted",
+            "The download engine could not be asked about it; nothing was deleted",
             status=502,
             error="upstream_check_failed",
         ) from exc
-    norm = os.path.normpath
-    plex = {norm(path) for path in tracked}
-    if plex <= found.shared:
-        raise DeleteRefused(
-            "Every file of this season also holds episodes of another season, which stays; "
-            "nothing was deleted"
-        )
-    extra = {
-        norm(f.path): f
-        for target in found.targets
-        for f in target.files
-        if norm(f.path) not in plex
-    }
-    beside = fetch_tracked_paths_in_folders(
-        conn, {os.path.dirname(path) for path in [*tracked, *extra]}, [media_id]
-    )
-    protected = found.kept | beside
-    staying = {norm(path) for path in protected}
-    for path in sorted((plex | set(extra)) - staying):
-        if (refusal := why_not_deletable(path, roots)) is not None:
-            raise DeleteRefused(f"{refusal}; nothing was deleted")
-    for path in tracked:
-        if (folder := unavailable_folder(path, roots)) is not None:
-            raise DeleteRefused(
-                f"{folder} is empty or not mounted, so mediaman cannot tell what is on disk; "
-                "nothing was deleted"
+    except RemovalRefused as exc:
+        why = str(exc)
+        why = f"{why[0].upper()}{why[1:]}; nothing was deleted"
+        raise _about(DeleteRefused(why), found, exc.media_id) from exc
+    for item, (each, snapshot) in zip(items, found, strict=True):
+        what = _what(snapshot)
+        if not plan.used_elsewhere.isdisjoint(str(Path(path)) for path in item.paths):
+            why = f"Another library item uses files of this {what}; nothing was deleted"
+            raise _about(DeleteRefused(why), found, each)
+        if plan.missing[each] and not plan.of(each):
+            why = (
+                f"This {what}’s files are not where the last library scan found them, so they "
+                "may have been moved or renamed. Nothing was deleted; press Delete again once a "
+                "scan has found them"
             )
-    _recheck(conn, media_id)
-    on_disk_before = _on_disk([path for path in tracked if norm(path) not in found.shared])
+            raise _about(DeleteRefused(why), found, each)
+    return plan
+
+
+def _begin(
+    conn: sqlite3.Connection, plan: RemovalPlan, media_id: str, snapshot: MediaDeleteSnapshot
+) -> tuple[int, dict[str, IntentFile]]:
+    """Record the files about to go, unless something now forbids the delete; the intent's id
+    and those files, with what an earlier try that was cut short removed."""
+    files = open_intent_files(conn, media_id)
+    files |= {f.path: IntentFile(f.size_bytes, f.stamp) for f in plan.of(media_id)}
+    movie = snapshot.media_type == "movie"
     target = f"{'movie' if movie else 'tv'}:{snapshot.tmdb_id or ''}:"
-    target += "" if season is None else str(season)
-    intent_id = _record_delete_intent(conn, media_id, "engine", target)
-    sent.append(media_id)
-    failed_detail = f"The {what} '{title}' was not deleted for {username}"
-    entries = [
-        *(snapshot.tracked_files or []),
-        *({"path": f.path, "size": f.size_bytes} for f in extra.values()),
-    ]
+    target += "" if movie else str(snapshot.season_number)
+    # One transaction, so a deletion pass cannot claim the item in between.
+    with write_transaction(conn):
+        _recheck(conn, media_id)
+        return _record_delete_intent(conn, media_id, "engine", target, files), files
+
+
+def _run_delete(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    plan: RemovalPlan,
+    media_id: str,
+    snapshot: MediaDeleteSnapshot,
+    *,
+    intent_id: int,
+    files: Mapping[str, IntentFile],
+    before: Collection[str],
+    roots: list[str],
+    username: str | None,
+) -> _Done:
+    """Remove the *files* of one item, its intent's, and have the engine forget what went,
+    with those an earlier try removed *before*.
+
+    A file that came or changed since the plan stays. A file that also holds an episode of
+    another season stays, and the season is deleted without it. What it returns is still to be
+    booked.
+
+    Raises:
+        DeleteRefused: when any of it is left. The item's row and the engine then hold what is
+            left, and the intent is closed; it stays open while the disk cannot say what went,
+            or the engine did not forget the title.
+    """
+    what = _what(snapshot)
+    removed: list[str] = []
+    failed: dict[str, str] = {}
+    broke: Exception | None = None
     try:
         result = delete_tracked_files(
-            entries,
+            [{"path": path} for path in files],
             allowed_roots=roots,
-            protected_paths=protected,
+            protected_paths=plan.protected,
+            sweep_sidecars_of=before,
             note=partial(note_removal, conn),
+            stamps={path: file.stamp for path, file in files.items()},
         )
-    except (DeletionRefused, OSError) as exc:
-        _fail_delete_intent(conn, intent_id, media_id, failed_detail, str(exc), actor=username)
+        removed, failed = result.removed, dict(result.failed)
+    # rationale: whatever stopped it, what went must be told and recorded.
+    except Exception as exc:
+        broke = exc
         logger.warning("media.delete_engine_refused id=%s — %s", media_id, exc)
-        return intent_id, _unconfirmed(f"Not deleted: {exc}. Press Delete again.")
-    _remove_bare_folders(result.removed, roots)
-    failed = {norm(path) for path, _ in result.failed}
-    tried = {norm(str(entry["path"])) for entry in entries}
-    # A file another item tracks stays, and the delete is not booked: so the title stays too.
-    kept_back = plex & {norm(path) for path in result.skipped_protected} - found.shared
-    late: list[MediaFile] = []
+    gone = {
+        path
+        for path, file in files.items()
+        if path in before
+        or path in removed
+        or (path not in failed and saw_it_go(path, file.stamp, files))
+    }
+    gone -= set(
+        still_on_disk(
+            {path: files[path].stamp for path in gone}, wait_seconds=_LOCAL_GONE_WAIT_SECONDS
+        )
+    )
+    left = files.keys() - gone
+    freed = sum(files[path].size_bytes for path in gone)
+    done = not left and not plan.missing[media_id]
+    if done:
+        _confirm_delete_intent(conn, intent_id)
+        # Only once it is noted: with its folder gone too, nothing tells a file was removed.
+        _remove_bare_folders(sorted(gone), roots)
     # The engine writes on this thread's connection, so nothing may be left open here.
     conn.commit()
-    for each in found.targets if not kept_back else ():
-        if {norm(f.path) for f in each.files} & failed:
-            continue
-        try:
-            given = engine.forget_files(each.key, each.season)
-        # rationale: the files are gone, so the intent stays open without an error: the reconcile
-        # has the engine forget the title before it books the delete, and books nothing while
-        # the engine still holds it. Closing it would leave a title wanted with dead files.
-        except Exception as exc:
-            if isinstance(exc, EngineError):
-                return intent_id, DeleteRefused(
-                    f"The files were removed, but the download engine did not forget this {what}. "
-                    "Press Delete again.",
-                    status=502,
-                    error="upstream_delete_failed",
-                )
-            raise
-        late += [f for f in given if norm(f.path) not in tried | staying]
-    if late:
-        # Imported between the read and the forget: given back, so mediaman's to remove.
-        try:
-            more = delete_tracked_files(
-                [{"path": f.path, "size": f.size_bytes} for f in late],
-                allowed_roots=roots,
-                protected_paths=protected,
-                note=partial(note_removal, conn),
+    came: list[str] = []
+    try:
+        for target in plan.targets if gone or done else ():
+            if target.media_id == media_id:
+                forget_gone(engine, target, gone)
+                came += came_meanwhile(engine, plan, target, gone)
+    except EngineError as exc:
+        logger.warning("media.delete_forget_failed id=%s — %s", media_id, exc)
+        if done:
+            # The intent stays open: the reconcile has the engine forget the title before it
+            # books the delete, and closing it would leave a title wanted with dead files.
+            raise DeleteRefused(
+                f"The files were removed, but the download engine did not forget this {what}. "
+                "Press Delete again.",
+                status=502,
+                error="upstream_delete_failed",
+            ) from exc
+    if came:
+        with conn:
+            log_audit(
+                conn, media_id, "delete_incomplete", came_text(snapshot.title, came), actor=username
             )
-            _remove_bare_folders(more.removed, roots)
-        except (DeletionRefused, OSError) as exc:
-            logger.warning("media.delete_engine_late_files_left id=%s — %s", media_id, exc)
-    left = failed or kept_back or _still_on_disk(on_disk_before)
-    if left:
+    if not done:
+        logger.warning("media.delete_unfinished id=%s left=%r failed=%r", media_id, left, failed)
+        said, unknown = _what_is_left(files, gone, left, failed, plan.missing[media_id], roots)
+        if broke is not None:
+            said += f" ({broke})"
+        if gone:
+            still = {path: _size_of(path, files[path].size_bytes) for path in left - unknown}
+            record_files_left(conn, media_id, gone, still)
+        if unknown:
+            raise _unconfirmed(f"{said}. mediaman finishes it once the disk is back.")
         _fail_delete_intent(
             conn,
             intent_id,
             media_id,
-            failed_detail,
-            f"A file of this {what} is still on disk",
+            f"Not deleted: {snapshot.title} — {said}",
+            said,
             actor=username,
+            space_bytes=freed or None,
         )
-        return intent_id, _unconfirmed(_ENGINE_FILES_LEFT_MESSAGE.format(what=what))
-    logger.info("Deleted '%s' through the download engine", title)
-    if movie:
-        return intent_id, f"Deleted '{title}'; its files were removed"
+        _remove_bare_folders(removed, roots)
+        if broke is not None and not isinstance(broke, (DeletionRefused, OSError)):
+            raise broke
+        raise _unconfirmed(f"{said}. Press Delete again.")
+    logger.info("Deleted '%s' through the download engine", snapshot.title)
+    return _Done(_done_message(snapshot, plan), freed, came)
+
+
+@dataclass(frozen=True)
+class _Done:
+    message: str
+    freed: int
+    #: The files that came while it was deleted, and stay.
+    came: list[str]
+
+
+def _size_of(path: str, otherwise: int) -> int:
+    try:
+        return os.lstat(path).st_size
+    except OSError:
+        return otherwise
+
+
+def _count(files: int) -> str:
+    return "1 file" if files == 1 else f"{files} files"
+
+
+def _what_is_left(
+    files: Mapping[str, IntentFile],
+    gone: set[str],
+    left: set[str],
+    failed: Mapping[str, str],
+    missing: tuple[str, ...],
+    roots: list[str],
+) -> tuple[str, set[str]]:
+    """What went and what stayed of a delete that did not finish, in words, and the files the
+    disk cannot tell of."""
+    stays = {path for path in left if os.path.lexists(path)}
+    unknown = {path for path in left - stays if unavailable_folder(path, roots) is not None}
+    total = len(files) + len(missing)
+    went = f"{len(gone)} of {_count(total)} were deleted" if gone else "Nothing was deleted"
+    parts = [went]
+    if stays:
+        first = min(stays)
+        # An error of the disk repeats its number and the whole path.
+        why = re.sub(r"^\[Errno \d+\] |: '.*$", "", failed.get(first, ""))
+        are = "is" if len(stays) == 1 else "are"
+        parts.append(
+            f"{_count(len(stays))} {are} still on disk: {os.path.basename(first)}"
+            + (f" ({why})" if why else "")
+        )
+    if unknown:
+        parts.append(f"the disk of {_count(len(unknown))} is not there now")
+    if moved := len(left - stays - unknown) + len(missing):
+        where = "is not where" if moved == 1 else "are not where"
+        parts.append(f"{_count(moved)} {where} the last library scan looked")
+    return "; ".join(parts), unknown
+
+
+def _that_came(came: list[str]) -> str:
+    if not came:
+        return ""
+    stay = "stays" if len(came) == 1 else "stay"
+    return f". {_count(len(came))} that came meanwhile {stay}: {os.path.basename(came[0])}"
+
+
+def _done_message(snapshot: MediaDeleteSnapshot, plan: RemovalPlan) -> str:
+    title, season = snapshot.title, snapshot.season_number
+    if snapshot.media_type == "movie":
+        return f"Deleted '{title}'; its files were removed"
     done = f"Season {season} of {title} deleted"
-    if shared := len(plex & found.shared):
-        stays = (
+    tracked = {str(Path(path)) for path in _tracked_paths(snapshot)}
+    if shared := len(tracked & plan.shared):
+        also = (
             "One file stays: it also holds"
             if shared == 1
             else f"{shared} files stay: they also hold"
         )
-        return intent_id, f"{done}. {stays} episodes of another season"
-    return intent_id, f"{done}; its files were removed"
+        return f"{done}. {also} episodes of another season"
+    return f"{done}; its files were removed"
+
+
+def _title_of(conn: sqlite3.Connection, media_id: str) -> str:
+    row = conn.execute("SELECT title FROM media_items WHERE id = ?", (media_id,)).fetchone()
+    return str(row["title"]) if row else ""
+
+
+# A TV or browser that played as mediaman stopped may go on with it for this long.
+_MAY_GO_ON = timedelta(minutes=30)
+
+
+def _why_wait(
+    conn: sqlite3.Connection, secret_key: str, media_id: str, snapshot: MediaDeleteSnapshot
+) -> str | None:
+    """Why a delete that was cut short waits for whoever watches the title; None when nobody does."""
+    plays, readable = _playing_ids(conn, secret_key, [(media_id, snapshot)])
+    lately = conn.execute(
+        "SELECT 1 FROM watch_progress WHERE media_item_id = ? AND updated_at > ?",
+        (media_id, (now_utc() - _MAY_GO_ON).isoformat()),
+    ).fetchone()
+    if plays or lately:
+        return "it is being watched, or was just now; the rest goes once nobody watches it"
+    if not readable:
+        return "mediaman cannot tell whether it is playing on Plex; the rest goes once it can"
+    return None
+
+
+def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str) -> bool:
+    """Finish a delete that was cut short: only the files it recorded go, and only while each is
+    still the same file and no other title's, and nobody watches the title. True once its intent
+    is closed; one that cannot finish yet stays open, and History says why.
+    """
+    media_id, intent_id = intent["media_item_id"], intent["id"]
+    files = intent_files(intent) or {}
+    with deleting([media_id]) as mine:
+        if not mine:
+            return False
+        gone = open_intent_files(conn, media_id)
+        try:
+            found = [(media_id, snapshot_media_for_delete(conn, media_id))]
+        except DeletionRunning:
+            return False
+        except Kept:
+            record_files_left(conn, media_id, gone, {})
+            said = (
+                f"{len(gone)} of {_count(len(files))} were deleted before it was cut short, and "
+                "it is kept now"
+            )
+            detail = f"Not deleted: {_title_of(conn, media_id)} — {said}"
+            _fail_delete_intent(conn, intent_id, media_id, detail, said)
+            return True
+        engine = current.engine()
+        roots = read_delete_allowed_roots_setting(conn)
+        try:
+            plan = _work_out(conn, engine, found, roots, recorded=files)
+            # One not on the disk may have been moved: that it is another's says nothing then.
+            others = [path for path in files if path in plan.stays and os.path.lexists(path)]
+            files = {path: file for path, file in files.items() if path not in others}
+            known = tuple(
+                f for f in plan.files if f.path in files and same_file(f.stamp, files[f.path].stamp)
+            )
+            since = [f.path for f in plan.files if f.path not in files]
+            plan = replace(plan, files=known)
+            if files.keys() - gone and (why := _why_wait(conn, secret_key, *found[0])):
+                raise _unconfirmed(why)
+            freed = 0
+            if files:
+                freed = _run_delete(
+                    conn,
+                    engine,
+                    plan,
+                    media_id,
+                    found[0][1],
+                    intent_id=intent_id,
+                    files=files,
+                    before=gone,
+                    roots=roots,
+                    username=None,
+                ).freed
+        except DeleteRefused as refused:
+            still_open = conn.execute(
+                "SELECT 1 FROM delete_intents WHERE id = ? AND completed_at IS NULL", (intent_id,)
+            ).fetchone()
+            detail = f"Not deleted yet: {found[0][1].title} — {refused.message}"
+            if still_open and not is_latest_audit(conn, media_id, "delete_incomplete", detail):
+                with conn:
+                    log_audit(conn, media_id, "delete_incomplete", detail)
+            return not still_open
+        if others:
+            stay = "stays" if len(others) == 1 else "stay"
+            detail = (
+                f"Not deleted: {found[0][1].title} — {_count(len(others))} of it became another "
+                f"title’s since, and {stay} ({os.path.basename(min(others))})"
+            )
+            with conn:
+                log_audit(conn, media_id, "delete_incomplete", detail)
+        if since or not files:
+            record_files_left(conn, media_id, [*files, *others], {})
+            total = _count(len(files) + len(others))
+            said = f"{len(files)} of {total} were deleted" if files else "nothing was deleted"
+            if since:
+                said += f"; {_count(len(since))} came since: {os.path.basename(since[0])}"
+            detail = f"Not deleted: {found[0][1].title} — {said}"
+            _fail_delete_intent(conn, intent_id, media_id, detail, said, space_bytes=freed or None)
+            return True
+        _finalise_delete(
+            found[0][1],
+            conn=conn,
+            media_id=media_id,
+            intent_id=intent_id,
+            username=None,
+            freed=freed,
+        )
+        return True
 
 
 def _remove_bare_folders(removed: list[str], roots: list[str]) -> None:
@@ -358,29 +608,36 @@ def _finalise_delete(
     conn: sqlite3.Connection,
     media_id: str,
     intent_id: int,
-    username: str,
+    username: str | None,
+    freed: int,
     via: str = "web",
 ) -> None:
     """Cleanup transaction: audit, deleted-media identity, scheduled_actions prune, row drop
     and the delete intent's completion, wrapped in BEGIN IMMEDIATE so a SQLite failure rolls
-    everything back (no half-deleted row).
+    everything back (no half-deleted row). *freed* are the bytes that went.
+
+    Raises:
+        DeleteRefused: when the row is gone, as when another delete booked it; not booked again.
     """
     title = snapshot.title
     rk = snapshot.plex_rating_key or ""
-    detail = f"Deleted '{title}' by {username}"
+    detail = f"Deleted '{title}' by {username or 'mediaman, once it was cut short'}"
     if via != "web":
         detail += f" via {via}"
     if rk:
         detail += f" [rk:{rk}]"
-    finalise_delete_in_tx(
-        conn,
-        snapshot,
-        media_id=media_id,
-        intent_id=intent_id,
-        audit_detail=detail,
-        actor=username,
-    )
-    logger.info("Deleted %s (%s) by %s", media_id, title, _sanitise_log_field(username))
+    try:
+        finalise_delete_in_tx(
+            conn,
+            replace(snapshot, file_size_bytes=freed),
+            media_id=media_id,
+            intent_id=intent_id,
+            audit_detail=detail,
+            actor=username,
+        )
+    except NotFound as exc:
+        raise _not_there(conn, media_id) from exc
+    logger.info("Deleted %s (%s) by %s", media_id, title, _sanitise_log_field(username or "-"))
 
 
 @dataclass(frozen=True)
@@ -391,6 +648,8 @@ class DeletePlan:
     #: The preview's digest; None when nothing was shown first, as on the web, which then has
     #: no earlier state to compare with.
     digest: str | None
+    #: The seasons are the whole show, so that nothing more of it is wanted once they are gone.
+    whole_show: bool = False
 
 
 @dataclass(frozen=True)
@@ -442,13 +701,16 @@ def _snapshots(
 
     Raises:
         DeleteRefused: when an id is unknown (answered as forbidden, so nobody learns which
-            ids exist), kept or being deleted, or, unless *batch*, the ids are not seasons of one show.
+            ids exist), already deleted, kept or being deleted, or, unless *batch*, the ids are
+            not seasons of one show.
     """
     found: list[tuple[str, MediaDeleteSnapshot]] = []
     for each in ids:
         try:
             found.append((each, snapshot_media_for_delete(conn, each)))
         except NotFound:
+            if deleted_before(conn, each):
+                raise _not_there(conn, each) from None
             raise DeleteRefused(None, status=403, error="forbidden") from None
         except Kept:
             raise _kept() from None
@@ -637,6 +899,8 @@ def delete_preview(
             found.append((each, snapshot_media_for_delete(conn, each)))
             statuses[each] = "ok"
         except NotFound:
+            if deleted_before(conn, each):
+                raise _not_there(conn, each) from None
             raise DeleteRefused(None, status=403, error="forbidden") from None
         except Kept:
             statuses[each] = "kept"
@@ -729,6 +993,41 @@ def delete_confirm(
             limiter.release(key, at)
 
 
+def _more_to_come(engine: Engine, key: TitleKey) -> bool:
+    """Whether the engine wants, fetches or holds anything of the show."""
+    state = engine.states([key]).get(key)
+    return state is not None and (
+        state.progress is not None or any(s.wanted or s.with_file for s in state.seasons)
+    )
+
+
+def _stop_following(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    plan: RemovalPlan,
+    found: list[tuple[str, MediaDeleteSnapshot]],
+    whole_show: bool,
+) -> None:
+    """Have the engine want nothing more of a show the library has no season left of: a season
+    that comes later is not fetched then. Without *whole_show* only where several seasons went
+    and the engine wants, fetches or holds no other."""
+    ids: dict[str, list[str]] = {}
+    for each, snap in found:
+        if snap.media_type != "movie" and snap.show_rating_key:
+            ids.setdefault(snap.show_rating_key, []).append(each)
+    for show, seasons in ids.items():
+        left = conn.execute("SELECT 1 FROM media_items WHERE show_rating_key = ?", (show,))
+        if left.fetchone() is not None or (len(seasons) < 2 and not whole_show):
+            continue
+        for key in {target.key for target in plan.targets if target.media_id in seasons}:
+            try:
+                if whole_show or not _more_to_come(engine, key):
+                    engine.forget_files(key, None, ())
+            except EngineError as exc:
+                # The seasons are deleted and booked; only what comes later is still wanted.
+                logger.warning("media.delete_still_followed show=%s — %s", show, exc)
+
+
 def _batch_summary(done: list[MediaDeleteSnapshot]) -> str:
     """What a batch deleted, by name: the films, and the shows with their seasons."""
     films = [snap.title for snap in done if snap.media_type == "movie"]
@@ -792,37 +1091,63 @@ def _delete_all(
             extra["plex_unreadable"] = True
         raise DeleteRefused(message, error="playing", extra=extra)
 
-    if before is not None:
-        try:
-            before()
-        except Exception:
-            # Nothing was sent, so the request's slots are not spent.
-            for earlier in taken:
-                _DELETE_LIMITER.release(username, earlier)
-            raise
-    deleted: list[str] = []
-    outcome: str | DeleteRefused = ""
-    for each, snapshot in found:
-        try:
-            intent_id, outcome = _run_delete(
-                engine, snapshot, conn=conn, media_id=each, username=username, sent=sent
-            )
-        except DeleteRefused as refused:
-            logger.info("media.delete_refused id=%s reason=%s via=%s", each, refused.message, via)
-            refused.deleted = list(deleted)
-            raise
-        if isinstance(outcome, DeleteRefused):
-            outcome.deleted = list(deleted)
-            raise outcome
-        _confirm_delete_intent(conn, intent_id)
-        _finalise_delete(
-            snapshot, conn=conn, media_id=each, intent_id=intent_id, username=username, via=via
-        )
-        deleted.append(each)
+    with deleting(plan.ids) as mine:
+        if not mine:
+            raise DeleteRefused("It is already being deleted.", error="already_deleting")
+        roots = read_delete_allowed_roots_setting(conn)
+        removal = _work_out(conn, engine, found, roots)
+        if before is not None:
+            try:
+                before()
+            except Exception:
+                # Nothing was sent, so the request's slots are not spent.
+                for earlier in taken:
+                    _DELETE_LIMITER.release(username, earlier)
+                raise
+        deleted: list[str] = []
+        outcome = ""
+        came: list[str] = []
+        for each, snapshot in found:
+            try:
+                intent_id, files = _begin(conn, removal, each, snapshot)
+                sent.append(each)
+                done = _run_delete(
+                    conn,
+                    engine,
+                    removal,
+                    each,
+                    snapshot,
+                    intent_id=intent_id,
+                    files=files,
+                    before=files.keys() - {f.path for f in removal.of(each)},
+                    roots=roots,
+                    username=username,
+                )
+                _finalise_delete(
+                    snapshot,
+                    conn=conn,
+                    media_id=each,
+                    intent_id=intent_id,
+                    username=username,
+                    freed=done.freed,
+                    via=via,
+                )
+            except DeleteRefused as refused:
+                logger.info(
+                    "media.delete_refused id=%s reason=%s via=%s", each, refused.message, via
+                )
+                refused.deleted = list(deleted)
+                _about(refused, found, each)
+                raise
+            deleted.append(each)
+            outcome, came = done.message, came + done.came
+        _stop_following(conn, engine, removal, found, plan.whole_show)
     if len(deleted) > 1:
         outcome = (
             _batch_summary([snap for _, snap in found])
             if batch and titles > 1
             else f"{len(deleted)} seasons of {found[0][1].title} deleted"
         )
-    return DeleteResult(id=plan.ids[0], ids=deleted, message=str(outcome))
+    if came:
+        outcome = outcome.rstrip(".") + _that_came(came)
+    return DeleteResult(id=plan.ids[0], ids=deleted, message=outcome)

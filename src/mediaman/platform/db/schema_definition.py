@@ -904,7 +904,9 @@ CREATE TABLE IF NOT EXISTS download_notifications (
     -- when the "couldn't find it" mail was claimed.
     gave_up_at TEXT,
     gave_up_seasons TEXT,
-    gave_up_sent_at TEXT
+    gave_up_sent_at TEXT,
+    -- Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
+    unread_ask TEXT
 );
 
 -- What a person asked to download, for the top bar to show them their own. done_at: when the
@@ -1004,7 +1006,8 @@ CREATE TABLE IF NOT EXISTS delete_intents (
     started_at TEXT NOT NULL,
     completed_at TEXT,
     last_error TEXT,
-    confirmed_at TEXT
+    confirmed_at TEXT,
+    files TEXT
 );
 
 -- === Activity: the server's figures over time ===
@@ -1169,6 +1172,23 @@ CREATE TABLE IF NOT EXISTS mcp_confirmations (
     digest TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     used INTEGER NOT NULL DEFAULT 0
+);
+-- A release the quality rules refused, one row a title, episode and quality. season and
+-- episode are -1 for a film, episode alone for a whole season. Not named engine_: the engine's
+-- schema drops such a table from a database it has not stamped yet.
+CREATE TABLE IF NOT EXISTS turned_down (
+    kind TEXT NOT NULL,
+    title_id INTEGER NOT NULL,
+    season INTEGER NOT NULL,
+    episode INTEGER NOT NULL,
+    quality TEXT NOT NULL,
+    release_title TEXT NOT NULL,
+    size_bytes INTEGER,
+    minutes REAL,
+    dolby_vision INTEGER NOT NULL,
+    languages TEXT NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (kind, title_id, season, episode, quality)
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_connections_user ON mcp_connections(user_id);
 CREATE INDEX IF NOT EXISTS idx_mcp_connections_prev ON mcp_connections(prev_refresh_hash);

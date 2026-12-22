@@ -315,6 +315,43 @@ def parts_since(
     return int(row[0])
 
 
+def another_copy_of(
+    conn: sqlite3.Connection, kind: str, title_id: int, chosen: Iterable[int]
+) -> frozenset[int]:
+    """Those of *chosen* (episode ids, or the movie's) whose file any other copy may take the
+    place of: a person had a download of it dropped for another copy, and nothing of it was
+    imported or picked by them since. One they picked stands for itself alone, as it may be the
+    copy in one language."""
+    # Imported here: the grabber writes through this module.
+    from mediaman.domain.engine.grab.grabber import PRESS_PRIORITY
+
+    decided: dict[int, bool] = {}
+    for row in conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) AS item,"
+        " g.state = 'cancelled' AND COALESCE(g.last_error, '') LIKE ? AS dropped"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ? AND (g.state = 'imported' OR g.priority = ?"
+        "  OR g.state = 'cancelled' AND COALESCE(g.last_error, '') LIKE ?)"
+        " ORDER BY g.id DESC",
+        (f"{TRIED_ANOTHER}%", kind, title_id, PRESS_PRIORITY, f"{TRIED_ANOTHER}%"),
+    ):
+        decided.setdefault(row["item"], bool(row["dropped"]))
+    return frozenset(item for item in chosen if decided.get(item))
+
+
+def imported_since(
+    conn: sqlite3.Connection, kind: str, title_id: int, since: str
+) -> frozenset[int]:
+    """The title's episodes (or the movie) a download of which was imported after *since*."""
+    rows = conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id WHERE g.kind = ? AND g.title_id = ?"
+        " AND g.state = 'imported' AND g.state_since > ?",
+        (kind, title_id, since),
+    ).fetchall()
+    return frozenset(row[0] for row in rows)
+
+
 def set_grab_state(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -427,6 +464,40 @@ def release_kept(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
         )
 
 
+def replaced_by(conn: sqlite3.Connection, grab_id: int) -> str | None:
+    """How a failed grab was replaced: ``imported`` where a later one brought any of what it was
+    for, ``active`` where another is still to bring some of it, None where neither did."""
+    row = _one(
+        conn,
+        "SELECT MAX(g.id > i.grab_id AND g.state = 'imported'), MAX(o.active)"
+        " FROM engine_grab_items i JOIN engine_grab_items o"
+        " ON o.episode_id = i.episode_id OR o.movie_id = i.movie_id"
+        " JOIN engine_grabs g ON g.id = o.grab_id WHERE i.grab_id = ? AND g.id != i.grab_id",
+        grab_id,
+    )
+    if row is None:
+        return None
+    return "imported" if row[0] else "active" if row[1] else None
+
+
+def take_back_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, client_job_id: str) -> bool:
+    """Follow again a failed grab whose job the client turned out to have. False, with nothing
+    written, when another grab holds or has since brought any of what it was for."""
+    with own_transaction(conn):
+        if replaced_by(conn, grab_id) or not grab_units(conn, grab_id):
+            return False
+        moved = conn.execute(
+            "UPDATE engine_grabs SET state = 'queued', state_since = ?, updated_at = ?,"
+            " last_error = NULL, our_fault = 0, client_job_id = ?"
+            " WHERE id = ? AND state = 'failed'",
+            (now, now, client_job_id, grab_id),
+        ).rowcount
+        if moved:
+            conn.execute("UPDATE engine_grab_items SET active = 1 WHERE grab_id = ?", (grab_id,))
+            _grab_event(conn, "grabbed", grab_id, now)
+    return bool(moved)
+
+
 def fail_release(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -434,9 +505,13 @@ def fail_release(
     *,
     error: str,
     blocklist: Iterable[Mapping[str, Any]] = (),
+    ours: bool = False,
+    keep: bool = False,
 ) -> list[int] | None:
     """Fail the grab for its release's fault, blocklist *blocklist* and count one failure for
-    each season (-1 for a movie) the grab was for, all in one transaction.
+    each season (-1 for a movie) the grab was for, all in one transaction. With *ours* the
+    fault is ours and no failure is counted. With *keep* the grab is held rather than failed, as
+    ``hold_failed_grab`` leaves one, for the videos in its folder.
 
     Each entry of *blocklist* holds ``release_title`` and may hold ``guid``, ``indexer_id``,
     ``published_at`` and ``size_bytes``; one whose guid is listed already is skipped. A
@@ -449,9 +524,9 @@ def fail_release(
         if row is None or "failed" not in GRAB_TRANSITIONS[row["state"]]:
             return None
         conn.execute(
-            "UPDATE engine_grabs SET state = 'failed', state_since = ?, updated_at = ?,"
-            " last_error = ?, our_fault = 0 WHERE id = ?",
-            (now, now, error, grab_id),
+            "UPDATE engine_grabs SET state = ?, state_since = ?, updated_at = ?, last_error = ?,"
+            " our_fault = ?, size_bytes = CASE WHEN ? THEN NULL ELSE size_bytes END WHERE id = ?",
+            ("held" if keep else "failed", now, now, error, int(ours or keep), keep, grab_id),
         )
         units = grab_units(conn, grab_id)
         conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
@@ -481,7 +556,7 @@ def fail_release(
                     now,
                 ),
             )
-        if row["origin"] == "upgrade":
+        if ours or row["origin"] == "upgrade":
             return []
         return [
             season
@@ -649,27 +724,49 @@ def is_blocklisted(
     published_at: str | None = None,
     title_id: int | None = None,
 ) -> bool:
-    """True for an entry of this kind with the same guid, or the same release title
-    from the same indexer (or both without one) published within BLOCKLIST_TIME_SLACK. An
-    entry for being of another show counts for the title it was made for alone, *title_id*.
+    """Whether any entry blocks the release (``block_reasons``)."""
+    reasons = block_reasons(
+        conn,
+        kind,
+        release_title,
+        guid=guid,
+        indexer_id=indexer_id,
+        published_at=published_at,
+        title_id=title_id,
+    )
+    return any(True for _ in reasons)
+
+
+def block_reasons(
+    conn: sqlite3.Connection,
+    kind: str,
+    release_title: str,
+    *,
+    guid: str | None = None,
+    indexer_id: int | None = None,
+    published_at: str | None = None,
+    title_id: int | None = None,
+) -> Iterator[str]:
+    """The reason, empty for none, of each entry of this kind with the same guid, or the same
+    release title from the same indexer (or both without one) published within
+    BLOCKLIST_TIME_SLACK. An entry for being of another show counts for the title it was made for
+    alone, *title_id*.
 
     Matching on the title needs a readable time on both sides, so an entry without
     one blocks only its own guid.
     """
     _check(kind, _KINDS, "kind")
-    if guid is not None and _one(
-        conn,
-        f"SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND {_BLOCKS_SQL} LIMIT 1",
-        kind,
-        guid,
-        title_id,
-    ):
-        return True
+    if guid is not None:
+        for row in conn.execute(
+            f"SELECT reason FROM engine_blocklist WHERE kind = ? AND guid = ? AND {_BLOCKS_SQL}",
+            (kind, guid, title_id),
+        ).fetchall():
+            yield row["reason"] or ""
     published = parse_iso_utc(published_at)
     if published is None:
-        return False
+        return
     rows = conn.execute(
-        "SELECT published_at FROM engine_blocklist"
+        "SELECT reason, published_at FROM engine_blocklist"
         " WHERE kind = ? AND release_title = ? AND indexer_id IS ? AND published_at IS NOT NULL"
         f" AND {_BLOCKS_SQL}",
         (kind, release_title, indexer_id, title_id),
@@ -677,8 +774,7 @@ def is_blocklisted(
     for row in rows:
         listed = parse_iso_utc(row["published_at"])
         if listed is not None and abs(listed - published) <= BLOCKLIST_TIME_SLACK:
-            return True
-    return False
+            yield row["reason"] or ""
 
 
 def blocklist_of(conn: sqlite3.Connection, kind: str, title_id: int) -> list[sqlite3.Row]:

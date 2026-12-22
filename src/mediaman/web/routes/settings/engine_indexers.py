@@ -311,6 +311,7 @@ def try_indexer(
         name=row["name"],
         id=row["id"],
         api_path=row["api_path"],
+        inside_address=row["inside_address"],
     )
     worked = config_store.indexer_has_answered(conn, indexer_id)
     result = check_indexer(config, row["categories"], worked=worked)

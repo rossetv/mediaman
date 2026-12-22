@@ -19,7 +19,7 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
-from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
+from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk, known_disks
 from mediaman.domain.eviction.incoming import Incoming, IncomingReport, Landing
 from mediaman.domain.eviction.line import GB
 from mediaman.domain.library.activity.sources import PlexSession
@@ -441,6 +441,12 @@ def test_a_title_that_starts_playing_after_the_line_was_read_is_not_evicted(conn
 
     assert os.path.exists(oldest)
     assert not os.path.exists(older) and not os.path.exists(newer)
+
+
+def test_a_pass_remembers_the_disks_it_read_for_a_page_that_must_not_read_them(conn, disk):
+    _pass(conn)
+
+    assert [(d.disk_key, d.trusted) for d in known_disks(conn)] == [(str(disk.root), True)]
 
 
 def test_nothing_is_evicted_while_the_disk_has_what_it_needs(conn, disk):

@@ -161,7 +161,7 @@
       b.setAttribute('aria-busy', 'true');
       MM.api.post(url, seasonsOf(data, req.body)).then(function (r) {
         if (r && r.setup) { core.toast(r.setup, { variant: 'info', duration: 10000 }); return; }
-        core.toast(item.title + ' is queued.', { variant: 'success' });
+        core.toast(core.takenLine(r, item.title, data.download.mail), { variant: 'success' });
         settled('Queued', 'i-clock');
         document.dispatchEvent(new CustomEvent('mm:title-changed', {
           detail: { ref: item.pick_ref, download_state: 'queued', download_pct: null, title: item.title, kind: item.kind, year: item.year }

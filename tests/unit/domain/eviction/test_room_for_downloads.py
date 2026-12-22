@@ -45,7 +45,7 @@ from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
 from mediaman.domain.eviction.playing import PlayingNow
-from mediaman.domain.library.scanner import deletions
+from mediaman.domain.library.scanner import deletions, removal
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.platform.storage import disk_reads
 from mediaman.platform.storage.deletion import delete_tracked_files
@@ -1472,11 +1472,21 @@ def test_no_title_goes_for_a_film_that_room_would_not_bring(world, search, why):
 
 
 @pytest.mark.parametrize(
-    ("reason", "third_airs"),
-    [("cutoff", ISO), ("retry", (NOW + timedelta(days=9)).isoformat())],
-    ids=["a sweep for better copies", "a pack whose missing episode has not aired"],
+    ("reason", "third_airs", "others"),
+    [
+        ("cutoff", ISO, False),
+        ("retry", (NOW + timedelta(days=9)).isoformat(), False),
+        ("backlog", (NOW + timedelta(days=9)).isoformat(), True),
+    ],
+    ids=[
+        "a sweep for better copies",
+        "a pack whose missing episode has not aired",
+        "the right copies of files that are another show's",
+    ],
 )
-def test_no_title_goes_for_a_better_copy_nobody_asked_for(world, search, reason, third_airs):
+def test_no_title_goes_for_what_only_takes_the_place_of_files(
+    world, search, reason, third_airs, others
+):
     for _ in range(12):
         world.title()
     world.set_free(KEEP)
@@ -1497,6 +1507,9 @@ def test_no_title_goes_for_a_better_copy_nobody_asked_for(world, search, reason,
     episodes = [e["id"] for e in store.list_episodes(conn, show)]
     for n, episode in enumerate(episodes[:2]):
         store.record_episode_file(conn, (episode,), f"{n}.mkv", ISO, size_bytes=UNIT)
+    if others:
+        conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+        conn.commit()
     job = search_state.enqueue(conn, Unit("tv", show, 1), reason, ISO)
     conn.execute(
         "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = 'no_space'",
@@ -1712,6 +1725,21 @@ def test_a_file_another_title_shares_is_not_counted_on_to_go(world, search):
     assert shared.exists()
 
 
+def test_no_title_goes_beside_one_a_person_is_deleting(world, search):
+    first, second = world.title(3), world.title(3)
+    world.set_free(KEEP)
+    assert search(6) == "no_space"
+    world.conn.execute(
+        "INSERT INTO delete_intents (media_item_id, target_kind, target_id, started_at)"
+        " VALUES ('old2', 'engine', 'x', ?)",
+        (ISO,),
+    )
+    world.conn.commit()
+
+    assert world.evicts() == 0
+    assert first.exists() and second.exists()
+
+
 def test_no_disk_is_read_while_the_database_is_held_for_writing(world, search, monkeypatch):
     world.title(3), world.title(3)
     world.set_free(KEEP + 1)
@@ -1725,9 +1753,9 @@ def test_no_disk_is_read_while_the_database_is_held_for_writing(world, search, m
 
         return reads
 
-    names = ("_unavailable_for", "_new_copy", "why_not_deletable")
-    for name in names:
-        monkeypatch.setattr(deletions, name, watched(name, getattr(deletions, name)))
+    names = {"_unavailable_for": deletions, "_new_copy": deletions, "why_not_deletable": removal}
+    for name, module in names.items():
+        monkeypatch.setattr(module, name, watched(name, getattr(module, name)))
 
     assert world.evicts() == 6
 

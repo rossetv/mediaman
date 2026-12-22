@@ -300,7 +300,12 @@ class FakeEngine:
     # --- Engine ------------------------------------------------------------
 
     def add_title(
-        self, key: TitleKey, seasons: frozenset[int] | None = None, *, anime: bool = False
+        self,
+        key: TitleKey,
+        seasons: frozenset[int] | None = None,
+        *,
+        anime: bool = False,
+        follow: bool = False,
     ) -> Added:
         meta = self._catalog.get(key)
         if meta is None:
@@ -322,7 +327,9 @@ class FakeEngine:
             outcome = AddOutcome.ALREADY_TRACKED
         tracked.wanted |= units - tracked.evicted
         self._clear_unwanted(tracked, units - tracked.evicted)
-        if seasons is None and not tracked.evict_new:
+        if follow:
+            tracked.evict_new = False
+        if (follow or seasons is None) and not tracked.evict_new:
             tracked.follow = True
         self._ask(key)
         return Added(tracked.title, outcome)
@@ -362,16 +369,18 @@ class FakeEngine:
         path: str | None = None,
     ) -> Title | None:
         titles = [t.title for key, t in self._titles.items() if key.kind == kind]
-        if path is not None:
-            for title in titles:
-                if path == title.folder or path.startswith(title.folder + "/"):
-                    return title
-        for title in titles:
-            if (tmdb_id is not None and title.key.tmdb_id == tmdb_id) or (
-                tvdb_id is not None and title.tvdb_id == tvdb_id
-            ):
-                return title
-        return None
+        named = [
+            t
+            for t in titles
+            if (tmdb_id is not None and t.key.tmdb_id == tmdb_id)
+            or (tvdb_id is not None and t.tvdb_id == tvdb_id)
+        ]
+        held = [
+            t
+            for t in titles
+            if path is not None and (path == t.folder or path.startswith(t.folder + "/"))
+        ]
+        return next((t for t in named if t in held), next(iter(held or named), None))
 
     def queue(self) -> tuple[QueueItem, ...]:
         items = self._items(self._grabs)
@@ -530,7 +539,9 @@ class FakeEngine:
             found.append(replace(release, rejections=self._rejections(release)))
         return tuple(found)
 
-    def grab(self, release: Release, *, replace_existing: bool = False) -> str:
+    def grab(
+        self, release: Release, *, replace_existing: bool = False, picked: bool = False
+    ) -> str:
         self._answering()
         tracked = self._tracked(release.key)
         offered = next(
@@ -591,12 +602,18 @@ class FakeEngine:
         files = self._tracked(key).files
         return tuple(sorted((f for s, f in files.items() if _unit(s) in units), key=_path))
 
-    def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
+    def forget_files(
+        self, key: TitleKey, season: int | None = None, gone: Collection[str] | None = None
+    ) -> tuple[MediaFile, ...]:
         tracked = self._tracked(key)
         units = self._units(key, None if season is None else frozenset({season}), specials=True)
-        gone = [s for s in tracked.files if _unit(s) in units]
-        forgotten = sorted((tracked.files.pop(s) for s in gone), key=_path)
-        for slot in gone:
+        slots = [
+            s
+            for s, f in tracked.files.items()
+            if _unit(s) in units and (gone is None or f.path in gone)
+        ]
+        forgotten = sorted((tracked.files.pop(s) for s in slots), key=_path)
+        for slot in slots:
             tracked.sources.pop(slot, None)
         tracked.evicted |= units
         tracked.wanted -= units

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -336,6 +337,47 @@ def library_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
             )
         )
     return _named(conn, sorted(out, key=lambda disk: disk.disk_key))
+
+
+#: The ``eviction_meta`` key of the disks as the evictor last read them.
+_KNOWN_KEY = "disks"
+
+
+def remember_disks(conn: sqlite3.Connection, disks: Sequence[LibraryDisk]) -> None:
+    """Keep what names and places each of *disks*, for a page that must not read a disk. Commits."""
+    kept = [
+        {
+            "disk_key": d.disk_key,
+            "folders": d.folders,
+            "label": d.label,
+            "trusted": d.trusted,
+            "pooled": d.pooled,
+        }
+        for d in disks
+    ]
+    conn.execute(
+        "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
+        (_KNOWN_KEY, json.dumps(kept)),
+    )
+    conn.commit()
+
+
+def known_disks(conn: sqlite3.Connection) -> list[LibraryDisk]:
+    """The disks as last remembered, with no figures; none before the evictor's first pass."""
+    row = conn.execute("SELECT value FROM eviction_meta WHERE key = ?", (_KNOWN_KEY,)).fetchone()
+    return [
+        LibraryDisk(
+            d["disk_key"],
+            (),
+            tuple(d["folders"]),
+            0,
+            0,
+            d["trusted"],
+            pooled=d["pooled"],
+            label=d["label"],
+        )
+        for d in (json.loads(row[0]) if row else [])
+    ]
 
 
 def _under(path: str, folder: str) -> bool:

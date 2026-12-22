@@ -24,23 +24,27 @@ import os
 import re
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import (
-    Engine,
-    EngineError,
-    EngineUnavailable,
-    MediaFile,
-    TitleKey,
-)
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable
 from mediaman.domain.eviction.playing import PlayingNow, playing_now
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner import repository
+from mediaman.domain.library.scanner.removal import (
+    RemovalItem,
+    RemovalPlan,
+    RemovalRefused,
+    came_meanwhile,
+    came_text,
+    engine_targets,
+    forget_gone,
+    plan_removal,
+)
 from mediaman.domain.library.scanner.repository import DeletionRow
 from mediaman.domain.library.scanner.repository.rekeyed import (
     Ids,
@@ -66,7 +70,6 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_due_deletions_under,
     fetch_eviction_ids,
     fetch_media_held_outside_pass,
-    fetch_tracked_paths_in_folders,
     is_claimed_deletion,
     is_fully_removed,
     is_latest_audit,
@@ -76,11 +79,14 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
 )
 from mediaman.platform.storage import (
     DeletionRefused,
+    Stamp,
     TrackedFilesResult,
     delete_tracked_files,
-    path_on_delete_root_device,
+    file_stamp,
     path_within_delete_roots,
     remove_empty_folders,
+    same_file,
+    saw_it_go,
     unavailable_folder,
 )
 from mediaman.shared.arr_move import library_still_in_arr
@@ -147,43 +153,13 @@ def _first_unavailable(paths: list[str], allowed_roots: list[str]) -> str | None
     return None
 
 
-def _stamp(path: str) -> list[int] | None:
-    """Return what tells the file at *path* from any put there after it, or None when there is none.
-
-    A new file may reuse the inode, the size and a set modification time; its
-    change time cannot be set. The last number tells its folder.
-    """
-    try:
-        found = os.lstat(path)
-        folder = os.stat(os.path.dirname(path))
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-    return [found.st_ino, found.st_ctime_ns, folder.st_ino]
-
-
-def _saw_it_go(path: str, stamp: list[int]) -> bool:
-    """Return True when the folder *path* was in is there and no longer holds its file.
-
-    A folder moved away, or the bare mount point of one unmounted, tells nothing; nor
-    does one that holds the file under another name.
-    """
-    inode, _, folder_inode = stamp
-    folder = os.path.dirname(path)
-    try:
-        with os.scandir(folder) as entries:
-            there = [entry.inode() for entry in entries]
-        return inode not in there and (bool(there) or os.stat(folder).st_ino == folder_inode)
-    except OSError:
-        return False
-
-
-def _stamps(rows: list[DeletionRow]) -> dict[str, list[int] | None]:
+def _stamps(rows: list[DeletionRow]) -> dict[str, Stamp | None]:
     """Return the stamp of each tracked file of *rows*; one that cannot be read counts as not there."""
-    stamps: dict[str, list[int] | None] = {}
+    stamps: dict[str, Stamp | None] = {}
     for row in rows:
         for path in tracked_paths(row) or []:
             try:
-                stamps[str(Path(path))] = _stamp(path)
+                stamps[str(Path(path))] = file_stamp(path)
             except (OSError, ValueError):
                 stamps[str(Path(path))] = None
     return stamps
@@ -208,16 +184,19 @@ def _settle_intent(
         return row
     expected = {path: stamp for path, stamp in row.removal_intent.items() if stamp}
     try:
-        now = {path: _stamp(path) for path in expected}
+        now = {path: file_stamp(path) for path in expected}
     except OSError:
         return row
     absent = {path for path, stamp in now.items() if stamp is None}
     taken = {
         path
         for path in absent
-        if path_within_delete_roots(path, allowed_roots) and _saw_it_go(path, expected[path])
+        if path_within_delete_roots(path, allowed_roots)
+        and saw_it_go(path, expected[path], expected)
     }
-    changed = any(stamp not in (None, expected[path]) for path, stamp in now.items()) or (
+    changed = any(
+        stamp is not None and not same_file(stamp, expected[path]) for path, stamp in now.items()
+    ) or (
         taken != absent
         and any(
             str(Path(path)) not in expected and os.path.lexists(path)
@@ -263,8 +242,8 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
     Runs at the start of a live ``DeletionExecutor.execute`` pass (never under
     dry-run) and at scheduler startup. Per row, by what is on disk:
 
-    * No tracked files recorded, or any tracked file still present: reset to
-      ``pending`` so a later pass retries.
+    * No tracked files recorded, or any file it had to remove still present: reset
+      to ``pending`` so a later pass retries.
     * An absent file outside the configured delete roots: mediaman could not
       have removed it, so no "deleted N bytes" row is fabricated (it would
       corrupt the audit trail and reclaimed-bytes stats). Reset to ``pending``
@@ -320,7 +299,7 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
                 row.id,
             )
             repository.mark_delete_status(conn, row.id, "pending")
-        elif any(os.path.lexists(path) for path in paths):
+        elif any(os.path.lexists(path) for path in {*paths, *(row.left_paths or ())}):
             logger.warning(
                 "engine.delete.recover id=%s path=%r — tracked files still present, "
                 "reverting status to 'pending'",
@@ -399,135 +378,16 @@ def recover_stuck_deletions(conn: sqlite3.Connection, *, book: bool = True) -> l
     return booked
 
 
-def why_not_deletable(path: str, allowed_roots: list[str]) -> str | None:
-    """Why ``delete_tracked_files`` would refuse or fail to remove *path*, or None when it
-    would not. Read before anything is removed or forgotten, so a title is never left half gone.
-    """
-    if not path_within_delete_roots(path, allowed_roots):
-        return f"{path} is not inside a delete folder"
-    if os.path.islink(path):
-        return f"{path} is a symlink"
-    if os.path.lexists(path) and not os.path.isfile(path):
-        return f"{path} is not a regular file"
-    if not path_on_delete_root_device(path, allowed_roots):
-        return f"{path} is on another disk than its delete folder"
-    folder = os.path.dirname(path)
-    if os.path.lexists(path) and not os.access(folder, os.W_OK | os.X_OK):
-        return f"mediaman cannot remove files in {folder}: it is not allowed to write there"
-    return None
-
-
-def _norm(path: str) -> str:
-    return os.path.normpath(path)
-
-
-def _within(path: str, folder: str) -> bool:
-    folder = _norm(folder) if folder else ""
-    path = _norm(path)
-    return bool(folder) and (path == folder or path.startswith(folder.rstrip(os.sep) + os.sep))
-
-
-_ALL_SHARED = "every file of it also holds episodes of another season, which stays"
-_USED_ELSEWHERE = "another title uses its files, so they stay"
-
-
-class EngineItem(NamedTuple):
-    """A library item about to be removed, as the download engine is asked about it."""
-
-    movie: bool
-    tmdb_id: int | None
-    tvdb_id: int | None
-    #: None for a movie.
-    season: int | None
-    #: The files Plex lists for it.
-    paths: list[str]
-
-
-@dataclass(frozen=True)
-class EngineTarget:
-    """A movie or season the engine forgets once its *files* are off the disk."""
-
-    key: TitleKey
-    season: int | None
-    files: tuple[MediaFile, ...]
-
-
-@dataclass(frozen=True)
-class EngineRemoval:
-    """What the engine holds of items about to be removed.
-
-    ``shared`` are the files that also hold an episode of a season that stays; ``kept`` those
-    and every other file the engine tracks for another title: none of them may be removed.
-    """
-
-    targets: tuple[EngineTarget, ...]
-    shared: frozenset[str]
-    kept: frozenset[str]
-
-
-def _engine_item(row: DeletionRow) -> EngineItem:
+def _item(row: DeletionRow) -> RemovalItem:
     movie = row.media_type == "movie"
-    return EngineItem(
+    return RemovalItem(
+        row.media_item_id,
         movie,
         row.tmdb_id,
         row.tvdb_id,
         None if movie else row.season_number,
         list(tracked_paths(row) or []),
     )
-
-
-class _Removal(NamedTuple):
-    """What the engine says of a removal, the files looked at, the paths of them and of other
-    titles that are kept, and those that go."""
-
-    found: EngineRemoval
-    entries: list[dict[str, Any]]
-    protected: set[str]
-    goes: set[str]
-
-
-def read_engine_removal(engine: Engine, items: Iterable[EngineItem]) -> EngineRemoval:
-    """What the engine holds of *items*, read before any file goes.
-
-    A title counts as an item's only when its folder holds a file Plex lists: one found by its
-    id alone is another copy, elsewhere, which stays as it is. Paths are normalised.
-
-    Raises:
-        EngineError: when the engine cannot be asked.
-    """
-    found: dict[tuple[TitleKey, int | None], tuple[MediaFile, ...]] = {}
-    for item in items:
-        title = engine.title_for(
-            "movie" if item.movie else "tv",
-            tmdb_id=item.tmdb_id,
-            tvdb_id=item.tvdb_id,
-            path=item.paths[0] if item.paths else None,
-        )
-        if title is None or not any(_within(path, title.folder) for path in item.paths):
-            continue
-        try:
-            found[(title.key, item.season)] = engine.files_of(title.key, item.season)
-        except ValueError:
-            # A season the engine does not have: there is nothing of it to forget.
-            continue
-    closing: dict[TitleKey, set[int | None]] = {}
-    for key, season in found:
-        closing.setdefault(key, set()).add(season)
-    shared: set[str] = set()
-    for key, seasons in closing.items():
-        if key.kind == "tv" and None not in seasons:
-            shared |= {
-                _norm(f.path)
-                for f in engine.files_of(key)
-                if any(episode.season not in seasons for episode in f.episodes)
-            }
-    own = {_norm(f.path) for files in found.values() for f in files}
-    held = {_norm(path) for path in engine.imported_at()} - own
-    targets = tuple(
-        EngineTarget(key, season, tuple(f for f in files if _norm(f.path) not in shared))
-        for (key, season), files in found.items()
-    )
-    return EngineRemoval(targets, frozenset(shared), frozenset(shared | held))
 
 
 # rationale: four distinct exception types (DeletionRefused, FileNotFoundError,
@@ -538,11 +398,13 @@ def _delete_files_on_disk(
     row: DeletionRow,
     tracked_files: list[dict[str, Any]],
     allowed_roots: list[str],
-    protected_paths: set[str],
+    protected_paths: Collection[str],
     removed_paths: set[str],
     closing: list[DeletionRow],
+    stamps: dict[str, Stamp | None],
 ) -> TrackedFilesResult | None:
-    """Remove *tracked_files*, those of the *closing* rows, with their sidecars.
+    """Remove *tracked_files*, those of the *closing* rows, with their sidecars; one that is
+    not as its *stamps* say is left.
 
     A tracked file in *removed_paths*, already removed by an earlier pass,
     still has its sidecars swept, so one that failed to go then goes now.
@@ -562,6 +424,7 @@ def _delete_files_on_disk(
             protected_paths=protected_paths,
             sweep_sidecars_of=removed_paths,
             note=partial(note_removal, conn),
+            stamps=stamps,
         )
     except DeletionRefused as exc:
         # Safety refusal: the path or its mount is wrong, but the
@@ -727,8 +590,6 @@ def _audit_files_left(conn: sqlite3.Connection, row: DeletionRow, left: _FilesLe
     parts = []
     if left.not_found:
         parts.append(f"{_files(left.not_found)} not found at stored path")
-    if left.protected:
-        parts.append(f"{_files(left.protected)} kept because another item tracks them")
     if left.failed:
         parts.append(f"{_files(len(left.failed))} could not be removed ({left.failed[0]})")
     then = (
@@ -749,49 +610,42 @@ class _FilesLeft:
     """The files of one item a removal left on disk, by why."""
 
     not_found: int
-    protected: int
     failed: list[str]
 
     def __bool__(self) -> bool:
-        return bool(self.not_found or self.protected or self.failed)
+        return bool(self.not_found or self.failed)
 
 
-def _files_left(row: DeletionRow, result: TrackedFilesResult, tracked: set[str]) -> _FilesLeft:
-    """Return what *result* left of *row*'s files; *tracked* holds every closing row's paths.
+def _files_left(row: DeletionRow, result: _Removed) -> _FilesLeft:
+    """Return what *result* left of *row*'s files.
 
-    A failed sidecar counts against each row with a tracked file in its folder.
+    A failed sidecar counts against each row with a file in its folder.
     A file an earlier pass of this deletion removed is not left, though not found.
     """
-    own = {str(Path(path)) for path in tracked_paths(row) or []}
+    own = result.files[row.id]
+    every = set().union(*result.files.values())
     folders = {os.path.dirname(path) for path in own}
     missing = own - row.removed_paths
     return _FilesLeft(
         not_found=sum(1 for path in result.not_found if str(Path(path)) in missing),
-        protected=sum(1 for path in result.skipped_protected if str(Path(path)) in own),
         failed=[
             reason
             for path, reason in result.failed
             if str(Path(path)) in own
-            or (str(Path(path)) not in tracked and os.path.dirname(path) in folders)
+            or (str(Path(path)) not in every and os.path.dirname(path) in folders)
         ],
     )
 
 
-def _own_removed(row: DeletionRow, result: TrackedFilesResult) -> set[str]:
-    """Return *row*'s tracked files that *result* removed."""
-    removed = {str(Path(path)) for path in result.removed}
-    return {str(Path(path)) for path in tracked_paths(row) or []} & removed
+@dataclass(frozen=True)
+class _Removed(TrackedFilesResult):
+    """What a removal took, with the *files* it was to take of each closing row, by row id."""
 
+    files: dict[int, set[str]] = field(default_factory=dict)
 
-def _joined(mine: TrackedFilesResult, theirs: TrackedFilesResult) -> TrackedFilesResult:
-    """Return what two removals took between them."""
-    return TrackedFilesResult(
-        removed=[*mine.removed, *theirs.removed],
-        bytes_freed=mine.bytes_freed + theirs.bytes_freed,
-        not_found=[*mine.not_found, *theirs.not_found],
-        skipped_protected=[*mine.skipped_protected, *theirs.skipped_protected],
-        failed=[*mine.failed, *theirs.failed],
-    )
+    def of(self, row: DeletionRow) -> set[str]:
+        """The files of *row* it removed."""
+        return self.files[row.id].intersection(str(Path(path)) for path in self.removed)
 
 
 def _unavailable_for(row: DeletionRow, allowed_roots: list[str]) -> str | None:
@@ -1076,10 +930,10 @@ class DeletionExecutor:
         self._playing = None
         self._evicting = frozenset()
 
-    def would_remove(self, action_id: int) -> tuple[DeletionRow, set[str]] | None:
-        """The deletion *action_id* and the files a pass would remove for it now, by what was
-        taken up; None where it would hold it back. With ``disk_lets_go`` it asks all that
-        ``_delete_one`` does before it removes a file, and changes nothing. It reads no disk."""
+    def may_remove(self, action_id: int) -> DeletionRow | None:
+        """The deletion *action_id*, by what was taken up; None where a pass would hold it back
+        now. With ``would_remove`` it asks all that ``_delete_one`` does before it removes a
+        file. It claims the row to ask, for the caller to roll back, and reads no disk."""
         try:
             self._engine = current.engine()
         except EngineUnavailable:
@@ -1091,22 +945,22 @@ class DeletionExecutor:
             or is_kept_deletion(self._conn, row.id, now_iso)
             or self._obstacle(row, now_iso)
             or self._held_with(row, now_iso)
+            or not claim_due_deletion(self._conn, row.id, now_iso)
         ):
             return None
-        try:
-            return row, self._plan_removal([row]).goes
-        except _MayNotGo:
-            return None
+        return row
 
-    def disk_lets_go(self, row: DeletionRow, goes: Iterable[str]) -> bool:
-        """Whether the disk holds nothing against removing the files *goes* of *row*. For after
-        any open transaction: a disk that hangs would hold up every write."""
+    def would_remove(self, row: DeletionRow) -> set[str]:
+        """The files a pass would remove for *row* now, none where the disk or the plan holds
+        something against it. For after any open transaction: a disk that hangs would hold up
+        every write."""
         roots = self._allowed_roots()
-        return (
-            _unavailable_for(row, roots) is None
-            and not _new_copy(row)
-            and all(why_not_deletable(path, roots) is None for path in goes)
-        )
+        if _unavailable_for(row, roots) is not None or _new_copy(row):
+            return set()
+        try:
+            return {file.path for file in self._plan_removal([row], roots).files}
+        except _MayNotGo:
+            return set()
 
     def _obstacle(self, row: DeletionRow, now_iso: str) -> _Obstacle | None:
         """What *row* itself has against its removal now, None when nothing."""
@@ -1434,8 +1288,8 @@ class DeletionExecutor:
 
         Two-phase: the row is claimed as 'deleting' and committed BEFORE any file
         goes, so a crash in between is settled by recover_stuck_deletions(). The
-        claim also records the files about to go, to tell a removal with no
-        recorded outcome from a new copy put there since.
+        files about to go are recorded before the first goes, to tell a removal
+        with no recorded outcome from a new copy put there since.
 
         Only the tracked files go, and those the engine holds of the title, with their
         sidecars and the folders they leave bare.
@@ -1541,12 +1395,6 @@ class DeletionExecutor:
         closing = [row, *(other for other in co_located if tracked_paths(other) is not None)]
         # Their own files must not go now, nor their record be written over.
         waiting = [other for other in co_located if other.removal_intent or self._must_wait(other)]
-        for done in closing if not waiting else []:
-            intent = {
-                str(Path(file)): stamps.get(str(Path(file))) for file in tracked_paths(done) or []
-            }
-            if any(intent.values()):
-                record_removal_intent(self._conn, done, intent)
         self._conn.commit()
         logger.info(
             "engine.delete.intent id=%s media_id=%s path=%r also_closes=%s",
@@ -1567,8 +1415,12 @@ class DeletionExecutor:
                 path,
                 replaced,
             )
-        # A file put there since the claim read the disk is not in its intent.
-        changed = [file for file, stamp in _stamps(closing).items() if stamp != stamps.get(file)]
+        # A file put there since the claim read the disk is not what was due.
+        changed = [
+            file
+            for file, stamp in _stamps(closing).items()
+            if not same_file(stamp, stamps.get(file))
+        ]
         if waiting:
             self._hold_with(row, waiting)
         elif changed and not replaced:
@@ -1595,8 +1447,6 @@ class DeletionExecutor:
             or not self._still_removable(row, co_located, path, now_iso, unavailable=unavailable)
         ):
             for claimed in (row, *co_located):
-                if not waiting:
-                    clear_removal_intent(self._conn, claimed.id)
                 repository.mark_delete_status(self._conn, claimed.id, "pending")
             self._conn.commit()
             return [], 0
@@ -1607,7 +1457,7 @@ class DeletionExecutor:
             # Files sharing a folder walk only as far as the lowest limit allows.
             if folder not in limits or len(Path(limit).parts) > len(Path(limits[folder]).parts):
                 limits[folder] = limit
-        result = self._remove_with_engine(row, closing, allowed_roots)
+        result = self._remove_with_engine(row, closing, allowed_roots, stamps)
         if result is None:
             for other in co_located:
                 repository.mark_delete_status(self._conn, other.id, "pending")
@@ -1627,177 +1477,125 @@ class DeletionExecutor:
         row: DeletionRow,
         closing: list[DeletionRow],
         allowed_roots: list[str],
-    ) -> TrackedFilesResult | None:
+        stamps: dict[str, Stamp | None],
+    ) -> _Removed | None:
         """Remove *closing*'s files and those the engine holds of them that Plex does not list,
-        then have the engine forget each movie or season whose files all went.
+        then have the engine forget what went.
 
-        Every path to go is checked first. A file that also holds an episode of a season that
-        stays, or that another title uses, is kept and does not hold its row back, unless that
-        is every file of the row, which is then refused. One that fails to go keeps its title in
-        the engine, and its row pending, so the next pass removes it and forgets the title then.
+        What goes is worked out and recorded first (``plan_removal``). A file that also holds an
+        episode of a season that stays, or that another title uses, is kept and does not hold its
+        row back. While a file is left the row stays pending, so the next pass removes it.
         None, the rows left pending and History told why, when the removal must wait or is
         refused; a title the engine does not hold has only Plex's files removed.
         """
         engine = self._engine
         try:
-            plan = self._plan_removal(closing)
-            for path in sorted(plan.goes):
-                if (refusal := why_not_deletable(path, allowed_roots)) is not None:
-                    raise _MayNotGo(refusal)
+            plan = self._plan_removal(closing, allowed_roots)
         except _MayNotGo as why:
-            (self._wait_for_engine if why.waits else self._refuse)(row, closing, str(why))
+            (self._wait_for_engine if why.waits else self._refuse)(row, str(why))
             return None
-        found, entries, protected, _ = plan
-        plex = {_norm(path) for done in closing for path in tracked_paths(done) or []}
-        staying = {_norm(path) for path in protected}
+        removed_before = {path for done in closing for path in done.removed_paths}
+        files = {
+            done.id: {str(Path(path)) for path in tracked_paths(done) or []}.difference(plan.stays)
+            | {f.path for f in plan.of(done.media_item_id)}
+            for done in closing
+        }
+        # A file Plex lists must still be the one that was there before the claim.
+        expected = {**{f.path: f.stamp for f in plan.files}, **stamps}
+        for done in closing:
+            intent = {path: expected.get(path) for path in files[done.id]}
+            if any(intent.values()):
+                record_removal_intent(self._conn, done, intent)
+        self._conn.commit()
         result = _delete_files_on_disk(
             self._conn,
             row,
-            entries,
+            [{"path": path} for path in sorted(set().union(*files.values()))],
             allowed_roots,
-            protected,
-            {path for done in closing for path in done.removed_paths},
+            plan.protected,
+            removed_before,
             closing,
+            expected,
         )
         if result is None:
             return None
-        failed = {_norm(path) for path, _ in result.failed}
-        tried = {_norm(entry["path"]) for entry in entries}
-        # Some file of the row another item tracks stays; the title is still forgotten and the
-        # row done, since that file is protected whatever the engine holds.
-        kept_back = plex & {_norm(path) for path in result.skipped_protected}
-        late: list[MediaFile] = []
-        held: list[str] = []
+        removed = _Removed(**vars(result), files=files)
         # The engine writes on this thread's connection, so nothing may be left open here.
         self._conn.commit()
-        for target in found.targets:
-            if {_norm(f.path) for f in target.files} & failed:
-                held.append("a file of it could not be removed")
+        held = []
+        for done in closing:
+            gone = done.removed_paths | removed.of(done)
+            # Nothing went and something is left: the title is neither booked nor forgotten.
+            if not gone and _files_left(done, removed):
                 continue
-            try:
-                given = engine.forget_files(target.key, target.season)
-            except EngineError as exc:
-                logger.warning("engine.delete.forget_failed id=%s — %s", row.id, exc)
-                held.append(f"the download engine could not forget it ({exc})")
-                continue
-            late += [f for f in given if _norm(f.path) not in tried | staying]
-        if late:
-            # Imported between the read and the forget: given back, so mediaman's to remove.
-            try:
-                result = _joined(
-                    result,
-                    delete_tracked_files(
-                        [{"path": f.path, "size": f.size_bytes} for f in late],
-                        allowed_roots=allowed_roots,
-                        protected_paths=protected,
-                        note=partial(note_removal, self._conn),
-                    ),
-                )
-            except (DeletionRefused, OSError) as exc:
-                logger.warning("engine.delete.late_files_left id=%s — %s", row.id, exc)
-        if shared_here := found.shared & plex:
+            for target in plan.targets:
+                if target.media_id != done.media_item_id:
+                    continue
+                try:
+                    forget_gone(engine, target, gone)
+                    came = came_meanwhile(engine, plan, target, gone)
+                except EngineError as exc:
+                    logger.warning("engine.delete.forget_failed id=%s — %s", row.id, exc)
+                    held.append(f"the download engine could not forget it ({exc})")
+                    continue
+                if came:
+                    _audit_once(self._conn, done, "delete_incomplete", came_text(done.title, came))
+                    self._conn.commit()
+        if plan.shared:
             logger.info(
                 "engine.delete.shared_kept id=%s files=%d — they hold episodes of a season "
                 "that stays",
                 row.id,
-                len(shared_here),
+                len(plan.shared),
             )
-        stays = found.shared | kept_back
-        kept_out = [path for path in result.skipped_protected if _norm(path) not in stays]
-        result = replace(result, skipped_protected=kept_out)
         if held:
             # Counted against *row*, so it stays pending for the next pass to finish.
             first = next(iter(tracked_paths(row) or [row.file_path or ""]))
-            result = replace(result, failed=[*result.failed, (first, held[0])])
-        return result
+            return replace(removed, failed=[*removed.failed, (str(Path(first)), held[0])])
+        return removed
 
-    def _plan_removal(self, closing: Sequence[DeletionRow]) -> _Removal:
-        """What the removal of *closing* takes and leaves. Raises ``_MayNotGo`` when it must wait
-        or is refused; changes nothing, and reads no disk."""
+    def _plan_removal(
+        self, closing: Sequence[DeletionRow], allowed_roots: list[str]
+    ) -> RemovalPlan:
+        """What the removal of *closing* takes and leaves (``plan_removal``). Raises
+        ``_MayNotGo`` when it must wait or is refused; changes nothing, and reads the disk."""
         if any(done.media_type != "movie" and done.season_number is None for done in closing):
             raise _MayNotGo("its season number is not known", waits=True)
         try:
-            found = read_engine_removal(self._engine, [_engine_item(done) for done in closing])
+            return plan_removal(
+                self._conn,
+                self._engine,
+                [_item(done) for done in closing],
+                allowed_roots,
+                removed={path for done in closing for path in done.removed_paths},
+            )
         except EngineError as exc:
             logger.warning("engine.delete.engine_refused id=%s — %s", closing[0].id, exc)
             raise _MayNotGo(f"the download engine could not be asked ({exc})", waits=True) from None
-        plex = {_norm(path) for done in closing for path in tracked_paths(done) or []}
-        extra = {
-            _norm(f.path): f
-            for target in found.targets
-            for f in target.files
-            if _norm(f.path) not in plex
-        }
-        beside = fetch_tracked_paths_in_folders(
-            self._conn,
-            {
-                os.path.dirname(path)
-                for path in (*extra, *(p for done in closing for p in tracked_paths(done) or []))
-            },
-            [done.media_item_id for done in closing],
-        )
-        protected = beside | found.kept
-        staying = {_norm(path) for path in protected}
-        # Removing nothing is no deletion: the title is neither booked nor forgotten.
-        for done in closing:
-            own = {_norm(path) for path in tracked_paths(done) or []}
-            if own and own <= staying:
-                raise _MayNotGo(_ALL_SHARED if own <= found.shared else _USED_ELSEWHERE)
-        entries = [
-            *(entry for done in closing for entry in done.tracked_files or []),
-            *({"path": f.path, "size": f.size_bytes} for f in extra.values()),
-        ]
-        return _Removal(found, entries, protected, (plex | set(extra)) - staying)
+        except RemovalRefused as exc:
+            raise _MayNotGo(str(exc)) from None
 
     def _forget_booked(self, rows: Sequence[DeletionRow]) -> None:
         """Have the engine forget the titles of *rows*, booked as deleted with no removal of
-        this pass: their files went in a pass that stopped before the engine was told. What it
-        gives back that is still on disk is removed."""
-        engine = self._engine
-        items = [
-            _engine_item(done)
-            for done in rows
-            if done.media_type == "movie" or done.season_number is not None
-        ]
-        if not items:
-            return
-        try:
-            found = read_engine_removal(engine, items)
-            self._conn.commit()
-            given = [f for t in found.targets for f in engine.forget_files(t.key, t.season)]
-        except EngineError as exc:
-            logger.warning("engine.delete.forget_booked_failed — %s", exc)
-            return
-        left = [f for f in given if _norm(f.path) not in found.kept]
-        roots = self._allowed_roots()
-        if not left or not roots:
-            return
-        beside = fetch_tracked_paths_in_folders(
-            self._conn,
-            {os.path.dirname(f.path) for f in left},
-            [done.media_item_id for done in rows],
-        )
-        try:
-            delete_tracked_files(
-                [{"path": f.path, "size": f.size_bytes} for f in left],
-                allowed_roots=roots,
-                protected_paths=beside | found.kept,
-                note=partial(note_removal, self._conn),
-            )
-        except (DeletionRefused, OSError) as exc:
-            logger.warning("engine.delete.forgotten_files_left — %s", exc)
+        this pass: their files went in a pass that stopped before the engine was told."""
+        for done in rows:
+            if done.media_type != "movie" and done.season_number is None:
+                continue
+            try:
+                targets = engine_targets(self._engine, [_item(done)])
+                self._conn.commit()
+                for target in targets:
+                    forget_gone(self._engine, target, done.removed_paths)
+            except EngineError as exc:
+                logger.warning("engine.delete.forget_booked_failed — %s", exc)
 
-    def _refuse(self, row: DeletionRow, closing: list[DeletionRow], why: str) -> None:
+    def _refuse(self, row: DeletionRow, why: str) -> None:
         logger.warning("engine.delete.refused id=%s — %s", row.id, why)
-        for done in closing:
-            clear_removal_intent(self._conn, done.id)
         repository.mark_delete_status(self._conn, row.id, "pending")
         _audit_once(self._conn, row, "delete_refused", f"Not deleted: {row.title} — {why}")
         self._conn.commit()
 
-    def _wait_for_engine(self, row: DeletionRow, closing: list[DeletionRow], why: str) -> None:
-        for done in closing:
-            clear_removal_intent(self._conn, done.id)
+    def _wait_for_engine(self, row: DeletionRow, why: str) -> None:
         repository.mark_delete_status(self._conn, row.id, "pending")
         _audit_once(
             self._conn,
@@ -1811,7 +1609,7 @@ class DeletionExecutor:
         self,
         row: DeletionRow,
         closing: list[DeletionRow],
-        result: TrackedFilesResult,
+        result: _Removed,
     ) -> set[int]:
         """Write and commit the record of *result*, trying again on a database error.
 
@@ -1840,7 +1638,7 @@ class DeletionExecutor:
         self,
         row: DeletionRow,
         closing: list[DeletionRow],
-        result: TrackedFilesResult,
+        result: _Removed,
     ) -> set[int]:
         """Add what *result* removed to each closing row's record of removed files.
 
@@ -1850,9 +1648,8 @@ class DeletionExecutor:
         """
         unrecorded: set[int] = set()
         for done in closing:
-            gone = _own_removed(done, result)
+            gone = result.of(done)
             freed = result.bytes_freed if done is row else 0
-            own = {str(Path(path)) for path in tracked_paths(done) or []}
             if not gone and not freed:
                 clear_removal_intent(self._conn, done.id)
             elif not record_removed_files(
@@ -1861,7 +1658,7 @@ class DeletionExecutor:
                 done.removed_paths | gone,
                 done.removed_bytes + freed,
                 {**done.removed_sizes, **_tracked_sizes(done)},
-                own - gone - done.removed_paths,
+                result.files[done.id] - gone - done.removed_paths,
             ):
                 unrecorded.add(done.id)
         return unrecorded
@@ -1871,12 +1668,12 @@ class DeletionExecutor:
         row: DeletionRow,
         closing: list[DeletionRow],
         co_located: list[DeletionRow],
-        result: TrackedFilesResult,
+        result: _Removed,
         unrecorded: set[int],
     ) -> list[DeletionRow]:
         """Book each closing row whose files are all gone; return the rest to pending.
 
-        A row with a tracked file not found, kept for another item or failed
+        A row with a file not found or failed
         (or a sidecar failed beside one) stays pending; its record of the files
         removed so far lets the pass that finishes it close it. The bytes freed
         are credited to *row* alone, and reach its ``deleted`` audit entry
@@ -1884,7 +1681,6 @@ class DeletionExecutor:
         booked by the clear with that record; one it took before, in
         *unrecorded*, was booked with what earlier passes freed.
         """
-        tracked = {str(Path(path)) for done in closing for path in tracked_paths(done) or []}
         closed: list[DeletionRow] = []
         # The lock comes before the reads, so no clear lands between them and the booking.
         if not self._conn.in_transaction:
@@ -1896,21 +1692,20 @@ class DeletionExecutor:
             space = (0 if cleared else done.removed_bytes) + (
                 result.bytes_freed if done is row else 0
             )
-            left = _files_left(done, result, tracked)
+            left = _files_left(done, result)
             if left:
                 logger.warning(
-                    "engine.delete.incomplete id=%s media_id=%s not_found=%d protected=%d "
+                    "engine.delete.incomplete id=%s media_id=%s not_found=%d "
                     "failed=%d — leaving the row pending",
                     done.id,
                     done.media_item_id,
                     left.not_found,
-                    left.protected,
                     len(left.failed),
                 )
                 repository.mark_delete_status(self._conn, done.id, "pending")
                 _audit_files_left(self._conn, done, left)
                 # No later pass will book what this one removed.
-                if cleared and _own_removed(done, result):
+                if cleared and result.of(done):
                     book_deletion(self._conn, done, "Deleted", space or None)
             else:
                 book_deletion(self._conn, done, "Deleted", space or None)

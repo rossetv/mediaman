@@ -128,6 +128,7 @@ _ADDED_COLUMNS = (
     ("download_notifications", "season_number", "INTEGER"),
     ("download_notifications", "username", "TEXT"),
     ("delete_intents", "confirmed_at", "TEXT"),
+    ("delete_intents", "files", "TEXT"),
     ("plex_links", "libraries", "TEXT"),
     ("plex_links", "last_tried_at", "TEXT"),
     ("plex_plays", "library_id", "TEXT"),
@@ -183,6 +184,11 @@ _ADDED_COLUMNS = (
     ("download_notifications", "gave_up_at", "TEXT"),
     ("download_notifications", "gave_up_seasons", "TEXT"),
     ("download_notifications", "gave_up_sent_at", "TEXT"),
+    # Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
+    ("download_notifications", "unread_ask", "TEXT"),
+    # The years of a film's premiere and cinema dates, as "2014,2015"; NULL until a refresh
+    # fills it, empty when TMDB has none.
+    ("engine_movies", "release_years", "TEXT"),
     ("admin_users", "notify_weekly", "INTEGER"),
     ("admin_users", "notify_ready", "INTEGER NOT NULL DEFAULT 1"),
     ("admin_users", "notify_updates", "INTEGER NOT NULL DEFAULT 1"),
@@ -200,9 +206,16 @@ _ADDED_COLUMNS = (
     ("taste_portraits", "made_by", "TEXT"),
     ("admin_users", "taste_invite_seen_at", "TEXT"),
     ("admin_users", "taste_invite_later_until", "TEXT"),
+    # 1 for rules made for single titles, which stay a named set while one library uses them.
+    ("engine_quality_profiles", "for_titles", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 while rules are as the Quality & Files page made them for a library: only those are
+    # deleted when no one uses them any more.
+    ("engine_quality_profiles", "page_made", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_indexers", "expires_on", "TEXT"),
     # The nearest of the 30, 14 and 7 day marks mailed, or passed when the date was typed.
     ("engine_indexers", "expiry_notice", "INTEGER"),
+    # 1 when the address led to this machine or its network when first asked; NULL until then.
+    ("engine_indexers", "inside_address", "INTEGER"),
     # 1 when a person asked for the download, so that fetching its next copy is theirs too.
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
     # The show of the same name a file turned out to be of, and what is done about it.

@@ -485,7 +485,15 @@ _CODEC_GAP = re.compile(r"(?<![a-z])([xh])[\s_.](?=26[456](?!\d))", _I)
 _CHANNELS = re.compile(r"(?<=[a-z+])[\s_.]?([1-7])[\s_.]([01])(?![a-z\d])", _I)
 _DUAL_AUDIO = re.compile(r"dual[\s_.-]+audio", _I)
 # What a batch says beside the release tags.
-_BATCH_WORDS = frozenset({"batch", "end", "fin", "dualaudio"})
+_BATCH_WORDS = frozenset(
+    {"batch", "end", "fin", "dualaudio", "completed", "final", "finale", "tv", "ova", "ovas"}
+    | {"oad", "special", "specials", "uncensored", "raw", "hi10", "hi10p", "hi444pp"}
+)
+# Tags that open a title's compound too rarely to count: after one, a hyphen leads to the group.
+_NEVER_IN_TITLE = frozenset(
+    {"completed", "batch", "dubbed", "uncensored", "remux", "bluray", "bdrip", "dvdrip", "hdtv"}
+    | {"web", "webdl", "webrip"}
+)
 _REPEATED_EPISODE = re.compile(r"[ex](\d{1,3})(?!\d)", _I)
 _REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
 _NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
@@ -559,6 +567,16 @@ def _is_tag(word: str) -> bool:
     )
 
 
+def _without_group(word: str) -> str:
+    """The last word of a name without the group on it ("BD-GRP"), when it is a tag: not
+    a compound such as "Real-Time", both halves capitalised as a title's are."""
+    head, _, group = word.rpartition("-")
+    compound = head.lower() not in _NEVER_IN_TITLE and all(
+        part.isalpha() and part.istitle() for part in (head, group)
+    )
+    return head if head and not compound and _is_tag(head) else word
+
+
 def _is_range(first: str, hyphen: str, second: str, after: str) -> bool:
     """Whether the second number of "01 - 12" ends a range, and does not start an episode's
     title ("07 - 10 Years Later"). *after* is what follows it in the name."""
@@ -573,6 +591,9 @@ def _is_range(first: str, hyphen: str, second: str, after: str) -> bool:
     after = _CHANNELS.sub(r"\1\2", _CODEC_GAP.sub(r"\1", _DUAL_AUDIO.sub("dualaudio", after)))
     words = [w for w in _NEXT_TOKEN.findall(after) if w != "-"]
     ends = ("[", "(", "{", "+")
+    last = next((i for i, w in enumerate(words) if w.startswith(ends)), len(words)) - 1
+    if last >= 0:
+        words[last] = _without_group(words[last])
     if not words or words[0].startswith(ends):
         return True
     return _is_tag(words[0]) and (len(words) == 1 or words[1].startswith(ends) or _is_tag(words[1]))

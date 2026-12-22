@@ -43,6 +43,8 @@ from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
 from mediaman.web.routes.settings.engine_check import router as engine_check_router
 from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
+from mediaman.web.routes.settings.engine_doubts import router as engine_doubts_router
+from mediaman.web.routes.settings.engine_files import router as engine_files_router
 from mediaman.web.routes.settings.engine_indexers import router as engine_indexers_router
 from mediaman.web.routes.settings.engine_media import router as engine_media_router
 from mediaman.web.routes.settings.engine_test import router as engine_test_router
@@ -72,6 +74,15 @@ _ZONE_REGIONS = (
     "Indian/",
     "Pacific/",
 )
+
+
+def _episodes_to_check(conn: sqlite3.Connection) -> int:
+    """How many episodes wait for a person to settle their number."""
+    if not engine_settings_shown():
+        return 0
+    from mediaman.domain.engine import quality_files
+
+    return quality_files.episodes_to_check(conn)
 
 
 def _swaps_held_by_arr(conn: sqlite3.Connection) -> bool:
@@ -180,6 +191,7 @@ def settings_page(request: Request) -> Response:
             "ai_picks_people": len(picks_people(conn, now_utc())),
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
+            "episodes_to_check": _episodes_to_check(conn),
             "move_in_path": MOVE_IN_PATH if library_still_in_arr(conn) else None,
             "arr_saved": arr_is_configured(conn),
             "arr_held": _swaps_held_by_arr(conn),
@@ -194,5 +206,7 @@ router.include_router(ai_budget_router)
 router.include_router(engine_indexers_router)
 router.include_router(engine_clients_router)
 router.include_router(engine_media_router)
+router.include_router(engine_files_router)
+router.include_router(engine_doubts_router)
 router.include_router(engine_check_router)
 router.include_router(engine_test_router)

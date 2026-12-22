@@ -6,8 +6,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
+    UNNAMED_PACKS,
     EngineUnavailable,
     EpisodeRef,
     Overrides,
@@ -243,6 +245,53 @@ def test_the_queue_reads_the_searches_in_as_many_statements_however_many_are_mis
         counts.append(len(statements))
         conn.close()
     assert counts[0] == counts[1]
+
+
+def test_adding_a_tracked_show_again_presses_nothing_on_its_way_or_not_out_yet(conn):
+    _, show = _missing_titles(conn, 0, unaired=3)
+    state.begin_grab(
+        conn, tracking_id="ref-2", kind="tv", title_id=show, release_title="x",
+        origin="backlog", now=_at(1), episode_ids=[
+            r[0] for r in conn.execute(
+                "SELECT id FROM engine_episodes WHERE series_id = ? AND season_number = 2",
+                (show,),
+            )
+        ],
+    )  # fmt: skip
+    engine = _on_engine(conn)
+
+    engine.add_title(TitleKey("tv", 700))
+
+    assert engine._parts.runner.pressed == [Unit("tv", show, 1)]
+
+
+@pytest.mark.parametrize(
+    ("reason", "started", "finished", "outcome", "again"),
+    [
+        ("press", None, None, None, False),  # a person's search waits
+        ("backlog", 0.1, None, None, True),  # one nobody asked for runs: it becomes theirs
+        ("press", 0.1, 0.1, "none_found", False),  # a person's has just looked
+        ("press", 1, 1, "none_found", True),  # that was a while ago
+        ("press", 0.1, 0.1, "grabbed", True),  # what it took is missing again: cancelled
+        ("press", 0.1, 0.1, "unavailable", True),  # it could not look
+        ("backlog", None, None, None, True),  # one waiting its turn goes ahead
+    ],
+)
+def test_adding_a_title_again_searches_only_when_no_search_stands_for_the_person(
+    conn, reason, started, finished, outcome, again
+):
+    (film,), _ = _missing_titles(conn, 1)
+    job = search_state.enqueue(conn, Unit("movie", film), reason, _at(1))
+    conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = ? WHERE id = ?",
+        (*(None if h is None else _at(h) for h in (started, finished)), outcome, job),
+    )
+    conn.commit()
+    engine = _on_engine(conn)
+
+    engine.add_title(TitleKey("movie", 600))
+
+    assert bool(engine._parts.runner.pressed) is again
 
 
 def test_search_now_presses_each_missing_season_of_the_title_and_no_other(conn):
@@ -596,3 +645,26 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
         assert engine.still_to_write() == {"ref": None}
 
     assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]
+
+
+def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn):
+    show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=NOW.isoformat())
+    ends = ["none_taken", search_state.UNNAMED_PACKS, "none_found"]
+    for season, outcome in enumerate(ends, 1):
+        store.add_season(conn, show, season)
+        store.add_episode(conn, show, season, 1, air_date_utc=_at(500))
+        job = search_state.enqueue(conn, Unit("tv", show, season), "backlog", _at(2))
+        conn.execute("UPDATE engine_search_jobs SET started_at = ? WHERE id = ?", (_at(2), job))
+        conn.commit()
+        state.finish_search_job(conn, job, outcome, _at(1))
+    engine = _on(conn, _Client(), _Watcher(None))
+
+    assert [(q.episodes[0].season, q.attention) for q in engine.queue()] == [
+        (1, ""),
+        (2, UNNAMED_PACKS),
+        (3, ""),
+    ]
+    told = [p for p in engine.health().problems if "names" in p]
+    assert len(told) == 1 and "Harbour Lights, season 2" in told[0]
+    [card] = engine_queue(engine, NOW)[0]
+    assert card["search_hint"].startswith(UNNAMED_PACKS)
