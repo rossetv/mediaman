@@ -22,6 +22,8 @@ function page({ gets, noTracks = false }) {
   let subtitles = [];
   let host = null;
   let given = null;
+  let made = 0;
+  let closed = 0;
   const ctx = {
     document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, encodeURIComponent,
     setTimeout: (fn) => timers.push(fn), clearTimeout: (id) => { timers[id - 1] = null; },
@@ -45,7 +47,8 @@ function page({ gets, noTracks = false }) {
     fadeEnds() {}, nameIn: (c) => c, langWords: () => 'English',
     create: (opts) => {
       host = opts;
-      return { set: (state) => { given = state; }, close() {}, openLanguages: (by) => log.push(by === opener ? 'chooser by the opener' : 'chooser') };
+      made += 1;
+      return { set: (state) => { given = state; }, close() { closed += 1; }, openLanguages: (by) => log.push(by === opener ? 'chooser by the opener' : 'chooser') };
     },
   };
   let stack = [];
@@ -70,6 +73,8 @@ function page({ gets, noTracks = false }) {
   const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, detail: 1 }));
   return {
     log, press, rows, pane,
+    openOne: async (key) => { ctx.MM.title.more.langs({ key, title: 'Quarry', episode: null }, opener); await settle(); },
+    kept: () => made - closed,
     given: () => given,
     openSeason: async () => { ctx.MM.title.more.open({ key: '42', title: 'Harbour Lights', episode: { number: 1, title: '' }, season: { name: 'Season 3', keys: ['42', '43'] } }, opener); await settle(); },
     open: async () => { ctx.MM.title.more.open({ key: '42', title: 'Quarry', episode: null }, opener); await settle(); },
@@ -140,6 +145,13 @@ const scenarios = {
     p.press(p.rows()[0]);
     await settle();
     return { rows, lost: lost.subs(), asked: p.log.filter((x) => x === 'asked').length, log: p.log, given: p.given().wholeSeason };
+  },
+
+  /* A person who looks at many titles, then at the first again. */
+  async many() {
+    const p = page({ gets: [at(null)] });
+    for (let n = 1; n <= 70; n++) await p.openOne(String(n));
+    return { kept: p.kept() };
   },
 
   async languages() {

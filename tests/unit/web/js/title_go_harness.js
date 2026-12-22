@@ -171,6 +171,14 @@ const SCENARIOS = {
     await w.fail(404);
     return { next: w.next() };
   },
+  /* Evicted as it is read: only the ref it now goes by is answered. */
+  async evicted() {
+    const w = watching(nowOf('ttl_coming'));
+    await w.step(5000);
+    await w.answer({ ok: true, library_ref: 'tmdb-movie-77' });
+    return { changed: w.seen.changed.length, arrived: w.seen.arrived, held: !!w.watch.get().seasons };
+  },
+
   async landing() {
     const show = TITLES.ttl_coming_show.now;
     const w = watching(show);

@@ -126,3 +126,7 @@ def test_an_admin_is_told_what_a_film_would_take_asked_for_once() -> None:
 
 def test_try_again_leaves_the_focus_on_the_button_above_it() -> None:
     assert _run("retryFocus") == {"asked": 2, "onButton": True}
+
+
+def test_a_film_evicted_as_it_is_read_has_the_whole_title_read_again() -> None:
+    assert _run("evicted") == {"changed": 0, "arrived": 1, "held": True}

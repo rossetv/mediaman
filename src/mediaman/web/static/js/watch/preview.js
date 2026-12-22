@@ -955,7 +955,7 @@
       var href = safePath(stand.href);
       return href ? playLink(stand.text.split(' ')[0], href) : null;
     }
-    var downloads = stand.mode === 'way' || stand.mode === 'stuck';
+    var downloads = stand.listed && (stand.mode === 'way' || stand.mode === 'stuck');
     var go = el(downloads ? 'a' : 'button');
     if (downloads) go.setAttribute('href', '/?dl=1');
     else go.setAttribute('type', 'button');

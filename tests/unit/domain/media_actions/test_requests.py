@@ -175,6 +175,16 @@ def test_a_film_the_engine_already_wants_is_already_there(conn, users, fake):
     assert (result.outcome, result.status) == ("already_there", 409)
 
 
+def test_who_asks_for_a_film_already_on_its_way_joins_it_and_is_owed_the_mail(conn, users, fake):
+    _add(conn, user="guest")
+
+    result = _add(conn)
+
+    assert (result.status, result.extra["joined"]) == (409, True)
+    owed = conn.execute("SELECT username FROM download_notifications ORDER BY id").fetchall()
+    assert [r[0] for r in owed] == ["guest", "boss"]
+
+
 def test_a_film_evicted_is_wanted_again_when_a_person_asks(conn, users, fake):
     fake.add_title(FILM)
     fake.forget_files(FILM)

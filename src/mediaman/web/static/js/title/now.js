@@ -66,6 +66,8 @@
     }
 
     function take(next) {
+      // Evicted as it was read, the title goes by another ref: the whole of it says which.
+      if (!next.seasons) { arrived(); return; }
       var was = now;
       if (next.outage !== 'starting') starts = 0;
       else if (++starts >= STARTING_READS) next.stalled = true;

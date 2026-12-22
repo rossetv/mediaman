@@ -69,7 +69,7 @@
     function drawButton() {
       var mode = stand.mode;
       var press = mode === 'get' || mode === 'off';
-      var downloads = mode === 'way' || mode === 'stuck';
+      var downloads = stand.listed && (mode === 'way' || mode === 'stuck');
       var busy = pending && mode === 'get';
       attr(button, 'hidden', mode === 'none' ? '' : null);
       if (mode === 'none') return;

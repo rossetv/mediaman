@@ -204,3 +204,21 @@ def test_another_title_starts_shut_and_hears_nothing_of_the_last_ones_presses():
     out = _run("another")
     assert out["open"] == "false"
     assert out["said"] == ["Evicted yesterday to make room for Saltmarsh", "8 episodes"]
+
+
+def test_a_switch_sent_and_read_lets_go_of_its_row_though_the_season_is_shut():
+    out = _run("letGo")
+    assert out["off"] == ["8 episodes", True], "it can be asked for again"
+    assert out["again"][0].startswith("40%")
+
+
+def test_what_is_read_after_a_switch_was_sent_holds_whatever_it_says():
+    assert _run("readAgainst") == ["false", "true"]
+
+
+def test_a_season_plex_lists_opens_though_the_downloader_has_no_file_of_it():
+    assert _run("heldByPlexAlone") == {"tag": "BUTTON", "episodes": 1}
+
+
+def test_a_viewer_can_ask_for_seasons_while_nothing_moves_and_not_while_downloads_are_out():
+    assert _run("viewerWaits") == {"waiting": [True] * 3, "out": [False] * 3}

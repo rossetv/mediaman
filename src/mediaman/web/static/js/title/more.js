@@ -24,7 +24,10 @@
   var el = function (tag, cls, text) { return MM.dom.el(tag, cls, text); };
   var icon = function (name, cls) { return MM.dom.icon(name, cls); };
 
+  var MOST = 60;       // of the last titles and episodes opened, what is kept of them
+
   var made = {};       // by rating key: what was read of the title's tracks, and its chooser
+  var order = [];      // its keys, the last used at the end
   var follower = null; // of the swap the open sheet speaks of
 
   function button(cls, text) {
@@ -37,6 +40,12 @@
     var id = item.key + (item.season ? ':season' : '');
     var m = made[id] = made[id] || { data: null, failed: null, asking: null, chooser: null, paint: function () {} };
     m.item = item;
+    order = order.filter(function (k) { return k !== id; }).concat(id);
+    if (order.length > MOST) {
+      var old = order.shift();
+      if (made[old].chooser) made[old].chooser.close(false);
+      delete made[old];
+    }
     return m;
   }
 

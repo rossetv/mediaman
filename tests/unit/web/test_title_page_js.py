@@ -90,3 +90,12 @@ def test_a_film_deleted_from_under_its_page_stays_with_get() -> None:
         "hash": "#title=tmdb-movie-77",
         "button": "Get this film",
     }
+
+
+def test_a_viewer_joins_what_somebody_else_asked_for_and_is_then_told_of_the_mail() -> None:
+    out = _run("joins")
+    assert (out["way"], out["press"]) == (None, "Email me when it’s ready")
+    assert out["says"].startswith("It was asked for already.")
+    assert out["sent"] == 1
+    assert "You’ll get an email" in out["then"] and "Couldn’t" not in out["then"]
+    assert out["after"] == "/?dl=1"

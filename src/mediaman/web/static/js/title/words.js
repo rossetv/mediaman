@@ -7,6 +7,7 @@
  *                              icon     a symbol of _icons.html, or null
  *                              seasons  what a get asks for: their numbers, null for all of it
  *                              href     where play goes
+ *                              listed   whether this person's Downloads have it, on way and stuck
  *   line(d, now, admin, size)
  *                            the line under it: {text, bad, link} or null. link is
  *                            {act, text, seasons}, act: get, downloads, settings, mail, refresh
@@ -122,7 +123,7 @@
   /* ── The button ── */
 
   function shown(mode, text, icon, more) {
-    var b = { mode: mode, text: text, icon: icon || null, pct: null, live: false, seasons: null, href: null };
+    var b = { mode: mode, text: text, icon: icon || null, pct: null, live: false, seasons: null, href: null, listed: false };
     for (var key in more) b[key] = more[key];
     return b;
   }
@@ -161,6 +162,15 @@
   }
 
   W.stand = function (d, now, admin) {
+    var b = standing(d, now, admin);
+    b.listed = isListed(now, admin);
+    return b;
+  };
+
+  /* A viewer's Downloads have only what they asked for themselves. */
+  function isListed(now, admin) { return admin || !!now.item && !!now.item.mine; }
+
+  function standing(d, now, admin) {
     if (d.play && d.in_library) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
     if (now.item) {
       if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', 'Out ' + day(now.airs, true), 'i-clock');
@@ -176,7 +186,7 @@
     if (starting && !now.stalled) return shown('off', 'Checking…', null, { live: true });
     var off = starting || now.outage === 'engine' || now.outage === 'unavailable';
     return shown(off ? 'off' : 'get', get.text, 'i-download', { seasons: get.seasons });
-  };
+  }
 
   /* ── The line under it ── */
 
@@ -209,7 +219,7 @@
     var next = '';
     delete it.next_look;
     var bare = D().facts(it, outage);
-    if (x.next_look && x.told !== 'unavailable' && x.told !== 'daily_limit' && outage !== 'client' && outage !== 'paused') {
+    if (x.next_look && x.told !== 'unavailable' && x.told !== 'daily_limit' && outage !== 'client' && outage !== 'paused' && outage !== 'waiting') {
       it.next_look = x.next_look;
       next = D().facts(it, outage).slice(bare.length).trim();
     }
@@ -330,6 +340,17 @@
     return say(nameOf(d, soon.number) + when + (soon.asked ? ' It’s looked for by itself once it’s out.' : ''));
   }
 
+  /* *line* of a title that others asked for: this person is told of it only where they ask to be. */
+  function askedByOthers(d, now, line) {
+    var text = (line && line.text ? line.text + ' ' : '') + 'It was asked for already.';
+    if (line && line.link) return say(text, { link: line.link });
+    if (now.mail === 'on' && (d.download || d.seasons_request)) {
+      var coming = now.seasons.filter(function (s) { return s.part; }).map(function (s) { return s.number; });
+      return say(text, { link: { act: 'get', text: 'Email me when it’s ready', seasons: d.kind === 'movie' ? null : coming } });
+    }
+    return withMail(text, mailOf(now, false));
+  }
+
   W.line = function (d, now, admin, size) {
     if (now.lost) return say('Can’t reach mediaman. As it was a moment ago.');
     var playing = W.stand(d, now, admin).mode === 'play';
@@ -350,7 +371,8 @@
         return say(stopped(note.title) + (note.line ? ' ' + note.line : ''));
       }
     }
-    return d.kind === 'movie' ? filmLine(d, now, admin, playing, size) : showLine(d, now, admin, playing);
+    var line = d.kind === 'movie' ? filmLine(d, now, admin, playing, size) : showLine(d, now, admin, playing);
+    return playing || !now.item || isListed(now, admin) ? line : askedByOthers(d, now, line);
   };
 
   /* ── A season's row ── */

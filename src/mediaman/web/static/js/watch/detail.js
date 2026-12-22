@@ -2320,7 +2320,8 @@
     var d = c.data;
     if (d.kind === 'movie') return Promise.resolve(true);
     var picked = d.now.seasons.filter(function (s) {
-      return numbers ? numbers.indexOf(s.number) >= 0 : s.number && s.askable && s.status !== 'not_out';
+      // One on its way already is only joined.
+      return numbers ? numbers.indexOf(s.number) >= 0 && !s.part : s.number && s.askable && s.status !== 'not_out';
     });
     if (picked.length <= MANY) return Promise.resolve(true);
     var counted = {};
@@ -2378,7 +2379,7 @@
         sent();
         var said = err.data || {};
         // Sent twice: how it stands says the rest.
-        if (said.duplicate) return { ok: true };
+        if (said.duplicate || said.joined) return { ok: true };
         // A viewer is not told which service failed.
         var why = err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, 'Something went wrong.');
         throw { text: said.setup || 'Couldn’t add ' + title + '. ' + why, final: !!said.setup || refusedOutright(err) };

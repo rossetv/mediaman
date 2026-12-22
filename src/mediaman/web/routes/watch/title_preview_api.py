@@ -369,7 +369,7 @@ def api_watch_preview(
     # At the ref the page reads it again by.
     at = out["library_ref"] or out["tmdb_ref"] or ref
     now = title_now.build(conn, request.app.state.config.secret_key, username, at)
-    return respond_ok({**_trimmed(out), "now": now})
+    return respond_ok({**_trimmed(out), "now": now or title_now.NOTHING})
 
 
 def _other_title(

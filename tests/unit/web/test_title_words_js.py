@@ -140,6 +140,24 @@ def test_why_nothing_was_found_and_when_it_looks_next() -> None:
     assert "Next look" not in _ask(["told", TITLES["ttl_lost"]["now"]["item"], True, "client"])[0]
 
 
+def test_a_title_others_asked_for_is_not_said_to_be_in_ones_downloads_and_can_be_told_of_by_mail():
+    item = {**TITLES["ttl_coming"]["now"]["item"], "mine": False}
+
+    def said(mail, admin=False, name="ttl_coming", mine=False):
+        d, now = _title(name, mail=mail, item={**item, "mine": mine})
+        button, line = _ask(["stand", d, now, admin], ["line", d, now, admin])
+        return button["listed"], line and line["link"] and line["link"]["act"], line
+
+    listed, act, line = said("on")
+    assert (listed, act, line["link"]["seasons"]) == (False, "get", None)
+    assert line["text"].endswith("It was asked for already.")
+    assert said("off")[:2] == said("none")[:2] == (False, "mail")
+    assert said(None)[:2] == (False, None)
+    # A show's press joins the seasons on their way.
+    assert said("on", name="ttl_coming_show")[2]["link"]["seasons"]
+    assert said("on", mine=True)[0] is said("on", admin=True)[0] is True
+
+
 def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
     assert "switched off" in _line("ttl_off")
     assert _line("ttl_off", admin=False) == "This isn’t in the library yet."

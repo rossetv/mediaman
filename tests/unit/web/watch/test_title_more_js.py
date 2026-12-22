@@ -60,3 +60,7 @@ def test_a_season_has_its_languages_alone_for_all_its_episodes() -> None:
     assert out["asked"] == 0
     assert out["log"] == ["sheet closed", "chooser by the opener"]
     assert out["given"] == {"name": "Season 3", "keys": ["42", "43"]}
+
+
+def test_only_the_last_titles_opened_are_kept() -> None:
+    assert _run("many") == {"kept": 60}

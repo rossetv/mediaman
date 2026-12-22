@@ -105,10 +105,8 @@
 
   function size(s) { return (s.now && (s.now.all || s.now.out)) || s.episode_count || 0; }
 
-  function here(s) {
-    var n = s.now;
-    return n && typeof n.have === 'number' ? n.have > 0 : !!s.key;
-  }
+  /* Whether something of it can be watched: Plex lists it, though the downloader may have no file of it. */
+  function here(s) { return !!s.key || !!s.now && s.now.have > 0; }
 
   /* A viewer opens what has something here; an admin also what is on its way, to switch it. */
   function openable(s) {
@@ -747,6 +745,7 @@
     draw: draw,
     open: function (n) { if (host && byNumber(n)) jump(n, null); },
     ref: ref,
+    here: here,
     redraw: redraw,
     fail: fail,
     focus: focus,

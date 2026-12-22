@@ -359,6 +359,7 @@
         : minutes < 1 ? 'As it was a moment ago.' : 'As it was ' + duration(minutes) + ' ago.', true);
     }
     if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' });
+    if (code === 'waiting') return out('Nothing is moving right now', 'You can still ask for things. They come once downloads go on.');
     if (!admin || code === 'unavailable') {
       return out('Downloads aren’t available right now', 'Nothing is lost. They go on once downloads are back.');
     }

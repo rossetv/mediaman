@@ -41,6 +41,16 @@ def test_a_film_not_asked_for_can_be_asked_for_while_the_download_program_is_out
     assert "Nothing is moving" not in line
 
 
+def test_a_viewer_can_ask_while_nothing_moves_and_is_told_that_it_waits() -> None:
+    mode, line = _said("ttl_none", False, "waiting")
+    assert (mode, "Nothing is moving" in line) == ("get", False)
+    assert _said("ttl_coming", False, "waiting") == (
+        "way",
+        "Nothing is moving right now. You can still ask for things. "
+        "They come once downloads go on.",
+    )
+
+
 def test_nothing_can_be_asked_for_while_mediaman_s_downloader_is_out() -> None:
     assert _said("ttl_none", True, "engine") == (
         "off",

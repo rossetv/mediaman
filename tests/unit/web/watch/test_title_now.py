@@ -606,16 +606,32 @@ def test_setup_not_done_is_said_at_every_read(client, fake, monkeypatch):
     [
         (lambda fake, mp: mp.setenv("MEDIAMAN_ENGINE", "off"), "off", "off"),
         (lambda fake, mp: mp.setattr(current, "_published", [None]), "starting", "unavailable"),
-        (lambda fake, mp: fake.pause_client(), "paused", "unavailable"),
+        (lambda fake, mp: fake.pause_client(), "paused", "waiting"),
         (lambda fake, mp: None, None, None),
     ],
 )
-def test_a_viewer_is_told_only_that_downloads_are_off_or_unavailable(
+def test_a_viewer_is_told_whether_asking_works_and_not_what_is_out(
     client, fake, monkeypatch, break_, admins, viewers
 ):
     break_(fake, monkeypatch)
 
     assert (_film(client)["outage"], _film(client, "mia")["outage"]) == (admins, viewers)
+
+
+@pytest.mark.parametrize("what", ["title", "preview"])
+def test_a_pick_saved_without_a_tmdb_id_stands_as_nothing(client, conn, what):
+    conn.execute(
+        "INSERT INTO user_picks (username, title, media_type, tmdb_id, reason, batch_id, created_at)"
+        " VALUES ('mia', 'Old Pick', 'movie', NULL, '', 'b', ?)",
+        (NOW.isoformat(),),
+    )
+    conn.commit()
+    (pick,) = conn.execute("SELECT MAX(id) FROM user_picks").fetchone()
+
+    now = client("mia").get(f"/api/watch/{what}/pick-{pick}").json()["now"]
+
+    assert set(now) == VIEWER["now"]
+    assert (now["item"], now["seasons"], now["outage"]) == (None, [], None)
 
 
 @pytest.mark.parametrize("choice", ["on", "off"])

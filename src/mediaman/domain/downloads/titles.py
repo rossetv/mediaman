@@ -257,7 +257,7 @@ class Built:
     #: The queue's cards, for what reads them by download.
     response: DownloadsResponse
     rows: tuple[Row, ...] = ()
-    #: "", off, starting, engine, client or paused.
+    #: "", off, starting, engine, client or paused; see `told_outage` for a viewer's.
     outage: str = ""
 
 
@@ -1076,12 +1076,22 @@ def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool)
     return [item for _, item in listed]
 
 
+def told_outage(outage: str, *, admin: bool) -> str:
+    """*outage* as a person is told it. A viewer is told that downloads are switched off, that
+    nothing moves for now though asking works (``waiting``), or only that they are unavailable."""
+    if admin or outage in ("", "off"):
+        return outage
+    return "waiting" if outage in ("client", "paused") else "unavailable"
+
+
 def answer(
     conn: sqlite3.Connection, secret_key: str, username: str, *, admin: bool
 ) -> dict[str, object]:
     """The body of GET /api/downloads: what *username* may see of the list."""
     found = built(conn, secret_key)
-    outage = found.outage if admin or not found.outage else "unavailable"
+    outage = told_outage(found.outage, admin=admin)
+    if outage == "off" and not admin:
+        outage = "unavailable"
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,

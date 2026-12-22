@@ -1211,7 +1211,8 @@ def api_watch_title(
         assert title is not None
         # At the ref the page reads it again by.
         at = title.get("library_ref") or title.get("tmdb_ref") or ref
-        title["now"] = title_now.build(conn, request.app.state.config.secret_key, username, at)
+        secret = request.app.state.config.secret_key
+        title["now"] = title_now.build(conn, secret, username, at) or title_now.NOTHING
         return respond_ok(title)
 
     def without_tmdb(otherwise: JSONResponse) -> JSONResponse:

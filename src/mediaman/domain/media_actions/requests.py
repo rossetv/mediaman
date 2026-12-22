@@ -474,6 +474,19 @@ def _record_engine_add(
         logger.exception("'%s' was asked for but could not be recorded", title)
 
 
+def _on_its_way(tmdb_id: int) -> bool:
+    """Whether the film is wanted and not here yet."""
+    key = TitleKey("movie", tmdb_id)
+    try:
+        state = current.engine().states([key]).get(key)
+    except EngineError:
+        return False
+    return state is not None and state.status not in (
+        TitleStatus.IN_LIBRARY,
+        TitleStatus.NOT_WANTED,
+    )
+
+
 def _waiting(kind: Literal["movie", "tv"], tmdb_id: int) -> bool:
     """Whether the engine still has something of the title to search for."""
     key = TitleKey(kind, tmdb_id)
@@ -585,6 +598,8 @@ def add_title(
         _release_download(user, tmdb_id, kind, token)
     there = not result.ok and result.outcome == "already_there"
     again = there and requested.took_back(conn, user, kind, tmdb_id) is not None
+    # Somebody else's asking has it on its way: they are told of it by mail as well.
+    joins = there and ask_held and kind == "movie" and _on_its_way(tmdb_id)
     if result.ok or again or (ask_held and result.status == 409):
         try:
             requested.record_ask(
@@ -598,12 +613,13 @@ def add_title(
                 seasons=result.started_seasons,
                 asked_for=_asked_seasons(kind, picks),
             )
-            if again:
+            if again or joins:
                 _mail_again(conn, kind, tmdb_id, title, user, notify_email)
         except (sqlite3.Error, EngineError):
             logger.exception("Who asked for '%s' could not be recorded", title)
+            joins = False
         forget_built()
-    return result
+    return replace(result, extra={**result.extra, "joined": True}) if joins else result
 
 
 def _mail_again(

@@ -133,6 +133,14 @@ def _title(conn: sqlite3.Connection, username: str, ref: str) -> _Title | str | 
     return _Title(media, tmdb_id, tvdb_id, library_ref, name, engine, tracked)
 
 
+#: The `now` of a title nobody can ask about: a pick saved with no TMDB id.
+NOTHING: dict[str, Any] = {
+    "ok": True, "library_ref": None, "tracked": False, "follows": False, "setup": "",
+    "outage": None, "mail": None, "mailed": False, "item": None, "copy": None, "evicted": None,
+    "airs": None, "seasons": [],
+}  # fmt: skip
+
+
 def build(
     conn: sqlite3.Connection, secret_key: str, username: str, ref: str
 ) -> dict[str, Any] | None:
@@ -169,9 +177,7 @@ def build(
     email = get_user_email(conn, username)
     # A season asked for by itself has a notice of its own.
     asked_seasons = (s["number"] for s in seasons if s["part"])
-    # A viewer is told that downloads are switched off, as the page says so; any other outage
-    # only as their being unavailable.
-    outage = found.outage if admin or found.outage in ("", "off") else "unavailable"
+    outage = titles.told_outage(found.outage, admin=admin)
     evicted = airs = None
     if title.kind == "movie" and library_ref is None:
         evicted = _evicted_film(conn, username, title.tmdb_id, admin=admin)
@@ -524,4 +530,4 @@ def api_watch_title_find(
     return respond_ok({"items": items})
 
 
-__all__ = ["build", "missing", "router"]
+__all__ = ["NOTHING", "build", "missing", "router"]

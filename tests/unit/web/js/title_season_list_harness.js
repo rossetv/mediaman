@@ -287,6 +287,59 @@ const scenarios = {
     return { season, rows, episode };
   },
 
+  /* A season switched off, its row shut again: how it stands once the server has answered, and once
+     somebody asks for it again. */
+  async letGo() {
+    const facts = JSON.parse(JSON.stringify(FACTS));
+    facts.engine.seasons = [{ number: 5, wanted: true, id: null, keep: null }];
+    const t = setUp('ttl_mixed', { admin: true, facts });
+    const row = () => [t.said(5), !!t.press(5)];
+    await t.open(5, answer([], [miss(1), miss(2)]));
+    t.click(t.row(5).querySelector('.st__f'));
+    t.calls.later[0].resolve({ ok: true });
+    await t.settle();
+    t.click(t.head(5));
+    await t.wait(1000);
+    const read = (wanted) => { t.state.facts = JSON.parse(JSON.stringify(facts)); t.state.facts.engine.seasons[0].wanted = wanted; t.draw(); };
+    Object.assign(t.season(5), { status: 'not_asked', asked: false, askable: true, part: null, coming: [] });
+    read(false);
+    const off = row();
+    Object.assign(t.season(5), { status: 'downloading', asked: true, askable: false, part: { state: 'downloading', percent: 40, minutes: 9 } });
+    read(true);
+    return { off, again: row() };
+  },
+
+  /* A press answered, and switched on again by somebody before it is read: what is read holds. */
+  async readAgainst() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    await t.open(3, answer([held(1)], [miss(2)]));
+    const on = () => t.row(3).querySelector('.st__f .tog').getAttribute('aria-checked');
+    t.click(t.row(3).querySelector('.st__f'));
+    t.calls.later[0].resolve({ ok: true });
+    await t.settle();
+    const before = on();
+    t.state.facts = JSON.parse(JSON.stringify(FACTS));
+    t.draw();
+    return [before, on()];
+  },
+
+  /* A season Plex lists and the downloader has no file of. */
+  async heldByPlexAlone() {
+    const t = setUp('ttl_mixed');
+    Object.assign(t.season(2), { status: 'held', have: 0 });
+    t.draw();
+    const tag = t.head(2).tagName;
+    await t.open(2, answer([held(1)], []));
+    return { tag, episodes: t.episodes(2).length };
+  },
+
+  /* What a viewer may press while the download program is paused, and while downloads are out. */
+  async viewerWaits() {
+    const t = setUp('ttl_mixed');
+    const presses = (outage) => { t.state.now.outage = outage; t.draw(); return [1, 10, 15].map((n) => !!t.press(n)); };
+    return { waiting: presses('waiting'), out: presses('unavailable') };
+  },
+
   /* The seasons of a show the library does not hold count their episodes, with their year. */
   async away() {
     const t = setUp('ttl_none_show');
@@ -319,6 +372,7 @@ const scenarios = {
     const none = setUp('ttl_many');
     none.state.now.tracked = false;
     none.state.d.in_library = false;
+    none.state.d.seasons.forEach((s) => { s.key = null; });
     none.state.now.seasons.forEach((s) => Object.assign(s, { status: 'not_asked', asked: false, askable: true, have: 0, part: null }));
     none.draw();
     const whole = none.host.querySelector('.tl-rest');

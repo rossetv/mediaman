@@ -127,7 +127,7 @@
   /* *b* made to look and to say what *stand* does, in *text*; *own* and *inner* are the classes
      of the place it stands in. */
   function dress(b, own, stand, text, inner) {
-    var downloads = stand.mode === 'way' || stand.mode === 'stuck';
+    var downloads = stand.listed && (stand.mode === 'way' || stand.mode === 'stuck');
     b.className = 'btn ' + own + ' ttl-go is-' + stand.mode + ' ' + LOOKS[stand.mode];
     b.textContent = '';
     if (stand.pct > 0) {
@@ -187,7 +187,8 @@
       return { asked: true, setup: !!r.setup };
     }, function (err) {
       var said = err.data || {};
-      if (said.duplicate) return { asked: true };
+      // Joined, how it stands says the rest.
+      if (said.duplicate || said.joined) return { asked: true };
       var setup = said.setup;
       if (err.status === 409) {
         core.toast(setup ? d.title + ' was asked for already. ' + setup : MM.api.messageOf(err, d.title + ' has already been added.'),

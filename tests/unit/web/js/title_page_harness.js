@@ -92,6 +92,18 @@ const scenarios = {
     return { no: await run(false, false), yes: await run(true, true) };
   },
 
+  // A viewer's page of a film somebody else asked for, and its press to be told of it by mail.
+  async joins() {
+    const item = (mine) => nowOf({ mail: 'on', mailed: mine, item: Object.assign(onItsWay('searching'), { group: 'way', mine }) });
+    const refusal = Object.assign(new Error('added'), { status: 409, error: 'already_there', data: { joined: true } });
+    const p = await opened(film({ now: item(false) }), { posted: { '/api/search/download': refusal } });
+    const link = () => p.q('[data-ttl-part="under"]').querySelector('.ttl-link');
+    const out = { way: main(p).getAttribute('href'), says: under(p), press: link().textContent };
+    p.state.now = item(true);
+    await press(p, link());
+    return Object.assign(out, { sent: posts(p).length, then: under(p), after: main(p).getAttribute('href') });
+  },
+
   async refused() {
     const refusal = (data) => Object.assign(new Error('x'), { status: 409, data });
     const p = await opened(film(), { posted: { '/api/search/download': refusal({ message: 'Deleted by an admin.' }) } });

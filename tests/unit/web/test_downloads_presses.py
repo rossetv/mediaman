@@ -583,7 +583,8 @@ def test_asking_again_after_cancelling_lists_it_again_and_owes_the_mail(
         TestClient(app_factory(submit.router, conn=conn)).post(_link(conn, secret_key, "sam"))
 
     assert [r.tmdb_id for r in asked.requests_of(conn, "sam")] == [FILM.tmdb_id]
-    assert _mails_owed(conn) == ["sam@example.com"]
+    # Maya, who asked for what was on its way, is owed one too.
+    assert _mails_owed(conn) == ["maya@example.com", "sam@example.com"]
 
 
 def _ask_season_2(conn, by: str, name: str) -> None:

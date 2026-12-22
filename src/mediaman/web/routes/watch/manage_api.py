@@ -18,6 +18,7 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Engine,
@@ -264,7 +265,7 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
         requested.disclaim(conn, title.key.kind, title.key.tmdb_id, named)
     else:
         jobs.stopped_by_a_person(conn, engine, title.key, pressed_at)
-    jobs.forget_built()
+    forget_built()
     return _answer(conn, ref, admin)
 
 
@@ -317,7 +318,7 @@ def manage_search(
         return not_found()
     except EngineUnavailable as exc:
         return respond_err("engine_unavailable", status=503, message=str(exc))
-    jobs.forget_built()
+    forget_built()
     return respond_ok({"searching": searching})
 
 

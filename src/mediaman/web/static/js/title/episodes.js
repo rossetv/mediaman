@@ -428,8 +428,20 @@
   function wanted(episode, s, read) {
     var key = episode === null ? String(s.number) : s.number + '|' + episode;
     var press = fetching[key];
-    if (press && press.on === !!read && press.sent) delete fetching[key];
+    if (press && press.sent && (press.on === !!read || press.from !== readFrom(s.number, episode))) delete fetching[key];
     return fetching[key] ? fetching[key].on : !!read;
+  }
+
+  /* The answer that says whether a season, or an episode of it, is wanted: one read after a press
+     was sent holds, whatever it says. */
+  function readFrom(number, episode) { return episode === null ? page().facts() : at(number).data; }
+
+  /* The seasons' switches are held to what is read, whether a season is drawn open or not. */
+  function settle() {
+    if (page().facts()) Object.keys(fetching).filter(function (key) { return /^\d+$/.test(key); }).forEach(function (key) {
+      var row = cardRow(Number(key));
+      if (row) wanted(null, { number: Number(key) }, row.wanted);
+    });
   }
 
   /* Whether the season was just switched off. What is being put in its place can no longer be stopped. */
@@ -441,6 +453,7 @@
 
   /* The season's `now`: of one just switched off, as it will be once that is sent. */
   function stands(s) {
+    settle();
     if (!stopping(s)) return s.now;
     return Object.assign({}, s.now, {
       part: null, coming: [], asked: false, askable: false, stopped: s.now.all || s.now.out,
@@ -465,6 +478,7 @@
     function done(answer) {
       if (mine !== loaded || answer === null) return;
       press.sent = true;
+      press.from = readFrom(s.number, episode);
       at(s.number).sig = null;
       page().refresh();
       kit().redraw();
@@ -529,7 +543,7 @@
     var now = s.now || {};
     var row = cardRow(s.number);
     var engine = (page().facts() || {}).engine;
-    var here = now.have === null || now.have === undefined ? !!s.key : now.have > 0;
+    var here = kit().here(s);
     var miss = now.all !== null && now.all !== undefined && now.have < now.all;
     var on = !!row && wanted(null, s, row.wanted);
     var parts = [];
@@ -608,7 +622,7 @@
     box.hidden = !parts.length;
   }
 
-  /* What the season's audio and subtitles are is read from the episode that plays next. */
+  /* Its copies are asked for by the episode that plays next, and what each of them has is read. */
   function languages(s, held, opener) {
     var next = held.filter(function (e) { return !e.watched; })[0] || held[0];
     MM.title.more.open({
