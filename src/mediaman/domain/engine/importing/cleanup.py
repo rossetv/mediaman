@@ -23,6 +23,7 @@ from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from mediaman.domain.engine.clients.base import (
     DownloadClient,
@@ -70,8 +71,16 @@ class Sharer(StrEnum):
     NOBODY = "nobody"
     #: Another finished job: its own cleanup takes the folder along.
     FINISHED = "finished"
-    #: A job still in the queue, or a grab the client no longer lists.
+    #: A job still in the queue, or a grab, whose files may be in the folder now.
     OTHER = "other"
+
+
+class Grabbed(NamedTuple):
+    """A grab not finished yet, as far as sharer_of cares."""
+
+    title: str
+    tracking_id: str
+    state: str
 
 
 @dataclass(frozen=True)
@@ -94,9 +103,18 @@ def remove_history(client: DownloadClient, job: DownloadJob, *, recorded: bool) 
     return Cleaned(Outcome.REMOVED)
 
 
-def sharer_of(job: DownloadJob, jobs: Iterable[DownloadJob], titles: Collection[str]) -> Sharer:
-    """Who shares the folder of the finished *job*, among the client's *jobs* and the release
-    *titles* of the other grabs not finished yet. Letter case is ignored, as some disks do."""
+def sharer_of(
+    job: DownloadJob,
+    jobs: Collection[DownloadJob],
+    grabs: Iterable[Grabbed],
+    *,
+    direct: Callable[[], bool],
+) -> Sharer:
+    """Who shares the folder of the finished *job*, among the client's *jobs* and the other
+    *grabs* not finished yet. Only one whose files can be in the folder by now counts: the
+    next release is often named like the one that just failed. *direct* tells whether the
+    client writes into the folder while downloading (writes_direct). Letter case is ignored,
+    as some disks do."""
     if job.output_path is None:
         return Sharer.NOBODY
     folder = _folder_key(job.output_path)
@@ -107,11 +125,47 @@ def sharer_of(job: DownloadJob, jobs: Iterable[DownloadJob], titles: Collection[
         if other.in_history:
             if other.output_path is not None and _folder_key(other.output_path) == folder:
                 return Sharer.FINISHED
-        elif other.category == job.category and other.name.casefold() == folder.name:
+        elif (
+            other.category == job.category
+            and other.name.casefold() == folder.name
+            and _has_files(other, direct)
+        ):
             found = Sharer.OTHER
-    if folder.name in {title.casefold() for title in titles}:
-        found = Sharer.OTHER
+    listed = {other.tracking_id for other in jobs}
+    for grab in grabs:
+        # A queued or downloading grab whose job is listed was judged by that job above;
+        # one the client no longer lists may have finished.
+        may = grab.state in ("completed", "importing", "held") or (
+            grab.state in ("queued", "downloading") and grab.tracking_id not in listed
+        )
+        if may and grab.title.casefold() == folder.name:
+            found = Sharer.OTHER
     return found
+
+
+def _has_files(job: DownloadJob, direct: Callable[[], bool]) -> bool:
+    """Whether the queued *job* may have files in its finished folder. NZBGet writes there
+    only once the download is done (unpacking, moving) unless it writes direct. The client
+    reports a job that is post-processing as having nothing left, or as paused with only the
+    par files left that nothing asked for."""
+    begun = job.remaining_bytes < job.total_bytes
+    if direct():
+        return begun or job.status is JobStatus.DOWNLOADING
+    return begun and (job.remaining_bytes == 0 or job.status is JobStatus.PAUSED)
+
+
+def writes_direct(client: DownloadClient, job: DownloadJob, mapper: PathMapper) -> bool:
+    """Whether the client may write into the finished *job*'s folder while another job of
+    its name still downloads: it has no InterDir, or an ``_unpack`` folder is there, where
+    NZBGet's DirectUnpack extracts as it downloads. Raises DownloadClientError."""
+    if not client.inter_dir():
+        return True
+    if job.output_path is None:
+        return False
+    try:
+        return (Path(mapper.map(job.output_path)) / "_unpack").is_dir()
+    except ValueError:
+        return False
 
 
 def _folder_key(path: str) -> PurePosixPath:
@@ -178,11 +232,11 @@ def remove_jobs(
     tracking_ids: Iterable[str],
     *,
     mapper: PathMapper,
-    titles: Collection[str] = (),
+    titles: Collection[Grabbed] = (),
 ) -> dict[str, Cleaned]:
     """Remove the client's jobs with these tracking ids, each by remove_job. A job the
     client does not list is not there to remove; a client that does not answer fails
-    them all. *titles* are the releases of the other grabs not finished yet (sharer_of)."""
+    them all. *titles* are the other grabs not finished yet (sharer_of)."""
     wanted = set(tracking_ids)
     if not wanted:
         return {}
@@ -204,7 +258,13 @@ def remove_jobs(
                 job,
                 category_root=roots.get(job.category),
                 mapper=mapper,
-                sharer=functools.partial(sharer_of, job, jobs, titles),
+                sharer=functools.partial(
+                    sharer_of,
+                    job,
+                    jobs,
+                    titles,
+                    direct=functools.partial(writes_direct, client, job, mapper),
+                ),
             )
             if done[tracking].outcome is Outcome.REMOVED:
                 jobs.remove(job)

@@ -493,6 +493,27 @@ def _reads(by_name):
     return read
 
 
+@pytest.mark.parametrize(
+    ("good", "result"),
+    [(85, Result.IMPORTED), (40, Result.FAILED)],
+    ids=["its size", "far smaller"],
+)
+def test_a_bad_file_left_in_the_folder_does_not_stand_for_a_good_one_of_its_size(
+    conn, lib, show, good, result
+):
+    root, job = lib
+    _, eps = show
+    _video(job / "obfuscated1.mkv", b"0" * 90)
+    _video(job / "obfuscated2.mkv", b"1" * good)
+    _grab(conn, [eps[0]])
+    read = _reads({"obfuscated1.mkv": "bad", "obfuscated2.mkv": 3000.0})
+    done = _importer(conn, read=read, runtime_min=45).import_job(_job(), str(job))
+    assert done.result is result
+    if result is Result.IMPORTED:
+        assert done.folder_removable
+        assert [p.read_bytes() for p in (root / "Example Show").rglob("*.mkv")] == [b"1" * good]
+
+
 def test_a_download_that_is_no_video_fails_its_release_like_any_failed_download(conn, lib, show):
     _, job = lib
     series, eps = show

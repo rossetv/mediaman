@@ -270,15 +270,15 @@ def aside_path(target: str) -> str:
     return posixpath.join(posixpath.dirname(target), f"{ASIDE_PREFIX}{digest}")
 
 
-def unfinished_titles(conn: sqlite3.Connection, *, but: str | None = None) -> list[str]:
-    """The releases of the grabs not finished yet, *but* the one with that tracking id: the
-    folder of each may hold its files, whether the client still lists its job or not."""
+def unfinished_titles(conn: sqlite3.Connection, *, but: str | None = None) -> list[cleanup.Grabbed]:
+    """The grabs not finished yet, *but* the one with that tracking id: the folder named as
+    one's release may hold its files (cleanup.sharer_of)."""
     rows = conn.execute(
-        "SELECT release_title FROM engine_grabs"
+        "SELECT release_title, tracking_id, state FROM engine_grabs"
         " WHERE state NOT IN ('imported', 'failed', 'cancelled') AND tracking_id IS NOT ?",
         (but,),
     ).fetchall()
-    return [str(title) for (title,) in rows]
+    return [cleanup.Grabbed(str(r[0]), str(r[1]), str(r[2])) for r in rows]
 
 
 def stop_for_eviction(

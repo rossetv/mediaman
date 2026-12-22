@@ -41,6 +41,7 @@ Nothing runs until start() is called.
 
 from __future__ import annotations
 
+import functools
 import logging
 import sqlite3
 import threading
@@ -754,9 +755,11 @@ class Watcher:
 
     def _sharer(self, client: DownloadClient, job: DownloadJob) -> cleanup.Sharer:
         """Who else has files in the job's folder. Raises DownloadClientError."""
-        titles = unfinished_titles(self._connect(), but=job.tracking_id)
+        grabs = unfinished_titles(self._connect(), but=job.tracking_id)
         # The queue first: a job that finishes between the two reads is then in the history.
-        return cleanup.sharer_of(job, client.queue() + client.history(), titles)
+        jobs = client.queue() + client.history()
+        direct = functools.partial(cleanup.writes_direct, client, job, self._mapper)
+        return cleanup.sharer_of(job, jobs, grabs, direct=direct)
 
     def _remove_bad_files(self, job: DownloadJob, flagged: Sequence[Left]) -> None:
         """Remove the files of a finished import that are no video from a folder that stays
