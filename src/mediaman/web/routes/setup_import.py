@@ -10,8 +10,9 @@ only for the same session. A restart loses the job; what it brought in is kept, 
 whole, and it can simply be run again.
 
 It is offered on first run: once setup has finished nothing new starts here, though a job
-already running can still be watched and stopped. The one exception is the move from Sonarr and
-Radarr, for an install that still has their settings saved. Reading Plex's libraries for the folders to
+already running can still be watched and stopped. Two things may still start then: the move from
+Sonarr and Radarr, for an install that still has their settings saved, and the reading from Plex
+that finishing setup asked for and that has not ended whole. Reading Plex's libraries for the folders to
 suggest can take minutes, so that is a job too (a ``scan``), under the same rules.
 
 The engine's modules are imported only when a job needs them, so an app with the engine off
@@ -40,7 +41,9 @@ from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.setup.progress import read_progress
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
-from mediaman.shared.arr_move import arr_is_configured
+from mediaman.shared import arr_move
+from mediaman.shared.arr_move import arr_is_configured, has_titles_from
+from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository.settings import write_settings
@@ -89,6 +92,7 @@ _EXPIRED = {
     "message": "This import is no longer held here, so its keys are gone. Start it again.",
 }
 _NO_PLEX = {"code": "no_plex", "message": "Connect Plex first, in the Plex step."}
+_NO_FOLDERS = {"code": "bad_choice", "message": "Give at least one library its folder first."}
 _PLEX_UNREADABLE = {
     "code": "unreachable",
     "message": "Plex could not be read. Check that it is running, then try again.",
@@ -108,6 +112,8 @@ class _Job:
     targets: tuple[ArrTarget | None, ArrTarget | None] | None = field(default=None, repr=False)
     # The apps' folders as mediaman sees them, for the dry run and the apply alike.
     root_map: RootMap = field(default_factory=list)
+    #: The folders the summary was made with.
+    checked_map: RootMap = field(default_factory=list)
     id: str = field(default_factory=lambda: secrets.token_urlsafe(16))
     state: State = "running"
     phase: str = ""
@@ -146,18 +152,20 @@ _jobs_lock = threading.Lock()
 _empty_reserved = False
 
 
+def _in_the_way(job: _Job) -> bool:
+    """Whether *job* must end before another may bring titles in, or check a move.
+
+    Neither a scan nor a check asked to stop must: a move and a reading both begin with the
+    same scan and take over what one before them read, and a check writes only to a copy."""
+    return job.state == "applying" or (
+        job.state == "running" and job.kind != "scan" and not (job.kind == "arr" and job.stop)
+    )
+
+
 def _busy_now() -> bool:
     """Whether a job is bringing titles in or checking a move, or the empty choice is being
-    written; hold ``_jobs_lock``.
-
-    Neither a scan nor a check asked to stop is in the way: a move and a reading both begin
-    with the same scan and take over what one before them read, and a check writes only to a
-    copy of its own."""
-    return _empty_reserved or any(
-        job.state == "applying"
-        or (job.state == "running" and job.kind != "scan" and not (job.kind == "arr" and job.stop))
-        for job in _jobs.values()
-    )
+    written; hold ``_jobs_lock``."""
+    return _empty_reserved or any(_in_the_way(job) for job in _jobs.values())
 
 
 def _keep_locked(session: str, job: _Job) -> str | None:
@@ -241,27 +249,26 @@ def _mark(
 
 
 def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
-    """Dry run, wait to be applied, apply; the keys go when this ends, however it ends."""
+    """Dry run, wait to be applied or tried again with folders, apply; the keys go when this
+    ends, however it ends."""
     from mediaman.domain.engine.migrate import service
     from mediaman.domain.engine.migrate.reroot import RootMapRefused
 
     try:
         assert job.targets is not None
         _sync_first(job, db_path, secret_key)
-        job.summary = service.dry_run(
-            db_path, secret_key, *job.targets, job.note, root_map=job.root_map
-        )
-        with job.lock:
-            if job.stop:
-                raise _Stopped
-            job.state = "ready"
-        job.go.wait(_READY_SECONDS)
-        with job.lock:
-            if job.stop:
-                raise _Stopped
-            if not job.go.is_set():  # set only by an apply, once stopping is ruled out
-                _fail(job, _EXPIRED)
-                return
+        while job.state == "running":
+            _check(job, db_path, secret_key)
+            job.go.wait(_READY_SECONDS)
+            with job.lock:
+                if job.stop:
+                    raise _Stopped
+                if not job.go.is_set():  # set only with a state to go on in
+                    _fail(job, _EXPIRED)
+                    return
+        assert job.summary is not None
+        if unseen := service.unseen_roots(job.summary):
+            raise service.MissingRootsError(unseen)
         conn = open_thread_connection(db_path)
         try:
             job.summary = service.apply(
@@ -275,7 +282,7 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
             # Under the lock ``start_reading`` takes, so it writes over no finished move.
             with _jobs_lock:
                 # apply wrote the audit entry for the whole import.
-                _mark(conn, secret_key, "arr")
+                _mark(conn, secret_key, _source_after_move(conn, job.targets))
                 job.state = "done"
             current.carry_over()
         finally:
@@ -285,11 +292,52 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
     except service.MigrationError as exc:
         _fail(job, _migration_error(exc))
     except RootMapRefused as exc:
-        _fail(job, {"code": "bad_root_map", "message": str(exc)})
+        _fail(job, _refused_map(exc))
     except Exception as exc:  # rationale: a job's last guard; the page must hear it ended.
         _unexpected(job, exc)
     finally:
         _end(job)
+
+
+def _refused_map(exc: Exception) -> dict[str, Any]:
+    return {"code": "bad_root_map", "message": str(exc)}
+
+
+def _check(job: _Job, db_path: str, secret_key: str) -> None:
+    """Try the move on a copy, then leave the job ready to be applied. Folders given for
+    another try that the library refuses are let go of: the job is ready as it was before them,
+    with the reason, so they can be typed again without the keys."""
+    from mediaman.domain.engine.migrate import service
+    from mediaman.domain.engine.migrate.reroot import RootMapRefused
+
+    assert job.targets is not None
+    given = job.root_map
+    refused = None
+    try:
+        job.summary = service.dry_run(db_path, secret_key, *job.targets, job.note, root_map=given)
+    except RootMapRefused as exc:
+        if job.summary is None:
+            raise
+        refused = _refused_map(exc)
+    with job.lock:
+        if job.stop:
+            raise _Stopped
+        if refused is None:
+            job.checked_map = given
+        else:
+            job.root_map, job.error = job.checked_map, refused
+        job.go.clear()
+        job.state = "ready"
+
+
+def _source_after_move(
+    conn: sqlite3.Connection, targets: tuple[ArrTarget | None, ArrTarget | None]
+) -> str:
+    """How the library question stands once a move ended whole: answered, but where setup was
+    finished meanwhile and only one app came, whose other half Plex is still to be read for."""
+    other = [app for app, given in zip(("sonarr", "radarr"), targets, strict=True) if given is None]
+    owed = get_string_setting(conn, SOURCE_KEY) == PENDING
+    return PENDING if owed and any(not has_titles_from(conn, app) for app in other) else "arr"
 
 
 def _sync_first(job: _Job, db_path: str, secret_key: str) -> None:
@@ -362,6 +410,7 @@ def _run_plex(
     job: _Job, db_path: str, secret_key: str, ip: str, choices: list[dict[str, Any]] | None
 ) -> None:
     """Adopt the titles of the libraries as they are set up, or as *choices* set them up first."""
+    from mediaman.domain.engine.config_store import list_library_settings
     from mediaman.domain.engine.migrate.service import tmdb_client
     from mediaman.domain.setup import adopt_run
 
@@ -377,6 +426,11 @@ def _run_plex(
                     adopt_run.prepare(conn, choices)
             except ValueError as exc:
                 _fail(job, {"code": "bad_choice", "message": str(exc)})
+                return
+            if choices is None and not any(
+                lib["root_folder_id"] for lib in list_library_settings(conn)
+            ):
+                _fail(job, _NO_FOLDERS)
                 return
             _mark_roots(conn)
             tmdb = tmdb_client(conn, secret_key)
@@ -508,15 +562,20 @@ def _session(session_token: str | None) -> str:
 
 
 def _refused_start(
-    admin: str, session_token: str | None, *, from_arr: bool = False
+    admin: str, session_token: str | None, *, from_arr: bool = False, reading: bool = False
 ) -> Response | None:
     """Why *admin* may not start, apply or choose now, or None: these need a recent password
-    and an unfinished setup, or for a move *from_arr* their saved settings. Only what really
-    starts is counted against the hourly limit."""
+    and an unfinished setup, or for a move *from_arr* their saved settings, or for a *reading*
+    of Plex that it is still owed. Only what really starts is counted against the hourly
+    limit."""
     conn = get_db()
     if not has_recent_reauth(conn, session_token, admin):
         return _reauth_required()
-    if read_progress(conn)["finished"] and not (from_arr and arr_is_configured(conn)):
+    if (
+        read_progress(conn)["finished"]
+        and not (from_arr and arr_is_configured(conn))
+        and not (reading and get_string_setting(conn, SOURCE_KEY) == PENDING)
+    ):
         return respond_err("setup_done", status=409, message=_SETUP_DONE)
     return None
 
@@ -550,8 +609,15 @@ class _ArrBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sonarr: _Arr | None = None
     radarr: _Arr | None = None
+    # The addresses and keys this install has saved, which never leave the server.
+    saved: bool = False
     # One ARR=MEDIAMAN pair a line, for apps that see the library under other folders.
     root_map: Annotated[str, Field(max_length=4096)] = ""
+
+
+class _MapBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    root_map: Annotated[str, Field(min_length=1, max_length=4096)]
 
 
 class _Choice(BaseModel):
@@ -563,7 +629,8 @@ class _Choice(BaseModel):
 
 class _PlexBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    choices: Annotated[list[_Choice], Field(max_length=100)]
+    # None: the folders the libraries have.
+    choices: Annotated[list[_Choice], Field(max_length=100)] | None = None
 
 
 @router.get("/api/setup/import")
@@ -571,11 +638,56 @@ def current_import(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """This session's import, so a page opened again picks it up; ``job`` is null when none."""
+    """This session's import, so a page opened again picks it up; ``job`` is null when none.
+    ``elsewhere`` is one another sign-in has at work, for which a start here is refused."""
     if not _POLL_LIMITER.check(admin):
         return respond_err("too_many_requests", status=429)
-    job = _find(_session(session_token), admin)
-    return respond_ok({"job": None if job is None else _view(job)})
+    session = _session(session_token)
+    job = _find(session, admin)
+    with _jobs_lock:
+        elsewhere = next(
+            (
+                {"kind": j.kind, "state": j.state}
+                for k, j in _jobs.items()
+                if k != session and _in_the_way(j)
+            ),
+            None,
+        )
+    return respond_ok({"job": None if job is None else _view(job), "elsewhere": elsewhere})
+
+
+def _saved_arrs(
+    conn: sqlite3.Connection, secret_key: str
+) -> tuple[tuple[ArrTarget | None, ArrTarget | None], Response | None]:
+    """The apps whose address and key are saved, or why they cannot be used."""
+    from mediaman.domain.engine.migrate.service import ArrTarget
+
+    found: list[ArrTarget | None] = [None, None]
+    for app in arr_move._saved_apps(conn):
+        url = get_string_setting(conn, f"{app}_url").strip()
+        key = get_string_setting(conn, f"{app}_api_key", secret_key=secret_key).strip()
+        if not key:
+            return (None, None), respond_err(
+                "none_saved",
+                status=409,
+                message=f"{app.capitalize()}'s saved key can no longer be read. Type it in again.",
+            )
+        found[app == "radarr"] = ArrTarget(url, key)
+    if found == [None, None]:
+        return (None, None), respond_err(
+            "none_saved", status=409, message="No address and key of Sonarr or Radarr are saved."
+        )
+    return (found[0], found[1]), None
+
+
+def _typed_map(text: str) -> RootMap | Response:
+    """The folders typed, one ARR=MEDIAMAN pair a line, or the refusal."""
+    from mediaman.domain.engine.migrate.reroot import RootMapRefused, parse_root_map
+
+    try:
+        return parse_root_map(line for line in text.splitlines() if line.strip())
+    except RootMapRefused as exc:
+        return respond_err("bad_root_map", message=str(exc))
 
 
 @router.post("/api/setup/import/arr/dry-run")
@@ -589,23 +701,26 @@ def start_arr_import(
     refused = _refused_start(admin, session_token, from_arr=True)
     if refused is not None:
         return refused
-    if body.sonarr is None and body.radarr is None:
-        return respond_err("no_app", message="Give Sonarr, Radarr or both.")
-    from mediaman.domain.engine.migrate.reroot import RootMapRefused, parse_root_map
     from mediaman.domain.engine.migrate.service import ArrTarget, validate_arr_url
 
-    for label, given in (("Sonarr", body.sonarr), ("Radarr", body.radarr)):
-        why = None if given is None else validate_arr_url(given.url)
+    if body.saved:
+        (sonarr, radarr), refused = _saved_arrs(get_db(), request.app.state.config.secret_key)
+        if refused is not None:
+            return refused
+    else:
+        sonarr, radarr = (
+            None if given is None else ArrTarget(given.url, given.key.get_secret_value())
+            for given in (body.sonarr, body.radarr)
+        )
+    if sonarr is None and radarr is None:
+        return respond_err("no_app", message="Give Sonarr, Radarr or both.")
+    for label, target in (("Sonarr", sonarr), ("Radarr", radarr)):
+        why = None if target is None else validate_arr_url(target.url)
         if why is not None:
             return respond_err("bad_url", message=f"{label}: {why}", app=label.lower())
-    try:
-        root_map = parse_root_map(line for line in body.root_map.splitlines() if line.strip())
-    except RootMapRefused as exc:
-        return respond_err("bad_root_map", message=str(exc))
-    sonarr, radarr = (
-        None if given is None else ArrTarget(given.url, given.key.get_secret_value())
-        for given in (body.sonarr, body.radarr)
-    )
+    root_map = _typed_map(body.root_map)
+    if isinstance(root_map, Response):
+        return root_map
     job = _Job(username=admin, kind="arr", targets=(sonarr, radarr), root_map=root_map)
     code = _keep(_session(session_token), job)
     if code is not None:
@@ -615,6 +730,25 @@ def start_arr_import(
     return respond_ok({"id": job.id}, status=202)
 
 
+@router.post("/api/setup/import/{job_id}/map")
+def map_folders(
+    job_id: str,
+    body: _MapBody,
+    admin: str = Depends(get_current_admin),
+    session_token: str | None = Depends(read_session_token),
+) -> Response:
+    """Try a waiting move again with these folders too, on the keys it still holds: a pair
+    given before stays unless it is given again. The same job then reports ``running``, and
+    ``ready`` once more, with ``error`` where the library refused the folders."""
+    refused = _refused_start(admin, session_token, from_arr=True)
+    if refused is not None:
+        return refused
+    pairs = _typed_map(body.root_map)
+    if isinstance(pairs, Response):
+        return pairs
+    return _go_on(_find(_session(session_token), admin, job_id[:64]), admin, "running", pairs)
+
+
 @router.post("/api/setup/import/plex")
 def start_plex_adoption(
     request: Request,
@@ -622,11 +756,12 @@ def start_plex_adoption(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Set up the chosen libraries' folders, then adopt their titles; the page polls ``id``.
+    """Bring in the titles of the chosen libraries, from the folders they have or those of
+    ``choices``; the page polls ``id``.
 
     A choice the engine's settings would refuse ends the job as ``bad_choice``, in its words.
     """
-    refused = _refused_start(admin, session_token)
+    refused = _refused_start(admin, session_token, reading=True)
     if refused is not None:
         return refused
     secret_key = request.app.state.config.secret_key
@@ -636,7 +771,9 @@ def start_plex_adoption(
     code = _keep(_session(session_token), job)
     if code is not None:
         return _refusal(code)
-    choices = [choice.model_dump() for choice in body.choices]
+    choices = None
+    if body.choices is not None:
+        choices = [choice.model_dump() for choice in body.choices]
     _start(_run_plex, job, request.app.state.db_path, secret_key, get_client_ip(request), choices)
     return respond_ok({"id": job.id}, status=202)
 
@@ -650,7 +787,7 @@ def start_plex_scan(
     """Read the chosen Plex libraries so their folders can be suggested; the page polls ``id``,
     whose summary holds ``libraries`` once done. Asked again while it runs, it answers the same
     job."""
-    refused = _refused_start(admin, session_token)
+    refused = _refused_start(admin, session_token, reading=True)
     if refused is not None:
         return refused
     secret_key = request.app.state.config.secret_key
@@ -722,7 +859,7 @@ def start_empty(
             from mediaman.domain.setup import adopt_run
 
             try:
-                adopt_run.prepare(get_db(), [choice.model_dump() for choice in body.choices])
+                adopt_run.prepare(get_db(), [c.model_dump() for c in body.choices or []])
             except ValueError as exc:
                 return respond_err("bad_choice", message=str(exc))
             _mark_roots(get_db())
@@ -767,7 +904,16 @@ def apply_import(
     refused = _refused_start(admin, session_token, from_arr=True)
     if refused is not None:
         return refused
-    job = _find(_session(session_token), admin, job_id[:64])
+    return _go_on(_find(_session(session_token), admin, job_id[:64]), admin, "applying")
+
+
+def _go_on(
+    job: _Job | None,
+    admin: str,
+    state: Literal["running", "applying"],
+    pairs: RootMap | None = None,
+) -> Response:
+    """Send a waiting move on: to be applied, or tried again with *pairs* added to its folders."""
     if job is None:
         return _expired()
     with _jobs_lock:
@@ -779,7 +925,11 @@ def apply_import(
             over = _over_limit(admin)
             if over is not None:
                 return over
-            job.state, job.phase, job.done, job.total = "applying", "", 0, 0
+            if pairs is not None:
+                whole = {**dict(job.root_map), **dict(pairs)}
+                job.root_map = sorted(whole.items(), key=lambda pair: len(pair[0]), reverse=True)
+            job.error = None
+            job.state, job.phase, job.done, job.total = state, "", 0, 0
             job.go.set()
     return respond_ok({"id": job.id}, status=202)
 
