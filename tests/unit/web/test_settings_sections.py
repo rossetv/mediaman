@@ -395,6 +395,17 @@ def test_the_check_is_off_and_shut_with_no_radarr_or_sonarr_whatever_is_stored()
     assert "there is no Radarr or Sonarr set up" in html
 
 
+def test_with_the_engine_on_the_check_needs_no_radarr_or_sonarr() -> None:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    html = env.get_template("settings/_sec_cleanup.html").render(settings={}, engine_on=True)
+    switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})
+    assert "tog on" in switch and 'aria-disabled="true"' not in switch
+    assert 'data-engine-on="true"' in switch
+    assert 'value="true"' in _tag(html, "input", id="evict_only_recoverable")
+    assert 'value="on"' in _tag(html, "input", id="eviction_mode")
+    assert "Radarr" not in re.search(r'data-sub-arr="([^"]*)"', switch).group(1)
+
+
 def test_the_check_is_on_by_default_once_an_arr_is_set_up() -> None:
     html = _cleanup(sonarr_url="http://sonarr:8989", sonarr_api_key="****")
     switch = _tag(html, "span", **{"data-target": "evict_only_recoverable"})

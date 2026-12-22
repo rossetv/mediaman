@@ -1475,6 +1475,15 @@ def test_only_what_can_be_downloaded_again_goes_off_with_the_last_arr_and_stays_
     }
 
 
+def test_with_the_engine_on_empty_arr_fields_leave_the_check_on() -> None:
+    assert _run("recoverableWithEngine") == {
+        "disabled": "false",
+        "on": True,
+        "value": "true",
+        "words": "check with a source",
+    }
+
+
 def test_each_library_card_says_which_libraries_share_its_disk() -> None:
     out = _run("sharedDisks")
     one, two, three, four = out["notes"]

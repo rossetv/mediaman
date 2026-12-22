@@ -2457,6 +2457,28 @@ const scenarios = {
   },
 
 
+  // With the download engine on, emptying the Radarr and Sonarr fields leaves the check as it is.
+  async recoverableWithEngine() {
+    const h = build();
+    const page = h.add('div', { className: 'setg-pg' });
+    const key = h.add('input', { id: 'radarr_api_key', value: '', type: 'text' }, page);
+    h.add('input', { id: 'radarr_url', value: '', type: 'text' }, page);
+    const input = h.add('input', { id: 'evict_only_recoverable', value: 'true', type: 'hidden' }, page);
+    const box = h.add('div', { className: 'setg-row' }, page);
+    const sub = h.add('div', { className: 'setg-row-sub', textContent: 'check saved' }, box);
+    const tog = h.add('span', { className: 'tog on' }, box);
+    tog.setAttribute('data-toggle', ''); tog.setAttribute('data-target', 'evict_only_recoverable');
+    tog.setAttribute('data-engine-on', 'true');
+    tog.setAttribute('data-sub-arr', 'check with a source'); tog.setAttribute('data-sub-noarr', 'check without');
+    h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}) };
+    h.ctx.MM.settings = { savebar: { markDirty: () => {} } };
+    h.load('core/dom.js'); h.load('settings/overview.js');
+    h.ctx.MM.settings.overview.init({ boot: {} });
+    await h.flush();
+    key.fire('input');
+    return { disabled: tog.getAttribute('aria-disabled'), on: tog.classList.contains('on'), value: input.value, words: sub.textContent };
+  },
+
   // Each library card says which libraries share its disk, from how the disks read.
   async sharedDisks() {
     const reading = (total, free) => Promise.resolve({ total_bytes: total, free_bytes: free, used_bytes: total - free, usage_pct: 50 });
