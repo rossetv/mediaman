@@ -109,6 +109,24 @@ def test_a_season_s_languages_are_got_for_every_episode_of_it() -> None:
     assert audio.endswith("scope=season") and out["choice"] == 0
 
 
+def test_episodes_that_could_not_be_read_are_said_to_be_and_given_nothing_they_have() -> None:
+    out = _run("pageUnread")
+    some, none = out["2"], out["0"]
+    assert some["partly"] == "Subtitles on 2 of the 2 episodes read"
+    assert some["note"].endswith("What 2 of its 4 episodes have could not be read.")
+    assert none["note"].endswith("What its episodes have could not be read.")
+    assert (some["loses"], none["loses"]) == (
+        "What 2 more episodes have could not be read.",
+        "What its episodes have could not be read.",
+    )
+    for read in (some, none):
+        # Each is asked just before: only the one that lacks them is given some.
+        assert read["added"] == {
+            "posted": ["/api/watch/languages/44/subtitles"],
+            "said": "Subtitles are on every episode.",
+        }
+
+
 def test_subtitles_are_added_once_at_the_press_and_another_match_can_be_taken() -> None:
     out = _run("pageSubtitles")
     assert out["added"]["sent"] == [["subtitles", {"language": "pl", "index": 0}]]

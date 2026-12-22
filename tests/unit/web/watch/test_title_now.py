@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, EpisodeState, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
@@ -339,6 +340,34 @@ def test_an_ask_held_only_as_a_mail_notice_is_ones_own_on_the_page_as_in_the_lis
     assert listed["mine"] is True
     assert (said["mia"]["mine"], said["mia"]["can"]) == (True, listed["can"])
     assert said["jo"]["mine"] is False
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_mail_may_be_asked_for_while_plex_is_still_to_list_what_came(client, fake, conn, kind):
+    key, name = (FILM, "Quarry") if kind == "movie" else (SHOW, "Harbour Lights")
+    if kind == "movie":
+        _wanted(fake)
+        fake.finish(_grab(fake, key, "a"))
+    else:
+        fake.add_title(key, frozenset({1}))
+        fake.finish(_grab(fake, key, "s1", *[(1, n) for n in (1, 2, 3, 4)]))
+    ref = f"tmdb-{kind}-{key.tmdb_id}"
+    item = _now(client, ref, "mia")["item"]
+    assert (item["state"], item["arriving"], item["mine"]) == ("almost_ready", True, False)
+
+    answer = media_requests.add_title(
+        conn, kind=kind, tmdb_id=key.tmdb_id, user="mia", via="web", title=name,
+        seasons=None if kind == "movie" else media_requests.SeasonPicks(search_seasons=[1]),
+        secret_key="0" * 64, limited=False,
+    )  # fmt: skip
+
+    assert (answer.ok, answer.extra.get("joined")) == (True, True)
+    assert has_unsent_notification(
+        conn, email=None, username="mia", tmdb_id=key.tmdb_id, tvdb_id=None,
+        service="radarr" if kind == "movie" else "sonarr",
+        season_number=None if kind == "movie" else 1,
+    )  # fmt: skip
+    assert _now(client, ref, "mia")["item"]["mine"] is True
 
 
 # --- a show ------------------------------------------------------------------------------------

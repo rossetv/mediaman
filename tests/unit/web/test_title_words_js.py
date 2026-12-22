@@ -185,6 +185,32 @@ def test_a_season_with_episodes_that_wait_for_a_check_is_not_said_to_be_all_here
     assert "check" in episode
 
 
+def test_episodes_that_wait_for_a_check_are_told_beside_whatever_else_is_so_of_the_season() -> None:
+    _, now = _title("ttl_mixed")
+    seasons = {s["number"]: s for s in now["seasons"]}
+    looked = {"state": "searching", "looking": True, "told": None}
+    told = _ask(
+        ["season", {**seasons[14], "part": None, "all": 0, "out": 0, "checks": 8}, True, now],
+        ["season", {**seasons[3], "part": looked, "coming": [], "checks": 2}, True, now],
+        ["season", {**seasons[6], "part": looked, "checks": 1}, True, now],
+    )
+    assert [r["text"] for r in told] == [
+        "8 episodes · All wait for a check",
+        "6 of 12 here · The rest is looked for · 2 wait for a check",
+        "Looking for a copy · 1 waits for a check",
+    ]
+
+
+def test_a_title_that_is_in_place_offers_the_mail_of_the_season_that_came() -> None:
+    d, now = _title("ttl_none_show", mail="on")
+    now["item"] = {
+        **TITLES["ttl_coming_show"]["now"]["item"], "state": "almost_ready", "arriving": True,
+        "mine": False, "season": 2,
+    }  # fmt: skip
+    (line,) = _ask(["line", d, now, False])
+    assert line["link"]["seasons"] == [2]
+
+
 def test_a_title_that_cannot_be_asked_for_now_says_why() -> None:
     assert "switched off" in _line("ttl_off")
     assert _line("ttl_off", admin=False) == "This isn’t in the library yet."

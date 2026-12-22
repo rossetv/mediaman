@@ -486,7 +486,8 @@ def _found_subtitle(found: SubtitleFound) -> dict[str, object]:
 def search_subtitles(
     request: Request, rating_key: str, language: str, username: str = Depends(get_current_user)
 ) -> Response:
-    """The subtitles in *language* Plex can add to the title, best first."""
+    """The subtitles in *language* Plex can add to the title, best first, and whether it has some
+    in it already, signs and songs alone aside."""
     if not _LIMITER.check(username):
         return rate_limited(refusal(_LIMITER, username))
     if not _valid_key(rating_key):
@@ -504,7 +505,8 @@ def search_subtitles(
     except PlexError as exc:
         return plex_failure(exc)
     _keep_found((username, rating_key, "subtitle", language, ""), found)
-    return respond_ok({"found": [_found_subtitle(f) for f in found]})
+    has = any(t["language"] == language and not t["forced"] for t in title[2])
+    return respond_ok({"found": [_found_subtitle(f) for f in found], "has": has})
 
 
 @router.post("/api/watch/languages/{rating_key}/subtitles")

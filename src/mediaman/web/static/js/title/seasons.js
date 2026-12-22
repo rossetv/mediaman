@@ -264,7 +264,7 @@
     var n = s.now;
     if (!n || !s.number || next(s) || refused[s.number] !== undefined) return null;
     if (n.part) {
-      var waits = (n.part.state === 'searching' || n.part.state === 'queued') && !n.part.stuck && !n.have;
+      var waits = (n.part.state === 'searching' || n.part.state === 'queued') && !n.part.stuck && !n.have && !n.checks;
       return waits ? 'way|' + n.status + '|' + n.part.state : null;
     }
     if (n.status === 'held') return n.refusal || n.checks ? null : 'here';

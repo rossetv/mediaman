@@ -1118,15 +1118,22 @@
       return !!onTitle(kind, code) || (kind === 'audio' && inFile(code));
     }
 
-    /* What only some episodes of a season have, "Audio on 3 of 8 episodes"; else nothing. */
+    /* How many of the season's episodes were not read: what those have is not known. */
+    function unread() {
+      var read = ((info && info.episodes) || []).map(function (e) { return e.key; });
+      return st().wholeSeason.keys.filter(function (k) { return read.indexOf(k) < 0; }).length;
+    }
+
+    /* What only some episodes of a season are known to have, "Audio on 3 of 8 episodes"; else nothing. */
     function partly(code) {
       if (!st().wholeSeason) return '';
       var all = st().wholeSeason.keys.length;
+      var read = all - unread();
       var said = [['audio', 'Audio'], ['subs', 'Subtitles']].map(function (p) {
         var n = having(p[0], code).length;
         return n && n < all ? p[1] + ' on ' + n : '';
       }).filter(Boolean);
-      return said.length ? said.join(', ').replace(', S', ', s') + ' of ' + all + ' episodes' : '';
+      return said.length ? said.join(', ').replace(', S', ', s') + ' of ' + (read < all ? 'the ' + read + ' episodes read' : all + ' episodes') : '';
     }
 
     /* What the copy *ver* takes away, *how* it is said: of a season, in how many of its episodes. */
@@ -1137,7 +1144,7 @@
       gone.forEach(function (c) {
         if (whole.indexOf(c) < 0) said.push(shortName(c) + how + ' in ' + ver.loses_in[c] + ' of ' + found.files + ' episodes');
       });
-      if (found.unread) said.push('what ' + found.unread + (found.unread === 1 ? ' more episode has' : ' more episodes have') + ' could not be read');
+      if (found.unread) said.push('what ' + (found.files ? found.unread + ' more ' : 'its ') + (found.unread === 1 ? 'episode has' : 'episodes have') + ' could not be read');
       var text = said.join(', ');
       return text && text.charAt(0).toUpperCase() + text.slice(1);
     }
@@ -1308,7 +1315,11 @@
         if (!group.parentNode) {
           body.textContent = '';
           body.appendChild(group);
-          body.appendChild(el('p', 'lp-note', 'What you add is there for everyone' + (st().wholeSeason ? ', on every episode of ' + st().wholeSeason.name : '') + '.'));
+          var season = st().wholeSeason;
+          var lost = season ? unread() : 0;
+          body.appendChild(el('p', 'lp-note', 'What you add is there for everyone' + (season ? ', on every episode of ' + season.name : '') + '.' +
+            (!lost ? '' : lost === season.keys.length ? ' What its episodes have could not be read.'
+              : ' What ' + lost + ' of its ' + season.keys.length + ' episodes ' + (lost === 1 ? 'has' : 'have') + ' could not be read.')));
         }
         var codes = rowCodes();
         paintRows(group, codes, other, 'page', said);
@@ -1407,8 +1418,8 @@
       return MM.api.get(base + '/subtitles?language=' + encodeURIComponent(code)).then(function (data) { return data.found || []; });
     }
 
-    /* The best match for each episode of the season, one after another. An episode that has them is
-       passed over, and what a refusal stopped goes on from there at the next press. */
+    /* The best match for each episode of the season, one after another. An episode that has them, by
+       what was read or by its own answer, is passed over, and what a refusal stopped goes on from there at the next press. */
     function getSeasonSubs(code) {
       var keys = st().wholeSeason.keys;
       var has = (subsAsked[code] || {}).has || {};
@@ -1418,6 +1429,7 @@
       function one(k) {
         var of = '/api/watch/languages/' + encodeURIComponent(k) + '/subtitles';
         return MM.api.get(of + '?language=' + encodeURIComponent(code)).then(function (data) {
+          if (data.has) return true;
           return (data.found || []).length ? MM.api.post(of, { language: code, index: 0 }).then(function () { return true; }) : false;
         }).then(function (is) { if (is) has[k] = true; });
       }

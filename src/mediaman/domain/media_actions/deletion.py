@@ -1029,8 +1029,9 @@ def _still_to_come(
     seasons = state.seasons if state is not None else ()
     coming = {e.season for q in engine.queue() if q.key == key for e in q.episodes}
     coming |= {s.number for s in seasons if s.with_file or s.missing}
-    announced = frozenset(s.number for s in seasons if s.wanted)
-    coming |= requested.seasons_asked_for(conn, key.tmdb_id, announced, besides=username)
+    # One that was switched off since comes no more, whoever asked for it.
+    wanted = frozenset(s.number for s in seasons if s.wanted)
+    coming |= wanted & requested.seasons_asked_for(conn, key.tmdb_id, wanted, besides=username)
     return sorted(n for n in coming if n not in gone)
 
 

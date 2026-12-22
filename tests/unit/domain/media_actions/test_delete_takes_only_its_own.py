@@ -922,6 +922,26 @@ def test_an_announced_season_stays_wanted_only_where_somebody_else_asked_for_it(
     assert ("Season 3 is still on its way and stays" in said) is stays
 
 
+def test_a_season_somebody_asked_for_and_an_admin_switched_off_is_not_on_its_way(
+    world, app_factory, authed_client
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2025-01-01T00:00:00Z")
+    world.conn.commit()
+    insert_admin_user(world.conn, username="bea", role="viewer")
+    requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=frozenset({3}))
+    runner = SimpleNamespace(press=lambda *_a, **_k: True)
+    world.engine._parts = replace(world.engine._parts, runner=runner)
+    world.engine.set_wanted(SHOW, False, frozenset({3}))
+
+    said = _delete_all_here(world, app_factory, authed_client)
+    store.add_season(world.conn, show, 4, now=STAMP)
+
+    assert "still on its way" not in said
+    assert not any(s.wanted for s in world.engine.states([SHOW])[SHOW].seasons)
+
+
 def test_a_show_of_one_season_deleted_as_a_whole_is_followed_no_more(world):
     show = world.show(11, "Salt Road")
     world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)

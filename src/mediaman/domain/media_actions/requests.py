@@ -21,6 +21,7 @@ from typing import Literal
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
+from mediaman.domain.downloads import titles as downloads
 from mediaman.domain.downloads._notification_claims import STILL_LIVE, live_since
 from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
 from mediaman.domain.downloads.titles import forget_built
@@ -262,6 +263,17 @@ def on_its_way(engine: Engine, key: TitleKey) -> bool:
     )
 
 
+def _nearly_there(
+    conn: sqlite3.Connection, secret_key: str, key: TitleKey, seasons: Collection[int] | None
+) -> bool:
+    """Whether the title, or the one season of it asked for, is in place and only waits for Plex
+    to list it: until then nobody can watch it, and its mail is still to come."""
+    row = downloads.find(conn, secret_key, f"{key.kind}-{key.tmdb_id}")
+    if row is None or not row.item.get("arriving"):
+        return False
+    return key.kind == "movie" or set(seasons or ()) == {e.season for e in row.arrived}
+
+
 def removed_film_refusal(
     conn: sqlite3.Connection, engine: Engine, title: str, tmdb_id: int, role: str | None
 ) -> str | None:
@@ -454,8 +466,10 @@ def _join_ask(
     actor: str,
     mark: Callable[[], None] | None,
     kept_out: str = "",
+    season_number: int | None = None,
 ) -> AddResult:
-    """The answer for a title somebody else's ask has on its way: this person is mailed too."""
+    """The answer for a title, or its season *season_number*, somebody else's ask has on its way:
+    this person is mailed too."""
     try:
         with conn:
             if mark is not None:
@@ -468,6 +482,7 @@ def _join_ask(
                 tmdb_id=tmdb_id,
                 tvdb_id=tvdb_id,
                 service="radarr" if kind == "movie" else "sonarr",
+                season_number=season_number,
                 username=actor,
             )
     except sqlite3.Error:
@@ -876,6 +891,15 @@ def add_title(
             via=via,
             mark=mark,
         )
+        key = TitleKey(kind, tmdb_id)
+        if result.outcome == "already_there" and _nearly_there(
+            conn, secret_key, key, picks.search_seasons
+        ):
+            found = current.engine().title_for(kind, tmdb_id=tmdb_id)
+            result = _join_ask(
+                conn, title, kind, tmdb_id, found.tvdb_id if found else None, notify_email, user,
+                None, season_number=next(iter(picks.search_seasons or ()), None),
+            )  # fmt: skip
         result = _told_setup(conn, role, result, kind, tmdb_id)
         if result.ok and (reading or being_read(kind, tmdb_id)):
             keep_if_read_fails(conn, kind, tmdb_id, notify_email, user, picks.to_add())

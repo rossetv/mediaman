@@ -346,6 +346,9 @@
     if (line && line.link) return say(text, { link: line.link });
     if (now.mail === 'on' && (d.download || d.seasons_request)) {
       var coming = now.seasons.filter(function (s) { return s.part; }).map(function (s) { return s.number; });
+      // In place and only to be listed, it is the season of what arrived.
+      if (!coming.length && known(now.item.season)) coming = [now.item.season];
+      if (d.kind !== 'movie' && !coming.length) return line ? say(text) : null;
       return say(text, { link: { act: 'get', text: 'Email me when it’s ready', seasons: d.kind === 'movie' ? null : coming } });
     }
     return withMail(text, mailOf(now, false));
@@ -444,23 +447,31 @@
       return now.setup ? '' : 'The rest is looked for';
     }
     if (next && s.have >= s.out) return next;
+    if (s.checks && s.have >= s.out) return next;
     if (s.stopped && (!s.asked || s.out - s.have <= s.stopped)) return 'The rest isn’t fetched';
     return s.asked ? 'The rest is looked for' : next;
   }
 
+  /* *checks* of a season's episodes, beside those it counts, wait for a person to look at their
+   * numbers: nothing looks for them. */
   W.season = function (s, admin, now, listed) {
-    now = now || {};
-    listed = listed || {};
-    var count = s.all || s.out || listed.episode_count;
+    var r = seasonRow(s, admin, now || {}, listed || {});
+    if (!s.checks || s.refusal || s.evicted) return r;
+    var none = !s.have && !s.all;
+    r.text += (r.text ? ' · ' : '') + (none ? s.checks === 1 ? 'Waits for a check' : 'All wait for a check'
+      : s.checks + (s.checks === 1 ? ' waits' : ' wait') + ' for a check');
+    return r;
+  };
+
+  function seasonRow(s, admin, now, listed) {
+    var checks = s.checks || 0;
+    var count = checks ? (s.all || 0) + checks : s.all || s.out || listed.episode_count;
     var episodes = count ? plural(count, 'episode') : '';
     var lead = episodes ? episodes + ' · ' : '';
     function get(text) { return s.askable && now.outage !== 'off' ? { act: 'get', text: text } : null; }
 
-    if (s.checks && !s.part && (s.status === 'held' || (s.status === 'partly_held' && !restOf(s, now)))) {
-      var whole = (s.all || 0) + s.checks;
-      return row('part', (s.have ? s.have + ' of ' + whole + ' here' : plural(whole, 'episode')) + ' · ' + s.checks + (s.checks === 1 ? ' waits' : ' wait') + ' for a check',
-        { pct: s.have / whole * 100 });
-    }
+    if (checks && !s.part && !s.have && /^(held|partly_held|asked)$/.test(s.status)) return row('wait', episodes);
+    if (checks && s.status === 'held') return row('part', s.have + ' of ' + count + ' here', { pct: s.have / count * 100 });
     if (s.status === 'partly_held') {
       if (!known(s.have)) return row('part', 'Partly here', { press: get('Get') });
       var here = s.have + ' of ' + count + ' here';
@@ -491,7 +502,7 @@
     if (s.status === 'asked') return row('wait', 'Asked for');
     var year = listed.year || (listed.air_date || '').slice(0, 4);
     return row('off', [episodes, year].filter(Boolean).join(' · '), { press: get('Get') });
-  };
+  }
 
   /* What every season of a fold has in common: the caller folds only those alike. */
   function ofRun(list, now) {

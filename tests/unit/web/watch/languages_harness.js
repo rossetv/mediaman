@@ -222,6 +222,32 @@ const scenarios = {
       audio: p.searched.filter((u) => u.includes('/audio?')), choice: p.host.querySelectorAll('[data-scope]').length };
   },
 
+  /* Of a season part of which, or all, could not be read: what is said, and what a press adds. */
+  async pageUnread() {
+    const keys = ['41', '42', '43', '44'];
+    const out = {};
+    for (const read of [2, 0]) {
+      const p = titlePage({
+        season: { name: 'Season 3', keys },
+        info: { ...HOUSE, household_audio: ['en'], household_subtitles: ['fr'], season: 3, unread: 4 - read,
+          episodes: keys.slice(0, read).map((key) => ({ key, audio: ['en'], subtitles: ['fr'] })) },
+        asked: { '/subtitles': { subtitle: '99' } },
+        found: { '/44/subtitles?': { found: [{ file: 'a.srt' }], has: false }, '/subtitles?': { found: [{ file: 'a.srt' }], has: true },
+          '/audio?': { found: [{ ...COPIES[0], loses: [], loses_in: {} }], files: read, unread: 4 - read } },
+      });
+      await p.open();
+      const note = p.text('.lp-note')[0];
+      const partly = p.said('fr');
+      press(p.button('fr', 'subs'));
+      await settle();
+      const added = { posted: p.posted, said: p.said('fr') };
+      press(p.button('fr', 'audio'));
+      await settle();
+      out[read] = { note, partly, added, loses: p.text('.lp-note b')[0] };
+    }
+    return out;
+  },
+
   /* None found: nothing is added, and the press is there to try again. */
   async pageNoSubtitles() {
     const p = titlePage({ found: { '/subtitles?': { found: [] } } });

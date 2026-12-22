@@ -380,7 +380,7 @@ def _episode(node: Element, container: Element) -> PlexEpisode:
 
 #: How many episodes are asked for at once, and the most of one season.
 SEASON_BATCH = 40
-SEASON_MOST = 120
+SEASON_MOST = 280
 
 
 class PlexWatch:

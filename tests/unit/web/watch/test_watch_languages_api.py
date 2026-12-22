@@ -336,6 +336,18 @@ def test_no_copy_of_a_season_is_offered_while_its_episodes_cannot_be_read(alice,
     assert _search(alice, scope="season").status_code >= 500
 
 
+def test_a_search_for_subtitles_says_whether_the_title_has_some(alice, monkeypatch):
+    signs = '<Stream id="14" streamType="3" languageCode="{}" codec="srt"{}/>'
+    streams = signs.format("eng", "") + signs.format("por", ' forced="1"')
+    monkeypatch.setitem(ENGLISH, "201", streams)
+
+    def has(language):
+        url = f"/api/watch/languages/201/subtitles?language={language}"
+        return alice.get(url).json()["has"]
+
+    assert (has("en"), has("pt")) == (True, False)
+
+
 def test_subtitles_added_are_only_those_the_person_s_search_found(alice, bob, manager):
     assert alice.get("/api/watch/languages/201/subtitles?language=pt").status_code == 200
 
