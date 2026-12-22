@@ -181,7 +181,6 @@ Under Integrations in Settings, fill in a service, save, and press Test.
 |---|---|---|
 | Plex | URL, token | The library, the video and what was watched. Needed. |
 | TMDB | API Read Token | Asking for titles, search past your library, trending and popular rows, title pages, collections |
-| NZBGet | URL, user, password | NZBGet on the Activity tab of the storage panel. Downloading has [its own](#downloading). |
 | AI | An OpenAI or a Claude API key, and which answers | Picks, and asking in your own words |
 | OMDb | API key | Ratings |
 | Email | Mailgun, Amazon SES or SMTP, and its settings | The weekly email and download alerts |
@@ -238,13 +237,13 @@ In NZBGet:
 
 - **Login.** The control or restricted login, not the add-only one.
 - **KeepHistory** above 0, and unpacking on.
-- **Categories.** One each for movies, TV and anime, whichever you have, with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/films`.
+- **Categories.** `mm-movies`, `mm-tv` and, for anime, `mm-anime`, each with its `DestDir` inside that library's folder, at `.mediaman-incoming/<category>`: for example `/media/films/.mediaman-incoming/mm-movies`.
 
 NZBGet and mediaman see the library folders under the same paths, and user 1000 can write in them and in what NZBGet puts there. Downloads are then renamed into place, not copied. If NZBGet must see them elsewhere, add a path mapping under Settings, Media management.
 
 Then, in Settings:
 
-1. **Download clients**: add NZBGet with its categories and press Test.
+1. **Download clients**: add NZBGet with its categories and press Test, unless you already did on the setup step Downloads. The storage panel's Activity tab reads it too.
 2. **Indexers**: add each Newznab indexer's URL and API key. Priority 1 is searched first.
 3. **Media management**: add a root folder for movies, TV and anime.
 4. **Quality profiles**: a profile sets the worst and best quality worth having and where upgrades stop, and optionally language, size and refused words. Give each Plex library a profile and a root folder; nothing downloads without both.
