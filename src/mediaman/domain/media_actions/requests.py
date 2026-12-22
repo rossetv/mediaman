@@ -20,6 +20,7 @@ from typing import Literal
 
 import requests as _requests
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import ArrConfigError, ArrError, answer_within
 from mediaman.domain.acquisition.add_outcome import movie_add_landed, series_add_landed
 from mediaman.domain.acquisition.base import ArrClient, SearchUnanswered, SeasonsNotListed
@@ -36,10 +37,21 @@ from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
+from mediaman.domain.engine.api import (
+    Added,
+    AddOutcome,
+    Engine,
+    EngineUnavailable,
+    TitleKey,
+    UnknownTitle,
+)
+from mediaman.domain.engine.config_store import list_library_settings
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions.seasons import (
     SeasonAnswer,
     SeasonPicks,
+    add_to_engine_show,
     add_to_tracked_show,
     no_season,
     seasons_not_listed,
@@ -550,6 +562,206 @@ def _submit_tv(
     return _added(title)
 
 
+def engine_refusal(role: str | None, exc: EngineUnavailable) -> str:
+    """What a person is told while the engine cannot be asked: that it is starting, or, as it
+    said, to an admin; to anyone else that downloads are not answering."""
+    said = str(exc)
+    if said == arr_or_engine.STARTING or role == "admin":
+        return said
+    return "Downloads aren’t answering right now."
+
+
+def _engine_unavailable(role: str, exc: EngineUnavailable) -> AddResult:
+    return _no("refused", "unanswered", engine_refusal(role, exc), 503)
+
+
+def add_show_to_engine(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    engine: Engine,
+    key: TitleKey,
+    seasons: frozenset[int] | None,
+) -> Added:
+    """Have the engine add the show, to the anime library where TMDB has it as anime. With no
+    anime library set up the show is added as any other show; where one is, an add the engine
+    cannot do just now is refused, never quietly filed under TV."""
+    if not _anime_library_set_up(conn) or not is_anime_show(conn, secret_key, key.tmdb_id):
+        return engine.add_title(key, seasons)
+    return engine.add_title(key, seasons, anime=True)
+
+
+def _anime_library_set_up(conn: sqlite3.Connection) -> bool:
+    return any(
+        lib["kind"] == "anime" and lib["root_folder_id"] is not None
+        for lib in list_library_settings(conn)
+    )
+
+
+def is_anime_show(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> bool:
+    """Whether TMDB has the show as anime: animation from Japan. False when it cannot tell."""
+    try:
+        client = TmdbClient.from_db(conn, secret_key, timeout=5.0, retry=False)
+        details = client.details("tv", tmdb_id) if client is not None else None
+    # rationale: the guess only picks the library a show goes to; it never stops the ask.
+    except Exception:
+        logger.warning("TMDB could not say whether show %s is anime", tmdb_id, exc_info=True)
+        return False
+    if not details:
+        return False
+    data: Mapping[str, object] = details
+    genres = data.get("genres")
+    names = (
+        {str(g.get("name", "")).lower() for g in genres if isinstance(g, dict)}
+        if isinstance(genres, list)
+        else set()
+    )
+    origin = data.get("origin_country")
+    japanese = (isinstance(origin, list) and "JP" in origin) or data.get(
+        "original_language"
+    ) == "ja"
+    return "anime" in names or ("animation" in names and japanese)
+
+
+def _ask_engine(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    *,
+    kind: Literal["movie", "tv"],
+    title: str,
+    tmdb_id: int,
+    picks: SeasonPicks,
+    notify_email: str | None,
+    actor: str,
+    role: str,
+    via: str,
+    mark: Callable[[], None] | None,
+) -> AddResult | None:
+    """The engine's answer to the ask while it is on; None while the arr code answers."""
+    try:
+        engine = arr_or_engine.engine_or_none()
+        if engine is None:
+            return None
+        if kind == "movie":
+            return _engine_movie(conn, engine, title, tmdb_id, notify_email, actor, via, mark)
+        return _engine_show(
+            conn, engine, secret_key, title, tmdb_id, picks, notify_email, actor, via, mark
+        )
+    except EngineUnavailable as exc:
+        return _engine_unavailable(role, exc)
+    except UnknownTitle:
+        return _no("refused", "not_found", "The download service doesn’t know this title.", 404)
+
+
+def _engine_movie(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    title: str,
+    tmdb_id: int,
+    notify_email: str | None,
+    actor: str,
+    via: str,
+    mark: Callable[[], None] | None,
+) -> AddResult:
+    key = TitleKey("movie", tmdb_id)
+    outcome = engine.add_title(key).outcome
+    if outcome is AddOutcome.ALREADY_TRACKED:
+        return _already_there(conn, title, mark)
+    if outcome is AddOutcome.EVICTED:
+        # Pressing Download on a film left unwanted wants it again, as Radarr's is re-monitored.
+        engine.set_wanted(key, True)
+    _record_engine_add(conn, title, "movie", tmdb_id, None, notify_email, actor, via, mark)
+    return _added(title)
+
+
+def _engine_show(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    secret_key: str,
+    title: str,
+    tmdb_id: int,
+    picks: SeasonPicks,
+    notify_email: str | None,
+    actor: str,
+    via: str,
+    mark: Callable[[], None] | None,
+) -> AddResult:
+    key = TitleKey("tv", tmdb_id)
+    tracked = engine.title_for("tv", tmdb_id=tmdb_id)
+    if tracked is not None and not picks.search_seasons:
+        return _already_there(conn, title, mark)
+    if tracked is not None:
+        answer = add_to_engine_show(
+            conn,
+            engine,
+            tmdb_id=tmdb_id,
+            tvdb_id=tracked.tvdb_id,
+            title=title,
+            numbers=picks.search_seasons or (),
+            actor=actor,
+            email=notify_email,
+        )
+        return _from_seasons(answer, mark, conn, title)
+    seasons = picks.to_add()
+    if seasons is not None and not seasons:
+        return _from_seasons(no_season(), None, conn, title)
+    wanted = None if seasons is None else frozenset(seasons)
+    try:
+        added = add_show_to_engine(conn, secret_key, engine, key, wanted)
+    except ValueError:
+        return _no("refused", "seasons", "Some of those seasons can’t be asked for yet.", 400)
+    if added.outcome is AddOutcome.ALREADY_TRACKED:
+        return _already_there(conn, title, mark)
+    tvdb_id = added.title.tvdb_id
+    _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
+    return _added(title)
+
+
+def _added_detail(title: str, kind: str, actor: str, via: str, tmdb_id: int) -> str:
+    """The audit line of an add, as an add to Radarr or Sonarr is written: who asked for what
+    is read back from it."""
+    if kind == "movie":
+        return f"Added '{title}' to Radarr by {actor}{_via_note(via)} [tmdb:{tmdb_id}]"
+    return f"Added '{title}' to Sonarr by {actor}{_via_note(via)}"
+
+
+def _record_engine_add(
+    conn: sqlite3.Connection,
+    title: str,
+    kind: Literal["movie", "tv"],
+    tmdb_id: int,
+    tvdb_id: int | None,
+    notify_email: str | None,
+    actor: str,
+    via: str,
+    mark: Callable[[], None] | None,
+) -> None:
+    """Note what the engine took, as an add to Radarr or Sonarr is noted."""
+    try:
+        with conn:
+            if mark is not None:
+                mark()
+            _record_dn(
+                conn,
+                email=notify_email or "",
+                title=title,
+                media_type=kind,
+                tmdb_id=tmdb_id,
+                tvdb_id=tvdb_id,
+                service="radarr" if kind == "movie" else "sonarr",
+                username=actor,
+            )
+            log_audit(
+                conn,
+                title,
+                "downloaded",
+                _added_detail(title, kind, actor, via, tmdb_id),
+                actor=actor,
+            )
+    except sqlite3.Error:
+        # The engine took the add: the answer says so, whatever could be noted of it.
+        logger.exception("'%s' was asked for but could not be recorded", title)
+
+
 def add_title(
     conn: sqlite3.Connection,
     *,
@@ -598,7 +810,20 @@ def add_title(
     try:
         role = get_user_role(conn, user) or "viewer"
         notify_email = get_user_email(conn, user)
-        if kind == "movie":
+        result = _ask_engine(
+            conn,
+            secret_key,
+            kind=kind,
+            title=title,
+            tmdb_id=tmdb_id,
+            picks=picks,
+            notify_email=notify_email,
+            actor=user,
+            role=role,
+            via=via,
+            mark=mark,
+        )
+        if result is None and kind == "movie":
             result = _submit_movie(
                 conn,
                 secret_key,
@@ -610,7 +835,7 @@ def add_title(
                 via=via,
                 mark=mark,
             )
-        else:
+        elif result is None:
             result = _submit_tv(
                 conn,
                 secret_key,
@@ -861,6 +1086,129 @@ def _redownload_season(
     return Result(True, message)
 
 
+def _engine_redownload(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    item_ref: ItemRef,
+    *,
+    title: str,
+    username: str,
+    role: str,
+    via: str,
+    secret_key: str,
+) -> Result:
+    """``redownload`` by the engine: a title it tracks is wanted again, one it does not is
+    added."""
+    tmdb_id, tvdb_id, season_number = item_ref.tmdb_id, item_ref.tvdb_id, item_ref.season_number
+    try:
+        if tmdb_id is not None and tvdb_id is None:
+            return _engine_redownload_movie(conn, engine, title, tmdb_id, username, via)
+        if tvdb_id is not None and tmdb_id is None and season_number is not None:
+            return _engine_redownload_season(
+                conn, engine, secret_key, title, tvdb_id, season_number, username, via
+            )
+    except EngineUnavailable as exc:
+        return Result(False, engine_refusal(role, exc), 503, "engine_unavailable")
+    except UnknownTitle:
+        text = f"The download service doesn’t know '{title}'."
+        return Result(False, text, 404, "not_found")
+    except ValueError as exc:
+        return _bad(str(exc))
+    finally:
+        _drop_arr_cache()
+    return _bad("Provide tmdb_id for a movie, or tvdb_id and season_number for a season")
+
+
+def _engine_redownload_movie(
+    conn: sqlite3.Connection, engine: Engine, title: str, tmdb_id: int, username: str, via: str
+) -> Result:
+    key = TitleKey("movie", tmdb_id)
+    if key in engine.states([key]):
+        engine.set_wanted(key, True)
+        message = f"Asked for '{title}' again and started a search"
+    else:
+        engine.add_title(key)
+        message = f"Asked for '{title}'"
+    record_redownload(
+        conn,
+        audit_id=_redownload_audit_id(media_type="movie", tmdb_id=tmdb_id, tvdb_id=None),
+        audit_detail=f"Re-downloaded '{title}' by {username}{_via_note(via)}",
+        actor=username,
+        email=get_user_email(conn, username),
+        title=title,
+        media_type="movie",
+        service="radarr",
+        tmdb_id=tmdb_id,
+    )
+    requested.record_ask(conn, username, "movie", tmdb_id, now_utc(), via=via)
+    return Result(True, message)
+
+
+def _show_tmdb_id(conn: sqlite3.Connection, tvdb_id: int) -> int | None:
+    """The TMDB id mediaman's own rows give the show *tvdb_id*: its deletions, then its scan."""
+    for sql in (
+        "SELECT tmdb_id FROM deleted_media WHERE tvdb_id = ? AND tmdb_id IS NOT NULL"
+        " AND media_type != 'movie' ORDER BY audit_id DESC LIMIT 1",
+        "SELECT tmdb_id FROM media_items WHERE tvdb_id = ? AND tmdb_id IS NOT NULL LIMIT 1",
+    ):
+        row = conn.execute(sql, (tvdb_id,)).fetchone()
+        if row is not None:
+            return int(row[0])
+    return None
+
+
+def _engine_redownload_season(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    secret_key: str,
+    title: str,
+    tvdb_id: int,
+    season_number: int,
+    username: str,
+    via: str,
+) -> Result:
+    # Imported here: the routes package imports this module.
+    from mediaman.web.routes.download._season import already_there, season_name
+
+    what = f"{season_name(season_number).lower()} of '{title}'"
+    seasons = frozenset({season_number})
+    tracked = engine.title_for("tv", tvdb_id=tvdb_id)
+    if tracked is not None:
+        key = tracked.key
+        state = engine.states([key]).get(key)
+        season = (
+            next((s for s in state.seasons if s.number == season_number), None) if state else None
+        )
+        if season is not None and watch_catalog.season_held(season):
+            text = already_there(season_number, title)
+            return Result(False, text, 409, text)
+        engine.set_wanted(key, True, seasons)
+        message = f"Asked for {what} again and started a search"
+    else:
+        tmdb_id = _show_tmdb_id(conn, tvdb_id)
+        if tmdb_id is None:
+            raise UnknownTitle(f"no TMDB id is known for the show tvdb:{tvdb_id}")
+        key = TitleKey("tv", tmdb_id)
+        add_show_to_engine(conn, secret_key, engine, key, seasons)
+        message = f"Asked for {what}"
+    record_redownload(
+        conn,
+        audit_id=_redownload_audit_id(
+            media_type="tv", tmdb_id=None, tvdb_id=tvdb_id, season_number=season_number
+        ),
+        audit_detail=f"Re-downloaded {what} by {username}{_via_note(via)}",
+        actor=username,
+        email=get_user_email(conn, username),
+        title=title,
+        media_type="tv",
+        service="sonarr",
+        tvdb_id=tvdb_id,
+        season_number=season_number,
+    )
+    requested.record_ask(conn, username, "tv", key.tmdb_id, now_utc(), via=via)
+    return Result(True, message)
+
+
 def redownload(
     conn: sqlite3.Connection,
     item_ref: ItemRef,
@@ -883,6 +1231,22 @@ def redownload(
     tmdb_id, tvdb_id, season_number = item_ref.tmdb_id, item_ref.tvdb_id, item_ref.season_number
     if role != "admin" and not is_evicted_film(conn, tmdb_id):
         return Result(False, "Only an admin can bring this back.", 403, "admins_only")
+
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable as exc:
+        return Result(False, engine_refusal(role, exc), 503, "engine_unavailable")
+    if engine is not None:
+        return _engine_redownload(
+            conn,
+            engine,
+            item_ref,
+            title=title,
+            username=user,
+            role=role,
+            via=via,
+            secret_key=secret_key,
+        )
 
     if tmdb_id is not None and tvdb_id is None:
         radarr = build_radarr_from_db(conn, secret_key)

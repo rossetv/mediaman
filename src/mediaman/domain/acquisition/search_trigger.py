@@ -42,6 +42,7 @@ import requests
 if TYPE_CHECKING:
     from mediaman.domain.acquisition.fetcher import ArrCard
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import ArrError
 from mediaman.domain.acquisition._throttle_persistence import (  # noqa: F401
     _STRANDED_THROTTLE_TTL_SECONDS,
@@ -77,6 +78,7 @@ from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr
 from mediaman.domain.acquisition.fetcher import FetchResult, fetch_arr_queue_result
 from mediaman.domain.acquisition.import_retry import retry_stuck_imports
 from mediaman.domain.acquisition.self_care import searches_paused
+from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import ConfigDecryptError
@@ -390,7 +392,14 @@ def trigger_pending_searches(conn: sqlite3.Connection, secret_key: str) -> None:
             ``sqlite3.Row``.
         secret_key: Application secret used to decrypt stored Radarr/Sonarr
             API keys.
+
+    While the engine is on, it searches, retries and gives up by itself: nothing is asked of
+    Radarr or Sonarr, and only the requesters of what the engine still searches for, or gave
+    up on, are mailed.
     """
+    if arr_or_engine.engine_on():
+        _mail_engine_requesters(conn, secret_key)
+        return
     fetched: FetchResult | None
     try:
         fetched = fetch_arr_queue_result(conn, secret_key, steady=False)
@@ -455,6 +464,25 @@ def trigger_pending_searches(conn: sqlite3.Connection, secret_key: str) -> None:
     try:
         send_request_updates(conn, secret_key, arr_items, now=now)
     except Exception:  # rationale: a mail failing must not fail the search pass
+        logger.warning("request updates: pass failed", exc_info=True)
+
+
+def _mail_engine_requesters(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Mail the requesters of what the engine still searches for, and of what it gave up on;
+    nobody while it is starting, when it cannot tell."""
+    # Late import: the downloads package imports this module.
+    from mediaman.domain.downloads.request_updates import engine_cards, send_request_updates
+
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable:
+        return
+    if engine is None:
+        return
+    try:
+        cards = engine_cards(engine, now_utc().date())
+        send_request_updates(conn, secret_key, cards, now=time.time())
+    except Exception:  # rationale: a mail failing must not fail the scheduler's pass
         logger.warning("request updates: pass failed", exc_info=True)
 
 

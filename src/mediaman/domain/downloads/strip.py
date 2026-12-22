@@ -176,7 +176,9 @@ def _state_of(item: Mapping[str, object]) -> State:
         return "finding_copy"
     # Only an item NZBGet does not hold names where it comes from. One paused waits as one
     # queued does, and its line says why.
-    if state in ("queued", "paused") or not item.get("arr_source"):
+    if state in ("queued", "paused"):
+        return "queued"
+    if not item.get("arr_source") and not _text(item.get("id")).startswith(_ENGINE):
         return "queued"
     return "stuck" if _int(item.get("search_count")) >= STUCK_AFTER_SEARCHES else "searching"
 
@@ -185,8 +187,13 @@ def _kind_of(item: Mapping[str, object]) -> Literal["movie", "show"]:
     return "movie" if item.get("media_type") == "movie" else "show"
 
 
+# What the id of a download the engine lists begins with.
+_ENGINE = "engine:"
+
+
 def _is_arr(dl_id: str) -> bool:
-    return dl_id.startswith(("radarr:", "sonarr:"))
+    """Whether *dl_id* is of a title Radarr, Sonarr or the engine tracks, not a bare release."""
+    return dl_id.startswith(("radarr:", "sonarr:", _ENGINE))
 
 
 def _key_of(dl_id: str, tmdb_id: int | None) -> str:
@@ -279,7 +286,11 @@ def _ready(item: Mapping[str, object], before: StripItem | None, now: datetime) 
     if left <= 0:
         return None
     dl_id, readiness = _text(item.get("id")), _text(item.get("readiness"))
-    tmdb_id = (before.tmdb_id if before else None) or film_tmdb_id(dl_id, _text(item.get("title")))
+    tmdb_id = (
+        (before.tmdb_id if before else None)
+        or _int(item.get("tmdb_id"))
+        or film_tmdb_id(dl_id, _text(item.get("title")))
+    )
     return StripItem(
         key=_key_of(dl_id, tmdb_id),
         dl_id=dl_id,

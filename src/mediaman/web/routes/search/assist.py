@@ -1034,6 +1034,7 @@ def api_tonight_elsewhere(
     listed: list[dict[str, object]] = []
     pending = [(i, picks) for i in _picks(conn, username, own)] + [(i, listed) for i in shelves]
     catalog.hold_posters(client, [i for i, _ in pending])
+    catalog.prime_states(arr, [i for i, _ in pending])
     for item, into in pending:
         card = catalog.tmdb_card(item, index, arr)
         # Downloaded and on its way to the library is the library's already.

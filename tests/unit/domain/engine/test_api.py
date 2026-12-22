@@ -207,6 +207,12 @@ class _Client:
     def keep_history_days(self) -> int:
         return 7
 
+    def version(self) -> str:
+        return "24.1"
+
+    def downloads_paused(self) -> bool:
+        return self.paused
+
 
 class _QueuedPresses(SearchRunner):
     """A press only queues its search, so searches run when the driver says, as in the fake."""
@@ -824,6 +830,21 @@ def test_events_after_a_seq_are_the_newer_ones_in_order(world):
     assert engine.events(after=second.seq) == ()
 
 
+def test_events_can_be_asked_for_by_kind_and_from_a_time(world):
+    engine, driver = world
+    _film_in_library(engine, driver)
+    grabbed, imported = engine.events()
+    driver.advance(timedelta(days=1))
+    driver.offer(_film("newer"))
+    engine.grab(_film("newer"), replace_existing=True)
+    newer = engine.events()[-1]
+
+    assert engine.events(kinds={EventKind.IMPORTED}) == (imported,)
+    assert engine.events(since=NOW + timedelta(days=1)) == (newer,)
+    assert engine.events(kinds={EventKind.GRABBED}, since=NOW) == (grabbed, newer)
+    assert engine.events(newer.seq, kinds={EventKind.GRABBED}) == ()
+
+
 def test_the_calendar_lists_wanted_episodes_in_range_and_not_evicted_ones(world):
     engine, _ = world
     engine.add_title(SHOW)
@@ -834,6 +855,19 @@ def test_the_calendar_lists_wanted_episodes_in_range_and_not_evicted_ones(world)
 
     engine.forget_files(SHOW, 2)
     assert engine.calendar(*week) == ()
+
+
+def test_a_films_title_carries_its_release_day_and_a_shows_none(world):
+    engine, driver = world
+    released = TitleKey("movie", 502)
+    driver.know_movie(released.tmdb_id, "The Copper Sea", year=2026, release_date=TODAY)
+    engine.add_title(released)
+    engine.add_title(SHOW)
+
+    film = engine.title_for("movie", tmdb_id=released.tmdb_id)
+    show = engine.title_for("tv", tmdb_id=SHOW.tmdb_id)
+    assert film is not None and film.release_date == TODAY
+    assert show is not None and show.release_date is None
 
 
 def test_the_calendar_lists_wanted_titles_whether_or_not_they_have_their_files(world):
@@ -1149,6 +1183,16 @@ def test_a_paused_download_client_is_named_by_health_and_resume_does_not_claim_s
     assert CLIENT_PAUSED in engine.health().problems
     with pytest.raises(EngineUnavailable):
         engine.resume(ref)
+
+
+def test_a_paused_download_client_is_named_by_health_with_nothing_downloading(world):
+    engine, driver = world
+    assert CLIENT_PAUSED not in engine.health().problems
+    driver.advance(timedelta(minutes=1))
+
+    driver.pause_client()
+
+    assert CLIENT_PAUSED in engine.health().problems
 
 
 def test_a_queued_download_carries_what_the_downloads_page_shows(world):

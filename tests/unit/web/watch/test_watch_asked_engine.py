@@ -1,0 +1,123 @@
+"""The Asked row while the download engine is on."""
+
+# ruff: noqa: F811 - the fixtures shared from the arr tests are taken as arguments
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from mediaman.domain import arr_or_engine
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
+from tests.unit.web.watch.test_watch_asked_api import (  # noqa: F401 - fixtures
+    NOW,
+    _ask,
+    _body,
+    _fresh,
+    aoife,
+    client_of,
+    radarr,
+    sonarr,
+)
+
+FILM = TitleKey("movie", 501)
+SHOW = TitleKey("tv", 601)
+
+
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(arr_or_engine, "_published", [None])
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    engine = FakeEngine(now=NOW)
+    engine.know_movie(FILM.tmdb_id, "Paper Lanterns", year=2024)
+    past, soon = NOW.date() - timedelta(days=30), NOW.date() + timedelta(days=9)
+    engine.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [past], 2: [soon]})
+    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    return engine
+
+
+def _film_release() -> Release:
+    return Release(
+        key=FILM,
+        guid="f1",
+        indexer_id=1,
+        indexer="Indexer A",
+        name="Paper.Lanterns.2024.1080p.WEB-DL-f1",
+        quality="WEBDL-1080p",
+        size_bytes=4_000,
+        age_days=2,
+        episodes=(),
+    )
+
+
+def _by_title(client) -> dict[str, dict]:
+    return {i["title"]: i for i in _body(client)["items"]}
+
+
+def test_a_film_the_engine_downloads_shows_downloading(conn, aoife, fake):
+    _ask(conn, "Paper Lanterns", FILM.tmdb_id)
+    fake.add_title(FILM)
+    fake.offer(_film_release())
+    fake.progress(fake.grab(_film_release()), 1_000)
+    card = _by_title(aoife)["Paper Lanterns"]
+    assert (card["state"], card["download_state"]) == ("downloading", "downloading")
+
+
+def test_a_season_asked_by_its_tvdb_id_that_has_not_aired_is_coming(conn, aoife, fake):
+    _ask(conn, "Salt Road", tvdb_id=9701, season_number=2)
+    fake.add_title(SHOW, frozenset({2}))
+    card = _by_title(aoife)["Salt Road"]
+    assert card["state"] == "coming"
+    assert card["release_date"] == (NOW.date() + timedelta(days=9)).isoformat()
+
+
+def test_a_title_asked_for_by_name_alone_shows_as_asked_for(conn, aoife, fake):
+    _ask(conn, "Lantern Keepers", media_type="movie")
+    assert _by_title(aoife)["Lantern Keepers"]["state"] == "queued"
+
+
+def test_a_title_asked_for_by_name_alone_holds_no_place_in_the_home_count(
+    conn, aoife, fake, monkeypatch
+):
+    from mediaman.domain.library import catalog
+    from mediaman.web.repository import asked
+    from mediaman.web.repository import watch_library as lib
+
+    _ask(conn, "Lantern Keepers", media_type="movie")
+    assert _by_title(aoife)["Lantern Keepers"]["state"] == "queued"
+    catalog.clear_library_index()
+    index = catalog.library_index(conn, None, ["1"], lib.library_movies, lib.library_shows)
+    assert asked.has_any(conn, "aoife", ["1"], index) is False
+
+
+def test_while_the_engine_starts_nothing_on_its_way_is_shown_and_the_row_is_incomplete(conn, aoife):
+    _ask(conn, "Paper Lanterns", FILM.tmdb_id)
+    body = _body(aoife)
+    assert body["items"] == []
+    assert body["complete"] is False
+
+
+def test_a_season_the_engine_just_imported_whole_is_arriving(conn, aoife, fake):
+    _ask(conn, "Salt Road", tvdb_id=9701, season_number=1)
+    fake.add_title(SHOW, frozenset({1}))
+    release = Release(
+        key=SHOW,
+        guid="s1",
+        indexer_id=1,
+        indexer="Indexer A",
+        name="Salt.Road.S01E01.1080p.WEB-DL-s1",
+        quality="WEBDL-1080p",
+        size_bytes=1_000,
+        age_days=2,
+        episodes=(EpisodeRef(1, 1),),
+    )
+    fake.offer(release)
+    fake.finish(fake.grab(release))
+    # There, and not yet in Plex's library.
+    assert _by_title(aoife)["Salt Road"]["state"] == "arriving"

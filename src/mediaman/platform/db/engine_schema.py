@@ -46,7 +46,7 @@ ENGINE_CONFIG_TABLES = frozenset(
     }
 )
 _VERSION_KEY = "schema_version"
-# Set by the code that first switches the engine on; read here, never written.
+# Written by engine.restart.mark_switched_on the first time the engine runs switched on.
 SWITCHED_ON_KEY = "switched_on_at"
 
 

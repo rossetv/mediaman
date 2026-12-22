@@ -1117,3 +1117,99 @@ def test_last_read_is_the_latest_queue_with_its_time_and_survives_a_failed_read(
     client.queued = [_job(status=JobStatus.PAUSED)]
     w.poll()
     assert w.last_read() == (client.queued, START + 10)
+
+
+def test_a_failed_read_of_the_queue_is_told_with_its_time(conn, client, make):
+    _at(conn, _grab(conn), "downloading")
+    w = make()
+    w.poll()
+    assert w.last_failed_read() is None
+
+    w.clock[0] += 10
+    client.down = True
+    w.poll()
+    assert w.last_failed_read() == START + 10
+
+
+# --- the jobs of cancelled grabs ----------------------------------------------------------
+
+
+def _cancelled(conn, tracking="trk-1", at=NOW):
+    gid = _grab(conn, tracking)
+    state.set_grab_state(conn, gid, "cancelled", at, error="cancelled by the admin")
+    return gid
+
+
+def test_a_job_that_landed_for_a_grab_cancelled_before_a_restart_is_removed(conn, client, make):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make().poll()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_cancelled_grabs_job_is_removed_once_the_client_answers_again(conn, client, make):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    client.down = True
+    w = make()
+    w.poll()
+    assert client.removed == []
+    client.down = False
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert [j.tracking_id for j in client.removed] == ["trk-1"]
+
+
+def test_a_cancelled_grab_whose_job_is_gone_stops_the_client_being_read(conn, client, make):
+    _cancelled(conn)
+    w = make()
+    w.clock[0] += watcher.SENDING_GRACE
+    w.poll()
+    reads = client.reads
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert client.reads == reads
+
+
+def test_the_job_of_a_cancelled_grab_whose_import_is_still_open_is_kept(conn, client, make):
+    gid = _cancelled(conn)
+    conn.execute(
+        "INSERT INTO engine_import_steps (grab_id, source_path, step, updated_at)"
+        " VALUES (?, '/downloads/x.mkv', 'transferring', ?)",
+        (gid, NOW),
+    )
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    make().poll()
+    assert client.removed == []
+
+
+def _switched_on(conn):
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = 'switched_on_at'").fetchone()
+    return None if row is None else row[0]
+
+
+def test_the_first_start_marks_the_engine_switched_on_and_a_later_one_keeps_that_time(
+    make, monkeypatch, conn
+):
+    for hours in (0, 1):
+        w = make()
+        w.clock[0] = START + hours * 3600
+        monkeypatch.setattr(w, "poll", lambda: False)
+        w.start()
+        w.stop()
+        assert _switched_on(conn) == NOW
+
+
+def test_a_cancelled_grabs_job_removed_from_the_queue_is_removed_again_once_in_the_history(
+    conn, client, make
+):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w = make()
+    w.poll()
+    # It finished as it was removed, so it turns up in the history instead.
+    client.queued = []
+    client.finished = [_job(status=JobStatus.COMPLETED, in_history=True)]
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert [j.in_history for j in client.removed] == [False, True]

@@ -333,6 +333,7 @@ class _Cards:
         return _card(row, self._index, self._arr, self._held, self._marks)
 
     def lazy_tmdb(self, items: Sequence[Mapping[str, Any]]) -> list[Callable[[], Any]]:
+        catalog.prime_states(self._arr, items)
         return [functools.partial(self.tmdb, item) for item in items]
 
 

@@ -10,6 +10,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
+from mediaman.domain.engine.api import Engine, EngineError
 from mediaman.platform.crypto import mail_tmdb_image_url, sign_poster_url
 from mediaman.shared.format import normalise_media_type
 from mediaman.shared.time import parse_iso_utc
@@ -80,6 +81,30 @@ def knows_taste(conn: sqlite3.Connection, person: Person) -> bool:
         ).fetchone()
         is not None
     )
+
+
+def read_engine_calendar(engine: Engine, since: datetime, now: datetime) -> Calendar:
+    """``read_calendar`` by the engine: the episodes it fetches that came out from *since* to
+    *now*; none when it does not answer."""
+    try:
+        entries = engine.calendar(since.date(), now.date())
+        tvdb_ids = {
+            key: title.tvdb_id if (title := engine.title_for("tv", tmdb_id=key.tmdb_id)) else None
+            for key in {e.key for e in entries if e.episode is not None}
+        }
+    except EngineError:
+        logger.warning("newsletter.calendar_unavailable", exc_info=True)
+        return {}
+    found: dict[tuple[str, int, int, int], Aired] = {}
+    for entry in entries:
+        if entry.episode is None:
+            continue
+        aired = Aired(entry.date, "")
+        season, number = entry.episode.season, entry.episode.number
+        found[("tmdb", entry.key.tmdb_id, season, number)] = aired
+        if tvdb_id := tvdb_ids.get(entry.key):
+            found[("tvdb", tvdb_id, season, number)] = aired
+    return found
 
 
 def read_calendar(

@@ -302,10 +302,60 @@ def test_an_eviction_after_the_file_is_placed_puts_it_back_and_records_nothing(c
     result = _importer(conn, move=place_then_evict).import_job(_job(), str(job))
     assert result.result is Result.STOPPED
     assert (job / f"{RELEASE}.mkv").read_bytes() == b"new video"
-    assert sorted(p.name for p in (root / "Example Show" / "Season 1").iterdir()) == ["old.mkv"]
-    assert store.get_episode_file(conn, old) is not None
+    # The eviction no longer tracks the old file, so it goes rather than stay for good.
+    assert list((root / "Example Show" / "Season 1").iterdir()) == []
+    assert store.get_episode_file(conn, old) is None
     assert _steps(conn, gid) == ["failed"]
     assert state.get_grab(conn, gid)["state"] == "cancelled"
+
+
+def _evicted_during_import(conn, series, eps, root, job):
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+
+    def evict_then_place(src, dest, **kw):
+        wanted.mark_evicted(conn, "series", series, 1, NOW)
+        return transfer(src, dest, **kw)
+
+    return old, evict_then_place
+
+
+def test_an_old_file_an_evicted_import_could_not_delete_is_deleted_by_the_sweep(
+    conn, lib, show, tmp_path, monkeypatch
+):
+    root, job = lib
+    series, eps = show
+    old, move = _evicted_during_import(conn, series, eps, root, job)
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path / "elsewhere"))
+    importer = _importer(conn, move=move)
+    assert importer.import_job(_job(), str(job)).result is Result.STOPPED
+    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    assert store.get_episode_file(conn, old) is not None
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    importer.sweep_leftovers()
+    assert not (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    assert store.get_episode_file(conn, old) is None
+
+
+def test_the_sweep_keeps_the_old_file_of_a_failed_import_whose_title_is_not_evicted(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    old = _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    _video(job / f"{RELEASE}.mkv")
+    _grab(conn, [eps[0]])
+
+    def fail(src, dest, **kw):
+        raise OSError("disk full")
+
+    importer = _importer(conn, move=fail)
+    importer.import_job(_job(), str(job))
+    importer.sweep_leftovers()
+    assert (root / "Example Show" / "Season 1" / "old.mkv").exists()
+    assert _current(conn, eps[0])["id"] == old
 
 
 def test_a_multi_episode_file_replaces_both_old_files(conn, lib, show):
@@ -1060,7 +1110,7 @@ def _same_name_upgrade(conn, job, eps):
     return _grab(conn, [eps[0]], tracking="trk-1")
 
 
-def test_an_eviction_before_a_failed_transfer_leaves_the_old_file_at_its_name_for_its_delete(
+def test_an_eviction_before_a_failed_transfer_deletes_the_old_file_the_eviction_kept(
     conn, lib, show
 ):
     root, job = lib
@@ -1072,8 +1122,7 @@ def test_an_eviction_before_a_failed_transfer_leaves_the_old_file_at_its_name_fo
         return Failed(Failure.NO_ROOM, "full")
 
     _importer(conn, move=evict_then_fail).import_job(_job("trk-1"), str(job))
-    (left,) = (root / "Example Show" / "Season 1").iterdir()
-    assert left.read_bytes() == b"old video" and not left.name.startswith(".")
+    assert list((root / "Example Show" / "Season 1").iterdir()) == []
     assert (job / f"{RELEASE}.mkv").read_bytes() == b"better video"
 
 

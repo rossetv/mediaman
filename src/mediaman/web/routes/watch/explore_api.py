@@ -11,13 +11,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.acquisition.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
+from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
@@ -144,6 +144,7 @@ def _held_cards(
     marks = card_marks(person_marks(conn, username), client)
     none_held = catalog.LibraryIndex()
     catalog.hold_posters(client, items)
+    catalog.prime_states(arr, items)
     cards = []
     for item in items:
         card = catalog.tmdb_card(item, none_held, arr)

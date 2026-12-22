@@ -1808,6 +1808,13 @@ class TestWatchShell:
 
         assert get("/").json()["page_data"]["can_download"] == {"movie": True, "show": False}
 
+    def test_with_the_engine_on_both_kinds_can_be_downloaded_with_no_arr_set_up(
+        self, get, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+
+        assert get("/").json()["page_data"]["can_download"] == {"movie": True, "show": True}
+
 
 @pytest.mark.parametrize("as_admin", [False, True])
 def test_the_root_is_the_watch_page_for_a_viewer_and_an_admin(

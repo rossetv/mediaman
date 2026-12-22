@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
@@ -278,7 +278,8 @@ class FakeEngine:
         if tracked is None:
             root = self._roots["anime" if anime else key.kind]
             folder = f"{root}/{meta.name}" + (f" ({meta.year})" if key.kind == "movie" else "")
-            title = Title(key, meta.name, meta.year, meta.tvdb_id, anime, folder)
+            title = Title(key, meta.name, meta.year, meta.tvdb_id, anime, folder,
+                          release_date=meta.release_date)  # fmt: skip
             tracked = self._titles[key] = _Tracked(title, root)
             outcome = AddOutcome.ADDED
         elif units & tracked.evicted:
@@ -382,10 +383,22 @@ class FakeEngine:
                 )
         return tuple(items)
 
-    def events(self, after: int = 0) -> tuple[Event, ...]:
+    def events(
+        self,
+        after: int = 0,
+        *,
+        kinds: Collection[EventKind] | None = None,
+        since: datetime | None = None,
+    ) -> tuple[Event, ...]:
         kept_since = self._now - EVENTS_KEPT
         self._events = [e for e in self._events if e.at >= kept_since]
-        return tuple(e for e in self._events if e.seq > after)
+        return tuple(
+            e
+            for e in self._events
+            if e.seq > after
+            and (kinds is None or e.kind in kinds)
+            and (since is None or e.at >= since)
+        )
 
     def calendar(self, start: date, end: date) -> tuple[CalendarEntry, ...]:
         entries: list[CalendarEntry] = []

@@ -16,11 +16,12 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import cast
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import build as arr_build
 from mediaman.domain.acquisition import time_left
 from mediaman.domain.acquisition._types import ArrQueueItem, SonarrSeries
@@ -41,6 +42,7 @@ from mediaman.domain.acquisition.state import (
     build_sonarr_cache,
     download_state,
 )
+from mediaman.domain.engine.api import EngineUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +92,9 @@ class ArrView:
     def state(self, kind: str, tmdb_id: int) -> tuple[str | None, int | None]:
         """(download state, percent done) of a TMDB title, as ``arr.state.download_state``."""
         return download_state("movie" if kind == "movie" else "tv", tmdb_id, self.caches)
+
+    def prime(self, keys: Iterable[tuple[str, int]]) -> None:
+        """Read ahead the state of the titles *keys*; the arr view holds them all already."""
 
     def sonarr_tracked(self, tmdb_id: int) -> bool:
         return tmdb_id in self.caches["sonarr_series"]
@@ -224,7 +229,11 @@ def arr_view(
     *wait_s* nor the time ``answer_within`` set, then is given the view last built, or an empty one
     that answers for neither service. With *wait_s* one is built at a time, however often the view
     is dropped meanwhile. A held view past its time is built anew behind the pages, which wait
-    for it no longer than ``RETRY_WAIT_S`` and are given the held one meanwhile."""
+    for it no longer than ``RETRY_WAIT_S`` and are given the held one meanwhile.
+
+    While the engine is on, the engine answers instead, and nobody is asked or held here."""
+    if (engine_view := _engine_view()) is not None:
+        return engine_view
     with _lock:
         held, now = _memo.get("arr"), clock()
         if held is not None and now < held.again:
@@ -270,9 +279,31 @@ def arr_view(
 def held_arr_view() -> ArrView:
     """The view last built, however old and though invalidate() was called since, or an empty one
     when there is none: nobody is asked."""
+    if (engine_view := _engine_view()) is not None:
+        return engine_view
     with _lock:
         held = _memo.get("arr") or _memo.get("last")
     return held.view if held else ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
+
+
+def _engine_view() -> ArrView | None:
+    """The engine's view while it is on; an empty one while it is on and not running yet, so no
+    title shows a state; None when the arr code answers."""
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable:
+        return ArrView({**build_radarr_cache(None), **build_sonarr_cache(None)})
+    if engine is None:
+        return None
+    # Late import: the engine's view is built on this module's ArrView.
+    from ._engine_view import EngineView
+
+    return EngineView(
+        {**build_radarr_cache(None), **build_sonarr_cache(None)},
+        frozenset({"radarr", "sonarr"}),
+        generation=_generation[0],
+        engine=engine,
+    )
 
 
 def _build(

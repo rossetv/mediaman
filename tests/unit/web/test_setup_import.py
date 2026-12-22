@@ -298,7 +298,8 @@ def test_cancel_stops_a_read_of_an_app_that_keeps_failing_before_its_next_try(
             # What the reader does between tries of an app that does not answer.
             while True:
                 self.check()
-                tries.append(job.phase)
+                # The job is read from the table: the test has not bound its own name yet.
+                tries.append(next(iter(setup_import._jobs.values())).phase)
                 retrying.set()
                 time.sleep(0.01)
 

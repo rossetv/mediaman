@@ -18,10 +18,12 @@ from ._discover import (
     held_details,
     held_shelves,
     hold_posters,
+    prime_states,
     search,
     similar,
     tmdb_card,
 )
+from ._engine_view import EngineView, season_held, still_to_air
 from ._explore import (
     KNOWN_FOR_LIMIT,
     SORTS,
@@ -66,6 +68,7 @@ __all__ = [
     "TYPES",
     "ArrView",
     "Coverage",
+    "EngineView",
     "Genre",
     "LibraryIndex",
     "LibraryPeople",
@@ -104,9 +107,12 @@ __all__ = [
     "normalise_title",
     "people",
     "person",
+    "prime_states",
     "search",
     "season",
+    "season_held",
     "similar",
+    "still_to_air",
     "tmdb_card",
     "tmdb_fields",
     "tmdb_id_for_tvdb",

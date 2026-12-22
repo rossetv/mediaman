@@ -7,12 +7,17 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import threading
+import time
+from collections.abc import Callable, Hashable
+from functools import partial
+from typing import cast
 
 import requests
 from cryptography.exceptions import InvalidTag
 
 from mediaman.domain.engine import config_store, read_cache
-from mediaman.domain.engine.clients.base import DownloadClientError
+from mediaman.domain.engine.clients.base import DownloadClient, DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.failures import held_problems
 from mediaman.domain.engine.library.store import list_root_folders
@@ -22,17 +27,84 @@ from mediaman.platform.storage.deletion import path_within_delete_roots
 
 logger = logging.getLogger(__name__)
 
+#: How long a health check waits on the download client before calling it not answering.
+PROBE_SECONDS = 2.0
+
+
+class _Flight:
+    """One call to the download client, and how it ended."""
+
+    def __init__(self) -> None:
+        self.started = time.monotonic()
+        self.done = threading.Event()
+        self.value: object = None
+        self.error: BaseException | None = None
+
+
+_flights_lock = threading.Lock()
+# The calls still under way, by what they ask.
+_flights: dict[Hashable, _Flight] = {}
+
+
+def _bounded[T](key: Hashable, call: Callable[[], T]) -> T:
+    """Run *call*, giving up after ``PROBE_SECONDS`` as a client that hangs rather than
+    refuses would otherwise hold the page for the HTTP client's whole timeout. The stuck
+    call is left to end on its own, in a daemon thread. At most one call of each *key* is
+    under way: a caller that finds one waits for its answer within the same bound, and one
+    under way longer than that is taken as not answering at once, so a client that hangs
+    never piles up threads."""
+    with _flights_lock:
+        flight = _flights.get(key)
+        if flight is None:
+            flight = _flights[key] = _Flight()
+            threading.Thread(
+                target=_fly, args=(key, flight, call), name="engine-health-probe", daemon=True
+            ).start()
+    left = flight.started + PROBE_SECONDS - time.monotonic()
+    if left <= 0 or not flight.done.wait(left):
+        raise DownloadClientError(f"the download client did not answer in {PROBE_SECONDS:g}s")
+    if flight.error is not None:
+        raise flight.error
+    return cast(T, flight.value)
+
+
+def _fly(key: Hashable, flight: _Flight, call: Callable[[], object]) -> None:
+    try:
+        flight.value = call()
+    except BaseException as exc:  # handed to the callers by _bounded
+        flight.error = exc
+    finally:
+        with _flights_lock:
+            if _flights.get(key) is flight:
+                del _flights[key]
+        flight.done.set()
+
 
 def engine_problems(
-    conn: sqlite3.Connection, secret_key: str, delete_roots: list[str]
+    conn: sqlite3.Connection,
+    secret_key: str,
+    delete_roots: list[str],
+    *,
+    client_down: bool = False,
 ) -> list[str]:
     """Every problem found; empty when all is well. *delete_roots* are the folders mediaman
-    may delete from (``MEDIAMAN_DELETE_ROOTS``)."""
+    may delete from (``MEDIAMAN_DELETE_ROOTS``). With *client_down* the caller already names
+    a download client that does not answer, so its settings are not read."""
     return [
         *_roots_outside(conn, delete_roots),
-        *_history_dropped(conn, secret_key),
+        *([] if client_down else _history_dropped(conn, secret_key)),
         *held_problems(conn),
     ]
+
+
+def client_paused(client: DownloadClient) -> bool | None:
+    """Whether the whole download client is paused, asked now; None when it does not answer."""
+    try:
+        # The call under way holds the client, so no other client has its id meanwhile.
+        return _bounded(("paused", id(client)), client.downloads_paused)
+    except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
+        logger.info("the download client did not answer: %s", exc)
+        return None
 
 
 def _roots_outside(conn: sqlite3.Connection, delete_roots: list[str]) -> list[str]:
@@ -79,10 +151,8 @@ def _history_dropped(conn: sqlite3.Connection, secret_key: str) -> list[str]:
             NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
         )
         try:
-            days = read_cache.remembered(
-                ("keep_history_days", row["id"], row["url"], row["username"]),
-                client.keep_history_days,
-            )
+            asked = ("keep_history_days", row["id"], row["url"], row["username"])
+            days = read_cache.remembered(asked, partial(_bounded, asked, client.keep_history_days))
         except (DownloadClientError, SSRFRefused, requests.RequestException) as exc:
             logger.info("could not read the history setting of NZBGet %s: %s", name, exc)
             problems.append(

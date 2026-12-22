@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any, Literal, cast, get_args
 
 from fastapi import APIRouter, Depends, Request
@@ -18,22 +18,25 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.acquisition import answer_within
 from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
 from mediaman.domain.acquisition.state import (
-    ACTION_DOWNLOADING,
-    ACTION_IN_LIBRARY,
-    ACTION_NEEDS_ATTENTION,
-    ACTION_PARTIAL,
-    ACTION_QUEUED,
     season_on_disk,
     series_still_to_air,
     waits_its_turn,
 )
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.downloads.format import extract_poster_url, next_movie_release
+from mediaman.domain.engine import api as engine_api
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc, parse_iso_strict_utc, parse_iso_utc
+from mediaman.shared.title_states import (
+    ACTION_DOWNLOADING,
+    ACTION_IN_LIBRARY,
+    ACTION_NEEDS_ATTENTION,
+    ACTION_PARTIAL,
+    ACTION_QUEUED,
+)
 from mediaman.web.repository import asked
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import TitleKey, person_marks
@@ -57,6 +60,8 @@ _CARD_WIDTH = 360
 _LISTED_WITHIN = timedelta(days=2)
 # Where nothing says when its file came.
 _READY_WITHIN = timedelta(days=14)
+# How far ahead the engine's calendar is read for when a film asked for comes out.
+_RELEASES_AHEAD = timedelta(days=400)
 
 State = Literal["ready", "arriving", "downloading", "queued", "coming"]
 # Where each state comes in the row.
@@ -114,8 +119,14 @@ class _Row:
     shown: dict[asked.Request, str | None] = field(default_factory=dict)
     _named: dict[str, list[tuple[asked.Kind, int]]] = field(default_factory=dict)
     _by_tvdb: dict[object, int] = field(default_factory=dict)
+    # Of the engine: each title's name and year, and when each film it fetches comes out.
+    _titles: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
+    _releases: dict[engine_api.TitleKey, datetime] | None = None
 
     def __post_init__(self) -> None:
+        # The engine lists no titles but those asked about, so none is found by name alone.
+        if isinstance(self.arr, catalog.EngineView):
+            return
         movies, series = self.arr.caches["radarr_movies"], self.arr.caches["sonarr_series"]
         for tmdb_id, movie in movies.items():
             self._name("movie", tmdb_id, movie)
@@ -131,6 +142,7 @@ class _Row:
     def items(self, requests: Sequence[asked.Request]) -> list[dict[str, Any]]:
         """A card per title, in the best state of any of its requests."""
         known = [self._with_ids(r) for r in requests]
+        self.arr.prime((r.kind, r.tmdb_id) for r in known if r.kind and r.tmdb_id)
         titles = [self._title_of(r) for r in known]
         refs = [
             title if title and self.held.is_there(title, request.season) else None
@@ -166,6 +178,8 @@ class _Row:
         all their titles has it."""
         if request.tmdb_id:
             return request
+        if request.tvdb_id and isinstance(self.arr, catalog.EngineView):
+            return replace(request, tmdb_id=self.arr.tmdb_id_for_tvdb(request.tvdb_id))
         if request.tvdb_id:
             return replace(request, tmdb_id=self._by_tvdb.get(request.tvdb_id))
         name = catalog.normalise_title(request.title)
@@ -198,6 +212,10 @@ class _Row:
         if ref is not None:
             watched = self.held.is_watched(ref, request.season)
             return None if over or watched else self._ready(ref, request)
+        if request.kind and not request.tmdb_id and isinstance(self.arr, catalog.EngineView):
+            if over:
+                return None
+            return {**self._requested_card(request, request.kind), "held_ref": title}
         if request.kind is None or not request.tmdb_id:
             return None
         self.asked_of.add(request.kind)
@@ -209,6 +227,8 @@ class _Row:
         return {**item, "held_ref": title}
 
     def _entry(self, kind: str, tmdb_id: int) -> Mapping[str, Any]:
+        if isinstance(self.arr, catalog.EngineView):
+            return self._engine_entry(self.arr, kind, tmdb_id)
         caches = self.arr.caches
         if kind == "movie":
             return caches["radarr_movies"].get(tmdb_id, RadarrMovie())
@@ -223,6 +243,10 @@ class _Row:
         entry = self._entry(kind, tmdb_id)
         state, _pct = self.arr.state(kind, tmdb_id)
         # One waiting its turn is on its way: its card says Queued, but it is no longer to come.
+        if isinstance(self.arr, catalog.EngineView):
+            if state == ACTION_QUEUED and self.arr.waits_its_turn(kind, tmdb_id):
+                state = ACTION_DOWNLOADING
+            return self._engine_on_its_way(self.arr, request, kind, tmdb_id, state)
         if state == ACTION_QUEUED and waits_its_turn(kind, tmdb_id, self.arr.caches):
             state = ACTION_DOWNLOADING
         if kind == "tv" and request.season is not None:
@@ -239,6 +263,99 @@ class _Row:
             return "coming", next_movie_release(entry)
         coming, airs = series_still_to_air(cast("SonarrSeries", entry), request.season)
         return ("coming", parse_iso_utc(airs)) if coming else ("queued", None)
+
+    def _engine_entry(self, arr: catalog.EngineView, kind: str, tmdb_id: int) -> Mapping[str, Any]:
+        """The engine's name and year of the title, in the shape of an arr entry."""
+        if (kind, tmdb_id) not in self._titles:
+            try:
+                title = arr.engine.title_for("movie" if kind == "movie" else "tv", tmdb_id=tmdb_id)
+            except engine_api.EngineError:
+                title = None
+            found = {"title": title.name, "year": title.year} if title is not None else {}
+            self._titles[kind, tmdb_id] = found
+        return self._titles[kind, tmdb_id]
+
+    def _engine_on_its_way(
+        self,
+        arr: catalog.EngineView,
+        request: asked.Request,
+        kind: str,
+        tmdb_id: int,
+        state: str | None,
+    ) -> tuple[State | None, datetime | None]:
+        """``_on_its_way`` of a title the engine fetches."""
+        found = arr.title_state(kind, tmdb_id)
+        if kind == "tv" and request.season is not None:
+            state = _engine_season_state(found, request.season, state)
+        if state in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
+            return (
+                "arriving" if self._engine_just_came(arr, request, kind, tmdb_id) else None
+            ), None
+        if state in (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION):
+            return "downloading", None
+        if state != ACTION_QUEUED:
+            return None, None
+        if kind == "movie":
+            out = self._release_of(arr, engine_api.TitleKey("movie", tmdb_id))
+            return ("coming", out) if out is not None else ("queued", None)
+        coming, airs = catalog.still_to_air(found.seasons if found else (), request.season)
+        if not coming:
+            return "queued", None
+        return "coming", datetime.combine(airs, time(), UTC) if airs else None
+
+    def _release_of(self, arr: catalog.EngineView, key: engine_api.TitleKey) -> datetime | None:
+        """When the film comes out, if that is still to come."""
+        if self._releases is None:
+            today = self.now.date()
+            try:
+                entries = arr.engine.calendar(today, (self.now + _RELEASES_AHEAD).date())
+            except engine_api.EngineError:
+                entries = ()
+            self._releases = {
+                e.key: datetime.combine(e.date, time(), UTC)
+                for e in entries
+                if e.episode is None and e.date > today
+            }
+        return self._releases.get(key)
+
+    def _engine_just_came(
+        self, arr: catalog.EngineView, request: asked.Request, kind: str, tmdb_id: int
+    ) -> bool:
+        """``_just_came`` by when the engine imported the files."""
+        key = engine_api.TitleKey("movie" if kind == "movie" else "tv", tmdb_id)
+        try:
+            files = arr.engine.files_of(key, request.season if kind == "tv" else None)
+        except (engine_api.EngineError, ValueError):
+            files = ()
+        if files:
+            return self.now - max(f.imported_at for f in files) <= _LISTED_WITHIN
+        return request.waiting and self.now - request.asked_at <= _READY_WITHIN
+
+    def _requested_card(self, request: asked.Request, kind: asked.Kind) -> dict[str, Any]:
+        """The card of a title asked for by its name alone, which the engine cannot look up:
+        shown as asked for."""
+        ref = f"asked-{kind}-{catalog.normalise_title(request.title)}"
+        return {
+            **catalog.discover_card(
+                ref=ref,
+                kind="movie" if kind == "movie" else "show",
+                title=request.title,
+                year=None,
+                poster_url=None,
+                rating=None,
+                library_ref=None,
+                download_state=None,
+                download_pct=None,
+            ),
+            **self.fields(None),
+            "tmdb_id": None,
+            "key": ref,
+            "subtitle": None,
+            "state": "queued",
+            "started": False,
+            "arrived_at": None,
+            "release_date": None,
+        }
 
     def _just_came(self, request: asked.Request, entry: Mapping[str, Any]) -> bool:
         """Whether Plex may still be about to list what Radarr or Sonarr has."""
@@ -345,6 +462,20 @@ class _Row:
             "arrived_at": None,
             "release_date": release_date.date().isoformat() if release_date else None,
         }
+
+
+def _engine_season_state(
+    found: engine_api.TitleState | None, number: int, state: str | None
+) -> str | None:
+    """``_Row._season_state`` of a show the engine fetches."""
+    season = next((s for s in found.seasons if s.number == number), None) if found else None
+    if season is None:
+        return None
+    if catalog.season_held(season):
+        return ACTION_IN_LIBRARY
+    if state in (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION):
+        return state
+    return ACTION_QUEUED if season.wanted else None
 
 
 def _key(kind: str, tmdb_id: int | None, ref: str) -> str:

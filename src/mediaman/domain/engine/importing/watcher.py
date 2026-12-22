@@ -22,7 +22,10 @@ After a restart (engine.restart), a grab an earlier process left in ``sending`` 
 when the client has its job, and handled as above when the client keeps lacking it, except
 that it is failed as ours when the client could not have dropped it (see _lost); the first
 round that reads the client hands over again the finished jobs of grabs that process
-imported without cleaning up after.
+imported without cleaning up after. The job of a grab cancelled lately (an add that landed
+after the cancel, or one the client was not answering to take back) is removed whenever a
+round finds it, on every round until it is gone; once it is, the grab is not asked about
+again by this process.
 
 Rounds come every few seconds while a grab is on its way and every half minute or so when
 none is; wake() brings the next one at once. An import that keeps failing is handed over
@@ -128,6 +131,8 @@ class Watcher:
         # The last queue the client gave and when it was read: the list as read, not a copy.
         # A failed read leaves the last good one in place, so a reader judges it by its age.
         self._last_queue: tuple[list[DownloadJob], float] | None = None
+        # When a read of the queue last failed.
+        self._queue_failed_at: float | None = None
         # Each job's bytes a second between the last two good reads, by tracking id.
         self._speeds: dict[str, int] = {}
         # When the client's history was last read.
@@ -136,6 +141,8 @@ class Watcher:
         self._history_failed_at: float | None = None
         # When the client was first seen lacking a grab's job, by tracking id.
         self._missing: dict[str, float] = {}
+        # Cancelled grabs whose job this process saw removed or gone, by tracking id.
+        self._settled: set[str] = set()
         # The imports handed over and not yet cleaned up after, by tracking id.
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
         # How many imports of a grab have raised in a row, and when it may be handed over next.
@@ -155,8 +162,9 @@ class Watcher:
             f" WHERE state IN ({marks}) OR (state = 'held' AND last_error = ?) ORDER BY id",
             (*_WATCHED, MISSING),
         ).fetchall()
+        stray = self._stray(conn)
         busy = 0
-        if grabs or not self._recovered:
+        if grabs or not self._recovered or stray:
             found = self._read_client(grabs)
             if found is None:
                 # The client's word is missing, not the grabs gone: keep asking quickly.
@@ -167,6 +175,7 @@ class Watcher:
                     self._recovered = True
                     for job in restart.uncleaned(conn, read):
                         self._clean_up_after(job)
+                self._sweep(stray, queue, read)
                 history = read or {}
                 for grab in grabs:
                     if not self._due(grab):
@@ -192,8 +201,11 @@ class Watcher:
             self._pending.setdefault(tracking, (_stand_in(tracking), future))
 
     def start(self) -> None:
+        """Start the rounds. Only an engine switched on starts a watcher, so the first start
+        marks it so (engine.restart.mark_switched_on)."""
         if self._thread is not None:
             return
+        restart.mark_switched_on(self._connect(), now=_iso(self._clock()))
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="download-watcher", daemon=True)
         self._thread.start()
@@ -203,6 +215,11 @@ class Watcher:
         seconds); None before the first one. Rounds only read the queue while a grab is
         watched, so the age says how stale it is. The list is shared: do not change it."""
         return self._last_queue
+
+    def last_failed_read(self) -> float | None:
+        """When a round last failed to read the client's queue (the clock's seconds); None
+        when none has."""
+        return self._queue_failed_at
 
     def speeds(self) -> Mapping[str, int]:
         """Each job's download speed in bytes a second, by tracking id, from how far it got
@@ -256,6 +273,39 @@ class Watcher:
                     self._hand_over(_stand_in(tracking), ""),
                 )
 
+    # --- the jobs of cancelled grabs ---------------------------------------------
+
+    def _stray(self, conn: sqlite3.Connection) -> list[tuple[str, str]]:
+        since = _iso(self._clock() - restart.STRAY_DAYS * 86400)
+        return [
+            (tracking, at)
+            for tracking, at in restart.stray(conn, since=since)
+            if tracking not in self._settled and tracking not in self._pending
+        ]
+
+    def _sweep(
+        self,
+        stray: list[tuple[str, str]],
+        queue: dict[str, DownloadJob],
+        history: dict[str, DownloadJob] | None,
+    ) -> None:
+        """Remove the job of each cancelled grab in *stray* the client still holds. A grab is
+        settled only on a round that read the history too and found its job in neither the
+        queue nor the history (a job removed from the queue as it finished turns up in the
+        history), and only once its cancel is older than ``SENDING_GRACE``, since an add on
+        its way may still land. A job the client keeps, refused, is not asked about again."""
+        now = self._clock()
+        for tracking, at in stray:
+            job = (history or {}).get(tracking) or queue.get(tracking)
+            if job is not None:
+                outcome = self._remove(job, "a cancelled grab's download")
+                if outcome in (cleanup.Outcome.REFUSED, cleanup.Outcome.KEPT):
+                    self._settled.add(tracking)
+                continue
+            since = parse_iso_utc(at)
+            if history is not None and (since is None or now - since.timestamp() >= SENDING_GRACE):
+                self._settled.add(tracking)
+
     # --- reading the client ---------------------------------------------------
 
     def _read_client(
@@ -272,6 +322,7 @@ class Watcher:
             jobs = client.queue()
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
+            self._queue_failed_at = self._clock()
             return None
         at = self._clock()
         self._speeds = _speeds(self._last_queue, jobs, at)
@@ -647,18 +698,21 @@ class Watcher:
             return
         self._clean_up_after(job)
 
-    def _remove(self, job: DownloadJob, what: str, *, failed: bool = False) -> None:
+    def _remove(
+        self, job: DownloadJob, what: str, *, failed: bool = False
+    ) -> cleanup.Outcome | None:
         """Remove the job from the client with its folder, by cleanup.remove_job; a *failed*
         one (its release blocklisted) by cleanup.remove_failed_folder, and one found on disk
-        and not in the client loses only its folder."""
+        and not in the client loses only its folder. Returns how it went; None when the
+        client could not be asked."""
         client = self._client_for()
         if client is None:
-            return
+            return None
         try:
             root = next((c.dest_dir for c in client.categories() if c.name == job.category), None)
         except DownloadClientError as exc:
             logger.warning("download categories not read: %s", exc)
-            return
+            return None
         if failed or not job.client_id:
             if job.output_path is None:
                 done = cleanup.Cleaned(cleanup.Outcome.ALREADY_GONE)
@@ -682,6 +736,7 @@ class Watcher:
             done = cleanup.remove_job(client, job, category_root=root, mapper=self._mapper)
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
             logger.warning("the job of %s was kept: %s", what, done.detail)
+        return done.outcome
 
 
 def _stand_in(tracking_id: str) -> DownloadJob:

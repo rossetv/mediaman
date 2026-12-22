@@ -14,14 +14,11 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import ArrError
 from mediaman.domain.acquisition._types import RadarrMovie, SonarrSeries
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.acquisition.state import (
-    ACTION_DOWNLOADING,
-    ACTION_IN_LIBRARY,
-    ACTION_PARTIAL,
-    ACTION_QUEUED,
     ArrCaches,
     RadarrCaches,
     SonarrCaches,
@@ -31,6 +28,8 @@ from mediaman.domain.acquisition.state import (
     season_on_disk,
 )
 from mediaman.domain.downloads.notifications import has_unsent_notification, requested_tvdb_id
+from mediaman.domain.engine.api import Engine, EngineUnavailable, Kind, TitleStatus
+from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata.item_enrichment import (
     enrich_redownload_item,
     fill_backdrop,
@@ -48,6 +47,12 @@ from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.title_path import title_path
+from mediaman.shared.title_states import (
+    ACTION_DOWNLOADING,
+    ACTION_IN_LIBRARY,
+    ACTION_PARTIAL,
+    ACTION_QUEUED,
+)
 from mediaman.web.repository.download import (
     SuggestionEnrichment,
     fetch_suggestion_enrichment,
@@ -380,8 +385,11 @@ def read_download_state(
     tvdb_id: int | None,
 ) -> tuple[str | None, RadarrMovie | SonarrSeries | None]:
     """Name what the page shows for a title, or the one season asked for, with the entry the
-    Arr holds for it. Raises when the Arr cannot be read.
+    Arr holds for it. Raises when the Arr cannot be read; while the engine is on, it answers,
+    and ``EngineUnavailable`` is raised when it cannot.
     """
+    if (engine := arr_or_engine.engine_or_none()) is not None:
+        return _engine_state(engine, mt, tmdb_id, season_number, tvdb_id)
     # Only build the cache for the matching service — the other
     # half is dead work and doubles the outbound load otherwise.
     # Use ``.get`` with empty defaults so a malformed upstream
@@ -411,6 +419,41 @@ def read_download_state(
     if season_number is not None:
         return (_season_state(series, season_number) if series else None), series
     return _shown_state(mt, tmdb_id, caches), series
+
+
+def _engine_state(
+    engine: Engine, mt: str, tmdb_id: int, season_number: int | None, tvdb_id: int | None
+) -> tuple[str | None, RadarrMovie | SonarrSeries | None]:
+    """``read_download_state`` by the engine. The entry given back has only the title's name and
+    year, which is all the page and the "on its way" mail read of it here."""
+    kind: Kind = "movie" if mt == "movie" else "tv"
+    title = engine.title_for(kind, tmdb_id=tmdb_id)
+    if title is None and kind == "tv" and tvdb_id:
+        title = engine.title_for("tv", tvdb_id=tvdb_id)
+    if title is None:
+        return None, None
+    held: RadarrMovie | SonarrSeries = (
+        RadarrMovie(title=title.name) if kind == "movie" else SonarrSeries(title=title.name)
+    )
+    if title.year is not None:
+        held["year"] = title.year
+    found = engine.states([title.key]).get(title.key)
+    if found is None:
+        return None, held
+    if season_number is not None:
+        season = next((s for s in found.seasons if s.number == season_number), None)
+        if season is None:
+            return None, held
+        if watch_catalog.season_held(season):
+            return ACTION_IN_LIBRARY, held
+        return (ACTION_QUEUED if season.wanted else None), held
+    if found.status is TitleStatus.IN_LIBRARY:
+        return ACTION_IN_LIBRARY, held
+    if found.status is TitleStatus.NOT_WANTED:
+        # A show it tracks with nothing to fetch is tracked, not queued.
+        return (None if kind == "movie" else "tracked"), held
+    # The page shows one "on its way" view, whose progress polling fills in.
+    return ACTION_QUEUED, held
 
 
 def _shown_state(mt: str, tmdb_id: int, caches: ArrCaches) -> str | None:
@@ -454,7 +497,7 @@ def _resolve_download_state(
             season_number=cast("int | None", item["season_number"]),
             tvdb_id=tvdb_id,
         )
-    except (requests.RequestException, SafeHTTPError, ArrError):
+    except (requests.RequestException, SafeHTTPError, ArrError, EngineUnavailable):
         logger.warning("Failed to check Arr library status for tmdb_id=%s", tmdb_id, exc_info=True)
         return False
     if item["download_state"] == ACTION_IN_LIBRARY:

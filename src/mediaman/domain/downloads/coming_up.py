@@ -1,5 +1,6 @@
-"""Coming up: what Radarr's and Sonarr's calendars expect out over the next weeks, one line a
-title at its soonest. Only read, and held a while for everybody, as a calendar changes by the day.
+"""Coming up: what Radarr's and Sonarr's calendars, or the engine's while it is on, expect out
+over the next weeks, one line a title at its soonest. Only read, and held a while for
+everybody, as a calendar changes by the day.
 """
 
 from __future__ import annotations
@@ -15,8 +16,10 @@ from typing import Any, Literal
 
 import requests
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.base import ArrClient, ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, EpisodeRef, TitleKey
 from mediaman.platform.http import SafeHTTPError
 
 logger = logging.getLogger(__name__)
@@ -133,12 +136,52 @@ def soon(
         if _held is not None and _held[0] == today and now < _held[1]:
             return _held[2]
     end = today + timedelta(days=DAYS)
-    films, films_ok = _read("Radarr", build_radarr_from_db(conn, secret_key), today, end)
-    shows, shows_ok = _read("Sonarr", build_sonarr_from_db(conn, secret_key), today, end)
-    found = _soonest([*_films(films, today, end), *_episodes(shows)])
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable:
+        found, ok = [], False
+    else:
+        if engine is not None:
+            try:
+                found, ok = _soonest(_from_engine(engine, today, end)), True
+            except EngineError:
+                logger.warning("Failed to read the download engine's calendar", exc_info=True)
+                found, ok = [], False
+        else:
+            films, films_ok = _read("Radarr", build_radarr_from_db(conn, secret_key), today, end)
+            shows, shows_ok = _read("Sonarr", build_sonarr_from_db(conn, secret_key), today, end)
+            found, ok = (
+                _soonest([*_films(films, today, end), *_episodes(shows)]),
+                films_ok and shows_ok,
+            )
     with _lock:
-        _held = (today, now + (HOLD_S if films_ok and shows_ok else RETRY_S), found)
+        _held = (today, now + (HOLD_S if ok else RETRY_S), found)
     return found
+
+
+def _from_engine(engine: Engine, start: date, end: date) -> list[Coming]:
+    """What the engine's calendar has from *start* to *end* that has no file yet. Its posters
+    are TMDB's, which the page finds by the title's id."""
+    entries = engine.calendar(start, end)
+    have: dict[TitleKey, frozenset[EpisodeRef | None]] = {}
+    for key in {entry.key for entry in entries}:
+        try:
+            files = engine.files_of(key)
+        except EngineError:
+            files = ()
+        have[key] = frozenset(e for f in files for e in (f.episodes or (None,)))
+    return [
+        Coming(
+            entry.key.kind,
+            entry.key.tmdb_id,
+            entry.title,
+            entry.date.isoformat(),
+            season=entry.episode.season if entry.episode else None,
+            episode=entry.episode.number if entry.episode else None,
+        )
+        for entry in entries
+        if entry.episode not in have[entry.key]
+    ]
 
 
 def forget() -> None:

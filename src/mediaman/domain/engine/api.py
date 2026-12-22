@@ -31,7 +31,7 @@ Rules every implementation keeps, and every caller may rely on:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -47,6 +47,11 @@ INDEXER_DOWN = "{name} is not answering ({why}); it is tried again later."
 #: The problem ``health`` names while the whole download client is paused.
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
+)
+#: The problem ``health`` names while the download client does not answer.
+CLIENT_NOT_ANSWERING = (
+    "The download client is not answering, so nothing downloads or imports. Check that it is"
+    " running and its address and login are right."
 )
 
 
@@ -121,6 +126,9 @@ class Title:
     #: The title's own folder, where its files are imported.
     folder: str
     overrides: Overrides = Overrides()
+    #: Of a movie, the day it can be had at home (the cinema date when no other is known);
+    #: None when unknown, and of a show.
+    release_date: date | None = None
 
 
 class TitleStatus(StrEnum):
@@ -413,9 +421,16 @@ class Engine(Protocol):
         """Every download not yet imported, and every wanted title still being searched for."""
         ...
 
-    def events(self, after: int = 0) -> tuple[Event, ...]:
-        """Kept events (see ``EVENTS_KEPT``) with a ``seq`` above *after*, oldest first.
-        ``after=0`` gives every kept event, not every event since the start."""
+    def events(
+        self,
+        after: int = 0,
+        *,
+        kinds: Collection[EventKind] | None = None,
+        since: datetime | None = None,
+    ) -> tuple[Event, ...]:
+        """Kept events (see ``EVENTS_KEPT``) with a ``seq`` above *after*, oldest first; of
+        *kinds* alone and from *since* on, when given. ``after=0`` gives every kept event,
+        not every event since the start."""
         ...
 
     def calendar(self, start: date, end: date) -> tuple[CalendarEntry, ...]:

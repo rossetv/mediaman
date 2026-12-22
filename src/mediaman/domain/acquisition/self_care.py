@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition._room import available_on
 from mediaman.domain.acquisition._transport import ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
@@ -543,7 +544,10 @@ def _care_for(
 def look_after_arrs(
     conn: sqlite3.Connection, secret_key: str, *, now: datetime | None = None
 ) -> None:
-    """The scheduler's half-hourly pass over every Radarr and Sonarr set up."""
+    """The scheduler's half-hourly pass over every Radarr and Sonarr set up; none while the
+    engine is on, which looks after its own downloads."""
+    if arr_or_engine.engine_on():
+        return
     at = now or now_utc()
     services = (
         ("sonarr", "Sonarr", "new episodes", "TV", build_sonarr_from_db, _sonarr_library(conn)),

@@ -11,6 +11,7 @@ import requests as _requests
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import ArrError
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.acquisition.state import (
@@ -23,7 +24,7 @@ from mediaman.domain.acquisition.state import (
 )
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.library import browse
-from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.domain.library.catalog import held_arr_view, tmdb_image_url
 from mediaman.domain.library.metadata.omdb import fetch_ratings
 from mediaman.domain.library.metadata.tmdb import vote_of, year_of
 from mediaman.platform.db import get_db
@@ -214,6 +215,8 @@ def build_card(
     title = data.get("title") or data.get("name") or ""
     ratings = fetch_ratings(title, year, media_type, conn=conn, secret_key=secret_key)
 
+    if arr_or_engine.engine_on():
+        return _engine_card(data, media_type, tmdb_id, ratings)
     radarr_cache, sonarr_cache, sonarr_client = _build_arr_caches(conn, secret_key, media_type)
     caches: ArrCaches = {**radarr_cache, **sonarr_cache}
     state, _pct = download_state(media_type, tmdb_id, caches)
@@ -223,6 +226,22 @@ def build_card(
     if media_type == "tv":
         sonarr_info = _fetch_sonarr_series_detail(tmdb_id, sonarr_cache, sonarr_client)
         out["sonarr_tracked"], out["seasons"] = _build_seasons_block(data, sonarr_info)
+    return out
+
+
+def _engine_card(
+    data: dict[str, Any], media_type: str, tmdb_id: int, ratings: dict[str, str]
+) -> dict[str, object]:
+    """``build_card`` with the engine's state of the title; none while it is starting."""
+    view = held_arr_view()
+    state, _pct = view.state(media_type, tmdb_id)
+    out = _build_detail_payload(data, media_type, tmdb_id, ratings, state)
+    if media_type == "tv":
+        info: _SonarrDetail = {
+            "tracked": view.sonarr_tracked(tmdb_id),
+            "seasons_in_library": view.seasons_with_files(tmdb_id),
+        }
+        out["sonarr_tracked"], out["seasons"] = _build_seasons_block(data, info)
     return out
 
 

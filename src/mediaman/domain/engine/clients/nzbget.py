@@ -338,6 +338,12 @@ class NzbgetClient:
             raise DownloadClientError("NZBGet reply for 'version' is not a string")
         return result
 
+    def downloads_paused(self) -> bool:
+        status = self._call("status")
+        if not isinstance(status, dict):
+            raise DownloadClientError("NZBGet reply for 'status' is not an object")
+        return bool(status.get("DownloadPaused"))
+
     def _config(self) -> dict[str, str]:
         return {
             str(item["Name"]): str(item.get("Value", ""))

@@ -23,9 +23,11 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import requests
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition._types import RadarrMovie
 from mediaman.domain.acquisition.base import ArrError
 from mediaman.domain.acquisition.state import series_ready
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, Kind, TitleStatus
 from mediaman.domain.mail.sending import MailTransportError, describe_refusal
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
@@ -602,6 +604,31 @@ def _check_arr_availability(
     return ready, movie
 
 
+def _engine_ready(
+    row: ClaimedNotificationRow, engine: Engine, now_dt: datetime, conn: sqlite3.Connection
+) -> tuple[bool, _ArrProbeOutcome | None]:
+    """Whether the engine has the title of *row* there, as Radarr's file or Sonarr's episodes
+    say it of the arr code: a film in the library; a show's season with files and none missing;
+    a whole show in the library. One the engine does not track is not there yet. When the engine
+    cannot tell, the claim is released and the row backs off, as when Radarr or Sonarr do not
+    answer."""
+    kind: Kind = "movie" if row.service == "radarr" else "tv"
+    try:
+        title = engine.title_for(kind, tmdb_id=row.tmdb_id, tvdb_id=row.tvdb_id)
+        state = engine.states([title.key]).get(title.key) if title else None
+    except EngineError:
+        logger.warning("Engine lookup failed for notification id=%s", row.id, exc_info=True)
+        _record_arr_failure(int(row.id), now_dt)
+        _release_claim(conn, row)
+        return False, _ARR_UNREACHABLE
+    if state is None:
+        return False, None
+    if kind == "tv" and row.season_number is not None:
+        seasons = [s for s in state.seasons if s.number == row.season_number]
+        return bool(seasons) and seasons[0].with_file > 0 and seasons[0].missing == 0, None
+    return state.status is TitleStatus.IN_LIBRARY, None
+
+
 def _process_one_notification(
     conn: sqlite3.Connection,
     row: ClaimedNotificationRow,
@@ -614,6 +641,7 @@ def _process_one_notification(
     radarr_index: dict[int, RadarrMovie] | None = None,
     base_url: str = "",
     secret_key: str = "",
+    engine: Engine | None = None,
 ) -> None:
     """Check availability, send the email to the current address of whoever asked, and mark
     one claimed row. One that is ready while its user has no address, or has turned ready
@@ -621,7 +649,7 @@ def _process_one_notification(
 
     Releases the claim back to notified=0 on any failure so a later tick retries.
     Genuine arr failures get exponential backoff; items still downloading get the short
-    poll throttle.
+    poll throttle. With *engine*, it is asked in place of Radarr and Sonarr.
     """
     row_id = row.id
     email = row.email
@@ -630,13 +658,17 @@ def _process_one_notification(
     try:
         email, wanted = addressee(conn, row, "ready")
         row = replace(row, email=email)
-        ready, movie = _check_arr_availability(
-            row,
-            arr,
-            now_dt,
-            conn,
-            sonarr_series_index=sonarr_series_index,
-            radarr_index=radarr_index,
+        ready, movie = (
+            _engine_ready(row, engine, now_dt, conn)
+            if engine is not None and row.service in ("radarr", "sonarr")
+            else _check_arr_availability(
+                row,
+                arr,
+                now_dt,
+                conn,
+                sonarr_series_index=sonarr_series_index,
+                radarr_index=radarr_index,
+            )
         )
 
         if movie is _ARR_UNREACHABLE:
@@ -770,18 +802,24 @@ def _process_one_notification(
 def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> None:
     """Send completion emails for downloads now available in Plex.
 
-    Per tick: record what an earlier tick sent but could not, reset stranded notified=2 rows, atomically claim un-notified rows, check
-    Radarr/Sonarr for a file and send by email, then mark notified=1, or release the
-    claim back to notified=0 if the item is not ready or the send fails. Called from the
-    library sync job.
+    Per tick: record what an earlier tick sent but could not, reset stranded notified=2 rows,
+    atomically claim un-notified rows, check Radarr/Sonarr (the engine, while it is on) for a
+    file and send by email, then mark notified=1, or release the claim back to notified=0 if the
+    item is not ready or the send fails. While the engine is starting nothing is claimed. Called
+    from the library sync job.
     """
     if not record_sent(conn):
+        return
+    try:
+        engine = arr_or_engine.engine_or_none()
+    except EngineUnavailable:
+        # Starting: nothing can tell whether a title is there yet, so nothing is claimed.
         return
     pending = _claim_pending_notifications(conn)
     if not pending:
         return
     try:
-        _send_claimed(conn, secret_key, pending)
+        _send_claimed(conn, secret_key, pending, engine)
     except BaseException:
         # A row still at the batch's stamp has not begun to send (a send restamps it first),
         # so it is freed now rather than an hour on; the others keep their claims.
@@ -790,9 +828,13 @@ def check_download_notifications(conn: sqlite3.Connection, secret_key: str) -> N
 
 
 def _send_claimed(
-    conn: sqlite3.Connection, secret_key: str, pending: list[ClaimedNotificationRow]
+    conn: sqlite3.Connection,
+    secret_key: str,
+    pending: list[ClaimedNotificationRow],
+    engine: Engine | None = None,
 ) -> None:
-    """Check, send and mark each of the rows the tick has claimed."""
+    """Check, send and mark each of the rows the tick has claimed; with *engine*, asking it in
+    place of Radarr and Sonarr."""
     from mediaman.domain.acquisition.state import LazyArrClients
     from mediaman.shared.settings_reader import get_string_setting
 
@@ -820,7 +862,7 @@ def _send_claimed(
     # per row instead of O(N × library).  Fetch only when at least one
     # runnable row needs Sonarr; Radarr rows pay nothing.
     sonarr_series_index: list[SonarrSeries] | None = None
-    if any(r.service == "sonarr" for r in runnable):
+    if engine is None and any(r.service == "sonarr" for r in runnable):
         sonarr_client = arr.sonarr()
         if sonarr_client:
             try:
@@ -833,7 +875,7 @@ def _send_claimed(
     # Build the Radarr movie index once per tick — avoids one HTTP round-trip
     # per Radarr row (the same N+1 fix as the Sonarr index above).
     radarr_index: dict[int, RadarrMovie] | None = None
-    if any(r.service == "radarr" for r in runnable):
+    if engine is None and any(r.service == "radarr" for r in runnable):
         radarr_client = arr.radarr()
         if radarr_client:
             try:
@@ -857,6 +899,7 @@ def _send_claimed(
             radarr_index=radarr_index,
             base_url=base_url,
             secret_key=secret_key,
+            engine=engine,
         )
 
 

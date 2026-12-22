@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import build as arr_build
 from mediaman.domain.ai.search.taste import search_taste
 from mediaman.domain.auth.middleware import resolve_page_session
@@ -210,7 +211,10 @@ def poster_url(key: str) -> str:
 
 
 def can_download(conn: sqlite3.Connection, secret_key: str) -> dict[str, bool]:
-    """Whether films and shows can be downloaded: Radarr fetches the one and Sonarr the other."""
+    """Whether films and shows can be downloaded: the engine fetches both while it is on, else
+    Radarr fetches the one and Sonarr the other."""
+    if arr_or_engine.engine_on():
+        return {"movie": True, "show": True}
     return {
         "movie": arr_build.build_radarr_from_db(conn, secret_key) is not None,
         "show": arr_build.build_sonarr_from_db(conn, secret_key) is not None,

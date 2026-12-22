@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
 from mediaman.domain.engine import api, state
@@ -43,14 +44,32 @@ def read_events(
     *,
     limit: int | None = None,
     since: datetime | None = None,
+    kinds: Collection[api.EventKind] | None = None,
 ) -> tuple[api.Event, ...]:
-    """Events with a ``seq`` above *after*, and from *since* on when given, oldest first; at
-    most *limit* of them."""
-    # Written as the engine writes ``at``, so the text compares as the time does.
-    cutoff = None if since is None else since.astimezone(UTC).isoformat()
+    """Events with a ``seq`` above *after*, from *since* on and of *kinds* alone when given,
+    oldest first; at most *limit* of them."""
+    where: list[str] = []
+    params: list[object] = []
+    if since is not None:
+        # Written as the engine writes ``at``, so the text compares as the time does.
+        cutoff = since.astimezone(UTC).isoformat()
+        # The first row from then on, found on the time index, so the rows are read on by id
+        # from there rather than from the start of the table. ``+id``: a bare MIN(id) has
+        # SQLite walk the table by id from its first row instead.
+        first = conn.execute(
+            "SELECT MIN(+id) FROM engine_events WHERE at >= ?", (cutoff,)
+        ).fetchone()[0]
+        if first is None:
+            return ()
+        after = max(after, first - 1)
+        where.append("at >= ?")
+        params.append(cutoff)
+    if kinds is not None:
+        where.append(f"kind IN ({', '.join('?' for _ in kinds)})")
+        params += [str(k) for k in kinds]
     rows = conn.execute(
-        "SELECT * FROM engine_events WHERE id > ? AND (? IS NULL OR at >= ?) ORDER BY id LIMIT ?",
-        (after, cutoff, cutoff, -1 if limit is None else limit),
+        f"SELECT * FROM engine_events WHERE {' AND '.join(['id > ?', *where])} ORDER BY id LIMIT ?",
+        (after, *params, -1 if limit is None else limit),
     ).fetchall()
     return tuple(_event(r) for r in rows)
 

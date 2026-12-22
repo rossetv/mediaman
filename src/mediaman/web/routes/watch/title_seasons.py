@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import build as arr_build
 from mediaman.domain.acquisition.finding_copy import finding_seasons
 from mediaman.domain.acquisition.seasons import ShowSeasons, is_refused_start, is_still_to_air
@@ -31,7 +32,7 @@ def begin_arr_view(conn: sqlite3.Connection, secret_key: str) -> Callable[[], ca
 
     def collect() -> catalog.ArrView:
         view = catalog.arr_view(conn, secret_key, wait_s=max(0.0, due - time.monotonic()))
-        if view.generation is not None:
+        if view.generation is not None or arr_or_engine.engine_on():
             return view
         # A view still being built knows nothing yet, not even what is not set up.
         builds = (
@@ -90,7 +91,10 @@ def fill_season_status(
     in_plex = library_seasons(conn, show) - removed | {s["number"] for s in seasons if s["key"]}
     is_admin = get_user_role(conn, username) == "admin"
     answered = arr.answers_for("tv")
+    # The engine has no other copy looked for that is not on its own queue.
+    engine = isinstance(arr, catalog.EngineView)
     series_id = arr.caches["sonarr_series"].get(tmdb_id, {}).get("id") if tmdb_id else None
+    series_id = None if engine else series_id
     finding = finding_seasons(conn, series_id) if isinstance(series_id, int) else set()
     for season in seasons:
         number = season["number"]

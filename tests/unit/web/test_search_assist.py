@@ -1589,6 +1589,34 @@ class TestTonight:
 
         assert self._elsewhere(amy, 90) == [("Salt Flats", 22, False), ("Train Job", 45, True)]
 
+    def test_with_the_engine_on_the_states_of_every_title_are_read_in_one_ask(
+        self, amy, conn, tmdb, monkeypatch
+    ):
+        from datetime import UTC, datetime
+
+        from mediaman.domain import arr_or_engine
+        from mediaman.domain.engine.fake import FakeEngine
+
+        engine = FakeEngine(now=datetime(2026, 3, 10, 12, 0, tzinfo=UTC))
+        asked: list[int] = []
+        real = engine.states
+        monkeypatch.setattr(
+            engine, "states", lambda keys: (asked.append(len(keys := list(keys))), real(keys))[1]
+        )
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(arr_or_engine, "_published", [engine])
+        tmdb.shows[90] = ("Salt Flats", 22)
+        tmdb.lists = {
+            "trending": [
+                {"id": 2, "media_type": "movie", "title": "Alibi"},
+                {"id": 90, "media_type": "tv", "name": "Salt Flats"},
+            ],
+            "popular_movies": [{"id": 3, "title": "Train Job"}],
+        }
+
+        assert len(self._elsewhere(amy, 90)) == 3
+        assert len(asked) == 1
+
     def test_a_pick_made_for_the_person_without_a_poster_shows_the_one_its_page_has(
         self, amy, posters, monkeypatch
     ):

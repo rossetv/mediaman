@@ -18,6 +18,7 @@ from typing import Any, Literal
 from typing import cast as _cast
 
 from mediaman.config import Config
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.state import annotate_download_states
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.library import catalog as watch_catalog
@@ -84,8 +85,24 @@ def _shelf(raw: Iterable[dict[str, object]], limit: int) -> list[dict[str, objec
 
 def _decorate(rows: list[dict[str, object]], conn: sqlite3.Connection, config: Config) -> None:
     """Stamp each row's download state ("in library", "requested", "downloading") and ratings."""
-    annotate_download_states(rows, conn, config.secret_key)
+    if arr_or_engine.engine_on():
+        _engine_states(rows)
+    else:
+        annotate_download_states(rows, conn, config.secret_key)
     _enrichment.stamp_omdb_ratings(rows, conn, config.secret_key)
+
+
+def _engine_states(rows: list[dict[str, object]]) -> None:
+    """``annotate_download_states`` by the engine; no state while it is starting."""
+    view = watch_catalog.held_arr_view()
+    view.prime((str(r["media_type"]), t) for r in rows if isinstance(t := r.get("tmdb_id"), int))
+    for r in rows:
+        tmdb_id = r.get("tmdb_id")
+        if tmdb_id and isinstance(tmdb_id, int):
+            state, pct = view.state(str(r["media_type"]), tmdb_id)
+            r["download_state"] = state
+            if pct is not None:
+                r["download_pct"] = pct
 
 
 def search(

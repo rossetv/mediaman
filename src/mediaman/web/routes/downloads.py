@@ -28,9 +28,11 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.downloads.nzbget import NzbgetError
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE, build_downloads_response
+from mediaman.domain.downloads.queue.from_engine import is_engine_id
 from mediaman.domain.downloads.queue.items import DownloadsResponse
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import tmdb_image_url
+from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
@@ -64,6 +66,9 @@ from mediaman.web.routes.watch.pages import watch_shell
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# How long a poster lookup of an engine title waits on TMDB; the page waits less (hold_posters).
+_TMDB_TIMEOUT_S = 3.0
 
 
 # One bucket per admin across abandon, resume and try-again, which each call Radarr, Sonarr or NZBGet.
@@ -125,6 +130,26 @@ def _poster(item: dict[str, object], index: catalog.LibraryIndex) -> str:
         ref = None if known else library_title(index, kind, tmdb_id, str(item["title"]))
         poster = known or (title_art(ref.partition("-")[2])["poster_url"] if ref else "")
     return sized_poster(poster, STRIP_DRAWN_WIDTH)
+
+
+def _hold_engine_posters(
+    conn: sqlite3.Connection, secret_key: str, items: list[dict[str, object]]
+) -> None:
+    """Has TMDB asked for the details of the engine's titles that come with no poster and of
+    which none are held, so ``_poster`` finds their posters: the engine keeps no pictures.
+    The page waits for that no longer than ``catalog.hold_posters`` lets it."""
+    wanted: dict[tuple[str, int], dict[str, object]] = {}
+    for item in items:
+        if not is_engine_id(str(item.get("id") or "")) or item.get("poster_url"):
+            continue
+        tmdb_id, kind = tmdb_id_of(item), kind_of(item)
+        if tmdb_id and not held_poster(kind, tmdb_id):
+            wanted[(kind, tmdb_id)] = {"media_type": kind, "id": tmdb_id}
+    if not wanted:
+        return
+    client = TmdbClient.from_db(conn, secret_key, timeout=_TMDB_TIMEOUT_S, retry=False)
+    if client is not None:
+        catalog.hold_posters(client, list(wanted.values()))
 
 
 def _scores(
@@ -212,6 +237,7 @@ def _page_payload(
     )
     every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
     every += data["recent"]
+    _hold_engine_posters(conn, secret_key, every)
     # The row's own view, as it was last read: the page's poll asks Radarr and Sonarr no more.
     held = catalog.held_arr_view()
     scores = _scores(conn, every, held)
@@ -424,7 +450,7 @@ def downloads_resume(
     admin: str = Depends(get_current_admin),
 ) -> JSONResponse:
     """Resume the downloads of one item NZBGet holds paused by themselves, as the queue now
-    lists them; never NZBGet's whole queue. 404 when it is no longer listed, 409 when it is not
+    lists them, or the engine's download of it; never NZBGet's whole queue. 404 when it is no longer listed, 409 when it is not
     paused by itself (or all of NZBGet is), 502 when NZBGet does not take it."""
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -432,6 +458,13 @@ def downloads_resume(
         item = _lookup_dl_item(conn, secret_key, dl_id, body.arr_id)
         if item is None:
             raise HTTPException(status_code=404, detail="It’s no longer in the queue.")
+        if is_engine_id(dl_id):
+            try:
+                jobs.resume_item(item)
+            except jobs.JobError as exc:
+                raise _http(exc) from exc
+            logger.info("downloads.resumed dl_id=%s by=%s", dl_id, admin)
+            return JSONResponse({"ok": True})
         ids = item.get("paused_ids")
         if item.get("state") != "paused" or not isinstance(ids, list) or not ids:
             raise HTTPException(status_code=409, detail="It’s not paused by itself. Reload.")

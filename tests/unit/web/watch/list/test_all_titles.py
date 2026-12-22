@@ -464,6 +464,9 @@ class _Arr:
         self.answer = (state, pct)
         self.caches = {}
 
+    def prime(self, _keys):
+        pass
+
     def state(self, _kind, _tmdb_id):
         return self.answer
 

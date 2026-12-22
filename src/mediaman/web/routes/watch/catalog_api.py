@@ -30,7 +30,6 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.acquisition import answer_within
-from mediaman.domain.acquisition.state import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.domain.ai.picks.reasons import pick_why
 from mediaman.domain.ai.picks.repository import (
     SuggestionDetail,
@@ -65,6 +64,7 @@ from mediaman.platform.storage import disk_cache
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
+from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_PARTIAL
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.kept import fetch_keep
@@ -207,6 +207,7 @@ def api_watch_search_tmdb(
     libraries = lib.scanned_library_ids(conn)
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
     arr = _arr(request, conn)
+    catalog.prime_states(arr, found)
     cards = [card for item in found if (card := catalog.tmdb_card(item, index, arr)) is not None]
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     refs = dict.fromkeys(cast(str, c["library_ref"]) for c in cards if c["in_library"])
@@ -454,6 +455,7 @@ def _discover_cards(
     index = catalog.library_index(conn, client, libraries, lib.library_movies, lib.library_shows)
     arr = _arr(request, conn)
     held = held_fields(conn, username, libraries)
+    catalog.prime_states(arr, (item for items in shelves for item in items))
     cards = [[catalog.tmdb_card(item, index, arr) for item in items] for items in shelves]
     return [[{**c, **held(cast(str | None, c["library_ref"]))} for c in row if c] for row in cards]
 
