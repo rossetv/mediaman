@@ -1033,7 +1033,7 @@ def _on_screen(page: Any, selector: str) -> bool:
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("size", ["402", "1440"])
 @pytest.mark.parametrize("reduced", [True, False])
-def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_focus_on_screen(
+def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_page_and_focus_in_view(
     browser: Any, watch_state: WatchApp, size: str, reduced: bool
 ) -> None:
     taste_data.forget(watch_state, "amy")
@@ -1046,8 +1046,10 @@ def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_focus_on_screen
         expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)
-        expect(page.locator(".rec-ci__start")).to_be_focused()
-        assert _on_screen(page, ".rec-ci__start")
+        # The invitation waits further down: the person is not taken to it.
+        expect(page.locator(".profile-btn")).to_be_focused()
+        assert _on_screen(page, ".profile-btn")
+        assert page.evaluate("() => window.scrollY") == 0
     finally:
         capture.close(page)
 
@@ -1069,9 +1071,10 @@ def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_wai
         expect(page.locator(_DIALOG)).to_have_count(0)
         expect(page.locator(".ui-toast")).to_contain_text("It waits here, in Recommended.")
         expect(page.locator(".rec-ci")).to_be_visible()
-        # The keyboard is left where it waits, not at the top of the page.
-        expect(page.locator(".rec-ci__start")).to_be_focused()
-        assert _on_screen(page, ".rec-ci__start")
+        # Nobody asked for it: the page stays where it was, the keyboard on something in view.
+        expect(page.locator(".profile-btn")).to_be_focused()
+        assert _on_screen(page, ".profile-btn")
+        assert page.evaluate("() => window.scrollY") == 0
         assert _invite(watch_state) == (_invite(watch_state)[0], None)
         assert _invite(watch_state)[0] is not None
 
