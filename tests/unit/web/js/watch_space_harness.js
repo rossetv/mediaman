@@ -956,6 +956,8 @@ scenarios.makingRoomWords = async () => ({
   keepsNothing: await shortNotice({ free_bytes: 5 * GB, keep_free_bytes: 0 }, {}),
 });
 
+scenarios.waitsForWords = () => shortNotice({}, { kind: 'waits', disk: undefined, say: 'Making room waits for NZBGet to answer.' });
+
 scenarios.waitingWords = async () => {
   const wait = (disk, notice, pane) => shortNotice(disk, { kind: 'waiting', tabs: ['storage', 'reclaimable'], ...notice }, pane);
   return {

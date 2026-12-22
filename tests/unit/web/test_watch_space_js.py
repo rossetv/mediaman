@@ -617,6 +617,10 @@ def test_making_room_says_only_what_is_still_short(case: str, words: str) -> Non
     assert _plain("makingRoomWords")[case] == words
 
 
+def test_what_making_room_waits_for_is_one_sentence() -> None:
+    assert _plain("waitsForWords") == "Making room waits for NZBGet to answer."
+
+
 @pytest.mark.parametrize(
     ("case", "words"),
     [

@@ -1344,6 +1344,8 @@
             ? ' The longest untouched titles on ' + d + ' are evicted until it fits' + (keep ? ', with ' + nb(size(keep)) + ' still kept free' : '') + '.'
             : ' ' + d + ' has less free than the ' + nb(size(keep)) + ' it keeps, so the longest untouched titles are evicted.',
           progress: n };
+      case 'waits':
+        return { look: 'info', icon: 'i-clock', head: n.say };
       case 'waiting':
         var need = nb(size(n.need_bytes));
         if (where === 'reclaimable') {
