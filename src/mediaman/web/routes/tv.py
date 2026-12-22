@@ -36,7 +36,7 @@ from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.auth.session_store import validate_session
 from mediaman.domain.auth.tv_viewer import Viewer, device_tv, device_viewer
-from mediaman.domain.library.following import missing_after
+from mediaman.domain.library.following import NOT_KNOWN, NotKnown, missing_after
 from mediaman.domain.library.metadata import plex_stream
 from mediaman.domain.library.metadata.plex_quality import ORIGINAL, TV_LADDER, Decodes, TvQuality
 from mediaman.domain.library.metadata.plex_stream import (
@@ -793,7 +793,11 @@ def _resume_state(players: Players, play: Play) -> dict[str, Any]:
 
 def _kept_state(players: Players, play: Play) -> dict[str, Any]:
     """What a restart is to go on with of *play*: itself, or, at its end, the episode after it,
-    from that episode's own saved place, and paused where nothing was to start it by itself."""
+    from that episode's own saved place, and paused where nothing was to start it by itself. At an
+    end with an episode missing before what follows, it is itself at its end, its card up again."""
+    if play.over and play.missing:
+        place = play.about.get("duration_s")
+        return {**_resume_state(players, play), "place": place, "gap": play.missing}
     item = play.next_item
     if not play.over or item is None:
         return _resume_state(players, play)
@@ -1085,6 +1089,10 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
     choice = _resumed_choice(state)
     away = max(0.0, now_utc().timestamp() - float(state.get("at") or 0))
     start_s = None if following else body.position_s
+    gap = state.get("gap")
+    if gap is not None:
+        # A card is at its title's end, whatever the TV, which holds no video, says.
+        start_s = float(state.get("place") or 0)
     was = state.get("was")
     if start_s is not None:
         # The ticket's place may be up to _TICKET_FRESH_S older than the TV's last word.
@@ -1109,6 +1117,7 @@ def _resume(request: Request, held: repo.Tv, body: _Ask) -> int | Response:
             paused=bool(state.get("paused")) if following else body.paused,
             pressed=False,
             via=_resumed_via(state),
+            gap=gap if isinstance(gap, str) else None,
         )
     finally:
         if not isinstance(done, int):
@@ -1235,12 +1244,14 @@ def _title(item: PlexItem) -> dict[str, Any]:
     }
 
 
-def _following(plex: PlexWatch, play: Play) -> tuple[Any, dict[str, Any] | None, str | None]:
+def _following(
+    plex: PlexWatch, play: Play
+) -> tuple[Any, dict[str, Any] | None, str | NotKnown | None]:
     """Whether an episode follows, which, and the words for one missing before it."""
     try:
         episode = plex.next_episode(play.rating_key)
     except PlexError:
-        return "unknown", None, None
+        return "unknown", None, NOT_KNOWN
     missing = missing_after(
         get_db(),
         str(play.about.get("show_ref") or "").removeprefix("show-"),
@@ -1266,7 +1277,10 @@ def _look_up_next(plex: PlexWatch, key: str, play: Play) -> Future[None]:
         state, item, missing = _following(plex, play)
         # Plex out of reach for a second look takes nothing from the first.
         if state != "unknown" or play.next_state == "unknown":
-            get_players().set_next(key, play.id, state, item, missing)
+            unsure = missing is NOT_KNOWN
+            # A gap known already stands where this look cannot tell.
+            words = play.missing if isinstance(missing, NotKnown) else missing
+            get_players().set_next(key, play.id, state, item, words, unsure=unsure)
 
     return _LOOKUPS.submit(look)
 
@@ -1312,6 +1326,7 @@ def _start_on(
     retry_tracks: bool = False,
     asks: bool = False,
     kept: bool = False,
+    gap: str | None = None,
 ) -> int | Response:
     """Play a title on the TV, as its owner's stream; the command's id, or the refusal.
 
@@ -1322,7 +1337,8 @@ def _start_on(
     *asked_by* is the session that asks, where one does, and nothing starts once it has ended.
     A *resumed* start, of the lost play of that id, that fails for what may pass is taken back from the TV, to
     be tried again, rather than left on it as failed; with *retry_tracks*, so is one whose tracks
-    Plex refused, to be tried at once with others.
+    Plex refused, to be tried at once with others. *gap*: the title is at its end, an episode
+    missing before what follows, as these words say.
     """
     user, user_id, key = held.owner, held.owner_id, held.token_hash
     if user is None or user_id is None or key is None:
@@ -1358,7 +1374,9 @@ def _start_on(
         credits_s = _credits_start(item) if kept else None
         # A file's picture may end before its sound, inside the final credits: started there, the
         # TV gets no picture, and asked again it lands on the same place.
-        ended = place is not None and credits_s is not None and place >= credits_s
+        ended = gap is not None or (
+            place is not None and credits_s is not None and place >= credits_s
+        )
         if place is None:
             saved = get_progress(conn, user, [rating_key]).get(rating_key)
             place = saved.position_s if saved is not None and resumable(saved) else 0
@@ -1383,6 +1401,7 @@ def _start_on(
             resumed=resumed,
             kind=item.type,
             asks=asks,
+            missing=gap,
         )
         was = _played_before(conn, key, over, rating_key, players)
         if was is not None:

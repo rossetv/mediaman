@@ -30,7 +30,7 @@ from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import strip
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
-from mediaman.domain.library.following import missing_after
+from mediaman.domain.library.following import NOT_KNOWN, NotKnown, missing_after
 from mediaman.domain.library.metadata.plex_quality import quality_rows
 from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
@@ -1736,9 +1736,9 @@ def _is_on_a_tv(conn: sqlite3.Connection, username: str, rating_key: str) -> boo
 
 def _following(
     conn: sqlite3.Connection, plex: PlexWatch, episode: PlexItem, origin: str | None
-) -> tuple[dict[str, str] | None, str, str | None]:
+) -> tuple[dict[str, str] | None, str, str | NotKnown | None]:
     """The player's next episode, whether one follows (``next``, ``end`` or ``unknown``), and
-    the words for one missing before it."""
+    the words for one missing before it, or that this cannot be told just now."""
     try:
         following = plex.next_episode(episode.rating_key, episode)
     except PlexError:
@@ -1759,7 +1759,7 @@ def _following(
         "label": f"{label} · {following.title}" if following.title else label,
         "show_key": show_key,
     }
-    if missing:
+    if isinstance(missing, str):
         shown["missing"] = missing
     return shown, "next", missing
 
@@ -1830,6 +1830,7 @@ def play_page(
     next_episode: dict[str, str] | None = None
     next_state = "end"
     missing: str | None = None
+    unsure = False
     show_href: str | None = None
     show_key: str | None = None
     film_tmdb_id: int | None = None
@@ -1854,7 +1855,9 @@ def play_page(
         ):
             next_state = "pending"
         else:
-            next_episode, next_state, missing = _following(conn, plex, item, origin)
+            next_episode, next_state, found = _following(conn, plex, item, origin)
+            unsure = found is NOT_KNOWN
+            missing = found if isinstance(found, str) else None
         if next_part == "only":
             return _render(
                 request,
@@ -1863,6 +1866,7 @@ def play_page(
                     "next": next_episode,
                     "next_state": next_state,
                     "missing": missing,
+                    "unsure": unsure,
                     "show_href": show_href,
                 },
             )
@@ -1899,6 +1903,7 @@ def play_page(
             "next": next_episode,
             "next_state": next_state,
             "missing": missing,
+            "unsure": unsure,
             "show_href": show_href,
         },
     )

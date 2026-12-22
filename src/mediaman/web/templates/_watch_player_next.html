@@ -39,7 +39,7 @@
 {%- endmacro %}
 
 {% if next_state is defined %}
-<div id="player" data-next='{{ next|tojson }}' data-next-state="{{ next_state }}">
+<div id="player" data-next='{{ next|tojson }}' data-next-state="{{ next_state }}" data-missing="{{ missing or '' }}"{% if unsure %} data-unsure{% endif %}>
   <div data-slot="next">{{ next_button(next, next_state) }}</div>
   <div data-slot="upnext">{{ upnext_card(next, missing) }}</div>
 </div>

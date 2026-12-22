@@ -177,6 +177,8 @@ class Play:
     next_item: Mapping[str, Any] | None = None
     #: The words for an episode missing before what follows; nothing then follows by itself.
     missing: str | None = None
+    #: Whether the last look could not tell whether an episode is missing.
+    unsure: bool = False
     #: Whether what follows was looked up once more, near the end.
     looked_again: bool = False
     #: The episode before this one, once looked up; None for a film, the first or a special.
@@ -464,8 +466,8 @@ class Players:
             play.state = "ended"
             self._ended.append(play.id)
         elif play.missing:
+            # Not among the ended: a restart brings the card back.
             play.state, play.upnext_at = "upnext", None
-            self._ended.append(play.id)
         elif tv.sitting >= ASK_AFTER_EPISODES or now - tv.active_at >= ASK_AFTER_SECONDS:
             play.state, play.still_at = "still", now
         else:
@@ -842,6 +844,8 @@ class Players:
         state: NextState,
         item: Mapping[str, Any] | None,
         missing: str | None = None,
+        *,
+        unsure: bool = False,
     ) -> None:
         with self._lock:
             play = self._tv(token_hash).play
@@ -850,6 +854,7 @@ class Players:
             # Ended for want of a next, which has landed since: it is offered for a press.
             late = play.state == "ended" and play.next_state == "end" and state == "next"
             play.next_state, play.next_item, play.missing = state, item, missing
+            play.unsure = unsure
             if state == "end" and play.state in ("upnext", "still"):
                 play.state, play.upnext_at, play.still_at = "ended", None, None
                 self._ended.append(play.id)
@@ -865,7 +870,8 @@ class Players:
             duration = play.about.get("duration_s") or 0
             if not (play.reported and duration and play.position_s >= duration - LOOK_AGAIN_S):
                 return None
-            if play.state == "failed" or (play.next_state == "next" and not play.missing):
+            sure = play.next_state == "next" and not (play.missing or play.unsure)
+            if play.state == "failed" or sure:
                 return None
             play.looked_again = True
             return play
@@ -909,6 +915,11 @@ class Players:
         with self._lock:
             tv = self._tv(token_hash)
             play = self._current(tv, play_id)
+            # A Pause at the countdown holds it: what follows waits for a press.
+            if kind == "pause" and play.state == "upnext":
+                play.upnext_at = None
+                tv.sitting, tv.active_at = 0, self._clock()
+                return 0
             if play.url is None:
                 raise NotPlaying("no stream plays")
             if not self._answers(tv):
@@ -1149,11 +1160,11 @@ def _changing(play: Play) -> bool:
 
 
 def _goes_on(play: Play) -> bool:
-    """Whether a restart is to pick up *play*, or, at its end, the episode after it."""
+    """Whether a restart is to pick up *play*, or, at its end, the episode after it or the card
+    saying which is missing."""
     if not play.over:
         return True
-    # A restart passes over nothing by itself either.
-    return play.state in ("upnext", "still") and play.next_item is not None and not play.missing
+    return play.state in ("upnext", "still") and bool(play.next_item or play.missing)
 
 
 def _ran_out(picture_ends: tuple[float, float], report: Report) -> bool:

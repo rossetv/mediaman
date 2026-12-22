@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.library.following import missing_after
+from mediaman.domain.library.following import NOT_KNOWN, missing_after
+from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_media_item
 
 SHOW = TitleKey("tv", 601)
@@ -98,3 +99,28 @@ def test_one_file_of_two_episodes_is_no_gap_where_plex_lists_one_of_them(conn, e
     both = MediaFile("a.mkv", 1, "WEBDL-1080p", NOW, (EpisodeRef(1, 1), EpisodeRef(1, 2)))
     monkeypatch.setattr(engine, "files_of", lambda key, season=None: (both,))
     assert missing_after(conn, "9", 1, 1, (1, 3)) is None
+
+
+def test_an_episode_the_engine_has_and_plex_never_lists_is_not_on_its_way_for_good(
+    conn, engine, monkeypatch
+):
+    _have(engine, (1, 1), (1, 2), (1, 3))
+    said = {}
+    for age in (timedelta(hours=1), timedelta(days=30)):
+        landed = MediaFile("b.mkv", 1, "WEBDL-1080p", now_utc() - age, (EpisodeRef(1, 2),))
+        monkeypatch.setattr(engine, "files_of", lambda key, season=None, f=landed: (f,))
+        said[age.days] = missing_after(conn, "9", 1, 1, (1, 3))
+    assert said == {0: "Episode 2 is on its way.", 30: "Episode 2 isn’t here."}
+
+
+@pytest.mark.parametrize("why", ["starting", "database", "off"])
+def test_what_cannot_be_told_yet_is_told_apart_from_no_gap(conn, engine, monkeypatch, why):
+    _have(engine, (1, 1), (1, 3))
+    if why == "database":
+        conn.execute("DROP TABLE media_items")
+    else:
+        current.publish(None)
+    if why == "off":
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    found = missing_after(conn, "9", 1, 1, (1, 3))
+    assert found is (None if why == "off" else NOT_KNOWN)

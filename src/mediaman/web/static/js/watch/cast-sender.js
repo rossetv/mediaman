@@ -1179,6 +1179,8 @@
       audio_id: given.audio || null,
       audio_tracks: given.audio_tracks || [],
       next: keep.next || null,
+      /* Of an episode missing where nothing follows. */
+      missing: keep.missing || null,
       previous: keep.previous || null,
       upnext_in_s: waits(p, 'upnext'),
       still_in_s: waits(p, 'still'),
@@ -1239,6 +1241,7 @@
         title: { rating_key: String(item.rating_key), title: item.title, subtitle: item.subtitle || '' },
         start_s: parseFloat(el.getAttribute('data-start-s')) || 0,
         next: next && { rating_key: next.href.split('?')[0].split('/').pop(), label: next.label, missing: next.missing },
+        missing: el.getAttribute('data-missing') || null,
       };
     });
   }
@@ -1325,6 +1328,7 @@
     }
     if (about && !p.wait) stopOnServer(p.stream.stream_id, body(p));
     var next = about ? about.next : p.keep && p.keep.next || null;
+    var missing = about ? about.missing : p.keep && p.keep.missing || null;
     var autoSkip = !!p.keep && p.keep.auto_skip === true;
     p.wait = null;
     p.skip = null;
@@ -1359,6 +1363,7 @@
         markers: data.markers || [],
         chapters: data.chapters || [],
         next: next,
+        missing: missing,
         previous: data.previous || null,
         auto_skip: autoSkip,
       };
@@ -1682,6 +1687,13 @@
     return fn(p);
   }
 
+  /* What waits at an end then waits for a press. */
+  function holdWait(p) {
+    p.wait = { kind: 'upnext', until: null };
+    note(p);
+    tell();
+  }
+
   function setPlaying(p, plays) {
     if (p.paused !== plays || p.wait) return;
     if (plays) quietly(p.media.play());
@@ -1693,7 +1705,12 @@
     over: function () { return ended; },
     on: function (fn) { watchers.push(fn); },
     play: function () { pressed(function (p) { setPlaying(p, true); }); },
-    pause: function () { pressed(function (p) { setPlaying(p, false); }); },
+    pause: function () {
+      pressed(function (p) {
+        if (p.wait && p.wait.kind === 'upnext') holdWait(p);
+        else setPlaying(p, false);
+      });
+    },
     toggle: function () { pressed(function (p) { setPlaying(p, p.paused); }); },
     seek: function (to) { pressed(function (p) { p.media.currentTime = to; }); },
     setVolume: function (level) { pressed(function (p) { p.media.volume = level; }); },
@@ -1704,12 +1721,7 @@
     /* A press during the count keeps the intro or credits playing. */
     keepSkip: function () { pressed(function (p) { if (p.skip) keepMarker(p); }); },
     cancel: function () {
-      pressed(function (p) {
-        if (!p.wait) return;
-        p.wait = { kind: 'upnext', until: null };
-        note(p);
-        tell();
-      });
+      pressed(function (p) { if (p.wait) holdWait(p); });
     },
     stop: function () {
       var p = kept();

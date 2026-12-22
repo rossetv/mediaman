@@ -12,11 +12,12 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.metadata.plex_watch import PlexEpisode, PlexWatch
-from mediaman.domain.tv.players import get_players
 from tests.helpers.factories import insert_media_item
 from tests.unit.web.test_tv import (  # noqa: F401 - fixtures
     _command,
     _play,
+    _restart,
+    _resume,
     _tv_of,
     amy,
     app,
@@ -77,13 +78,8 @@ def test_nothing_plays_by_itself_across_a_gap(tv, home, amy, clock, engine, foll
     assert (play["missing"], play["next"]["rating_key"]) == ("Episode 5 isn’t here.", "506")
     clock.now += 60
     assert tv.ask("auto").status_code == 409
-    assert get_players().to_resume(_key(tv)) is None
     assert _command(amy, home, "next").status_code == 200
     assert _tv_of(amy, home)["play"]["rating_key"] == "506"
-
-
-def _key(tv) -> str:
-    return next(iter(get_players()._tvs))
 
 
 def test_an_episode_landed_meanwhile_is_offered_near_the_end(tv, home, amy, engine, follows):
@@ -119,6 +115,53 @@ def test_a_held_countdown_starts_nothing_by_itself(tv, home, amy, clock, follows
     _play(amy, home, "504")
     assert tv.poll("ended", 2880)["play"]["upnext_in_s"] == 10
     assert tv.ask("hold").status_code == 200
+    play = tv.poll()["play"]
+    assert (play["state"], play["upnext_in_s"]) == ("upnext", None)
+    clock.now += 60
+    assert tv.ask("auto").status_code == 409
+
+
+def test_a_gap_not_known_as_the_episode_began_is_looked_for_again_near_the_end(
+    tv, home, amy, engine, follows
+):
+    current.publish(None)  # as just after a restart
+    _play(amy, home, "504")
+    assert tv.poll("playing", 100)["play"]["missing"] is None
+    current.publish(engine)
+    tv.poll("playing", 2750)
+    play = tv.poll("ended", 2880)["play"]
+    assert (play["missing"], play["upnext_in_s"]) == ("Episode 5 isn’t here.", None)
+    assert tv.ask("auto").status_code == 409
+
+
+def test_a_second_look_that_cannot_tell_keeps_the_gap_already_known(tv, home, amy, engine, follows):
+    _play(amy, home, "504")
+    current.publish(None)
+    tv.poll("playing", 2750)
+    assert tv.poll("ended", 2880)["play"]["missing"] == "Episode 5 isn’t here."
+
+
+@pytest.mark.parametrize("engine_up", [True, False])
+def test_the_card_of_a_gap_comes_back_after_a_restart(
+    tv, home, amy, clock, monkeypatch, plex, engine, follows, engine_up
+):
+    _play(amy, home, "504")
+    ticket = tv.poll("ended", 2880)["resume"]
+    _restart(monkeypatch, plex, clock)
+    if not engine_up:
+        current.publish(None)
+    tv.poll()
+    assert _resume(tv, ticket).status_code == 200  # no video, so the TV knows no place
+    play = tv.poll()["play"]
+    assert (play["rating_key"], play["state"], play["upnext_in_s"]) == ("504", "upnext", None)
+    assert (play["missing"], play["next"]["rating_key"]) == ("Episode 5 isn’t here.", "506")
+    assert (play["url"], play["start_s"]) == (None, 2880)
+
+
+def test_a_pause_from_the_phone_holds_the_countdown(tv, home, amy, clock, follows):
+    _play(amy, home, "504")
+    assert tv.poll("ended", 2880)["play"]["upnext_in_s"] == 10
+    assert _command(amy, home, "pause").status_code == 200
     play = tv.poll()["play"]
     assert (play["state"], play["upnext_in_s"]) == ("upnext", None)
     clock.now += 60

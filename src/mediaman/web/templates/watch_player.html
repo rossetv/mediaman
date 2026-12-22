@@ -32,6 +32,8 @@
      data-back-href="{{ back_href }}"
      data-next='{{ next|tojson }}'
      data-next-state="{{ next_state or '' }}"
+     data-missing="{{ missing or '' }}"
+     {%- if unsure %} data-unsure{% endif %}
      data-show-href="{{ show_href or '' }}"
      data-hls-worker="/static/vendor/hls/hls.worker.js?v={{ static_v }}">
 

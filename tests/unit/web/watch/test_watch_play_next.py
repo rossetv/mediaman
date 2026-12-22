@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
+from mediaman.domain.library.following import NOT_KNOWN
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import pages
@@ -118,6 +119,14 @@ def test_an_episode_plex_passes_over_is_said_with_what_follows(play, plex_http, 
 
     said = repr(("500", 1, 1, (1, 3)))
     assert (ctx["missing"], ctx["next"]["missing"]) == (said, said)
+
+
+def test_a_gap_that_cannot_be_told_yet_is_marked_to_be_asked_again(play, plex_http, monkeypatch):
+    monkeypatch.setattr(pages, "missing_after", lambda conn, *asked: NOT_KNOWN)
+
+    ctx = play("/watch/play/511?next=only").json()
+
+    assert (ctx["unsure"], ctx["missing"], "missing" in ctx["next"]) == (True, None, False)
 
 
 def test_a_film_has_nothing_to_follow_and_nothing_pending(play, plex_http):

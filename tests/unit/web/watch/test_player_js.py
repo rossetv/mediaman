@@ -630,12 +630,36 @@ def test_space_on_cancel_the_person_reached_cancels_it_and_does_not_replay(marku
     assert out == {"asked": True, "replayed": 0, "leaving": True}
 
 
-@pytest.mark.parametrize("way", ["button", "space", "k"])
-def test_play_during_the_countdown_stops_it_and_plays_the_episode_again(markup, way):
-    out = run(markup, "upnext_stops")
-    assert out[way]["counting"] == "Play"
-    assert (out[way]["replayed"], out[way]["leaving"]) == (1, True)
-    assert out["href"] == "/watch/play/1"
+@pytest.mark.parametrize(
+    ("holds", "goes"), [("pause", "play"), ("pause", "button"), ("space", "space"), ("k", "k")]
+)
+def test_a_pause_holds_the_countdown_until_play_or_the_same_key(markup, holds, goes):
+    out = run(markup, "session_held", plays=f"{holds},{goes}")
+    assert (out["before"]["counts"], out["held"]["card"], out["held"]["counts"]) == (
+        True,
+        True,
+        False,
+    )
+    assert (out["held"]["went"], out["went"], out["replayed"]) == (False, True, 0)
+
+
+def test_a_pause_again_leaves_a_held_countdown_held(markup):
+    out = run(markup, "session_held", plays="pause,pause")
+    assert (out["went"], out["replayed"]) == (False, 0)
+
+
+@pytest.mark.parametrize("way", ["play", "button"])
+def test_play_during_the_countdown_goes_on_to_the_next_episode(markup, way):
+    out = run(markup, "session_held", plays=f",{way}")
+    assert (out["went"], out["replayed"]) == (True, 0)
+
+
+@pytest.mark.parametrize("holds", ["pause", "space"])
+def test_a_count_begun_over_the_credits_is_held_after_the_video_s_end(markup, holds):
+    out = run(markup, "session_held", plays=f"{holds},play,credits")
+    assert (out["before"]["card"], out["before"]["counts"]) == (True, True)
+    assert (out["held"]["card"], out["held"]["counts"], out["held"]["went"]) == (True, False, False)
+    assert out["went"] is True
 
 
 def test_hls_js_runs_in_the_page_s_own_worker_file_and_lets_go_of_what_has_played(markup):
@@ -1783,7 +1807,24 @@ def test_an_episode_landed_meanwhile_is_looked_for_once_near_the_end(tmp_path_fa
     missing = {**EPISODE, "next": None, "next_state": "end", "missing": "Episode 5 is on its way."}
     pages = {"/watch/play/1?next=only": markup}
     out = run(_markup(tmp_path_factory, missing), "look_again", pages=pages)
-    assert out == {"early": 0, "asks": 1, "next": True}
+    assert (out["early"], out["asks"], out["next"]) == (0, 1, True)
+
+
+@pytest.mark.parametrize("unsure", [True, False])
+def test_a_next_episode_is_looked_for_again_only_where_a_gap_could_not_be_told(
+    tmp_path_factory, markup, unsure
+):
+    page = _markup(tmp_path_factory, {**EPISODE, "unsure": unsure})
+    out = run(page, "look_again", pages={"/watch/play/1?next=only": markup})
+    assert out["asks"] == int(unsure)
+
+
+def test_a_second_look_that_cannot_tell_keeps_the_gap_already_said(tmp_path_factory):
+    said = "Episode 5 isn’t here."
+    gap = _markup(tmp_path_factory, {**EPISODE, "next": {**EPISODE["next"], "missing": said}})
+    later = _markup(tmp_path_factory, {**EPISODE, "unsure": True})
+    out = run(gap, "look_again", pages={"/watch/play/1?next=only": later})
+    assert (out["asks"], out["said"].startswith(said)) == (1, True)
 
 
 def test_a_next_episode_that_is_unknown_is_asked_for_again_and_said(unknown_next, markup):

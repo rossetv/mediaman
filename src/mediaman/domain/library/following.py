@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import timedelta
+from enum import Enum
+from typing import Final
 
 from mediaman.domain.engine import current as current_engine
 from mediaman.domain.engine.api import (
@@ -18,11 +21,23 @@ from mediaman.domain.engine.api import (
     Title,
     TitleKey,
 )
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
 _COMING = (QueueStatus.QUEUED, QueueStatus.DOWNLOADING, QueueStatus.IMPORTING)
+#: How long Plex may take to list a file the library has been given.
+_PLEX_LISTS_WITHIN = timedelta(days=1)
+
+
+class NotKnown(Enum):
+    """Whether an episode is missing cannot be told now, and may be later."""
+
+    NOT_KNOWN = "not known"
+
+
+NOT_KNOWN: Final = NotKnown.NOT_KNOWN
 
 
 def show_title(conn: sqlite3.Connection, engine: Engine, show_key: str) -> Title | None:
@@ -45,10 +60,11 @@ def missing_after(
     season: int | None,
     episode: int | None,
     following: tuple[int | None, int] | None,
-) -> str | None:
+) -> str | NotKnown | None:
     """What to say of the first aired episode after *season* and *episode* that Plex does not
     have; None where *following*, the season and number of what Plex plays next (None: nothing),
-    passes over none, or that cannot be told."""
+    passes over none, or that cannot be told; ``NOT_KNOWN`` where the engine or the database
+    cannot say just now."""
     if not season or episode is None:
         return None
     here = EpisodeRef(season, episode)
@@ -57,6 +73,8 @@ def missing_after(
         if following[0] is None:
             return None
         after = EpisodeRef(following[0], following[1])
+    if engine_mode() != "on":
+        return None
     try:
         engine = current_engine.engine()
         title = show_title(conn, engine, show_key)
@@ -65,7 +83,7 @@ def missing_after(
         found = _first_missing(engine, title.key, here, after)
     except (EngineError, LookupError, sqlite3.Error) as exc:
         logger.info("following: not known what follows: %s", type(exc).__name__)
-        return None
+        return NOT_KNOWN
     if found is None:
         return None
     ref, coming = found
@@ -97,13 +115,13 @@ def _first_missing(
             continue
         found = listed[ref]
         if found.has_file:
+            files = [f for f in engine.files_of(key, ref.season) if ref in f.episodes]
             # One file for two episodes, which Plex may list as one of them.
-            if any(
-                ref in f.episodes and (here in f.episodes or after in f.episodes)
-                for f in engine.files_of(key, ref.season)
-            ):
+            if any(here in f.episodes or after in f.episodes for f in files):
                 continue
-            return ref, True
+            # One Plex has had time to list, and does not, is not coming.
+            since = now_utc() - _PLEX_LISTS_WITHIN
+            return ref, ref in coming or any(f.imported_at > since for f in files)
         if ref in coming:
             return ref, True
         if found.air_date is not None and found.air_date < today:
