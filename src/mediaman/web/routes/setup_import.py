@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.responses import Response
 
@@ -63,8 +63,10 @@ _READY_SECONDS = 1800.0
 #: How long an ended job can still be polled, so a page opened again finds how it went.
 _KEEP_SECONDS = 3600.0
 _MAX_JOBS = 50
-#: The setting that says how setup's library step was answered: ``arr``, ``plex`` or ``empty``.
+#: The setting that says how setup's library step was answered: ``arr``, ``plex`` or ``empty``;
+#: ``plex_pending`` while reading Plex is asked for and has not ended whole.
 SOURCE_KEY = "setup_source"
+PENDING = "plex_pending"
 
 _START_LIMITER = RateLimiter(max_attempts=30, window_seconds=3600, key="actor")
 _POLL_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
@@ -114,6 +116,8 @@ class _Job:
     summary: dict[str, Any] | None = None
     error: dict[str, Any] | None = None
     stop: bool = False
+    #: Asked for once more while it ran, as when other libraries are chosen meanwhile.
+    again: bool = False
     ended_at: float | None = None
     go: threading.Event = field(default_factory=threading.Event, repr=False)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -143,8 +147,17 @@ _empty_reserved = False
 
 
 def _busy_now() -> bool:
-    """Whether a job is at work, or the empty choice is being written; hold ``_jobs_lock``."""
-    return _empty_reserved or any(job.state in ("running", "applying") for job in _jobs.values())
+    """Whether a job is bringing titles in or checking a move, or the empty choice is being
+    written; hold ``_jobs_lock``.
+
+    Neither a scan nor a check asked to stop is in the way: a move and a reading both begin
+    with the same scan and take over what one before them read, and a check writes only to a
+    copy of its own."""
+    return _empty_reserved or any(
+        job.state == "applying"
+        or (job.state == "running" and job.kind != "scan" and not (job.kind == "arr" and job.stop))
+        for job in _jobs.values()
+    )
 
 
 def _keep_locked(session: str, job: _Job) -> str | None:
@@ -259,12 +272,14 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
                 actor=job.username,
                 root_map=job.root_map,
             )
-            # apply wrote the audit entry for the whole import.
-            _mark(conn, secret_key, "arr")
+            # Under the lock ``start_reading`` takes, so it writes over no finished move.
+            with _jobs_lock:
+                # apply wrote the audit entry for the whole import.
+                _mark(conn, secret_key, "arr")
+                job.state = "done"
             current.carry_over()
         finally:
             conn.close()
-        job.state = "done"
     except _Stopped:
         _fail(job, _CANCELLED)
     except service.MigrationError as exc:
@@ -324,11 +339,15 @@ def _run_scan(job: _Job, db_path: str, secret_key: str) -> None:
             if plex is None:
                 _fail(job, _NO_PLEX)
                 return
-            adopt_run.ensure_scanned(conn, plex, job.note)
-            libraries = adopt_run.suggest_libraries(conn)
+            while job.state == "running":
+                job.again = False
+                adopt_run.ensure_scanned(conn, plex, job.note)
+                libraries = adopt_run.suggest_libraries(conn)
+                with _jobs_lock:
+                    if not job.again:
+                        job.summary, job.state = {"libraries": libraries}, "done"
         finally:
             conn.close()
-        job.summary, job.state = {"libraries": libraries}, "done"
     except _Stopped:
         _fail(job, _CANCELLED)
     # rationale: Plex's client raises many types, and their text can hold the token.
@@ -340,8 +359,9 @@ def _run_scan(job: _Job, db_path: str, secret_key: str) -> None:
 
 
 def _run_plex(
-    job: _Job, db_path: str, secret_key: str, ip: str, choices: list[dict[str, Any]]
+    job: _Job, db_path: str, secret_key: str, ip: str, choices: list[dict[str, Any]] | None
 ) -> None:
+    """Adopt the titles of the libraries as they are set up, or as *choices* set them up first."""
     from mediaman.domain.engine.migrate.service import tmdb_client
     from mediaman.domain.setup import adopt_run
 
@@ -353,7 +373,8 @@ def _run_plex(
                 _fail(job, _NO_PLEX)
                 return
             try:
-                adopt_run.prepare(conn, choices)
+                if choices is not None:
+                    adopt_run.prepare(conn, choices)
             except ValueError as exc:
                 _fail(job, {"code": "bad_choice", "message": str(exc)})
                 return
@@ -368,7 +389,7 @@ def _run_plex(
             _mark(
                 conn,
                 secret_key,
-                "plex",
+                "plex" if tmdb else PENDING,
                 {
                     "event": "setup.plex_adopted",
                     "actor": job.username,
@@ -405,6 +426,68 @@ def _mark_roots(conn: sqlite3.Connection) -> None:
 
 def _start(work: Any, *args: Any) -> None:
     threading.Thread(target=work, args=args, name="setup-import", daemon=True).start()
+
+
+def start_reading(app: FastAPI, admin: str, session: str | None, ip: str) -> str | None:
+    """Read the chosen Plex libraries into the engine as setup finishes: the job's id, for the
+    page of *session* (the session token) to poll, or None where no reading starts now.
+
+    A move still being checked, or waiting to be applied, is stopped and its keys let go: nothing
+    of it was written. ``setup_source`` is ``plex_pending`` before the reading starts, so one a
+    restart or a missing TMDB token cuts short is known to be owed. A move being applied goes on
+    and no reading starts beside it. The caller has checked that *admin* may do this, and calls
+    it with no write open on the thread's connection.
+    """
+    conn = get_db()
+    secret_key = app.state.config.secret_key
+    key = _session(session)
+    with _jobs_lock:
+        for held in _jobs.values():
+            if held.kind == "arr" and held.state in ("running", "ready"):
+                held.ask_to_stop()
+        _mark(conn, secret_key, PENDING)
+        if build_plex_from_db(conn, secret_key) is None:
+            return None
+        running = _jobs.get(key)
+        if running is not None and running.kind == "plex" and running.state == "running":
+            return running.id
+        job = _Job(username=admin, kind="plex")
+        if _keep_locked(key, job) is not None:
+            return None
+    _start(_run_plex, job, app.state.db_path, secret_key, ip, None)
+    return job.id
+
+
+def bringing_in() -> bool:
+    """Whether a move or a reading is at work now, anybody's, so libraries must stay as they are."""
+    with _jobs_lock:
+        return _busy_now()
+
+
+def start_scan(app: FastAPI, admin: str, session: str | None) -> tuple[str | None, str | None]:
+    """Read what the chosen Plex libraries hold, as a job the page of *session* (the session
+    token) polls: ``(id, None)``, or ``(None, code)`` where it is refused.
+
+    One already running for that session answers for this one too. The caller has checked that
+    Plex is connected and that *admin* may do this.
+    """
+    key = _session(session)
+    job = _Job(username=admin, kind="scan")
+    with _jobs_lock:
+        running = _jobs.get(key)
+        if (
+            running is not None
+            and running.username == admin
+            and running.kind == "scan"
+            and running.state == "running"
+        ):
+            running.again = True
+            return running.id, None
+        code = _keep_locked(key, job)
+    if code is not None:
+        return None, code
+    _start(_run_scan, job, app.state.db_path, app.state.config.secret_key)
+    return job.id, None
 
 
 def _view(job: _Job) -> dict[str, object]:
@@ -573,22 +656,10 @@ def start_plex_scan(
     secret_key = request.app.state.config.secret_key
     if build_plex_from_db(get_db(), secret_key) is None:
         return respond_err("no_plex", status=409, message=_NO_PLEX["message"])
-    session = _session(session_token)
-    job = _Job(username=admin, kind="scan")
-    with _jobs_lock:
-        running = _jobs.get(session)
-        if (
-            running is not None
-            and running.username == admin
-            and running.kind == "scan"
-            and running.state == "running"
-        ):
-            return respond_ok({"id": running.id}, status=202)
-        code = _keep_locked(session, job)
+    job_id, code = start_scan(request.app, admin, session_token)
     if code is not None:
         return _refusal(code)
-    _start(_run_scan, job, request.app.state.db_path, secret_key)
-    return respond_ok({"id": job.id}, status=202)
+    return respond_ok({"id": job_id}, status=202)
 
 
 @router.get("/api/setup/import/plex/libraries")

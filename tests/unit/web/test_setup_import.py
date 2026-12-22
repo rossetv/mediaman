@@ -406,6 +406,7 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
     prepared: list = []
     monkeypatch.setattr(adopt_run, "prepare", lambda conn, choices: prepared.append(choices))
     summary = {"series": 1, "movies": 2, "wanted": 0, "skipped": [], "skipped_total": 0}
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     choice = {"plex_library": "1", "kind": "movie", "folder": "/media/films"}
     client = client_for()
@@ -585,7 +586,7 @@ def test_a_scan_reads_plex_as_a_job_and_answers_with_the_suggestions(
     assert _setting(conn, "setup_source") is None
 
 
-def test_a_scan_is_one_job_under_the_busy_rule_and_a_second_ask_finds_the_first(
+def test_a_scan_is_one_job_for_its_session_and_is_in_nobody_s_way(
     client_for, plex_set_up, monkeypatch
 ):
     started, release = threading.Event(), threading.Event()
@@ -595,19 +596,19 @@ def test_a_scan_is_one_job_under_the_busy_rule_and_a_second_ask_finds_the_first(
         release.wait(10)
 
     monkeypatch.setattr(adopt_run, "ensure_scanned", ensure_scanned)
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0})
     client = client_for()
     first = client.post("/api/setup/import/plex/scan").json()["id"]
     assert started.wait(5)
 
     again = client.post("/api/setup/import/plex/scan")
-    other = client_for("bea").post("/api/setup/import/plex/scan")
-    arr = client.post("/api/setup/import/arr/dry-run", json=BODY)
+    other = client_for("bea").post("/api/setup/import/arr/dry-run", json=BODY)
     release.set()
 
     assert (again.status_code, again.json()["id"]) == (202, first)
-    assert (other.status_code, other.json()["error"]) == (409, "busy")
-    assert (arr.status_code, arr.json()["error"]) == (409, "busy")
+    assert other.status_code == 202
     assert _until(_job(first), "done")
+    assert _until(_job(other.json()["id"]), "ready")
 
 
 def test_a_plex_adoption_reports_its_phase_by_name_for_the_page_to_word(
@@ -1101,3 +1102,72 @@ def test_a_folder_map_the_library_refuses_ends_the_job_in_its_words(client_for, 
     job = _until(_job(_start_arr(client_for(), {**BODY, "root_map": "/tv=/media/tv"})), "failed")
 
     assert job.error == {"code": "bad_root_map", "message": "Nothing is under /tv."}
+
+
+def _finish(app, client: TestClient) -> str | None:
+    """What finishing setup does with the library, as its route calls it."""
+    return setup_import.start_reading(
+        app, "amy", client.cookies.get(HOST_SESSION_COOKIE), "192.168.1.5"
+    )
+
+
+def test_finishing_lets_a_waiting_move_s_keys_go_and_reads_plex(
+    app, client_for, conn, plex_set_up, monkeypatch
+):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0})
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
+    summary = {"series": 1, "movies": 2, "wanted": 0, "skipped": [], "skipped_total": 0}
+    monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
+    other = client_for("bea")
+    waiting = _until(_job(_start_arr(other)), "ready")
+    client = client_for()
+
+    job_id = _finish(app, client)
+
+    assert _until(waiting, "failed").targets is None
+    assert _until(_job(job_id), "done").summary == summary
+    assert _setting(conn, "setup_source") == "plex"
+
+
+def test_a_reading_without_tmdb_or_cut_short_stays_owed(
+    app, client_for, conn, plex_set_up, monkeypatch
+):
+    summary = {"series": 0, "movies": 2, "wanted": 0, "skipped": [], "skipped_total": 0}
+    monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
+    client = client_for()
+
+    _until(_job(_finish(app, client)), "done")
+    assert _setting(conn, "setup_source") == "plex_pending"
+
+    def broken(*_):
+        raise ConnectionError("Plex went away")
+
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
+    monkeypatch.setattr(adopt_run, "run", broken)
+    _until(_job(_finish(app, client)), "failed")
+    assert _setting(conn, "setup_source") == "plex_pending"
+
+
+def test_finishing_while_a_move_is_applied_leaves_it_be_and_starts_nothing_beside_it(
+    app, client_for, conn, plex_set_up, monkeypatch
+):
+    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1})
+    applying, release = threading.Event(), threading.Event()
+
+    def apply(*_a, **_k):
+        applying.set()
+        release.wait(10)
+        return {"series": 1}
+
+    monkeypatch.setattr(service, "apply", apply)
+    client = client_for()
+    move = _until(_job(_start_arr(client)), "ready")
+    client.post(f"/api/setup/import/{move.id}/apply")
+    assert applying.wait(5)
+
+    assert _finish(app, client) is None
+    assert _setting(conn, "setup_source") == "plex_pending"
+    release.set()
+
+    assert _until(move, "done").summary == {"series": 1}
+    assert _setting(conn, "setup_source") == "arr"
