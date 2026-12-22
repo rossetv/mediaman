@@ -198,6 +198,8 @@ def test_a_second_person_asking_for_a_title_on_its_way_is_noted_and_mailed_too(
     ask(conn)
     result = ask(conn, user="guest")
     assert (result.outcome, result.ok, result.status) == ("already_there", True, 200)
+    # What the pages go by to say so, where an ask of their own says it is queued.
+    assert result.extra == {"joined": True}
     assert _to_be_mailed(conn) == [("boss", None), ("guest", None)]
     assert _asked_count(conn) == 2
     assert len(asked.requests_of(conn, "guest")) == 1
