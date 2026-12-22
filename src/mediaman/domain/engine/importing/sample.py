@@ -87,9 +87,7 @@ def read_runtime(path: Path) -> float | None:
     except NotAVideo:
         # A disk that failed under ffmpeg and is back by now gives a better answer the second
         # time, or none to go by.
-        if _can_be_judged(path):
-            _ask(ffmpeg, path)
-        return None
+        return _ask(ffmpeg, path) if _can_be_judged(path) else None
 
 
 def _ask(ffmpeg: str, path: Path) -> float | None:

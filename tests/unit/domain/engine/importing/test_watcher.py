@@ -520,18 +520,25 @@ def test_an_imported_download_leaves_a_folder_another_job_shares(conn, lib, clie
     assert folder.exists() and client.removed == [mine]
 
 
-def test_the_first_round_looks_once_more_at_the_downloads_held_for_an_unread_runtime(
-    conn, lib, client, imports, make
+@pytest.mark.parametrize(
+    "error",
+    [
+        "no file's runtime could be read",
+        "NZBGet did not unpack this download",
+        "the download cannot be read: folders more than 4 deep",
+    ],
+)
+def test_the_first_round_looks_once_more_at_a_download_held_for_what_may_have_been_put_right(
+    conn, lib, client, imports, make, error
 ):
     held = {"our_fault": True}
-    unread = "no file's runtime could be read"
-    _ended_grab(conn, "trk-unread", 11, "completed", "importing", "held", error=unread, **held)
+    _ended_grab(conn, "trk-held", 11, "completed", "importing", "held", error=error, **held)
     _ended_grab(conn, "trk-other", 12, "completed", "importing", "held", error="no root", **held)
-    client.finished = [_done(tracking="trk-unread"), _done(tracking="trk-other")]
+    client.finished = [_done(tracking="trk-held"), _done(tracking="trk-other")]
     w = make()
     w.poll()
-    assert [job.tracking_id for job, _ in imports.calls] == ["trk-unread"]
-    imports.futures[0].set_result(ImportResult(Result.HELD, 1, unread))
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-held"]
+    imports.futures[0].set_result(ImportResult(Result.HELD, 1, error))
     w.poll()
     w.clock[0] += watcher.HISTORY_SECONDS
     w.poll()
@@ -676,6 +683,24 @@ def test_a_job_gone_from_the_client_with_its_folder_on_disk_is_imported_from_the
     _imported(imports)
     w.poll()
     assert not folder.exists() and client.removed == []
+
+
+def test_a_folder_found_on_disk_is_kept_while_a_job_of_its_name_is_moving_files_into_it(
+    conn, lib, client, imports, make
+):
+    folder = _movie_folder(lib, client)
+    client.queued = [
+        _job("someone-elses", name="Example.Movie", category="mm-movies", remaining_bytes=0)
+    ]
+    gid = _grab(conn)
+    _at(conn, gid, "completed")
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.VANISHED_SECONDS
+    w.poll()
+    _imported(imports)
+    w.poll()
+    assert folder.exists()
 
 
 def test_a_folder_found_on_disk_is_imported_again_after_an_import_that_raised(
@@ -933,6 +958,22 @@ def test_a_file_that_is_no_video_goes_though_its_folder_stays_for_a_person(
     # Outside the category's own incoming folder nothing is touched.
     assert bad.exists() is (dest == "/downloads")
     assert good.exists() and client.removed == []
+
+
+def test_a_file_that_is_no_video_stays_while_another_job_shares_its_folder(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    (folder / "bad.mp4").write_bytes(bytes(50))
+    w = _handed_over(conn, client, imports, make)
+    client.finished = [client.finished[0], _done(tracking=None, client_id="99")]
+    flagged = (
+        Left(VideoFile(folder / "bad.mp4", "bad.mp4", 50), Reason.NOT_A_VIDEO),
+        Left(VideoFile(folder / "other.mkv", "other.mkv", 5), Reason.UNPARSED),
+    )
+    imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, flagged=flagged))
+    w.poll()
+    assert (folder / "bad.mp4").exists()
 
 
 def test_a_held_download_keeps_even_a_file_that_is_no_video(conn, lib, client, imports, make):

@@ -244,10 +244,21 @@ def test_only_a_part_of_a_large_bad_file_is_read(monkeypatch, tmp_path):
     assert 60 * _MB < sum(read) < 70 * _MB
 
 
+def test_a_file_ffmpeg_reads_on_its_second_try_has_that_runtime(monkeypatch, tmp_path):
+    says = [_ZEROS_MP4, b"  Duration: 01:00:00.00, start: 0.000000\n"]
+    monkeypatch.setattr(sample, "find_ffmpeg", lambda: "/usr/local/bin/ffmpeg")
+    monkeypatch.setattr(
+        sample.subprocess,
+        "run",
+        lambda args, **_kw: subprocess.CompletedProcess(args, 183, b"", says.pop(0)),
+    )
+    assert detect_sample(_zeros(tmp_path / "a.mp4"), 45) is SampleResult.NOT_SAMPLE
+
+
 @pytest.mark.parametrize(
     "second",
-    [b"  Duration: 01:00:00.00, start: 0.000000\n", _refused(b"Input/output error"), b""],
-    ids=["reads it", "cannot reach it", "says nothing"],
+    [_refused(b"Input/output error"), b""],
+    ids=["cannot reach it", "says nothing"],
 )
 def test_a_verdict_ffmpeg_does_not_give_twice_is_left_unclear(monkeypatch, tmp_path, second):
     says = [_ZEROS_MP4, second]

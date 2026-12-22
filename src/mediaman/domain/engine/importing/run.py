@@ -103,6 +103,8 @@ NOT_A_VIDEO = "the download holds no readable video"
 UNREAD_RUNTIME = "no file's runtime could be read"
 #: Why a grab is held whose download is still packed.
 NOT_UNPACKED = "NZBGet did not unpack this download"
+#: How the reason starts of a grab held because its download's folder could not be read.
+CANNOT_READ = "the download cannot be read"
 
 _GRAB_QUALITY = (
     "quality_source",
@@ -420,9 +422,7 @@ class Importer:
         except FileNotFoundError:
             files = []
         except (JobTooLarge, UnsafeJobPath, OSError) as exc:
-            return ImportResult(
-                Result.NOT_READY, grab.grab_id, f"the download cannot be read: {exc}"
-            )
+            return ImportResult(Result.NOT_READY, grab.grab_id, f"{CANNOT_READ}: {exc}")
         selection = select_files(
             files, grab, runtime_min=self._runtime(conn, grab), read=self._read
         )
@@ -553,7 +553,7 @@ class Importer:
         except UnsafeJobPath as exc:
             raise _NothingToImport(str(exc), ()) from None
         except (JobTooLarge, OSError) as exc:
-            raise _Hold(f"the download cannot be read: {exc}") from None
+            raise _Hold(f"{CANNOT_READ}: {exc}") from None
         selection = select_files(
             files, grab, runtime_min=self._runtime(conn, grab), read=self._read
         )
@@ -579,9 +579,9 @@ class Importer:
             *selection.flagged,
             *(Left(c.file, Reason.UNKNOWN_RUNTIME) for c in doubtful),
         )
-        # A video beside larger archives is a sample or an extra of what is still in them.
+        # Videos smaller than the archives beside them are samples or extras of what is in them.
         if not (unpacked or planned) and archive_bytes(Path(local_path)) > sum(
-            c.file.size for c in chosen
+            f.size for f in files
         ):
             raise _Hold(NOT_UNPACKED)
         if not chosen:
