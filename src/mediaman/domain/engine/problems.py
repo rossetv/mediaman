@@ -12,14 +12,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 
-from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING, CLIENT_PAUSED
+from mediaman.domain.engine.api import CLIENT_NOT_ANSWERING, CLIENT_PAUSED, IndexerFailure
 
 Level = Literal["setup", "stop", "warn", "wait"]
 State = Literal["ready", "setup", "stop", "care", "trial"]
 Kind = Literal["movie", "tv", "anime"]
-#: What went wrong when an indexer was last asked. ``silent`` is no answer or a server error,
-#: ``fault`` anything else.
-IndexerFailure = Literal["key", "name", "refused", "path", "silent", "limited", "fault"]
 #: How NZBGet took being asked. ``silent`` is no usable answer.
 NzbgetAnswer = Literal[
     "ok", "silent", "name", "refused", "login", "add_only", "password_unreadable"

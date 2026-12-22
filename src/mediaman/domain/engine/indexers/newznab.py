@@ -31,6 +31,7 @@ import requests
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as SafeET
 
+from mediaman.domain.engine.api import IndexerFailure
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 from mediaman.platform.http.client import SafeHTTPRateLimited
 
@@ -158,7 +159,7 @@ def _parse_xml(body: bytes) -> Element:
         raise NewznabIndexerError(f"unreadable response ({type(exc).__name__})") from None
 
 
-def _no_answer(failure: SafeHTTPError) -> str:
+def why_no_answer(failure: SafeHTTPError) -> str:
     """Why a request got no HTTP answer at all."""
     why = failure.body_snippet
     if "Timeout" in why or "deadline" in why:
@@ -171,6 +172,32 @@ def _no_answer(failure: SafeHTTPError) -> str:
     except (OSError, ValueError):
         return "name not found"
     return "address refused"
+
+
+def failure_code(reason: str) -> IndexerFailure:
+    """Which kind of failure the reason kept of an indexer tells of."""
+    found = re.search(r"HTTP (\d{3}) from", reason)
+    status = int(found.group(1)) if found else None
+    if "(name not found)" in reason:
+        return "name"
+    if "(address refused)" in reason:
+        return "refused"
+    no_answer = ("(timed out)", "(no connection)", "HTTP 0 from")
+    if reason == "timeout" or any(words in reason for words in no_answer):
+        return "silent"
+    if status is not None and status >= 500:
+        return "silent"
+    if (
+        status in (401, 403)
+        or "credentials refused" in reason
+        or re.search(r"indexer error 1\d\d\b", reason)
+    ):
+        return "key"
+    if status == 429 or "rate limited" in reason or "request limit reached" in reason:
+        return "limited"
+    if status == 404:
+        return "path"
+    return "fault"
 
 
 def plain_failure(reason: str) -> str:
@@ -458,7 +485,7 @@ class NewznabClient:
             self._raise_if_error(root)
         message = f"{self._config.name}: {failure.status_words} from the indexer"
         if failure.status_code == 0:
-            message += f" ({_no_answer(failure)})"
+            message += f" ({why_no_answer(failure)})"
         raise NewznabIndexerError(message, failure.status_code)
 
     def _raise_if_error(self, root: Element) -> None:

@@ -15,18 +15,23 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import requests
 from urllib3.exceptions import NewConnectionError
 
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 
+from ..indexers.newznab import why_no_answer
 from .base import (
     ClientCategory,
+    DownloadAddressError,
     DownloadClientError,
     DownloadJob,
+    DownloadLoginError,
     DownloadNoAnswerError,
     DownloadNoMatchError,
     DownloadRefusedError,
@@ -68,6 +73,20 @@ _DEFAULT_KEEP_HISTORY_DAYS = "7"
 
 _OK = ("SUCCESS", "NONE")
 _DELETE_FAILED = ("HEALTH", "DUPE", "SCAN", "COPY", "BAD")
+
+
+_CATEGORY_LINE = re.compile(r"Category(\d+)\.")
+#: The calls whose reply is NZBGet's settings, passwords and all.
+_SETTINGS_CALLS = ("config", "loadconfig")
+
+
+class NzbgetSettings(NamedTuple):
+    """What is read of NZBGet's settings; the rest, its passwords with it, is let go."""
+
+    history_days: int
+    categories: tuple[ClientCategory, ...]
+    #: The login is one NZBGet hides its passwords from, which may not change its settings.
+    restricted: bool
 
 
 @dataclass(frozen=True)
@@ -154,10 +173,18 @@ class NzbgetClient:
                     max_bytes=max_bytes,
                 )
         except SafeHTTPError as exc:
+            # An error's text quotes the reply, which for the settings could hold passwords.
+            said = exc.status_words if method in _SETTINGS_CALLS else exc
+            failed = f"NZBGet call '{method}' failed: {said}"
+            if exc.status_code in (401, 403):
+                raise DownloadLoginError(failed) from exc
+            if exc.status_code == 0 and exc.body_snippet == "refused by SSRF guard":
+                what = "name" if why_no_answer(exc) == "name not found" else "refused"
+                raise DownloadAddressError(failed, what) from exc
             if _nothing_sent(exc):
-                raise DownloadClientError(f"NZBGet call '{method}' failed: {exc}") from exc
+                raise DownloadClientError(failed) from exc
             raise DownloadNoAnswerError(
-                f"NZBGet call '{method}' may not have completed: {exc}"
+                f"NZBGet call '{method}' may not have completed: {said}"
             ) from exc
         # The request has gone out: a reply we cannot read says nothing of what NZBGet did.
         try:
@@ -174,7 +201,10 @@ class NzbgetClient:
                 f"NZBGet reply for '{method}' is not a JSON object, so the call may have completed"
             )
         if data.get("error"):
-            raise DownloadClientError(f"NZBGet error for '{method}': {data['error']}")
+            said = f"NZBGet error for '{method}': {data['error']}"
+            if "Access denied" in str(data["error"]):
+                raise DownloadLoginError(said, add_only=True)
+            raise DownloadClientError(said)
         return data.get("result")
 
     def _call_list(
@@ -359,16 +389,29 @@ class NzbgetClient:
             if "Name" in item
         }
 
+    def settings(self) -> NzbgetSettings:
+        """The history, the categories and the kind of login, from one read."""
+        config = self._config()
+        return NzbgetSettings(
+            self._keep_history_days(config),
+            tuple(self._categories(config)),
+            "***" in config.values(),
+        )
+
     def categories(self) -> list[ClientCategory]:
         return self._categories(self._config())
 
     @staticmethod
     def _categories(config: dict[str, str]) -> list[ClientCategory]:
+        # NZBGet reads categories up to the first number with no line at all, and takes one
+        # without a name for no category.
+        numbers = {int(m[1]) for name in config if (m := _CATEGORY_LINE.match(name))}
         found = []
-        for i in range(1, 100):
+        i = 0
+        while (i := i + 1) in numbers:
             name = config.get(f"Category{i}.Name")
-            if name is None:
-                break
+            if not name:
+                continue
             dest = config.get(f"Category{i}.DestDir", "")
             if not dest.strip():
                 dest = config.get("DestDir", "").replace("${MainDir}", config.get("MainDir", ""))

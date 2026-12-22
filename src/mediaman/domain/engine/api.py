@@ -55,6 +55,9 @@ NO_ROOM = "The library disk is full"
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
 #: The problem ``health`` names while the whole download client is paused.
+#: What went wrong when an indexer was last asked. ``silent`` is no answer or a server error,
+#: ``fault`` anything else.
+IndexerFailure = Literal["key", "name", "refused", "path", "silent", "limited", "fault"]
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
 )
