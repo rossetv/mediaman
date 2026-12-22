@@ -161,7 +161,7 @@
 .setg-pg .eng-fine { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--t1); }
 .setg-pg .eng-fine > .ico { width: 16px; height: 16px; color: var(--success); }
 .setg-pg .eng-checks--flush { margin: 0; }
-.setg-pg .eng-held-link { display: inline-block; margin-top: 10px; font-size: 13px; }
+.setg-pg .eng-held-link { display: inline-block; margin-top: 10px; font-size: 13px; color: var(--accent-text); }
 
 /* The shadow check: how far back, each arr's state, the verdicts, then the titles. */
 .setg-pg .eng-shadow-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }

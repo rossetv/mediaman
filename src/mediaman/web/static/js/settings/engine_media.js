@@ -523,8 +523,7 @@
     toggle.className = 'engm-show-btn';
     toggle.setAttribute('aria-controls', listId);
     toggle.appendChild(MM.dom.icon('i-chevron-right'));
-    toggle.appendChild(el('span', 'tv-lbl', show.title));
-    toggle.appendChild(count);
+    toggle.appendChild(el('span', 'engm-show-name', [el('span', 'tv-lbl', show.title), count]));
     var status = el('p', 'tv-err');
     status.setAttribute('role', 'alert');
     var all = button('Keep all as they are', 'ghost', keepAll);
