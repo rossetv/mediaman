@@ -1,0 +1,224 @@
+"""An admin's list on a title's page and the sheet it opens, run under node with the real confirm and
+password prompt: what each press asks first, what it sends, and what is never deleted."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "title_manage_harness.js"
+DELETE = "POST /api/media/4401/delete"
+BOTH = {"seasons": ["4403"]}
+
+
+def _run(scenario: str):
+    result = run_node(HARNESS, scenario)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_seasons_are_named_in_one_question_and_deleted_by_one_request() -> None:
+    out = _run("deleteSome")
+    assert out["question"][0] == "Delete Season 1 and Season 3 of Harbour Lights?"
+    assert "about 40 GB" in out["question"][1]
+    assert "can’t be undone" in out["question"][1]
+    assert out["before"] == 0
+    assert out["sent"] == [[DELETE, BOTH]]
+    assert out["toasts"] == ["2 seasons of Harbour Lights deleted"], "the server's own words"
+    assert (out["open"], out["refreshed"]) == (False, 1)
+
+
+def test_a_kept_season_cannot_be_ticked_and_ticking_all_leaves_it_out() -> None:
+    out = _run("deleteSome")
+    assert out["kept"] is True
+    assert out["all"] == ["all", "season-4401", "season-4402", "season-4403"]
+
+
+def test_every_season_to_go_is_named_however_many() -> None:
+    out = _run("everyOneNamed")
+    assert out["out"] == [
+        "Delete Specials of Harbour Lights?",
+        "Delete Specials, Season 1 and Season 2 of Harbour Lights?",
+        "Delete Specials and Seasons 1 to 4 of Harbour Lights?",
+        "Delete Seasons 1 to 3, 5 and 9 of Harbour Lights?",
+    ]
+    assert out["sent"] == []
+
+
+def test_the_question_opens_on_cancel_and_cancel_sends_nothing() -> None:
+    assert _run("deleteSome")["focus"] == "Cancel"
+    out = _run("cancel")
+    assert out == {"sent": [], "open": True, "focus": "go", "go": "Delete 2 seasons · 40.0 GB"}
+
+
+def test_a_double_press_asks_once_and_sends_once_and_an_early_yes_does_nothing() -> None:
+    assert _run("doublePress") == {"asked": 1, "early": 0, "sent": 1}
+
+
+def test_the_password_is_asked_when_the_server_wants_it_and_the_same_seasons_are_sent_again() -> (
+    None
+):
+    out = _run("password")
+    assert out["typed"]["deletes"] == [BOTH, BOTH]
+    assert out["typed"]["toasts"] == ["Gone"]
+    assert out["cancelled"] == {"deletes": [BOTH], "toasts": [], "focus": "go"}
+
+
+def test_what_plays_now_goes_only_after_a_second_yes() -> None:
+    out = _run("playing")
+    assert out["yes"]["question"][1] == "Harbour Lights is playing now. Delete it anyway?"
+    assert out["yes"]["focus"] == "Cancel"
+    assert out["yes"]["sent"] == [BOTH, {**BOTH, "even_if_playing": True}]
+    assert (out["no"]["sent"], out["no"]["toasts"]) == ([BOTH], [])
+
+
+def test_a_refusal_half_way_says_what_went_and_what_did_not_and_reads_the_title_again() -> None:
+    out = _run("halfway")
+    assert out["toasts"] == [
+        "Season 1 of Harbour Lights was deleted. Season 3 was not: "
+        "Another library item uses files of this season."
+    ]
+    assert (out["refreshed"], out["sent"]) == (1, 1)
+
+
+def test_a_delete_that_is_not_answered_is_not_sent_again_and_is_not_said_to_have_failed() -> None:
+    out = _run("noAnswer")
+    assert "may or may not be gone" in out["toasts"][0]
+    assert (out["refreshed"], out["sent"]) == (1, 1)
+
+
+def test_a_title_that_changed_under_the_question_has_nothing_but_what_was_named_deleted() -> None:
+    out = _run("changedUnderTheQuestion")
+    assert out.pop("added") == [[DELETE, BOTH]], "a season come since is no part of it"
+    assert out == {"kept": [], "renumbered": [], "gone": [], "showKept": [], "another": []}
+
+
+def test_a_tick_is_of_the_season_not_of_its_place_in_the_list() -> None:
+    assert _run("ticksFollowTheSeason") == {"go": "Choose what to delete", "dead": "true"}
+
+
+def test_a_film_is_asked_about_by_name_with_what_comes_free() -> None:
+    out = _run("film")
+    assert out["question"][0] == "Delete Quarry?"
+    assert "about 9 GB" in out["question"][1]
+    assert out["focus"] == "Cancel"
+    assert out["sent"] == [["POST /api/media/501/delete", None]]
+    assert out["toasts"] == ["Deleted ‘Quarry’; its files were removed"]
+
+
+def test_delete_of_a_kept_title_opens_its_keep_and_there_is_none_without_the_engine() -> None:
+    out = _run("keptIsNotDeleted")
+    assert (out["asked"], out["title"]) == (None, "Keep")
+    assert out["off"] == [None, False, "Delete…Not while downloading is off"]
+
+
+def test_a_show_s_keep_goes_with_its_seasons_keeps_after_a_question_that_says_so() -> None:
+    out = _run("stopKeepingAShow")
+    assert "Season 1 and Season 2 lose their own keeps too" in out["no"]["question"][1]
+    assert out["no"]["focus"] == "Cancel"
+    assert (out["no"]["sent"], out["no"]["open"]) == ([], True)
+    [[url, body]] = out["yes"]["sent"]
+    assert url == "POST /api/show/1234/remove"
+    assert body["drops"] == ["4401", "4402", "4403"]
+    assert body["read"]["seasons"].keys() == {"4401", "4402", "4403"}
+    assert out["yes"]["refreshed"] == 1
+    assert "nothing was saved" in out["changed"]["toasts"][0]
+
+
+def test_keeping_a_show_shortens_no_season_s_longer_keep() -> None:
+    out = _run("keepAShow")
+    [[_url, body]] = out["sent"]
+    assert (body["duration"], body["season_ids"]) == ("30 days", ["4401", "4402"])
+    assert out["asked"] is None
+
+
+def test_a_season_s_keep_goes_as_it_was_read_and_undo_puts_it_back() -> None:
+    out = _run("keepASeason")
+    assert out["title"] == "Keep Season 4"
+    assert out["sent"][0][1]["read"]["kept_at"] == "2026-12-01T10:00:00+00:00"
+    assert "may be evicted" in out["undone"][0]
+    assert out["sent"][1] == [
+        "POST /api/media/4404/keep",
+        "duration=forever&read_action=none",
+    ]
+    assert (out["out"], out["whole"], out["focus"]) == ({"ok": True}, {"cancelled": True}, "files")
+
+
+def test_a_season_of_a_kept_show_is_let_go_with_the_show() -> None:
+    assert _run("wholeShowKeptAskedForASeason") == "Keep"
+
+
+def test_undo_of_a_keep_taken_away_never_keeps_it_for_less_long() -> None:
+    out = _run("undoIsNoShorter")
+    assert out["sent"][1][1] == "duration=30+days&read_action=none", "it had 20 days left"
+
+
+def test_undo_of_a_quality_is_for_the_title_it_was_set_on() -> None:
+    out = _run("quality")
+    assert out["set"] == "Quality4K"
+    url = "POST /api/watch/manage/show-1234/profile"
+    assert out["sent"] == [[url, {"profile_id": 3}], [url, {"profile_id": None}]]
+    assert (out["back"], out["toasts"]) == ("QualityHD 1080p", ["The download engine is starting."])
+
+
+def test_allow_all_allows_the_copies_shown_and_no_other() -> None:
+    out = _run("allow")
+    assert out["names"] == [
+        "Season 3, episode 8",
+        "Harbour.Lights.1080p-EXAMPLE",
+        "All of Season 3",
+    ]
+    assert out["left"] == 2
+    assert out["sent"] == [{"ids": [17]}, {"ids": [18, 19]}]
+
+
+def test_look_is_asked_for_once_and_says_when_nothing_is_missing() -> None:
+    out = _run("look")
+    assert (out["looking"], out["sent"]) == ("Looking…", 1)
+    assert "Nothing is missing" in out["said"]
+    assert out["refreshed"] == 1
+
+
+def test_a_film_that_has_not_arrived_can_be_looked_after_but_not_deleted() -> None:
+    assert _run("look")["rows"] == ["quality", "look", "fetch", "refused"]
+
+
+def test_a_film_is_no_longer_looked_for_only_after_its_undo() -> None:
+    out = _run("stopLooking")
+    assert out["late"] == [{"method": "POST", "url": "/api/downloads/movie-501/stop"}]
+    assert (out["off"], out["undone"], out["sent"]) == ("false", "true", [])
+
+
+def test_files_go_by_season_and_episode_and_the_file_s_own_name_is_last() -> None:
+    out = _run("files")
+    assert out["list"].startswith("Episode 7")
+    assert out["facts"] == [
+        "HD 1080p, from the web",
+        "2.6 GB",
+        "2\u00a0Nov",
+        "Example Index",
+        "Media 2, in Shows",
+    ]
+    assert out["raw"] == "Harbour.Lights.S03E07.1080p-EXAMPLE.mkv"
+    assert (out["none"], out["sub"]) == ([None, ""], "HD 1080p · 2.6 GB")
+
+
+def test_the_sheet_goes_a_step_back_and_escape_gives_the_focus_back_to_its_opener() -> None:
+    out = _run("sheet")
+    assert out["opened"] == ["title-sheet-name", 0]
+    assert out["deeper"] == ["title-sheet-name", "Back to Files"]
+    assert out["back"] == "files-2"
+    assert (out["open"], out["focus"]) == (False, "files")
+    assert out["there"], "the row as drawn since, not the one that is gone"
+    assert out["same"] is False
+
+
+@pytest.mark.parametrize(
+    ("what", "is_"), [("kept", ["refused", "Refused copies2"]), ("gone", "keep")]
+)
+def test_a_list_drawn_again_leaves_the_focus_on_its_row(what: str, is_: object) -> None:
+    assert _run("redraw")[what] == is_
