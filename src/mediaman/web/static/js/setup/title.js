@@ -74,15 +74,35 @@
       html: '<div data-bar></div>',
       wire: function (form) {
         var slot = form.querySelector('[data-bar]'), lead = form.querySelector('.fs-lead');
+        var live = body.live(), asked = false, refused = false;
+        function scan() { return MM.api.post('/api/setup/import/plex/scan'); }
+        slot.addEventListener('click', function (e) {
+          if (!e.target.closest('[data-scan]')) return;
+          MM.reauth.run(scan).then(function () {
+            refused = false;
+            return body.ctx.reload();
+          }).catch(function () {});
+        });
         body.watch(function (ctx) {
           if (start(ctx) !== 'wait') { body.go(start(ctx)); return; }
           ui.text(lead, why(ctx.state));
           var job = ctx.job && ctx.job.job;
-          slot.innerHTML = job && (job.state === 'running' || job.state === 'applying')
+          var going = job && (job.state === 'running' || job.state === 'applying');
+          /* The read that follows saving the libraries is lost with a restart, and nothing else
+             would read them: it is asked for again. */
+          if (!asked && ctx.job && !going && !ctx.job.elsewhere && !ctx.state.library.read && ctx.state.plex.state === 'ok') {
+            asked = true;
+            scan().then(function () { return ctx.reload(); }, function (err) {
+              if (!live() || !err || err.error !== 'reauth_required') return;
+              refused = true;
+              ctx.emit();
+            }).catch(function () {});
+          }
+          slot.innerHTML = going
             ? '<div class="fs-prog"><div class="fs-prog__t"><b>Reading your library</b><span>' +
               (job.total ? ui.num(job.done) + ' of ' + ui.num(job.total) : '') + '</span></div>' +
               '<progress class="fs-bar" aria-label="Reading your library"' + (job.total ? ' max="' + job.total + '" value="' + job.done + '"' : '') + '></progress></div>'
-            : '';
+            : refused ? '<button type="button" class="btn btn--secondary btn--lg" data-scan>Read my library</button>' : '';
         });
       },
     };

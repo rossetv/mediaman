@@ -748,6 +748,12 @@ def test_starts_past_thirty_an_hour_are_refused_on_every_start_route(
     assert _setting(conn, "setup_source") is None
 
 
+def _holds_a_file(conn: sqlite3.Connection) -> None:
+    movie = store.add_movie(conn, tmdb_id=9001, title="Harbour Lights", now="2026")
+    store.add_movie_file(conn, movie, "Harbour Lights (2019)/film.mkv", "2026")
+    conn.commit()
+
+
 def _finish_setup(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT INTO settings (key, value, encrypted, updated_at)"
@@ -1254,6 +1260,7 @@ def test_a_reading_still_owed_may_start_after_setup_finished_and_uses_the_saved_
 
     assert early.error["code"] == "bad_choice"  # no library has a folder yet
     assert late.summary == summary and _setting(conn, "setup_source") == "plex"
+    _holds_a_file(conn)
     assert client.post("/api/setup/import/plex", json={}).json()["error"] == "setup_done"
 
 
@@ -1530,6 +1537,7 @@ def test_after_setup_plex_may_be_read_again_while_files_it_did_not_find_are_left
     insert_settings(conn, plex_url="http://plex.example", plex_token="t", setup_source="plex")
     _finish_setup(conn)
     monkeypatch.setattr(setup_import, "_run_plex", _ends_at_once)
+    _holds_a_file(conn)
     client = client_for()
     assert client.post("/api/setup/import/plex", json={}).json()["error"] == "setup_done"
     conn.execute(
@@ -1549,3 +1557,134 @@ def test_after_setup_a_move_may_be_run_again_while_it_may_bring_more(client_for,
     service.note_move_start(conn, "amy", ["radarr"])
 
     assert client.post("/api/setup/import/arr/dry-run", json=body).status_code == 202
+
+
+def _read_once(conn, tmp_path, monkeypatch, *, source="plex"):
+    """A finished install whose reading held library 1 alone, over two libraries of films."""
+    plex = _two_film_libraries(conn, tmp_path)
+    insert_settings(
+        conn,
+        plex_url="http://plex.example",
+        plex_token="t",
+        plex_libraries='["1", "2"]',
+        setup_read_libraries='["1"]',
+        setup_source=source,
+    )
+    _finish_setup(conn)
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
+    return plex
+
+
+def test_a_library_switched_on_after_setup_can_be_read_and_only_new_episodes_follow(
+    client_for, conn, tmp_path, monkeypatch
+):
+    _read_once(conn, tmp_path, monkeypatch)
+    for library in ("1", "2"):
+        settings = config_store.get_library_settings(conn, library)
+        config_store.set_library_settings(
+            conn, library, kind="movie", root_folder_id=settings["root_folder_id"],
+            monitor_new="all",
+        )  # fmt: skip
+    client = client_for()
+
+    resp = client.post("/api/setup/import/plex", json={})
+
+    assert resp.status_code == 202, resp.text
+    _until(_job(resp.json()["id"]), "done")
+    follows = {
+        library: config_store.get_library_settings(conn, library)["monitor_new"]
+        for library in ("1", "2")
+    }
+    # The library read before keeps what it has; the new one fetches nothing old.
+    assert follows == {"1": "all", "2": "none"}
+    monitored = dict(conn.execute("SELECT title, monitored FROM engine_movies"))
+    assert monitored["Film 2"] == 0
+
+
+def test_a_reading_that_found_nothing_can_be_run_again_until_something_is_there(
+    client_for, conn, tmp_path, monkeypatch
+):
+    _read_once(conn, tmp_path, monkeypatch)
+    conn.execute("UPDATE settings SET value = '[\"1\", \"2\"]' WHERE key = 'setup_read_libraries'")
+    conn.commit()
+    client = client_for()
+
+    again = client.post("/api/setup/import/plex", json={})
+    assert again.status_code == 202, again.text
+    _until(_job(again.json()["id"]), "done")
+
+    assert conn.execute("SELECT COUNT(*) FROM engine_movie_files").fetchone()[0] == 2
+    refused = client.post("/api/setup/import/plex", json={})
+    assert (refused.status_code, refused.json()["error"]) == (409, "setup_done")
+
+
+@pytest.mark.parametrize(
+    ("finished", "source", "mode", "starts"),
+    [
+        (True, "plex_pending", "on", True),
+        (False, "plex_pending", "on", False),
+        (True, "plex", "on", False),
+        (True, "plex_pending", "off", False),
+    ],
+)
+def test_a_reading_still_owed_starts_by_itself(
+    app, conn, tmp_path, monkeypatch, finished, source, mode, starts
+):
+    plex = _two_film_libraries(conn, tmp_path)
+    insert_settings(
+        conn,
+        plex_url="http://plex.example",
+        plex_token="t",
+        plex_libraries='["1", "2"]',
+        setup_source=source,
+    )
+    if finished:
+        _finish_setup(conn)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: None)
+    started = []
+    monkeypatch.setattr(setup_import, "_run_plex", _ends_at_once)
+    monkeypatch.setattr(
+        setup_import,
+        "_start",
+        lambda work, job, *args: (started.append(job.kind), work(job, *args)),
+    )
+
+    setup_import.read_if_owed(app, "amy", "")
+
+    assert started == (["plex"] if starts else [])
+
+
+def test_saving_the_tmdb_token_starts_a_reading_that_was_waiting_for_it(
+    app_factory, authed_client, conn, monkeypatch
+):
+    from mediaman.web.routes.settings import router as settings_router
+
+    admin = authed_client(app_factory(settings_router, conn=conn), conn, with_reauth=True)
+    asked = []
+    monkeypatch.setattr(setup_import, "read_if_owed", lambda app, actor, ip: asked.append(actor))
+
+    assert admin.put("/api/settings", json={"base_url": "http://mediaman.example"}).is_success
+    assert asked == []
+    assert admin.put("/api/settings", json={"tmdb_read_token": "a-made-up-token"}).is_success
+    assert len(asked) == 1
+
+
+def test_a_start_reads_what_is_still_owed(app, monkeypatch):
+    from mediaman import app as app_module
+
+    asked = []
+    monkeypatch.setattr(setup_import, "read_if_owed", lambda app, actor, ip: asked.append(actor))
+    monkeypatch.setattr(app_module.threading, "Thread", lambda **_: _NoThread())
+    app.state.config = type("Config", (), {"secret_key": "a" * 64})()
+
+    app_module._run_startup_reconciliation(app)
+
+    assert len(asked) == 1
+
+
+class _NoThread:
+    def start(self) -> None:
+        pass

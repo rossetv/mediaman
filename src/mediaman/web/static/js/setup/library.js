@@ -548,6 +548,12 @@
       'Check that the disk they’re on is there, and that Plex and mediaman see the same folders. Then read your library again.', 'warn');
   }
 
+  /* A library switched on since the last reading, and what reading it does. */
+  function notRead(library) {
+    return library.unread ? ui.msg('A library you switched on hasn’t been read',
+      'Reading it changes nothing in your files, and only new episodes are fetched from then on.', 'warn') : '';
+  }
+
   function appNames(library) {
     return library.apps.filter(function (a) { return APPS[a]; }).map(function (a) { return APPS[a].name; });
   }
@@ -565,13 +571,13 @@
     var sum = job && job.kind === 'arr' && job.state === 'done' && job.summary;
     var names = appNames(library);
     var view = {
-      acts: (unfound(library) ? main('Read it again') : '') + theOtherApp(library),
+      acts: (unfound(library) ? main('Read it again') : library.unread ? main('Read it from Plex') : '') + theOtherApp(library),
       wire: function (el) { wireBring(body, el); },
       submit: function (el, btn) { read(body, el, btn); },
     };
     if (!sum) {
       view.lead = library.came ? plural(library.came, 'title', 'titles') + ' came over' + (names.length ? ' from ' + names.join(' and ') : '') + '.' : 'Your library is brought over.';
-      view.html = LINE;
+      view.html = notRead(library) + LINE;
       return view;
     }
     var behind = sum.skipped_total;
@@ -583,7 +589,7 @@
       : sum.partial_total ? 'Brought over' : 'It’s all here';
     view.lead = wanted + 'You can stop ' + (names.join(' and ') || 'Sonarr and Radarr') + ' now.';
     view.html = counts([[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows']]) +
-      titles(behind, 'title, and why', 'titles, and why', sum.skipped) + partly(sum) + notes(sum) + LINE;
+      titles(behind, 'title, and why', 'titles, and why', sum.skipped) + partly(sum) + notes(sum) + notRead(library) + LINE;
     return view;
   }
 
@@ -607,8 +613,8 @@
         : (knows ? 'mediaman knows your ' + knows + '.' : 'mediaman has read your Plex library.') + ' ' + kept + ' New episodes come by themselves.',
       html: titles(sum.skipped_total, 'title couldn’t be matched', 'titles couldn’t be matched', sum.skipped) +
         partly(sum) + specials(sum.specials) + stillToRead(sum) + (owed ? notFound(library) + readWarning(body.ctx) : '') +
-        (nothing ? ui.msg('What to check', 'That your Plex libraries hold films or shows, that the disk they’re on is there, and that Plex and mediaman see the same folders.', 'warn') : '') + LINE,
-      acts: (owed || unfound(library) || nothing ? main('Read it again') : '') +
+        (nothing ? ui.msg('What to check', 'That your Plex libraries hold films or shows, that the disk they’re on is there, and that Plex and mediaman see the same folders.', 'warn') : '') + notRead(library) + LINE,
+      acts: (owed || unfound(library) || nothing ? main('Read it again') : library.unread ? main('Read it from Plex') : '') +
         (library.open ? other(more(library) ? 'Bring in the rest' : 'Bring over from Sonarr or Radarr', 'data-bring', 'secondary') : ''),
       wire: function (el) { wireBring(body, el); },
       submit: function (el, btn) { read(body, el, btn); },

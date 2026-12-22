@@ -98,6 +98,7 @@
       return faulty('Your library', files + (lib.unfound === 1 ? ' wasn’t found' : ' weren’t found'), false,
         'mediaman can’t find ' + files + ' Plex lists. Open Your library to put it right.');
     }
+    if (lib.unread && (lib.state === 'plex' || lib.state === 'arr')) return part('Your library', 'A library is still to be read', '', true);
     if (lib.state === 'plex') {
       if (lib.held !== false) return part('Your library', 'Read from Plex', 'ok', true);
       var none = 'No films or shows found';

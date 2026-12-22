@@ -572,6 +572,26 @@ def start_reading(app: FastAPI, admin: str, session: str | None, ip: str) -> str
     return job.id
 
 
+def read_if_owed(app: FastAPI, actor: str, ip: str) -> None:
+    """Start the reading of Plex that setup, now finished, still owes: at a start, as a restart
+    cuts one short, and once TMDB is connected. Only the database is read here; the reading is
+    a job of its own. A move that waits to be applied is left to wait."""
+    if engine_mode() == "off":
+        return
+    from mediaman.domain.setup import state
+
+    conn = get_db()
+    if not read_progress(conn)["finished"] or get_string_setting(conn, SOURCE_KEY) != PENDING:
+        return
+    if not state.reading_due(conn, PENDING):
+        return
+    with _jobs_lock:
+        waiting = any(j.kind == "arr" and j.state in ("running", "ready") for j in _jobs.values())
+        if waiting or _busy_now():
+            return
+    start_reading(app, actor, None, ip)
+
+
 def forget_readings() -> None:
     """Drop the ended readings of Plex, whose counts are of a server no longer connected."""
     with _jobs_lock:
@@ -666,11 +686,18 @@ def _refused_start(
 
 
 def _reading_left(conn: sqlite3.Connection) -> bool:
-    """Whether a reading of Plex is owed, or left out files that another may find."""
+    """Whether Plex may still be read after setup: a reading is owed, files were left out that
+    another may find, a library turned on since has not been read, or a reading brought
+    nothing in."""
     from mediaman.domain.engine import adopt_plex
+    from mediaman.domain.setup import adopt_run
 
-    owed = get_string_setting(conn, SOURCE_KEY) == PENDING
-    return owed or adopt_plex.files_not_found(conn) > 0
+    source = get_string_setting(conn, SOURCE_KEY)
+    if source == PENDING or adopt_plex.files_not_found(conn) > 0:
+        return True
+    if adopt_run.unread_libraries(conn):
+        return True
+    return source == "plex" and not adopt_plex.holds_files(conn)
 
 
 def _over_limit(admin: str) -> Response | None:

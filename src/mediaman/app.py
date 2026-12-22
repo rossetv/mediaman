@@ -335,8 +335,7 @@ def _reconcile_delete_intents_in_background(started_before: str, secret_key: str
 def _run_startup_reconciliation(app: FastAPI) -> None:
     """Reconcile state stranded by a crash on a previous run.
 
-    Three idempotent, best-effort sweeps, run after the scheduler has
-    started:
+    Idempotent, best-effort steps, run after the scheduler has started:
 
     1. In-flight manual delete operations that crashed between removing
        the files and the local DB cleanup (started on a background
@@ -344,6 +343,7 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     2. ``download_notifications`` rows stranded at ``notified=2`` by a
        crashed worker.
     3. ``user_ai_runs`` rows a previous process left open.
+    4. A reading of Plex that setup still owes.
 
     No failure aborts startup — the web UI must still come up so an
     operator can investigate.
@@ -383,6 +383,15 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     # rationale: best-effort reconciliation, as above.
     except Exception:
         logger.exception("AI search run reconciliation failed at startup; continuing")
+
+    # A reading of Plex that setup owes, cut short by the restart, goes on as a job of its own.
+    try:
+        from mediaman.web.routes import setup_import
+
+        setup_import.read_if_owed(app, "mediaman", "")
+    # rationale: startup must not fail for it; the Overview still offers the reading.
+    except Exception:
+        logger.exception("the owed reading of Plex did not start")
 
 
 def _start_watch_streams(secret_key: str) -> Callable[[], None]:

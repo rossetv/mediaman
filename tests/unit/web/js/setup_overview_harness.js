@@ -76,7 +76,11 @@ async function cards() {
   const bare = await open({ plex: { state: 'none' }, tmdb: false, progress: { missing: ['indexer', 'client'] } }, { nzbget: null, indexers: [], problems: [] });
   const off = await open({ mode: 'off', email: 'mediaman@home.example', address: 'http://192.168.1.20:8282' }, null);
   const of = (t) => ({ shown: t.shown(), left: t.card('left'), on: t.card('on'), more: t.card('more') });
-  return { full: of(full), bare: of(bare), off: { ...of(off), says: off.q('[data-card="left"]').textContent } };
+  // A finished install that never read its library, and can no longer; and one with a library still to read.
+  const closed = await open({ library: { state: 'ask', open: false, apps: [], came: 0 } });
+  const unread = await open({ library: { state: 'plex', open: true, apps: [], came: 0, held: true, unread: 1 } });
+  return { full: of(full), bare: of(bare), off: { ...of(off), says: off.q('[data-card="left"]').textContent },
+    closed: of(closed), unread: { ...of(unread), line: unread.q('[aria-controls="fs-row-library"] .fs-item__s').textContent } };
 }
 
 async function putOff() {

@@ -124,6 +124,23 @@ def unread_libraries(conn: sqlite3.Connection) -> set[str]:
     return (foldered & set(chosen_libraries(conn))) - {str(v) for v in read}
 
 
+def _follow_new_only(conn: sqlite3.Connection) -> None:
+    """A library turned on since the last reading is followed as one set up now: reading it in
+    sets off no fetching of old episodes or better copies."""
+    unread = unread_libraries(conn)
+    for lib in config_store.list_library_settings(conn):
+        if lib["plex_library_id"] in unread and lib["monitor_new"] == "all":
+            config_store.set_library_settings(
+                conn,
+                lib["plex_library_id"],
+                kind=lib["kind"],
+                profile_id=lib["profile_id"],
+                root_folder_id=lib["root_folder_id"],
+                series_type_default=lib["series_type_default"],
+                monitor_new=_FOLLOWED[lib["kind"]],
+            )
+
+
 def _posix(folders: list[str]) -> list[str]:
     """The folders written as POSIX paths; a Windows one cannot be mapped onto this machine."""
     return [f.rstrip("/") or "/" for f in folders if f.startswith("/")]
@@ -650,6 +667,7 @@ def run(
     sections = plex.get_libraries()
     _remember_locations(conn, sections)
     ensure_scanned(conn, plex, progress)
+    _follow_new_only(conn)
     libraries = config_store.list_library_settings(conn)
     total = len(libraries)
     rootless = sum(1 for lib in libraries if lib["root_folder_id"] is None)

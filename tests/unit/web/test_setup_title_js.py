@@ -106,3 +106,7 @@ def test_a_search_that_is_not_answered_takes_the_last_searchs_words_away():
     out = _out()["searchUnanswered"]
     assert "zzz" in out["first"]["found"]
     assert out["then"] == {"found": "", "said": "mediaman didn’t answer. Try again."}
+
+
+def test_a_library_never_read_is_read_again_so_that_the_first_title_can_be_chosen():
+    assert _out()["scanLost"] == {"started": 1, "button": "Read my library"}

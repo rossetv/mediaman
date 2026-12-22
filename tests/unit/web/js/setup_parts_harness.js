@@ -514,6 +514,19 @@ const scenarios = {
     return { later: later.words(), now: now.words() };
   },
 
+  async switchedOn() {
+    const out = {};
+    for (const state of ['library_from_plex', 'library_moved']) {
+      const library = { ...fixtures.state[state].library, held: true, unread: 1, unfound: 0, more: [] };
+      const t = await open('library', { state, over: { library, finished: true }, answers: { 'POST /api/setup/import/plex': { id: 'j1' } } });
+      const button = t.q('[type="submit"]');
+      out[state] = { words: t.words(), button: button && button.textContent };
+      await t.submit();
+      out[state].sent = t.sent('POST', '/api/setup/import/plex').length;
+    }
+    return out;
+  },
+
   async readNothing() {
     const over = { library: { state: 'plex', open: true, apps: [], came: 0, unfound: 0, held: false, read: true, more: [] } };
     const t = await open('library', { state: 'library_from_plex', over });

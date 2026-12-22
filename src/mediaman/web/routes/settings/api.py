@@ -218,6 +218,17 @@ def _settings_reauth_required(admin: str) -> JSONResponse:
     )
 
 
+def _read_owed_plex(request: Request, admin: str) -> None:
+    """A reading of Plex that waited for TMDB starts now that its token is saved."""
+    from mediaman.web.routes import setup_import
+
+    try:
+        setup_import.read_if_owed(request.app, admin, get_client_ip(request))
+    # rationale: the save is committed, and the reading starts at the next start if not now.
+    except Exception:
+        logger.warning("settings.plex_reading_not_started", exc_info=True)
+
+
 def _persist_settings(
     request: Request,
     conn: sqlite3.Connection,
@@ -254,6 +265,8 @@ def _persist_settings(
             "internal_error", status=500, message="Couldn’t save the settings. Try again."
         )
     _invalidate_test_cache_for_keys(set(written))
+    if body_dict.get("tmdb_read_token"):
+        _read_owed_plex(request, admin)
     if SCHEDULE_SETTING_KEYS.intersection(written):
         try:
             reschedule_scan_jobs(conn, request.app.state.db_path, secret_key)

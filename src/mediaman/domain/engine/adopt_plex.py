@@ -273,6 +273,15 @@ def files_not_found(conn: sqlite3.Connection) -> int:
     return sum(_kept(conn, _MISSING_KEY).values())
 
 
+def holds_files(conn: sqlite3.Connection) -> bool:
+    """Whether the engine has a file of any film or show."""
+    (held,) = conn.execute(
+        "SELECT EXISTS(SELECT 1 FROM engine_movie_files)"
+        " OR EXISTS(SELECT 1 FROM engine_episode_files)"
+    ).fetchone()
+    return bool(held)
+
+
 def _say_missing(lib: _Library) -> int:
     """List the titles none of whose files is there. Where so many of the library's files are
     missing that a disk may be out, or its folder is a wrong one, the library is owed instead,

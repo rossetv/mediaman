@@ -308,3 +308,10 @@ def test_a_folder_typed_for_a_library_is_still_there_after_another_row():
         "plex": ["/media/movies", "/media/telly"],
         "arr": "/media/telly",
     }
+
+
+def test_a_library_switched_on_since_the_last_reading_is_offered_to_be_read():
+    for seen in _out()["switchedOn"].values():
+        assert "hasn’t been read" in seen["words"]
+        assert "only new episodes" in seen["words"]
+        assert (seen["button"], seen["sent"]) == ("Read it from Plex", 1)

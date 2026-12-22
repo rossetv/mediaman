@@ -53,7 +53,9 @@
     if (name === 'library') {
       var lib = s.library;
       if (parts.library.state === 'bad') return 'left';
-      return lib.state === 'reading' || lib.state === 'partly' || (lib.state === 'ask' && lib.open) ? 'more' : 'on';
+      /* Never answered and past answering: there is nothing to press. */
+      if (lib.state === 'ask' && !lib.open) return null;
+      return lib.state === 'reading' || lib.state === 'partly' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
     }
     if (!parts[name]) return null;
     return parts.missing.indexOf(name) > -1 ? 'left' : 'on';

@@ -256,3 +256,12 @@ def test_the_library_says_whether_mediaman_holds_a_file_of_anything(conn):
     store.add_movie_file(conn, movie, "Harbour Lights (2019)/film.mkv", NOW)
 
     assert _read(conn, "plex")["library"]["held"] is True
+
+
+def test_the_library_counts_the_libraries_no_reading_has_held(conn):
+    _one_folder(conn)
+    assert _read(conn, "plex")["library"]["unread"] == 0
+
+    insert_settings(conn, setup_read_libraries="[]")
+
+    assert _read(conn, "plex")["library"]["unread"] == 1

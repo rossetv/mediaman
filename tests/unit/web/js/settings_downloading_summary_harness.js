@@ -37,18 +37,19 @@ const VERDICTS = {
   all_off: read('stop', [dark], { indexers: [indexer(1, 'off', { enabled: false })] }),
 };
 
-function page(answer, card) {
+function page(answer, answered) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', {},
     ['a', { class: 'stx-link', 'data-sec': 'downloading' }, ['span', { class: 'stx-link__sub' }, 'Indexers and NZBGet'],
       ['svg', { class: 'stx-link__chev' }]],
     ['a', { 'data-ov-downloading': '', hidden: '' }, ['span', { class: 'ov-alert__i' }], ['span', { 'data-title': '' }],
       ['span', { 'data-sub': '' }]],
-    ['div', { 'data-ov-setup': '' }, ['section', { 'data-card': 'left' }]],
+    ['div', { 'data-ov-setup': '' }, ['span', { class: 'conn-dot' }]],
     ['li', { 'data-ov-service': 'nzbget' }]]));
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
-  const shown = doc.querySelector('[data-card="left"]');
-  shown.hidden = !card;
+  /* The answer over Overview's rows: its dot says whether something is already told there. */
+  if (answered !== undefined) doc.querySelector('.conn-dot').className = 'conn-dot ' + answered;
+  else doc.querySelector('[data-ov-setup]').remove();
   const gets = [];
   const stood = {};
   const ctx = {
@@ -112,12 +113,11 @@ const scenarios = {
     return out;
   },
 
-  // Overview's line beside the setup card, which has a row for a client or an indexer missing.
-  async besideTheSetupCard() {
+  // Overview's line under the answer over its rows.
+  async besideTheAnswer() {
     const out = {};
-    for (const [name, data, card] of [['onIt', VERDICTS.setting_up, true], ['cardGone', VERDICTS.setting_up, false],
-      ['notOnIt', VERDICTS.stopped, true]]) {
-      const p = page(() => data, card);
+    for (const [name, answered] of [['saysAFault', 'off'], ['warns', 'warn'], ['ready', 'ok'], ['looking', '']]) {
+      const p = page(() => VERDICTS.stopped, answered);
       await p.open('settings/overview');
       out[name] = !!p.line();
     }

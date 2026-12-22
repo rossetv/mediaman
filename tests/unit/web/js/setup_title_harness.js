@@ -159,6 +159,17 @@ async function nothingArrives() {
   return seen;
 }
 
+// The read that follows saving the libraries was lost, as a restart loses it.
+async function scanLost() {
+  const t = await open({ library: { read: false }, plex: { state: 'ok' } }, { 'POST /api/setup/import/plex/scan': { id: 'j1' } });
+  await t.reload();
+  const started = t.calls.filter((c) => c[1] === '/api/setup/import/plex/scan').length;
+  // A read that needs the password again is asked for by a button instead.
+  const refused = await open({ library: { read: false }, plex: { state: 'ok' } }, { 'POST /api/setup/import/plex/scan': { fail: { error: 'reauth_required', status: 403 } } });
+  await refused.reload();
+  return { started, button: refused.q('[data-scan]') && refused.q('[data-scan]').textContent };
+}
+
 async function notYet() {
   const trial = await open({ mode: 'shadow' });
   const unread = await open({ library: { read: false } });
@@ -173,7 +184,7 @@ async function notYet() {
 
 (async () => {
   const out = {};
-  for (const run of [suggestions, searched, searchUnanswered, pickedEarly, watched, failed, nothingArrives, notYet]) {
+  for (const run of [suggestions, searched, searchUnanswered, scanLost, pickedEarly, watched, failed, nothingArrives, notYet]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

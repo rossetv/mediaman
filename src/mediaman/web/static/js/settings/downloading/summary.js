@@ -18,8 +18,6 @@
   // words of its own.
   var SOFT = ['indexer_used_up', 'indexer_limited', 'folder_slow'];
   var EXPIRY = ['indexer_expiring', 'indexer_expired'];
-  // What Overview has a row for, among those left to connect, is not said a second time above them.
-  var ON_THE_CARD = ['no_nzbget', 'nzbget_off', 'no_indexer', 'indexers_off', 'no_tmdb'];
   var TONES = { ok: 'ok', care: 'warn', bad: 'err', off: 'off' };
 
   var read = false; // whether this has asked for a read yet
@@ -61,8 +59,10 @@
     var row = document.querySelector('[data-ov-downloading]');
     if (!row) return;
     var p = all[0];
-    var card = document.querySelector('[data-ov-setup] [data-card="left"]');
-    row.hidden = !p || (!!card && !card.hidden && ON_THE_CARD.indexOf(p.code) !== -1);
+    // Where the answer over Overview's rows already says something is wrong, or is still to
+    // come, a second line would say it twice.
+    var dot = document.querySelector('[data-ov-setup] .conn-dot');
+    row.hidden = !p || (!!dot && !dot.classList.contains('ok'));
     if (!p) return;
     var words = W.problem(p, data);
     var how = p.level === 'setup' ? 'Downloading isn’t ready yet'

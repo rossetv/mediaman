@@ -64,3 +64,10 @@ def test_the_address_of_a_row_opens_it_and_email_leads_to_its_card():
     assert seen["first"] == ["email"]
     assert seen["link"] == "#intg-email"
     assert seen["then"] == ["nzbget"]
+
+
+def test_a_library_that_can_no_longer_be_read_has_no_row_and_one_still_to_read_waits():
+    seen = _out()["cards"]
+    assert all("library" not in seen["closed"][card] for card in ("left", "on", "more"))
+    assert "library" in seen["unread"]["more"]
+    assert seen["unread"]["line"] == "A library is still to be read"
