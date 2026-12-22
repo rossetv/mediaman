@@ -1,0 +1,58 @@
+// Runs the real downloads/say.js over downloads_fixtures.json and prints what it says as JSON.
+// Usage: node downloads_say_harness.js <scenario>
+'use strict';
+process.env.TZ = 'UTC';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const answers = JSON.parse(fs.readFileSync(path.join(__dirname, 'downloads_fixtures.json'), 'utf8'));
+const NOW = Date.UTC(2026, 2, 5, 18);
+
+class Clocked extends Date {
+  constructor(...a) { if (a.length) super(...a); else super(NOW); }
+  static now() { return NOW; }
+}
+const ctx = vm.createContext({ window: {}, document: {}, Date: Clocked });
+ctx.window.window = ctx.window;
+vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+ctx.MM = ctx.window.MM;
+vm.runInContext(fs.readFileSync(path.join(JS, 'downloads/say.js'), 'utf8'), ctx);
+const D = ctx.window.MM.downloads;
+
+const find = (who, key) => answers[who].items.find((i) => i.key === key);
+const all = (who, outage, setup) => Object.fromEntries(answers[who].items.map((i) => [i.key, {
+  say: D.say(i, outage, setup), facts: D.facts(i, outage), why: D.why(i), episodes: D.episodes(i), pill: D.pill(i, outage),
+}]));
+
+const scenarios = {
+  admin: () => all('admin'),
+  viewer: () => all('viewer'),
+  client: () => all('admin', 'client'),
+  unreached: () => all('admin', 'unreached'),
+  setup: () => all('admin', null, 'Add an indexer in Settings and it starts looking.'),
+  made: () => {
+    const show = find('admin', 'tv-601');
+    const searching = find('admin', 'movie-503');
+    return {
+      // A film or episode in place that Plex does not list yet is never "Ready".
+      arriving: D.say({ ...find('admin', 'movie-510'), arriving: true, play: null }),
+      arrivingPill: D.pill({ ...find('admin', 'movie-510'), arriving: true, play: null }),
+      several: D.episodes({ ...show, episodes: show.episodes.map((e) => (e.n === 5 ? { ...e, state: 'moving' } : e)) }),
+      together: D.episodes({ ...show, episodes: show.episodes.map((e) => ({ ...e, state: 'moving', play: null })) }),
+      one: D.episodes({ ...show, episodes: show.episodes.slice(0, 1) }),
+      long: D.say({ ...find('admin', 'movie-512'), minutes: 1285 }).when,
+      short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,
+      noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
+      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found'].map((told) => [told, D.facts({ ...searching, told })])),
+      viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
+      plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
+      nothing: D.pill(null),
+      outage: Object.fromEntries(['off', 'starting', 'engine', 'client', 'paused', 'unreached'].map((c) => [c, D.outage(c, true, NOW - 2 * 60000)])),
+      viewerOutage: D.outage('unavailable', false, NOW),
+    };
+  },
+};
+
+process.stdout.write(JSON.stringify(scenarios[process.argv[2]]()));
