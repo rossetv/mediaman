@@ -22,6 +22,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import select
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
+    NOT_A_VIDEO,
     ROOT_MARKER,
     Importer,
     Result,
@@ -546,6 +547,18 @@ def test_a_file_that_cannot_be_judged_holds_the_grab_whatever_lies_beside_it(
     assert result.result is Result.HELD and not result.folder_removable
     assert state.get_grab(conn, gid)["our_fault"] == 1
     assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_bad_main_file_beside_a_small_extra_leaves_nothing_worth_keeping(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / "main.mp4", b"0" * 900)
+    _video(job / "bonus.mkv", b"x" * 50)
+    gid = _grab(conn, [eps[0]])
+    read = _reads({"main.mp4": "bad", "bonus.mkv": 3000.0})
+    result = _importer(conn, read=read, runtime_min=45).import_job(_job(), str(job))
+    assert result.result is Result.FAILED and result.folder_removable
+    assert state.get_grab(conn, gid)["last_error"] == NOT_A_VIDEO
 
 
 @pytest.mark.parametrize("episodes", [1, 2])

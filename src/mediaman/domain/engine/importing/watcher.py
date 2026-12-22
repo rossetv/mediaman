@@ -45,7 +45,7 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,7 +66,9 @@ from mediaman.domain.engine.importing.run import (
     UNREAD_RUNTIME,
     ImportResult,
     Result,
+    unfinished_titles,
 )
+from mediaman.domain.engine.importing.select import Left, Reason
 from mediaman.domain.engine.library import store
 from mediaman.shared.time import parse_iso_utc
 
@@ -691,6 +693,8 @@ class Watcher:
                 self._remove(job, "a failed download" if failed else "an imported download")
             elif result.result is Result.STOPPED:
                 self._remove(job, "a stopped import")
+            elif result.result in (Result.FAILED, Result.IMPORTED):
+                self._remove_bad_files(job, result.flagged)
 
     def _after_stand_in(self, tracking: str, result: ImportResult) -> None:
         """Clean up after an import handed over without its job, once the client's job is
@@ -722,11 +726,20 @@ class Watcher:
             return None
         try:
             root = next((c.dest_dir for c in client.categories() if c.name == job.category), None)
+            if not job.client_id and self._sharer(client, job) is not cleanup.Sharer.NOBODY:
+                logger.info("the folder of %s was kept: %s", what, cleanup.SHARED)
+                return cleanup.Outcome.KEPT
         except DownloadClientError as exc:
-            logger.warning("download categories not read: %s", exc)
+            logger.warning("download client not read: %s", exc)
             return None
         if job.client_id:
-            done = cleanup.remove_job(client, job, category_root=root, mapper=self._mapper)
+            done = cleanup.remove_job(
+                client,
+                job,
+                category_root=root,
+                mapper=self._mapper,
+                sharer=lambda: self._sharer(client, job),
+            )
         elif job.output_path is None:
             done = cleanup.Cleaned(cleanup.Outcome.ALREADY_GONE)
         elif root is None:
@@ -738,6 +751,33 @@ class Watcher:
         if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
             logger.warning("the job of %s was kept: %s", what, done.detail)
         return done.outcome
+
+    def _sharer(self, client: DownloadClient, job: DownloadJob) -> cleanup.Sharer:
+        """Who else has files in the job's folder. Raises DownloadClientError."""
+        titles = unfinished_titles(self._connect(), but=job.tracking_id)
+        # The queue first: a job that finishes between the two reads is then in the history.
+        return cleanup.sharer_of(job, client.queue() + client.history(), titles)
+
+    def _remove_bad_files(self, job: DownloadJob, flagged: Sequence[Left]) -> None:
+        """Remove the files of a finished import that are no video from a folder that stays
+        for what else is in it."""
+        bad = [left.file for left in flagged if left.reason is Reason.NOT_A_VIDEO]
+        client = self._client_for()
+        if not bad or client is None or job.output_path is None:
+            return
+        try:
+            root = next((c.dest_dir for c in client.categories() if c.name == job.category), None)
+            if root is None or self._sharer(client, job) is not cleanup.Sharer.NOBODY:
+                return
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+            return
+        for file in bad:
+            done = cleanup.remove_job_file(
+                f"{job.output_path}/{file.relative}", category_root=root, mapper=self._mapper
+            )
+            if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
+                logger.warning("a file that is no video was kept: %s", done.detail)
 
 
 def _failed_jobs(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -> list[DownloadJob]:

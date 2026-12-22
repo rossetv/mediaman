@@ -13,12 +13,13 @@ not be able to reach: the client is asked to delete that one, with its history e
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 import re
 import shutil
 import stat
-from collections.abc import Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -28,6 +29,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadJob,
     DownloadNoMatchError,
+    JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.transfer import TEMP_PREFIX
@@ -39,6 +41,9 @@ INCOMING = ".mediaman-incoming"
 #: sync that follows can run for a long time on a large file without touching it, so a
 #: younger file may still be in use.
 MIN_TEMP_AGE = 6 * 3600.0
+
+#: Why a folder another download has files in is kept.
+SHARED = "another download has the same folder"
 
 # tempfile.mkstemp's name: the prefix, then eight characters from this set.
 _TEMP_NAME = re.compile(re.escape(TEMP_PREFIX) + r"[a-z0-9_]{8}")
@@ -56,6 +61,17 @@ class Outcome(StrEnum):
     REFUSED = "refused"
     #: The removal was tried and went wrong, perhaps part way.
     FAILED = "failed"
+
+
+class Sharer(StrEnum):
+    """Who else has, or will have, files in a job's folder: the client names a finished job's
+    folder after the job alone, so two jobs of one name end up in one folder."""
+
+    NOBODY = "nobody"
+    #: Another finished job: its own cleanup takes the folder along.
+    FINISHED = "finished"
+    #: A job still in the queue, or a grab the client no longer lists.
+    OTHER = "other"
 
 
 @dataclass(frozen=True)
@@ -78,18 +94,60 @@ def remove_history(client: DownloadClient, job: DownloadJob, *, recorded: bool) 
     return Cleaned(Outcome.REMOVED)
 
 
+def sharer_of(job: DownloadJob, jobs: Iterable[DownloadJob], titles: Collection[str]) -> Sharer:
+    """Who shares the folder of the finished *job*, among the client's *jobs* and the release
+    *titles* of the other grabs not finished yet. Letter case is ignored, as some disks do."""
+    if job.output_path is None:
+        return Sharer.NOBODY
+    folder = _folder_key(job.output_path)
+    found = Sharer.NOBODY
+    for other in jobs:
+        if other.client_id == job.client_id or other.status is JobStatus.DELETED:
+            continue
+        if other.in_history:
+            if other.output_path is not None and _folder_key(other.output_path) == folder:
+                return Sharer.FINISHED
+        elif other.category == job.category and other.name.casefold() == folder.name:
+            found = Sharer.OTHER
+    if folder.name in {title.casefold() for title in titles}:
+        found = Sharer.OTHER
+    return found
+
+
+def _folder_key(path: str) -> PurePosixPath:
+    return PurePosixPath(path.casefold())
+
+
 def remove_job(
-    client: DownloadClient, job: DownloadJob, *, category_root: str | None, mapper: PathMapper
+    client: DownloadClient,
+    job: DownloadJob,
+    *,
+    category_root: str | None,
+    mapper: PathMapper,
+    sharer: Callable[[], Sharer],
 ) -> Cleaned:
     """Remove a job nobody wants any more from the client, with its folder: a finished job's
     folder first, by remove_job_folder's guards, and its history entry only once the folder
     is gone, since the entry says where the folder was. A folder the client deletes with the
     entry (see _client_deletes) is left to it. *category_root* is the category's DestDir,
-    None when the client did not give one."""
+    None when the client did not give one.
+
+    *sharer* tells who else has files in the folder, asked only when that matters. One that
+    is shared stays: with another finished job only this job's entry goes, so that the last
+    of them takes the folder; otherwise the entry stays too."""
     try:
         by_client = _client_deletes(client, job)
+        shared = (
+            sharer()
+            if job.in_history and job.output_path is not None and not by_client
+            else Sharer.NOBODY
+        )
     except DownloadClientError as exc:
         return Cleaned(Outcome.FAILED, str(exc))
+    if shared is Sharer.FINISHED and not job.removal_deletes_files:
+        return remove_history(client, job, recorded=True)
+    if shared is not Sharer.NOBODY:
+        return Cleaned(Outcome.KEPT, SHARED)
     if job.in_history and job.output_path is not None and not by_client:
         if category_root is None:
             return Cleaned(Outcome.REFUSED, f"the client gives no folder for {job.category}")
@@ -116,11 +174,15 @@ def _client_deletes(client: DownloadClient, job: DownloadJob) -> bool:
 
 
 def remove_jobs(
-    client: DownloadClient, tracking_ids: Iterable[str], *, mapper: PathMapper
+    client: DownloadClient,
+    tracking_ids: Iterable[str],
+    *,
+    mapper: PathMapper,
+    titles: Collection[str] = (),
 ) -> dict[str, Cleaned]:
     """Remove the client's jobs with these tracking ids, each by remove_job. A job the
     client does not list is not there to remove; a client that does not answer fails
-    them all."""
+    them all. *titles* are the releases of the other grabs not finished yet (sharer_of)."""
     wanted = set(tracking_ids)
     if not wanted:
         return {}
@@ -138,9 +200,20 @@ def remove_jobs(
             done[tracking] = Cleaned(Outcome.ALREADY_GONE)
         else:
             done[tracking] = remove_job(
-                client, job, category_root=roots.get(job.category), mapper=mapper
+                client,
+                job,
+                category_root=roots.get(job.category),
+                mapper=mapper,
+                sharer=functools.partial(sharer_of, job, jobs, titles),
             )
+            if done[tracking].outcome is Outcome.REMOVED:
+                jobs.remove(job)
     return done
+
+
+def remove_job_file(path: str, *, category_root: str, mapper: PathMapper) -> Cleaned:
+    """Remove the one file at *path* from its job's folder, by remove_job_folder's guards."""
+    return _remove(path, category_root=category_root, mapper=mapper, folder=False)
 
 
 def remove_job_folder(path: str, *, category_root: str, mapper: PathMapper) -> Cleaned:
@@ -152,6 +225,10 @@ def remove_job_folder(path: str, *, category_root: str, mapper: PathMapper) -> C
     A symlink at *path* is refused, and so is anything that is not a folder; a symlink on
     the way down counts where it leads, so one that leads out of the root is refused too.
     """
+    return _remove(path, category_root=category_root, mapper=mapper, folder=True)
+
+
+def _remove(path: str, *, category_root: str, mapper: PathMapper, folder: bool) -> Cleaned:
     try:
         local = mapper.map(path)
         root = mapper.map(category_root)
@@ -170,16 +247,17 @@ def remove_job_folder(path: str, *, category_root: str, mapper: PathMapper) -> C
     parent = Path(os.path.realpath(target.parent))
     if parent != real_root and real_root not in parent.parents:
         return Cleaned(Outcome.REFUSED, f"{local} is not inside {root}")
-    return _remove_inside(real_root, parent.relative_to(real_root).parts, target.name)
+    between = parent.relative_to(real_root).parts
+    return _remove_inside(real_root, between, target.name, folder=folder)
 
 
 def _incoming_shape(root: Path) -> bool:
     return root.parent.name == INCOMING and bool(root.name) and not root.name.startswith(".")
 
 
-def _remove_inside(root: Path, between: tuple[str, ...], name: str) -> Cleaned:
+def _remove_inside(root: Path, between: tuple[str, ...], name: str, *, folder: bool) -> Cleaned:
     """Walk down from *root* through *between* without following a symlink, and remove the
-    folder *name* there, relative to that folder's descriptor so nothing can be swapped
+    *folder* or plain file *name* there, relative to that folder's descriptor so nothing can be swapped
     under the walk."""
     try:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -202,13 +280,17 @@ def _remove_inside(root: Path, between: tuple[str, ...], name: str) -> Cleaned:
             info = os.lstat(name, dir_fd=fd)
         except FileNotFoundError:
             return Cleaned(Outcome.ALREADY_GONE)
-        if not stat.S_ISDIR(info.st_mode):
-            return Cleaned(Outcome.REFUSED, f"{name} is a symlink or not a folder")
+        if not (stat.S_ISDIR if folder else stat.S_ISREG)(info.st_mode):
+            wanted = "folder" if folder else "file"
+            return Cleaned(Outcome.REFUSED, f"{name} is a symlink or not a {wanted}")
         if info.st_dev != device or not same_mount(os.path.join(root, *between, name), str(root)):
             return Cleaned(Outcome.REFUSED, f"{name} is on another disk")
-        shutil.rmtree(name, dir_fd=fd)
+        if folder:
+            shutil.rmtree(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
     except OSError as exc:
-        logger.warning("could not remove the job folder %s: %s", name, exc)
+        logger.warning("could not remove %s: %s", name, exc)
         return Cleaned(Outcome.FAILED, str(exc))
     finally:
         os.close(fd)

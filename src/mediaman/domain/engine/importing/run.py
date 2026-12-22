@@ -114,6 +114,8 @@ _GRAB_QUALITY = (
 )
 # Files nobody misses once their release has failed.
 _WORTHLESS = frozenset({Reason.NOT_A_VIDEO, Reason.SAMPLE, Reason.EXTRA})
+# The most a readable file beside a bad main file ten times its size may be, to be an extra.
+_SMALL_BYTES = 500 * 1024 * 1024
 # Files that say nothing against the release while another's runtime is not known.
 _UNREAD = _WORTHLESS | {Reason.UNKNOWN_RUNTIME, Reason.NOT_MAIN}
 _OPEN = ("planned", "transferring", "verified", "recorded", "old_removed")
@@ -157,10 +159,21 @@ class ImportResult:
         """Whether the job's folder and history entry may go: every file is recorded, or the
         release failed, and no file was left for a person to look at."""
         if self.result is Result.FAILED:
-            return all(left.reason in _WORTHLESS for left in self.flagged)
+            return _worthless(self.flagged)
         return self.result is Result.IMPORTED and all(
             left.reason is Reason.NOT_A_VIDEO for left in self.flagged
         )
+
+
+def _worthless(flagged: Sequence[Left]) -> bool:
+    """Whether nobody misses these files once their release has failed: files that are no
+    video, samples, extras, and what is small beside a bad main file."""
+    bad = max((f.file.size for f in flagged if f.reason is Reason.NOT_A_VIDEO), default=0)
+    small = min(bad / 10, _SMALL_BYTES)
+    return all(
+        f.reason in _WORTHLESS or (f.reason is Reason.NOT_MAIN and f.file.size < small)
+        for f in flagged
+    )
 
 
 class _Stop(Exception):
@@ -257,6 +270,17 @@ def aside_path(target: str) -> str:
     return posixpath.join(posixpath.dirname(target), f"{ASIDE_PREFIX}{digest}")
 
 
+def unfinished_titles(conn: sqlite3.Connection, *, but: str | None = None) -> list[str]:
+    """The releases of the grabs not finished yet, *but* the one with that tracking id: the
+    folder of each may hold its files, whether the client still lists its job or not."""
+    rows = conn.execute(
+        "SELECT release_title FROM engine_grabs"
+        " WHERE state NOT IN ('imported', 'failed', 'cancelled') AND tracking_id IS NOT ?",
+        (but,),
+    ).fetchall()
+    return [str(title) for (title,) in rows]
+
+
 def stop_for_eviction(
     conn: sqlite3.Connection,
     grab_ids: Sequence[int],
@@ -293,7 +317,10 @@ def stop_for_eviction(
         else:
             cancelled.append(row["tracking_id"])
     if client is not None:
-        for tracking, done in cleanup.remove_jobs(client, cancelled, mapper=mapper).items():
+        removed = cleanup.remove_jobs(
+            client, cancelled, mapper=mapper, titles=unfinished_titles(conn)
+        )
+        for tracking, done in removed.items():
             if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
                 logger.warning(
                     "the job of an evicted title was kept (%s): %s", tracking, done.detail
@@ -564,7 +591,7 @@ class Importer:
             reasons = {f.reason for f in flagged}
             if Reason.UNKNOWN_RUNTIME in reasons and reasons <= _UNREAD:
                 raise _Hold(UNREAD_RUNTIME)
-            if reasons <= _WORTHLESS:
+            if _worthless(flagged):
                 bad = Reason.NOT_A_VIDEO in reasons
                 raise _NothingToImport(NOT_A_VIDEO if bad else NO_VIDEO, flagged)
             raise _NothingToImport("the download holds nothing to import", flagged)
