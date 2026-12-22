@@ -106,7 +106,7 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
     heartbeat_thread = threading.Thread(target=_heartbeat_loop, name="scan-heartbeat", daemon=True)
     heartbeat_thread.start()
     try:
-        reconcile_before_scan(db_conn, secret_key)
+        reconcile_before_scan(db_conn)
         summary = run_scan_from_db(db_conn, secret_key)
         finish_scan_run(db_conn, run_id, *scan_end(summary))
     except Exception as exc:  # rationale: scheduler must survive a single bad row

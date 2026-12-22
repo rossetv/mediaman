@@ -502,29 +502,29 @@ class TestVerifyGoneOfAnEngineDelete:
         return path
 
     def test_files_left_on_disk_are_not_gone(self, conn, film):
-        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is False
+        assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is False
 
     def test_files_off_the_disk_are_gone(self, conn, film):
         film.unlink()
 
-        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is True
+        assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is True
 
     def test_with_no_delete_folders_it_cannot_tell(self, conn, film, monkeypatch):
         film.unlink()
         monkeypatch.delenv("MEDIAMAN_DELETE_ROOTS")
 
-        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is None
+        assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is None
 
     def test_with_no_files_recorded_it_cannot_tell(self, conn, film):
         conn.execute("UPDATE media_items SET tracked_files = NULL")
         conn.commit()
 
-        assert build_verify_gone(conn, "key")(_intent(conn, "engine", "movie:550:", "m1")) is None
+        assert build_verify_gone(conn)(_intent(conn, "engine", "movie:550:", "m1")) is None
 
     def test_an_intent_of_any_other_kind_cannot_be_told(self, conn, film):
         film.unlink()
 
-        assert build_verify_gone(conn, "key")(_intent(conn, "radarr", "101", "m1")) is None
+        assert build_verify_gone(conn)(_intent(conn, "radarr", "101", "m1")) is None
 
 
 class TestReconcilingAnEngineDeleteCutShort:
@@ -558,7 +558,7 @@ class TestReconcilingAnEngineDeleteCutShort:
     def _reconcile(self, conn) -> int:
         return reconcile_pending_delete_intents(
             conn,
-            verify_gone=build_verify_gone(conn, "key"),
+            verify_gone=build_verify_gone(conn),
             delete_roots=read_delete_allowed_roots_setting(conn),
         )
 
@@ -640,7 +640,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
                 side_effect=RuntimeError("boom"),
             ) as reconcile,
         ):
-            app_factory._reconcile_delete_intents_in_background("key", "2026-01-01T00:00:00+00:00")
+            app_factory._reconcile_delete_intents_in_background("2026-01-01T00:00:00+00:00")
 
         get_db.assert_called_once()
         reconcile.assert_called_once()
@@ -665,7 +665,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
                 return_value=0,
             ) as reconcile,
         ):
-            app_factory._reconcile_delete_intents_in_background("key", "2026-01-01T00:00:00+00:00")
+            app_factory._reconcile_delete_intents_in_background("2026-01-01T00:00:00+00:00")
 
         assert reconcile.call_args.kwargs["delete_roots"] == ["/media/a", "/media/b"]
 
@@ -684,7 +684,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
                 return_value=0,
             ) as reconcile,
         ):
-            app_factory._reconcile_delete_intents_in_background("key", "2026-01-01T00:00:00+00:00")
+            app_factory._reconcile_delete_intents_in_background("2026-01-01T00:00:00+00:00")
 
         reconcile.assert_called_once()
         assert reconcile.call_args.kwargs["delete_roots"] == []
@@ -700,7 +700,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
                 side_effect=RuntimeError("boom"),
             ),
         ):
-            app_factory._reconcile_delete_intents_in_background("key", "2026-01-01T00:00:00+00:00")
+            app_factory._reconcile_delete_intents_in_background("2026-01-01T00:00:00+00:00")
 
         close_db.assert_called_once()
 
@@ -719,7 +719,7 @@ class TestStartupReconciliationIsOffTheStartupPath:
         _record_delete_intent(conn, "m1", "engine", "movie:550:")
 
         with patch("mediaman.platform.db.get_db", return_value=conn):
-            app_factory._reconcile_delete_intents_in_background("key", "9999-01-01T00:00:00+00:00")
+            app_factory._reconcile_delete_intents_in_background("9999-01-01T00:00:00+00:00")
 
         assert conn.execute("SELECT id FROM media_items WHERE id = 'm1'").fetchone() is None
         assert "deleted" in _audit_actions(conn, "m1")
@@ -794,7 +794,7 @@ class TestReconcileBeforeAScan:
     def test_a_delete_still_in_flight_is_left_to_its_request(self, conn):
         self._leave_open(conn, hours=0)
 
-        reconcile_before_scan(conn, "0123456789abcdef" * 4)
+        reconcile_before_scan(conn)
 
         assert self._open(conn) == 1
 
@@ -802,7 +802,7 @@ class TestReconcileBeforeAScan:
         self._leave_open(conn, hours=2)
         conn.execute("DROP TABLE delete_intents")
 
-        reconcile_before_scan(conn, "0123456789abcdef" * 4)
+        reconcile_before_scan(conn)
 
         assert not conn.in_transaction
 

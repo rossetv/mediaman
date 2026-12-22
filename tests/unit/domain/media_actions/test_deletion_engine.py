@@ -397,7 +397,7 @@ def test_a_forget_that_fails_after_the_files_went_leaves_the_intent_open_for_the
     assert not engine.states([FILM])[FILM].evicted
 
     resolved = reconcile_pending_delete_intents(
-        conn, verify_gone=build_verify_gone(conn, "test-secret"), delete_roots=[str(root)]
+        conn, verify_gone=build_verify_gone(conn), delete_roots=[str(root)]
     )
 
     assert resolved == 1

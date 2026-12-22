@@ -268,7 +268,7 @@ class _Templates(Jinja2Templates):
         return response
 
 
-def _reconcile_delete_intents_in_background(secret_key: str, started_before: str) -> None:
+def _reconcile_delete_intents_in_background(started_before: str) -> None:
     """Close delete intents stranded by a crash, on a connection owned by this thread.
 
     Only intents started before *started_before* (this process's start) are
@@ -296,7 +296,7 @@ def _reconcile_delete_intents_in_background(secret_key: str, started_before: str
                 delete_roots = []
             reconciled = reconcile_pending_delete_intents(
                 conn,
-                verify_gone=build_verify_gone(conn, secret_key),
+                verify_gone=build_verify_gone(conn),
                 started_before=started_before,
                 delete_roots=delete_roots,
             )
@@ -328,7 +328,7 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     # disk can be slow and must not hold up the web UI.
     threading.Thread(
         target=_reconcile_delete_intents_in_background,
-        args=(app.state.config.secret_key, now_utc().isoformat()),
+        args=(now_utc().isoformat(),),
         name="delete-intent-reconcile",
         daemon=True,
     ).start()

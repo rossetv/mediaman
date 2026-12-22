@@ -120,7 +120,7 @@ VerifyGone = Callable[[sqlite3.Row], bool | None]
 """Says whether an intent's item is gone: True, False, or None when unknown."""
 
 
-def build_verify_gone(conn: sqlite3.Connection, secret_key: str) -> VerifyGone:
+def build_verify_gone(conn: sqlite3.Connection) -> VerifyGone:
     """Return a `VerifyGone` that looks at the disk.
 
     A delete made through the download engine (kind ``engine``) is gone once none of its
@@ -379,7 +379,7 @@ def reconcile_pending_delete_intents(
     return resolved
 
 
-def reconcile_before_scan(conn: sqlite3.Connection, secret_key: str) -> None:
+def reconcile_before_scan(conn: sqlite3.Connection) -> None:
     """Close the delete intents a failed cleanup or a crash left open, before a scan runs.
 
     An open intent holds its item through the scan. A delete that may still be
@@ -390,7 +390,7 @@ def reconcile_before_scan(conn: sqlite3.Connection, secret_key: str) -> None:
     try:
         reconcile_pending_delete_intents(
             conn,
-            verify_gone=build_verify_gone(conn, secret_key),
+            verify_gone=build_verify_gone(conn),
             started_before=(now_utc() - _IN_FLIGHT).isoformat(),
             delete_roots=read_delete_allowed_roots_setting(conn),
         )
